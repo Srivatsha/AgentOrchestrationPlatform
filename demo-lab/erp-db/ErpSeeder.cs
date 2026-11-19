@@ -93,16 +93,22 @@ public static class ErpSeeder
     /// the template token, run in batches.
     /// Requires an admin connection (server-level CREATE LOGIN).
     /// </summary>
-    public static async Task CreateReadOnlyLoginAsync(string adminConnectionString, string password)
+    public static async Task CreateReadOnlyLoginAsync(string adminConnectionString, string password, string loginName = ReaderLogin)
     {
         if (password.Length < 12 || password.IndexOfAny(new[] { '\'', '"', ';', '\\', '{', '}' }) >= 0)
             throw new ArgumentException("DEMOLAB_READER_PASSWORD must be at least 12 characters and contain none of ' \" ; \\ { }.");
+        // loginName is validated like the writer's: the fixed name or a test-suffixed one, so a side-port lab never alters the real login.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(loginName, "^demolab_reader(_test_[a-z0-9]{1,12})?$"))
+            throw new ArgumentException("Login name must be demolab_reader or demolab_reader_test_<1-12 lowercase letters or digits>.");
         EnsureLabDatabaseName(new SqlConnectionStringBuilder(adminConnectionString).InitialCatalog);
         await using var conn = new SqlConnection(adminConnectionString);
         await conn.OpenAsync();
         await EnsureConnectedToLabDatabaseAsync(conn);
-        await RunScriptAsync(conn, "sql.003_readonly_login.sql", ("{{READER_PASSWORD}}", password));
+        await RunScriptAsync(conn, "sql.003_readonly_login.sql", ("{{READER_LOGIN}}", loginName), ("{{READER_PASSWORD}}", password));
     }
+
+    /// <summary>The login name the lab uses for the read-only ERP reader.</summary>
+    public const string ReaderLogin = "demolab_reader";
 
     /// <summary>The login name the lab uses for the payments sink writer.</summary>
     public const string PaymentsWriterLogin = "demolab_payments_writer";

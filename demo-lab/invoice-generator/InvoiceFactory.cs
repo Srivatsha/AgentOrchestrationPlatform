@@ -130,6 +130,9 @@ public static class InvoiceFactory
         for (var seq = 1; seq <= plan.Count; seq++)
         {
             var kind = plan[seq - 1];
+            // The ERP register holds a fixed number of invoices (25), and a duplicate needs a distinct one (same vendor and number
+            // would reuse a file name). Past that, a planned duplicate becomes a clean invoice instead of failing a large batch.
+            if (kind == "duplicate" && duplicates.Count == 0) kind = "clean";
             switch (kind)
             {
                 case "clean":

@@ -41,6 +41,9 @@ Test-Check 'vendors with key' ((Get-Status "$script:ErpUrl/api/v1/vendors?pageSi
 Test-Check 'vendors without key refused' ((Get-Status "$script:ErpUrl/api/v1/vendors?pageSize=1") -eq 401) 'HTTP 401 expected'
 $oa = Invoke-RestMethod "$script:ErpUrl/openapi.json" -TimeoutSec 15
 Test-Check 'OpenAPI document' ($null -ne $oa.openapi -and @($oa.paths.PSObject.Properties).Count -gt 0) "openapi=$($oa.openapi) paths=$(@($oa.paths.PSObject.Properties).Count)"
+Test-Check 'payments list with key' ((Get-Status "$script:ErpUrl/api/v1/payments?pageSize=1" $key) -eq 200) 'HTTP 200 expected'
+Test-Check 'payments list without key refused' ((Get-Status "$script:ErpUrl/api/v1/payments?pageSize=1") -eq 401) 'HTTP 401 expected'
+Test-Check 'payment by unknown key is 404' ((Get-Status "$script:ErpUrl/api/v1/payments/smoke-no-such-key" $key) -eq 404) 'HTTP 404 expected'
 
 # Portal: make sure at least one portal account (supplier1..supplier4 = V1001..V1004) has an invoice, then log in as
 # that account and download one PDF. The drop picks vendors at random, so drop again (up to 8 attempts, pausing 2 s so
@@ -78,6 +81,20 @@ Test-Check 'mail API count' ($api -eq $Count) "expected $Count, got $api"
 $imap = -1
 try { $imap = Get-ImapInboxCount -User $script:MailUser -Password $secrets['DEMOLAB_MAIL_PASSWORD'] } catch { Write-Host "IMAP error: $($_.Exception.Message)" }
 Test-Check 'IMAP INBOX EXISTS' ($imap -eq $Count) "expected $Count, got $imap"
+
+# Notifications mailbox: deliver one message to ap-notifications@demo.local, then read it back through the API and IMAP.
+# It must land in its own mailbox and not in the AP inbox.
+$null = Clear-MailMessages -Mailbox 'ap-notifications'
+$note = New-Object System.Net.Mail.SmtpClient('127.0.0.1', $script:SmtpPort)
+$note.Timeout = 30000
+$nm = New-Object System.Net.Mail.MailMessage('workflow@demo.local', $script:NotifyUser, 'Smoke notification', 'Lab smoke test message.')
+try { $note.Send($nm) } finally { $nm.Dispose(); $note.Dispose() }
+$notifyApi = Get-MailCount -Mailbox 'ap-notifications'
+Test-Check 'notifications mailbox API count' ($notifyApi -eq 1) "expected 1, got $notifyApi"
+Test-Check 'AP inbox unchanged by the notification' ((Get-MailCount) -eq $Count) "expected $Count, got $(Get-MailCount)"
+$notifyImap = -1
+try { $notifyImap = Get-ImapInboxCount -User $script:NotifyUser -Password $secrets['DEMOLAB_NOTIFICATIONS_PASSWORD'] } catch { Write-Host "IMAP error: $($_.Exception.Message)" }
+Test-Check 'notifications IMAP INBOX EXISTS' ($notifyImap -eq 1) "expected 1, got $notifyImap"
 
 if ($script:Failures -gt 0) { Write-Host "SMOKE FAILED: $script:Failures check(s)"; exit 1 }
 Write-Host 'SMOKE PASSED'

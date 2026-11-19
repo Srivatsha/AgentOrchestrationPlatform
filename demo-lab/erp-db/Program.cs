@@ -47,8 +47,9 @@ internal static class Cli
                         var file = LocalSecrets.EnsureFile(LocalSecrets.FindRoot());
                         password = LocalSecrets.Read(file)["DEMOLAB_READER_PASSWORD"];
                     }
-                    await ErpSeeder.CreateReadOnlyLoginAsync(connection, password);
-                    Say("Read-only login demolab_reader is ready.");
+                    // Optional env DEMOLAB_READER_LOGIN picks a test-suffixed login name (side-port labs); validated in the seeder.
+                    await ErpSeeder.CreateReadOnlyLoginAsync(connection, password, Environment.GetEnvironmentVariable("DEMOLAB_READER_LOGIN") is { Length: > 0 } rl ? rl : ErpSeeder.ReaderLogin);
+                    Say("Read-only login " + (Environment.GetEnvironmentVariable("DEMOLAB_READER_LOGIN") is { Length: > 0 } rn ? rn : ErpSeeder.ReaderLogin) + " is ready.");
                     return 0;
                 case "payments-login":
                     if (string.IsNullOrWhiteSpace(connection)) { Say("Missing connection: pass --connection or set DEMOLAB_ERP_ADMIN_CONNECTION."); return 2; }
@@ -58,8 +59,9 @@ internal static class Cli
                         var file = LocalSecrets.EnsureFile(LocalSecrets.FindRoot());
                         writerPassword = LocalSecrets.Read(file)["DEMOLAB_PAYMENTS_WRITER_PASSWORD"];
                     }
-                    await ErpSeeder.CreatePaymentsWriterLoginAsync(connection, writerPassword);
-                    Say("Payments writer login demolab_payments_writer is ready (INSERT and SELECT on ap.ApprovedPayments only).");
+                    // Optional env DEMOLAB_PAYMENTS_WRITER_LOGIN picks a test-suffixed login name (side-port labs); validated in the seeder.
+                    await ErpSeeder.CreatePaymentsWriterLoginAsync(connection, writerPassword, Environment.GetEnvironmentVariable("DEMOLAB_PAYMENTS_WRITER_LOGIN") is { Length: > 0 } wl ? wl : ErpSeeder.PaymentsWriterLogin);
+                    Say("Payments writer login " + (Environment.GetEnvironmentVariable("DEMOLAB_PAYMENTS_WRITER_LOGIN") is { Length: > 0 } wn ? wn : ErpSeeder.PaymentsWriterLogin) + " is ready (INSERT and SELECT on ap.ApprovedPayments only).");
                     return 0;
                 default:
                     Say($"Unknown command '{args[0]}'."); return 2;
