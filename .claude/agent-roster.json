@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-19T13:26:36.878Z",
+  "lastUpdated": "2026-11-19T13:26:59.493Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -2667,6 +2667,30 @@
       "presence": "Online",
       "status": "In Progress",
       "startedAt": "2026-11-19T13:26:36.878Z"
+    },
+    {
+      "name": "Security Architect (wizard)",
+      "type": "security-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-19T13:26:59.493Z"
+    },
+    {
+      "name": "Security Architect (wizard)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Online",
+      "startedAt": "2026-11-19T13:46:37.140Z"
+    },
+    {
+      "name": "Backend Dev (wizard)",
+      "type": "middleware-api-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Online",
+      "startedAt": "2026-11-19T13:46:37.251Z"
     }
   ]
 }
