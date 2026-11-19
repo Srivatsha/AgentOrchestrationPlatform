@@ -77,7 +77,7 @@ services.AddSingleton<IAuditEventTypeProvider, MyAuditEventTypes>();     // or s
 
 The catalog is assembled once from the built-in types (`audit.purged`, `audit.read`) plus every registered provider.
 Re-registering an identical definition is a no-op; a different shape under the same name is refused at start-up.
-Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`).
+Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`), and (connection wizard part A1, Platform API) `credentials.allowed-host.added|approved|removed` and `connectors.test.requested`.
 
 ### The secret-shaped guard
 
@@ -201,7 +201,7 @@ and `SELECT` on `audit.AuditPurgeAnchors`. `UPDATE`, `DELETE` and `ALTER` (the `
 | `broker.lease.revoke-denied` | unknown or foreign lease | Denied; LeaseNotFound or LeaseNotOwned (the HTTP answer is one 404). |
 | `broker.lease.reaped` | the reaper closed an expired lease | Granted; system principal `system:credential-broker`. |
 | `broker.probe.granted` | a run-less probe lease was issued for a claimed connection test (`POST /credentials/probe`) | Granted; lease id, granted TTL, vault **provider name**; attribute `connectionTestId`; `RunId` NULL. **Required** write: a failed write revokes the backend lease, closes the record and issues nothing. |
-| `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished, scope-less or Draft-revision test: one reason, one HTTP answer; a credential is leased only for an Active revision), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
+| `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished, scope-less or discarded-revision test: one reason, one HTTP answer), `HostNotAllowed` (the revision's host is not on a bound scope's allowed-hosts list, or a Draft on a scope with no list; attributes `revisionState` and `hostPolicy` carry the refusal code), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
 | `broker.probe.failed` | probe issuance failed after policy | Error; BackendFailed, RecordWriteFailed, AuditWriteFailed. |
 | `broker.auth.failed` | authentication or authorization failure | Denied; TokenMissing, TokenInvalid, TokenExpired, WrongAudience, UserToken, PermissionMissing, AccountInactive, AccountUnknown. |
 

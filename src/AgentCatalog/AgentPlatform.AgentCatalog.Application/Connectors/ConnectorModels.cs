@@ -142,9 +142,10 @@ public sealed record ConnectionCreated(Guid ConnectionId, Guid RevisionId);
 /// <param name="Kind">Reachability, TestRequest or SampleRequest (build-connection-wizard).</param>
 /// <param name="CredentialMode">What the Runner did about the credential: NotNeeded, Used, NoScope, HostNotAllowed, NoAllowedHosts or CredentialFailed; null until completed.</param>
 /// <param name="PreviewJson">The bounded type-skeleton preview of the response (never a value), or null.</param>
+/// <param name="CredentialMessage">The plain-language sentence for a test that ran WITHOUT its credential because the host is not allowed ("This host is not allowed for credential &lt;scope&gt;; ask an Admin to allow it."), or null. Set when a test is read.</param>
 public sealed record ConnectionTestRecord(
     Guid TestId, Guid ConnectionId, Guid RevisionId, string Status, DateTime RequestedAt, DateTime? CompletedAt, string? ResultCode, int? HttpStatus, int? ElapsedMs,
-    string Kind = "Reachability", string? CredentialMode = null, string? PreviewJson = null);
+    string Kind = "Reachability", string? CredentialMode = null, string? PreviewJson = null, string? CredentialMessage = null);
 
 /// <summary>What a test request asks for (build-connection-wizard, section 5.3). Nothing else of the body is stored.</summary>
 /// <param name="RevisionId">The revision to test (Draft or Active), or null for the connection's Active revision, else its Draft.</param>

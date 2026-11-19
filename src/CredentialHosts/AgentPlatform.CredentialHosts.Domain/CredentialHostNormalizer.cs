@@ -126,7 +126,7 @@ public static class CredentialHostNormalizer
     }
 
     /// <summary>Normalises a list entry typed by an Admin.</summary>
-    /// <param name="text">The host text with an optional <c>:port</c> (<c>[::1]:8443</c> for IPv6), or <c>*.suffix</c> for a wildcard (HttpApi and Browser only).</param>
+    /// <param name="text">The host text with an optional <c>:port</c> (<c>[::1]:9443</c> for IPv6), or <c>*.suffix</c> for a wildcard (HttpApi and Browser only).</param>
     /// <param name="port">An explicit port from a separate field, or null; it must agree with a port inside the text.</param>
     /// <param name="targetType">HttpApi, Browser or Relational (decides the default port and whether wildcards are allowed).</param>
     /// <returns>The normalised pattern, or a reason code.</returns>

@@ -401,7 +401,17 @@ public sealed class ConnectionService : IConnectionService
     public async Task<ConnectionTestRecord> GetTestAsync(Guid connectionId, Guid testId, CancellationToken cancellationToken)
     {
         var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.AgentsView).ConfigureAwait(false);
-        return await _store.FindTestAsync(tenantId, connectionId, testId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        var test = await _store.FindTestAsync(tenantId, connectionId, testId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        if (test.CredentialMode is not ("HostNotAllowed" or "NoAllowedHosts"))
+        {
+            return test;
+        }
+
+        // The plain message of connection-wizard.md 5.3: the credential was NOT used because its scope does not allow this host.
+        var revision = await _store.FindRevisionAsync(tenantId, test.RevisionId, cancellationToken).ConfigureAwait(false);
+        var message = "This host is not allowed for credential " + (revision?.CredentialScopeName ?? "this scope") + "; ask an Admin to allow it."
+            + (test.CredentialMode == "NoAllowedHosts" ? " No allowed hosts are set for this credential yet." : string.Empty);
+        return test with { CredentialMessage = message };
     }
 
     /// <summary>Validates and normalises revision content; throws a coded validation exception with masked paths.</summary>

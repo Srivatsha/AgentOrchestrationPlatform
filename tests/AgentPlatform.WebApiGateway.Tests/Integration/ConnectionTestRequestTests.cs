@@ -323,4 +323,39 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
         Assert.Equal(("testrequest", "Draft"), (granted.Kind, granted.State));
         Assert.Contains(granted.Mode, new[] { "NoAllowedHosts", "HostNotAllowed", "Used", "Unknown" });
     }
+
+    /// <summary>W12/W22 (server side): a test that ran without its credential because the host is not allowed carries the exact plain sentence of the design; a test that used it carries none.</summary>
+    [Fact]
+    public async Task TestReadBack_CarriesThePlainMessage_WhenTheCredentialWasWithheld()
+    {
+        var (connectionId, revisionId, maker) = await NewConnectionAsync();
+        using var _ = maker;
+
+        async Task<Guid> FinishedAsync(string mode)
+        {
+            var testId = Guid.NewGuid();
+            await using var connection = new SqlConnection(TestSupport.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, RequestedAt, Status, ClaimedAt, CompletedAt, ResultCode, HttpStatus, ElapsedMs, CredentialMode)
+                                    VALUES (@I, @T, @C, @R, @U, DATEADD(HOUR, -3, SYSUTCDATETIME()), N'Completed', SYSUTCDATETIME(), SYSUTCDATETIME(), N'HTTP_STATUS', 401, 5, @M);";
+            command.Parameters.AddWithValue("@I", testId);
+            command.Parameters.AddWithValue("@T", _tenant.TenantId);
+            command.Parameters.AddWithValue("@C", connectionId);
+            command.Parameters.AddWithValue("@R", revisionId);
+            command.Parameters.AddWithValue("@U", _tenant.Users["Admin"]);
+            command.Parameters.AddWithValue("@M", mode);
+            await command.ExecuteNonQueryAsync();
+            return testId;
+        }
+
+        var notAllowed = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/tests/{await FinishedAsync("HostNotAllowed")}"));
+        var noList = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/tests/{await FinishedAsync("NoAllowedHosts")}"));
+        var used = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/tests/{await FinishedAsync("Used")}"));
+
+        Assert.Equal("This host is not allowed for credential invoke; ask an Admin to allow it.", notAllowed.GetProperty("credentialMessage").GetString());
+        Assert.Equal("This host is not allowed for credential invoke; ask an Admin to allow it. No allowed hosts are set for this credential yet.", noList.GetProperty("credentialMessage").GetString());
+        Assert.Equal(JsonValueKind.Null, used.GetProperty("credentialMessage").ValueKind);
+        Assert.Equal("HostNotAllowed", notAllowed.GetProperty("credentialMode").GetString());
+    }
 }
