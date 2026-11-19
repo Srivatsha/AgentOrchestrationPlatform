@@ -58,6 +58,36 @@ jobs:
       - name: Build (Release, no incremental restore)
         run: dotnet build AgentOrchestrationPlatform.sln --configuration Release --no-restore
 
+      # Browser engine (build-browser-engine, BE-C45, BE-C46). The version-locked Chromium is installed here, BEFORE the tests, by the same script the dev
+      # machines and the Runner image use, from the driver inside the exact Microsoft.Playwright package. The cache key is the adapter project file (it holds the
+      # pinned package version), so a version bump is the only thing that re-downloads. Nothing is downloaded by the tests or the Runner at run time.
+      - name: Cache Chromium (keyed by the pinned Playwright version)
+        id: browsers-cache
+        uses: actions/cache@v4
+        with:
+          path: .browsers
+          key: playwright-chromium-linux-${{ hashFiles('src/BrowserEngine/AgentPlatform.BrowserEngine.Playwright/AgentPlatform.BrowserEngine.Playwright.csproj') }}
+
+      - name: Install Chromium (version-locked, skipped on a cache hit)
+        run: scripts/install-browsers.sh --driver src/BrowserEngine/AgentPlatform.BrowserEngine.Playwright/bin/Release/net8.0/.playwright
+
+      # The OS libraries are installed every run (they are not part of the cache). Chromium's sandbox stays ON in CI: Ubuntu 24.04 runners restrict unprivileged
+      # user namespaces through AppArmor, which would stop the sandbox, so the restriction is lifted on the (ephemeral) runner instead of using --no-sandbox.
+      - name: Install Chromium OS dependencies and allow its sandbox
+        run: |
+          DRIVER=src/BrowserEngine/AgentPlatform.BrowserEngine.Playwright/bin/Release/net8.0/.playwright
+          sudo "$DRIVER/node/linux-x64/node" "$DRIVER/package/cli.js" install-deps chromium
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      # Live browser tests are REQUIRED here: AGENTPLATFORM_REQUIRE_LIVE=1 turns a missing Chromium into a failure instead of a skip. The end-to-end path test needs
+      # SQL Server (AGENTPLATFORM_TEST_DATABASE), which this job does not provide, so it is excluded from this step. A failure fails the job and blocks every
+      # downstream job via `needs:`.
+      - name: Test Browser engine (live tests required)
+        env:
+          AGENTPLATFORM_REQUIRE_LIVE: "1"
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.browsers
+        run: dotnet test tests/AgentPlatform.BrowserEngine.Tests --configuration Release --no-build --filter "FullyQualifiedName!~EndToEndPathTests" --logger "trx;LogFileName=browser-engine.trx" --results-directory ./test-results
+
       - name: Test
         # --no-build reuses the Release build above; a nonzero exit here fails
         # the job, which blocks every downstream job via `needs:`.

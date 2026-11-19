@@ -46,22 +46,50 @@ spec:
                 secretKeyRef:
                   name: agent-runner-config
                   key: ConnectionStrings__AgentRunner
+            # Browser engine (build-browser-engine). The image holds the version-locked Chromium and sets BrowserEngine__BrowsersPath and
+            # BrowserEngine__WorkRoot; the DEPLOYMENT turns the engine on. An overlay sets this to "false" for an environment that must not browse.
+            - name: BrowserEngine__Enabled
+              value: "true"
           volumeMounts:
             - name: service-private-key
               mountPath: /var/run/service-auth
               readOnly: true
+            # Fresh random profile folder per browser session (BE-C15); purged at start and on session close (BE-C42).
+            - name: browser-work
+              mountPath: /var/browser-work
+            # Chromium shares memory through /dev/shm; the container default (64Mi) is too small and crashes tabs.
+            - name: dev-shm
+              mountPath: /dev/shm
           securityContext:
             allowPrivilegeEscalation: false
             runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          # Memory sized for the Runner plus its browser sessions (up to 4 concurrent sessions, each renderer capped by --js-flags in code, BE-C44; the /dev/shm volume counts toward the limit).
           resources:
             requests:
-              cpu: 200m
-              memory: 384Mi
+              cpu: 500m
+              memory: 1Gi
             limits:
-              cpu: "1"
-              memory: 768Mi
+              cpu: "2"
+              memory: 3Gi
+      # Chromium's own sandbox stays ON (BE-C39): it needs unprivileged user namespaces, which the runtime-default seccomp profile blocks, so the pod uses the
+      # Localhost profile infra/k8s/seccomp/agent-runner-browser.json, installed on each node at <kubelet root>/seccomp/profiles/agent-runner-browser.json.
+      # Never replace this with Unconfined and never run Chromium with --no-sandbox. On OpenShift a custom SCC must allow this seccomp profile for the pod's service account.
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: Localhost
+          localhostProfile: profiles/agent-runner-browser.json
       volumes:
         - name: service-private-key
           secret:
             secretName: service-private-key
             defaultMode: 0400
+        - name: browser-work
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: dev-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi

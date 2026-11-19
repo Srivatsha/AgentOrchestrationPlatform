@@ -13,7 +13,9 @@ obj/
 planning/
 docs/
 infra/
-scripts/
+scripts/*
+!scripts/install-browsers.sh
+.browsers/
 *.md
 .dev-keys/
 *.pem
