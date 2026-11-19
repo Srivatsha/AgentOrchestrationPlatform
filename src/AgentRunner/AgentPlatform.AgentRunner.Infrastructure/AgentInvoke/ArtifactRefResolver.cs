@@ -30,7 +30,7 @@ public static class ArtifactRefResolver
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("artifactRef", out var reference)
                 && reference.ValueKind == JsonValueKind.String
-                && Guid.TryParse(reference.GetString(), out artifactId)
+                && Guid.TryParse(StripScheme(reference.GetString()!), out artifactId)
                 && artifactId != Guid.Empty;
         }
         catch (JsonException)
@@ -93,6 +93,13 @@ public static class ArtifactRefResolver
         return "{\"columns\":" + document.RootElement.GetProperty("columns").GetRawText() + ",\"rowCount\":" + records.GetArrayLength()
             + ",\"truncated\":" + (truncated ? "true" : "false") + ",\"sample\":[" + string.Join(',', sample) + "],\"artifactId\":\"" + artifactId.ToString("D") + "\"}";
     }
+
+    /// <summary>Removes the optional <c>artifact://</c> prefix an agent's result may write an artifact reference with (agent contracts), so a reference taken from
+    /// <c>{{nodes.x.output.artifacts[0].ref}}</c> works in an artifactRef binding as written.</summary>
+    /// <param name="reference">The reference text.</param>
+    /// <returns>The text without the prefix.</returns>
+    private static string StripScheme(string reference) =>
+        reference.StartsWith("artifact://", StringComparison.Ordinal) ? reference["artifact://".Length..] : reference;
 
     /// <summary>Whether an artifact is one of this run's own (agent contracts: a result's artifact reference must name a real, reachable artifact, not a guessed or foreign id).</summary>
     /// <param name="reader">Reads artifact metadata.</param>
