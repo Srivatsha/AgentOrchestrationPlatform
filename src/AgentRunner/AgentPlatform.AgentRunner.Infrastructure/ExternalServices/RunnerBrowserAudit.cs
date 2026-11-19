@@ -1,10 +1,12 @@
 // File: RunnerBrowserAudit.cs
+// NOTE: the audit catalog allows only lower-case letters, digits, dots and dashes in an event type, so the two secure text events are browser.secure-text.used and
+// browser.secure-text.refused (the threat model section 10 wrote them with an underscore).
 // The Runner's platform audit for the Browser engine (build-browser-engine part 2; BE-C21, BE-C36, BE-C43, BE-C56; threat model section 10; docs/audit.md). It registers the six event
 // types the engine writes and implements IBrowserSessionAudit over IAuditWriter (and IAuditCoalescingWriter for outbound refusals):
 //   browser.session.opened      Granted   REQUIRED, before the handle is returned
 //   browser.session.closed      Granted   best effort, every close, with the fixed reason
-//   browser.secure_text.used    Granted   REQUIRED, before the first character is typed
-//   browser.secure_text.refused Denied    best effort, every refusal, with the reason code
+//   browser.secure-text.used    Granted   REQUIRED, before the first character is typed
+//   browser.secure-text.refused Denied    best effort, every refusal, with the reason code
 //   browser.file.uploaded       Granted   REQUIRED, before the files are set (data leaves the platform)
 //   browser.download.stored     Granted / Denied   best effort, after the store
 //   browser.outbound.refused    Denied    coalesced per (session, host)
@@ -34,10 +36,10 @@ public sealed class BrowserAuditEventTypes : IAuditEventTypeProvider
     public const string SessionClosed = "browser.session.closed";
 
     /// <summary>A secure value was (about to be) typed.</summary>
-    public const string SecureTextUsed = "browser.secure_text.used";
+    public const string SecureTextUsed = "browser.secure-text.used";
 
     /// <summary>A secure typing was refused.</summary>
-    public const string SecureTextRefused = "browser.secure_text.refused";
+    public const string SecureTextRefused = "browser.secure-text.refused";
 
     /// <summary>Files were attached to a page from the artifact store.</summary>
     public const string FileUploaded = "browser.file.uploaded";
