@@ -10,6 +10,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: AP demo lab, phase 2a
+`00386806` merges `feat/ap-demo-lab-2a` (chunk `build-ap-demo-lab`, still open; Backend Architect (aplab2), Backend Dev, DevOps Dev, Security Engineer; no revision cycles; two owner fixes by the PO: one reason code `QTY_EXCEEDS_RECEIVED`, and a table-only grant for the payments writer). Lab files only; no migration.
+- **Cases:** 13 case types with expected outcomes; multi-page invoices continue the line table on page 2; a scanned invoice has no text layer and reads as `NEEDS_OCR`.
+- **Sinks and scoring:** `ap.ApprovedPayments` with an insert-only writer login, a notifications mailbox, and a scorer reporting routing and extraction accuracy, touchless rate and override rate from a documented outcome file.
+- **Checks:** 81 lab tests; PO ran the PDF reader on generated multi-page, credit-note, partial-delivery and scanned invoices (line tables found on all text invoices; the scanned one is `NEEDS_OCR`) and checked a multi-page invoice visually.
+
 ## 2026-11-18: PDF document reading
 `bb3d7c58` merges `feat/pdf-reading` (chunk `build-pdf-document-reading`; Backend Architect (pdf), Backend Dev, Security Engineer, QA Engineer; 2 revision cycles: a sandboxed worker process after hostile PDFs crashed the Runner, then line-table detection after owner testing found it on only 3 of 20 lab invoices). Master (vault-backed secrets) was merged into the branch first; the solution and Runner project conflicts kept both sides. No migration.
 - **`read_document`:** text and tables per page from PDFs in the artifact store, from the Run tool step or agents; scans return `NEEDS_OCR`; output marked untrusted.
