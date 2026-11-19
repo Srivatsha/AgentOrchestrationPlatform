@@ -1,0 +1,34 @@
+{
+  "batch": "S1",
+  "outcomes": [
+    {
+      "file": "V1002_INV-S1-0001.pdf", "route": "auto_approved", "reasonCodes": [],
+      "extracted": { "vendorName": "Nimbus Computing GmbH", "invoiceNumber": "INV-S1-0001", "poNumber": "PO-100010", "currency": "EUR",
+                     "subtotal": 1000.00, "tax": 190.00, "total": 1190.00, "lineCount": 1 },
+      "decidedBy": "validator", "approverOverride": false, "runId": "run-0001"
+    },
+    {
+      "file": "V1003_BIL-S1-0002.pdf", "route": "exception", "reasonCodes": [ "PRICE_MISMATCH" ],
+      "extracted": { "vendorName": "Meridian Freight SAS", "invoiceNumber": "BIL-S1-0002", "poNumber": "PO-100020", "currency": "EUR",
+                     "subtotal": 2000.00, "tax": 400.00, "total": 2400.00, "lineCount": 2 },
+      "decidedBy": "alice.morgan", "approverOverride": false, "runId": "run-0002"
+    },
+    {
+      "file": "V1004_RMT-S1-0003.pdf", "route": "exception", "reasonCodes": [ "QTY_EXCEEDS_RECEIVED" ],
+      "extracted": { "vendorName": "Boxcraft Packaging Inc", "invoiceNumber": "RMT-S1-0003", "poNumber": "PO-300001", "currency": "USD",
+                     "subtotal": 500.00, "tax": 0.00, "total": 500.00, "lineCount": 1 },
+      "decidedBy": "brian.okafor", "approverOverride": true, "runId": "run-0003"
+    },
+    {
+      "file": "V1005_CN-S1-0004.pdf", "route": "auto_approved", "reasonCodes": [],
+      "extracted": { "vendorName": "Guardian Safety Gear LLC", "invoiceNumber": "CN-S1-0004", "poNumber": "PO-100030", "currency": "USD",
+                     "subtotal": 100.00, "tax": 6.00, "total": 106.00, "lineCount": 1 },
+      "decidedBy": "validator", "approverOverride": false, "runId": "run-0004"
+    },
+    {
+      "file": "V1006_SCN-S1-0005.pdf", "route": "exception", "reasonCodes": [ "NEEDS_OCR" ],
+      "extracted": null,
+      "decidedBy": "carla.jimenez", "approverOverride": false, "runId": "run-0005"
+    }
+  ]
+}

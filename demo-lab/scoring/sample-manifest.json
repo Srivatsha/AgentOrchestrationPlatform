@@ -1,0 +1,44 @@
+[
+  {
+    "file": "V1002_INV-S1-0001.pdf", "vendorCode": "V1002", "vendorName": "Nimbus Computing GmbH", "invoiceNumber": "INV-S1-0001", "poNumber": "PO-100010",
+    "invoiceDate": "2026-09-01", "currency": "EUR", "subtotal": 1000.00, "tax": 190.00, "total": 1190.00, "caseType": "clean",
+    "expectedOutcome": "auto_approve", "expectedReasons": [], "template": "classic", "batch": "S1",
+    "lines": [ { "itemCode": "IT-2002", "description": "27in LED Monitor", "qty": 4, "unitPrice": 250.00, "lineTotal": 1000.00 } ],
+    "variant": null, "hasTextLayer": true, "creditsInvoice": null, "pageCount": 1
+  },
+  {
+    "file": "V1003_BIL-S1-0002.pdf", "vendorCode": "V1003", "vendorName": "Meridian Freight SAS", "invoiceNumber": "BIL-S1-0002", "poNumber": "PO-100020",
+    "invoiceDate": "2026-09-02", "currency": "EUR", "subtotal": 2000.00, "tax": 400.00, "total": 2400.00, "caseType": "price_mismatch",
+    "expectedOutcome": "exception", "expectedReasons": [ "PRICE_MISMATCH" ], "template": "modern", "batch": "S1",
+    "lines": [ { "itemCode": "FRT-3001", "description": "Domestic Freight Pallet", "qty": 10, "unitPrice": 200.00, "lineTotal": 2000.00 } ],
+    "variant": null, "hasTextLayer": true, "creditsInvoice": null, "pageCount": 1
+  },
+  {
+    "file": "V1004_RMT-S1-0003.pdf", "vendorCode": "V1004", "vendorName": "Boxcraft Packaging Inc", "invoiceNumber": "RMT-S1-0003", "poNumber": "PO-300001",
+    "invoiceDate": "2026-09-03", "currency": "USD", "subtotal": 500.00, "tax": 0.00, "total": 500.00, "caseType": "partial_delivery",
+    "expectedOutcome": "auto_approve", "expectedReasons": [], "template": "twocolumn", "batch": "S1",
+    "lines": [ { "itemCode": "PKG-5006", "description": "Euro Pallet", "qty": 20, "unitPrice": 25.00, "lineTotal": 500.00 } ],
+    "variant": "billed_received", "hasTextLayer": true, "creditsInvoice": null, "pageCount": 1
+  },
+  {
+    "file": "V1005_CN-S1-0004.pdf", "vendorCode": "V1005", "vendorName": "Guardian Safety Gear LLC", "invoiceNumber": "CN-S1-0004", "poNumber": "PO-100030",
+    "invoiceDate": "2026-09-04", "currency": "USD", "subtotal": -100.00, "tax": -6.00, "total": -106.00, "caseType": "credit_note",
+    "expectedOutcome": "exception", "expectedReasons": [ "CREDIT_NOTE" ], "template": "classic", "batch": "S1",
+    "lines": [ { "itemCode": "SAF-6001", "description": "Safety Helmet", "qty": -10, "unitPrice": 10.00, "lineTotal": -100.00 } ],
+    "variant": "credit_against_erp_invoice", "hasTextLayer": true, "creditsInvoice": "SI-12345", "pageCount": 1
+  },
+  {
+    "file": "V1006_SCN-S1-0005.pdf", "vendorCode": "V1006", "vendorName": "Sparklean Supplies Pte Ltd", "invoiceNumber": "SCN-S1-0005", "poNumber": "PO-100040",
+    "invoiceDate": "2026-09-05", "currency": "SGD", "subtotal": 300.00, "tax": 27.00, "total": 327.00, "caseType": "scanned",
+    "expectedOutcome": "exception", "expectedReasons": [ "NEEDS_OCR" ], "template": "scanned", "batch": "S1",
+    "lines": [ { "itemCode": "CLN-7001", "description": "Floor Cleaner 5L", "qty": 10, "unitPrice": 30.00, "lineTotal": 300.00 } ],
+    "variant": "image_only", "hasTextLayer": false, "creditsInvoice": null, "pageCount": 1
+  },
+  {
+    "file": "V1007_INV-S1-0006.pdf", "vendorCode": "V1007", "vendorName": "Ironclad Facility Services Ltd", "invoiceNumber": "INV-S1-0006", "poNumber": "PO-300201",
+    "invoiceDate": "2026-09-06", "currency": "GBP", "subtotal": 4000.00, "tax": 800.00, "total": 4800.00, "caseType": "multi_page",
+    "expectedOutcome": "auto_approve", "expectedReasons": [], "template": "classic", "batch": "S1",
+    "lines": [ { "itemCode": "MNT-4001", "description": "HVAC Quarterly Service", "qty": 8, "unitPrice": 500.00, "lineTotal": 4000.00 } ],
+    "variant": "two_pages", "hasTextLayer": true, "creditsInvoice": null, "pageCount": 2
+  }
+]
