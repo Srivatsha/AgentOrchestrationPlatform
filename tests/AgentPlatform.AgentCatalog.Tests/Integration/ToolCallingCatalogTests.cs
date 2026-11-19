@@ -395,6 +395,36 @@ public sealed class ToolCallingCatalogTests
         Assert.Throws<AgentCatalogValidationException>(() => store.Validate!(version, new[] { Tool("fine_name", archived: true) }));
     }
 
+    /// <summary>S9: a tool named submit_result (any case) cannot be pinned by an agent draft, and an agent publish refuses it too (the built-in result tool owns the name).</summary>
+    [Theory]
+    [InlineData("submit_result")]
+    [InlineData("Submit_Result")]
+    public async Task ReservedResultToolName_IsRefusedAtAgentDraftSaveAndPublish(string name)
+    {
+        var (_, _, author, _, _) = await NewTenantAsync();
+        var toolVersion = await PublishedToolVersionAsync(author, name);
+        var agentId = await author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "A", null), default);
+        var ex = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(toolVersion), default));
+        Assert.Equal("TOOL_NAME_RESERVED", ex.Code);
+
+        var tenantId = await CreateTenantAsync();
+        var store = new CapturingAgentStore();
+        var limits = new AgentCatalogLimits();
+        var guard = new CatalogCallerGuard(
+            new FixedTenantForTest(tenantId), new FixedCallerForTest(Guid.NewGuid()), new GrantAll(), NullLogger<CatalogCallerGuard>.Instance);
+        var writer = new AgentCatalogWriter(store, new AnyProjectForTest(), guard, new CatalogValidation(limits), limits, SettingsService(limits), NullLogger<AgentCatalogWriter>.Instance);
+        await writer.PublishVersionAsync(Guid.NewGuid(), "0000000000000001", default);
+        var version = new AgentVersionDefinition(
+            Guid.NewGuid(), Guid.NewGuid(), null, "a", 1, AgentPlatform.AgentCatalog.Domain.Enums.DefinitionStatus.Draft, "x", null, 5, 1000,
+            Guid.NewGuid(), null, DateTime.UtcNow, null, new[] { Guid.NewGuid() }, "0000000000000001");
+        var pinned = new ToolVersionDefinition(
+            Guid.NewGuid(), Guid.NewGuid(), null, name, "d", 1, AgentPlatform.AgentCatalog.Domain.Enums.DefinitionStatus.Published, "HttpApi", "{}", "{}",
+            AgentPlatform.AgentCatalog.Domain.Enums.ToolSideEffect.ReadOnly, null, null, Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "0000000000000001", false,
+            OperationStatus: "Available", ConnectorHasAvailableOperation: true);
+        var refused = Assert.Throws<AgentCatalogValidationException>(() => store.Validate!(version, new[] { pinned }));
+        Assert.Equal("TOOL_NAME_RESERVED", refused.Code);
+    }
+
     /// <summary>A store double that only captures the validation callback the writer hands to PublishAsync.</summary>
     private sealed class CapturingAgentStore : IAgentCatalogStore
     {

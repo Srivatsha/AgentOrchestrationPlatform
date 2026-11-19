@@ -14,6 +14,8 @@
   <ItemGroup>
     <EmbeddedResource Include="000_reset.sql" LogicalName="sql.000_reset.sql" />
     <EmbeddedResource Include="001_schema.sql" LogicalName="sql.001_schema.sql" />
+    <EmbeddedResource Include="002_payments_sink.sql" LogicalName="sql.002_payments_sink.sql" />
     <EmbeddedResource Include="003_readonly_login.sql" LogicalName="sql.003_readonly_login.sql" />
+    <EmbeddedResource Include="004_payments_writer_login.sql" LogicalName="sql.004_payments_writer_login.sql" />
   </ItemGroup>
 </Project>

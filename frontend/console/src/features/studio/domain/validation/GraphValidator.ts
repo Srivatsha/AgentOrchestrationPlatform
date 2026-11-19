@@ -13,6 +13,7 @@ import type { ValidationIssue, WorkflowGraph } from '../types';
 import { isTerminalDefinition } from '../nodeTypes/terminalNodeType';
 import { validateGraphBindings } from '../dataMapping/validateBindings';
 import { checkCycleHasExit } from './cycleExitRule';
+import { contractWarnings } from './contractWarnings';
 import { findCycles } from './cycles';
 import type { IGraphValidator } from './IGraphValidator';
 
@@ -46,6 +47,7 @@ export class GraphValidator implements IGraphValidator {
    * 5. Delegate node-level checks to each node's own INodeTypeDefinition.validate (an unknown
    *    nodeType - not in the registry - is itself a blocking issue, reported once per node,
    *    rather than silently skipping that node's checks).
+   * 5c. Add the agent-contract warnings (type mismatch, needs_review unhandled); they never block.
    * 6. Aggregate and return every ValidationIssue found, in deterministic (node/edge declaration)
    *    order, so golden-file tests get a stable result to assert against.
    */
@@ -120,6 +122,9 @@ export class GraphValidator implements IGraphValidator {
 
     // Step 5b: data-flow bindings ({{nodes.x.output.y}}, {{input.z}}, ...) - reachability, unknown nodes/fields, misuse.
     issues.push(...validateGraphBindings(graph, this.nodeTypes));
+
+    // Step 5c: typed agent contracts - type-mismatch and needs_review-unhandled warnings (never blocking).
+    issues.push(...contractWarnings(graph, this.context?.agentContracts));
 
     return issues;
   }

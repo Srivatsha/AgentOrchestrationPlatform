@@ -1,4 +1,4 @@
--- File: 0048_Security_CredentialLeases.sql
+-- File: 0049_Security_CredentialLeases.sql
 -- build-connector-credentials (Tier 10), owner decisions 2026-11-18 (vault-secrets escalation E1; connector framework escalations E1 and E2).
 --
 -- WHAT THIS ADDS

@@ -30,7 +30,7 @@ public static class ArtifactRefResolver
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("artifactRef", out var reference)
                 && reference.ValueKind == JsonValueKind.String
-                && Guid.TryParse(reference.GetString(), out artifactId)
+                && Guid.TryParse(StripScheme(reference.GetString()!), out artifactId)
                 && artifactId != Guid.Empty;
         }
         catch (JsonException)
@@ -92,5 +92,32 @@ public static class ArtifactRefResolver
         var truncated = document.RootElement.TryGetProperty("truncated", out var flag) && flag.ValueKind == JsonValueKind.True;
         return "{\"columns\":" + document.RootElement.GetProperty("columns").GetRawText() + ",\"rowCount\":" + records.GetArrayLength()
             + ",\"truncated\":" + (truncated ? "true" : "false") + ",\"sample\":[" + string.Join(',', sample) + "],\"artifactId\":\"" + artifactId.ToString("D") + "\"}";
+    }
+
+    /// <summary>Removes the optional <c>artifact://</c> prefix an agent's result may write an artifact reference with (agent contracts), so a reference taken from
+    /// <c>{{nodes.x.output.artifacts[0].ref}}</c> works in an artifactRef binding as written.</summary>
+    /// <param name="reference">The reference text.</param>
+    /// <returns>The text without the prefix.</returns>
+    private static string StripScheme(string reference) =>
+        reference.StartsWith("artifact://", StringComparison.Ordinal) ? reference["artifact://".Length..] : reference;
+
+    /// <summary>Whether an artifact is one of this run's own (agent contracts: a result's artifact reference must name a real, reachable artifact, not a guessed or foreign id).</summary>
+    /// <param name="reader">Reads artifact metadata.</param>
+    /// <param name="attribution">The run's own project.</param>
+    /// <param name="tenantId">The run's tenant.</param>
+    /// <param name="runId">The current run.</param>
+    /// <param name="artifactId">The referenced artifact.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True only when the artifact is readable (Committed, not expired) and belongs to this tenant, this run and the run's project. Metadata only: the content is never read.</returns>
+    public static async Task<bool> IsRunArtifactAsync(IArtifactContentReader reader, IRunAttributionReader attribution, Guid tenantId, Guid runId, Guid artifactId, CancellationToken cancellationToken)
+    {
+        var metadata = await reader.FindReadableAsync(tenantId, artifactId, cancellationToken).ConfigureAwait(false);
+        if (metadata is null)
+        {
+            return false;
+        }
+
+        var run = await attribution.GetAsync(tenantId, runId, cancellationToken).ConfigureAwait(false);
+        return metadata.TenantId == tenantId && metadata.RunId == runId && metadata.ProjectId == run.ProjectId;
     }
 }

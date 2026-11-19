@@ -10,13 +10,14 @@ public static class OpenApiDocument
     {
         "/api/v1/health", "/api/v1/vendors", "/api/v1/vendors/{code}", "/api/v1/purchase-orders",
         "/api/v1/purchase-orders/{poNumber}", "/api/v1/purchase-orders/{poNumber}/receipts", "/api/v1/receipts/{receiptNo}",
-        "/api/v1/invoices/lookup",
+        "/api/v1/invoices/lookup", "/api/v1/payments", "/api/v1/payments/{idempotencyKey}",
     };
 
     private static Dictionary<string, object> Ref(string name) => new() { ["$ref"] = $"#/components/schemas/{name}" };
     private static Dictionary<string, object> Str(bool nullable = false) => nullable ? new() { ["type"] = "string", ["nullable"] = true } : new() { ["type"] = "string" };
     private static Dictionary<string, object> Num() => new() { ["type"] = "number" };
     private static Dictionary<string, object> Int() => new() { ["type"] = "integer" };
+    private static Dictionary<string, object> DateTimeSchema() => new() { ["type"] = "string", ["format"] = "date-time" };
     private static Dictionary<string, object> Date() => new() { ["type"] = "string", ["format"] = "date" };
     private static Dictionary<string, object> Arr(object items) => new() { ["type"] = "array", ["items"] = items };
 
@@ -95,6 +96,10 @@ public static class OpenApiDocument
             ["Receipt"] = Obj(("receiptNo", Str()), ("poNumber", Str()), ("receiptDate", Date()), ("lines", Arr(Ref("ReceiptLine")))),
             ["InvoiceLookup"] = Obj(("vendorCode", Str()), ("invoiceNumber", Str()), ("poNumber", Str(true)), ("invoiceDate", Date()),
                 ("amount", Num()), ("currency", Str()), ("status", Str())),
+            ["Payment"] = Obj(("invoiceNumber", Str()), ("vendorCode", Str()), ("poNumber", Str(true)), ("amount", Num()), ("currency", Str()),
+                ("decision", new Dictionary<string, object> { ["type"] = "string", ["enum"] = new[] { "auto_approved", "approved_after_review" } }),
+                ("decidedBy", Str()), ("decidedAt", DateTimeSchema()), ("runId", Str()), ("idempotencyKey", Str()), ("recordedAt", DateTimeSchema())),
+            ["PaymentPage"] = Page("Payment"),
             ["Health"] = Obj(("status", Str()), ("database", Str())),
         };
 
@@ -120,6 +125,10 @@ public static class OpenApiDocument
             ["/api/v1/invoices/lookup"] = Get("lookupInvoice", "Find an existing posted invoice by vendor code and invoice number",
                 new object[] { Param("vendor", "query", true, Str(), "Vendor code"), Param("number", "query", true, Str(), "Invoice number") },
                 Json("The existing invoice", Ref("InvoiceLookup")), notFound: true),
+            ["/api/v1/payments"] = Get("listPayments", "List approved payments written by the AP workflow (read only)",
+                paging.Append(Param("vendor", "query", false, Str(), "Vendor code filter")).ToArray(), Json("A page of approved payments", Ref("PaymentPage"))),
+            ["/api/v1/payments/{idempotencyKey}"] = Get("getPayment", "Get one approved payment by its idempotency key",
+                new object[] { Param("idempotencyKey", "path", true, Str(), "Idempotency key the writer used (at most 100 characters)") }, Json("The approved payment", Ref("Payment")), notFound: true),
         };
 
         return new Dictionary<string, object>

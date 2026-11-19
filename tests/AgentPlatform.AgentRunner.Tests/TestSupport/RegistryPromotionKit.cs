@@ -108,6 +108,34 @@ public sealed class RegistryPromotionKit : IAsyncDisposable
         return (workflowId, version.Value);
     }
 
+    /// <summary>Creates a workflow definition and saves a draft version with any graph (agent contracts: a chain of agent and data.transform nodes).</summary>
+    /// <param name="authorId">The maker.</param>
+    /// <param name="startNodeId">The start node id.</param>
+    /// <param name="nodes">The nodes: id, type and Properties bag.</param>
+    /// <param name="edges">The edges as (from, to) pairs, all Always edges.</param>
+    /// <returns>The workflow id and its draft version id.</returns>
+    public async Task<(Guid WorkflowId, Guid VersionId)> SaveGraphWorkflowAsync(
+        Guid authorId, string startNodeId, IReadOnlyList<(string Id, string Type, Dictionary<string, string> Properties)> nodes, IReadOnlyList<(string From, string To)> edges)
+    {
+        var workflowId = Guid.NewGuid();
+        _db.WorkflowDefinitions.Add(new WorkflowDefinitionRecord
+        {
+            WorkflowId = workflowId,
+            TenantId = new TenantId(_tenantId),
+            Name = $"graph-flow-{workflowId:N}",
+            CreatedBy = authorId,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync();
+
+        var graph = new WorkflowGraphDocument(
+            startNodeId,
+            nodes.Select(n => new GraphNode(n.Id, n.Type, n.Id, new Dictionary<string, string>(n.Properties))).ToArray(),
+            edges.Select(e => new GraphEdge($"{e.From}-{e.To}", e.From, e.To, EdgeConditionType.Always)).ToArray());
+        var version = await _store.SaveDraftAsync(new WorkflowId(workflowId), graph, new UserId(authorId));
+        return (workflowId, version.Value);
+    }
+
     /// <summary>Creates a workflow definition and saves a draft version with one toolkit.http node followed by an end node.</summary>
     /// <param name="authorId">The maker.</param>
     /// <param name="properties">The toolkit node's Properties bag.</param>

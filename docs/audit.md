@@ -21,7 +21,7 @@ One shared, append-only, tamper-evident audit store with one writer seam.
 | Secrets adapter | `src/Audit/AgentPlatform.Audit.SecretsAdapter` | Adapts the secrets seam's `ISecretAuditSink`, so Secrets and Audit do not depend on each other. |
 | Tests | `tests/AgentPlatform.Audit.Tests` plus host tests in the Broker, Platform API (WebApiGateway) and AgentRunner suites | Real SQL, real implementations. |
 
-Migration `0049_Audit_PlatformAudit.sql` creates schema `audit`, `audit.AuditEvents`, `audit.AuditPurgeAnchors`, the governed
+Migration `0050_Audit_PlatformAudit.sql` creates schema `audit`, `audit.AuditEvents`, `audit.AuditPurgeAnchors`, the governed
 procedure `audit.PurgeOldEvents`, the roles and the permission `audit.read`.
 
 ## 2. The writer API (what components call)
@@ -267,7 +267,7 @@ ship to a SIEM, point a collector at that file, or replace the `audit` target wi
 
 `GET /api/v1/audit/events` (a **user** route in the Platform API; never a service principal: they get 403).
 
-* Permission `audit.read`, seeded to the Admin persona by migration 0049 (by role name, in `tenancy.Permissions` and `tenancy.RolePermissions`);
+* Permission `audit.read`, seeded to the Admin persona by migration 0050 (by role name, in `tenancy.Permissions` and `tenancy.RolePermissions`);
   declared as `[AuthorizeCaller(PrincipalKind.User, "audit.read")]` like every other Admin route.
 * **Tenant isolation:** the tenant comes from the validated principal, never a parameter. The query always filters on that tenant id
   on the server: another tenant's rows and rows with no tenant are unreachable, whatever filters are sent.

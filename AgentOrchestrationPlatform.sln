@@ -270,6 +270,11 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Audit.SecretsAdapter", "src\Audit\AgentPlatform.Audit.SecretsAdapter\AgentPlatform.Audit.SecretsAdapter.csproj", "{AB0F413A-F542-4DD4-AE0F-ACE61A5AE4D6}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Audit.Tests", "tests\AgentPlatform.Audit.Tests\AgentPlatform.Audit.Tests.csproj", "{8FA8D135-56EB-4C33-BF80-F9B39F1E252A}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentContracts", "AgentContracts", "{4948DE3C-3BC2-4478-A8C8-D0D9EDBB40F5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentContracts.Domain", "src\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj", "{D37085EF-9567-47A2-B897-5930784CFC22}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentContracts.Tests", "tests\AgentPlatform.AgentContracts.Tests\AgentPlatform.AgentContracts.Tests.csproj", "{03341C4D-7669-4D5B-A3BD-4B765A1AF9B2}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -712,6 +717,14 @@ Global
 		{8FA8D135-56EB-4C33-BF80-F9B39F1E252A}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8FA8D135-56EB-4C33-BF80-F9B39F1E252A}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{8FA8D135-56EB-4C33-BF80-F9B39F1E252A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D37085EF-9567-47A2-B897-5930784CFC22}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D37085EF-9567-47A2-B897-5930784CFC22}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D37085EF-9567-47A2-B897-5930784CFC22}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D37085EF-9567-47A2-B897-5930784CFC22}.Release|Any CPU.Build.0 = Release|Any CPU
+		{03341C4D-7669-4D5B-A3BD-4B765A1AF9B2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{03341C4D-7669-4D5B-A3BD-4B765A1AF9B2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{03341C4D-7669-4D5B-A3BD-4B765A1AF9B2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{03341C4D-7669-4D5B-A3BD-4B765A1AF9B2}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7221462B-3316-0759-4B16-26DCA46C912E} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
@@ -843,5 +856,8 @@ Global
 		{6501D726-6D18-46BA-92AF-B93F14E49DDA} = {1F3FC2D4-C332-4935-A00B-8CF398144EE9}
 		{AB0F413A-F542-4DD4-AE0F-ACE61A5AE4D6} = {1F3FC2D4-C332-4935-A00B-8CF398144EE9}
 		{8FA8D135-56EB-4C33-BF80-F9B39F1E252A} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
+		{4948DE3C-3BC2-4478-A8C8-D0D9EDBB40F5} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{D37085EF-9567-47A2-B897-5930784CFC22} = {4948DE3C-3BC2-4478-A8C8-D0D9EDBB40F5}
+		{03341C4D-7669-4D5B-A3BD-4B765A1AF9B2} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 	EndGlobalSection
 EndGlobal

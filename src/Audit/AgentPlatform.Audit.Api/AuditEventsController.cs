@@ -1,7 +1,7 @@
 // File: AuditEventsController.cs
 // The Admin read API of the shared audit log:  GET /api/v1/audit/events
 //
-// Who: a USER with the audit.read permission (granted to the Admin persona by migration 0049; the permission machinery decides, no role name is checked
+// Who: a USER with the audit.read permission (granted to the Admin persona by migration 0050; the permission machinery decides, no role name is checked
 // here). The policy is a USER policy, so a service principal is refused (403) like on every other Admin route; a user without the permission gets 403.
 // What they see: ONLY their own tenant's rows. The tenant comes from the validated principal, never from a parameter; rows with no tenant (an
 // authentication failure that never got a tenant) and other tenants' rows are never returned, because the query is always filtered by that tenant id on the
@@ -254,6 +254,6 @@ public sealed class AuditEventsController : ControllerBase
 /// <summary>Permission codes of the audit component.</summary>
 public static class AuditPermissions
 {
-    /// <summary>Read the audit log of the caller's tenant (migration 0049; Admin).</summary>
+    /// <summary>Read the audit log of the caller's tenant (migration 0050; Admin).</summary>
     public const string Read = "audit.read";
 }

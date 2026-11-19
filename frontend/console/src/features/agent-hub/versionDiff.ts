@@ -61,7 +61,44 @@ export function diffLines(before: string, after: string): DiffLine[] {
 }
 
 /**
- * Lists the fields that differ between two agent versions, other than the instructions (those get a line diff).
+ * Puts a contract schema into one canonical text for comparing and showing.
+ * @param text The schema text, or null/blank for none.
+ * @returns "(no schema)" for none; pretty-printed JSON (two-space indent, keys in stored order) when the text parses, so formatting alone never shows as a change; otherwise the text as it is.
+ */
+export function normaliseSchema(text: string | null | undefined): string {
+  if (text === null || text === undefined || text.trim() === '') return '(no schema)';
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Diffs two contract schemas line by line.
+ * @param before The older schema text (null for none).
+ * @param after The newer schema text (null for none).
+ * @returns The line diff of the two normalised texts.
+ */
+export function schemaDiff(before: string | null | undefined, after: string | null | undefined): DiffLine[] {
+  return diffLines(normaliseSchema(before), normaliseSchema(after));
+}
+
+/**
+ * Summarises how a schema changed for the field table: the full text goes to the line diff.
+ * @param before The older text.
+ * @param after The newer text.
+ * @returns `{ from, to }` as short words (none, declared, changed), equal when nothing changed.
+ */
+function schemaSummary(before: string | null | undefined, after: string | null | undefined): { from: string; to: string } {
+  const a = normaliseSchema(before);
+  const b = normaliseSchema(after);
+  if (a === b) return { from: a === '(no schema)' ? 'none' : 'declared', to: a === '(no schema)' ? 'none' : 'declared' };
+  return { from: a === '(no schema)' ? 'none' : 'declared', to: b === '(no schema)' ? 'removed' : a === '(no schema)' ? 'declared' : 'changed' };
+}
+
+/**
+ * Lists the fields that differ between two agent versions, other than the instructions (those get a line diff). The two contract schemas appear as a one-word summary (none, declared, changed, removed); their full line diffs are `schemaDiff`.
  * @param from The older version.
  * @param to The newer version.
  * @param toolLabel Turns a tool version id into a readable label (name and version); unknown ids may return the id.
@@ -81,6 +118,8 @@ export function agentFieldChanges(from: AgentVersionDefinition, to: AgentVersion
   push('Max context tokens', from.maxContextTokens, to.maxContextTokens);
   push('Tool calls per response', from.maxToolCallsPerResponse, to.maxToolCallsPerResponse);
   push('Tool calls per run step', from.maxToolCallsPerNode, to.maxToolCallsPerNode);
+  push('Input schema', schemaSummary(from.inputSchemaJson, to.inputSchemaJson).from, schemaSummary(from.inputSchemaJson, to.inputSchemaJson).to);
+  push('Output schema', schemaSummary(from.outputSchemaJson, to.outputSchemaJson).from, schemaSummary(from.outputSchemaJson, to.outputSchemaJson).to);
   const before = new Set(from.toolVersionIds.map((id) => id.toLowerCase()));
   const after = new Set(to.toolVersionIds.map((id) => id.toLowerCase()));
   const added = to.toolVersionIds.filter((id) => !before.has(id.toLowerCase())).map(toolLabel);

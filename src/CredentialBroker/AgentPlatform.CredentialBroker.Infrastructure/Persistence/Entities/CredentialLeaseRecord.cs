@@ -1,5 +1,5 @@
 // File: CredentialLeaseRecord.cs
-// The EF Core mapped shape of security.CredentialLeases (migration 0048), this component's own table: one row per credential the Broker issued.
+// The EF Core mapped shape of security.CredentialLeases (migration 0049), this component's own table: one row per credential the Broker issued.
 // There is deliberately NO column for the credential value: the secret is delivered once in the lease response and never stored.
 
 namespace AgentPlatform.CredentialBroker.Infrastructure.Persistence.Entities;
@@ -13,7 +13,7 @@ public sealed class CredentialLeaseRecord
     /// <summary>The run the lease was issued for (FK to execution.RunHistory); null for a run-less probe lease (exactly one of RunId and ConnectionTestId is set).</summary>
     public Guid? RunId { get; set; }
 
-    /// <summary>The connection test a probe lease was issued for (no foreign key, see migration 0050); null for a run lease.</summary>
+    /// <summary>The connection test a probe lease was issued for (no foreign key, see migration 0051); null for a run lease.</summary>
     public Guid? ConnectionTestId { get; set; }
 
     /// <summary>The run's tenant (FK to tenancy.Tenants).</summary>

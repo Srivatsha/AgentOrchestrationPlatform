@@ -300,6 +300,41 @@ public sealed class RunStepDetailsTests
         Assert.Contains("\"ok\":1", details.Output);
     }
 
+    /// <summary>
+    /// Agent contracts (ADR 0002): an agent.invoke step whose output is a result envelope is redacted like any output. Secret-like VALUES and sensitive key NAMES inside
+    /// output.result (and the resolved typed input) are removed; the ordinary result fields a later binding reads, and the envelope's status, stay readable.
+    /// </summary>
+    [Fact]
+    public async Task GetStepDetails_AgentEnvelopeResult_IsRedacted_ButKeepsOrdinaryFields()
+    {
+        const string envelope = "{\"agentName\":\"extractor\",\"turnText\":\"Extracted.\",\"status\":\"needs_review\","
+            + "\"result\":{\"vendorName\":\"Acme\",\"total\":594,\"contactEmail\":\"jane@example.com\",\"apiKey\":\"key-ZZZ-0000-1111-2222\",\"note\":\"login password=Sup3r-Secret-Pw-9911 sent\"},"
+            + "\"summary\":\"Total differs; contact jane@example.com\",\"artifacts\":[],\"evidence\":[],\"issues\":[{\"code\":\"TOTAL_MISMATCH\",\"message\":\"Bearer abcdefgh12345678 was in the header\"}],\"confidence\":0.6}";
+        var props = new Dictionary<string, string>
+        {
+            ["AgentId"] = "x",
+            ["InputBindingsResolved"] = "{\"text\":\"token=tok3nvalue98765432 in the scanned page\"}",
+        };
+        var history = History(
+            Scheduled("extract", 1, Base + "00Z", properties: props, nodeType: "agent.invoke"),
+            Done(1, Base + "01Z", status: 0, output: envelope));
+        var (service, _, _, _) = Build(history);
+
+        var details = (await service.GetStepDetailsAsync(RunId.New(), new TenantId(Guid.NewGuid()), "extract", 1))!;
+        var everything = JsonSerializer.Serialize(details);
+
+        foreach (var secret in new[] { "jane@example.com", "key-ZZZ-0000-1111-2222", "Sup3r-Secret-Pw-9911", "abcdefgh12345678", "tok3nvalue98765432" })
+        {
+            Assert.DoesNotContain(secret, everything);
+        }
+
+        Assert.Contains("\"status\":\"needs_review\"", details.Output);
+        Assert.Contains("\"total\":594", details.Output);
+        Assert.Contains("\"vendorName\":\"Acme\"", details.Output);
+        Assert.Contains("TOTAL_MISMATCH", details.Output);
+        Assert.Contains("[REDACTED]", details.Output);
+    }
+
     /// <summary>A payload longer than the limit is redacted FIRST and then cut, so a secret the cut would have split is still gone, and the response says it was cut.</summary>
     [Fact]
     public async Task GetStepDetails_LongPayload_IsRedactedBeforeTheCut_AndFlagged()

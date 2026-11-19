@@ -62,7 +62,7 @@ public sealed class ServiceAccountsMigrationTests
         {
             "agent-runner|svc.approval-tasks.cancel-for-run",
             "agent-runner|svc.approval-tasks.create",
-            // build-connector-credentials (migration 0048): the Runner leases and revokes connector credentials at the Credential Broker; migration 0050 adds the run-less probe lease of a connection test.
+            // build-connector-credentials (migration 0049): the Runner leases and revokes connector credentials at the Credential Broker; migration 0051 adds the run-less probe lease of a connection test.
             "agent-runner|svc.credentials.lease",
             "agent-runner|svc.credentials.probe",
             "agent-runner|svc.credentials.revoke",

@@ -1,4 +1,4 @@
--- File: 0050_Security_ProbeLeases.sql
+-- File: 0051_Security_ProbeLeases.sql
 -- build-connector-credentials part 3: the credentialed "Test connection". A connection test has no run, so the Credential Broker's run-bound lease cannot serve it.
 -- Owner/Security Architect decision: a separate, tightly bounded run-less PROBE lease (POST /credentials/probe).
 --

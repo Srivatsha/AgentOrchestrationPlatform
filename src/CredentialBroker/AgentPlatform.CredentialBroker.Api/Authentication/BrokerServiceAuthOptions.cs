@@ -24,7 +24,7 @@ public static class BrokerPolicies
     public const string Probe = "BrokerProbe";
 }
 
-/// <summary>The service permission codes (rows of tenancy.ServicePermissions, seeded by migration 0048).</summary>
+/// <summary>The service permission codes (rows of tenancy.ServicePermissions, seeded by migration 0049).</summary>
 public static class BrokerPermissions
 {
     /// <summary>Lease a credential.</summary>

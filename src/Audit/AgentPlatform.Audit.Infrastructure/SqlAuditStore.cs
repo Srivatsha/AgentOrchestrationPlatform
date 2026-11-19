@@ -1,5 +1,5 @@
 // File: SqlAuditStore.cs
-// The SQL Server implementation of IAuditStore over audit.AuditEvents (migration 0049). The chain is Audit:ChainId (default 1, the one global chain).
+// The SQL Server implementation of IAuditStore over audit.AuditEvents (migration 0050). The chain is Audit:ChainId (default 1, the one global chain).
 //
 // Appending (the chain). Every append runs in ONE transaction: take the chain lock (sp_getapplock, Exclusive, owner Transaction, key "audit-chain-<id>"),
 // read the chain head (the newest row, else the purge anchor, else genesis), compute Sequence = head + 1 and Hash over (head hash || the row), INSERT,

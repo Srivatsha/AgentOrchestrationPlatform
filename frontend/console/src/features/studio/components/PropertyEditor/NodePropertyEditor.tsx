@@ -15,11 +15,16 @@ import { useRef, type ChangeEvent } from 'react';
 import type { IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
 import type { IToolCatalogClient } from '@/shared/api/IToolCatalogClient';
 import type { AssetSummary } from '@/shared/api/IAssetClient';
+import { SchemaEditor } from '@/shared/schema/SchemaEditor';
+import type { AgentContracts } from '../../domain/dataMapping/agentContracts';
 import { findBindingReferences } from '../../domain/dataMapping/bindingSyntax';
+import { parseMapping } from '../../domain/dataMapping/transformMapping';
+import { AGENT_VERSION_ID_KEY } from '../../domain/nodeTypes/agentInvokeNodeType';
 import { validateNodeBindings } from '../../domain/dataMapping/validateBindings';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../../domain/types';
+import { AgentInputEditor } from './AgentInputEditor';
 import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
 import { ConnectorOperationPicker } from './ConnectorOperationPicker';
@@ -50,6 +55,8 @@ export interface NodePropertyEditorProps {
   readonly toolCatalog?: IToolCatalogClient;
   /** The selected project, so the tool picker lists that project's tools plus tenant-wide ones. */
   readonly projectId?: string | null;
+  /** The pinned agent versions' input and output schemas: typed binding paths, the typed input rows and type checks. Absent means schemas are not known. */
+  readonly agentContracts?: AgentContracts;
 }
 
 /** What the data-flow helpers (picker, credential-scope chooser) need, bundled so EditableField's props stay small. */
@@ -60,6 +67,7 @@ interface DataFlowContext {
   readonly agentCatalog?: IAgentCatalogClient;
   readonly toolCatalog?: IToolCatalogClient;
   readonly projectId?: string | null;
+  readonly agentContracts?: AgentContracts;
 }
 
 /** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
@@ -87,6 +95,8 @@ function EditableField({
   readonly dataFlow: DataFlowContext;
 }) {
   const inputId = `prop-${node.nodeId}-${key}`;
+  // Declared before any early return: whether a picker or typed editor takes over can change while the field stays mounted (a catalog read finishing), and hooks must run in the same order every render.
+  const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   // A property declared with a catalog picker is edited by AgentPinPicker (the agent field renders both
   // choosers; the version field is owned by it). Keyed on the schema hint, never on the node type.
   if ((field.picker === 'agent' || field.picker === 'agentVersion') && dataFlow.agentCatalog) {
@@ -99,8 +109,20 @@ function EditableField({
   if (field.picker === 'toolArguments' && dataFlow.toolCatalog) {
     return <ToolArgumentsEditor node={node} toolCatalog={dataFlow.toolCatalog} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} />;
   }
+  // The typed agent input rows, when the pinned version declares an input schema; otherwise this property is shown as plain JSON text.
+  if (field.picker === 'agentInput') {
+    const versionId = (node.properties[AGENT_VERSION_ID_KEY] ?? '').trim().toLowerCase();
+    const inputSchemaJson = versionId === '' ? null : dataFlow.agentContracts?.get(versionId)?.inputSchemaJson ?? null;
+    if (inputSchemaJson && inputSchemaJson.trim() !== '') {
+      return <AgentInputEditor node={node} inputSchemaJson={inputSchemaJson} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
+    }
+  }
+  // A JSON Schema property gets the form-and-JSON schema editor (Map Data's output schema).
+  if (field.format === 'jsonSchema') {
+    return <SchemaEditor idPrefix={`prop-${node.nodeId}-${key}`} label={field.title} value={node.properties[key] ?? ''} onChange={(text) => onPropertyChange(key, text)} hint={field.description} />;
+  }
   const currentValue = node.properties[key] ?? field.default ?? '';
-  const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const jsonProblem = field.format === 'json' && currentValue.trim() !== '' ? jsonObjectProblem(currentValue) : null;
   const showPicker = field.bindable === true && dataFlow.graph !== undefined && dataFlow.registry !== undefined;
   const credentialAssets = (dataFlow.assets ?? []).filter((a) => a.assetTypeName === 'Credential' && a.credentialScopeName);
 
@@ -137,11 +159,11 @@ function EditableField({
         <textarea
           id={inputId}
           value={currentValue}
-          className={className}
+          className={field.format === 'json' ? `${className} font-mono` : className}
           ref={(el) => {
             textRef.current = el;
           }}
-          rows={4}
+          rows={field.format === 'json' ? 8 : 4}
           spellCheck={false}
           onChange={(e: ChangeEvent<HTMLTextAreaElement>) => onPropertyChange(key, e.target.value)}
         />
@@ -163,6 +185,7 @@ function EditableField({
           registry={dataFlow.registry!}
           nodeId={node.nodeId}
           assets={dataFlow.assets}
+          contracts={dataFlow.agentContracts}
           describedBy={inputId}
           onInsert={insertBinding}
         />
@@ -188,9 +211,24 @@ function EditableField({
           <p className="text-[10px] text-ink-muted">Only the asset&apos;s scope name is stored. The secret is checked out by the Credential Broker at run time and is never shown or substituted into a value.</p>
         </div>
       )}
+      {jsonProblem && (
+        <p className="text-xs px-2 py-1 rounded-sm bg-danger-tint text-danger" role="alert" data-testid={`prop-${node.nodeId}-${key}-json-problem`}>
+          {jsonProblem}
+        </p>
+      )}
       {field.description && <p className="text-xs text-ink-muted">{field.description}</p>}
     </div>
   );
+}
+
+/**
+ * Checks that a JSON-valued property holds a JSON object.
+ * @param text The property value.
+ * @returns A sentence for text that is not a JSON object, or null when it is one. Binding text inside the strings is fine; only the JSON shape is checked.
+ */
+function jsonObjectProblem(text: string): string | null {
+  const parsed = parseMapping(text);
+  return parsed.ok ? null : parsed.error;
 }
 
 /**
@@ -241,12 +279,12 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId }: NodePropertyEditorProps) {
-  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId };
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts }: NodePropertyEditorProps) {
+  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);
-  const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key) ?? true));
+  const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key, { agentContracts }) ?? true));
   const hasConnectorPicker = Object.values(schema).some((field) => field.picker === 'connector');
   const inputFields = entries.filter(([, field]) => field.role === 'input');
   const configFields = entries.filter(([, field]) => field.role === 'config');

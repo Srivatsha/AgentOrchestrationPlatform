@@ -1,4 +1,4 @@
--- File: 0049_Audit_PlatformAudit.sql
+-- File: 0050_Audit_PlatformAudit.sql
 -- build-connector-credentials part 1b (Tier 10), owner requirement 2026-11-18: "Make sure extensive audit logs are written. Capture the caller, called IP,
 -- machine name, caller identity and other additional fields." A SHARED, platform-wide, append-only audit store (docs/audit.md). This chunk uses it on the
 -- credential paths; build-platform-audit moves the other components onto it.

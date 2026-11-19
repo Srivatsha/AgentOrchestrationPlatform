@@ -3,8 +3,9 @@
     Resets the AP demo lab to its freshly seeded state and leaves it running. DEVELOPMENT ONLY.
 .DESCRIPTION
     File: demo-lab-reset.ps1. Steps: delete all mail through the mail server API (restarting the container if that
-    fails); delete the portal invoice folders and the sent folder; reseed DemoLabErp with --reset (the read-only login is
-    kept; the ERP API reads live data so it needs no restart).
+    fails), for both mailboxes (ap-invoices and ap-notifications); delete the portal invoice folders and the sent folder;
+    reseed DemoLabErp with --reset (empties ap.ApprovedPayments too), then re-apply the read-only and payments-writer logins
+    (the ERP API reads live data so it needs no restart).
 .PARAMETER UseContainerSql
     The lab uses the SQL container instead of .\SRI.
 #>
@@ -25,8 +26,10 @@ function Clear-LabFolder {
 }
 
 Write-Step "repo root: $script:RepoRoot"
-if (Wait-Port -Port 6627 -TimeoutSec 5) {
-    if (Clear-MailMessages) { Write-Step "mail cleared (inbox now $(Get-MailCount))" }
+if (Wait-Port -Port $script:MailUiPort -TimeoutSec 5) {
+    $okInbox = Clear-MailMessages
+    $okNotify = Clear-MailMessages -Mailbox 'ap-notifications'
+    if ($okInbox -and $okNotify) { Write-Step "mail cleared (inbox now $(Get-MailCount), notifications now $(Get-MailCount -Mailbox 'ap-notifications'))" }
     else {
         Write-Step 'mail delete-all failed, restarting the mail container'
         Invoke-LabCompose -Profiles @('demo-lab') -ComposeArgs @('restart', 'demolab-mail')
@@ -41,7 +44,17 @@ Assert-LabDatabase $script:DatabaseName
 $admin = Get-AdminConnection -UseContainerSql:$UseContainerSql -Database $script:DatabaseName
 Write-Step 'reseeding the ERP database (--reset)'
 # The admin connection goes to the tool through the environment, not the command line (which other processes can read).
+$secrets = Read-LabEnv
 $prevAdmin = $env:DEMOLAB_ERP_ADMIN_CONNECTION
+$prevReader = $env:DEMOLAB_READER_PASSWORD
+$prevWriter = $env:DEMOLAB_PAYMENTS_WRITER_PASSWORD
 $env:DEMOLAB_ERP_ADMIN_CONNECTION = $admin
-try { Invoke-LabTool 'erp-db' @('seed', '--reset') } finally { $env:DEMOLAB_ERP_ADMIN_CONNECTION = $prevAdmin }
+try {
+    Invoke-LabTool 'erp-db' @('seed', '--reset')
+    # Re-apply both logins: idempotent, and it recreates ap.ApprovedPayments' grants if the schema was reset.
+    $env:DEMOLAB_READER_PASSWORD = $secrets['DEMOLAB_READER_PASSWORD']
+    Invoke-LabTool 'erp-db' @('readonly-login')
+    $env:DEMOLAB_PAYMENTS_WRITER_PASSWORD = $secrets['DEMOLAB_PAYMENTS_WRITER_PASSWORD']
+    Invoke-LabTool 'erp-db' @('payments-login')
+} finally { $env:DEMOLAB_ERP_ADMIN_CONNECTION = $prevAdmin; $env:DEMOLAB_READER_PASSWORD = $prevReader; $env:DEMOLAB_PAYMENTS_WRITER_PASSWORD = $prevWriter }
 Write-Step 'reset complete; the lab is still running'

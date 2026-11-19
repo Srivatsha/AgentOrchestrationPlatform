@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentCatalogDetail } from '@/shared/api/IAgentCatalogClient';
 import type { WorkflowGraph } from '../domain/types';
-import { computeAgentVersionPins } from './useAgentVersionPins';
+import { computeAgentContracts, computeAgentVersionPins } from './useAgentVersionPins';
 
 const A = '11111111-1111-1111-1111-111111111111';
 const V1 = '22222222-2222-2222-2222-222222222221';
@@ -40,5 +40,27 @@ describe('computeAgentVersionPins', () => {
   it('treats an agent the catalog says is gone as not-found, and an unloaded agent as unknown', () => {
     expect(computeAgentVersionPins(graphOf(V1), new Map([[A, null]])).get(V1)).toBe('not-found');
     expect(computeAgentVersionPins(graphOf(V1), new Map()).size).toBe(0);
+  });
+});
+
+describe('computeAgentContracts', () => {
+  const withSchemas: AgentCatalogDetail = {
+    ...detail,
+    versions: [
+      { ...detail.versions[0], inputSchemaJson: '{"type":"object"}', outputSchemaJson: '{"type":"object","properties":{"x":{"type":"string"}}}' },
+      detail.versions[1],
+    ],
+  };
+
+  it('reads each pinned version\'s schemas, null for a version that declares none, keyed by lower-case id', () => {
+    const contracts = computeAgentContracts(graphOf(V1.toUpperCase(), V2), new Map([[A, withSchemas]]));
+    expect(contracts.get(V1)).toEqual({ inputSchemaJson: '{"type":"object"}', outputSchemaJson: '{"type":"object","properties":{"x":{"type":"string"}}}' });
+    expect(contracts.get(V2)).toEqual({ inputSchemaJson: null, outputSchemaJson: null });
+  });
+
+  it('leaves out a missing version, a missing agent and an agent that is not loaded (unknown, never guessed)', () => {
+    expect(computeAgentContracts(graphOf(MISSING), new Map([[A, withSchemas]])).size).toBe(0);
+    expect(computeAgentContracts(graphOf(V1), new Map([[A, null]])).size).toBe(0);
+    expect(computeAgentContracts(graphOf(V1), new Map()).size).toBe(0);
   });
 });

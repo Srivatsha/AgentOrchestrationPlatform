@@ -94,6 +94,17 @@ api.MapGet("/invoices/lookup", async (string? vendor, string? number) =>
     return await repo.LookupInvoiceAsync(vendor, number) is { } inv ? Results.Ok(inv) : Results.Problem(title: "Invoice not found", statusCode: 404);
 });
 
+api.MapGet("/payments", async (HttpRequest r, string? vendor) =>
+{
+    var (page, size, err) = Paging(r);
+    return err ?? Results.Ok(await repo.ListPaymentsAsync(vendor, page, size));
+});
+api.MapGet("/payments/{idempotencyKey}", async (string idempotencyKey) =>
+{
+    if (idempotencyKey.Length > 100) return Results.Problem(title: "Bad request", detail: "idempotencyKey must be at most 100 characters.", statusCode: 400);
+    return await repo.GetPaymentAsync(idempotencyKey) is { } pay ? Results.Ok(pay) : Results.Problem(title: "Payment not found", statusCode: 404);
+});
+
 app.MapGet("/openapi.json", (HttpRequest r) => Results.Json(OpenApiDocument.Build(configuredUrl)));
 
 app.Run();

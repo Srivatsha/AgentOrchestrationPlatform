@@ -1,6 +1,6 @@
 // File: ErpSeeder.cs. Applies the demo lab ERP schema and bulk-loads the deterministic data set into the lab database
 // the supplied connection string names (only DemoLabErp or DemoLabErpTest_*; anything else is refused). Also creates the
-// read-only login. Development only.
+// read-only login and the payments writer login. Development only.
 using System.Data;
 using System.Reflection;
 using Microsoft.Data.SqlClient;
@@ -12,10 +12,13 @@ public static class ErpSeeder
 {
     /// <summary>
     /// Creates the schema (idempotent) and loads the data.
-    /// Steps: refuse any database but the lab one (by name, then by DB_NAME()); optional reset (drop lab tables only); run 001_schema.sql; if the Vendors table is already populated skip
-    /// loading, otherwise generate the data set from the seed and bulk-insert in foreign-key order inside one transaction.
+    /// Steps: refuse any database but the lab one (by name, then by DB_NAME()); optional reset (drop lab tables only); run 001_schema.sql
+    /// and 002_payments_sink.sql (the ap.ApprovedPayments result sink); if the Vendors table is already populated skip the base load,
+    /// otherwise generate the data set from the seed and bulk-insert in foreign-key order inside one transaction; then, when the lab
+    /// extras (partial, foreign-currency and multi-page purchase orders) are missing, add them the same way. Existing rows are never
+    /// changed, so a database seeded before the extras existed is simply topped up.
     /// </summary>
-    /// <returns>True when data was loaded, false when the database was already seeded.</returns>
+    /// <returns>True when any data was loaded, false when the database was already fully seeded.</returns>
     public static async Task<bool> SeedAsync(string connectionString, bool reset, int seed = ErpDataGenerator.DefaultSeed)
     {
         EnsureLabDatabaseName(new SqlConnectionStringBuilder(connectionString).InitialCatalog);
@@ -24,12 +27,38 @@ public static class ErpSeeder
         await EnsureConnectedToLabDatabaseAsync(conn);
         if (reset) await RunScriptAsync(conn, "sql.000_reset.sql");
         await RunScriptAsync(conn, "sql.001_schema.sql");
+        await RunScriptAsync(conn, "sql.002_payments_sink.sql");
 
+        var loaded = false;
         await using (var count = new SqlCommand("SELECT COUNT(*) FROM erp.Vendors", conn))
-            if ((int)(await count.ExecuteScalarAsync())! > 0) return false;
+            if ((int)(await count.ExecuteScalarAsync())! == 0)
+            {
+                await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+                await LoadSet(conn, tx, ErpDataGenerator.Generate(seed));
+                await tx.CommitAsync();
+                loaded = true;
+            }
 
-        var data = ErpDataGenerator.Generate(seed);
-        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+        await using (var marker = new SqlCommand("SELECT COUNT(*) FROM erp.PurchaseOrders WHERE PoNumber = @po", conn))
+        {
+            marker.Parameters.AddWithValue("@po", ErpDataGenerator.ExtrasMarkerPo);
+            if ((int)(await marker.ExecuteScalarAsync())! == 0)
+            {
+                await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+                await LoadSet(conn, tx, ErpDataGenerator.GenerateLabExtras(seed));
+                await tx.CommitAsync();
+                loaded = true;
+            }
+        }
+        return loaded;
+    }
+
+    /// <summary>
+    /// Bulk-inserts every table of a generated data set (children after parents), skipping empty tables.
+    /// Steps: one Load call per table with its column projections, all inside the caller's transaction.
+    /// </summary>
+    private static async Task LoadSet(SqlConnection conn, SqlTransaction tx, ErpDataSet data)
+    {
         await Load(conn, tx, "erp.Vendors", data.Vendors,
             ("VendorId", typeof(int), v => v.VendorId), ("Code", typeof(string), v => v.Code), ("Name", typeof(string), v => v.Name),
             ("TaxId", typeof(string), v => v.TaxId), ("AddressLine1", typeof(string), v => v.AddressLine1), ("City", typeof(string), v => v.City),
@@ -56,8 +85,6 @@ public static class ErpSeeder
             ("InvoiceId", typeof(int), i => i.InvoiceId), ("VendorId", typeof(int), i => i.VendorId), ("InvoiceNumber", typeof(string), i => i.InvoiceNumber),
             ("PoId", typeof(int), i => i.PoId), ("InvoiceDate", typeof(DateTime), i => i.InvoiceDate), ("Amount", typeof(decimal), i => i.Amount),
             ("Currency", typeof(string), i => i.Currency), ("Status", typeof(string), i => i.Status));
-        await tx.CommitAsync();
-        return true;
     }
 
     /// <summary>
@@ -66,15 +93,44 @@ public static class ErpSeeder
     /// the template token, run in batches.
     /// Requires an admin connection (server-level CREATE LOGIN).
     /// </summary>
-    public static async Task CreateReadOnlyLoginAsync(string adminConnectionString, string password)
+    public static async Task CreateReadOnlyLoginAsync(string adminConnectionString, string password, string loginName = ReaderLogin)
     {
         if (password.Length < 12 || password.IndexOfAny(new[] { '\'', '"', ';', '\\', '{', '}' }) >= 0)
             throw new ArgumentException("DEMOLAB_READER_PASSWORD must be at least 12 characters and contain none of ' \" ; \\ { }.");
+        // loginName is validated like the writer's: the fixed name or a test-suffixed one, so a side-port lab never alters the real login.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(loginName, "^demolab_reader(_test_[a-z0-9]{1,12})?$"))
+            throw new ArgumentException("Login name must be demolab_reader or demolab_reader_test_<1-12 lowercase letters or digits>.");
         EnsureLabDatabaseName(new SqlConnectionStringBuilder(adminConnectionString).InitialCatalog);
         await using var conn = new SqlConnection(adminConnectionString);
         await conn.OpenAsync();
         await EnsureConnectedToLabDatabaseAsync(conn);
-        await RunScriptAsync(conn, "sql.003_readonly_login.sql", ("{{READER_PASSWORD}}", password));
+        await RunScriptAsync(conn, "sql.003_readonly_login.sql", ("{{READER_LOGIN}}", loginName), ("{{READER_PASSWORD}}", password));
+    }
+
+    /// <summary>The login name the lab uses for the read-only ERP reader.</summary>
+    public const string ReaderLogin = "demolab_reader";
+
+    /// <summary>The login name the lab uses for the payments sink writer.</summary>
+    public const string PaymentsWriterLogin = "demolab_payments_writer";
+
+    /// <summary>
+    /// Creates (or updates the password of) the payments writer login and user, and sets its permissions in the lab database.
+    /// Steps: reject passwords with quote characters or under 12 chars; allow only the fixed login name or a test-suffixed one
+    /// (demolab_payments_writer_test_ plus 1 to 12 lowercase letters or digits, used by tests so the real login is never touched);
+    /// refuse any database but the lab one; substitute the template tokens; run in batches. Requires an admin connection.
+    /// </summary>
+    public static async Task CreatePaymentsWriterLoginAsync(string adminConnectionString, string password, string loginName = PaymentsWriterLogin)
+    {
+        if (password.Length < 12 || password.IndexOfAny(new[] { '\'', '"', ';', '\\', '{', '}' }) >= 0)
+            throw new ArgumentException("DEMOLAB_PAYMENTS_WRITER_PASSWORD must be at least 12 characters and contain none of ' \" ; \\ { }.");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(loginName, "^demolab_payments_writer(_test_[a-z0-9]{1,12})?$"))
+            throw new ArgumentException("Login name must be demolab_payments_writer or demolab_payments_writer_test_<1-12 lowercase letters or digits>.");
+        EnsureLabDatabaseName(new SqlConnectionStringBuilder(adminConnectionString).InitialCatalog);
+        await using var conn = new SqlConnection(adminConnectionString);
+        await conn.OpenAsync();
+        await EnsureConnectedToLabDatabaseAsync(conn);
+        await RunScriptAsync(conn, "sql.002_payments_sink.sql");
+        await RunScriptAsync(conn, "sql.004_payments_writer_login.sql", ("{{WRITER_LOGIN}}", loginName), ("{{WRITER_PASSWORD}}", password));
     }
 
     /// <summary>

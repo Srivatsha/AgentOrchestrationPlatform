@@ -22,10 +22,26 @@
 //
 // IDEMPOTENCY: not idempotent, for the same reason harness.turn and toolkit.http are not: a crash before
 // DTF records this activity's result re-runs the agent (and its tool calls) on replay.
+//
+// AGENT CONTRACTS (ADR 0002). A version may carry an input schema and an output schema (both immutable once published, read from the pinned version row, so a
+// resumed or replayed run keeps the schemas it was pinned to and never a later draft's):
+//   INPUT   an agent with an input schema takes its input from the node's InputBindings (a JSON mapping of field name to binding or literal; the orchestrator
+//           resolves the bindings), or from a TaskInput that is a JSON object. It is validated against the schema BEFORE the model is called: a mismatch is a
+//           Validation failure (never retried) with zero model calls. The model then receives the validated JSON as the user message and nothing else changes.
+//   OUTPUT  an agent with an output schema gets a final built-in submit_result tool (the shared envelope with the output schema inside "result"). Its turn ends
+//           only on submit_result: the Harness validates the envelope (and that each artifact reference names one of this run's artifacts), gives the model ONE repair
+//           attempt with the problems, then ends the run Validation (not retried). submit_result counts toward the tool-call caps and the iteration limit.
+//   The node output exposes the envelope as output.status, result, summary, artifacts, evidence, issues and confidence (model-reported, not calibrated), so a
+//   binding like {{nodes.x.output.result.total}} works. needs_review is a SUCCESSFUL step with output.status = needs_review (authors branch on it explicitly; there
+//   is no automatic routing). status = failed maps to the ToolFailure category. Artifacts travel by reference only; their contents never reach the model.
+//   An agent WITHOUT an output schema keeps the free-text ending exactly; its output gains status = succeeded, text and result = { text } (fields are added, none renamed).
+//   The result is never logged here; the Gateway redacts the node output in step details like any output.
 namespace AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.AgentContracts;
 using AgentPlatform.AgentHarness.Application.Dtos;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Domain.ValueObjects;
@@ -59,6 +75,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     private readonly AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader? _artifactReader;
     private readonly IRunAttributionReader? _runAttribution;
     private readonly ReadDocumentRuntime? _documentRuntime;
+    private readonly IJsonSchemaValidator _schemas;
 
     /// <summary>Creates the executor.</summary>
     /// <param name="loader">Loads the pinned agent version through the catalog read contracts.</param>
@@ -71,6 +88,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <param name="artifactReader">Reads artifacts for read_artifact (null: read_artifact is never offered).</param>
     /// <param name="runAttribution">The run's own project, for read_artifact's same-project rule.</param>
     /// <param name="documentRuntime">The built-in document reader (null: a Documents tool is refused with DOCUMENT_RUNTIME_UNAVAILABLE).</param>
+    /// <param name="schemas">The JSON Schema validator for contract schemas (null: the shared BCL validator).</param>
     public AgentInvokeNodeExecutor(
         PinnedAgentLoader loader,
         IAgentHarness harness,
@@ -81,8 +99,10 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         DefinitionToolRuntime? definitionRuntime = null,
         AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader? artifactReader = null,
         IRunAttributionReader? runAttribution = null,
-        ReadDocumentRuntime? documentRuntime = null)
+        ReadDocumentRuntime? documentRuntime = null,
+        IJsonSchemaValidator? schemas = null)
     {
+        _schemas = schemas ?? JsonSchemaValidator.Default;
         _documentRuntime = documentRuntime;
         _definitionRuntime = definitionRuntime;
         _artifactReader = artifactReader;
@@ -141,6 +161,23 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, "The agent's MaxContextTokens is too small to run.");
         }
 
+        // Agent contracts: the typed input is validated against the pinned input schema BEFORE anything else happens, so a mismatch costs no model call.
+        string? structuredInput = null;
+        if (agent.InputSchemaJson is not null)
+        {
+            var inputFailure = TryBuildStructuredInput(options, agent.InputSchemaJson, out structuredInput);
+            if (inputFailure is not null)
+            {
+                _logger.LogWarning("Node {NodeId}: the bound input does not satisfy agent version {AgentVersionId}'s input schema; no model call was made.", context.NodeId, options.AgentVersionId);
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, inputFailure);
+            }
+        }
+        else if (options.InputBindings is not null || options.InputBindingsResolved is not null)
+        {
+            return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation,
+                "InputBindings can only be used with an agent version that has an input schema; this version has none. Use TaskInput.");
+        }
+
         var reserved = Math.Clamp(version.MaxContextTokens / 4, 1, 1000);
         var budget = TokenBudget.Create(version.MaxContextTokens, reserved);
         var schemas = agent.Tools.Select(BuildSchema).ToList();
@@ -168,8 +205,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
 
         var documentContext = _documentRuntime is null ? null : new DocumentRunContext(context.TenantId, _documentRuntime);
         var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext, documentContext);
-        var taskInput = options.TaskInput ?? context.PreviousOutputPayloadJson ?? string.Empty;
-        if (AgentPlatform.WorkflowRegistry.Application.Validation.ArtifactBindingRule.IsArtifactRef(taskInput))
+        var taskInput = structuredInput ?? options.TaskInput ?? context.PreviousOutputPayloadJson ?? string.Empty;
+        if (structuredInput is null && AgentPlatform.WorkflowRegistry.Application.Validation.ArtifactBindingRule.IsArtifactRef(taskInput))
         {
             // The artifactRef input binding (D9, C44): resolved here, inside the activity, to the summary only. The content never enters history.
             string? summary = null;
@@ -186,17 +223,43 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             taskInput = summary;
         }
 
+        // Agent contracts: an agent with an output schema ends its turn only on the built-in submit_result tool (always the last tool offered).
+        var systemInstructions = version.SystemInstructions;
+        HarnessResultSubmission? submission = null;
+        if (agent.OutputSchemaJson is { } outputSchema)
+        {
+            if (agent.Tools.Any(t => string.Equals(t.Definition.ToolName, ResultEnvelopeSchema.ToolName, StringComparison.Ordinal)))
+            {
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation,
+                    $"The agent pins a tool named '{ResultEnvelopeSchema.ToolName}', which is reserved for the built-in result tool of an agent with an output schema.");
+            }
+
+            using var submitSchema = JsonDocument.Parse(ResultEnvelopeSchema.BuildSubmitInputSchema(outputSchema));
+            schemas.Add(JsonSerializer.Serialize(new
+            {
+                name = ResultEnvelopeSchema.ToolName,
+                description = ResultEnvelopeSchema.ToolDescription,
+                input_schema = submitSchema.RootElement
+            }));
+            systemInstructions += "\n\nOutput contract: when you have finished, call the " + ResultEnvelopeSchema.ToolName
+                + " tool exactly once with your result, and never answer in plain text. Use other tools first if you need them. "
+                + "Refer to files or data sets only by artifact reference, never by pasting their contents.";
+            submission = new HarnessResultSubmission(
+                ResultEnvelopeSchema.ToolName,
+                (json, token) => ValidateSubmissionAsync(context, outputSchema, json, token));
+        }
+
         var request = new HarnessRequest(
             RunId: context.RunId,
             NodeId: context.NodeId,
             TenantId: context.TenantId,
-            SystemInstructions: version.SystemInstructions,
+            SystemInstructions: systemInstructions,
             TaskInput: taskInput,
             ToolSchemas: schemas,
             Budget: budget,
             Agent: new HarnessAgentOptions(
                 binding, version.ModelAlias, version.MaxIterations,
-                agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode));
+                agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode, submission));
 
         HarnessResult result;
         try
@@ -213,9 +276,34 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             return NodeResult.Failed(context.NodeId, NodeErrorCategory.Unknown, "The agent run failed unexpectedly.");
         }
 
-        var output = BuildOutput(options, version.AgentName, version.VersionNumber, result);
+        // Agent contracts: the envelope the node exposes. A submitted (already validated) envelope for an agent with an output schema; a synthesized
+        // succeeded { text } envelope for a free-text agent that answered; none when the run did not produce an answer.
+        AgentResultEnvelope? envelope = null;
+        if (result.Outcome == HarnessOutcome.ResultSubmitted && result.SubmittedResultJson is not null)
+        {
+            envelope = AgentResultEnvelope.Parse(result.SubmittedResultJson);
+        }
+        else if (result.Outcome == HarnessOutcome.FinalAnswer && agent.OutputSchemaJson is null)
+        {
+            envelope = AgentResultEnvelope.FromText(result.FinalAnswerText ?? string.Empty);
+        }
+
+        var output = BuildOutput(options, version.AgentName, version.VersionNumber, result, envelope, result.Outcome == HarnessOutcome.ResultInvalid ? result.ResultErrors : null);
         switch (result.Outcome)
         {
+            case HarnessOutcome.ResultInvalid:
+                // The same Validation category as an exhausted loop: running the agent again would bill the model again for the same contract breach.
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation,
+                    $"The agent's result did not satisfy its output contract after one repair attempt ({result.ResultErrors?.Count ?? 0} problem(s); see validationErrors in the step output); the node was not retried.", output);
+            case HarnessOutcome.ResultSubmitted when envelope is not null && envelope.Status == AgentResultEnvelope.Statuses.Failed:
+                _logger.LogInformation("Node {NodeId}: agent {AgentName} v{VersionNumber} reported status failed ({IssueCount} issue(s)).", context.NodeId, version.AgentName, version.VersionNumber, envelope.Issues.Count);
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.ToolFailure,
+                    "The agent reported that it could not complete its task (status failed); its summary and issues are in the step output.", output);
+            case HarnessOutcome.ResultSubmitted:
+                _logger.LogInformation(
+                    "Node {NodeId}: agent {AgentName} v{VersionNumber} submitted a result with status {ResultStatus} in {Iterations} iteration(s).",
+                    context.NodeId, version.AgentName, version.VersionNumber, envelope?.Status, result.IterationsUsed);
+                return NodeResult.Succeeded(context.NodeId, output, Cap(envelope?.Summary ?? string.Empty));
             case HarnessOutcome.MaxIterationsExceeded:
                 // Validation is never retried (ExecuteWithPolicyAsync and NodeExecutionActivity): running the same loop
                 // again would exhaust the same iterations or tool-call caps and bill the model again.
@@ -256,9 +344,23 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <param name="versionNumber">The pinned version number.</param>
     /// <param name="result">The Harness result.</param>
     /// <returns>The JSON text.</returns>
-    private string BuildOutput(AgentInvokeNodeOptions options, string agentName, int versionNumber, HarnessResult result)
+    /// <param name="envelope">The agent's envelope (submitted, or synthesized for a free-text answer), or null when the run produced no answer.</param>
+    /// <param name="validationErrors">The problems of the last rejected submission (a contract failure), or null.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Record the tool calls as before (capped and redacted); the built-in submit_result call is left out, because its arguments ARE the result and are exposed below.
+    /// 2. Write the existing members unchanged: agent identity, turnText (the summary for an envelope that was submitted), iteration and call counts.
+    /// 3. Add, only when there is an envelope: status, result, summary, artifacts, evidence, issues and confidence (and text for a free-text answer), so a
+    ///    binding like {{nodes.x.output.result.total}} resolves. Members are added, never renamed.
+    /// 4. Add validationErrors (capped lines) for a contract failure.
+    /// </remarks>
+    private string BuildOutput(
+        AgentInvokeNodeOptions options, string agentName, int versionNumber, HarnessResult result, AgentResultEnvelope? envelope = null, IReadOnlyList<string>? validationErrors = null)
     {
-        var calls = (result.ToolCalls ?? Array.Empty<HarnessToolCallRecord>())
+        var records = (result.ToolCalls ?? Array.Empty<HarnessToolCallRecord>())
+            .Where(c => !string.Equals(c.ToolName, ResultEnvelopeSchema.ToolName, StringComparison.Ordinal) || result.Outcome is HarnessOutcome.FinalAnswer)
+            .ToList();
+        var calls = records
             .Take(MaxRecordedCalls)
             .Select(c => new
             {
@@ -270,18 +372,166 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             })
             .ToList();
 
-        return JsonSerializer.Serialize(new
+        var output = JsonSerializer.SerializeToNode(new
         {
             agentId = options.AgentId,
             agentVersionId = options.AgentVersionId,
             agentName,
             versionNumber,
-            turnText = result.FinalAnswerText ?? string.Empty,
+            turnText = result.Outcome == HarnessOutcome.ResultSubmitted ? envelope?.Summary ?? string.Empty : result.FinalAnswerText ?? string.Empty,
             iterationsUsed = result.IterationsUsed,
-            toolCallCount = result.ToolCalls?.Count ?? 0,
-            refusedToolCalls = result.ToolCalls?.Count(c => c.Refused) ?? 0,
+            toolCallCount = records.Count,
+            refusedToolCalls = records.Count(c => c.Refused),
             toolCalls = calls
-        });
+        })!.AsObject();
+
+        if (envelope is not null)
+        {
+            if (result.Outcome == HarnessOutcome.FinalAnswer)
+            {
+                output["text"] = result.FinalAnswerText ?? string.Empty;
+            }
+
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream))
+            {
+                writer.WriteStartObject();
+                envelope.WriteMembers(writer);
+                writer.WriteEndObject();
+            }
+
+            foreach (var member in JsonNode.Parse(stream.ToArray())!.AsObject().ToList())
+            {
+                var value = member.Value;
+                member.Value?.Parent?.AsObject().Remove(member.Key);
+                output[member.Key] = value;
+            }
+        }
+
+        if (validationErrors is { Count: > 0 })
+        {
+            output["validationErrors"] = new JsonArray(validationErrors.Take(10).Select(e => (JsonNode?)JsonValue.Create(Cap(e))).ToArray());
+        }
+
+        return output.ToJsonString();
+    }
+
+    /// <summary>Builds and validates the typed input of an agent that has an input schema.</summary>
+    /// <param name="options">The node options.</param>
+    /// <param name="inputSchemaJson">The pinned version's input schema.</param>
+    /// <param name="inputJson">The validated input as compact JSON, handed to the model as the user message; null on failure.</param>
+    /// <returns>Null on success, otherwise the failure message (paths and fixed text only, never an input value).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the input object: the orchestrator's resolved InputBindings; the literal InputBindings when it held no bindings (evaluated with an empty scope);
+    ///    otherwise a TaskInput that is a JSON object. A mapping that holds bindings but arrives unresolved is refused, never evaluated here, so resolved data is never scanned again.
+    /// 2. Validate it against the input schema; any problem is a Validation failure and no model call is made.
+    /// </remarks>
+    private string? TryBuildStructuredInput(AgentInvokeNodeOptions options, string inputSchemaJson, out string? inputJson)
+    {
+        inputJson = null;
+        string candidate;
+        if (options.InputBindingsResolved is not null)
+        {
+            candidate = options.InputBindingsResolved;
+        }
+        else if (options.InputBindings is not null)
+        {
+            if (AgentPlatform.AgentRunner.Application.Bindings.BindingTemplate.ContainsBinding(options.InputBindings))
+            {
+                return "The node's InputBindings were not resolved before the agent ran.";
+            }
+
+            var empty = new AgentPlatform.AgentRunner.Application.Bindings.BindingScope(
+                null,
+                new Dictionary<string, AgentPlatform.AgentRunner.Application.Bindings.RetainedOutput>(),
+                new Dictionary<string, AgentPlatform.AgentRunner.Application.Bindings.AssetBindingValue>(),
+                null);
+            if (!AgentPlatform.AgentRunner.Application.Bindings.MappingEvaluator.TryEvaluate(options.InputBindings, empty, out candidate, out var mappingError))
+            {
+                return "The node's InputBindings are not valid: " + mappingError;
+            }
+        }
+        else if (options.TaskInput is { } task && TryReadObject(task, out var taskObject))
+        {
+            candidate = taskObject;
+        }
+        else
+        {
+            return "This agent has an input schema, so the node needs InputBindings (a JSON object of the input's fields) or a TaskInput that is a JSON object.";
+        }
+
+        var problems = _schemas.Validate(inputSchemaJson, candidate);
+        if (problems.Count > 0)
+        {
+            return $"The bound input does not match the agent's input schema ({problems.Count} problem(s)): "
+                + string.Join("; ", ResultEnvelopeSchema.ToLines(problems).Take(5)) + ". The agent was not run.";
+        }
+
+        inputJson = candidate;
+        return null;
+    }
+
+    /// <summary>True when the text is a JSON object (returned compact).</summary>
+    private static bool TryReadObject(string text, out string compact)
+    {
+        compact = string.Empty;
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            compact = document.RootElement.GetRawText();
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Validates one submit_result call for the Harness: the envelope and result against the schemas, then each artifact reference against this run's artifacts.</summary>
+    /// <param name="context">The node's context (tenant and run).</param>
+    /// <param name="outputSchemaJson">The pinned output schema.</param>
+    /// <param name="submittedJson">The arguments the model sent.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The problems as short lines; empty accepts the result. Lines hold paths and fixed text, never a submitted value.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Validate the envelope and the result (ResultEnvelopeSchema.Validate).
+    /// 2. When that passes, require every artifacts[].ref to name a readable artifact of this run in the run's project (metadata only; the content is never read). A guessed or
+    ///    foreign id is refused with the same message as a missing one. If the artifact reader or run attribution is not available the check cannot be made, so every
+    ///    reference is refused (fail closed); a disabled store reads nothing, so it refuses them too.
+    /// </remarks>
+    private async Task<IReadOnlyList<string>> ValidateSubmissionAsync(NodeContext context, string outputSchemaJson, string submittedJson, CancellationToken cancellationToken)
+    {
+        var errors = ResultEnvelopeSchema.Validate(_schemas, outputSchemaJson, submittedJson).ToList();
+        if (errors.Count == 0)
+        {
+            using var document = JsonDocument.Parse(submittedJson);
+            if (document.RootElement.TryGetProperty("artifacts", out var artifacts) && artifacts.ValueKind == JsonValueKind.Array)
+            {
+                var index = 0;
+                foreach (var artifact in artifacts.EnumerateArray())
+                {
+                    var reference = artifact.GetProperty("ref").GetString();
+                    var reachable = _artifactReader is not null && _runAttribution is not null
+                        && ResultEnvelopeSchema.TryReadArtifactId(reference, out var artifactId)
+                        && await ArtifactRefResolver.IsRunArtifactAsync(_artifactReader, _runAttribution, context.TenantId, context.RunId, artifactId, cancellationToken).ConfigureAwait(false);
+                    if (!reachable)
+                    {
+                        errors.Add(new SchemaError($"$.artifacts[{index}].ref", "This does not name an artifact of this run. Use an artifact id taken from a tool result."));
+                    }
+
+                    index++;
+                }
+            }
+        }
+
+        return ResultEnvelopeSchema.ToLines(errors);
     }
 
     /// <summary>Caps recorded text so node output stays small.</summary>

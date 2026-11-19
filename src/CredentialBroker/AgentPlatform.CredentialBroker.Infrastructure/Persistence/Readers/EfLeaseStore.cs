@@ -1,5 +1,5 @@
 // File: EfLeaseStore.cs
-// The real ILeaseStore over security.CredentialLeases (migration 0048). Every method is one parameterised EF Core statement; revocation is a single
+// The real ILeaseStore over security.CredentialLeases (migration 0049). Every method is one parameterised EF Core statement; revocation is a single
 // UPDATE of RevokedAt only (the database denies the application role UPDATE on every other column of this table), written with ExecuteUpdate so no
 // tracked entity is involved. A failed insert clears the change tracker: the shared per-request DbContext must not keep the failed row and retry it
 // inside the next SaveChanges of the audit logger.

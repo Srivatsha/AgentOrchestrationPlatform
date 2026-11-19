@@ -190,7 +190,20 @@ export function PromotionPanel({ versionsClient, promotionClient, workflowId, cu
               <p className="font-semibold">This version can't be promoted yet:</p>
               <ul className="list-disc pl-4">
                 {check.result.issues.map((issue) => (
-                  <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
+                  <li key={`${issue.code}-${issue.nodeId ?? ''}-${issue.field ?? ''}-${issue.message}`} data-issue-code={issue.code}>
+                    {issue.message}
+                    {issue.nodeId && (
+                      <span className="ml-1 text-xs text-ink-soft" data-testid="promotion-issue-where">
+                        (step <span className="font-mono">{issue.nodeId}</span>
+                        {issue.field ? (
+                          <>
+                            , field <span className="font-mono">{issue.field}</span>
+                          </>
+                        ) : null}
+                        )
+                      </span>
+                    )}
+                  </li>
                 ))}
               </ul>
             </div>

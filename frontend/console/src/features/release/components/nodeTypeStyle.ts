@@ -26,6 +26,7 @@ const NODE_TYPE_TOKEN: Readonly<Record<string, TokenKind>> = {
   'parallel.fork': 'boolean',
   'parallel.join': 'boolean',
   'transform.set': 'string',
+  'data.transform': 'string',
   terminal: 'punct',
 };
 

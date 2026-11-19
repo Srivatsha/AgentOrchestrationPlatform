@@ -29,6 +29,8 @@ public sealed record CreateAgentRequest(Guid? ProjectId, string Name, string? De
 /// Null means the platform default, lowered to the tenant maximum when that is lower. Amended 2026-11-12.</param>
 /// <param name="MaxToolCallsPerNode">Most tool calls one agent.invoke node may make in total (1 to 1000, at least the per-response cap, at most the tenant maximum).
 /// Null means the platform default, lowered to the tenant maximum when that is lower. Amended 2026-11-12.</param>
+/// <param name="InputSchemaJson">Optional JSON Schema (as opaque JSON text) of the agent's input; null means a schema-less agent that takes { text } (ADR 0002).</param>
+/// <param name="OutputSchemaJson">Optional JSON Schema (as opaque JSON text) of the output envelope's result member; null means { text } (ADR 0002).</param>
 public sealed record AgentDraft(
     string SystemInstructions,
     string? ModelAlias,
@@ -36,7 +38,9 @@ public sealed record AgentDraft(
     int MaxContextTokens,
     IReadOnlyList<Guid> ToolVersionIds,
     int? MaxToolCallsPerResponse = null,
-    int? MaxToolCallsPerNode = null);
+    int? MaxToolCallsPerNode = null,
+    string? InputSchemaJson = null,
+    string? OutputSchemaJson = null);
 
 /// <summary>One agent in a list.</summary>
 public sealed record AgentSummary(
@@ -63,7 +67,8 @@ public sealed record AgentSummary(
 /// A publish must send the value the reviewer saw; any later save of the draft changes it.
 /// IsArchived is true when the owning agent has been archived; a run refuses to start from an archived agent.
 /// MaxToolCallsPerResponse and MaxToolCallsPerNode are the version's tool-call caps (amended 2026-11-12); on a Published version they are
-/// the publish-time snapshot and never change.</remarks>
+/// the publish-time snapshot and never change. InputSchemaJson and OutputSchemaJson (ADR 0002) are the optional contract schemas as opaque JSON text,
+/// null for a schema-less agent; on a Published version they are frozen by a SQL trigger.</remarks>
 public sealed record AgentVersionDefinition(
     Guid AgentVersionId,
     Guid AgentId,
@@ -83,7 +88,9 @@ public sealed record AgentVersionDefinition(
     string RowVersion,
     bool IsArchived = false,
     int MaxToolCallsPerResponse = AgentToolCallLimits.DefaultPerResponse,
-    int MaxToolCallsPerNode = AgentToolCallLimits.DefaultPerNode);
+    int MaxToolCallsPerNode = AgentToolCallLimits.DefaultPerNode,
+    string? InputSchemaJson = null,
+    string? OutputSchemaJson = null);
 
 /// <summary>Tool-call caps: how many calls one model response may make, and how many one agent.invoke node may make in total.</summary>
 /// <param name="MaxToolCallsPerResponse">Per model response, 1 to 64.</param>

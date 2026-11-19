@@ -55,10 +55,14 @@ public sealed record ToolkitNodeAvailability(
 /// <param name="IsArchived">Whether the owning agent has been archived.</param>
 /// <param name="Tools">The tool versions the agent version pins that resolved for this tenant.</param>
 /// <param name="PinnedToolCount">How many tool versions the agent version pins in all, or null when unknown. When it exceeds <paramref name="Tools"/>'s count, a pinned tool version did not resolve (missing or another tenant's).</param>
+/// <param name="InputSchemaJson">The pinned version's input JSON Schema as opaque JSON text, or null for a schema-less agent (ADR 0002).</param>
+/// <param name="OutputSchemaJson">The pinned version's output JSON Schema (the envelope's result) as opaque JSON text, or null for a schema-less agent (ADR 0002).</param>
 public sealed record ResolvedAgentPin(
     Guid AgentVersionId,
     Guid AgentId,
     bool IsPublished,
     bool IsArchived,
     IReadOnlyList<ResolvedToolPin> Tools,
-    int? PinnedToolCount = null);
+    int? PinnedToolCount = null,
+    string? InputSchemaJson = null,
+    string? OutputSchemaJson = null);

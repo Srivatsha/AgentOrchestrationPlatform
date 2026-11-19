@@ -43,7 +43,18 @@ test mail server. It holds fake data only and runs on one developer machine. **W
 - **I1. Logging.** The lab hosts use default ASP.NET console logging, not NLog. The lab is outside the platform rules, but
   note it if code moves into `src/`.
 
+## Phase 2a additions (2026-11-18)
+| # | Claim | Where | Result |
+|---|---|---|---|
+| 9 | The payments writer login is least-privilege: INSERT and SELECT on `ap.ApprovedPayments` only; denied every `erp` table; denied UPDATE and DELETE; in no database role | `erp-db/004_payments_writer_login.sql` (GRANT INSERT, SELECT and DENY UPDATE, DELETE on schema `ap`; DENY on schema `erp`), tests in `PaymentsSinkTests` | Holds in code; the Backend tests log in as a test-suffixed writer and check it. The ERP API and generator still use `demolab_reader`, never the writer. |
+| 10 | The writer password is a generated secret in the git-ignored `demo-lab/.local/demolab.env` (`DEMOLAB_PAYMENTS_WRITER_PASSWORD`), handed to the tool through the environment, and printed only by `-ShowSecrets` | `erp-db/LocalSecrets.cs`, `scripts/demo-lab-up.ps1`, `scripts/demo-lab-reset.ps1` | Holds. Never on a command line; the tool refuses passwords under 12 characters or with quote characters. |
+| 11 | A side-port or test lab cannot alter the real logins or databases | `DEMOLAB_DATABASE` still passes `Assert-LabDatabase` (only `DemoLabErp` or `DemoLabErpTest_*`) and the tool's own `EnsureLabDatabaseName`; test databases get test-suffixed logins (`demolab_reader_test_*`, `demolab_payments_writer_test_*`), validated by name pattern in the tool | Holds. Found and fixed while verifying: SQL logins are server-wide, so a test lab using the fixed names would have reset the running lab's reader password and dropped the login on cleanup. |
+| 12 | The scanned (image-only) PDF case adds no new parsing risk to the lab | the generator writes the page image itself (`invoice-generator/ScannedTemplate.cs`, no PDF or imaging library); the platform reads it only through the isolated PDF worker, where it returns NEEDS_OCR | Holds. It is test content with a fake vendor; nothing in it is executed. |
+| 13 | The notifications mailbox is local only | smtp4dev ports are published on `127.0.0.1` only (default 6625 to 6627, compose `host_ip` unchanged by the port overrides); the mailbox password is a generated secret (`DEMOLAB_NOTIFICATIONS_PASSWORD`) in the git-ignored env file | Holds. Same open-by-design posture as L4: SMTP takes mail without authentication and the UI and API have none, reachable from this machine only. |
+| 14 | Volume sends cannot be used to flood anything outside the machine | the send scripts connect to `127.0.0.1` only; `-Count` is capped at 1000 and `-PerMinute` must be positive; the mail container keeps 2000 messages with a 512 MB memory limit | Holds. |
+
 ## Not verified
 - The real SQL permissions of `demolab_reader`. No test logs in as it, and running one would touch the shared instance.
 - The mssql image digest.
-- An end-to-end run of the edited `up`/`reset` scripts. Both parse cleanly; the portal tests pass (14 of 14).
+- Phase 1: an end-to-end run of the edited `up`/`reset` scripts. Phase 2a ran `up`, `smoke`, sends (30, 500 paced, 500 unpaced), a portal drop and a score run and `reset` end to end on side ports
+  against `DemoLabErpTest_P2`. The real SQL permissions of the writer login were checked by the Backend tests only, not again through the scripts.

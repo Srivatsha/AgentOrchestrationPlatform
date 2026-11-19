@@ -39,7 +39,7 @@ public sealed class CredentialBrokerDbContext : DbContext
     /// <summary>Insert-only view of this component's own <c>security.CredentialAuditLog</c>.</summary>
     public DbSet<CredentialAuditLogRecord> CredentialAuditLog => Set<CredentialAuditLogRecord>();
 
-    /// <summary>This component's own <c>security.CredentialLeases</c> (migration 0048): the record of every issued credential.</summary>
+    /// <summary>This component's own <c>security.CredentialLeases</c> (migration 0049): the record of every issued credential.</summary>
     public DbSet<CredentialLeaseRecord> CredentialLeases => Set<CredentialLeaseRecord>();
 
     /// <summary>Read-only view of <c>tenancy.ServiceAccounts</c> (migration 0040).</summary>

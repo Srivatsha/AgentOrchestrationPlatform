@@ -39,6 +39,7 @@ The editor works on the **working copy**: the draft if there is one, or a copy o
 - **Max iterations** and **Max context tokens**: how long the agent may keep reasoning, and how much text it may hold.
 - **Tool-call limits**: the most tool calls the agent may make in one model response, and in one run step. A call the platform refuses, or one that is malformed or names an unknown tool, still counts toward these limits. A tenant maximum can lower them further; Admins see that maximum next to the fields.
 - **Tools this agent may call**: pick from tools that have a Published version and are not archived. Each tool is pinned at the version shown.
+- **Contract (optional)**: an **Input schema** and an **Output schema**, each as a simple field list (**Form**) or as **JSON**. With them a workflow passes the agent named, typed fields and reads typed fields back. The output schema is handed in through a built-in `submit_result` tool, which **counts toward the tool-call limits**, so leave room for it. **Load example** fills in a Document Extractor or Validator starting point. Schemas are checked for JSON syntax as you type, and when you save the server lists any problem with its path under the schema it belongs to. Schemas are frozen when the version is published. See [Agent contracts](/help/agent-contracts).
 
 ## Publish a version
 
@@ -55,7 +56,7 @@ If the page says **a different person must publish it**, the agent has a tool th
 
 ## Compare versions
 
-Under **Compare versions**, choose two versions. Instructions are shown line by line, with added lines marked + and removed lines marked -. Other fields (model alias, limits, tools) are listed with their old and new values.
+Under **Compare versions**, choose two versions. Instructions are shown line by line, with added lines marked + and removed lines marked -. The input schema and the output schema are shown the same way, line by line. Other fields (model alias, limits, tools, and whether each schema is none, declared or changed) are listed with their old and new values. **Version contract** shows any one version's schemas read-only; a Published version's schemas can never be changed.
 
 ## Archive an agent
 

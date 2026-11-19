@@ -14,7 +14,7 @@
   `docs/audit.md`; `threat-model-vault-secrets.md`; spec section 11. Code: `BrokerAuthentication.cs`, `BrokerServiceAuthOptions.cs`, `CredentialEndpoints.cs`,
   Broker `Program.cs`, `CredentialBrokerService.cs`, `PolicyEvaluatorService.cs`, `ProbeCredentialBrokerService.cs`, `LeaseReaperService.cs`,
   `StoreBackedSecretBackend.cs`, `EfLeaseStore.cs`, `EfProbeTestReader.cs`, `EfServicePrincipalReader.cs`, `EfTenantCredentialQuotaReader.cs`,
-  `BrokerAuditTrail.cs`, migrations `0048`, `0049`, `0050`; Runner `BrokerTokenHandler.cs`, `ServiceTokenIssuer.cs`, `DefinitionToolRuntime.cs`,
+  `BrokerAuditTrail.cs`, migrations `0049`, `0050`, `0051`; Runner `BrokerTokenHandler.cs`, `ServiceTokenIssuer.cs`, `DefinitionToolRuntime.cs`,
   `ConnectionTestWorker.cs`, Runner DI; Runtime `HttpCredentialBrokerClient.cs`; Toolkit `ConnectorCredential.cs`, `CredentialWire.cs`,
   `DefinitionRequestBuilder.cs`, `AuthPlacements.cs`, `ConnectorManifestValidator.cs`, `HttpDefinitionEngine.cs`, `ConnectionProbe.cs`, engine handler and
   egress policy; Audit `AuditSecretGuard.cs`, `AuditEventTypeCatalog.cs`, `AuditServices.cs` (writer, coalescer), `SqlAuditStore.cs`, `TrustedProxyList.cs`,
@@ -88,7 +88,7 @@ compromised target API; the model (prompt-injected arguments); an operator or DB
   `ServiceTokenHostClaimTests`.
 - **CC-09 E: account and permission mapping.** `client_id` maps to an ACTIVE `tenancy.ServiceAccounts` row (exact-case re-check over a case-insensitive
   collation) holding the route's permission; any lookup error answers Unknown (403). Only `agent-runner` is granted `svc.credentials.lease`, `.revoke`,
-  `.probe` (0048, 0050). Closed: `ValidToken_WithoutThePermission_Is403`, `PermissionRefusal_NamesTheServiceAccount`.
+  `.probe` (0049, 0051). Closed: `ValidToken_WithoutThePermission_Is403`, `PermissionRefusal_NamesTheServiceAccount`.
 - **CC-10 T/S: tenant spoofing.** The tenant is the token's `tenant_id`, never the body; the policy evaluator compares it with the run's tenant FIRST,
   and the unknown and foreign run answers are one text. The Runner mints the token from the ambient `ServiceCallScope` set from the validated run
   context, and refuses a Broker call outside a scope. Closed: `CrossTenant_SameScopeName_NeverCrosses`, `ForeignRun_AndMissingRun_AreIndistinguishable`,

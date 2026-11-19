@@ -30,7 +30,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         SELECT av.AgentVersionId, av.AgentId, a.ProjectId, a.Name, av.VersionNumber, av.Status, av.SystemInstructions,
                av.ModelAlias, av.MaxIterations, av.MaxContextTokens, av.AuthoredBy, av.PublishedBy, av.CreatedAt, av.PublishedAt,
                av.[RowVersion], CASE WHEN a.ArchivedAt IS NULL THEN 0 ELSE 1 END,
-               av.MaxToolCallsPerResponse, av.MaxToolCallsPerNode
+               av.MaxToolCallsPerResponse, av.MaxToolCallsPerNode, av.InputSchemaJson, av.OutputSchemaJson
         FROM agents.AgentVersions av
         INNER JOIN agents.Agents a ON a.AgentId = av.AgentId";
 
@@ -163,6 +163,12 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 throw new AgentCatalogValidationException("An archived tool cannot be added to an agent. Choose a current tool.");
             }
 
+            if (tools.Any(t => ToolNameRule.IsResultToolName(t.ToolName)))
+            {
+                throw new AgentCatalogValidationException(
+                    "TOOL_NAME_RESERVED", $"A tool named '{ToolNameRule.ReservedResultToolName}' cannot be added to an agent: the name is reserved for the built-in result tool.");
+            }
+
             if (tools.FirstOrDefault(t => t.AvailabilityRefusalCode is not null) is { } unavailable)
             {
                 throw new AgentCatalogValidationException(
@@ -190,10 +196,12 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     connection, transaction,
                     @"UPDATE agents.AgentVersions
                       SET SystemInstructions = @I, ModelAlias = @M, MaxIterations = @MI, MaxContextTokens = @MC, AuthoredBy = @U,
-                          MaxToolCallsPerResponse = @TR, MaxToolCallsPerNode = @TN
+                          MaxToolCallsPerResponse = @TR, MaxToolCallsPerNode = @TN,
+                          InputSchemaJson = @IS, OutputSchemaJson = @OS
                       WHERE AgentVersionId = @V AND Status = 'Draft';",
                     ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias), ("@MI", draft.MaxIterations),
-                    ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@V", versionId), ("@TR", perResponse), ("@TN", perNode));
+                    ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@V", versionId), ("@TR", perResponse), ("@TN", perNode),
+                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson));
                 await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
                 await using var clear = SqlCatalogSupport.Command(
@@ -207,11 +215,12 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     connection, transaction,
                     @"INSERT INTO agents.AgentVersions
                         (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy,
-                         MaxToolCallsPerResponse, MaxToolCallsPerNode)
-                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U, @TR, @TN
+                         MaxToolCallsPerResponse, MaxToolCallsPerNode, InputSchemaJson, OutputSchemaJson)
+                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U, @TR, @TN, @IS, @OS
                       FROM agents.AgentVersions WHERE AgentId = @A;",
                     ("@V", versionId), ("@A", agentId), ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias),
-                    ("@MI", draft.MaxIterations), ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@TR", perResponse), ("@TN", perNode));
+                    ("@MI", draft.MaxIterations), ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@TR", perResponse), ("@TN", perNode),
+                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson));
                 await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -322,7 +331,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         SqlConnection connection, SqlTransaction? transaction, string whereClause, CancellationToken cancellationToken,
         params (string Name, object? Value)[] parameters)
     {
-        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion, bool Archived, int ToolCallsPerResponse, int ToolCallsPerNode)>();
+        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion, bool Archived, int ToolCallsPerResponse, int ToolCallsPerNode, string? InputSchema, string? OutputSchema)>();
         await using (var command = SqlCatalogSupport.Command(connection, transaction, VersionSelect + " " + whereClause + " ORDER BY av.AgentId, av.VersionNumber", parameters))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -334,7 +343,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     reader.GetInt32(8), reader.GetInt32(9), reader.GetGuid(10), reader.IsDBNull(11) ? null : reader.GetGuid(11),
                     reader.GetDateTime(12), reader.IsDBNull(13) ? null : reader.GetDateTime(13),
                     RowVersionToken.Format((byte[])reader.GetValue(14)), reader.GetInt32(15) == 1,
-                    reader.GetInt32(16), reader.GetInt32(17)));
+                    reader.GetInt32(16), reader.GetInt32(17),
+                    reader.IsDBNull(18) ? null : reader.GetString(18), reader.IsDBNull(19) ? null : reader.GetString(19)));
             }
         }
 
@@ -363,7 +373,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
             r.Id, r.AgentId, r.ProjectId, r.Name, r.Number, r.Status, r.Instructions, r.Alias, r.MaxIterations, r.MaxContext,
             r.Author, r.Publisher, r.Created, r.PublishedAt,
             links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion, r.Archived,
-            r.ToolCallsPerResponse, r.ToolCallsPerNode)).ToList();
+            r.ToolCallsPerResponse, r.ToolCallsPerNode, r.InputSchema, r.OutputSchema)).ToList();
     }
 
     /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>

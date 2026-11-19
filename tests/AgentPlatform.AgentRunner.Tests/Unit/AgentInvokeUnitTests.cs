@@ -104,8 +104,8 @@ public sealed class AgentInvokeUnitTests
         Assert.Throws<InvalidOperationException>(() => AgentInvokeNodeOptions.FromProperties(new Dictionary<string, string> { ["AgentVersionId"] = version.ToString() }));
     }
 
-    /// <summary>Only TaskInput is bindable on agent.invoke; the pins are configuration.</summary>
+    /// <summary>Only the input properties are bindable on agent.invoke (TaskInput, and InputBindings from agent contracts); the pins are configuration.</summary>
     [Fact]
-    public void OnlyTaskInput_IsBindable() =>
-        Assert.Equal(new[] { "TaskInput" }, NodeBindings.BindableKeys("agent.invoke"));
+    public void OnlyInputProperties_AreBindable() =>
+        Assert.Equal(new[] { "TaskInput", "InputBindings" }, NodeBindings.BindableKeys("agent.invoke"));
 }

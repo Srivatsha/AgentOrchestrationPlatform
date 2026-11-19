@@ -653,7 +653,7 @@ public sealed class BrokerProbeServiceTests
         }
     }
 
-    /// <summary>Migration 0050: exactly one of RunId and ConnectionTestId (both, or neither, is refused), and at most one UNREVOKED probe lease per test.</summary>
+    /// <summary>Migration 0051: exactly one of RunId and ConnectionTestId (both, or neither, is refused), and at most one UNREVOKED probe lease per test.</summary>
     [Fact]
     public async Task Table_RequiresExactlyOneOwner_AndOneOpenProbeLeasePerTest()
     {
@@ -668,7 +668,7 @@ public sealed class BrokerProbeServiceTests
         Assert.Contains(await SqlErrorAsync(insert, ("@L", Guid.NewGuid()), ("@R", DBNull.Value), ("@T", run.TenantId), ("@X", test)), new int?[] { 2601, 2627 });
     }
 
-    /// <summary>Migration 0050 keeps the append-only model: the application role may set RevokedAt only (not ConnectionTestId, RunId, scope or tenant) and may not delete.</summary>
+    /// <summary>Migration 0051 keeps the append-only model: the application role may set RevokedAt only (not ConnectionTestId, RunId, scope or tenant) and may not delete.</summary>
     [Fact]
     public async Task ApplicationRole_CanStillOnlySetRevokedAt_OnAProbeLease()
     {

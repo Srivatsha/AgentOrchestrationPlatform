@@ -54,7 +54,7 @@ cd frontend/console; npm run build; npx vitest run
 5. Never push and never merge to `master`; the owner approves merges.
 
 ## Rules that bite
-- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0047`.
+- **Migrations:** take the next free number at the time you finish, not when you start. The last one is `0048`.
 - **Documentation:** every file gets a header comment, and every method gets a doc comment, with a "Steps:" walkthrough when it has logic. Architects reject chunks that miss this.
 - **Logging:** use NLog only. No `Console.WriteLine` and no `AddConsole()`.
 - **Tenancy:** never trust a client-supplied tenant, user or resolver ID. Validate project IDs with `IProjectReader`.
@@ -66,6 +66,7 @@ cd frontend/console; npm run build; npx vitest run
 - **Connectors:** operations are data in `connectors.ConnectorOperations`; only Available operations may be used, and today only HttpApi `request` has a runtime (`ConnectorOperationRule.HasRuntime`). Node types come from `NodeTypeDescriptorCatalog`, which Studio must match exactly.
 - **Tool archive:** `tools.archive` (Admin only) gates archive, unarchive and `?includeArchived=true`. Tool publish stays maker-checker (`tools.publish`).
 - **Telemetry:** only `AgentPlatform.Observability.OpenTelemetry` and the hosts reference `OpenTelemetry.*` (architecture test). Component code uses `ILlmSpanEmitter`, `ILlmCallTelemetryPublisher` and System.Diagnostics, with names from `TelemetryAttributeNames` and `TelemetryNames`. Never put secrets, key ids, prompts or run ids in span attributes or metric labels.
+- **Audit (owner, 2026-11-18):** every security-sensitive action (credentials, sign-in, users, personas, membership, publish, promote, approvals, runs, assets, keys, connections, and every 401/403) writes an audit record through `IAuditWriter` (`src/Audit`, from `build-connector-credentials`), granted and denied alike: caller identity, remote IP (forwarded IP only from trusted proxies), reported caller host, our machine and service, trace id, tenant, project, outcome and reason. Append-only and hash-chained; never secrets, tokens, vault paths or key ids. NLog and OpenTelemetry are operational telemetry, not the audit trail. See `docs/audit.md`.
 - **Orchestration code** must stay deterministic and replay-safe. Do I/O in activities. Version any change to orchestration steps.
 - **Commits:** no `Co-Authored-By` trailer and no mention of an AI model, assistant or tool in commit messages or PR descriptions. The owner's rule overrides any default attribution.
 - **Status docs:** when a chunk lands, update `docs/platform-status.md` and add an entry to `docs/implementation-log.md`. A chunk that changes user-visible behaviour also updates its page in `frontend/console/src/features/help/content/`.

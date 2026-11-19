@@ -26,6 +26,8 @@
     <ProjectReference Include="..\..\AgentHarness\AgentPlatform.AgentHarness.Infrastructure\AgentPlatform.AgentHarness.Infrastructure.csproj" />
     <!-- Read contracts and SQL stores of the Agent Catalog: agent.invoke loads its pinned agent version through IAgentCatalogReader / IToolCatalogReader. -->
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <!-- Agent contracts (ADR 0002): the JSON Schema subset validator and the result envelope, a pure BCL library that references nothing. -->
+    <ProjectReference Include="..\..\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj" />
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />

@@ -77,8 +77,9 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
     /// <remarks>
     /// Steps:
     /// 1. Require agents.manage; take tenant and author from the caller.
-    /// 2. Read the tenant's tool-call maximum; fill omitted caps with the platform default lowered to that maximum; validate the draft
-    ///    content (limits, alias, tool list shape, caps against the tenant maximum) and normalize the alias spelling.
+    /// 2. Read the tenant's tool-call maximum; fill omitted caps with the platform default lowered to that maximum; treat a blank schema as none; validate the draft
+    ///    content (limits, alias, tool list shape, caps against the tenant maximum, and the input and output contract schemas: JSON Schema subset,
+    ///    no secret-like content, object-typed input root) and normalize the alias spelling.
     /// 3. The store, in one transaction under a per-agent lock, finds the agent in the tenant, refuses an
     ///    archived one, checks every tool version belongs to the tenant (and the agent's project scope) and is neither
     ///    a Draft nor archived, then updates the existing draft or inserts the next version number, and sets AuthoredBy to the caller.
@@ -88,6 +89,12 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsManage).ConfigureAwait(false);
         var tenantMaximum = (await _settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
         var defaults = _limits.PlatformDefaults().MinWith(tenantMaximum);
+        // A blank schema text means "no schema" for a form that sends an empty field; anything else is judged as written.
+        draft = draft with
+        {
+            InputSchemaJson = string.IsNullOrWhiteSpace(draft.InputSchemaJson) ? null : draft.InputSchemaJson,
+            OutputSchemaJson = string.IsNullOrWhiteSpace(draft.OutputSchemaJson) ? null : draft.OutputSchemaJson,
+        };
         _validation.ValidateAgentDraft(draft, tenantMaximum);
         var normalized = draft with
         {
@@ -98,6 +105,9 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
             MaxToolCallsPerNode = draft.MaxToolCallsPerNode ?? Math.Max(defaults.MaxToolCallsPerNode, draft.MaxToolCallsPerResponse ?? 0),
         };
         _validation.ValidateAgentDraft(normalized, tenantMaximum);
+
+        // The contract schemas (ADR 0002) were validated by ValidateAgentDraft above (and are validated again at publish): JSON Schema subset,
+        // no secret-like content, an object-typed input root. A null schema (schema-less agent) always saves.
         return await _store.SaveDraftAsync(tenantId, agentId, userId, normalized, cancellationToken).ConfigureAwait(false);
     }
 
@@ -127,7 +137,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
             {
                 _validation.ValidateAgentDraft(new AgentDraft(
                     version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds,
-                    version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode), tenantMaximum);
+                    version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode,
+                    version.InputSchemaJson, version.OutputSchemaJson), tenantMaximum);
 
                 if (tools.Any(t => t.IsArchived))
                 {
@@ -140,6 +151,12 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                     throw new AgentCatalogValidationException(
                         unavailable.AvailabilityRefusalCode!,
                         $"A pinned tool cannot be published into an agent version: {unavailable.AvailabilityRefusalMessage} Save a new draft without it before publishing.");
+                }
+
+                if (tools.Any(t => ToolNameRule.IsResultToolName(t.ToolName)))
+                {
+                    throw new AgentCatalogValidationException(
+                        "TOOL_NAME_RESERVED", $"A pinned tool is named '{ToolNameRule.ReservedResultToolName}', which is reserved for the built-in result tool. Rename that tool, then publish.");
                 }
 
                 if (tools.Any(t => !ToolNameRule.IsProviderSafe(t.ToolName)))

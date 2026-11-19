@@ -4,7 +4,7 @@
 // such a test project:
 //   * BrokerTestAuth.PublicPem / PrivateKey: a throw-away key pair for the test run; hand PublicPem to the Broker process as ServiceAuth__PublicKeyPem
 //     (see BrokerTestAuth.ConfigureBrokerEnvironment) so it trusts tokens signed here, and never anything else;
-//   * BrokerTestAuth.MintToken: a service token for a tenant (client id agent-runner, the account migration 0040 and 0048 seed with the lease and revoke
+//   * BrokerTestAuth.MintToken: a service token for a tenant (client id agent-runner, the account migration 0040 and 0049 seed with the lease and revoke
 //     permissions);
 //   * BrokerTestTokenHandler: an HttpClient handler that adds the token to each Broker request, choosing the tenant the way the real Runner knows it:
 //     the run's tenant for POST /credentials (looked up from execution.RunHistory by the request's runId) and the lease's tenant for POST
