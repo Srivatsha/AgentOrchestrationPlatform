@@ -58,7 +58,8 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
             request.RunId.Value,
             request.Scope.TargetType,
             request.Scope.ScopeName,
-            request.RequestedTtl.HasValue ? (int)request.RequestedTtl.Value.TotalSeconds : null);
+            request.RequestedTtl.HasValue ? (int)request.RequestedTtl.Value.TotalSeconds : null,
+            request.ConnectionId);
 
         var response = await _httpClient.PostAsJsonAsync("/credentials", wireRequest, ct).ConfigureAwait(false);
 
@@ -169,7 +170,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
         }
     }
 
-    private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds);
+    private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds, Guid? ConnectionId = null);
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>
     private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)

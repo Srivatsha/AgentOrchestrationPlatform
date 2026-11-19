@@ -11,6 +11,7 @@
 // ReadBoundedAsync reads at most the cap from the response stream and never buffers beyond it (a hostile target cannot make the Runner hold a large body for a preview).
 
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 
@@ -24,6 +25,9 @@ public static class TestResponsePreview
 
     /// <summary>The longest preview text.</summary>
     public const int MaxPreviewLength = 512;
+
+    // Relaxed escaping: the default HTML-safe encoder would write "<string>" as "<string>" and spend six characters per bracket against the 512 limit. The preview is data, shown as text.
+    private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private const int MaxKeyLength = 64;
     private const int MaxContentTypeLength = 100;
@@ -111,7 +115,7 @@ public static class TestResponsePreview
     {
         var type = SafeType(contentType);
         var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream))
+        using (var writer = new Utf8JsonWriter(stream, WriterOptions))
         {
             writer.WriteStartObject();
             writer.WriteString("contentType", type);
@@ -149,7 +153,7 @@ public static class TestResponsePreview
     {
         var stream = new MemoryStream();
         var keysLeft = maxKeys;
-        using (var writer = new Utf8JsonWriter(stream))
+        using (var writer = new Utf8JsonWriter(stream, WriterOptions))
         {
             WriteSkeleton(writer, root, 1, maxDepth, ref keysLeft, scrubValues);
         }
@@ -210,7 +214,7 @@ public static class TestResponsePreview
                     WriteSkeleton(writer, first, depth + 1, maxDepth, ref keysLeft, scrubValues);
                 }
 
-                if (count != 1)
+                if (count > 1)
                 {
                     writer.WriteStringValue("<" + count + " items>");
                 }

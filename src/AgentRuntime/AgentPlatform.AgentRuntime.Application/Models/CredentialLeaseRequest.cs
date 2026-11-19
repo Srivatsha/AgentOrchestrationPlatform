@@ -14,4 +14,5 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// An optional caller-requested TTL. <see langword="null"/> means "use the Broker's configured
 /// default." The Broker clamps this to its own hard maximum regardless of what is requested here.
 /// </param>
-public sealed record CredentialLeaseRequest(RunId RunId, CredentialScope Scope, TimeSpan? RequestedTtl);
+/// <param name="ConnectionId">build-connection-wizard: the connection whose Active revision the credential is for; the Broker derives the destination host from it. Null when none applies.</param>
+public sealed record CredentialLeaseRequest(RunId RunId, CredentialScope Scope, TimeSpan? RequestedTtl, Guid? ConnectionId = null);

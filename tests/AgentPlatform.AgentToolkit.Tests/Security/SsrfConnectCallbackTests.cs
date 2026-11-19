@@ -16,6 +16,7 @@
 using System.Net;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Domain.Exceptions;
+using AgentPlatform.CredentialHosts.Domain;
 using AgentPlatform.AgentToolkit.Infrastructure.DependencyInjection;
 using Xunit;
 
@@ -76,6 +77,51 @@ public sealed class SsrfConnectCallbackTests
         using var accepted = await acceptTask;
 
         Assert.NotNull(stream);
+        Assert.True(accepted.Connected);
+    }
+
+    /// <summary>
+    /// W10 (connect-time assertion): when a credential is attached the engine binds it to a host; if the socket's actual destination is another host (or another port) the callback
+    /// refuses with HostBindingMismatch BEFORE any DNS resolution, so no resolution and no socket happen (the resolving policy is never called).
+    /// </summary>
+    [Theory]
+    [InlineData("other.example.test", 443)]
+    [InlineData("api.example.test", 8443)]
+    [InlineData("api.example.test.evil.net", 443)]
+    [InlineData("127.0.0.1", 443)]
+    public async Task BoundHostMismatch_NoSocket(string actualHost, int actualPort)
+    {
+        var resolutions = 0;
+        var policy = new FixedResultOutboundUrlPolicy(() =>
+        {
+            resolutions++;
+            return Task.FromResult(IPAddress.Loopback);
+        });
+        var bound = CredentialHostNormalizer.FromUrl(new Uri("https://api.example.test/v1")).Value!;
+
+        var refused = await Assert.ThrowsAsync<UnauthorizedTargetException>(
+            () => AgentToolkitServiceCollectionExtensions.ConnectToValidatedAddressAsync(policy, actualHost, actualPort, CancellationToken.None, bound));
+
+        Assert.Equal(TargetRejectionReason.HostBindingMismatch, refused.Reason);
+        Assert.Equal(0, resolutions);
+        Assert.DoesNotContain(actualHost, refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("api.example.test", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>W10: when the destination IS the bound host (any letter case, an IPv6 literal without brackets) the connect proceeds to the validated address as before.</summary>
+    [Fact]
+    public async Task BoundHostMatch_Connects()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var acceptTask = listener.AcceptTcpClientAsync();
+        var policy = new FixedResultOutboundUrlPolicy(() => Task.FromResult(IPAddress.Loopback));
+        var bound = CredentialHostNormalizer.FromUrl(new Uri($"http://Bound.Example.test:{port}/")).Value!;
+
+        await using var stream = await AgentToolkitServiceCollectionExtensions.ConnectToValidatedAddressAsync(policy, "BOUND.example.TEST", port, CancellationToken.None, bound);
+        using var accepted = await acceptTask;
+
         Assert.True(accepted.Connected);
     }
 }

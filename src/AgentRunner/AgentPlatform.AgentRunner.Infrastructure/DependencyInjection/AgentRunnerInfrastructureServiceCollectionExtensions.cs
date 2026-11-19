@@ -17,6 +17,7 @@
 //     asserted equal in this chunk's own integration test so a future edit cannot silently drift.
 namespace AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 
+using AgentPlatform.CredentialHosts.Infrastructure;
 using Polly;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Infrastructure.DependencyInjection;
@@ -227,6 +228,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddArtifactsForRunner(configuration, connectionString, environmentName);
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink, RunnerArtifactSink>();
         services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
+        // build-connection-wizard (allowed hosts per credential scope): the Runner's host decision service over its own platform connection string. The Runner only READS the
+        // lists (runner_restrictions denies writes); DefinitionToolRuntime asks it before any lease and for every page, the connection test worker before the probe lease.
+        services.AddCredentialHostPolicy(connectionString);
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.DefinitionToolRuntime>();
 
         // Test connection (D11), in the execution zone: the probe, the claim worker and the artifact purge's lease.
@@ -239,7 +243,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             sp.GetService<AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator>(),
             // build-connector-credentials part 3: the run-less probe lease rides the same typed Broker client (token handler, timeout, breaker) as the run leases.
             sp.GetService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>() as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient,
-            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>()));
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>(),
+            sp.GetService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>()));
         AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AddCoordinationLeaseTiming(services, configuration);
         services.AddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(_ => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(connectionString));
         // Agent contracts (ADR 0002): the shared JSON Schema validator (one stateless BCL implementation) and the pure data.transform node.

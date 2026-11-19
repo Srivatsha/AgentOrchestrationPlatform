@@ -89,7 +89,7 @@ public sealed class HttpApiSessionProvider : ISessionProvider
         try
         {
             var lease = await _credentialBrokerClient.RequestAsync(
-                new CredentialLeaseRequest(request.RunId, new CredentialScope(TargetTypeName, request.ScopeName), request.RequestedCredentialTtl),
+                new CredentialLeaseRequest(request.RunId, new CredentialScope(TargetTypeName, request.ScopeName), request.RequestedCredentialTtl, request.ConnectionId),
                 ct).ConfigureAwait(false);
             issuedLease = lease;
 
