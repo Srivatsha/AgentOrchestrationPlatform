@@ -1,0 +1,653 @@
+# Threat model: connection wizard (`build-connection-wizard`)
+
+<!-- File: connection-wizard.md. Design-time threat model for build-connection-wizard, written by the Security Architect (wizard) before any builder
+     starts, on consultation from the Frontend Architect. Covers deliverable 7 (allowed hosts per credential scope, credentialed tests on Draft
+     revisions, run-time host binding), deliverable 8 (relational wiring: Broker database-login placement, run-scoped and run-less database leases,
+     authoring, connection details, security conditions S1-S3) and the outbound calls of deliverable 1 (sample-request probe, import by URL), plus
+     the one-approval flow of deliverable 2. Builders code straight from sections 5 and 6; every control W-nn names the class it lives in and the test
+     that proves it. Part A (wizard, plug-in contract, REST, deliverable 7) and part B (deliverable 8) can be built and reviewed in two phases.
+     Supersedes CC-F02 of threat-model-connector-credentials.md (option (a), "a Draft is never probed with its credential") with host binding.
+     Inherits every control of connector-framework.md (C1-C52), threat-model-connector-credentials.md (CC-01..CC-45) and relational-engine.md
+     (R1-R49) and never weakens one. -->
+
+- **Status:** final for build, 2026-11-19. Branch `feat/connection-wizard` from `master` `dac6d78f` (last migration `0052`). Any change to a control
+  after build starts goes back through the Security Architect.
+- **Inputs read:** `.claude/skills/build-connection-wizard/SKILL.md`; `threat-model-connector-credentials.md` (CC-26, CC-F02); `relational-engine.md`
+  (6.3, 7, 9, 11-14); `connector-framework.md` (C1-C52); `docs/audit.md`; `docs/secrets.md`; `docs/platform-status.md` (Connectors, Relational,
+  Broker). Code: `ConnectionTestWorker`, `DefinitionToolRuntime` (+ `.Relational`), `PinnedToolBinding`, `ProbeCredentialBrokerService`,
+  `IProbeTestReader`/`EfProbeTestReader`, Broker contracts (`CredentialRequestContract`, `ProbeContracts`, `CredentialLeaseContract`),
+  `CredentialDenyReason`, `CredentialBrokerPolicyOptions`, `ConnectorCredential`/`AuthPlacements` (`PLACEMENT_NOT_SUPPORTED`, `database-login`),
+  `IDatabaseLoginSource`, `DatabaseLogin`, `IntegratedSecurityLoginSource`, `DatabaseTargetPolicy`, `PlatformEndpointParser`,
+  `SqlServerCallSession`, `SqlServerMetadataQueries`, `RelationalManifestParser`, `AllowListStatementValidator`, `RelationalJobServices`,
+  `ConnectionEngineDescriptor`, `ConnectorEgressPolicy`, `OutboundUrlAllowlistPolicy`, the engine `ConnectCallback`
+  (`AgentToolkitServiceCollectionExtensions.ConnectToValidatedAddressAsync`), `ConnectionService`, `ConnectorPorts`, `SqlConnectionStore`,
+  `CredentialScopeNameRule`, `AllowedCredentialScopeRecord` and migration `0029`, `assets.Assets` (0017), migrations `0045`, `0049`, `0051`, `0052`,
+  `ConnectorsController`, `ConnectionsController`, `ConnectorDefinitionsController` (import routes), `ConnectorImporter`.
+- **Words:** MUST / MUST NOT are requirements. "Refused" means nothing is sent to a target, no lease is issued, nothing is written except the audit
+  record, and a stable code is returned. "Same not-found" as C2. "Bound scope" is defined in 5.1.4.
+
+## 1. Scope
+
+In scope: allowed hosts per credential scope (storage, normalisation, admin routes, audit); the shared `ICredentialHostPolicy` service (also used
+by `build-browser-engine` for secure text); host binding at the Broker (probe and run leases) and in the Runner (HTTP engine, connection test,
+relational login); credentialed tests of Draft revisions; the sample-request probe and import by URL; the one-approval flow (definition version
+and revision generated together, activated by one second-person approval); the relational wiring of deliverable 8, including S1-S3.
+
+Out of scope: the browser engine itself (it only calls 5.2); per-tenant network lists and the TDS egress proxy (`build-network-boundaries`, E2 of
+the relational model stays open); moving non-credential components onto the audit store (`build-platform-audit`); icons (no security content beyond
+"local SVG only, no remote URL", W22).
+
+## 2. Assets
+
+| # | Asset | Why it matters |
+|---|---|---|
+| WA1 | Customer connector credentials (HTTP secrets, SQL logins) | Sending one to an attacker-chosen host is the main risk this chunk creates |
+| WA2 | Allowed-hosts lists | They replace maker-checker as the control that lets a Draft use a credential; whoever edits them decides where secrets may go |
+| WA3 | Connection revisions and generated definition versions | They direct credentials (base URL, server) and define what tools can call |
+| WA4 | The approval decision | One approval now publishes a definition version AND activates a revision |
+| WA5 | Sample responses, previews, imported specs | Customer data and possibly echoed secrets enter the platform |
+| WA6 | The platform's own SQL Server and databases | The relational engine must never read them (S1) |
+| WA7 | Audit trail of all of the above | Repudiation of a secret delivery or a host-list change |
+
+## 3. Actors and trust boundaries
+
+Actors as in the three inherited models, plus: a **single tenant Admin acting alone** (holds `connectors.manage`, `connectors.publish` and the new
+host permission; trusted within the tenant but never alone: every path that lets a credential leave towards a new host needs a second person); a
+**malicious target** (returns redirects, huge or hostile bodies, keys named like secrets, echoes the credential).
+
+| Boundary | What crosses | New rule |
+|---|---|---|
+| TB-A Console to Platform API | host-list edits, wizard saves, test/sample/import requests, approvals | identity and tenant from the principal only (C1); permissions per route; requests carry ids, paths and URLs, never secrets |
+| TB-B Platform API to SQL | job rows, list entries, submissions | Platform API never connects to a target or the Broker (C27, CC-45, R40) |
+| TB-C Runner to Broker | lease requests | the Broker derives the destination host from the revision row it reads itself, never from the request |
+| TB-D Runner to target (HTTP, TDS) | credential, request, response | destination host:port re-checked against the scope list immediately before the lease and asserted again at connect |
+| TB-E Runner to Platform API (via SQL rows) | proposals, previews, result codes | metadata and type skeletons only; no values, no secret |
+
+## 4. Threats
+
+| # | Threat | Closed by |
+|---|---|---|
+| WT1 | One Admin adds `attacker.example` to a scope list, points a Draft at it and tests with the credential (CC-F02 reborn) | W5, W6 (two-person rule on additions), W8 |
+| WT2 | Host-text tricks defeat the list: case, trailing dot, IDN homograph or U-label vs A-label, `127.1`/`0x7f.1`/`2130706433`, IPv4-mapped IPv6, zone ids, default vs explicit port, userinfo | W1, W2 |
+| WT3 | Wildcard abuse: `*`, `*.com`, `*.example.com` matching `example.com.evil.net` or several labels | W2 |
+| WT4 | Runner's word trusted: a buggy or manipulated request names a listed host while the credential goes elsewhere | W8, W9 (Broker reads host from revision), W10 (connect-time assertion) |
+| WT5 | Redirect carries the credential to another host, or to the same host on another path the checker never saw | W12 (all redirects refused) |
+| WT6 | Removing the last entry silently reverts the scope to "no list" (legacy allow-anywhere) | 5.1.4 binding marker, W3 |
+| WT7 | Draft test used as an oracle or exfiltration channel: full response bodies with customer data, secrets echoed into previews | W13 |
+| WT8 | Test floods: credential lease churn, target abuse, Broker quota exhaustion | W11 rate limits, CC-24 caps |
+| WT9 | A write sent with a credential from an unreviewed Draft | W11 (GET/HEAD only), C8 |
+| WT10 | Sample URL or import URL carries a pasted secret (`?api_key=`, signed S3 URL) that is stored, logged or forwarded | W15, W16 |
+| WT11 | Sample request or import by URL used for SSRF (metadata address, internal host, redirect to private) | W15, W16, CC-27 connect callback |
+| WT12 | Import by URL fetched by the Platform API (control plane egress) | W16 |
+| WT13 | One approval: author approves via a co-editor; content changed between submit and approve; approver never sees the generated definition | W18, W19 |
+| WT14 | Wizard edits a shared legacy definition and changes behaviour of other connections | W17, W20 |
+| WT15 | Database login delivered to a server not on its scope list, or as a connection-string fragment, or kept beyond the call | W29-W33 |
+| WT16 | Integrated security active outside Development (Runner identity shared by all tenants) | W34 |
+| WT17 | Relational engine reaches the platform's own database through an alias, IP, port, `localhost`, machine name, AG replica or DNS name | W35 (S1) |
+| WT18 | `read_table` declares a system catalog (`sys.objects`, `[sys ].objects`, `[ｓｙｓ].objects`, `INFORMATION_SCHEMA.TABLES`) | W36 (S2) |
+| WT19 | Runaway query plans on the customer server | W37 (S3) |
+| WT20 | Wizard credential picker enumerates the vault | W23 |
+
+## 5. Decisions
+
+### 5.1 Allowed hosts per credential scope (D7)
+
+#### 5.1.1 Storage (migration owned by Data Dev; provisional name `0053_Security_CredentialScopeAllowedHosts.sql`, next free number at finish)
+
+Two tables in schema `security` (credential policy, next to `security.CredentialLeases`); the vault path and the definition hold nothing.
+
+`security.CredentialScopeHostBindings` (one row per bound scope; its existence means "this scope has a list"):
+
+| Column | Type | Rule |
+|---|---|---|
+| TenantId | UNIQUEIDENTIFIER NOT NULL | FK `tenancy.Tenants` |
+| TargetType | NVARCHAR(50) NOT NULL | with ScopeName: FK `registry.AllowedCredentialScopes (TargetType, ScopeName)` |
+| ScopeName | NVARCHAR(100) NOT NULL | CHECK `LEN(ScopeName) BETWEEN 1 AND 40` (CredentialScopeNameRule is enforced in code) |
+| BoundAt | DATETIME2 NOT NULL | default SYSUTCDATETIME() |
+| BoundBy | UNIQUEIDENTIFIER NOT NULL | FK `tenancy.Users`; the approver of the first entry |
+| | | PK `(TenantId, TargetType, ScopeName)` |
+
+`security.CredentialScopeAllowedHosts` (the entries):
+
+| Column | Type | Rule |
+|---|---|---|
+| EntryId | UNIQUEIDENTIFIER NOT NULL | PK, default NEWID() |
+| TenantId, TargetType, ScopeName | as above | FK `(TenantId, TargetType, ScopeName)` to the catalog FK pair; no FK to the binding (Pending entries exist before it) |
+| HostPattern | NVARCHAR(253) NOT NULL | normalised form (5.1.2): A-label host, canonical IP text, or `*.` + suffix |
+| Port | INT NOT NULL | CHECK 1-65535; always explicit (default ports filled in by the normaliser) |
+| IsWildcard | BIT NOT NULL | CHECK `IsWildcard = CASE WHEN HostPattern LIKE '*.%' THEN 1 ELSE 0 END` |
+| Status | NVARCHAR(10) NOT NULL | CHECK IN (`Pending`, `Active`) |
+| AddedBy, AddedAt | UNIQUEIDENTIFIER, DATETIME2 NOT NULL | FK `tenancy.Users` |
+| ApprovedBy, ApprovedAt | NULL | CHECK `(Status = 'Pending' AND ApprovedBy IS NULL AND ApprovedAt IS NULL) OR (Status = 'Active' AND ApprovedBy IS NOT NULL AND ApprovedAt IS NOT NULL AND ApprovedBy <> AddedBy)` |
+| RowVersion | ROWVERSION | If-Match on approve and remove |
+| | | UNIQUE `(TenantId, TargetType, ScopeName, HostPattern, Port)`; INDEX `(TenantId, TargetType, ScopeName) INCLUDE (HostPattern, Port, Status)` |
+
+Grants: `app_role` SELECT on both; INSERT on both; UPDATE only `Status, ApprovedBy, ApprovedAt` of entries; DELETE on entries only;
+**DENY DELETE and UPDATE on `CredentialScopeHostBindings` to `app_role`** (binding is monotonic; an operator may unbind by hand with a DBA login);
+`runner_restrictions` and `platform_api_restrictions` patterns: DENY INSERT, UPDATE, DELETE on both tables to `runner_restrictions` (the Runner and
+the Broker read only). Trigger `TR_CredentialScopeAllowedHosts_Rules`: refuse an UPDATE that changes anything but the three approval columns, refuse
+`Active` to `Pending`, refuse more than 50 rows per `(TenantId, TargetType, ScopeName)`; on the first transition of a scope's entry to `Active`
+insert the binding row (`BoundBy = ApprovedBy`) if absent.
+
+#### 5.1.2 Normalisation (`AgentPlatform.CredentialHosts.Domain.CredentialHostNormalizer`, pure, no I/O, no third-party library)
+
+One normaliser for list entries, URLs (HTTP, browser) and database servers; every comparison is ordinal on its output.
+
+1. Reject null, empty, longer than 253 characters (before IDNA), any whitespace, control, bidi or zero-width character, and any of `/ \ ? # @ % ;
+   , " ' < > [ ]` in a host name (brackets only around an IPv6 literal in URL form). `%` refuses IPv6 zone ids.
+2. **From a URL** (`FromUrl(Uri)`): absolute, scheme `https` or `http` only; userinfo refused; host from `Uri.IdnHost` (so `Uri` has already turned
+   IPv4 shorthand into dotted quad); port = `Uri.Port` (explicit or scheme default: https 443, http 80).
+   **From a database server** (`FromServer(string server, int port)`): plain host or IP literal; a Development `host\instance` keeps the host part;
+   port = the details' port (default 1433 set by the details form). IPv4 shorthand (`127.1`, `0x7f.0.0.1`, `2130706433`, octal `0177.0.0.1`,
+   leading zeros) is **refused**, not interpreted.
+   **From a list entry** (`FromEntry(string text, int? port, string targetType)`): host text plus optional `:port`; port missing = the target type's
+   default (`HttpApi` and `Browser` 443, `Relational` 1433).
+3. IP literals: IPv4 must be four decimal octets 0-255 with no leading zeros; IPv6 parsed by `IPAddress.TryParse`, no scope id, written by
+   `IPAddress.ToString()` (compressed lower-case); an IPv4-mapped IPv6 address becomes its IPv4 form. IP literals are allowed in entries and match
+   only an identical literal (a host name never matches an IP entry by resolution; resolution checks are the network policy's job).
+4. Host names: one trailing dot removed (two refused); `System.Globalization.IdnMapping` with `UseStd3AsciiRules = true`, `AllowUnassigned = false`
+   converts U-labels to A-labels (`bücher.example` to `xn--bcher-kva.example`); then `ToLowerInvariant`; the result must be ASCII, each label 1-63 of
+   `[a-z0-9-]` not starting or ending with `-`, at least two labels, total at most 253. A host that fails IDNA is refused (no fallback to the raw text).
+   Loopback names (`localhost` and the aliases `DatabaseTargetPolicy` lists) are accepted by the normaliser but the network policies keep refusing
+   them outside Development.
+5. Port: integer 1-65535. `example.com` and `example.com:443` are the same entry for HTTP; `:8443` is a different entry.
+6. **Wildcard (allowed, narrow):** only for target types `HttpApi` and `Browser`, never `Relational`. Form `*.` + suffix, the suffix normalised as a
+   host name with **at least two labels** whose last label is not all digits (so never an IP), no other `*` anywhere. Bare `*`, `*.com`, `a.*.com`,
+   `*example.com`, `**.x.y` are refused. Matching: host `h` matches `*.s` when `h` ends with `"." + s` and the part before it is **exactly one label**
+   (no dot). `*.example.com` matches `api.example.com`; not `example.com`, `a.b.example.com`, `evilexample.com` or `api.example.com.evil.net`. IP
+   literals never match a wildcard. The Console shows wildcards with a warning; the approver sees the same warning.
+7. Output: `CredentialHost { Name, Port, IsIpLiteral }` or a `CredentialHostPattern { Name, Port, IsWildcard }`, constructed only by the normaliser
+   (private constructors), plus a fixed reason code on refusal (`HOST_INVALID`, `HOST_IDNA_FAILED`, `HOST_IP_SHORTHAND`, `HOST_WILDCARD_INVALID`,
+   `PORT_INVALID`). Never echoes the input in an exception message.
+
+#### 5.1.3 Who sets it, routes, permission, audit
+
+- **New permission `credentials.hosts.manage`**, seeded to the Admin role only in the same migration, the way 0045 seeds `connectors.manage`
+  (`tenancy.Permissions` by code, `tenancy.RolePermissions` joined by role name). No existing code fits: `assets.manage` is held by Author,
+  `connectors.manage` is the maker permission whose holder must not alone decide where a secret may go.
+- **Two-person rule on additions** (decision; owner confirmation asked in section 9, Q1): an added entry is `Pending` and has no effect until a
+  different user with `credentials.hosts.manage` approves it. Removal takes effect at once by one person (it only narrows). Reason: hosts lists
+  replace maker-checker as the control on Draft credential use; if one Admin could add a host and point a Draft at it, CC-F02 is back.
+- Routes (Platform API, user principals only, tenant from the principal, foreign ids same 404, route-enumeration test covers them):
+  - `GET /api/v1/credential-scopes?targetType=` - catalog scopes (`registry.AllowedCredentialScopes`) with this tenant's binding state and entries.
+    Needs `connectors.manage` OR `credentials.hosts.manage`. Never calls the Broker or a vault (W23).
+  - `POST /api/v1/credential-scopes/{targetType}/{scopeName}/allowed-hosts` body `{ host, port? }` -> 201 Pending entry. Needs
+    `credentials.hosts.manage`. Validation: scope in the catalog and passes `CredentialScopeNameRule`; entry normalises; entry is inside the
+    platform's network list for that target type (fast feedback; the network policies stay authoritative at connect): `HttpApi`/`Browser` -
+    `AgentToolkit:AllowedHosts` (a wildcard needs a matching leading-dot suffix entry there) and `Connectors:AllowedPorts`; `Relational` -
+    `RelationalEngine:AllowedServers` (name or IP in a listed range) and `RelationalEngine:AllowedPorts`, and never a platform endpoint; at most 50.
+    Codes: `HOST_INVALID`, `HOST_NOT_ON_PLATFORM_LIST`, `SCOPE_UNKNOWN`, `HOST_LIMIT_REACHED`, `HOST_EXISTS`.
+  - `POST /api/v1/credential-scopes/allowed-hosts/{entryId}/approve` with `If-Match` -> Active. Needs `credentials.hosts.manage`; caller =
+    `AddedBy` -> 403 `MAKER_CHECKER`; stale -> 409. Re-validates the entry against the platform list under `UPDLOCK`.
+  - `DELETE /api/v1/credential-scopes/allowed-hosts/{entryId}` with `If-Match` -> 204. Needs `credentials.hosts.manage`. The Console asks for
+    confirmation (owner §23). The binding stays: a bound scope with no entries refuses every host.
+  - Pending entries older than 7 days are deleted by the same route family's housekeeping (lazy on read) and audited as removed (`EXPIRED`).
+- **Audit** (category `credentials`, through `IAuditWriter`, Platform API's event-type provider): `credentials.allowed-host.added`,
+  `credentials.allowed-host.approved`, `credentials.allowed-host.removed`. Typed columns: TenantId, TargetType, ScopeName, Outcome, ReasonCode;
+  attributes `entryId` (guid), `host` (text 253, the normalised pattern; a refused raw input is replaced by the marker the guard uses for
+  caller-chosen text), `port` (int), `wildcard` (bool). Outcome Granted for an applied change, Denied with `FORBIDDEN`, `MAKER_CHECKER`, `STALE`,
+  and every validation code above. **Write order:** Granted audit first (required: on failure nothing is applied, 500), then the SQL change, then
+  the response; if the change then fails, a best-effort second event with Outcome Error and the same `entryId`. A crash can over-record, never
+  under-record. 401/403 are audited by the gateway's existing rule.
+
+#### 5.1.4 "No allowed hosts set" state
+
+- A scope is **bound** when its `CredentialScopeHostBindings` row exists (created by the first approved entry). Bound + no matching Active entry =
+  refuse, including a bound scope with zero entries. Removing entries never unbinds.
+- An **unbound** scope keeps today's behaviour for **Active** revisions only (purposes `RunCall`, `ConnectionTest`, `Introspection`:
+  `NoListLegacyAllow`, delivered and audited with `hostPolicy = NoListLegacyAllow`). Drafts never get a credential for an unbound scope. Browser
+  secure text never gets one either (new capability, nothing to keep compatible).
+- Warning text (Console, scope list, wizard Details step when such a scope is picked, connection detail): "No allowed hosts are set for credential
+  <scope>. Active connections still receive it on any permitted host; Draft tests run without it. Ask an Admin to set allowed hosts." The scope
+  list sorts unbound scopes that Active connections use to the top.
+
+### 5.2 `ICredentialHostPolicy`: the one reusable service
+
+**New component** `src/CredentialHosts/AgentPlatform.CredentialHosts.{Domain,Application,Infrastructure}`, tests
+`tests/AgentPlatform.CredentialHosts.Tests` (links `tests/Shared/TestDatabase.cs`). Placement keeps the graph literal: consumers' Application
+projects reference only `CredentialHosts.Domain` (which references nothing); only hosts' `Program.cs` call the Infrastructure DI extension.
+
+`AgentPlatform.CredentialHosts.Domain` (no references): the normaliser (5.1.2), value types, the pure decision function, and the consumer contract:
+
+```csharp
+namespace AgentPlatform.CredentialHosts.Domain;
+
+public enum CredentialRevisionState { Draft = 0, Active = 1 }
+
+public enum CredentialHostPurpose { ConnectionTest = 0, SampleRequest = 1, Introspection = 2, RunCall = 3, BrowserSecureText = 4 }
+
+public enum CredentialHostOutcome { Refuse = 0, Allow = 1, NoListLegacyAllow = 2 }
+
+public enum CredentialHostRefusal { None = 0, HostInvalid = 1, ScopeInvalid = 2, HostNotListed = 3, NoListDraft = 4, NoListNotPermitted = 5, ListUnavailable = 6 }
+
+/// <summary>A normalised destination; built only by CredentialHostNormalizer.</summary>
+public sealed record CredentialHost { public string Name { get; } public int Port { get; } public bool IsIpLiteral { get; } /* private ctor */ }
+
+public sealed record CredentialHostQuery(
+    Guid TenantId, string TargetType, string ScopeName, CredentialHost Host, CredentialRevisionState RevisionState, CredentialHostPurpose Purpose);
+
+public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, CredentialHostRefusal Refusal, Guid? MatchedEntryId)
+{
+    public bool MayDeliver => Outcome is CredentialHostOutcome.Allow or CredentialHostOutcome.NoListLegacyAllow;
+    /// <summary>Stable audit reason code: HostNotListed, NoListDraft, NoListNotPermitted, ListUnavailable, HostInvalid, ScopeInvalid, or null.</summary>
+    public string? ReasonCode { get; }
+}
+
+public interface ICredentialHostPolicy
+{
+    /// <summary>Decides whether the credential of (tenant, target type, scope) may be sent to the host. Never throws for a decision; fails closed.</summary>
+    Task<CredentialHostDecision> EvaluateAsync(CredentialHostQuery query, CancellationToken cancellationToken);
+}
+
+public static class CredentialHostRules
+{
+    /// <summary>The pure decision table; list is null when the scope is unbound.</summary>
+    public static CredentialHostDecision Decide(CredentialHostQuery query, CredentialHostList? list);
+}
+```
+
+Decision table (`CredentialHostRules.Decide`), in order: scope name fails `CredentialScopeNameRule`-equivalent shape -> `Refuse/ScopeInvalid`;
+bound -> `Allow` with the matched Active entry (exact name and port, or wildcard 5.1.2 step 6 and port), else `Refuse/HostNotListed`; unbound and
+Draft -> `Refuse/NoListDraft`; unbound, Active, purpose `BrowserSecureText` -> `Refuse/NoListNotPermitted`; unbound, Active, other purposes ->
+`NoListLegacyAllow`. Pending entries are never in the list passed in.
+
+`AgentPlatform.CredentialHosts.Application` (references CredentialHosts.Domain): `CredentialHostPolicy : ICredentialHostPolicy` over the port
+`ICredentialHostListReader.ReadAsync(tenantId, targetType, scopeName, ct)` (returns null = unbound, else the bound flag and Active entries; throws
+on failure). Any exception -> `Refuse/ListUnavailable` (fail closed, logged by type only). **No cache** in the Broker; the Runner may reuse one
+decision within one call only. Also `ICredentialHostListService` (list, add, approve, remove, 5.1.3) over `ICredentialHostListStore`.
+
+`AgentPlatform.CredentialHosts.Infrastructure`: `SqlCredentialHostListReader` and `SqlCredentialHostListStore` (Microsoft.Data.SqlClient,
+parameterised, explicit `SqlDbType`, no `AddWithValue`), `AddCredentialHostPolicy(this IServiceCollection, string connectionString)` and
+`AddCredentialHostListManagement(...)` (Platform API only). Composed by the Broker, Runner and Platform API `Program.cs` with each host's own
+platform connection string (from `IPlatformSecretProvider` as today).
+
+**Where it is enforced (both Broker and Runner; defence in depth):**
+
+| Point | Host comes from | Revision state | When |
+|---|---|---|---|
+| Broker, probe lease (`POST /credentials/probe`) | the claimed job's revision row read by the Broker: `ConnectionRevisions.BaseUrl` (HTTP) or `RelationalConnectionDetails.ServerName/Port` (relational job) | the revision row's Status | before issue; refusal `HostNotAllowed` (new `CredentialDenyReason`), audited `broker.probe.denied` |
+| Broker, run lease (`POST /credentials`) | the request gains `ConnectionId` (and the Runner sends the pinned tool's connection); the Broker loads that connection **in the token's tenant**, takes its Active revision, requires its `(CredentialTargetType, CredentialScopeName)` to equal the requested scope (else `ConnectionScopeMismatch`), and derives the host from that revision | Active | before issue; for a bound scope a request without `ConnectionId` is denied `HostBindingRequired`; for an unbound scope without `ConnectionId` (legacy `toolkit.http` path) the old behaviour stays |
+| Runner, HTTP definition call (`DefinitionToolRuntime`) | the final request URL after C31 assembly and origin check | Active | after argument validation and URL build, **before** the session/lease is opened; refusal `CREDENTIAL_HOST_NOT_ALLOWED`, nothing sent; repeated for every paging URL (C33) |
+| Runner, connect callback | `SocketsHttpConnectionContext.DnsEndPoint` versus the bound host the engine put in `HttpRequestMessage.Options` (`ConnectorRequestOptions.CredentialBoundHost`) whenever a credential is attached | n/a | inside `ConnectToValidatedAddressAsync`, before DNS resolution; mismatch -> `UnauthorizedTargetException(HostBindingMismatch)`, no socket |
+| Runner, connection test / sample request (`ConnectionTestWorker`) | final URL (base URL + validated request path) | revision Status | before the probe lease; refusal = test runs without the credential (5.3) |
+| Runner, relational login (`BrokerDatabaseLoginSource`) | the revision's details (server, port) | Active for `RunCall`; revision Status for jobs | before the lease; the returned `DatabaseLogin` carries `BoundServer`; `SqlServerCallSession` refuses `LOGIN_HOST_MISMATCH` when the details it connects with differ |
+| Browser engine (other chunk) | page top-level origin at the moment of typing (`FromUrl`) | Active | purpose `BrowserSecureText`; unbound scope refused |
+
+Trust: the Broker never takes a host, URL or server from a request body. A compromised Runner can still name another same-tenant connection with
+the same scope and a listed host (it already holds secrets in memory; residual R-W3). The Runner check binds the credential to the socket's actual
+destination; the Broker check binds the issue to reviewed or listed data.
+
+### 5.3 Credentialed test of a Draft revision
+
+**Request** (Platform API, `ConnectionService.RequestTestAsync`, `POST /api/v1/connections/{connectionId}/tests`): body
+`{ revisionId?, kind, method?, path? }` with `kind` in `reachability` (today's probe of the base URL), `testRequest`, `sampleRequest` (5.4).
+
+1. `connectors.manage`; tenant and requester from the principal (C1); connection and revision in the tenant (same 404); revision Draft or Active.
+2. `method` GET (default) or HEAD only, else 400 `TEST_METHOD_NOT_ALLOWED`. For `testRequest` the path is the one the wizard marks: either typed
+   in Details ("Test request path") or the resolved path of the Review-step operation flagged as the test request (an operation with no path or
+   query parameters left to fill).
+3. Path rules (`TestRequestPathRule`, AgentToolkit.Application, shared with 5.4): starts with one `/`, at most 1,024 characters, C10 rules on the
+   path part (no `//` start, `\`, `@`, `#`, whitespace, control, empty/`.`/`..` segment; `%` only as a valid `%XX`); optional query of at most 20
+   pairs, names `^[A-Za-z0-9._~-]{1,64}$`, values at most 256 characters; refused when any query name is secret-like (`SecretLikeContent` key
+   rules) or equals the manifest's credential parameter name (N1 analogue), or `SecretLikeContent.FindPaths` finds anything in the path or values.
+   Code `TEST_PATH_INVALID` with no echo of the text.
+4. Limits: C29 stays (one open test per connection 409, 10 per tenant per rolling minute 429) plus **10 per requesting user per rolling 10
+   minutes** and **20 per connection per rolling hour** (429 `TEST_RATE_LIMITED`), counted over `connectors.ConnectionTests` by `RequestedBy` and
+   `ConnectionId` (indexes added). Broker caps (one probe lease per test, 60 per tenant per hour, tenant hourly quota) stay.
+5. "Allowed to use the scope": connections and scopes are **tenant-level** today (there is no project on `connectors.Connections`, and the Broker
+   binds scopes to tenants). The check is therefore: `connectors.manage` in the tenant (tenant Admin), the revision's pair in
+   `registry.AllowedCredentialScopes` (C23), the revision in the caller's tenant. If connections become project-scoped, this step adds
+   `IProjectAccessPolicy` (section 9, Q2).
+6. Advisory host decision (`ICredentialHostPolicy`, purpose `ConnectionTest`) to tell the user in advance whether the credential will be used.
+7. Insert the row (ids, kind, method, path; nothing else from the body), audit `connectors.test.requested` Granted (required, before the
+   response); every refusal above audited Denied with its code.
+
+**Schema change** (`connectors.ConnectionTests`, same migration as 5.1 or the next one): add `Kind NVARCHAR(20) NOT NULL DEFAULT 'Reachability'`
+CHECK IN (`Reachability`, `TestRequest`, `SampleRequest`); `RequestMethod NVARCHAR(4) NULL` CHECK IN (`GET`, `HEAD`); `RequestPath NVARCHAR(1024)
+NULL`; `CredentialMode NVARCHAR(30) NULL` CHECK IN (`NotNeeded`, `Used`, `NoScope`, `HostNotAllowed`, `NoAllowedHosts`, `CredentialFailed`);
+`PreviewJson NVARCHAR(2000) NULL` (ISJSON); `ProposalJson NVARCHAR(MAX) NULL` (ISJSON, at most 256 KiB); widen nothing else. `RequestPath` is set
+to NULL when the row completes or expires (the Runner may UPDATE it; `platform_api_restrictions` DENY UPDATE on the result columns as 0052 does
+for introspection jobs).
+
+**Runner** (`ConnectionTestWorker.CompleteAsync`), in order:
+1. Claim and reload (unchanged). Build the target: `revision.BaseUrl` + `RequestPath` through the C31 assembler and origin check (same scheme,
+   host, port; path under the base path), `BaseUrlRule` re-check, method GET/HEAD; else Completed `CONNECT_FAILED` with nothing sent.
+2. Manifest auth from the connection's newest non-archived definition version (validated; unreadable fails closed, as today). `auth.type = none`
+   or no scope -> unauthenticated, `CredentialMode = NotNeeded`/`NoScope`.
+3. Host decision on the final URL (`FromUrl`), purpose `ConnectionTest` (or `SampleRequest`), state from the revision. Refuse -> unauthenticated
+   probe, `CredentialMode = HostNotAllowed` (bound) or `NoAllowedHosts` (unbound Draft), and the required delivery audit with Outcome Error and the
+   decision's reason code. **The Console shows exactly: "This host is not allowed for credential <scope>; ask an Admin to allow it."** (for
+   `NoAllowedHosts` followed by "No allowed hosts are set for this credential yet.").
+4. Allow / `NoListLegacyAllow` (Active only) -> probe lease (the Broker re-decides from the revision row) -> required delivery audit
+   (`hostPolicy` attribute) -> one request with the credential and `CredentialBoundHost` set -> revoke in `finally` (unchanged).
+5. Response: **every 3xx is `REDIRECT_NOT_FOLLOWED`, same host included** (a same-host redirect can still reach a path no one reviewed); the
+   `Location` header is never read into any field or log. Total budget 10 s. Reachability reads 0 bytes (drain up to 64 KiB, as C28). `TestRequest`
+   and `SampleRequest` read at most 64 KiB of the body (more is cut, never buffered beyond).
+6. **Preview** (`TestResponsePreview`, AgentToolkit.Application): only for `Content-Type` `application/json` or `+json`. A JSON key skeleton,
+   values replaced by type tokens (`"<string>"`, `"<number>"`, `"<bool>"`, `"<null>"`, arrays as `[<first element skeleton>]` plus a count), depth
+   at most 4, at most 40 keys, keys cut to 64 characters with control, bidi and zero-width characters replaced by `?`, every leased value
+   (`ConnectorCredential.ScrubValues`) and `SecretLikeContent` hit removed from keys, whole preview at most 512 characters. Anything else: `{
+   "contentType": "<type, 100 chars max>", "bytes": n }` only. Never a value, header, cookie or the status text.
+7. Write `ResultCode`, `HttpStatus`, `ElapsedMs`, `CredentialMode`, `PreviewJson`, `ProposalJson` (5.4), `RequestPath = NULL`. Nothing else.
+
+**Broker** (`ProbeCredentialBrokerService`, `IProbeTestReader`): the snapshot gains `Kind`, `RequestMethod`, `RevisionBaseUrl` (relational job:
+server and port, 5.6.3). Grant only when: today's checks; `Kind` is one of the three; `RequestMethod` is GET or HEAD (NULL counts as GET for
+`Reachability`); and the host decision on the revision's own URL is `Allow`, or `NoListLegacyAllow` with an Active revision. "Active only" becomes
+"Active, or Draft whose revision host is on the bound list". New deny reason `HostNotAllowed` (audited with `revisionState` and the decision's
+reason code; the caller-facing text stays the one fixed denial text). `broker.probe.granted` gains attributes `revisionState` and `hostPolicy`.
+
+Write-method calls still need an Active connection: tests are GET/HEAD by rule, C8 keeps every manifest operation GET/HEAD, and nothing in this
+chunk adds a write path.
+
+### 5.4 Sample-request probe and import by URL (deliverable 1)
+
+Both are Runner-only jobs. The Platform API inserts a row and later turns a metadata-only proposal into a Draft **as the requesting user** through
+the existing validators (the R44 pattern); it never fetches (C27).
+
+**Sample request** = a `ConnectionTests` row with `Kind = SampleRequest` on the connection's Draft revision (the wizard saves the Draft revision at
+Details, so one exists by Discover). The pasted URL must start with the revision's base URL (same scheme, host, port, path under the base path);
+the Platform API splits it into `RequestPath` and validates it by 5.3 step 3 (`SAMPLE_URL_NOT_UNDER_BASE_URL`, `TEST_PATH_INVALID`; a URL with
+userinfo or a fragment is refused; a query name or value that looks like a secret is refused with "Remove credentials from the URL and pick a
+credential instead"). Outbound rules are those of 5.3: C21 base-URL rules, `AgentToolkit:AllowedHosts`, `Connectors:AllowedPorts`, private and
+metadata address block and the connect callback (CC-27), no redirects at all, no proxy, no cookies, no decompression, 10 s, 64 KiB read.
+**Credential: yes, but only under the D7 rule** (decision): the same host decision and Broker grant as a Draft test; otherwise it runs
+unauthenticated and says so (the API's own 401 then yields a proposal without a response shape).
+`ProposalJson` (built by `SampleRequestProposalBuilder`, AgentToolkit.Application): `{ method: "GET", path, pathParameters[], queryParameters[],
+responseSchema }` where path segments that are all digits, a UUID, or 16+ hex characters become `{p1}`, `{p2}` parameters (integer or string),
+query parameters keep **names and inferred types only** (integer, number, boolean, string), and `responseSchema` is a JSON Schema of types built
+from the skeleton rules of 5.3 step 6 (depth at most 5, at most 200 properties, key sanitising and scrubbing as there). No value from the URL or the
+response is stored. The Platform API passes the proposal through the manifest validator (C9-C13) before it becomes part of a Draft.
+
+**Import by URL** = new table `connectors.SpecImportJobs` (`JobId` PK, `TenantId`, `ConnectionId` NULL, `RequestedBy`, `RequestedAt`, `Format`
+CHECK IN (`openapi`, `postman`), `SourceUrl NVARCHAR(2048) NULL`, `Status` Pending/Running/Completed/Failed/Expired, `ClaimedAt`, `ClaimedBy`,
+`CompletedAt`, `OutcomeCode NVARCHAR(40) NULL`, `ProposalJson NVARCHAR(MAX) NULL` (ISJSON, at most 2 MiB), `SkippedJson NVARCHAR(MAX) NULL`;
+identity-immutable trigger and C40 deny pattern as `RelationalIntrospectionJobs`; one open job per requesting user; claim with `UPDLOCK, READPAST`;
+stale claim 2 minutes; rows deleted after 24 hours). Route `POST /api/v1/connector-definitions/import/url` (`connectors.manage`), limits 10 per user
+per 10 minutes and 30 per tenant per hour.
+- URL rules at the API (fast) and again in the Runner (authoritative): absolute, `https` (http only in Development and Test, CC-F11 rule), no
+  userinfo, no fragment, at most 2,048 characters; refused when a query name or value is secret-like, including signed-URL markers
+  (`X-Amz-Signature`, `X-Amz-Credential`, `sig`, `signature`, `token`, `code`) -> `IMPORT_URL_SIGNED` ("Signed or credentialed links are not
+  accepted; upload the file instead").
+- **Which list:** the platform outbound allow-list, i.e. `OutboundUrlAllowlistPolicy` over `AgentToolkit:AllowedHosts`, plus
+  `Connectors:AllowedPorts`, the private/reserved address block and the engine `ConnectCallback`. Not the credential host list: **no credential is
+  ever attached to an import fetch** (no Authorization, no cookies, no `CredentialBoundHost`), whatever the connection's scope.
+- Fetch: the engine's named client (`AgentToolkit.HttpEngine`), GET only, redirects refused (`REDIRECT_NOT_FOLLOWED`), `AutomaticDecompression`
+  off, at most 2 MiB read then `IMPORT_TOO_LARGE`, 15 s total, `Content-Type` in `application/json`, `application/yaml`, `application/x-yaml`,
+  `text/yaml`, `text/x-yaml`, `application/vnd.oai.openapi`, `application/vnd.oai.openapi+json`, `text/plain` (else `IMPORT_CONTENT_TYPE`).
+- The Runner parses with the existing offline `IConnectorImporter` (C14 budgets, C15 drops) in memory, writes only the importer's proposal and
+  skipped list, never the raw document, and sets `SourceUrl = NULL` at completion. The Platform API then creates the Draft version as the requester
+  (C4: the importer is the author).
+- Logs and audit carry the host only, never the path or query.
+
+Audit: `connectors.discovery.requested` (Platform API; kind `SampleRequest` or `ImportByUrl`, connection id, host only, outcome, reason) and
+`runner.connector.fetch-completed` (Runner; kind, job or test id, host, result code, bytes read, `credentialUsed` bool).
+
+### 5.5 One approval per connection (deliverable 2)
+
+1. **Owned definitions.** `connectors.ConnectorDefinitions` gains `OwnerConnectionId UNIQUEIDENTIFIER NULL` (FK `(TenantId, OwnerConnectionId)` to
+   `connectors.Connections`, unique filtered). The wizard creates and edits only definitions it owns; a legacy definition (NULL owner, possibly
+   shared by several connections) is edited only through the Advanced/legacy routes with their own publish (409 `DEFINITION_NOT_OWNED` from the
+   wizard). Existing connections and tools are untouched: tool pins name definition versions, and nothing here republishes a legacy definition.
+2. **One transaction** (`ConnectionWizardService.SaveDraftAsync`): create or update the owned definition, its single Draft version, the
+   connection's single Draft revision and (relational) its details row, all in one SQL transaction with the connection row locked (`UPDLOCK,
+   HOLDLOCK`); manifest validator (HTTP or relational, 5.6.4) and revision validator run first; any failure rolls back everything.
+3. **Contributors, not "last author".** New table `connectors.ConnectionDraftContributors (TenantId, ConnectionId, RevisionId, UserId,
+   FirstSavedAt)`, PK `(RevisionId, UserId)`: every wizard or legacy save of the Draft revision, its details, or the owned definition's Draft
+   version inserts the saver if absent. Who counts as author when two people edited: **everyone who saved any part**, plus the submitter.
+4. **Submit** (`POST /api/v1/connections/{id}/submit`, `connectors.manage`): records `connectors.ConnectionSubmissions` (`SubmissionId`,
+   `TenantId`, `ConnectionId`, `RevisionId`, `DefinitionVersionId` NULL when the definition did not change, `ManifestSha256`, `RevisionSha256`
+   (SHA-256 of a canonical JSON of base URL, parameters, credential pair, cap, relational details), `SubmittedBy`, `SubmittedAt`, `Status`
+   Pending/Approved/Superseded/Withdrawn, `DecidedBy`, `DecidedAt`). Any later save of the revision, details or owned version marks an open
+   submission `Superseded` in the same transaction; the approver then sees "changed since submitted" and the author must resubmit.
+5. **Approve** (`POST /api/v1/connections/submissions/{submissionId}/approve`, `connectors.publish`) with `If-Match` (revision row version) and
+   body `{ manifestSha256, revisionSha256 }` echoing what the approver was shown. In one transaction, locks connection, then definition version,
+   then revision: submission Pending, both hashes equal the recomputed ones (else 409 `SUBMISSION_STALE`), caller not in contributors and not the
+   submitter (403 `MAKER_CHECKER`), validators re-run on the locked content, scope in the catalog; then publish the version (`PublishedBy` =
+   approver, `ManifestSha256` computed under the lock), supersede the old Active revision, activate the new one, mark the submission Approved.
+   SQL backstops: the C3/C18 triggers stay, and a new check in the revision activation trigger refuses `ActivatedBy` present in
+   `ConnectionDraftContributors` for that revision; the definition trigger refuses `PublishedBy` = `AuthoredBy` as today.
+6. **What the approver sees** (Console review panel, from `GET /api/v1/connections/submissions/{id}`): the generated definition as a diff against
+   the owned definition's current Published version (or the whole manifest when new), including operations added and removed and their methods;
+   the revision diff against the Active revision (base URL host and port, server, credential scope, parameters, cap, cost guard); the credential
+   line "Credential <scope> will be sent to <host:port>: on the allowed list / not on the list / no allowed hosts set (legacy)"; the contributor
+   list; the two hashes that will be echoed.
+7. **Legacy routes for owned objects**: `POST .../versions/{id}/publish` refuses a definition with an owner (409 `USE_CONNECTION_APPROVAL`);
+   `POST /connections/revisions/{id}/activate` refuses a revision of a connection whose definition is owned (same code). Legacy connections keep
+   both routes unchanged.
+8. Audit (Platform API, category `connectors`): `connectors.connection.submitted`, `connectors.connection.approved` (Granted, or Denied with
+   `MAKER_CHECKER`, `SUBMISSION_STALE`, `FORBIDDEN`, `CONNECTION_INVALID`), `connectors.connection.submission-withdrawn`; attributes
+   `submissionId`, `connectionId`, `revisionId`, `definitionVersionId`, `manifestSha256` (SHA-256 kind), `revisionSha256`. Write order as 5.1.3.
+
+### 5.6 Relational wiring (deliverable 8)
+
+#### 5.6.1 `database-login` placement and the Broker-backed login source
+
+- Target type for relational revisions is **`Relational`** (the engine's session target type, C23 semantics; vault static name
+  `credentials/<tenant>/relational/<scope>`, HashiCorp role `t<tenant>_relational_<scope>`), auth `type databaseLogin`, `placement database-login`.
+  `ConnectionService` accepts target type `Relational` for Relational definitions only (today it accepts `HttpApi` only). The catalog row
+  `('Relational', <scope>)` is operator data (a migration may seed `('Relational', 'db-read')` for the demo lab).
+- **Material shape:** the Broker lease `secret` for a `Relational` scope MUST be exactly `{ "username": "...", "password": "..." }`. The Runner's
+  source refuses anything else (a `value` field, a `connectionString` field, any extra or missing field) with `LOGIN_REFUSED` and audit reason
+  `SecretShapeInvalid`; never a connection string, never `Password=` in any string. The revealed dictionary is cleared immediately after
+  `DatabaseLogin.SqlPassword(username, password, credentialVersion)`; `credentialVersion` = first 16 hex of SHA-256 of the Broker lease id (never
+  derived from the secret). `DatabaseLogin` gains `BoundServer` (normalised `CredentialHost`) set by the source.
+- **`BrokerDatabaseLoginSource : IDatabaseLoginSource`** in `AgentPlatform.AgentRunner.Infrastructure` (it uses the Runtime Broker client and
+  `ServiceCallScope`; the RelationalEngine projects stay Broker-free):
+  - `RunCall`: one lease **per call** (one connection per call, R37) through `POST /credentials` with `RunId`, `TargetType Relational`, the
+    pinned tool's scope (C19, from `DatabaseLoginRequest.ScopeName`), `ConnectionId`, TTL = call deadline (at most 30 s) + 60 s, the Broker clamps;
+    host decision first (Active); revoke when `DatabaseLogin` is disposed (20 s budget, never fails the call; reaper and TTL are the backstop).
+  - `ConnectionTest` / `Introspection`: the run-less probe lease (5.6.2).
+  - Broker failure or refusal -> `LOGIN_SOURCE_UNAVAILABLE` / `LOGIN_REFUSED`; never falls through to another source (R35).
+  - Required audit `runner.database.login-delivered` (Outcome Granted with `leaseId`, `purpose`, `hostPolicy`; Error with reason
+    `LeaseDenied`, `LeaseFailed`, `SecretShapeInvalid`, `HostNotListed`, `NoListDraft`, `ListUnavailable`) before the login is returned; a failed
+    write returns `LOGIN_REFUSED` and revokes.
+- `SqlServerCallSession.OpenAsync` refuses `LOGIN_HOST_MISMATCH` when `login.BoundServer` differs from `FromServer(details.Server,
+  details.Port)` (a SQL login is never used against a server it was not bound to).
+
+#### 5.6.2 Run-less lease for relational Test and Introspection
+
+- `connectors.RelationalIntrospectionJobs` gains `JobKind NVARCHAR(20) NOT NULL DEFAULT 'Introspection'` CHECK IN (`Test`, `Introspection`),
+  `WarningCodes NVARCHAR(200) NULL`, `ElapsedMs INT NULL` (relational test results do not fit `ConnectionTests`' HTTP code CHECK). One open job of
+  any kind per connection (existing index). A Runner hosted service claims both kinds (`UPDLOCK, READPAST`), ids only (R42).
+- `security.CredentialLeases` gains `RelationalJobId UNIQUEIDENTIFIER NULL`; `CK_CredentialLeases_Owner` becomes "exactly one of RunId,
+  ConnectionTestId, RelationalJobId"; filtered unique index `UX_CredentialLeases_OpenRelationalJob (RelationalJobId) WHERE RelationalJobId IS NOT
+  NULL AND RevokedAt IS NULL`; DENY UPDATE on the column to `app_role` (0051 pattern).
+- `POST /credentials/probe` body becomes `{ connectionTestId?, relationalJobId? }`, exactly one (else 400, audited). For a relational job the
+  Broker reads job, revision and details itself: tenant equals the token's, job Running, revision Draft or Active, target type `Relational`, scope
+  present, host decision on the details' server and port (Draft needs `Allow`). TTL `ProbeMaxTtl` (60 s, clamped), one open lease per job, counts
+  toward the probe cap and tenant quota; same `ProbeNotAvailable` single denial for unknown, foreign, unclaimed or finished jobs; audit
+  `broker.probe.granted/denied/failed` with attribute `relationalJobId`. The Runner revokes in `finally` when the job ends.
+
+#### 5.6.3 Section 9 of the relational model, item by item
+
+| §9 item | How this chunk meets it |
+|---|---|
+| 1 Interface | unchanged; `ScopeName` filled for `RunCall` from the pinned tool; jobs read the scope from the revision; foreign = missing (`LOGIN_REFUSED`, same text) |
+| 2 Resolution by tenant and connection | tenant from run scope or job row; `RunCall` uses the tool version's pair, `CONNECTION_CHANGED` before any lease (existing check in `RelationalToolRuntime`); jobs use the revision's pair; target type `Relational`/placement `database-login` only |
+| 3 Lease semantics | run lease per call recorded before return, TTL <= 90 s, revoked on dispose; run-less probe lease per job (5.6.2) |
+| 4 Rotation | static: next lease gets the new password (pooling off); dynamic: each lease is a login, Vault revocation statements must KILL sessions (operator note in `docs/secrets.md`); `CredentialVersion` stamp carried |
+| 5 TTL vs connection | one connection per call, opened after the lease, disposed before revoke; command timeout <= 30 s < lease TTL |
+| 6 Material handling | 5.6.1 shape rule; char buffer into `DatabaseLogin`; `SqlCredential` only in the adapter; Broker response body not logged (`RemoveAllLoggers`) |
+| 7 Who may call | Runner only, `svc.credentials.lease` / `.probe`; Platform API composes no login source (R40 test) |
+| 8 Registration | exactly one source per host; Broker source everywhere by default; failure never falls back |
+| 9 Integrated gate and removal | 5.6.5 |
+| 10 Tests | W29-W34 name them, including cross-tenant same scope name, marker password in no sink (closes R45 with the `dt.History`/`dt.Payloads` search), revoke after the step, probe lease, Broker down with no fallback |
+
+**Allowed hosts apply to `Relational` scopes too** (decision): server host and port, exact names or IP literals, no wildcard. Interaction with the
+operator list (`RelationalEngine:AllowedServers`, 6.3, E2): both must pass. The operator list is the network boundary (where any Runner may connect
+at all, platform-wide); the scope list is the credential boundary (where this tenant's login may go). Order at connect: `DatabaseTargetPolicy.
+CheckDetails` (shape, TLS, operator list, platform endpoints by text), then the host decision (in the login source, before the lease), then one DNS
+resolution and `CheckResolved` on every address, then connect by validated IP with `HostNameInCertificate`, then S1. An entry outside the operator
+list is refused at save (`HOST_NOT_ON_PLATFORM_LIST`); E2 (any tenant may target any operator-listed server) is narrowed for credentials, not for
+reachability.
+
+#### 5.6.4 Authoring and connection-details API
+
+- Relational definitions are saved and published through the API and the wizard with the relational validators (`RelationalManifestParser` +
+  `AllowListStatementValidator`, R13) instead of the HTTP validator, selected by the definition's engine; engine and provider must be registered
+  (C7). The Platform API references `RelationalEngine.Application` and `.Domain` only (pure), never `RelationalEngine.SqlServer` or
+  `Microsoft.Data.SqlClient` through it (R40).
+- `GET /api/v1/connections/{id}/revisions/{revisionId}/relational-details` (`agents.view`, R28) and `PUT
+  /api/v1/connections/{id}/draft/relational-details` (`connectors.manage`, Draft only, trigger-backed R29) with `{ server, port, database,
+  encryptMode, trustServerCertificate, readIntent, costGuard }`: `DatabaseTargetPolicy.CheckDetails` at save (fast feedback, operator options and
+  environment), C9 secret scan, no user, password or key field exists; foreign ids same 404; a save is a contributor save (5.5).
+
+#### 5.6.5 Integrated security outside Development
+
+Runner composition registers `BrokerDatabaseLoginSource` by default in every environment. `IntegratedSecurityLoginSource` is registered **only**
+when the environment is exactly `Development` **and** `RelationalEngine:AllowIntegratedSecurity=true` (then it replaces the Broker source; still one
+source per host). Outside Development a `true` setting stops the host (existing R35 guard) and the source's per-call gate stays. Removal criteria of
+§9.9 are met by this chunk once the demo lab runs through a Broker-leased SQL login (`scripts/dev-seed-connector-secret.ps1` gains a
+`database-login` option) and the [LAB] suite passes with the Broker source; the integrated source then remains only as an explicit local opt-in.
+
+#### 5.6.6 S1: platform-database guard by resolved server identity
+
+The text check on `PlatformEndpoints` stays as fast feedback. The authoritative check runs **immediately after `OpenAsync`, before the session
+settings batch, the `DB_NAME()` check and any other command**, in `SqlServerCallSession` (new `PlatformIdentityGuard`, SqlServer adapter):
+
+- Fixed, engine-authored identity query (constant, not subject to the template validator, run on both sides):
+  ```sql
+  SELECT CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')) AS MachineName,
+         CONVERT(nvarchar(128), ISNULL(SERVERPROPERTY('InstanceName'), N'MSSQLSERVER')) AS InstanceName,
+         d.service_broker_guid AS DatabaseGuid, d.group_database_id AS GroupDatabaseId, DB_NAME() AS DatabaseName
+  FROM sys.databases AS d WHERE d.database_id = DB_ID();
+  ```
+  `SERVERPROPERTY` needs no permission and a login always sees its current database's `sys.databases` row.
+- **Platform fingerprint:** at Runner start (and every 10 minutes) the Runner runs the same query over every platform connection string it holds
+  (`ConnectionStrings:*` after the vault overlay: the Runner database, the DTF store, the toolkit database) and keeps the set of
+  `(MachineName, InstanceName)`, `DatabaseGuid`, `GroupDatabaseId` and database names. If it cannot be read, every relational connection is refused
+  `PLATFORM_IDENTITY_UNAVAILABLE` until it can (fail closed).
+- **Refuse `TARGET_IS_PLATFORM`** (new `RelationalErrorCodes` value; Test shows it as `SERVER_NOT_ALLOWED`, R32 generic results) when: the target's
+  `DatabaseGuid` equals a platform `DatabaseGuid`; or its non-null `GroupDatabaseId` equals a platform one (Availability Group replicas); or its
+  `(MachineName, InstanceName)` equals a platform pair (ordinal, case-insensitive) **outside Development**; in Development the instance match refuses
+  only when `DatabaseName` is a platform database name (the demo lab shares the developer's instance). The identity query failing or returning no
+  row is also a refusal (`PLATFORM_IDENTITY_CHECK_FAILED`).
+- Why aliases cannot bypass it: the values come from the server after the TDS login, not from the name, IP, port, `localhost`, `.`, machine name or
+  DNS answer used to reach it. A hostile customer server can only make itself look like ours (it refuses itself).
+- Audit `relational.target.refused` (reason `TARGET_IS_PLATFORM`), nothing else runs, the connection is closed.
+
+#### 5.6.7 S2: `read_table` and `describe_schema` refuse system objects
+
+One shared rule `SystemObjectRule.IsSystemObject(string schema, string name)` in `RelationalEngine.Domain`, used by the R4 validator and by
+`RelationalManifestParser.ReadObject` (readTable object and describeSchema objects) and the introspection proposal builder:
+- identifiers must be printable ASCII (0x20-0x7E) with no leading or trailing space (SQL Server ignores trailing spaces and is width-insensitive:
+  `[sys ]`, `[ｓｙｓ]`), else `IDENTIFIER_INVALID`;
+- then, trimmed and `OrdinalIgnoreCase`: schema `sys` or `INFORMATION_SCHEMA`, or object name starting with `sys` or `spt_` -> `OBJECT_NOT_ALLOWED`
+  (same semantics as R4, including its false positive on names such as `dbo.SystemSettings`; authors expose those through a view);
+- runtime backstop in `SqlServerMetadataQueries.ObjectColumns`: add `AND o.object_id > 0 AND o.is_ms_shipped = 0 AND s.name NOT IN (N'sys',
+  N'INFORMATION_SCHEMA')`; a declared object that is not a user table or view yields no rows, so `SCHEMA_DRIFT` and nothing is read.
+
+#### 5.6.8 S3: query cost guard R22, on by default
+
+- The fixed session batch (R11) appends `SET QUERY_GOVERNOR_COST_LIMIT {n};` where `n` is a typed integer, never text.
+- Default `n` = `RelationalEngine:QueryCostLimit`, default **100** (estimated-cost units); the operator may lower it (1-100) and may not raise it
+  above 10,000.
+- Per connection: `RelationalConnectionDetails` gains `CostGuardMode NVARCHAR(10) NOT NULL DEFAULT 'Default'` CHECK IN (`Default`, `Custom`, `Off`)
+  and `CostGuardLimit INT NULL` CHECK (`CostGuardMode = 'Custom' AND CostGuardLimit BETWEEN 1 AND 10000`) OR (`CostGuardMode <> 'Custom' AND
+  CostGuardLimit IS NULL`). It is revision content: changing it (including `Off`) needs a new revision activated by a second person with
+  `connectors.publish` (R29, C18, 5.5); the approver's diff shows it. `Off` sends `SET QUERY_GOVERNOR_COST_LIMIT 0`.
+- SQL error 8649 maps to `DB_QUERY_TOO_EXPENSIVE` (R10 table), no rows returned. **Unverified:** that a read-only login may run the SET statement;
+  the [LAB] test with `demolab_reader_rel` proves it. If it cannot, stop and escalate; do not drop the statement silently.
+
+## 6. Controls
+
+**[DB]** real SQL Server database named by `AGENTPLATFORM_TEST_DATABASE`; **[HTTP]** real loopback servers through a test-only classifier hook;
+**[LAB]** the throwaway customer database of the relational model (`DemoLabErpTest_Rel`) with its read-only login. Part B numbering starts at
+W29 so part A can grow without renumbering.
+
+### Part A: wizard, plug-in contract, REST, deliverable 7
+
+| Id | Control | Where | Test(s) |
+|---|---|---|---|
+| W1 | Host normalisation (5.1.2) | `CredentialHosts.Domain.CredentialHostNormalizer` | `CredentialHostNormalizerTests.CanonicalForms` (theory: `Example.COM.`, `bücher.example`, `https://[::FFFF:203.0.113.5]/`, default vs explicit port, `:8443`) and `.Refusals` (`127.1`, `0x7f.0.0.1`, `2130706433` as server, `fe80::1%eth0`, two trailing dots, 64-char label, whitespace, `user@host`, invalid IDNA) |
+| W2 | Wildcard semantics, never bare `*`, never for Relational | `CredentialHostNormalizer`, `CredentialHostRules` | `CredentialHostRulesTests.WildcardMatchesExactlyOneLabel`, `.WildcardEntryRefusals` (`*`, `*.com`, `a.*.com`, `*example.com`, `*.10.0.0.1`, Relational wildcard) |
+| W3 | Decision table, binding monotonic, Pending ignored, port exact; the Domain's copy of the scope-name shape equals `CredentialScopeNameRule` | `CredentialHostRules.Decide` | `CredentialHostRulesTests.DecisionTable` (every row of 5.2), `.BoundScopeWithNoEntries_RefusesAll`, `.PendingEntryNeverMatches`, `.ScopeShapeMatchesCredentialScopeNameRule` (parity theory) |
+| W4 | Fail closed | `CredentialHostPolicy` | `CredentialHostPolicyTests.ReaderThrows_RefusesListUnavailable`, `.InvalidHost_RefusesHostInvalid` |
+| W5 | Storage rules: FK to catalog, adder != approver, 50 limit, binding undeletable, Runner cannot write | migration 0053 (provisional), trigger | [DB] `CredentialHostSqlTests.ApproverEqualsAdder_Rejected`, `.BindingRow_CannotBeDeletedOrUpdatedByAppRole`, `.RunnerRole_CannotWrite`, `.UnknownScope_FkError`, `.FirstApproval_CreatesBinding` |
+| W6 | Admin routes, permission `credentials.hosts.manage`, two-person additions, same 404, platform-list check | `CredentialScopesController` (WebApiGateway), `CredentialHostListService` | [DB] `CredentialScopesHttpTests.NonAdminPersonas_Are403`, `.ServicePrincipal_Refused`, `.ForeignTenantEntry_Is404`, `.Add_IsPending_SecondAdminApproves`, `.Adder_CannotApprove_MakerChecker`, `.Remove_IsImmediate_ScopeStaysBound`, `.HostOffPlatformList_Refused`, `.StaleIfMatch_409`; route-enumeration test |
+| W7 | List changes audited, audit before change | `CredentialHostListService` + event provider | [DB] `CredentialScopesHttpTests.EveryChangeAndRefusal_IsAudited`, `.AuditWriteFailure_AppliesNothing` |
+| W8 | Broker probe: Draft only on a bound, listed host; host from the revision row | `ProbeCredentialBrokerService`, `EfProbeTestReader` | `BrokerProbeHostBindingTests.DraftOnListedHost_Granted`, `.DraftOnUnlistedHost_Denied`, `.DraftOnUnboundScope_Denied`, `.ActiveOnUnboundScope_GrantedLegacy_Audited`, `.ActiveOnUnlistedHostOfBoundScope_Denied`, `.HostFromRevisionRow_RequestIgnored`, `.NonGetMethod_Denied`; existing `NonActiveRevision_IsDenied_AndNothingIsIssued` rewritten as `DraftWithoutListedHost_IsDenied` |
+| W9 | Broker run lease: `ConnectionId`, scope match, host decision | `CredentialBrokerService`/`PolicyEvaluatorService`, new connection reader | `BrokerRunLeaseHostBindingTests.BoundScope_WithoutConnection_Denied`, `.RevisionScopeMismatch_Denied`, `.ActiveHostNotListed_Denied`, `.ForeignTenantConnection_DeniedAsNotFound`, `.UnboundScope_NoConnection_LegacyAllowed` |
+| W10 | Runner: decision before lease, every page, connect-time assertion | `DefinitionToolRuntime`, `HttpDefinitionEngine`, `ConnectToValidatedAddressAsync` | [DB][HTTP] `ConnectorHostBindingRuntimeTests.CredentialNeverReachesUnlistedHost` (no lease requested, loopback saw no credential), `.LegacyUnbound_Active_Delivers_WithHostPolicyAudit`, `.PagingNextLink_NeverCarriesCredentialElsewhere`; `SsrfConnectCallbackTests.BoundHostMismatch_NoSocket` |
+| W11 | Test request validation and limits | `ConnectionService.RequestTestAsync`, `TestRequestPathRule` | [DB] `ConnectionTestRequestTests.OnlyGetOrHead`, `.PathRules` (theory), `.SecretLikeQuery_Refused`, `.CredentialParameterName_Refused`, `.PerUserLimit_429`, `.PerConnectionLimit_429`, existing C29 tests |
+| W12 | Draft credentialed test end to end; all redirects refused | `ConnectionTestWorker` | [DB][HTTP] `DraftCredentialedTestTests.ListedHost_SendsCredential`, `.UnlistedHost_NoCredential_PlainMessage`, `.UnboundScope_NoCredential`, `.SameHostRedirect_NotFollowed`, `.OtherHostRedirect_NotFollowed_SecondServerSawNothing`, `.NothingSecretInRowLogsOrAudit`; existing `ConnectionTestCredentialTests.DraftRevision_IsProbedWithoutACredential` kept as the unbound-scope case |
+| W13 | Preview is a type skeleton, bounded, scrubbed | `TestResponsePreview` | `TestResponsePreviewTests.NoValueEverAppears` (markers), `.KeysCutAndScrubbed`, `.AtMost512`, `.NonJson_TypeAndLengthOnly`, `.ReadsAtMost64KiB` |
+| W14 | Every attempt audited, allowed and refused | Platform API, Broker, Runner | [DB][HTTP] `DraftCredentialedTestTests.EveryAttempt_IsAudited` (request, probe, delivery; reason codes; marker secret, token, vault path and key id absent) |
+| W15 | Sample request: under base URL, outbound rules, proposal only, credential only under D7 | `ConnectionService`, `ConnectionTestWorker`, `SampleRequestProposalBuilder` | [DB][HTTP] `SampleRequestTests.UrlNotUnderBaseUrl_Refused`, `.SecretInUrl_Refused`, `.PrivateAddress_Refused`, `.HostOffList_Refused`, `.Redirect_Refused`, `.ProposalHoldsNoValues`, `.RequestPathClearedOnCompletion`, `.CredentialOnlyOnListedHost` |
+| W16 | Import by URL: Runner only, outbound allow-list, no credential, no raw storage | `SpecImportJobs`, Runner `SpecImportWorker`, importer | [DB][HTTP] `SpecImportByUrlTests.PlatformApiNeverFetches`, `.HostOffList_Refused`, `.PrivateAddress_Refused`, `.Redirect_Refused`, `.TooLarge_Refused`, `.WrongContentType_Refused`, `.SignedUrl_Refused`, `.NoCredentialHeaderEver`, `.DraftCreatedAsRequester`, `.SourceUrlCleared`; `PlatformApiArchitectureTests.NoDataSourceEgress` still passes |
+| W17 | One transaction; owned definitions only | `ConnectionWizardService` | [DB] `ConnectionWizardTransactionTests.CreatesDefinitionVersionRevisionTogether`, `.FailureLeavesNothing`, `.LegacyDefinition_NotOwned_409`, `.UnregisteredEngine_Refused` |
+| W18 | One approval: contributors and submitter refused, hashes, stale, atomic, SQL backstop, legacy routes refuse owned objects | `ConnectionApprovalService`, triggers | [DB] `ConnectionApprovalTests.Submitter_Refused`, `.CoEditor_Refused` (A saves, B saves, A approves), `.SecondPerson_PublishesAndActivatesAtomically`, `.ChangedAfterSubmit_Superseded`, `.StaleHash_409`, `.TriggerRefusesContributorActivation`, `.OwnedDefinition_PublishRoute_409`, `.EveryDecision_IsAudited` |
+| W19 | Approver sees the generated definition diff and the credential line | submission read model, Console review panel | [DB] `ConnectionApprovalTests.SubmissionView_HasDiffHostAndContributors`; vitest `ApprovalReview.showsGeneratedDefinitionDiff`, `.showsCredentialHostLine` |
+| W20 | Existing definition-based connections and tools unaffected | legacy routes | `LegacyConnectionCompatibilityTests` (activate via old route, tool runs); full AgentRunner suite |
+| W21 | Engine plug-in contract declares no secret fields | `IConnectionEngineDescriptor` registration | `EngineDescriptorContractTests.FormSchemasDeclareNoSecretFields` (C22 rule over every registered schema) |
+| W22 | Console: exact plain message, decorative local icons | Console | vitest `DraftTestResult.showsHostNotAllowedMessage` (exact text of 5.3), `TypeIcons.areLocalAndDecorative` (no `http` in any icon source, `aria-hidden`) |
+| W23 | Credential picker lists catalog scopes, never the vault | `CredentialScopesController` | [DB] `CredentialScopesHttpTests.Picker_ListsCatalogScopes`; Secrets `ArchitectureTests` Broker tests still pass |
+
+### Part B: deliverable 8 (relational wiring)
+
+| Id | Control | Where | Test(s) |
+|---|---|---|---|
+| W29 | `database-login` material is exactly username and password | `BrokerDatabaseLoginSource` | `BrokerDatabaseLoginSourceTests.SecretShape_OtherThanUsernamePassword_Refused` (value, connectionString, extra, missing) |
+| W30 | Run lease per call: run tenant, pinned scope, ConnectionId, TTL <= 90 s, revoke on dispose, no fallback, cross-tenant refused | `BrokerDatabaseLoginSource` | `BrokerDatabaseLoginSourceTests.RunCall_LeasePerCall_RevokedOnDispose`, `.CrossTenantSameScopeName_Refused`, `.BrokerDown_LoginSourceUnavailable_NoFallback` |
+| W31 | Run-less probe lease for relational jobs | Broker probe route, 0054 (provisional) lease column | `BrokerProbeLeaseTests.RelationalJob_Granted_TtlProbeMax`, `.RelationalJob_OneOpenLease`, `.RelationalJob_ForeignOrUnknown_DeniedIdentically`, `.RelationalJob_DraftNeedsListedServer`, `.BothIdsOrNeither_400` |
+| W32 | Host binding for database logins, bound server asserted at open | login source, `SqlServerCallSession` | [LAB] `RelationalHostBindingTests.ServerNotListed_NoLease`, `.BoundServerMismatch_Refused` |
+| W33 | Marker password in no sink; closes R45 | adapter, Runner | [LAB][DB] `RelationalBrokerLoginLabTests.LeasedPasswordAuthenticates_MarkerNowhere` (NLog, activities, audit rows, `dt.History`, `dt.Payloads`, step details), `SqlServerConnectionBuilderTests.PasswordNeverInConnectionString` |
+| W34 | Integrated source only with Development opt-in | Runner composition | `RelationalArchitectureTests.RunnerComposesBrokerSource_ByDefault`, `.IntegratedOnlyInDevelopmentWithOptIn`, existing R35 tests |
+| W35 | S1 identity guard | `PlatformIdentityGuard`, `SqlServerCallSession` | `PlatformIdentityGuardTests.Comparer` (theory: same guid, same AG group, same instance outside and inside Development); [LAB] `PlatformDatabaseGuardLiveTests.AliasesOfThePlatformDatabase_Refused` (`localhost\SRI`, `127.0.0.1\SRI`, machine name `\SRI`, against the platform test database), `.OtherDatabaseOnSameInstance_AllowedInDevelopment`, `.IdentityQueryFails_Refused`, `.FingerprintUnavailable_RefusesAll` |
+| W36 | S2 system objects refused in readTable and describeSchema, runtime backstop | `SystemObjectRule`, parser, `ObjectColumns` | `RelationalManifestParserTests.ReadTableRefusesSystemObjects` (theory: `sys.objects`, `SYS.tables`, `[sys ]`, `sys ` with trailing space, fullwidth `ｓｙｓ`, `INFORMATION_SCHEMA.TABLES`, `dbo.sysobjects`, `dbo.spt_values`); [LAB] `ReadTableTests.SystemObjectNeverRead` (parser bypassed by test seam: `SCHEMA_DRIFT`, nothing read) |
+| W37 | S3 cost guard on by default, Off only via activated revision | session batch, details, error map | [LAB] `SessionSettingsTests.CostLimitSetByDefault`, `.CostLimitRefusesCrossJoin` (`DB_QUERY_TOO_EXPENSIVE`, no request left); [DB] `RelationalConnectionDetailsTests.CostGuardOff_NeedsSecondPerson`; `SqlServerErrorMapperTests.Maps8649` |
+| W38 | Relational authoring through the API uses the relational validators; Platform API never connects | `ConnectorDefinitionService`, Platform API composition | [DB] `RelationalAuthoringHttpTests.SaveAndPublish_RunValidators`, `.WriteTemplate_Refused`; `RelationalArchitectureTests.PlatformApiHasNoRelationalProvider` (extended for the new references) |
+| W39 | Connection-details API | `ConnectionsController`, details store | [DB] `RelationalConnectionDetailsHttpTests.ManageOnly_DraftOnly_PolicyChecked_NoSecrets_Foreign404` |
+| W40 | Relational Test and Discover from the wizard are Runner jobs with ids only, audited | Runner job service, 0054 job kind | [DB] `RelationalJobTests.RowsCarryIdsOnly` (extended for `Test`), `.TestAndDiscover_Audited` |
+
+## 7. Audit actions added by this chunk (all through `IAuditWriter`; never a secret, token, vault path, key id, URL path or query)
+
+| Action | Host | Category | When / outcome | Typed columns and attributes |
+|---|---|---|---|---|
+| `credentials.allowed-host.added` | Platform API | credentials | entry added (Granted) or refused (Denied) | TenantId, TargetType, ScopeName; `entryId`, `host`, `port`, `wildcard` |
+| `credentials.allowed-host.approved` | Platform API | credentials | approved, or Denied `MAKER_CHECKER`/`STALE`/`FORBIDDEN` | same |
+| `credentials.allowed-host.removed` | Platform API | credentials | removed (incl. `EXPIRED` pending) | same |
+| `connectors.test.requested` | Platform API | connectors | test/sample request accepted or refused | TenantId; `connectionId`, `revisionId`, `testId`, `kind`, `revisionState`, `expectedCredentialMode` |
+| `connectors.discovery.requested` | Platform API | connectors | import-by-URL or sample accepted/refused | TenantId, TargetSystem (host only); `kind`, `connectionId`, `jobId` |
+| `connectors.connection.submitted` / `.approved` / `.submission-withdrawn` | Platform API | connectors | 5.5 | TenantId; `submissionId`, `connectionId`, `revisionId`, `definitionVersionId`, `manifestSha256`, `revisionSha256` |
+| `broker.probe.granted` / `.denied` (extended) | Broker | credentials | new reason `HostNotAllowed`; attributes `revisionState`, `hostPolicy`, `relationalJobId` | as today plus the attributes |
+| `broker.lease.denied` (extended) | Broker | credentials | new reasons `HostNotAllowed`, `HostBindingRequired`, `ConnectionScopeMismatch` | as today plus `connectionId` |
+| `runner.connector.secret-delivered` (extended) | Runner | credentials | also when a credential is withheld for host reasons (Outcome Error, reason `HostNotListed`/`NoListDraft`/`ListUnavailable`/`HostBindingMismatch`) | as today plus `hostPolicy`, `host` |
+| `runner.connector.fetch-completed` | Runner | connectors | sample request or import fetch finished | TenantId, TargetSystem (host); `kind`, `jobId`, `resultCode`, `bytes`, `credentialUsed` |
+| `runner.database.login-delivered` | Runner | credentials | relational login leased and handed to the engine, or refused | TenantId, RunId, ScopeName, LeaseId; `connectionId`, `purpose`, `hostPolicy`, `relationalJobId` |
+| `relational.target.refused` | Runner | relational | target policy, `TARGET_IS_PLATFORM`, `LOGIN_HOST_MISMATCH` | TenantId; `connectionId`, `revisionId`, `code` (never an address) |
+| `relational.connection.tested`, `relational.introspection.completed` | Runner | relational | section 10 of the relational model, now through `IAuditWriter` | as that section |
+
+Event types are registered by each host's `IAuditEventTypeProvider`; grants (deliveries, list changes, approvals) treat a failed audit write as a
+failed action; denials are still returned.
+
+## 8. Residual risks
+
+- R-W1: an approved host can itself be malicious or compromised (the list says where a secret may go, not that the destination is honest).
+- R-W2: wildcards trust every label under the suffix; shown with a warning, approved by a second person.
+- R-W3: a compromised Runner can request a lease for another same-tenant connection with the same scope and a listed host (CC-F15 class).
+- R-W4: unbound scopes keep the legacy behaviour for Active revisions until an Admin binds them; the warning and the sort order push that.
+- R-W5: the type skeleton still reveals response structure (key names) of customer APIs to tenant Admins who already hold `connectors.manage`.
+- R-W6: relational leases per call can exhaust a small tenant hourly quota under heavy agent loops (fails closed with `QuotaExceeded`).
+- R-W7: the S2 prefix rule refuses user objects named `sys*` (same as R4).
+- R-W8: the cost guard is an estimate; parameter-sensitive plans can still run long, bounded by R20-R23.
+
+## 9. Open questions for the owner (spec level only)
+
+- **Q1. Two-person rule on allowed-host additions.** The brief says only an Admin with the credential-management permission sets the list. This
+  model adds that a second such person must approve each addition (removal stays one person), because otherwise one Admin can add a host and test a
+  Draft against it, which is the single-person bypass CC-F02 was raised for. Owner to confirm.
+- **Q2. "Allowed to use the scope in that project".** Connections and credential scopes are tenant-level today; there is no project on a
+  connection, so the check is tenant Admin plus the platform scope catalog. If connections or scopes should become project-scoped, that is a spec
+  change (and a project dimension on `security.CredentialScopeHostBindings`).
+- **Q3. Unbound scopes and browser secure text.** This model refuses secure text for a scope with no list (no legacy to keep). This tightens the
+  browser brief's interim "start host" rule once the list exists. Owner to confirm, since it means an Admin pair must set a list before any
+  browser login works.
+
+## 10. Sign-off conditions
+
+The Security Engineer and Security Architect sign off part A when W1-W23 have their named tests present and passing on `AgentPlatformWizard`,
+the inherited CC- and C-controls they touch still pass (CC-22..CC-27, CC-31, CC-35, C2, C4, C8, C18, C21, C27-C29, C31, C33), the full AgentRunner
+suite and the Broker, Audit, WebApiGateway, AgentCatalog, AgentToolkit and CredentialHosts suites pass, and Q1-Q3 are recorded in the ledger with
+the owner's answer or as open. Part B adds W29-W40, every R-control of the relational model the wiring touches (R10, R12, R13, R30-R40, R42-R47),
+the RelationalEngine suite and the [LAB] proof with a Broker-leased login, and drops the throwaway lab database and logins at the end.
