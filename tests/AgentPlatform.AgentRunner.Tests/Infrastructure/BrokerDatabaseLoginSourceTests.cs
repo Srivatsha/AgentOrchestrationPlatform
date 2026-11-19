@@ -7,6 +7,8 @@
 //     the lease; a Broker denial is LOGIN_REFUSED and an unreachable Broker is LOGIN_SOURCE_UNAVAILABLE with NO other source tried.
 //   * W31: Test and Introspection take the run-less probe lease of the job (never a run lease).
 //   * W32: a server that is not on the scope's allowed-hosts list gets NO lease at all (a run call decides before the lease); the audit says why.
+//   * WB-F01: a JOB (test or discover) is decided by the Runner on its OWN read too, before the probe lease, for Draft and Active alike; the Broker returns the server and port it approved and the
+//     login is bound to THAT value: a read that changes between the two (a deterministic X then Y fake), or a Broker that approved another server, is LOGIN_HOST_MISMATCH with the lease revoked.
 //   * The delivery audit is written BEFORE the login is returned; a failed required write revokes the lease and refuses.
 //   * W34 (composition): the Runner composes BrokerDatabaseLoginSource by default and the integrated source only in Development with the opt-in.
 
@@ -18,6 +20,7 @@ using AgentPlatform.AgentRuntime.Domain.Exceptions;
 using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
 using AgentPlatform.CredentialHosts.Domain;
+using AgentPlatform.RelationalEngine.Application.Details;
 using AgentPlatform.RelationalEngine.Application.Login;
 using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Configuration;
@@ -36,6 +39,12 @@ public sealed class BrokerDatabaseLoginSourceTests
     {
         public Dictionary<string, string>? Secret { get; set; } = new() { ["username"] = "lab_reader", ["password"] = Marker };
 
+        /// <summary>The server the Broker says it approved (WB-F01(b)); null means it reports none.</summary>
+        public string? ApprovedServer { get; set; } = "db1.example.test";
+
+        /// <summary>The port the Broker says it approved.</summary>
+        public int? ApprovedPort { get; set; } = 1433;
+
         public bool Deny { get; set; }
 
         public bool Down { get; set; }
@@ -53,13 +62,19 @@ public sealed class BrokerDatabaseLoginSourceTests
             TenantsSeen.Add(ServiceCallScope.TenantId);
             RunRequests.Add(request);
             Fail();
-            return Task.FromResult(new CredentialLease(Guid.NewGuid(), request.RunId, request.Scope, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret)));
+            return Task.FromResult(new CredentialLease(Guid.NewGuid(), request.RunId, request.Scope, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret), ApprovedServer, ApprovedPort));
         }
 
-        public Task RevokeAsync(CredentialLease lease, CancellationToken ct)
+        /// <summary>When set, a revoke does not complete until this task does (a slow Broker).</summary>
+        public Task? RevokeGate { get; set; }
+
+        public async Task RevokeAsync(CredentialLease lease, CancellationToken ct)
         {
             Revoked.Add(lease.LeaseId);
-            return Task.CompletedTask;
+            if (RevokeGate is not null)
+            {
+                await RevokeGate.ConfigureAwait(false);
+            }
         }
 
         public Task<ProbeCredentialLease> RequestProbeAsync(Guid connectionTestId, CancellationToken ct) => throw new NotSupportedException();
@@ -69,7 +84,7 @@ public sealed class BrokerDatabaseLoginSourceTests
             TenantsSeen.Add(ServiceCallScope.TenantId);
             ProbeRequests.Add(relationalJobId);
             Fail();
-            return Task.FromResult(new ProbeCredentialLease(Guid.NewGuid(), relationalJobId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret)));
+            return Task.FromResult(new ProbeCredentialLease(Guid.NewGuid(), relationalJobId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret), ApprovedServer, ApprovedPort));
         }
 
         public Task RevokeProbeAsync(Guid leaseId, CancellationToken ct)
@@ -105,6 +120,22 @@ public sealed class BrokerDatabaseLoginSourceTests
         }
     }
 
+    /// <summary>The Runner's own second read: a queue of answers (X then Y makes the time-of-check to time-of-use deterministic); when the queue is empty it answers the default.</summary>
+    private sealed class FakeTargets : IRelationalLoginTargetReader
+    {
+        public Queue<RelationalLoginTarget?> Answers { get; } = new();
+
+        public RelationalLoginTarget? Default { get; set; } = new("Active", "Relational", "db-read", "db1.example.test", 1433);
+
+        public int Reads { get; private set; }
+
+        public Task<RelationalLoginTarget?> FindAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken)
+        {
+            Reads++;
+            return Task.FromResult(Answers.Count > 0 ? Answers.Dequeue() : Default);
+        }
+    }
+
     private sealed class FakeAudit : IDatabaseLoginDeliveryAudit
     {
         public List<DatabaseLoginDelivery> Records { get; } = new();
@@ -125,13 +156,17 @@ public sealed class BrokerDatabaseLoginSourceTests
 
     private static readonly Guid Tenant = Guid.NewGuid();
 
-    private static (BrokerDatabaseLoginSource Source, FakeBroker Broker, FakeHosts Hosts, FakeAudit Audit, CapturingLogger<BrokerDatabaseLoginSource> Log) Build(bool listed = true)
+    private static (BrokerDatabaseLoginSource Source, FakeBroker Broker, FakeHosts Hosts, FakeAudit Audit, CapturingLogger<BrokerDatabaseLoginSource> Log) Build(bool listed = true) =>
+        BuildWith(out _, listed);
+
+    private static (BrokerDatabaseLoginSource Source, FakeBroker Broker, FakeHosts Hosts, FakeAudit Audit, CapturingLogger<BrokerDatabaseLoginSource> Log) BuildWith(out FakeTargets targets, bool listed = true)
     {
+        targets = new FakeTargets();
         var broker = new FakeBroker();
         var hosts = new FakeHosts { Decision = listed ? ListedDecision() : CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed) };
         var audit = new FakeAudit();
         var log = new CapturingLogger<BrokerDatabaseLoginSource>();
-        return (new BrokerDatabaseLoginSource(broker, broker, hosts, audit, log), broker, hosts, audit, log);
+        return (new BrokerDatabaseLoginSource(broker, broker, hosts, targets, audit, log), broker, hosts, audit, log);
     }
 
     private static CredentialHostDecision ListedDecision() => CredentialHostDecision.Allowed(Guid.NewGuid());
@@ -139,7 +174,7 @@ public sealed class BrokerDatabaseLoginSourceTests
     private static DatabaseLoginRequest RunCall(string scope = "db-read", string server = "db1.example.test") =>
         new(Tenant, Guid.NewGuid(), Guid.NewGuid(), new DatabaseLoginPurpose.RunCall(Guid.NewGuid(), "node-1", Guid.NewGuid()), scope, server, 1433);
 
-    private static DatabaseLoginRequest Job(DatabaseLoginPurpose purpose) => new(Tenant, Guid.NewGuid(), Guid.NewGuid(), purpose, null, "db1.example.test", 1433);
+    private static DatabaseLoginRequest Job(DatabaseLoginPurpose purpose, string server = "db1.example.test") => new(Tenant, Guid.NewGuid(), Guid.NewGuid(), purpose, null, server, 1433);
 
     /// <summary>W29: the secret must be exactly username and password; every other shape is refused, the lease is revoked at once and the audit reason is SecretShapeInvalid.</summary>
     [Theory]
@@ -271,6 +306,164 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal("HostNotListed", audit.Records[0].ReasonCode);
         Assert.Equal(CredentialHostPurpose.RunCall, Assert.Single(hosts.Queries).Purpose);
         Assert.Equal("Relational", hosts.Queries[0].TargetType);
+    }
+
+    /// <summary>WB-F01(a): a job (test or discover, Draft or Active) whose server is not on the scope's list gets NO probe lease: the Runner decides on its own read first, the audit says HostNotListed, and the decision is asked for the job's own scope, state and purpose.</summary>
+    /// <param name="introspection">True for a discover job, false for a test job.</param>
+    /// <param name="state">The revision state of the Runner's own read.</param>
+    [Theory]
+    [InlineData(false, "Draft")]
+    [InlineData(false, "Active")]
+    [InlineData(true, "Draft")]
+    [InlineData(true, "Active")]
+    public async Task JobLease_ServerNotListed_NoLease(bool introspection, string state)
+    {
+        var (source, broker, hosts, audit, _) = BuildWith(out var targets, listed: false);
+        targets.Default = new RelationalLoginTarget(state, "Relational", "db-read", "db1.example.test", 1433);
+        DatabaseLoginPurpose purpose = introspection ? new DatabaseLoginPurpose.Introspection(Guid.NewGuid()) : new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid());
+
+        var result = await source.ResolveAsync(Job(purpose), default);
+
+        Assert.Equal(RelationalErrorCodes.LoginRefused, result.RefusalCode);
+        Assert.Null(result.Login);
+        Assert.Empty(broker.ProbeRequests);
+        Assert.Empty(broker.RunRequests);
+        var record = Assert.Single(audit.Records);
+        Assert.Equal("HostNotListed", record.ReasonCode);
+        Assert.False(record.Delivered);
+        var query = Assert.Single(hosts.Queries);
+        Assert.Equal(introspection ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest, query.Purpose);
+        Assert.Equal(state == "Draft" ? CredentialRevisionState.Draft : CredentialRevisionState.Active, query.RevisionState);
+        Assert.Equal("db-read", query.ScopeName);
+        Assert.Equal("Relational", query.TargetType);
+    }
+
+    /// <summary>WB-F01(a): a job whose revision the Runner cannot read (foreign, missing, wrong target type, no scope, a Superseded status) gets no lease and no host decision.</summary>
+    /// <param name="shape">Which unreadable shape the fake answers.</param>
+    [Theory]
+    [InlineData("none")]
+    [InlineData("http")]
+    [InlineData("noscope")]
+    [InlineData("superseded")]
+    public async Task JobLease_TargetNotReadable_NoLease(string shape)
+    {
+        var (source, broker, hosts, audit, _) = BuildWith(out var targets);
+        targets.Default = shape switch
+        {
+            "none" => null,
+            "http" => new RelationalLoginTarget("Active", "HttpApi", "db-read", "db1.example.test", 1433),
+            "noscope" => new RelationalLoginTarget("Active", "Relational", null, "db1.example.test", 1433),
+            _ => new RelationalLoginTarget("Superseded", "Relational", "db-read", "db1.example.test", 1433),
+        };
+
+        var result = await source.ResolveAsync(Job(new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid())), default);
+
+        Assert.Equal(RelationalErrorCodes.LoginRefused, result.RefusalCode);
+        Assert.Empty(broker.ProbeRequests);
+        Assert.Empty(hosts.Queries);
+        Assert.Equal("TargetNotAvailable", Assert.Single(audit.Records).ReasonCode);
+    }
+
+    /// <summary>
+    /// WB-F01(a)+(b), the deterministic time-of-check to time-of-use: the caller read server X and will dial X; the Runner's own read says Y (listed) because an author swapped the details in between.
+    /// No lease is requested and nothing is dialled (LOGIN_HOST_MISMATCH). In the other half the Runner's read agrees with the caller (X) but the Broker, deciding on its own later read, approved Y:
+    /// the lease was taken, so it is revoked and no login is handed out; the password never reaches a log or the audit.
+    /// </summary>
+    [Fact]
+    public async Task JobLease_BoundToTheServerTheBrokerDecided()
+    {
+        // Half 1: the Runner's own read is Y while the caller will dial X.
+        var (source, broker, _, audit, log) = BuildWith(out var targets);
+        targets.Answers.Enqueue(new RelationalLoginTarget("Draft", "Relational", "db-read", "y.example.test", 1433));
+        var changed = await source.ResolveAsync(Job(new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid()), "x.example.test"), default);
+        Assert.Equal(RelationalErrorCodes.LoginHostMismatch, changed.RefusalCode);
+        Assert.Null(changed.Login);
+        Assert.Empty(broker.ProbeRequests);
+        Assert.Equal("ServerChanged", Assert.Single(audit.Records).ReasonCode);
+
+        // Half 2: the Runner's own read is X (listed), the Broker approved Y.
+        broker.ApprovedServer = "y.example.test";
+        targets.Answers.Enqueue(new RelationalLoginTarget("Draft", "Relational", "db-read", "x.example.test", 1433));
+        var approvedOther = await source.ResolveAsync(Job(new DatabaseLoginPurpose.Introspection(Guid.NewGuid()), "x.example.test"), default);
+        Assert.Equal(RelationalErrorCodes.LoginHostMismatch, approvedOther.RefusalCode);
+        Assert.Null(approvedOther.Login);
+        Assert.Single(broker.ProbeRequests);
+        Assert.Single(broker.Revoked);
+        Assert.Equal("ApprovedServerMismatch", audit.Records[^1].ReasonCode);
+        Assert.False(audit.Records[^1].Delivered);
+        Assert.DoesNotContain(Marker, string.Join('\n', log.Entries.Select(e => e.Message)) + audit.Records[^1], StringComparison.Ordinal);
+
+        // A Broker that reports no approved server (an older Broker) is refused the same way: fail closed.
+        targets.Default = new RelationalLoginTarget("Draft", "Relational", "db-read", "x.example.test", 1433);
+        broker.ApprovedServer = null;
+        var none = await source.ResolveAsync(Job(new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid()), "x.example.test"), default);
+        Assert.Equal(RelationalErrorCodes.LoginHostMismatch, none.RefusalCode);
+        Assert.Equal("ApprovedServerMismatch", audit.Records[^1].ReasonCode);
+
+        // When everything agrees the login is bound to the BROKER's value.
+        broker.ApprovedServer = "x.example.test";
+        var ok = await source.ResolveAsync(Job(new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid()), "x.example.test"), default);
+        Assert.True(ok.IsOk);
+        Assert.Equal(DatabaseServerKey.For("x.example.test", 1433), ok.Login!.BoundServer);
+        ok.Login.Dispose();
+    }
+
+    /// <summary>WB-F01(b) for a run call: when the Broker's approved server differs from the one the Runner will dial, the lease is revoked and no login is handed out.</summary>
+    [Fact]
+    public async Task RunCall_BrokerApprovedOtherServer_RevokedAndRefused()
+    {
+        var (source, broker, _, audit, _) = Build();
+        broker.ApprovedServer = "other.example.test";
+
+        var result = await source.ResolveAsync(RunCall(), default);
+
+        Assert.Equal(RelationalErrorCodes.LoginHostMismatch, result.RefusalCode);
+        Assert.Null(result.Login);
+        Assert.Single(broker.RunRequests);
+        Assert.Single(broker.Revoked);
+        Assert.Equal("ApprovedServerMismatch", Assert.Single(audit.Records).ReasonCode);
+    }
+
+    /// <summary>WB-F02: an unbound Relational scope (the policy refuses with NoListNotPermitted or NoListDraft) means no lease for any purpose, test, discover or run call.</summary>
+    /// <param name="purposeName">RunCall, ConnectionTest or Introspection.</param>
+    [Theory]
+    [InlineData("RunCall")]
+    [InlineData("ConnectionTest")]
+    [InlineData("Introspection")]
+    public async Task UnboundScope_EveryPurpose_NoLease(string purposeName)
+    {
+        var (source, broker, hosts, audit, _) = Build(listed: false);
+        hosts.Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted);
+        var request = purposeName switch
+        {
+            "RunCall" => RunCall(),
+            "ConnectionTest" => Job(new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid())),
+            _ => Job(new DatabaseLoginPurpose.Introspection(Guid.NewGuid())),
+        };
+
+        var result = await source.ResolveAsync(request, default);
+
+        Assert.Equal(RelationalErrorCodes.LoginRefused, result.RefusalCode);
+        Assert.Empty(broker.RunRequests);
+        Assert.Empty(broker.ProbeRequests);
+        Assert.Equal("NoListNotPermitted", Assert.Single(audit.Records).ReasonCode);
+    }
+
+    /// <summary>WB-F05: disposing a login never blocks the caller for the Broker's 20 s revoke: with a Broker that never answers Dispose returns within a few seconds and the revoke carries on in the background.</summary>
+    [Fact]
+    public async Task Dispose_WithASlowBroker_ReturnsWithinTheShortBound()
+    {
+        var (source, broker, _, _, _) = Build();
+        var gate = new TaskCompletionSource();
+        broker.RevokeGate = gate.Task;
+        var result = await source.ResolveAsync(RunCall(), default);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        result.Login!.Dispose();
+        started.Stop();
+        gate.SetResult();
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(10), "Dispose waited " + started.Elapsed);
     }
 
     /// <summary>The delivery audit is REQUIRED: when it cannot be written the lease is revoked and the login is refused (a login never leaves without a record).</summary>

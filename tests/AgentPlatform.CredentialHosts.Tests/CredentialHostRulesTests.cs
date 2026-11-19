@@ -152,6 +152,42 @@ public sealed class CredentialHostRulesTests
         Assert.Equal(expected == CredentialHostRefusal.None ? CredentialHostOutcome.NoListLegacyAllow : CredentialHostOutcome.Refuse, decision.Outcome);
     }
 
+    /// <summary>
+    /// WB-F02: an UNBOUND Relational scope refuses EVERY purpose (test, discover, run call), Draft and Active alike: relational logins are new, so there is no legacy behaviour to keep.
+    /// Draft keeps its own reason (NoListDraft); an Active revision is NoListNotPermitted. Both report as NoAllowedHosts to the wizard.
+    /// </summary>
+    /// <param name="state">The revision state.</param>
+    /// <param name="purpose">The purpose.</param>
+    /// <param name="expected">The refusal.</param>
+    [Theory]
+    [InlineData(CredentialRevisionState.Draft, CredentialHostPurpose.ConnectionTest, CredentialHostRefusal.NoListDraft)]
+    [InlineData(CredentialRevisionState.Draft, CredentialHostPurpose.Introspection, CredentialHostRefusal.NoListDraft)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.ConnectionTest, CredentialHostRefusal.NoListNotPermitted)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.Introspection, CredentialHostRefusal.NoListNotPermitted)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.RunCall, CredentialHostRefusal.NoListNotPermitted)]
+    public void UnboundRelationalScope_RefusesEveryPurpose(CredentialRevisionState state, CredentialHostPurpose purpose, CredentialHostRefusal expected)
+    {
+        var query = new CredentialHostQuery(Tenant, "Relational", "db-read", CredentialHostNormalizer.FromServer("db1.example.test", 1433).Value!, state, purpose);
+
+        var decision = CredentialHostRules.Decide(query, null);
+
+        Assert.False(decision.MayDeliver);
+        Assert.Equal(expected, decision.Refusal);
+        Assert.Equal(CredentialHostOutcome.Refuse, decision.Outcome);
+    }
+
+    /// <summary>WB-F02: a BOUND Relational scope still decides on the list alone (a listed server is allowed for a Draft test and an Active run call; an unlisted one is not).</summary>
+    [Fact]
+    public void BoundRelationalScope_DecidesOnTheList()
+    {
+        var host = CredentialHostNormalizer.FromServer("db1.example.test", 1433).Value!;
+        var list = new CredentialHostList(new[] { new CredentialHostEntry(Guid.NewGuid(), Entry("db1.example.test", "Relational", 1433)) });
+
+        Assert.True(CredentialHostRules.Decide(new CredentialHostQuery(Tenant, "Relational", "db-read", host, CredentialRevisionState.Draft, CredentialHostPurpose.ConnectionTest), list).MayDeliver);
+        Assert.True(CredentialHostRules.Decide(new CredentialHostQuery(Tenant, "Relational", "db-read", host, CredentialRevisionState.Active, CredentialHostPurpose.RunCall), list).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.HostNotListed, CredentialHostRules.Decide(new CredentialHostQuery(Tenant, "Relational", "db-read", CredentialHostNormalizer.FromServer("other.example.test", 1433).Value!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall), list).Refusal);
+    }
+
     /// <summary>WA-F02: once the scope is BOUND the purpose no longer matters: a listed host is allowed for a test request and a sample request, an unlisted one is refused.</summary>
     /// <param name="purpose">The purpose.</param>
     [Theory]

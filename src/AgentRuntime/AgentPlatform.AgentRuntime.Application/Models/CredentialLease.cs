@@ -24,10 +24,14 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// The credential value the Broker delivered with the lease (build-connector-credentials), or null when none was delivered. Redacted in every text and
 /// JSON form (see <see cref="LeasedSecret"/>); held in memory for the one call only.
 /// </param>
+/// <param name="ApprovedServer">WB-F01(b): the normalised host the Broker's host decision approved (relational leases); null when none was reported.</param>
+/// <param name="ApprovedPort">WB-F01(b): the port the Broker approved; null when none was reported.</param>
 public sealed record CredentialLease(
     Guid LeaseId,
     RunId RunId,
     CredentialScope Scope,
     DateTimeOffset IssuedAt,
     DateTimeOffset ExpiresAt,
-    LeasedSecret? Secret = null);
+    LeasedSecret? Secret = null,
+    string? ApprovedServer = null,
+    int? ApprovedPort = null);

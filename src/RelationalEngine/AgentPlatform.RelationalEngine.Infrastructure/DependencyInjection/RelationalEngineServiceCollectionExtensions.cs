@@ -83,10 +83,12 @@ public static class RelationalEngineServiceCollectionExtensions
         if (string.IsNullOrWhiteSpace(platformConnectionString))
         {
             services.TryAddSingleton<IRelationalConnectionDetailsReader, NotConfiguredConnectionDetailsReader>();
+            services.TryAddSingleton<IRelationalLoginTargetReader, NotConfiguredLoginTargetReader>();
         }
         else
         {
             services.TryAddSingleton<IRelationalConnectionDetailsReader>(_ => new SqlRelationalConnectionDetailsReader(platformConnectionString));
+            services.TryAddSingleton<IRelationalLoginTargetReader>(_ => new SqlRelationalLoginTargetReader(platformConnectionString)); // WB-F01(a): the login source own read for its host decision.
             services.TryAddSingleton<IRelationalJobResultStore>(_ => new SqlRelationalJobResultStore(platformConnectionString));
         }
 

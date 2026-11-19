@@ -22,6 +22,8 @@ public sealed record ProbeRequestContract(Guid? ConnectionTestId = null, Guid? R
 /// <param name="IssuedAt">When the backend issued the secret.</param>
 /// <param name="ExpiresAt">The effective expiry: the probe TTL, never above the Broker maximum.</param>
 /// <param name="Secret">The credential: named string fields, delivered once and never stored.</param>
+/// <param name="ApprovedServer">WB-F01(b): for a relational job lease, the normalised host the Broker's host decision approved; null for a connection test lease.</param>
+/// <param name="ApprovedPort">WB-F01(b): the port the Broker's host decision approved; null for a connection test lease.</param>
 public sealed record ProbeLeaseContract(
     Guid LeaseId,
     Guid? ConnectionTestId,
@@ -30,7 +32,9 @@ public sealed record ProbeLeaseContract(
     string ScopeName,
     DateTimeOffset IssuedAt,
     DateTimeOffset ExpiresAt,
-    IReadOnlyDictionary<string, string> Secret)
+    IReadOnlyDictionary<string, string> Secret,
+    string? ApprovedServer = null,
+    int? ApprovedPort = null)
 {
     /// <summary>Prints the lease id and the field count only; the record's default would print the secret dictionary.</summary>
     /// <param name="builder">The builder the generated ToString supplies.</param>

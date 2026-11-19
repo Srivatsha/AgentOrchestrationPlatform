@@ -9,8 +9,9 @@
 //     relational details: server and port). The request carries ONE id (test or job) and nothing else; both or neither is a malformed request (400, audited).
 //   - Host binding: the destination host is put to ICredentialHostPolicy. An ACTIVE revision is granted when its host is on a bound scope's list, or its scope has no list (NoListLegacyAllow,
 //     audited as such; only for a Reachability test). A DRAFT revision is granted ONLY when its host is on a BOUND scope's list (listed hosts were approved by a second person); otherwise
-//     HostNotAllowed. A test row's kind must be one of the three known kinds and its method GET or HEAD. A relational job must be a Test or Introspection job; a Relational scope with no list delivers only
-//     to an ACTIVE revision (the decision table's legacy row), never to a Draft.
+//     HostNotAllowed. A test row's kind must be one of the three known kinds and its method GET or HEAD. A relational job must be a Test or Introspection job; a Relational scope with NO list delivers to
+//     nobody, Draft or Active (WB-F02: relational logins are new, there is no legacy behaviour to keep). The lease response carries the normalised server and port the decision was made on
+//     (ApprovedServer / ApprovedPort, WB-F01(b)) so the Runner can compare them with its own read before it dials.
 //   - ONE denial for an unknown, foreign, unclaimed, finished or scope-less test or job (ProbeNotAvailable): no oracle for another tenant's ids.
 //   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease and issues nothing. A denial's
 //     audit write is best effort (the denial is returned regardless).
@@ -156,6 +157,11 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             obtained.AssociateTenant(tenant);
             obtained.ClampExpiry(obtained.IssuedAt + ttl);
+            if (subject.Host is not null && subject.RelationalJobId is not null)
+            {
+                obtained.AssociateApprovedDestination(subject.Host.Name, subject.Host.Port); // WB-F01(b): the destination the decision was made on.
+            }
+
             lease = obtained;
         }
         catch (Exception ex)
@@ -180,6 +186,25 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         {
             _logger.LogError(ex, "The probe lease record {LeaseId} ({OwnerKind} {OwnerId}) could not be written ({FailureType}); revoking the backend lease and issuing nothing.", lease.LeaseId, subject.OwnerKind, subject.OwnerId, ex.GetType().Name);
             await RevokeBackendQuietlyAsync(lease).ConfigureAwait(false);
+
+            // A concurrent request for the same owner won the race the filtered unique index backs: the loser is a normal denial (ProbeLeaseOutstanding), not an issuance failure (QA-B09).
+            var lostRace = false;
+            try
+            {
+                lostRace = subject.RelationalJobId is { } raceJob
+                    ? await _leaseStore.HasOutstandingRelationalJobLeaseAsync(raceJob).ConfigureAwait(false)
+                    : await _leaseStore.HasOutstandingProbeLeaseAsync(subject.ConnectionTestId!.Value).ConfigureAwait(false);
+            }
+            catch (Exception probeEx)
+            {
+                _logger.LogWarning("The outstanding-lease check after a failed probe lease write also failed ({FailureType}).", probeEx.GetType().Name);
+            }
+
+            if (lostRace)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.ProbeLeaseOutstanding).ConfigureAwait(false);
+            }
+
             await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "RecordWriteFailed", scope, lease)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
@@ -266,7 +291,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <remarks>
     /// Steps: read the job joined to its revision and that revision's relational details; one denial (ProbeNotAvailable) for unknown, foreign (tenant differs from the token's), not Running, a revision that
     /// is neither Draft nor Active, a target type other than Relational, no scope, or no details; the host is the details' server and port normalised by CredentialHostNormalizer.FromServer; the
-    /// purpose is Introspection for an introspection job and ConnectionTest for a test job (an unbound Relational scope is then allowed for an Active revision only: see the file header).
+    /// purpose is Introspection for an introspection job and ConnectionTest for a test job (an unbound Relational scope is refused for every purpose: WB-F02, see the file header).
     /// </remarks>
     private async Task<ProbeSubject> ResolveRelationalJobAsync(ProbeRequest request, Guid jobId, long started)
     {

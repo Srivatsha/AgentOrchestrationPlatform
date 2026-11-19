@@ -103,7 +103,7 @@ public static class CredentialEndpoints
             {
                 var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user), body.RelationalJobId)).ConfigureAwait(false);
                 return Results.Ok(new ProbeLeaseContract(
-                    lease.LeaseId, body.ConnectionTestId, body.RelationalJobId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>()));
+                    lease.LeaseId, body.ConnectionTestId, body.RelationalJobId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>(), lease.ApprovedHost, lease.ApprovedPort));
             }
             catch (ArgumentException)
             {
@@ -180,5 +180,7 @@ public static class CredentialEndpoints
             lease.Scope.ScopeName,
             lease.IssuedAt,
             lease.ExpiresAt,
-            lease.Secret?.Reveal() ?? new Dictionary<string, string>());
+            lease.Secret?.Reveal() ?? new Dictionary<string, string>(),
+            lease.ApprovedHost,
+            lease.ApprovedPort);
 }

@@ -166,6 +166,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 leases,
                 leases as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient ?? throw new InvalidOperationException("The Broker client does not support probe leases."),
                 sp.GetRequiredService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>(),
+                sp.GetRequiredService<AgentPlatform.RelationalEngine.Application.Details.IRelationalLoginTargetReader>(),
                 sp.GetService<IDatabaseLoginDeliveryAudit>() ?? new UnavailableDatabaseLoginDeliveryAudit(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BrokerDatabaseLoginSource>>());
         });

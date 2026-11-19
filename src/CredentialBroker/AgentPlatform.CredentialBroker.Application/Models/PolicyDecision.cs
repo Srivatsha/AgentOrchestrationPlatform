@@ -27,6 +27,12 @@ public sealed record PolicyDecision
     /// </summary>
     public string? HostPolicy { get; }
 
+    /// <summary>WB-F01(b): the normalised host name the Broker's host decision was made on (a relational connection's server), returned to the Runner in the lease response; null when no destination applied.</summary>
+    public string? ApprovedHost { get; private init; }
+
+    /// <summary>WB-F01(b): the port the host decision was made on; null when no destination applied.</summary>
+    public int? ApprovedPort { get; private init; }
+
     /// <summary>Assigns every field directly - only reachable through <see cref="Allow"/>/<see cref="Deny"/> below, never called with an inconsistent Result/DenyReason pairing.</summary>
     /// <param name="result">Allow or Deny.</param>
     /// <param name="denyReason">The structured deny reason, or None for Allow.</param>
@@ -45,6 +51,15 @@ public sealed record PolicyDecision
     /// <param name="hostPolicy">The host policy outcome to audit, or null when none applied.</param>
     public static PolicyDecision Allow(string reasonText, string? hostPolicy = null) =>
         new(PolicyDecisionResult.Allow, CredentialDenyReason.None, reasonText, hostPolicy);
+
+    /// <summary>Builds an Allow decision that records the destination the host decision was made on (WB-F01(b)).</summary>
+    /// <param name="reasonText">Why the request was allowed.</param>
+    /// <param name="hostPolicy">The host policy outcome to audit.</param>
+    /// <param name="approvedHost">The normalised host name that was decided on.</param>
+    /// <param name="approvedPort">The port that was decided on.</param>
+    /// <returns>The decision.</returns>
+    public static PolicyDecision Allow(string reasonText, string? hostPolicy, string? approvedHost, int? approvedPort) =>
+        new(PolicyDecisionResult.Allow, CredentialDenyReason.None, reasonText, hostPolicy) { ApprovedHost = approvedHost, ApprovedPort = approvedPort };
 
     /// <summary>Builds a Deny decision.</summary>
     /// <param name="reason">The structured reason - must not be <see cref="CredentialDenyReason.None"/>.</param>
