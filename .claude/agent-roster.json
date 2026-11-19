@@ -2674,16 +2674,16 @@
       "name": "Backend Dev (browser)",
       "type": "middleware-api-agent",
       "chunk": "build-browser-engine",
-      "presence": "Online",
-      "status": "Needs Revision (cycle 1)",
+      "presence": "Offline",
+      "status": "Revision 1 done (re-review pending)",
       "startedAt": "2026-11-19T13:40:13.547Z"
     },
     {
       "name": "DevOps Dev (browser)",
       "type": "devops-agent",
       "chunk": "build-browser-engine",
-      "presence": "Offline",
-      "status": "Completed (review pending)",
+      "presence": "Online",
+      "status": "Needs Revision (cycle 1)",
       "startedAt": "2026-11-19T17:22:59.761Z"
     },
     {
