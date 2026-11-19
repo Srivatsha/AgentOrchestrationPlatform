@@ -451,6 +451,24 @@
         "Fix the binding and promote again: it succeeds. Optional with a real model alias: run the workflow; the step output shows the envelope with status, result and confidence."
       ],
       "expect": "Output and input schemas save only when valid and become read-only on publish; Version contract and Compare versions show the schema and its diff; Studio shows typed pickers, a type mismatch warning and the needs_review warning (cleared by a Decision on output.status); promotion with a wrong type is refused with AGENT_INPUT_MISMATCH naming the node and field and succeeds after the fix. A live run needs a model alias with a real key and was not covered by these steps."
+    },
+    {
+      "id": "data-engine-relational",
+      "area": "Data engine",
+      "status": "branch",
+      "since": "feat/data-relational (not yet merged)",
+      "title": "Relational engine (SQL Server, read-only approved queries) and the demo-lab proof",
+      "where": "Worktree of branch feat/data-relational; no Console screen yet (the connection wizard comes later), the help page is Help > Connect a database / approved queries",
+      "as": "Local developer with SQL Server .\\SRI and sysadmin rights; no Console sign-in needed",
+      "steps": [
+        "Env vars (PowerShell, in the branch worktree): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Do not point it at AgentPlatformDev.",
+        "1. Run the engine suite: dotnet test tests\\AgentPlatform.RelationalEngine.Tests. Expect everything to pass with 0 skipped (the live tests create and drop their own scratch database AgentPlatformRelData_Scratch and two logins).",
+        "2. Make skips impossible: $env:AGENTPLATFORM_REQUIRE_LIVE = \"1\" and run the suite again. Without SQL Server or sysadmin rights it now FAILS (LiveEnvironmentGate names the reason) instead of reporting a green skip.",
+        "3. Demo-lab proof: dotnet test tests\\AgentPlatform.RelationalEngine.Tests --filter DemoLabProofTests. It builds the throwaway database DemoLabErpTest_Rel with the lab seeder, runs the approved purchase-order query and describe-schema through the real engine with a read-only login, checks the result against an admin read, and drops the database and login afterwards. The real DemoLabErp database and demolab_reader login are never touched.",
+        "4. Refusals: dotnet test tests\\AgentPlatform.RelationalEngine.Tests --filter ReadOnlyStatementValidatorTests. Writes, multiple statements, comments, SELECT *, system catalogs (including padded or fullwidth names such as [sys ].objects) and other databases are refused before any SQL is sent.",
+        "5. Open Help > Connect a database / approved queries in the Console: it states SQL Server only, read-only, the login rules, the 1,000-record cap, that introspection only proposes a draft, and that the wizard and the Console save and publish path come later."
+      ],
+      "expect": "The engine suite passes with no skips, the demo-lab proof passes and leaves no database or login behind, refused statements never reach the server, and with AGENTPLATFORM_REQUIRE_LIVE=1 a missing server fails rather than skips. Connections cannot be created from the Console yet; the migration number 0049 is provisional and is renumbered at merge."
     }
   ]
 }
