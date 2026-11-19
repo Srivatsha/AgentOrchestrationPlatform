@@ -245,7 +245,8 @@ public static class BrowserArgumentBinder
                         return r.Fail(BrowserErrorCodes.InvalidArguments);
                     }
 
-                    var button = r.OptionalEnum("mouseButton", "left", "left", "right", "middle");
+                    // "middle" is refused (INVALID_ARGUMENTS, the enum does not list it): on Linux a middle click pastes the PRIMARY selection into the focused field, a path around secure text.
+                    var button = r.OptionalEnum("mouseButton", "left", "left", "right");
                     var modifiers = r.Modifiers();
                     var verify = r.OptionalBool("verifyOutcome") ?? false;
                     return r.Ok(new ClickCommand(target!, clickType == "double", button, modifiers, r.Timeout(), verify ? LoadWait.Complete : r.Wait()));

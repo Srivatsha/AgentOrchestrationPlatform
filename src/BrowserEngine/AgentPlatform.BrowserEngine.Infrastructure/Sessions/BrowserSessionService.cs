@@ -117,7 +117,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
             proxy.Start();
             var headed = _options.Headed && _environment.AllowsHeaded;
             session = await _engine.LaunchAsync(
-                new BrowserLaunchRequest(label, profile, "127.0.0.1", proxy.Port, proxy.Username, proxy.Password, kind, headed, acceptDownloads, policy, observer, _options.EffectivePagesPerSession(), hooks is null ? new BrowserSessionHooks { ByteBudget = _options.EffectiveSessionByteBudget() } : hooks),
+                new BrowserLaunchRequest(label, profile, "127.0.0.1", proxy.Port, proxy.Username, proxy.Password, kind, headed, acceptDownloads, policy, observer, _options.EffectivePagesPerSession(), hooks is null ? new BrowserSessionHooks { ByteBudget = _options.EffectiveSessionByteBudget() } : hooks, _options.EffectiveRendererHeapMegabytes()),
                 cancellationToken).ConfigureAwait(false);
         }
         catch

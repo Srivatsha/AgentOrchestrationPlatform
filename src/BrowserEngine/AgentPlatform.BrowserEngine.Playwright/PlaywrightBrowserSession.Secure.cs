@@ -8,7 +8,8 @@
 //   4. write the REQUIRED audit; a failure refuses the step and nothing is typed;
 //   5. fill the SAME handle (a navigation after step 2 detaches it, so the value can never land on another document), then clear the holder, then check (without reading the value)
 //      that the element is the active element and holds as many characters as were typed; a mismatch fails ACTION_FAILED and is audited.
-// Frame origins are the BROWSER-reported frame URLs (a page script can overwrite self.origin, so it is only an additional AND check).
+// Frame origins are the BROWSER-reported frame URLs AND the origin read by self.origin in a CDP ISOLATED WORLD (a page script can overwrite the main-world self.origin, and a
+// sandboxed document keeps its URL while its origin is opaque; the isolated world reports "null" for it). Any CDP failure reads as "null" (refused).
 // The value is revealed only in step 5, held in one local string for the one call, never logged, never put in a result, an exception text or a span.
 // Uploads attach files the runtime resolved from THIS run's artifacts: they are written to a random folder under the session profile, set on the file input after the
 // REQUIRED audit, and the folder is deleted in finally (BE-C43).
@@ -31,7 +32,7 @@ internal sealed partial class PlaywrightBrowserSession
     /// <summary>Reads what the guard needs about an element; a constant script, no arguments.</summary>
     private const string ElementFactsScript =
         "el => ({ tag: el.tagName.toLowerCase(), type: (el instanceof HTMLInputElement) ? (el.type || '') : '', editable: el.isContentEditable === true, " +
-        "disabled: el.disabled === true || el.readOnly === true, hidden: ((el instanceof HTMLInputElement) && el.type === 'hidden') || el.getClientRects().length === 0, origin: self.origin })";
+        "disabled: el.disabled === true || el.readOnly === true, hidden: ((el instanceof HTMLInputElement) && el.type === 'hidden') || el.getClientRects().length === 0 })";
 
     private readonly List<IElementHandle> _secureHandles = new();
     private bool _secureTyped;
@@ -48,7 +49,7 @@ internal sealed partial class PlaywrightBrowserSession
 
         var owner = await handle.OwnerFrameAsync().ConfigureAwait(false);
         var checkedPage = owner?.Page ?? page;
-        var facts = await ReadSecureFactsAsync(handle, owner, checkedPage.Url).ConfigureAwait(false);
+        var facts = await ReadSecureFactsAsync(handle, owner, checkedPage).ConfigureAwait(false);
         var hostAllowed = false;
         if (facts is not null && BrowserUrlNormaliser.TryNormaliseUrl(facts.TopUrl, out var topUrl) && topUrl.Host.Kind == HostKind.Name)
         {
@@ -136,30 +137,33 @@ internal sealed partial class PlaywrightBrowserSession
         }
     }
 
-    /// <summary>Reads the page facts for the guard: the browser-reported origin of every frame up to the main frame, the element's own origin and its kind.</summary>
+    /// <summary>Reads the page facts for the guard: the real origin of every frame up to the main frame, the element's own origin and its kind.</summary>
     /// <returns>The facts, or null when an origin could not be read (the caller refuses).</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Each frame's origin comes from the URL the BROWSER reports for that frame (frame.Url, normalised); a page script cannot change it (it can overwrite self.origin, so that is never the source).
-    /// 2. The element's origin comes from its owner frame's URL (or the page URL for a top-level element).
-    /// 3. self.origin is read as an additional AND check: when it differs from the URL-derived origin the origin becomes "null" (refused).
+    /// 1. Each frame's origin is its browser-reported URL origin AND the origin read in an isolated world (see OriginOfFrameAsync); the chain runs from the element's owner frame (or the main frame) to the top.
+    /// 2. The element's origin is its owner frame's origin (the first entry of the chain).
+    /// 3. The top-level page's own origin is read the same way and must equal the URL origin; a sandboxed top-level page reads "null" and is added to the chain so the guard refuses.
     /// </remarks>
-    private static async Task<SecureTextPageFacts?> ReadSecureFactsAsync(IElementHandle handle, IFrame? owner, string topUrl)
+    private static async Task<SecureTextPageFacts?> ReadSecureFactsAsync(IElementHandle handle, IFrame? owner, IPage page)
     {
         try
         {
             var origins = new List<string>();
-            for (var frame = owner; frame is not null; frame = frame.ParentFrame)
+            for (var frame = owner ?? page.MainFrame; frame is not null; frame = frame.ParentFrame)
             {
-                origins.Add(await OriginOfFrameAsync(frame).ConfigureAwait(false));
+                origins.Add(await OriginOfFrameAsync(page, frame).ConfigureAwait(false));
+            }
+
+            if (owner is not null)
+            {
+                origins.Add(await OriginOfFrameAsync(page, page.MainFrame).ConfigureAwait(false)); // the top-level page, read explicitly
             }
 
             var element = await handle.EvaluateAsync<JsonElement>(ElementFactsScript).ConfigureAwait(false);
-            var urlOrigin = UrlOrigin(owner?.Url ?? topUrl);
-            var selfOrigin = element.GetProperty("origin").GetString() ?? "null";
-            var elementOrigin = string.Equals(urlOrigin, selfOrigin, StringComparison.Ordinal) ? urlOrigin : "null";
+            var elementOrigin = origins[0];
             return new SecureTextPageFacts(
-                topUrl, origins, elementOrigin, element.GetProperty("tag").GetString() ?? string.Empty, (element.GetProperty("type").GetString() ?? string.Empty).ToLowerInvariant(),
+                page.Url, origins, elementOrigin, element.GetProperty("tag").GetString() ?? string.Empty, (element.GetProperty("type").GetString() ?? string.Empty).ToLowerInvariant(),
                 element.GetProperty("editable").GetBoolean(), element.GetProperty("disabled").GetBoolean(), element.GetProperty("hidden").GetBoolean());
         }
         catch (PlaywrightException)
@@ -173,13 +177,14 @@ internal sealed partial class PlaywrightBrowserSession
     private static string UrlOrigin(string url) =>
         BrowserUrlNormaliser.TryNormaliseUrl(url, out var normalised) && normalised.Host.Kind == HostKind.Name ? SecureTextGuard.OriginOf(normalised) : "null";
 
-    /// <summary>The origin of one frame: from the browser-reported frame URL, confirmed by self.origin (an additional check only).</summary>
+    /// <summary>The origin of one frame: from the browser-reported frame URL, confirmed by the origin read in an isolated world.</summary>
     /// <remarks>
     /// Steps:
     /// 1. Derive the origin from frame.Url; "null" when it is not an http(s) name URL.
-    /// 2. Evaluate self.origin in the frame; when it is not exactly the URL-derived origin (a spoof or a sandboxed document) the answer is "null".
+    /// 2. Read self.origin in an isolated world of the frame (a page script cannot reach or spoof it; a sandboxed document reports "null").
+    /// 3. The answer is the URL origin only when both agree exactly; any other value, or any CDP failure, is "null".
     /// </remarks>
-    private static async Task<string> OriginOfFrameAsync(IFrame frame)
+    private static async Task<string> OriginOfFrameAsync(IPage page, IFrame frame)
     {
         var urlOrigin = UrlOrigin(frame.Url);
         if (urlOrigin == "null")
@@ -187,14 +192,120 @@ internal sealed partial class PlaywrightBrowserSession
             return "null";
         }
 
+        var isolated = await IsolatedOriginAsync(page, frame).ConfigureAwait(false);
+        return string.Equals(isolated, urlOrigin, StringComparison.Ordinal) ? urlOrigin : "null";
+    }
+
+    /// <summary>Reads self.origin of a frame in a CDP isolated world, through Playwright's CDP session API.</summary>
+    /// <returns>The origin text, or "null" on any failure (an unreachable frame, a missing frame id, a CDP error).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Open a CDP session for the frame (its own for an out-of-process frame, the page's session for a same-process frame).
+    /// 2. Find the frame ids in that session's frame tree whose URL equals the frame's URL (the id is not exposed by Playwright). When several frames share the URL every one is read and ALL must agree (fail closed).
+    /// 3. For each id: Page.createIsolatedWorld, then Runtime.evaluate("self.origin") in that context, by value.
+    /// 4. Detach the session in finally.
+    /// </remarks>
+    private static async Task<string> IsolatedOriginAsync(IPage page, IFrame frame)
+    {
+        ICDPSession? session = null;
         try
         {
-            var self = await frame.EvaluateAsync<string>("() => self.origin").ConfigureAwait(false);
-            return string.Equals(self, urlOrigin, StringComparison.Ordinal) ? urlOrigin : "null";
+            session = await OpenFrameSessionAsync(page, frame).ConfigureAwait(false);
+            var tree = await session.SendAsync("Page.getFrameTree").ConfigureAwait(false);
+            if (tree is null)
+            {
+                return "null";
+            }
+
+            var ids = new List<string>();
+            CollectFrameIds(tree.Value.GetProperty("frameTree"), frame.Url, ids);
+            if (ids.Count == 0)
+            {
+                return "null";
+            }
+
+            string? result = null;
+            foreach (var id in ids)
+            {
+                var world = await session.SendAsync("Page.createIsolatedWorld", new Dictionary<string, object> { ["frameId"] = id, ["worldName"] = "ap-origin-probe" }).ConfigureAwait(false);
+                var contextId = world?.GetProperty("executionContextId").GetInt32();
+                if (contextId is null)
+                {
+                    return "null";
+                }
+
+                var evaluated = await session.SendAsync("Runtime.evaluate", new Dictionary<string, object> { ["expression"] = "self.origin", ["contextId"] = contextId.Value, ["returnByValue"] = true }).ConfigureAwait(false);
+                if (evaluated is null || evaluated.Value.TryGetProperty("exceptionDetails", out _))
+                {
+                    return "null";
+                }
+
+                var value = evaluated.Value.GetProperty("result").GetProperty("value").GetString() ?? "null";
+                if (result is not null && !string.Equals(result, value, StringComparison.Ordinal))
+                {
+                    return "null";
+                }
+
+                result = value;
+            }
+
+            return result ?? "null";
         }
-        catch (PlaywrightException)
+        catch (Exception ex) when (ex is PlaywrightException or KeyNotFoundException or InvalidOperationException or JsonException)
         {
             return "null";
+        }
+        finally
+        {
+            if (session is not null)
+            {
+                try
+                {
+                    await session.DetachAsync().ConfigureAwait(false);
+                }
+                catch (PlaywrightException)
+                {
+                    // the target is already gone
+                }
+            }
+        }
+    }
+
+    /// <summary>Opens the CDP session that serves a frame: the frame's own when it is an out-of-process frame, else the page's (Playwright refuses a separate session for a frame that is part of its parent's).</summary>
+    /// <param name="page">The page.</param>
+    /// <param name="frame">The frame.</param>
+    /// <returns>The session; the caller detaches it.</returns>
+    private static async Task<ICDPSession> OpenFrameSessionAsync(IPage page, IFrame frame)
+    {
+        try
+        {
+            return await page.Context.NewCDPSessionAsync(frame).ConfigureAwait(false);
+        }
+        catch (PlaywrightException ex) when (ex.Message.Contains("separate CDP session", StringComparison.Ordinal))
+        {
+            return await page.Context.NewCDPSessionAsync(page).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Collects the ids of the frames of a CDP frame tree whose URL equals the given one.</summary>
+    /// <param name="node">A frame tree node (frame, childFrames).</param>
+    /// <param name="url">The URL to match.</param>
+    /// <param name="ids">The collected frame ids.</param>
+    private static void CollectFrameIds(JsonElement node, string url, List<string> ids)
+    {
+        var info = node.GetProperty("frame");
+        var frameUrl = info.GetProperty("url").GetString() + (info.TryGetProperty("urlFragment", out var fragment) ? fragment.GetString() : string.Empty);
+        if (string.Equals(frameUrl, url, StringComparison.Ordinal))
+        {
+            ids.Add(info.GetProperty("id").GetString() ?? string.Empty);
+        }
+
+        if (node.TryGetProperty("childFrames", out var children))
+        {
+            foreach (var child in children.EnumerateArray())
+            {
+                CollectFrameIds(child, url, ids);
+            }
         }
     }
 

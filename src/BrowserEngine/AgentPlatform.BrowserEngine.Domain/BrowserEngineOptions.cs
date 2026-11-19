@@ -62,6 +62,13 @@ public sealed class BrowserEngineOptions
     /// <summary>The byte budget of one session through its proxy, in megabytes (BE-C44). Default 256; it can only be lowered.</summary>
     public int SessionByteBudgetMegabytes { get; init; } = 256;
 
+    /// <summary>The renderer JavaScript heap cap, in megabytes (BE-C44). Default and maximum 768; it can only be lowered (minimum 64).</summary>
+    public int RendererHeapMegabytes { get; init; } = BrowserLimits.MaxRendererHeapMegabytes;
+
+    /// <summary>The effective renderer heap cap (64 to 768 megabytes).</summary>
+    /// <returns>The clamped value.</returns>
+    public int EffectiveRendererHeapMegabytes() => Clamp(RendererHeapMegabytes, BrowserLimits.MinRendererHeapMegabytes, BrowserLimits.MaxRendererHeapMegabytes);
+
     /// <summary>Gets the effective per-session byte budget in bytes.</summary>
     /// <returns>1 MiB up to 256 MiB.</returns>
     public long EffectiveSessionByteBudget() => (long)Clamp(SessionByteBudgetMegabytes, 1, 256) * 1024 * 1024;

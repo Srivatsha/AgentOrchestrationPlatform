@@ -255,6 +255,76 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.Equal(TimeSpan.FromHours(2), options.EffectiveMaxLifetime());
         Assert.Equal(10, options.EffectivePagesPerSession());
         Assert.Equal(new[] { 443 }, new BrowserEngineOptions { AllowedPorts = Array.Empty<int>() }.EffectiveAllowedPorts());
+        Assert.Equal(768, options.EffectiveRendererHeapMegabytes()); // the default
+        Assert.Equal(768, new BrowserEngineOptions { RendererHeapMegabytes = 99_999 }.EffectiveRendererHeapMegabytes()); // can only be lowered
+        Assert.Equal(128, new BrowserEngineOptions { RendererHeapMegabytes = 128 }.EffectiveRendererHeapMegabytes());
+        Assert.Equal(64, new BrowserEngineOptions { RendererHeapMegabytes = 1 }.EffectiveRendererHeapMegabytes());
+    }
+
+    /// <summary>F3 (BE-C44): the launch arguments carry the lowered renderer heap cap, a raised one is clamped to 768, and the other constant arguments are unchanged.</summary>
+    [Fact]
+    public void RendererHeapCapIsInTheLaunchArgumentsAndOnlyLowers()
+    {
+        Assert.Contains("--js-flags=--max-old-space-size=128", BrowserLaunchProfile.ArgumentsFor(128));
+        Assert.Contains("--js-flags=--max-old-space-size=768", BrowserLaunchProfile.ArgumentsFor(100_000));
+        Assert.Contains("--js-flags=--max-old-space-size=64", BrowserLaunchProfile.ArgumentsFor(0));
+        Assert.Single(BrowserLaunchProfile.ArgumentsFor(128), a => a.StartsWith("--js-flags=", StringComparison.Ordinal));
+        Assert.Equal(BrowserLaunchProfile.Arguments.Count, BrowserLaunchProfile.ArgumentsFor(128).Length);
+        var request = new BrowserLaunchRequest("bs_heap", Path.Combine(Path.GetTempPath(), "p"), "127.0.0.1", 5555, "u", "p", BrowserKind.Chromium, false, false, TestSupport.TestPolicy.Create(), new EgressObserver(), 3, null, 256);
+        Assert.Contains("--js-flags=--max-old-space-size=256", BrowserLaunchProfile.Build(request, false).Args!);
+    }
+
+    /// <summary>F7: a middle click is refused with INVALID_ARGUMENTS (on Linux it pastes the PRIMARY selection into the focused field); left and right still bind.</summary>
+    [Fact]
+    public void MiddleClickIsRefused()
+    {
+        var refused = Bind("click", "{\"target\":{\"strictSelector\":\"#b\"},\"mouseButton\":\"middle\"}");
+        Assert.False(refused.IsOk);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, refused.ErrorCode);
+        Assert.True(Bind("click", "{\"target\":{\"strictSelector\":\"#b\"},\"mouseButton\":\"right\"}").IsOk);
+        Assert.True(Bind("click", "{\"target\":{\"strictSelector\":\"#b\"}}").IsOk);
+    }
+
+    /// <summary>F7 (N4): only the download whose OWN file is over the cap is marked; a small download next to a big one is not, and a file is attributed to downloads in order.</summary>
+    [Fact]
+    public void OnlyTheDownloadWhoseFileIsOverTheCapIsMarked()
+    {
+        const long cap = 100;
+        var tracker = new DownloadSizeTracker();
+        var first = tracker.Register();
+        var second = tracker.Register();
+
+        // both downloads are running: the first one's file is small, the second one's file is over the cap
+        var marked = tracker.Scan(new[] { ("a.tmp", 10L, 1L), ("b.tmp", 500L, 2L) }, cap);
+
+        Assert.Equal(new[] { second }, marked);
+        Assert.False(first.Oversize);
+        Assert.True(second.Oversize);
+        Assert.Empty(tracker.Scan(new[] { ("a.tmp", 20L, 1L), ("b.tmp", 900L, 2L) }, cap)); // already marked: nothing more is reported
+        Assert.False(first.Oversize);
+
+        // the first grows too: now it is marked, on its own
+        Assert.Equal(new[] { first }, tracker.Scan(new[] { ("a.tmp", 150L, 1L), ("b.tmp", 900L, 2L) }, cap));
+        Assert.True(first.Oversize);
+    }
+
+    /// <summary>F7 (N4): a file nobody owns yet waits (it is not given to a download that does not exist), and a finished download's file is never handed to a later download.</summary>
+    [Fact]
+    public void FilesWaitForTheirDownloadAndAreNeverReused()
+    {
+        const long cap = 100;
+        var tracker = new DownloadSizeTracker();
+        Assert.Empty(tracker.Scan(new[] { ("early.tmp", 999L, 1L) }, cap)); // no download registered yet
+
+        var first = tracker.Register();
+        Assert.Equal(new[] { first }, tracker.Scan(new[] { ("early.tmp", 999L, 1L) }, cap)); // now it belongs to the first download
+        tracker.Complete(first);
+
+        var later = tracker.Register();
+        Assert.Empty(tracker.Scan(new[] { ("early.tmp", 999L, 1L) }, cap)); // the finished download's file is not the later one's
+        Assert.False(later.Oversize);
+        Assert.Empty(tracker.Scan(new[] { ("early.tmp", 999L, 1L), ("new.tmp", 5L, 2L) }, cap));
+        Assert.False(later.Oversize);
     }
 
     /// <summary>BE-C17, BE-C25: every code has fixed text; only BROWSER_BUSY is retryable.</summary>

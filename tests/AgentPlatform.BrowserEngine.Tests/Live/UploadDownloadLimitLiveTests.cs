@@ -191,11 +191,17 @@ public sealed class UploadDownloadLimitLiveTests
     [LiveMemoryFact]
     public async Task MemoryBombEndsTheSessionAndTheEngineKeepsServing()
     {
-        // A hard deadline: the body runs as its own task and the test fails (never hangs) when it does not finish in two minutes. The test needs LiveMemoryFact.RequiredMegabytes of free RAM (it is skipped with a reason otherwise).
+        // A hard deadline: the body runs as its own task and the test fails (never hangs) when it does not finish in two minutes. The renderer heap cap is lowered to 128 MB (an engine option that can only be lowered), so the test
+        // needs only LiveMemoryFact.RequiredMegabytes of free RAM; short memory fails under AGENTPLATFORM_REQUIRE_LIVE=1 unless AGENTPLATFORM_SKIP_BOMB=1.
+        LiveMemoryFactAttribute.FailIfMemoryShort();
         var started = DateTime.UtcNow;
         var body = Task.Run(async () =>
         {
-            await using var harness = _fixture.NewHarness();
+            await using var harness = _fixture.NewHarness(o => new BrowserEngineOptions
+            {
+                Enabled = o.Enabled, BrowsersPath = o.BrowsersPath, WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, MaxSessionsPerRunner = o.MaxSessionsPerRunner, MaxSessionsPerTenant = o.MaxSessionsPerTenant,
+                MaxSessionsPerRun = o.MaxSessionsPerRun, OperationTimeoutSeconds = o.OperationTimeoutSeconds, ReaperIntervalSeconds = o.ReaperIntervalSeconds, RendererHeapMegabytes = 128, MinFreeMemoryMegabytes = 0,
+            });
             var bomb = await harness.OpenAsync("/memory-bomb");
 
             var result = await harness.RunAsync(bomb, new ClickCommand(SessionHarness.T("#bomb"), false, "left", Array.Empty<string>(), 20_000, LoadWait.None));

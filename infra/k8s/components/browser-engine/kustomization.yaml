@@ -5,8 +5,12 @@
 #   - /dev/shm memory volume (the 64Mi container default crashes tabs)
 #   - browser-work emptyDir (per-session profile folders and downloads)
 #   - larger memory request and limit
-#   - capability SYS_CHROOT added back (drop: ALL stays): Chromium's namespace sandbox calls chroot() inside its new user namespace, which fails with
-#     "sys_chroot(/proc/self/fdinfo/) == 0 ... Zygote process exited prematurely (namespace sandbox)" when SYS_CHROOT is missing from the bounding set.
+#   - capability SYS_CHROOT added back (drop: ALL stays). Why: Chromium's namespace sandbox calls chroot() inside its new user namespace. What blocks that call is the
+#     seccomp profile's capability-gated rule (includes.caps: [CAP_SYS_CHROOT]): containerd and moby DROP that rule when the container does not hold the capability, so
+#     chroot() is denied with "sys_chroot(/proc/self/fdinfo/) == 0 ... Zygote process exited prematurely (namespace sandbox)". It is NOT the capability set inside the new
+#     user namespace: there Chromium has a full capability set regardless of what the container holds.
+#     The capability is never EFFECTIVE for the non-root Runner process: under no_new_privileges (allowPrivilegeEscalation: false) a non-root process gets no effective or
+#     permitted capabilities from the bounding set. Adding SYS_CHROOT only keeps the seccomp rule that allows chroot() in the profile; it grants the Runner no chroot power.
 #     Verified with docker: non-root + this seccomp profile + --cap-drop ALL fails; adding --cap-add SYS_CHROOT (and no-new-privileges) works.
 #     On OpenShift the SCC must allow SYS_CHROOT as well as the Localhost profile.
 #

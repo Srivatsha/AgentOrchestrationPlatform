@@ -300,24 +300,68 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
             command = table with { MaxRows = ResultLimits.EffectiveCap(revisionCap, call.ToolMaxRecordsPerCall, table.MaxRows) };
         }
 
-        var result = await ExecuteOnSessionAsync(found, command, cancellationToken).ConfigureAwait(false);
+        var result = await ExecuteOnSessionAsync(found, command, call, audit, cancellationToken).ConfigureAwait(false);
         return await FinishAsync(call, found, command, result, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs a command under the session's gate (one command at a time) and tracks its last use.</summary>
-    private static async Task<BrowserCommandResult> ExecuteOnSessionAsync(BrowserSessionEntry found, BrowserCommand command, CancellationToken cancellationToken)
+    /// <remarks>
+    /// Steps:
+    /// 1. Wait for the session's gate.
+    /// 2. Re-check that the revision the session was opened from is STILL the connection's active one (a revision may have been activated while this call waited); on a mismatch run nothing.
+    /// 3. Otherwise run the command and track the last use; release the gate in finally.
+    /// 4. After the gate is released, a mismatch closes the session ("connectionChanged") and answers CONNECTION_CHANGED.
+    /// </remarks>
+    private async Task<BrowserCommandResult> ExecuteOnSessionAsync(BrowserSessionEntry found, BrowserCommand command, BrowserToolCall call, BrowserAuditContext audit, CancellationToken cancellationToken)
     {
+        var changed = false;
+        BrowserCommandResult result;
         await found.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            found.LastUsedUtc = DateTime.UtcNow;
-            var result = await found.Session.ExecuteAsync(command, cancellationToken).ConfigureAwait(false);
-            found.LastUsedUtc = DateTime.UtcNow;
-            return result;
+            if (!await IsRevisionActiveAsync(call, audit, cancellationToken).ConfigureAwait(false))
+            {
+                changed = true;
+                result = BrowserCommandResult.Fail(BrowserErrorCodes.ConnectionChanged);
+            }
+            else
+            {
+                found.LastUsedUtc = DateTime.UtcNow;
+                result = await found.Session.ExecuteAsync(command, cancellationToken).ConfigureAwait(false);
+                found.LastUsedUtc = DateTime.UtcNow;
+            }
         }
         finally
         {
             found.Gate.Release();
+        }
+
+        if (changed)
+        {
+            await _sessions.CloseAsync(found.Handle, "connectionChanged").ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    /// <summary>Tells whether the revision a call runs under is still the connection's active revision (and the connection is not archived).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the connection; a missing or archived connection, or an active revision other than the call's, is false.
+    /// 2. A read failure is false (fail closed); it is logged by exception type only.
+    /// </remarks>
+    private async Task<bool> IsRevisionActiveAsync(BrowserToolCall call, BrowserAuditContext audit, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var detail = await _connections.FindAsync(call.TenantId, audit.ConnectionId, cancellationToken).ConfigureAwait(false);
+            return detail is not null && !detail.Connection.IsArchived && detail.Connection.ActiveRevisionId == audit.RevisionId
+                && detail.Revisions.Any(r => r.RevisionId == audit.RevisionId && r.Status == "Active");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Node {NodeId}: the active revision could not be re-checked ({FailureType}); the step is refused.", call.NodeId, ex.GetType().Name);
+            return false;
         }
     }
 
@@ -326,6 +370,11 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     {
         if (!result.IsOk)
         {
+            if (result.ErrorCode == BrowserErrorCodes.ConnectionChanged)
+            {
+                return Refused(call, BrowserErrorCodes.ConnectionChanged);
+            }
+
             if (result.ErrorCode == BrowserErrorCodes.SessionLost || result.ErrorCode == BrowserErrorCodes.ResourceLimit)
             {
                 await _sessions.CloseAsync(found.Handle, result.ErrorCode == BrowserErrorCodes.ResourceLimit ? "resourceLimit" : "failure").ConfigureAwait(false);
@@ -400,17 +449,29 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
             }
 
             var gate = _gates.For(settings);
+            var revisionChanged = false;
             var context = new SecureTextContext
             {
-                HostAllowedAsync = (host, ct) => gate.IsAllowedAsync(call.TenantId, audit.ConnectionId, scope, host, ct),
+                HostAllowedAsync = async (host, ct) =>
+                {
+                    // asked at the moment of typing: the revision must still be the active one, then the host gate decides
+                    if (!await IsRevisionActiveAsync(call, audit, ct).ConfigureAwait(false))
+                    {
+                        revisionChanged = true;
+                        return false;
+                    }
+
+                    return await gate.IsAllowedAsync(call.TenantId, audit.ConnectionId, scope, host, ct).ConfigureAwait(false);
+                },
                 AllowPlainHttp = _environment.AllowsPlainHttp,
                 BeforeTypingAsync = async (facts, ct) =>
                 {
                     await RecordDeliveryAsync(call, scope, null, true, null, true, ct).ConfigureAwait(false);
                     await _audit.SecureTextUsedAsync(audit, scope, facts, ct).ConfigureAwait(false);
                 },
-                RefusedAsync = async (reason, host, ct) =>
+                RefusedAsync = async (engineReason, host, ct) =>
                 {
+                    var reason = revisionChanged && engineReason == BrowserErrorCodes.SecureTextHostNotAllowed ? BrowserErrorCodes.ConnectionChanged : engineReason;
                     if (reason != BrowserErrorCodes.ActionFailed)
                     {
                         await RecordDeliveryAsync(call, scope, null, false, reason, false, ct).ConfigureAwait(false); // an ACTION_FAILED record follows a delivery that already happened
@@ -421,13 +482,24 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
             };
 
             var command = new SecureTypeCommand(request.Target, secret, request.Field, context, request.TimeoutMs, request.Wait);
-            var result = await ExecuteOnSessionAsync(found, command, cancellationToken).ConfigureAwait(false);
+            var result = await ExecuteOnSessionAsync(found, command, call, audit, cancellationToken).ConfigureAwait(false);
+            if (revisionChanged && !result.IsOk)
+            {
+                await _sessions.CloseAsync(found.Handle, "connectionChanged").ConfigureAwait(false); // the revision was switched between the lease and the typing: nothing was typed
+                return Refused(call, BrowserErrorCodes.ConnectionChanged);
+            }
+
             if (result.IsOk)
             {
                 // The output of a secure step is exactly {succeeded} (and evidence ids); nothing the page or the engine produced is returned (BE-C23).
                 var output = new JsonObject { ["succeeded"] = true, ["untrusted"] = true };
                 CopyEvidence(result.Data, output);
                 return new BrowserToolOutcome(output.ToJsonString(), null, null, false);
+            }
+
+            if (result.ErrorCode == BrowserErrorCodes.ConnectionChanged)
+            {
+                await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.ConnectionChanged).ConfigureAwait(false); // the gate re-check refused before the engine ran
             }
 
             if (result.ErrorCode == BrowserErrorCodes.SessionLost || result.ErrorCode == BrowserErrorCodes.ResourceLimit)
@@ -453,7 +525,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
 
     /// <summary>The engine codes that mean nothing was typed because of a check, not a failure after typing began.</summary>
     private static bool IsSecureRefusal(string? code) =>
-        code is BrowserErrorCodes.SecureTextHostNotAllowed or BrowserErrorCodes.SecureTextFrameNotAllowed or BrowserErrorCodes.SecureTextTargetNotAllowed or BrowserErrorCodes.AuditFailed;
+        code is BrowserErrorCodes.ConnectionChanged or BrowserErrorCodes.SecureTextHostNotAllowed or BrowserErrorCodes.SecureTextFrameNotAllowed or BrowserErrorCodes.SecureTextTargetNotAllowed or BrowserErrorCodes.AuditFailed;
 
     /// <summary>Writes the credential delivery audit record (ids and names only; never a value).</summary>
     private async Task RecordDeliveryAsync(BrowserToolCall call, string scope, Guid? leaseId, bool delivered, string? reason, bool required, CancellationToken cancellationToken)

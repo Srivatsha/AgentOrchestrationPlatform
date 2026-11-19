@@ -153,6 +153,11 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
         }
         catch (OperationCanceledException)
         {
+            if (await IsRendererDeadAsync().ConfigureAwait(false))
+            {
+                return BrowserCommandResult.Fail(BrowserErrorCodes.ResourceLimit);
+            }
+
             return BrowserCommandResult.Fail(BrowserErrorCodes.ActionTimeout);
         }
         catch (Exception ex)
@@ -160,6 +165,11 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
             var refused = _observer.RefusedTotal > refusalsBefore;
             var elementMissing = ex is TimeoutException || ex.Message.Contains("Timeout", StringComparison.Ordinal) ? await IsTargetMissingAsync(command).ConfigureAwait(false) : (bool?)null;
             var code = BrowserErrorMapper.Map(ex, refused, elementMissing);
+            if (code == BrowserErrorCodes.ActionTimeout && await IsRendererDeadAsync().ConfigureAwait(false))
+            {
+                code = BrowserErrorCodes.ResourceLimit; // a renderer that died or hung under the cap (a memory bomb) never answers: the session hit its resource limit (BE-C44)
+            }
+
             _logger.LogWarning("Browser session {Session}: {Operation} failed with {Code} ({FailureType}).", _request.SessionLabel, command.OperationKey, code, ex.GetType().Name);
             return BrowserCommandResult.Fail(code);
         }
@@ -255,6 +265,7 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
 
         page.Dialog += OnDialog;
         page.Crash += OnPageCrashed;
+        _ = WatchCrashAsync(page);
         if (_request.AcceptDownloads)
         {
             page.Download += OnDownload;

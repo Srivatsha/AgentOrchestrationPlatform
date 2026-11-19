@@ -294,7 +294,7 @@ internal sealed partial class PlaywrightBrowserSession
         try
         {
             var page = await CurrentPageAsync().ConfigureAwait(false);
-            return await Locate(page, element.Target).CountAsync().ConfigureAwait(false) == 0;
+            return await Locate(page, element.Target).CountAsync().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false) == 0; // bounded: a hung or dead renderer never answers
         }
         catch (Exception)
         {

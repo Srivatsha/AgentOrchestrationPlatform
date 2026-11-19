@@ -71,9 +71,15 @@ public sealed class FakeCatalog : IConnectorDefinitionStore, IConnectionStore
                 ? new DefinitionVersionRecord(DefinitionVersionId, DefinitionId, "browser", Engine, "playwright", 1, VersionStatus, "{}", "x", Guid.NewGuid(), DateTime.UtcNow, null, null, null, null, "rv", false)
                 : null);
 
+    /// <summary>How many times the connection was read (a test waits for a call to pass its revision check).</summary>
+    public int FindCalls => Volatile.Read(ref _findCalls);
+
+    private int _findCalls;
+
     /// <inheritdoc/>
     public Task<ConnectionDetail?> FindAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref _findCalls);
         if (tenantId != TenantId || connectionId != ConnectionId)
         {
             return Task.FromResult<ConnectionDetail?>(null);

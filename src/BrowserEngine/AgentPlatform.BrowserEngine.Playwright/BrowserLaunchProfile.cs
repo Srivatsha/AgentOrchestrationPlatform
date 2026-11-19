@@ -12,6 +12,7 @@
 // The user data directory is the session's fresh random folder under the work root (BE-C15).
 
 using AgentPlatform.BrowserEngine.Application.Sessions;
+using AgentPlatform.BrowserEngine.Domain;
 using Microsoft.Playwright;
 
 namespace AgentPlatform.BrowserEngine.Playwright;
@@ -90,6 +91,20 @@ public static class BrowserLaunchProfile
         return env;
     }
 
+    /// <summary>The Chromium arguments with the renderer heap cap of the session.</summary>
+    /// <param name="rendererHeapMegabytes">The requested cap in megabytes.</param>
+    /// <returns>The constant arguments, the js-flags argument replaced by the cap clamped to 64..768 (it can only be lowered from the default).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Clamp the cap to BrowserLimits.MinRendererHeapMegabytes..MaxRendererHeapMegabytes.
+    /// 2. Copy the constant arguments, replacing the js-flags one.
+    /// </remarks>
+    public static string[] ArgumentsFor(int rendererHeapMegabytes)
+    {
+        var cap = Math.Min(Math.Max(rendererHeapMegabytes, BrowserLimits.MinRendererHeapMegabytes), BrowserLimits.MaxRendererHeapMegabytes);
+        return Arguments.Select(a => a.StartsWith("--js-flags=", StringComparison.Ordinal) ? "--js-flags=--max-old-space-size=" + cap.ToString(System.Globalization.CultureInfo.InvariantCulture) : a).ToArray();
+    }
+
     /// <summary>Builds the launch options of one session.</summary>
     /// <param name="request">The launch request (decided by platform code).</param>
     /// <param name="headed">True only when the environment allows it and the operator asked for it; the caller computes this, this method applies it as given.</param>
@@ -101,7 +116,7 @@ public static class BrowserLaunchProfile
         {
             Headless = !headed,
             ChromiumSandbox = true,
-            Args = Arguments.ToArray(),
+            Args = ArgumentsFor(request.RendererHeapMegabytes),
             Env = BuildEnvironment(request.ProfileDirectory, Environment.GetEnvironmentVariable),
             Proxy = new Proxy
             {

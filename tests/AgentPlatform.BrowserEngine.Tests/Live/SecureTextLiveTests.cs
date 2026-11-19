@@ -166,6 +166,35 @@ public sealed class SecureTextLiveTests
         Assert.DoesNotContain(harness.Audit.Events, e => e.Event == "secure_text.used");
     }
 
+    /// <summary>F1: a sandboxed document at an ALLOWED url (sandbox attribute, CSP sandbox on a frame, CSP sandbox on the top-level page) has an opaque origin but keeps its URL and overwrites the main-world self.origin;
+    /// the origin read in an isolated world is "null", so each is refused SECURE_TEXT_FRAME_NOT_ALLOWED with zero input beacon hits and an audited refusal. Each case first proves the spoof took effect in the main world.</summary>
+    /// <param name="path">The test page.</param>
+    /// <param name="selector">The selector of the span the spoofing script wrote self.origin into.</param>
+    /// <param name="passwordSelector">The password input.</param>
+    [LiveTheory]
+    [InlineData("/login-sandbox-spoof", "frame=#x >> css=#o", "frame=#x >> css=#pw")]
+    [InlineData("/login-csp-frame", "frame=#x >> css=#o", "frame=#x >> css=#pw")]
+    [InlineData("/login-top-csp", "css=#o", "css=#pw")]
+    public async Task OpaqueOriginAtAnAllowedUrlThatSpoofsSelfOriginIsRefused(string path, string selector, string passwordSelector)
+    {
+        await using var harness = _fixture.NewHarness();
+        var beforeAllowed = harness.Site.Hits("input-allowed.test");
+        var session = await harness.OpenAsync(path);
+
+        // positive control: the document's own script really did overwrite self.origin with the allowed origin in the main world
+        var claimed = await harness.RunAsync(session, new GetTextCommand(SessionHarness.T(selector), false, 10_000, LoadWait.None));
+        Assert.True(claimed.IsOk, claimed.ErrorCode);
+        Assert.Equal("http://allowed.test:7801", claimed.Data!["text"]!.GetValue<string>());
+
+        var result = await harness.RunAsync(session, Secure(passwordSelector, "S3cr3t-value", "password", harness.Audit));
+
+        Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, result.ErrorCode);
+        await Task.Delay(700);
+        Assert.Equal(beforeAllowed, harness.Site.Hits("input-allowed.test"));
+        Assert.Contains(harness.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextFrameNotAllowed, StringComparison.Ordinal));
+        Assert.DoesNotContain(harness.Audit.Events, e => e.Event == "secure_text.used");
+    }
+
     /// <summary>S11: after the fill the engine checks (without reading the value) that the field is still the active element and holds as many characters as were typed; a page that moves focus or rewrites the field fails the step ACTION_FAILED and the failure is audited, with no value anywhere.</summary>
     /// <param name="path">The test page.</param>
     [LiveTheory]

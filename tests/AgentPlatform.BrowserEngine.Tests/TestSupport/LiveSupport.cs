@@ -59,13 +59,23 @@ public sealed class WindowsLiveFactAttribute : FactAttribute
     }
 }
 
-/// <summary>A live fact that needs a minimum of free RAM (a memory-bomb test). With too little free memory it is SKIPPED with an explicit reason, also under AGENTPLATFORM_REQUIRE_LIVE (an exhausted box would hang, which helps nobody).</summary>
+/// <summary>A live fact that needs a minimum of free RAM (the memory-bomb test, which runs with a small renderer heap cap). Free memory under the need: with AGENTPLATFORM_REQUIRE_LIVE=1 the test FAILS with a clear message
+/// (never a silent skip) unless AGENTPLATFORM_SKIP_BOMB=1 is set explicitly (then it is skipped with that reason); without REQUIRE_LIVE it is skipped with a reason.</summary>
 public sealed class LiveMemoryFactAttribute : FactAttribute
 {
-    /// <summary>The free memory the test needs, in megabytes (AGENTPLATFORM_BOMB_MIN_MB lowers it for a deliberate run on a small machine).</summary>
-    public static readonly long RequiredMegabytes = long.TryParse(Environment.GetEnvironmentVariable("AGENTPLATFORM_BOMB_MIN_MB"), out var fromEnvironment) && fromEnvironment > 0 ? fromEnvironment : 3000;
+    /// <summary>The free memory the test needs, in megabytes: the browser, a 128 MB renderer heap and headroom (AGENTPLATFORM_BOMB_MIN_MB overrides it).</summary>
+    public static readonly long RequiredMegabytes = long.TryParse(Environment.GetEnvironmentVariable("AGENTPLATFORM_BOMB_MIN_MB"), out var fromEnvironment) && fromEnvironment > 0 ? fromEnvironment : 600;
 
-    /// <summary>Creates the attribute; sets Skip when the browsers are missing (and not required) or the free memory is under the requirement.</summary>
+    /// <summary>Set when the memory is short under REQUIRE_LIVE without SKIP_BOMB: the test body calls <see cref="FailIfMemoryShort"/> and fails with this text.</summary>
+    private static string? _shortage;
+
+    /// <summary>Creates the attribute.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Browsers missing: fail under REQUIRE_LIVE (Skip stays null and the test fails when it launches), else skip with a reason.
+    /// 2. AGENTPLATFORM_SKIP_BOMB=1: skip with that reason.
+    /// 3. Free memory under the need: under REQUIRE_LIVE remember the shortage so the body fails; otherwise skip with a reason.
+    /// </remarks>
     public LiveMemoryFactAttribute()
     {
         if (!LiveSupport.BrowsersInstalled)
@@ -74,10 +84,33 @@ public sealed class LiveMemoryFactAttribute : FactAttribute
             return;
         }
 
+        if (Environment.GetEnvironmentVariable("AGENTPLATFORM_SKIP_BOMB") == "1")
+        {
+            Skip = "Skipped explicitly: AGENTPLATFORM_SKIP_BOMB=1.";
+            return;
+        }
+
         var free = new AgentPlatform.BrowserEngine.Infrastructure.Sessions.SystemFreeMemoryProbe().FreeMegabytes();
         if (free < RequiredMegabytes)
         {
-            Skip = $"Skipped: this test makes a renderer allocate until it crashes and needs about {RequiredMegabytes} MB of free RAM; {free} MB is free.";
+            var message = $"The memory-bomb test needs about {RequiredMegabytes} MB of free RAM and {free} MB is free. Free memory, or set AGENTPLATFORM_SKIP_BOMB=1 to skip it explicitly.";
+            if (LiveSupport.RequireLive)
+            {
+                _shortage = message;
+            }
+            else
+            {
+                Skip = "Skipped: " + message;
+            }
+        }
+    }
+
+    /// <summary>Fails the running test when the attribute found too little memory under REQUIRE_LIVE.</summary>
+    public static void FailIfMemoryShort()
+    {
+        if (_shortage is not null)
+        {
+            throw new Xunit.Sdk.XunitException(_shortage);
         }
     }
 }

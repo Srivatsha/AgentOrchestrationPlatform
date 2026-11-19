@@ -26,6 +26,7 @@ internal sealed partial class PlaywrightBrowserSession
 
     private readonly List<Task<JsonObject>> _downloadTasks = new();
     private int _downloadCount;
+    private readonly DownloadSizeTracker _downloadSizes = new();
     private bool _tracing;
     private Guid? _pendingTraceRef;
     private volatile bool _resourceLimit;
@@ -238,23 +239,81 @@ internal sealed partial class PlaywrightBrowserSession
         _logger.LogWarning("Browser session {Session}: a page crashed; the session will be closed with the resource-limit code.", _request.SessionLabel);
     }
 
+    /// <summary>Watches a page's renderer through a CDP session: Playwright's own crash event is not raised when a renderer dies inside an input action (a memory bomb), so the Inspector's targetCrashed event is also listened to (BE-C44).</summary>
+    /// <param name="page">The page to watch.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Open a CDP session on the page (Playwright's session API; nothing page-controlled is evaluated).
+    /// 2. Subscribe to Inspector.targetCrashed and enable the Inspector domain; the event marks the session resource-limited exactly like the page's Crash event.
+    /// 3. A failure to attach is logged by type and ignored (the page Crash event and the timeout path still apply).
+    /// </remarks>
+    private async Task WatchCrashAsync(IPage page)
+    {
+        try
+        {
+            var session = await _context.NewCDPSessionAsync(page).ConfigureAwait(false);
+            session.Event("Inspector.targetCrashed").OnEvent += (_, _) => OnPageCrashed(this, page);
+            await session.SendAsync("Inspector.enable").ConfigureAwait(false);
+        }
+        catch (PlaywrightException ex)
+        {
+            _logger.LogDebug("Browser session {Session}: the crash watch could not attach ({FailureType}).", _request.SessionLabel, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>After an action timeout, tells whether the page's renderer still answers: Playwright does not always raise a crash event when a renderer dies inside an input action, so a page that cannot evaluate a constant within three seconds counts as crashed (BE-C44).</summary>
+    /// <returns>True (and the session is marked resource-limited) when the page does not answer; false when it answers or no page is open.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the current page; none open means false.
+    /// 2. Evaluate the constant "1" in the main frame with a three second bound; an answer means false.
+    /// 3. A timeout or a Playwright failure means the renderer is gone or hung: mark the session resource-limited and return true.
+    /// </remarks>
+    private async Task<bool> IsRendererDeadAsync()
+    {
+        if (_resourceLimit)
+        {
+            return true;
+        }
+
+        var page = _current;
+        if (page is null || page.IsClosed)
+        {
+            return false;
+        }
+
+        try
+        {
+            await page.MainFrame.EvaluateAsync<int>("() => 1").WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            return false;
+        }
+        catch (Exception ex) when (ex is TimeoutException or PlaywrightException)
+        {
+            _resourceLimit = true;
+            _logger.LogWarning("Browser session {Session}: the page does not answer after a timeout; the session will be closed with the resource-limit code.", _request.SessionLabel);
+            return true;
+        }
+    }
+
     /// <summary>A download started: handle it in the background so the page is never blocked.</summary>
     private void OnDownload(object? sender, IDownload download)
     {
         lock (_lock)
         {
-            _downloadTasks.Add(HandleDownloadAsync(download));
+            _downloadTasks.Add(HandleDownloadAsync(download, _downloadSizes.Register())); // registered in event order, which is how files are attributed to downloads
         }
     }
 
     /// <summary>Saves, size-checks, stores and audits one download (BE-C36).</summary>
+    /// <param name="download">The download.</param>
+    /// <param name="ticket">Its ticket in the session's size tracker.</param>
     /// <remarks>
     /// Steps:
     /// 1. Refuse when downloads are off, no store exists, or the per-session count is spent.
     /// 2. Stream the download into a bounded buffer; past 16 MiB cancel it and report DOWNLOAD_TOO_LARGE (nothing is kept).
     /// 3. Store the bytes as application/octet-stream, audit (host only); the temp path is deleted in finally if it exists.
     /// </remarks>
-    private async Task<JsonObject> HandleDownloadAsync(IDownload download)
+    private async Task<JsonObject> HandleDownloadAsync(IDownload download, DownloadTicket ticket)
     {
         var host = HostOf(download.Url);
         var temp = Path.Combine(_request.ProfileDirectory, "downloads", Guid.NewGuid().ToString("N") + ".tmp");
@@ -266,7 +325,7 @@ internal sealed partial class PlaywrightBrowserSession
                 return new JsonObject { ["error"] = BrowserErrorCodes.ActionFailed };
             }
 
-            var content = await ReadDownloadCappedAsync(download).ConfigureAwait(false);
+            var content = await ReadDownloadCappedAsync(download, ticket).ConfigureAwait(false);
             if (content is null)
             {
                 await AuditDownloadAsync(null, MaxDownloadBytes + 1, host, BrowserErrorCodes.DownloadTooLarge).ConfigureAwait(false);
@@ -287,6 +346,7 @@ internal sealed partial class PlaywrightBrowserSession
         }
         finally
         {
+            _downloadSizes.Complete(ticket);
             try
             {
                 File.Delete(temp);
@@ -298,23 +358,19 @@ internal sealed partial class PlaywrightBrowserSession
         }
     }
 
-    /// <summary>One download is handled at a time, so the size watcher below can tell which download an oversized partial file belongs to.</summary>
-    private readonly SemaphoreSlim _downloadGate = new(1, 1);
-
     /// <summary>Reads one download, refusing it as soon as it is known to be over the cap (S5, B4b).</summary>
     /// <param name="download">The download.</param>
+    /// <param name="ticket">Its ticket in the session's size tracker.</param>
     /// <returns>The bytes, or null when the download is over the cap (it was cancelled and its partial file removed by the browser).</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Take the download gate (one download at a time).
-    /// 2. Start a watcher that polls the downloads folder every 100 ms; a partial file over the cap means the download is cancelled at once (the browser can take a long time to finish and scan a big file, so the cap is enforced WHILE it downloads, not after).
+    /// 1. Downloads run concurrently; each has a ticket, and the size tracker attributes the files of the downloads folder to the tickets by order.
+    /// 2. Start a watcher that polls the downloads folder every 100 ms and hands what it sees to the tracker; only when THIS download's own file is over the cap is THIS download cancelled at once (the browser can take a long time to finish and scan a big file, so the cap is enforced WHILE it downloads, not after). Another download's file never cancels this one.
     /// 3. Read the finished download through <see cref="ReadDownloadBoundedAsync"/>, which also enforces the cap while copying; a cancelled download ends the read with an exception that is reported as too large.
     /// </remarks>
-    private async Task<byte[]?> ReadDownloadCappedAsync(IDownload download)
+    private async Task<byte[]?> ReadDownloadCappedAsync(IDownload download, DownloadTicket ticket)
     {
-        await _downloadGate.WaitAsync().ConfigureAwait(false);
         using var stopWatching = new CancellationTokenSource();
-        var oversize = false;
         var watcher = Task.Run(async () =>
         {
             var folder = Path.Combine(_request.ProfileDirectory, "downloads");
@@ -322,9 +378,13 @@ internal sealed partial class PlaywrightBrowserSession
             {
                 while (!stopWatching.IsCancellationRequested)
                 {
-                    if (Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any(f => TryLength(f) > MaxDownloadBytes))
+                    if (Directory.Exists(folder))
                     {
-                        oversize = true;
+                        _downloadSizes.Scan(Directory.EnumerateFiles(folder).Select(f => (f, TryLength(f), TryCreated(f))).ToList(), MaxDownloadBytes);
+                    }
+
+                    if (ticket.Oversize)
+                    {
                         await download.CancelAsync().ConfigureAwait(false);
                         return;
                     }
@@ -341,7 +401,7 @@ internal sealed partial class PlaywrightBrowserSession
         {
             return await ReadDownloadBoundedAsync(download).ConfigureAwait(false);
         }
-        catch (PlaywrightException) when (oversize)
+        catch (PlaywrightException) when (ticket.Oversize)
         {
             return null;
         }
@@ -349,7 +409,19 @@ internal sealed partial class PlaywrightBrowserSession
         {
             stopWatching.Cancel();
             await watcher.ConfigureAwait(false);
-            _downloadGate.Release();
+        }
+    }
+
+    /// <summary>Gets the creation time of a file in UTC ticks, or 0 when it vanished.</summary>
+    private static long TryCreated(string path)
+    {
+        try
+        {
+            return new FileInfo(path).CreationTimeUtc.Ticks;
+        }
+        catch (IOException)
+        {
+            return 0;
         }
     }
 

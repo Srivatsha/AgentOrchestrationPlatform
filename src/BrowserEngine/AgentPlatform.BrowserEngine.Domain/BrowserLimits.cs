@@ -7,6 +7,12 @@ namespace AgentPlatform.BrowserEngine.Domain;
 /// <summary>Limits of the Browser engine.</summary>
 public static class BrowserLimits
 {
+    /// <summary>The renderer JavaScript heap cap in megabytes (BE-C44); the platform maximum and the default. The operator can only lower it.</summary>
+    public const int MaxRendererHeapMegabytes = 768;
+
+    /// <summary>The lowest renderer heap cap an operator may set, in megabytes.</summary>
+    public const int MinRendererHeapMegabytes = 64;
+
     /// <summary>The most records extract_table returns before the result is cut (the platform's 1,000-record cap).</summary>
     public const int MaxRecords = 1000;
 

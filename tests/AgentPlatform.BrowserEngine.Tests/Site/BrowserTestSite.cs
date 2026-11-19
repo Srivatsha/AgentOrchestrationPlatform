@@ -151,6 +151,12 @@ document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { do
         app.MapGet("/login-mask", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\" oninput=\"this.value = this.value.slice(0, 2)\">" + InputBeacon, "LoginMask")); // rewrites the value it received
         app.MapGet("/login-inner-spoof", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\"><span id=\"o\"></span><script>self.origin = 'http://allowed.test:7801'; document.getElementById('o').textContent = self.origin;</script>" + InputBeacon, "InnerSpoof"));
         app.MapGet("/login-frame-spoof", () => Html("<iframe id=\"x\" src=\"http://frame.test:7801/login-inner-spoof\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginFrameSpoof"));
+        const string SpoofBody = "<input id=\"pw\" name=\"pw\" type=\"password\"><span id=\"o\"></span><script>self.origin = 'http://allowed.test:7801'; document.getElementById('o').textContent = self.origin;</script>" + InputBeacon;
+        // F1 (opaque origin): documents at an ALLOWED url that are sandboxed (attribute or CSP) have an opaque origin but keep their URL, and their script overwrites the main-world self.origin.
+        app.MapGet("/login-sandbox-spoof", () => Html("<iframe id=\"x\" sandbox=\"allow-scripts\" src=\"/login-inner-spoof\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSandboxSpoof"));
+        app.MapGet("/login-inner-csp", (HttpContext context) => { context.Response.Headers["Content-Security-Policy"] = "sandbox allow-scripts"; return Html(SpoofBody, "InnerCsp"); });
+        app.MapGet("/login-csp-frame", () => Html("<iframe id=\"x\" src=\"/login-inner-csp\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginCspFrame"));
+        app.MapGet("/login-top-csp", (HttpContext context) => { context.Response.Headers["Content-Security-Policy"] = "sandbox allow-scripts"; return Html(SpoofBody, "LoginTopCsp"); });
         app.MapGet("/login-same-frame", () => Html("<iframe id=\"x\" src=\"/login-inner\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSameFrame"));
         app.MapGet("/login-sandbox", () => Html("<iframe id=\"x\" sandbox=\"allow-scripts\" src=\"/login-inner\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSandbox"));
         app.MapGet("/login-srcdoc", () => Html("<iframe id=\"x\" srcdoc=\"&lt;input id=pw type=password&gt;\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSrcdoc"));

@@ -6,6 +6,7 @@
 using AgentPlatform.BrowserEngine.Application.Commands;
 using AgentPlatform.BrowserEngine.Application.Network;
 using AgentPlatform.BrowserEngine.Application.Policy;
+using AgentPlatform.BrowserEngine.Domain;
 
 namespace AgentPlatform.BrowserEngine.Application.Sessions;
 
@@ -29,9 +30,11 @@ public enum BrowserKind
 /// <param name="Policy">The session's egress policy, used by the route layer and the page-URL checks.</param>
 /// <param name="Observer">Receives refusals and counts.</param>
 /// <param name="MaxPages">The most pages the session may hold (BE-C13).</param>
+/// <param name="Hooks">What the session needs from the platform (evidence, downloads, budgets); null for none.</param>
+/// <param name="RendererHeapMegabytes">The renderer's JavaScript heap cap in megabytes (BE-C44); the launch profile clamps it to 64..768, so it can only be lowered.</param>
 public sealed record BrowserLaunchRequest(
     string SessionLabel, string ProfileDirectory, string ProxyHost, int ProxyPort, string ProxyUsername, string ProxyPassword, BrowserKind Kind, bool Headed, bool AcceptDownloads,
-    BrowserEgressPolicy Policy, EgressObserver Observer, int MaxPages, BrowserSessionHooks? Hooks = null);
+    BrowserEgressPolicy Policy, EgressObserver Observer, int MaxPages, BrowserSessionHooks? Hooks = null, int RendererHeapMegabytes = BrowserLimits.MaxRendererHeapMegabytes);
 
 /// <summary>The evidence settings of the connection revision (BE-C32): screenshot on failure (default on), per step (off), trace (off). Never set from tool arguments.</summary>
 /// <param name="ScreenshotOnFailure">Take a (masked) screenshot when a command fails.</param>

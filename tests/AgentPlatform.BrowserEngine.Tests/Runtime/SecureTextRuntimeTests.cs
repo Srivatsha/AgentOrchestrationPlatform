@@ -360,4 +360,79 @@ public sealed class SecureTextRuntimeTests
         Assert.True(BrowserConnectionSettings.TryParse("https://allowed.test/", "{\"sessionMode\":\"node\"}", out var node));
         Assert.Equal(AgentPlatform.BrowserEngine.Application.Sessions.BrowserSessionMode.PerNode, node.Mode);
     }
+
+    /// <summary>F2 (gate): a revision activated while a call waits for the session's gate is caught by the re-check after the gate: the step is refused CONNECTION_CHANGED (not retryable), nothing reaches the browser, the session is closed.</summary>
+    [Fact]
+    public async Task RevisionActivatedWhileWaitingForTheGateRefusesTheStep()
+    {
+        var h = Harness();
+        var handle = await h.OpenAsync();
+        var entry = h.Registry.ForRun(h.DefaultRun).Single();
+        var commandsBefore = h.Fake.Sessions[0].Commands.Count;
+
+        await entry.Gate.WaitAsync(); // another command holds the session
+        var findsBefore = h.Catalog.FindCalls;
+        var pending = h.Runtime.RunAsync(h.Call("get_page_url", "{\"sessionId\":\"" + handle + "\"}"), CancellationToken.None);
+        for (var i = 0; i < 500 && h.Catalog.FindCalls == findsBefore; i++)
+        {
+            await Task.Delay(10); // wait until the call has passed its own revision check and is queued on the gate
+        }
+
+        Assert.True(h.Catalog.FindCalls > findsBefore, "control: the call read the connection before waiting for the gate");
+        Assert.False(pending.IsCompleted, "control: the call is waiting for the gate");
+        h.Catalog.RevisionId = Guid.NewGuid(); // a new revision becomes active while it waits
+        entry.Gate.Release();
+        var outcome = await pending;
+
+        Assert.False(outcome.IsOk);
+        Assert.True(outcome.Refused);
+        Assert.Equal(BrowserErrorCodes.ConnectionChanged, outcome.ErrorCode);
+        Assert.False(outcome.Retryable);
+        Assert.Equal(commandsBefore, h.Fake.Sessions[0].Commands.Count);
+        Assert.True(h.Fake.Sessions[0].Closed);
+        Assert.Equal(0, h.Registry.Count);
+        Assert.Contains(h.Audit.ClosedRecords, r => r.Reason == "connectionChanged");
+    }
+
+    /// <summary>F2 (typing): a revision switched between the lease and the moment of typing is caught in the host-allowed callback: nothing is typed, the step is refused CONNECTION_CHANGED (not retryable), the refusal is audited with that reason, the session is closed and the lease is revoked.</summary>
+    [Fact]
+    public async Task RevisionSwitchedBetweenLeaseAndTypingRefusesAndTypesNothing()
+    {
+        var order = new List<string>();
+        RuntimeHarness? holder = null;
+        var h = Harness(command =>
+        {
+            if (command is SecureTypeCommand secure)
+            {
+                Assert.Equal(1, holder!.Leaser.Leased); // the lease exists already
+                holder.Catalog.RevisionId = Guid.NewGuid(); // the revision is switched after the lease, before typing
+                if (!secure.Context.HostAllowedAsync("allowed.test", CancellationToken.None).GetAwaiter().GetResult()) // asked at the moment of typing, like the engine does
+                {
+                    secure.Context.RefusedAsync(BrowserErrorCodes.SecureTextHostNotAllowed, "allowed.test", CancellationToken.None).GetAwaiter().GetResult();
+                    secure.Secret.Clear();
+                    return BrowserCommandResult.Fail(BrowserErrorCodes.SecureTextHostNotAllowed);
+                }
+
+                order.Add("typed");
+            }
+
+            return BrowserCommandResult.Ok(new JsonObject { ["succeeded"] = true });
+        });
+        holder = h;
+        await h.OpenAsync();
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+
+        Assert.False(outcome.IsOk);
+        Assert.True(outcome.Refused);
+        Assert.Equal(BrowserErrorCodes.ConnectionChanged, outcome.ErrorCode);
+        Assert.False(outcome.Retryable);
+        Assert.Empty(order); // nothing typed
+        Assert.True(h.Fake.Sessions[0].Closed);
+        Assert.Equal(0, h.Registry.Count);
+        Assert.Equal(1, h.Leaser.Revoked);
+        Assert.Contains(h.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.ConnectionChanged, StringComparison.Ordinal));
+        Assert.DoesNotContain(h.Audit.Events, e => e.Event == "secure_text.used");
+        Assert.Contains(h.Audit.ClosedRecords, r => r.Reason == "connectionChanged");
+    }
 }

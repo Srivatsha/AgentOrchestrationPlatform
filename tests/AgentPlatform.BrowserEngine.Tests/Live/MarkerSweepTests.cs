@@ -195,15 +195,16 @@ public sealed class MarkerSweepTests
         h.Catalog.Parameters = "{\"outboundHosts\":[\"allowed.test\",\"other.test\"],\"screenshotOnFailure\":true,\"screenshotPerStep\":true,\"trace\":true}";
 
         var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<DefinitionToolRuntime>.Instance, browser: h.Runtime);
+        var definitions = new[]
+        {
+            Tool(h.Catalog, "open_browser"),
+            Tool(h.Catalog, "type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}"),
+            Tool(h.Catalog, "get_attribute"),
+            Tool(h.Catalog, "take_screenshot"),
+            Tool(h.Catalog, "click"),
+        };
         var binding = new PinnedToolBinding(
-            new[]
-            {
-                new PinnedTool(Tool(h.Catalog, "open_browser")),
-                new PinnedTool(Tool(h.Catalog, "type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}")),
-                new PinnedTool(Tool(h.Catalog, "get_attribute")),
-                new PinnedTool(Tool(h.Catalog, "take_screenshot")),
-                new PinnedTool(Tool(h.Catalog, "click")),
-            },
+            definitions.Select(d => new PinnedTool(d)).ToArray(),
             "node-sweep", new UnusedConnectorRegistry(), new UnusedSessionProvider(), NullLogger.Instance, new DefinitionRunContext(h.Catalog.TenantId, runtime, null));
 
         var serialized = new List<string>();
@@ -265,7 +266,8 @@ public sealed class MarkerSweepTests
             ["runtime log lines"] = h.Logs.Text,
             ["engine log lines"] = _fixture.Logs.Text,
             ["serialized steps (request, result)"] = string.Join('\n', serialized),
-            ["tool definitions"] = string.Join('\n', binding.AllowedToolNames),
+            ["tool names"] = string.Join('\n', binding.AllowedToolNames),
+            ["tool definition JSON (every field, FixedParametersJson and the schema text included)"] = string.Join('\n', definitions.Select(d => JsonSerializer.Serialize(d) + "|" + d.FixedParametersJson + "|" + d.InputSchemaJson + "|" + d.OperationConfigJson)),
             ["delivery audit"] = string.Join('\n', h.DeliveryAudit.Records.Select(r => r.Delivery.ToString() + "|" + r.Required)),
             ["recording audit"] = h.Audit.Text,
         };
