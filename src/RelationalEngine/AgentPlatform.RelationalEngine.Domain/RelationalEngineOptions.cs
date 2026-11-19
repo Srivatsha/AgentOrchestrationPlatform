@@ -1,0 +1,46 @@
+// File: RelationalEngineOptions.cs
+// Operator configuration of the Relational engine (configuration section "RelationalEngine"). Every numeric value can only LOWER a platform
+// ceiling (RelationalLimits.Clamp*); the server and port allow-lists are deny-by-default (threat model R30, E2): an empty list means no relational
+// connection works. Nothing here is a secret and nothing here comes from a request.
+
+namespace AgentPlatform.RelationalEngine.Domain;
+
+/// <summary>The "RelationalEngine" configuration section.</summary>
+public sealed class RelationalEngineOptions
+{
+    /// <summary>The configuration section name.</summary>
+    public const string SectionName = "RelationalEngine";
+
+    /// <summary>Exact host names (case-insensitive) or CIDR ranges the engine may connect to. Empty means none (deny by default).</summary>
+    public List<string> AllowedServers { get; set; } = new();
+
+    /// <summary>Ports the engine may connect to. Default 1433 only.</summary>
+    public List<int> AllowedPorts { get; set; } = new() { 1433 };
+
+    /// <summary>Host and port pairs ("host:port" or "host") of the platform's own databases; refused whatever the allow-list says (R30).</summary>
+    public List<string> PlatformEndpoints { get; set; } = new();
+
+    /// <summary>Concurrent calls per connection per Runner process; only lowered below the default is honoured above 1 (R23).</summary>
+    public int? MaxConcurrentCallsPerConnection { get; set; }
+
+    /// <summary>Command timeout in seconds; can only go below the platform maximum of 30 (R21).</summary>
+    public int? CommandTimeoutSeconds { get; set; }
+
+    /// <summary>Byte cap of one result; can only go below the platform maximum of 32 MiB (R19).</summary>
+    public long? MaxResultBytes { get; set; }
+
+    /// <summary>Opt-in for the Development-only integrated-security login source (R35). Refused outside Development at start and per call.</summary>
+    public bool AllowIntegratedSecurity { get; set; }
+
+    /// <summary>The effective command timeout.</summary>
+    /// <returns>Seconds, clamped.</returns>
+    public int EffectiveTimeoutSeconds() => RelationalLimits.ClampTimeoutSeconds(CommandTimeoutSeconds);
+
+    /// <summary>The effective byte cap.</summary>
+    /// <returns>Bytes, clamped.</returns>
+    public long EffectiveMaxBytes() => RelationalLimits.ClampMaxBytes(MaxResultBytes);
+
+    /// <summary>The effective per-connection concurrency.</summary>
+    /// <returns>Calls, clamped.</returns>
+    public int EffectiveConcurrency() => RelationalLimits.ClampConcurrency(MaxConcurrentCallsPerConnection);
+}

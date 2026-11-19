@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Application: references Domain only (CLAUDE.md layout rule). The provider seam lives here; no SqlClient type crosses it. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.RelationalEngine.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.RelationalEngine.Domain\AgentPlatform.RelationalEngine.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Interfaces-only package, the same DIP-permitted precedent as the other Application projects. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,290 @@
+// File: RelationalProviderModels.cs
+// The value types that cross the provider seam (IRelationalProvider). They are plain records with no SqlClient (or any driver) type, so Npgsql and
+// Oracle adapters can implement the same seam later. Nothing here carries a secret except RelationalCallContext.Login, which is the redacting
+// DatabaseLogin; the call context is never serialised or logged as a whole (its members are ids, limits, the redacted login and the details).
+// Parameter VALUES live only in RelationalParameter.Value and in the filters of a read-table call: they are handed to the adapter to be bound with an
+// explicit database type (R7), and never to a recorder, a log line or a span.
+
+using System.Text.Json;
+using AgentPlatform.RelationalEngine.Application.Login;
+using AgentPlatform.RelationalEngine.Domain;
+
+namespace AgentPlatform.RelationalEngine.Application.Provider;
+
+/// <summary>The database type a parameter is bound with (R7). The adapter maps each to its driver type; never AddWithValue.</summary>
+public enum RelationalValueType
+{
+    /// <summary>Unicode text, bound with the declared maximum length (at most 4,000).</summary>
+    String = 0,
+
+    /// <summary>64-bit integer.</summary>
+    Int64 = 1,
+
+    /// <summary>Exact decimal, bound with the declared precision and scale.</summary>
+    Decimal = 2,
+
+    /// <summary>Double-precision float (finite values only).</summary>
+    Double = 3,
+
+    /// <summary>Boolean.</summary>
+    Boolean = 4,
+
+    /// <summary>Calendar date.</summary>
+    Date = 5,
+
+    /// <summary>Date and time without offset (datetime2).</summary>
+    DateTime2 = 6,
+
+    /// <summary>Date and time with offset.</summary>
+    DateTimeOffset = 7,
+
+    /// <summary>GUID.</summary>
+    Guid = 8
+}
+
+/// <summary>One bound parameter of an approved query.</summary>
+/// <param name="Name">The declared name without the leading @ (matches ^[A-Za-z][A-Za-z0-9_]{0,63}$).</param>
+/// <param name="Type">The declared type; the value has already been checked and converted to the matching CLR type.</param>
+/// <param name="Value">The value: string, long, decimal, double, bool, DateOnly, DateTime, DateTimeOffset or Guid; or null (SQL NULL).</param>
+/// <param name="MaxLength">The declared maximum length of a String (at most 4,000).</param>
+/// <param name="Precision">The declared precision of a Decimal.</param>
+/// <param name="Scale">The declared scale of a Decimal.</param>
+public sealed record RelationalParameter(string Name, RelationalValueType Type, object? Value, int? MaxLength = null, byte? Precision = null, byte? Scale = null);
+
+/// <summary>A declared parameter of an approved query as the validator sees it (the declaration, not a value).</summary>
+/// <param name="Name">The declared name without the leading @.</param>
+/// <param name="Type">The declared manifest type: string, integer, number, boolean, date, date-time or uuid.</param>
+public sealed record RelationalParameterDeclaration(string Name, string Type);
+
+/// <summary>A declared result or table column.</summary>
+/// <param name="Name">The column name (as returned; for read-table, as in the table).</param>
+/// <param name="SqlType">The declared SQL type, one of the R16 readable types (lower case).</param>
+/// <param name="Sensitive">True masks the value in step details, logs and usage records (R24); it is still in the model result.</param>
+public sealed record RelationalColumnDeclaration(string Name, string SqlType, bool Sensitive);
+
+/// <summary>The operators of a read-table filter (R9). Fixed; never text from the model.</summary>
+public enum FilterOperator
+{
+    /// <summary>Equal.</summary>
+    Eq = 0,
+
+    /// <summary>Not equal.</summary>
+    Ne = 1,
+
+    /// <summary>Less than.</summary>
+    Lt = 2,
+
+    /// <summary>Less than or equal.</summary>
+    Le = 3,
+
+    /// <summary>Greater than.</summary>
+    Gt = 4,
+
+    /// <summary>Greater than or equal.</summary>
+    Ge = 5,
+
+    /// <summary>In a list of at most 100 values, each its own bound parameter.</summary>
+    In = 6,
+
+    /// <summary>Is NULL.</summary>
+    IsNull = 7,
+
+    /// <summary>Is not NULL.</summary>
+    IsNotNull = 8,
+
+    /// <summary>Starts with; the adapter escapes %, _ and [ in the value.</summary>
+    StartsWith = 9
+}
+
+/// <summary>One typed filter of a read-table call.</summary>
+/// <param name="Column">A declared column name (already matched ordinally against the declaration).</param>
+/// <param name="Operator">The operator.</param>
+/// <param name="Values">The values converted to the column's CLR type: none for IsNull and IsNotNull, one for the comparison operators and StartsWith, 1 to 100 for In.</param>
+public sealed record ReadTableFilter(string Column, FilterOperator Operator, IReadOnlyList<object?> Values);
+
+/// <summary>One order-by item of a read-table call.</summary>
+/// <param name="Column">A declared column name.</param>
+/// <param name="Descending">True for descending.</param>
+public sealed record ReadTableOrder(string Column, bool Descending);
+
+/// <summary>Something to read. The adapter builds nothing from model text: every identifier here was matched to the published declaration.</summary>
+public abstract record RelationalOperation;
+
+/// <summary>An approved parameterised query: the reviewed template, the typed parameters and the declared result columns (R7, R15).</summary>
+/// <param name="Template">The author-written template, already re-validated by the read-only validator (R13).</param>
+/// <param name="Parameters">The typed parameter values.</param>
+/// <param name="Columns">The declared result columns; the adapter compares the reader's columns with these before reading a row (R15).</param>
+public sealed record ApprovedQueryOperation(string Template, IReadOnlyList<RelationalParameter> Parameters, IReadOnlyList<RelationalColumnDeclaration> Columns) : RelationalOperation;
+
+/// <summary>A read of a declared table or view with typed filters, order and paging (R8, R9).</summary>
+/// <param name="Schema">The declared schema.</param>
+/// <param name="Object">The declared table or view name.</param>
+/// <param name="DeclaredColumns">Every declared column (name, SQL type, sensitive); the adapter checks them against the live object by OBJECT_ID (SCHEMA_DRIFT).</param>
+/// <param name="SelectedColumns">The columns to return, a subset of the declared columns in declaration order.</param>
+/// <param name="Filters">The typed filters, combined with AND.</param>
+/// <param name="OrderBy">Order items; the adapter appends the key columns for a deterministic order.</param>
+/// <param name="KeyColumns">Declared key columns used for a deterministic order.</param>
+/// <param name="Offset">Rows to skip (0 to 100,000).</param>
+public sealed record ReadTableOperation(
+    string Schema, string Object, IReadOnlyList<RelationalColumnDeclaration> DeclaredColumns, IReadOnlyList<string> SelectedColumns, IReadOnlyList<ReadTableFilter> Filters,
+    IReadOnlyList<ReadTableOrder> OrderBy, IReadOnlyList<string> KeyColumns, int Offset) : RelationalOperation;
+
+/// <summary>The limits of one call, already clamped by the platform ceilings.</summary>
+/// <param name="EffectiveCap">The record cap: the reader stops at cap + 1 records (R19).</param>
+/// <param name="MaxBytes">The byte cap of the result, counted as UTF-8 cell bytes while streaming (R19).</param>
+/// <param name="TimeoutSeconds">The command timeout and the wall-clock deadline of the whole call (R21).</param>
+/// <param name="MaxCellCharacters">Characters kept of one character cell (R16).</param>
+public sealed record RelationalExecutionLimits(int EffectiveCap, long MaxBytes, int TimeoutSeconds, int MaxCellCharacters = RelationalLimits.MaxCellCharacters);
+
+/// <summary>Everything an adapter needs to open one connection and run one call. Disposed by the caller after the call; the adapter never keeps the login.</summary>
+/// <param name="TenantId">The run's tenant (for adapter logging by id; never used to choose a server).</param>
+/// <param name="ConnectionId">The connection (ids only in logs, R39).</param>
+/// <param name="RevisionId">The connection revision whose details these are.</param>
+/// <param name="Details">The details of that revision (server, port, database, TLS, read intent).</param>
+/// <param name="Login">The login (R36); the adapter turns a password into a credential object, never into a connection-string fragment.</param>
+/// <param name="Limits">The clamped limits.</param>
+/// <param name="Policy">The target policy the adapter applies after its single DNS resolution (R30, R31).</param>
+public sealed record RelationalCallContext(Guid TenantId, Guid ConnectionId, Guid RevisionId, ConnectionDetails Details, DatabaseLogin Login, RelationalExecutionLimits Limits, DatabaseTargetPolicy Policy);
+
+/// <summary>A read request: the call context and what to read.</summary>
+/// <param name="Context">The call context.</param>
+/// <param name="Operation">An approved query or a read-table call.</param>
+public sealed record RelationalReadRequest(RelationalCallContext Context, RelationalOperation Operation);
+
+/// <summary>The result of a read.</summary>
+/// <param name="Records">At most EffectiveCap + 1 records, each a JSON object keyed by the declared column names (the extra record only proves more existed).</param>
+/// <param name="Truncated">True when more rows existed than were returned, or the byte cap stopped the read.</param>
+/// <param name="TruncatedBy">"rows" or "bytes" when Truncated, else null.</param>
+/// <param name="BytesRead">UTF-8 cell bytes read.</param>
+/// <param name="CellsTruncated">True when any character cell was cut at the cell cap (R16).</param>
+/// <param name="ErrorCode">A <see cref="RelationalErrorCodes"/> code on failure, else null. The adapter never lets a driver exception or message cross the seam (R10).</param>
+public sealed record RelationalReadResult(IReadOnlyList<JsonElement> Records, bool Truncated, string? TruncatedBy, long BytesRead, bool CellsTruncated, string? ErrorCode)
+{
+    /// <summary>True when no error occurred.</summary>
+    public bool IsOk => ErrorCode is null;
+
+    /// <summary>Builds a failure.</summary>
+    /// <param name="code">The code.</param>
+    /// <returns>A failed result with no records.</returns>
+    public static RelationalReadResult Fail(string code) => new(Array.Empty<JsonElement>(), false, null, 0, false, code);
+}
+
+/// <summary>An object a describe-schema call may describe (declared by the published definition, R17).</summary>
+/// <param name="Schema">The schema.</param>
+/// <param name="Name">The table or view name.</param>
+public sealed record DeclaredObject(string Schema, string Name);
+
+/// <summary>A describe-schema request.</summary>
+/// <param name="Context">The call context.</param>
+/// <param name="Objects">The declared objects, and only those, are described.</param>
+public sealed record DescribeSchemaRequest(RelationalCallContext Context, IReadOnlyList<DeclaredObject> Objects);
+
+/// <summary>One described column.</summary>
+/// <param name="Name">Column name, treated as untrusted text downstream (R18).</param>
+/// <param name="SqlType">The SQL type name.</param>
+/// <param name="Nullable">True when the column allows NULL.</param>
+public sealed record DescribedColumn(string Name, string SqlType, bool Nullable);
+
+/// <summary>One described object.</summary>
+/// <param name="Schema">Schema.</param>
+/// <param name="Name">Object name.</param>
+/// <param name="Found">False when the object does not exist (no columns).</param>
+/// <param name="Columns">Columns in ordinal order.</param>
+public sealed record DescribedObject(string Schema, string Name, bool Found, IReadOnlyList<DescribedColumn> Columns);
+
+/// <summary>The result of a describe-schema call.</summary>
+/// <param name="Objects">One entry per declared object.</param>
+/// <param name="ErrorCode">A code on failure, else null.</param>
+public sealed record DescribeSchemaResult(IReadOnlyList<DescribedObject> Objects, string? ErrorCode)
+{
+    /// <summary>True when no error occurred.</summary>
+    public bool IsOk => ErrorCode is null;
+
+    /// <summary>Builds a failure.</summary>
+    /// <param name="code">The code.</param>
+    /// <returns>A failed result.</returns>
+    public static DescribeSchemaResult Fail(string code) => new(Array.Empty<DescribedObject>(), code);
+}
+
+/// <summary>The bounds of an introspection (R43).</summary>
+/// <param name="MaxSchemas">At most 50 schemas.</param>
+/// <param name="MaxObjects">At most 500 objects.</param>
+/// <param name="MaxColumnsPerObject">At most 200 columns per object.</param>
+/// <param name="TimeoutSeconds">At most 30 seconds.</param>
+/// <param name="MaxProposalBytes">At most 2 MiB of proposal JSON.</param>
+public sealed record IntrospectionBounds(int MaxSchemas = 50, int MaxObjects = 500, int MaxColumnsPerObject = 200, int TimeoutSeconds = 30, int MaxProposalBytes = 2 * 1024 * 1024);
+
+/// <summary>An introspection request.</summary>
+/// <param name="Context">The call context.</param>
+/// <param name="Bounds">The bounds.</param>
+public sealed record IntrospectionRequest(RelationalCallContext Context, IntrospectionBounds Bounds);
+
+/// <summary>A column found by introspection (metadata only; never defaults, computed definitions or data).</summary>
+/// <param name="Name">Name (untrusted text).</param>
+/// <param name="SqlType">The SQL type name, already filtered to the R16 readable types by the adapter.</param>
+/// <param name="Nullable">Nullability.</param>
+/// <param name="IsKey">True when the column is part of the primary key.</param>
+public sealed record IntrospectedColumn(string Name, string SqlType, bool Nullable, bool IsKey);
+
+/// <summary>A table or view found by introspection.</summary>
+/// <param name="Schema">Schema (untrusted text).</param>
+/// <param name="Name">Name (untrusted text).</param>
+/// <param name="IsView">True for a view.</param>
+/// <param name="Columns">Readable columns.</param>
+public sealed record IntrospectedObject(string Schema, string Name, bool IsView, IReadOnlyList<IntrospectedColumn> Columns);
+
+/// <summary>The result of an introspection.</summary>
+/// <param name="Objects">Objects found, within the bounds.</param>
+/// <param name="Truncated">True when a bound cut the listing.</param>
+/// <param name="TruncationCode">Which bound (SCHEMAS, OBJECTS, COLUMNS, TIME), or null.</param>
+/// <param name="ErrorCode">A code on failure, else null.</param>
+public sealed record IntrospectionResult(IReadOnlyList<IntrospectedObject> Objects, bool Truncated, string? TruncationCode, string? ErrorCode)
+{
+    /// <summary>True when no error occurred.</summary>
+    public bool IsOk => ErrorCode is null;
+
+    /// <summary>Builds a failure.</summary>
+    /// <param name="code">The code.</param>
+    /// <returns>A failed result.</returns>
+    public static IntrospectionResult Fail(string code) => new(Array.Empty<IntrospectedObject>(), false, null, code);
+}
+
+/// <summary>The warning codes of write-right detection (R41). Warnings never block a test.</summary>
+public static class WriteRightWarnings
+{
+    /// <summary>The login can insert, update or delete somewhere.</summary>
+    public const string LoginCanWrite = "LOGIN_CAN_WRITE";
+
+    /// <summary>The login can alter or create objects.</summary>
+    public const string LoginCanAlter = "LOGIN_CAN_ALTER";
+
+    /// <summary>The login can execute procedures.</summary>
+    public const string LoginCanExecute = "LOGIN_CAN_EXECUTE";
+
+    /// <summary>The login is a server sysadmin.</summary>
+    public const string LoginIsSysadmin = "LOGIN_IS_SYSADMIN";
+
+    /// <summary>The login can reach other user databases.</summary>
+    public const string LoginCanReachOtherDatabases = "LOGIN_CAN_REACH_OTHER_DATABASES";
+}
+
+/// <summary>The result of write-right detection.</summary>
+/// <param name="WarningCodes">Codes from <see cref="WriteRightWarnings"/>.</param>
+/// <param name="ErrorCode">A code on failure, else null.</param>
+public sealed record WriteRightsResult(IReadOnlyList<string> WarningCodes, string? ErrorCode)
+{
+    /// <summary>True when no error occurred.</summary>
+    public bool IsOk => ErrorCode is null;
+}
+
+/// <summary>The result of one connection test at the provider.</summary>
+/// <param name="ResultCode">OK, or one of DB_UNREACHABLE, DB_TLS_FAILED, DB_LOGIN_FAILED, DB_TIMEOUT, DATABASE_MISMATCH, SERVER_NOT_ALLOWED, ADDRESS_NOT_ALLOWED, DNS_FAILED (R32).</param>
+/// <param name="ElapsedMs">Elapsed milliseconds.</param>
+public sealed record ProviderTestOutcome(string ResultCode, long ElapsedMs)
+{
+    /// <summary>The code of a successful test.</summary>
+    public const string Ok = "OK";
+
+    /// <summary>True when the test passed.</summary>
+    public bool IsOk => string.Equals(ResultCode, Ok, StringComparison.Ordinal);
+}

@@ -1,0 +1,146 @@
+// File: RelationalErrorCodes.cs
+// The stable error and refusal codes of the Relational engine with their FIXED model-safe text (threat model R10, R13, R26, R27, R32).
+// A code never carries a value: no SQL text, parameter value, object name, login name, server name or driver message ever reaches the model, a log
+// line, a span or the DTF history. MessageFor is the only source of text for a code; an unknown code gets the generic query-failed text.
+
+namespace AgentPlatform.RelationalEngine.Domain;
+
+/// <summary>The codes the engine returns and records.</summary>
+public static class RelationalErrorCodes
+{
+    /// <summary>The connection is missing, foreign, archived, or its revision has no details: one answer for all of them (R27).</summary>
+    public const string ConnectionNotFound = "CONNECTION_NOT_FOUND";
+
+    /// <summary>The engine or provider is not registered in this process (C7).</summary>
+    public const string EngineNotAvailable = "ENGINE_NOT_AVAILABLE";
+
+    /// <summary>The definition failed re-validation, its hash, or names an operation of another kind (C25, C32, R13).</summary>
+    public const string DefinitionInvalid = "DEFINITION_INVALID";
+
+    /// <summary>The pinned definition version is not Published or Deprecated.</summary>
+    public const string DefinitionNotPublished = "DEFINITION_VERSION_NOT_PUBLISHED";
+
+    /// <summary>The arguments do not satisfy the operation's declaration (R5, R7, R8, R9, R26).</summary>
+    public const string InvalidArguments = "invalid_arguments";
+
+    /// <summary>A read-table column, filter column or order column is not in the published declaration (R8).</summary>
+    public const string ColumnNotDeclared = "COLUMN_NOT_DECLARED";
+
+    /// <summary>A template failed the read-only validator (R1-R6).</summary>
+    public const string QueryNotReadOnly = "QUERY_NOT_READ_ONLY";
+
+    /// <summary>The validator is not available in this process, so approved queries fail closed.</summary>
+    public const string ValidatorUnavailable = "VALIDATOR_UNAVAILABLE";
+
+    /// <summary>The server or port is not on the operator allow-list, or the details broke a shape rule (R30, R33).</summary>
+    public const string ServerNotAllowed = "SERVER_NOT_ALLOWED";
+
+    /// <summary>A resolved address is in an always-refused range (R30).</summary>
+    public const string AddressNotAllowed = "ADDRESS_NOT_ALLOWED";
+
+    /// <summary>The TLS policy of the details is not allowed in this environment (R34).</summary>
+    public const string TlsNotAllowed = "TLS_NOT_ALLOWED";
+
+    /// <summary>The login source has no login for this connection.</summary>
+    public const string LoginNotConfigured = "LOGIN_NOT_CONFIGURED";
+
+    /// <summary>The login source is not usable here (integrated security outside Development, Broker unavailable) (R35).</summary>
+    public const string LoginSourceUnavailable = "LOGIN_SOURCE_UNAVAILABLE";
+
+    /// <summary>The login source refused the request.</summary>
+    public const string LoginRefused = "LOGIN_REFUSED";
+
+    /// <summary>The login was rejected by the database (R10).</summary>
+    public const string DbLoginFailed = "DB_LOGIN_FAILED";
+
+    /// <summary>The database server could not be reached (R10).</summary>
+    public const string DbUnreachable = "DB_UNREACHABLE";
+
+    /// <summary>The TLS handshake failed (R10, R34).</summary>
+    public const string DbTlsFailed = "DB_TLS_FAILED";
+
+    /// <summary>The command or the wall-clock deadline timed out (R10, R21).</summary>
+    public const string DbTimeout = "DB_TIMEOUT";
+
+    /// <summary>The login lacks a permission (R10).</summary>
+    public const string DbPermissionDenied = "DB_PERMISSION_DENIED";
+
+    /// <summary>A referenced object does not exist (R10).</summary>
+    public const string DbObjectNotFound = "DB_OBJECT_NOT_FOUND";
+
+    /// <summary>A value could not be converted (R10).</summary>
+    public const string DbConversionFailed = "DB_CONVERSION_FAILED";
+
+    /// <summary>A transient server error (deadlock, failover); a retry can help (R10, R49).</summary>
+    public const string DbTransient = "DB_TRANSIENT";
+
+    /// <summary>Any other query failure (R10).</summary>
+    public const string DbQueryFailed = "DB_QUERY_FAILED";
+
+    /// <summary>The connected database is not the configured one (R38).</summary>
+    public const string DatabaseMismatch = "DATABASE_MISMATCH";
+
+    /// <summary>The result columns differ from the declaration (R15).</summary>
+    public const string ResultShapeChanged = "RESULT_SHAPE_CHANGED";
+
+    /// <summary>A column has a type the engine will not read (R16).</summary>
+    public const string UnsupportedColumnType = "UNSUPPORTED_COLUMN_TYPE";
+
+    /// <summary>The declared object or columns drifted since publish (R8).</summary>
+    public const string SchemaDrift = "SCHEMA_DRIFT";
+
+    /// <summary>Too many concurrent calls on one connection (R23).</summary>
+    public const string ConnectionBusy = "CONNECTION_BUSY";
+
+    /// <summary>The usage record could not be written, so the result was withheld (R47).</summary>
+    public const string UsageRecordFailed = "USAGE_RECORD_FAILED";
+
+    /// <summary>The provider is registered but has no implementation yet.</summary>
+    public const string ProviderNotImplemented = "PROVIDER_NOT_IMPLEMENTED";
+
+    /// <summary>DNS did not answer for the configured host (R32).</summary>
+    public const string DnsFailed = "DNS_FAILED";
+
+    /// <summary>Gets the fixed model-safe text of a code.</summary>
+    /// <param name="code">A code from this class.</param>
+    /// <returns>Fixed text; never a value.</returns>
+    public static string MessageFor(string code) => code switch
+    {
+        ConnectionNotFound => "This tool's database connection was not found, so nothing was run.",
+        EngineNotAvailable => "The relational engine is not available on this runner, so nothing was run.",
+        DefinitionInvalid => "This tool's connector definition failed its integrity check, so nothing was run.",
+        DefinitionNotPublished => "This tool's connector definition version is not published, so nothing was run.",
+        InvalidArguments => "The arguments do not match what this operation declares.",
+        ColumnNotDeclared => "A column named in the call is not declared by this operation.",
+        QueryNotReadOnly => "The approved query is not a single read-only statement, so nothing was run.",
+        ValidatorUnavailable => "The read-only statement validator is not available, so nothing was run.",
+        ServerNotAllowed => "This connection's database server is not allowed by the platform, so nothing was run.",
+        AddressNotAllowed => "This connection's database address is not allowed by the platform, so nothing was run.",
+        TlsNotAllowed => "This connection's encryption settings are not allowed here, so nothing was run.",
+        LoginNotConfigured => "No database login is configured for this connection, so nothing was run.",
+        LoginSourceUnavailable => "The database login source is not available here, so nothing was run.",
+        LoginRefused => "The database login was refused, so nothing was run.",
+        DbLoginFailed => "The database rejected the login.",
+        DbUnreachable => "The database server could not be reached.",
+        DbTlsFailed => "A secure connection to the database could not be established.",
+        DbTimeout => "The database call timed out.",
+        DbPermissionDenied => "The database login lacks permission for this operation.",
+        DbObjectNotFound => "An object this operation reads was not found in the database.",
+        DbConversionFailed => "A value could not be converted to the type the database expects.",
+        DbTransient => "The database reported a temporary error; trying again can help.",
+        DatabaseMismatch => "The connected database is not the one this connection names, so nothing was run.",
+        ResultShapeChanged => "The result columns no longer match what this operation declares, so nothing was returned.",
+        UnsupportedColumnType => "A result column has a type this engine does not read, so nothing was returned.",
+        SchemaDrift => "The database objects changed since this operation was published, so nothing was read.",
+        ConnectionBusy => "Too many calls are running on this connection; try again shortly.",
+        UsageRecordFailed => "The usage record could not be written, so the result was withheld.",
+        ProviderNotImplemented => "The database provider has no implementation yet, so nothing was run.",
+        DnsFailed => "The database host name could not be resolved.",
+        _ => "The database call failed.",
+    };
+
+    /// <summary>Gets whether a failure code is one a retry of the same call can fix (R49: the activity retry policy owns retries).</summary>
+    /// <param name="code">A code from this class.</param>
+    /// <returns>True for DB_TRANSIENT only.</returns>
+    public static bool IsTransient(string code) => string.Equals(code, DbTransient, StringComparison.Ordinal);
+}
