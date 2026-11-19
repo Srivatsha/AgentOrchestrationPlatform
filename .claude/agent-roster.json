@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-19T07:30:47.740Z",
+  "lastUpdated": "2026-11-19T13:26:36.878Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -473,6 +473,12 @@
       "tier": "10",
       "status": "Completed",
       "assignedAgent": "Backend Architect (relational)"
+    },
+    {
+      "id": "build-connection-wizard",
+      "tier": "10",
+      "status": "In Progress",
+      "assignedAgent": "Frontend Architect (wizard)"
     }
   ],
   "agents": [
@@ -2653,6 +2659,14 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-19T05:20:00.000Z"
+    },
+    {
+      "name": "Frontend Architect (wizard)",
+      "type": "architect",
+      "chunk": "build-connection-wizard",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-19T13:26:36.878Z"
     }
   ]
 }
