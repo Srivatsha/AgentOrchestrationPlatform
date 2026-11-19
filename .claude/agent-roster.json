@@ -2653,6 +2653,22 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-19T05:20:00.000Z"
+    },
+    {
+      "name": "Backend Architect (browser)",
+      "type": "architect",
+      "chunk": "build-browser-engine",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-19T13:22:19.262Z"
+    },
+    {
+      "name": "Security Architect (browser)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-19T13:30:00.000Z"
     }
   ]
 }
