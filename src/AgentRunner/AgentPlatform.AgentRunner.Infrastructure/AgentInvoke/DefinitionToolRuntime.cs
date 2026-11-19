@@ -58,7 +58,7 @@ public sealed record DefinitionToolOutcome(string? ResultJson, string? ErrorCode
 }
 
 /// <summary>Runs definition-backed tools for agent runs.</summary>
-public sealed class DefinitionToolRuntime
+public sealed partial class DefinitionToolRuntime
 {
     private const string EngineType = "HttpApi";
     private const string ProviderName = "generic";
@@ -90,6 +90,7 @@ public sealed class DefinitionToolRuntime
     private readonly ISessionProvider _sessions;
     private readonly BaseUrlPolicy _baseUrlPolicy;
     private readonly ILogger<DefinitionToolRuntime> _logger;
+    private readonly AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? _relational;
 
     /// <summary>Creates the runtime.</summary>
     /// <param name="definitions">Reads definition versions by id and tenant.</param>
@@ -101,10 +102,13 @@ public sealed class DefinitionToolRuntime
     /// <param name="sessions">Opens the credential-backed session with the tool version's scope.</param>
     /// <param name="baseUrlPolicy">The host's base-URL policy (C21), re-applied to the revision's base URL on every call.</param>
     /// <param name="logger">Logger (ids, host, counts, codes).</param>
+    /// <param name="relational">The Relational engine runtime (build-data-engine-relational); null when this host does not compose it.</param>
     public DefinitionToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, ConnectorManifestValidator validator, IConnectorRegistry registry,
-        IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, ILogger<DefinitionToolRuntime> logger)
+        IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, ILogger<DefinitionToolRuntime> logger,
+        AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null)
     {
+        _relational = relational;
         _baseUrlPolicy = baseUrlPolicy;
         _definitions = definitions;
         _connections = connections;
@@ -133,6 +137,7 @@ public sealed class DefinitionToolRuntime
     public async Task<DefinitionToolOutcome> RunAsync(DefinitionToolCall call, CancellationToken cancellationToken)
     {
         var tool = call.Tool;
+        if (IsRelationalTool(call)) { return await RunRelationalAsync(call, cancellationToken).ConfigureAwait(false); } // build-data-engine-relational
         if (tool.Pin is not { } pin || tool.ConnectorType != EngineType)
         {
             return DefinitionToolOutcome.Refuse(DefinitionRunCodes.DefinitionInvalid, "This tool's definition pin is incomplete, so nothing was run.");
@@ -143,6 +148,8 @@ public sealed class DefinitionToolRuntime
         {
             return DefinitionToolOutcome.Refuse(VersionNotPublished, "This tool's connector definition version is not published, so nothing was run.");
         }
+
+        if (string.Equals(version.Engine, "Relational", StringComparison.Ordinal)) { return await RunRelationalAsync(call, cancellationToken).ConfigureAwait(false); } // build-data-engine-relational
 
         var detail = await _connections.FindAsync(call.TenantId, pin.ConnectionId, cancellationToken).ConfigureAwait(false);
         if (detail is null || detail.Connection.IsArchived)

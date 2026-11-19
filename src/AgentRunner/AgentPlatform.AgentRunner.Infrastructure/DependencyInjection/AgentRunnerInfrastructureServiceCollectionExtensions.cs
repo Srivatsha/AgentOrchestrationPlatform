@@ -138,6 +138,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         services.AddAgentToolkit(configuration, connectionString);
         services.AddDocumentReading(configuration); // build-pdf-document-reading: the Documents/read_document runtime (its own extension).
+        AgentPlatform.RelationalEngine.Infrastructure.DependencyInjection.RelationalEngineServiceCollectionExtensions.AddRelationalEngine(services, configuration); // build-data-engine-relational: the Relational engine (its own extension).
 
         services.AddObservability(configuration);
         var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;
