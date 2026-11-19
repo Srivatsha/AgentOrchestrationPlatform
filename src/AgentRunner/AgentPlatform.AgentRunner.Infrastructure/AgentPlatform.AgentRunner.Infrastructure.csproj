@@ -19,6 +19,8 @@
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Pdf.PdfPig\AgentPlatform.AgentRunner.Pdf.PdfPig.csproj" />
     <!-- build-data-engine-relational: the Relational engine (runtime, login source, composition); the SqlServer adapter is reached through it. -->
     <ProjectReference Include="..\..\RelationalEngine\AgentPlatform.RelationalEngine.Infrastructure\AgentPlatform.RelationalEngine.Infrastructure.csproj" />
+    <!-- build-browser-engine: the Browser engine (egress proxy, sessions, runtime); the Playwright adapter is reached through it. Composed in the Runner only. -->
+    <ProjectReference Include="..\..\BrowserEngine\AgentPlatform.BrowserEngine.Infrastructure\AgentPlatform.BrowserEngine.Infrastructure.csproj" />
 
     <!-- Real, already-Approved components this chunk composes for the first time - referenced
          directly per this chunk's own dispatch brief ("substantially done, not just

@@ -131,6 +131,31 @@ public sealed class PinnedToolBinding : IToolBinding
             return await InvokeReadDocumentAsync(request, definition, ct).ConfigureAwait(false);
         }
 
+        if (DefinitionToolRuntime.IsBrowserTool(definition))
+        {
+            // build-browser-engine: a BrowserAutomation tool never takes the HttpApi paths; the engine runtime loads the pinned connection and runs ONE command. Only BROWSER_BUSY (nothing was
+            // launched) is retryable (BE-C17); a refusal or any other failure is final.
+            if (_definition is null)
+            {
+                return Refused(request, DefinitionToolRuntime.EngineNotAvailable, "This tool's connector engine is not available on this runner, so nothing was run.");
+            }
+
+            var browserOutcome = await _definition.Runtime.RunAsync(new DefinitionToolCall(_definition.TenantId, request.RunId, _nodeId, definition, request.ArgumentsJson), ct).ConfigureAwait(false);
+            if (browserOutcome.IsOk)
+            {
+                return new ToolInvocationResult(request.ToolCallId, true, browserOutcome.ResultJson!, ToolInvocationErrorKind.None);
+            }
+
+            if (browserOutcome.ErrorCode == "BROWSER_BUSY")
+            {
+                return Failed(request, browserOutcome.ErrorCode, "Transient", browserOutcome.ErrorMessage!, ToolInvocationErrorKind.Transient);
+            }
+
+            return browserOutcome.Refused
+                ? Refused(request, browserOutcome.ErrorCode!, browserOutcome.ErrorMessage!)
+                : Failed(request, browserOutcome.ErrorCode!, "TargetRejected", browserOutcome.ErrorMessage!, ToolInvocationErrorKind.TargetRejected);
+        }
+
         if (definition.IsDefinitionBacked || ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey) || ConnectorOperationRule.IsRelational(definition.ConnectorType, definition.EffectiveOperationKey))
         {
             // C25: a definition tool never takes the legacy request path; the three pin columns choose the definition path and nothing else does.

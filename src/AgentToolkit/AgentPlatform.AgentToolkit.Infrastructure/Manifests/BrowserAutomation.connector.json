@@ -1,0 +1,4061 @@
+{
+  "manifestVersion": 1,
+  "connectorType": "BrowserAutomation",
+  "displayName": "Browser Automation",
+  "version": "1.0.0",
+  "engineType": "Browser",
+  "platformFeatures": [
+    "Screenshot",
+    "ScreenRecording",
+    "FileUpload"
+  ],
+  "operations": [
+    {
+      "key": "open_browser",
+      "displayName": "Open browser",
+      "category": "Browser session",
+      "description": "Starts a browser, or attaches to one that is already running, and opens a first page.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 10,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Address to open first."
+          },
+          "browser": {
+            "type": "string",
+            "enum": [
+              "chrome",
+              "edge",
+              "firefox"
+            ],
+            "description": "Which browser to use."
+          },
+          "incognito": {
+            "type": "boolean",
+            "description": "Open a private window."
+          },
+          "attachIfRunning": {
+            "type": "boolean",
+            "description": "Reuse a matching running browser instead of starting a new one."
+          },
+          "closeOnFinish": {
+            "type": "boolean",
+            "description": "Close the browser when the workflow step ends."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Handle for later operations."
+          },
+          "title": {
+            "type": "string",
+            "description": "Page title after load."
+          }
+        },
+        "required": [
+          "sessionId"
+        ]
+      }
+    },
+    {
+      "key": "navigate_to_url",
+      "displayName": "Navigate to URL",
+      "category": "Browser session",
+      "description": "Loads an address in the current tab.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 20,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Address to load."
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          },
+          "finalUrl": {
+            "type": "string",
+            "description": "Address after redirects."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "go_back",
+      "displayName": "Go back",
+      "category": "Browser session",
+      "description": "Moves one step back in the tab history.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 30,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "go_forward",
+      "displayName": "Go forward",
+      "category": "Browser session",
+      "description": "Moves one step forward in the tab history.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 40,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "refresh_page",
+      "displayName": "Refresh page",
+      "category": "Browser session",
+      "description": "Reloads the current page.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 50,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "close_tab",
+      "displayName": "Close tab",
+      "category": "Browser session",
+      "description": "Closes the current tab or a named one.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 60,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tabId": {
+            "type": "string",
+            "description": "Tab to close; defaults to the current tab."
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "get_page_url",
+      "displayName": "Get page URL",
+      "category": "Browser session",
+      "description": "Reads the address of the current page.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 70,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Current address."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      }
+    },
+    {
+      "key": "handle_dialog",
+      "displayName": "Handle browser dialog",
+      "category": "Browser session",
+      "description": "Answers an alert, confirm or prompt dialog that the page raised.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 80,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "dismiss"
+            ],
+            "description": "How to answer the dialog."
+          },
+          "promptText": {
+            "type": "string",
+            "description": "Text to enter for a prompt dialog."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          },
+          "dialogKind": {
+            "type": "string",
+            "enum": [
+              "alert",
+              "confirm",
+              "prompt"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "Text the dialog displayed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "upload_file",
+      "displayName": "Choose file to upload",
+      "category": "Browser session",
+      "description": "Answers a file picker by supplying one or more files held in platform storage.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 90,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fileRefs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "description": "Reference to a stored file."
+            },
+            "description": "Files to attach."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          }
+        },
+        "required": [
+          "fileRefs"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          },
+          "fileCount": {
+            "type": "integer",
+            "description": "Files attached."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "get_browser_data",
+      "displayName": "Get browser data",
+      "category": "Browser session",
+      "description": "Reads cookies or web storage values. The result can hold session secrets; handle it as sensitive and never log it.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 100,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cookie",
+              "localStorage",
+              "sessionStorage"
+            ],
+            "description": "Which store to read."
+          },
+          "name": {
+            "type": "string",
+            "description": "Entry name; omit to list names only."
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "value": {
+            "type": "string",
+            "description": "Value when a single name was requested."
+          }
+        },
+        "required": [
+          "names"
+        ]
+      }
+    },
+    {
+      "key": "window_operation",
+      "displayName": "Window operation",
+      "category": "Browser session",
+      "description": "Changes the size or state of the browser window.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 110,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "maximize",
+              "minimize",
+              "restore",
+              "resize",
+              "move"
+            ],
+            "description": "What to do to the window."
+          },
+          "width": {
+            "type": "integer",
+            "description": "Width in pixels for resize.",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "description": "Height in pixels for resize.",
+            "minimum": 1
+          },
+          "x": {
+            "type": "integer",
+            "description": "Left position for move."
+          },
+          "y": {
+            "type": "integer",
+            "description": "Top position for move."
+          }
+        },
+        "required": [
+          "operation"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "set_focus",
+      "displayName": "Set focus",
+      "category": "Element interaction",
+      "description": "Moves keyboard focus to an element.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 120,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "click",
+      "displayName": "Click",
+      "category": "Element interaction",
+      "description": "Clicks an element.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 130,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "clickType": {
+            "type": "string",
+            "enum": [
+              "single",
+              "double",
+              "down",
+              "up"
+            ],
+            "default": "single",
+            "description": "Kind of click."
+          },
+          "mouseButton": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ],
+            "default": "left"
+          },
+          "keyModifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "alt",
+                "ctrl",
+                "shift",
+                "meta"
+              ]
+            },
+            "uniqueItems": true,
+            "description": "Keys held during the click."
+          },
+          "verifyOutcome": {
+            "type": "boolean",
+            "description": "Check that the page reacted before returning."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          },
+          "outcomeVerified": {
+            "type": "boolean",
+            "description": "Present when verifyOutcome was requested."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "type_into",
+      "displayName": "Type into",
+      "category": "Element interaction",
+      "description": "Types text into an input element. The text is supplied EITHER as \"text\" (a literal, non-secret value) OR as \"secureTextRef\" (a credential scope reference resolved by the platform at run time, so no secret is stored in the workflow). A literal secret must never be passed as \"text\". Exactly one of the two must be present.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "credentialScopeHint": "Credential scope referenced by secureTextRef (secure text only; never a literal secret)",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 140,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Literal, non-secret text to type."
+          },
+          "secureTextRef": {
+            "type": "object",
+            "required": [
+              "credentialScope"
+            ],
+            "additionalProperties": false,
+            "description": "Reference to a credential scope; the platform fetches the secret at run time.",
+            "properties": {
+              "credentialScope": {
+                "type": "string",
+                "description": "Name of the credential scope holding the secret text."
+              }
+            }
+          },
+          "clearField": {
+            "type": "boolean",
+            "description": "Empty the field before typing."
+          },
+          "clickBeforeTyping": {
+            "type": "boolean",
+            "description": "Click the field first."
+          },
+          "inputMode": {
+            "type": "string",
+            "enum": [
+              "simulate",
+              "hardware"
+            ],
+            "default": "simulate",
+            "description": "How keystrokes are produced."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "text"
+            ],
+            "not": {
+              "required": [
+                "secureTextRef"
+              ]
+            }
+          },
+          {
+            "required": [
+              "secureTextRef"
+            ],
+            "not": {
+              "required": [
+                "text"
+              ]
+            }
+          }
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "set_text",
+      "displayName": "Set text",
+      "category": "Element interaction",
+      "description": "Replaces the value of an input element in one step, without keystrokes.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 150,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Literal, non-secret text to set."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "text",
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "hover",
+      "displayName": "Hover",
+      "category": "Element interaction",
+      "description": "Moves the pointer over an element without clicking.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 160,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "durationMs": {
+            "type": "integer",
+            "description": "How long to keep the pointer there.",
+            "minimum": 0
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "set_checked",
+      "displayName": "Set checked state",
+      "category": "Element interaction",
+      "description": "Ticks or clears a check box or radio button.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 170,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "checked": {
+            "type": "boolean",
+            "description": "Desired state."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "checked",
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "State after the action."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "select_item",
+      "displayName": "Select item",
+      "category": "Element interaction",
+      "description": "Chooses an entry in a drop-down or list.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 180,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "Visible text of the entry to select."
+          },
+          "index": {
+            "type": "integer",
+            "description": "Zero-based position, used when item is omitted.",
+            "minimum": 0
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          },
+          "selected": {
+            "type": "string",
+            "description": "Entry that is now selected."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "send_hotkey",
+      "displayName": "Send keyboard shortcut",
+      "category": "Element interaction",
+      "description": "Presses a key combination, optionally on a focused element.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 190,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "keys": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "description": "Key name, for example \"ctrl\" or \"s\"."
+            },
+            "description": "Keys pressed together."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "keys"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "drag_and_drop",
+      "displayName": "Drag and drop",
+      "category": "Element interaction",
+      "description": "Drags one element onto another.",
+      "sideEffect": "Write",
+      "risk": "Normal",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 200,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "source": {
+            "$ref": "#/$defs/target"
+          },
+          "destination": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "source",
+          "destination"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "scroll",
+      "displayName": "Scroll",
+      "category": "Element interaction",
+      "description": "Scrolls the page or an element.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 210,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right"
+            ]
+          },
+          "amountPx": {
+            "type": "integer",
+            "description": "Distance in pixels.",
+            "minimum": 1
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "direction"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "get_text",
+      "displayName": "Get text",
+      "category": "Reading and extraction",
+      "description": "Reads the text of an element.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 220,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "dom",
+              "ocr"
+            ],
+            "default": "dom",
+            "description": "Read from the page structure or from rendered pixels."
+          },
+          "ignoreHidden": {
+            "type": "boolean",
+            "description": "Skip text that is not visible."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Text read."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "key": "get_attribute",
+      "displayName": "Get attribute",
+      "category": "Reading and extraction",
+      "description": "Reads one attribute or property of an element.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 230,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "Attribute or property name."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "attribute",
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Attribute value, or null when absent."
+          }
+        },
+        "required": [
+          "value"
+        ]
+      }
+    },
+    {
+      "key": "extract_table",
+      "displayName": "Extract table",
+      "category": "Reading and extraction",
+      "description": "Reads a table or repeating list into rows.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 240,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Column heading or position to keep."
+            },
+            "description": "Columns to return; omit for all."
+          },
+          "maxRows": {
+            "type": "integer",
+            "description": "Stop after this many rows.",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1000
+          },
+          "pagination": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "How to move to further pages of rows.",
+            "properties": {
+              "nextButton": {
+                "$ref": "#/$defs/target"
+              },
+              "maxPages": {
+                "type": "integer",
+                "description": "Page limit.",
+                "minimum": 1
+              }
+            }
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "rowCount": {
+            "type": "integer",
+            "description": "Rows returned."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when maxRows cut the result."
+          }
+        },
+        "required": [
+          "rows",
+          "rowCount"
+        ]
+      }
+    },
+    {
+      "key": "find_elements",
+      "displayName": "Find elements",
+      "category": "Reading and extraction",
+      "description": "Lists every element that matches the target.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 250,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "maxResults": {
+            "type": "integer",
+            "description": "Cap on matches.",
+            "minimum": 1,
+            "default": 100
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "Matches found."
+          },
+          "elementRefs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Handles usable by later operations in the same session."
+          }
+        },
+        "required": [
+          "count",
+          "elementRefs"
+        ]
+      }
+    },
+    {
+      "key": "for_each_element",
+      "displayName": "For each element",
+      "category": "Reading and extraction",
+      "description": "Visits each matching element and returns the listed values from every one, so a run can collect repeated items without a loop node.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 260,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "extract": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "attribute"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Key in the result row."
+                },
+                "attribute": {
+                  "type": "string",
+                  "description": "\"text\" or an attribute name."
+                }
+              }
+            }
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Cap on elements visited.",
+            "minimum": 1,
+            "default": 100
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "extract",
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "count": {
+            "type": "integer",
+            "description": "Elements visited."
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ]
+      }
+    },
+    {
+      "key": "take_screenshot",
+      "displayName": "Take screenshot",
+      "category": "Reading and extraction",
+      "description": "Captures the page or one element as an image stored on the platform.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 270,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "fullPage": {
+            "type": "boolean",
+            "description": "Capture beyond the visible area."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg"
+            ],
+            "default": "png"
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "imageRef": {
+            "type": "string",
+            "description": "Reference to the stored image."
+          }
+        },
+        "required": [
+          "imageRef"
+        ]
+      }
+    },
+    {
+      "key": "ocr_text",
+      "displayName": "Read text with OCR",
+      "category": "Reading and extraction",
+      "description": "Recognises text in the pixels of an element or region, for content the page structure does not expose.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 280,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "language": {
+            "type": "string",
+            "description": "Recognition language code, default \"en\"."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Recognised text."
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "key": "wait_for_element",
+      "displayName": "Wait for element state",
+      "category": "Synchronization",
+      "description": "Waits until an element appears or disappears.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 290,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "appear",
+              "disappear"
+            ],
+            "description": "State to wait for."
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "state",
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reached": {
+            "type": "boolean",
+            "description": "True when the state was reached before the timeout."
+          }
+        },
+        "required": [
+          "reached"
+        ]
+      }
+    },
+    {
+      "key": "element_exists",
+      "displayName": "Element exists",
+      "category": "Synchronization",
+      "description": "Checks, without failing, whether an element is present.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 300,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "$defs": {
+          "target": {
+            "description": "Where on the page the operation acts. Give exactly one of strictSelector, fuzzySelector, anchor or image.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "strictSelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strictSelector": {
+                    "type": "string",
+                    "description": "Exact selector that must match one element."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fuzzySelector"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fuzzySelector": {
+                    "type": "string",
+                    "description": "Tolerant selector that ranks candidates by similarity."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "anchor"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anchor": {
+                    "type": "object",
+                    "required": [
+                      "anchorSelector",
+                      "offset"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "anchorSelector": {
+                        "type": "string",
+                        "description": "Selector of a stable reference element."
+                      },
+                      "offset": {
+                        "type": "object",
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "x": {
+                            "type": "integer",
+                            "description": "Pixels right of the anchor."
+                          },
+                          "y": {
+                            "type": "integer",
+                            "description": "Pixels below the anchor."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "type": "object",
+                    "required": [
+                      "imageRef"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "imageRef": {
+                        "type": "string",
+                        "description": "Reference to a stored reference image."
+                      },
+                      "similarity": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Minimum match score, default 0.8."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "properties": {
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          },
+          "waitForPageLoad": {
+            "type": "string",
+            "enum": [
+              "none",
+              "interactive",
+              "complete"
+            ],
+            "default": "complete",
+            "description": "How long to wait for the page to settle after the action."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "exists": {
+            "type": "boolean",
+            "description": "Whether the element was found within the timeout."
+          }
+        },
+        "required": [
+          "exists"
+        ]
+      }
+    },
+    {
+      "key": "wait_for_page_load",
+      "displayName": "Wait for page load",
+      "category": "Synchronization",
+      "description": "Waits until the page reaches the requested load state.",
+      "sideEffect": "Read",
+      "risk": "Normal",
+      "status": "Available",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 310,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "interactive",
+              "complete"
+            ],
+            "default": "complete"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "Maximum milliseconds to wait for the target.",
+            "minimum": 0,
+            "maximum": 600000,
+            "default": 30000
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reached": {
+            "type": "boolean",
+            "description": "True when the state was reached before the timeout."
+          }
+        },
+        "required": [
+          "reached"
+        ]
+      }
+    },
+    {
+      "key": "inject_javascript",
+      "displayName": "Inject JavaScript",
+      "category": "High risk",
+      "description": "Runs script supplied by the workflow inside the page. HIGH RISK: arbitrary code in an authenticated page can read or change anything the user can. Needs explicit approval policy before it can ever be enabled.",
+      "sideEffect": "Write",
+      "risk": "High",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 320,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "script": {
+            "type": "string",
+            "description": "Script source to run in the page."
+          },
+          "arguments": {
+            "type": "array",
+            "items": {},
+            "description": "JSON values passed to the script."
+          }
+        },
+        "required": [
+          "script"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "description": "JSON value the script returned."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "key": "set_browser_data",
+      "displayName": "Set browser data",
+      "category": "High risk",
+      "description": "Writes cookies or web storage values. HIGH RISK: can forge or replace session state.",
+      "sideEffect": "Write",
+      "risk": "High",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 330,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cookie",
+              "localStorage",
+              "sessionStorage"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Entry name."
+          },
+          "value": {
+            "type": "string",
+            "description": "Entry value; must not be a secret literal."
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "value"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "key": "block_user_input",
+      "displayName": "Block user input",
+      "category": "High risk",
+      "description": "Stops a person from using the keyboard and mouse while a step runs. HIGH RISK: can lock out the operator of an attended machine.",
+      "sideEffect": "Write",
+      "risk": "High",
+      "status": "Planned",
+      "minConnectorVersion": "1.0.0",
+      "sortOrder": 340,
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "type": "boolean",
+            "description": "True to block, false to release."
+          },
+          "maxDurationMs": {
+            "type": "integer",
+            "description": "Safety release after this long.",
+            "minimum": 1,
+            "maximum": 600000
+          }
+        },
+        "required": [
+          "block",
+          "maxDurationMs"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "type": "boolean",
+            "description": "True when the action completed."
+          }
+        },
+        "required": [
+          "succeeded"
+        ]
+      }
+    }
+  ]
+}

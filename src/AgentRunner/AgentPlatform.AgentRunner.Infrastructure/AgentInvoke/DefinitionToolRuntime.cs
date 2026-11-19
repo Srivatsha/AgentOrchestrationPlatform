@@ -96,6 +96,7 @@ public sealed partial class DefinitionToolRuntime
     private readonly IConnectorSecretDeliveryAudit? _audit;
     private readonly ILogger<DefinitionToolRuntime> _logger;
     private readonly AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? _relational;
+    private readonly AgentPlatform.BrowserEngine.Application.Execution.IBrowserToolRuntime? _browser;
 
     /// <summary>The extra life, beyond the step's own time budget, a credential lease is requested for (the Broker clamps the request to its own maximum).</summary>
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
@@ -121,12 +122,15 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="logger">Logger (ids, host, counts, codes).</param>
     /// <param name="audit">Records every secret delivery (and refusal) in the platform audit. When absent no credential is ever delivered: a tool whose connector needs one is refused (no secret reaches a connector without a record).</param>
     /// <param name="relational">The Relational engine runtime (build-data-engine-relational); null when this host does not compose it.</param>
+    /// <param name="browser">The Browser engine runtime (build-browser-engine); null when this host does not compose it.</param>
     public DefinitionToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, ConnectorManifestValidator validator, IConnectorRegistry registry,
         IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, ILogger<DefinitionToolRuntime> logger,
         IConnectorSecretDeliveryAudit? audit = null,
-        AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null)
+        AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null,
+        AgentPlatform.BrowserEngine.Application.Execution.IBrowserToolRuntime? browser = null)
     {
+        _browser = browser;
         _audit = audit;
         _relational = relational;
         _baseUrlPolicy = baseUrlPolicy;
@@ -158,6 +162,7 @@ public sealed partial class DefinitionToolRuntime
     {
         var tool = call.Tool;
         if (IsRelationalTool(call)) { return await RunRelationalAsync(call, cancellationToken).ConfigureAwait(false); } // build-data-engine-relational
+        if (IsBrowserTool(tool)) { return await RunBrowserAsync(call, cancellationToken).ConfigureAwait(false); } // build-browser-engine
         if (tool.Pin is not { } pin || tool.ConnectorType != EngineType)
         {
             return DefinitionToolOutcome.Refuse(DefinitionRunCodes.DefinitionInvalid, "This tool's definition pin is incomplete, so nothing was run.");
