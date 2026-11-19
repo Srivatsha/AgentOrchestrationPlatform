@@ -63,10 +63,10 @@ public sealed class ConnectionTestCredentialTests
     }
 
     /// <summary>Requests a test through the same store the Platform API uses, claims exactly that row (this tenant only) and completes it.</summary>
-    private static async Task<Guid> RunTestAsync(DefinitionRig rig)
+    private static async Task<Guid> RunTestAsync(DefinitionRig rig, Guid? revisionId = null)
     {
         var store = new SqlConnectionStore(SqlTestSupport.ConnectionString);
-        var testId = (await store.InsertTestAsync(rig.World.TenantId, rig.Checker, rig.ConnectionId, rig.RevisionId, default)).TestId;
+        var testId = (await store.InsertTestAsync(rig.World.TenantId, rig.Checker, rig.ConnectionId, revisionId ?? rig.RevisionId, default)).TestId;
         var worker = rig.Provider.GetRequiredService<ConnectionTestWorker>();
         var claim = await worker.ClaimAsync(default, rig.World.TenantId);
         Assert.NotNull(claim);
@@ -168,9 +168,11 @@ public sealed class ConnectionTestCredentialTests
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth);
-        await RowsAsync("UPDATE connectors.ConnectionRevisions SET Status = N'Draft', ActivatedBy = NULL, ActivatedAt = NULL WHERE RevisionId = @R", ("@R", rig.RevisionId));
+        // A second revision of the same connection, still a Draft (an Active revision cannot go back to Draft), with the same base URL and credential scope.
+        var draftId = Guid.NewGuid();
+        await RowsAsync("INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) SELECT @N, ConnectionId, TenantId, 2, N'Draft', BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy FROM connectors.ConnectionRevisions WHERE RevisionId = @R", ("@N", draftId), ("@R", rig.RevisionId));
 
-        var testId = await RunTestAsync(rig);
+        var testId = await RunTestAsync(rig, draftId);
 
         Assert.Equal(("Completed", "HTTP_STATUS", "401"), await ResultAsync(testId));
         var request = Assert.Single(rig.Server.Requests);
