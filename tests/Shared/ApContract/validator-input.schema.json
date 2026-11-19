@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Validator input",
+  "type": "object",
+  "properties": {
+    "subject": { "type": "object", "description": "The data to check, for example an extracted invoice." },
+    "rules": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Rules the subject must satisfy." },
+    "reference": { "type": "object", "description": "Reference data to compare with, for example the purchase order." }
+  },
+  "required": ["subject"],
+  "anyOf": [ { "required": ["rules"] }, { "required": ["reference"] } ],
+  "additionalProperties": false
+}

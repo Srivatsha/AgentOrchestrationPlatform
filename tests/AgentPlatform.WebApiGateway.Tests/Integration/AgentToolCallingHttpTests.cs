@@ -67,6 +67,36 @@ public sealed class AgentToolCallingHttpTests : IClassFixture<AuthAndHealthInteg
             maxToolCallsPerResponse = perResponse, maxToolCallsPerNode = perNode
         });
 
+    /// <summary>The draft body carries inputSchemaJson and outputSchemaJson (ADR 0002) through to the agent version DTO unchanged; omitting them leaves a schema-less draft.</summary>
+    [Fact]
+    public async Task Draft_CarriesContractSchemas_AndSchemaLessDraftReadsNull()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        const string input = "{\"type\":\"object\",\"required\":[\"invoiceId\"]}";
+        const string output = "{\"type\":\"object\",\"properties\":{\"total\":{\"type\":\"number\"}}}";
+
+        var typedId = await CreateAgentAsync(admin);
+        var save = await admin.PutAsJsonAsync($"/api/v1/agents/{typedId}/draft", new
+        {
+            systemInstructions = "You help.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000,
+            toolVersionIds = Array.Empty<Guid>(), inputSchemaJson = input, outputSchemaJson = output
+        });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        var versionId = (await JsonAsync(save)).GetProperty("agentVersionId").GetGuid();
+        var version = await JsonAsync(await admin.GetAsync($"/api/v1/agents/versions/{versionId}"));
+        Assert.Equal(input, version.GetProperty("inputSchemaJson").GetString());
+        Assert.Equal(output, version.GetProperty("outputSchemaJson").GetString());
+
+        var plainId = await CreateAgentAsync(admin);
+        var plainSave = await SaveDraftAsync(admin, plainId, null, null);
+        Assert.Equal(HttpStatusCode.OK, plainSave.StatusCode);
+        var plainVersionId = (await JsonAsync(plainSave)).GetProperty("agentVersionId").GetGuid();
+        var plain = await JsonAsync(await admin.GetAsync($"/api/v1/agents/versions/{plainVersionId}"));
+        Assert.Equal(JsonValueKind.Null, plain.GetProperty("inputSchemaJson").ValueKind);
+        Assert.Equal(JsonValueKind.Null, plain.GetProperty("outputSchemaJson").ValueKind);
+    }
+
     /// <summary>With nothing set the settings read as the platform default; the admin can set, read back and replace them.</summary>
     [Fact]
     public async Task Settings_DefaultThenSetThenRead_ForAnAdmin()

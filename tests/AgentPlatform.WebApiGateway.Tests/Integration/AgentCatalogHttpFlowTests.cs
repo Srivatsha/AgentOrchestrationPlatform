@@ -453,6 +453,46 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T", ("@T", toolId)));
     }
 
+    /// <summary>
+    /// Agent contracts (ADR 0002): a draft with good input and output schemas saves and reads back; a remote $ref, an unsupported keyword, a secret and a non-object input
+    /// root are each 400 with code AGENT_SCHEMA_INVALID and an errors list of code, masked path and message, and nothing is stored.
+    /// </summary>
+    [Fact]
+    public async Task AgentContractSchemas_AreValidatedAtSave_WithTheCodedShape()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        var agent = await admin.PostAsJsonAsync("/api/v1/agents", new { name = "agent " + UniqueName(), description = "d" });
+        var agentId = (await JsonAsync(agent)).GetProperty("agentId").GetGuid();
+        async Task<HttpResponseMessage> Save(string? input, string? output) => await admin.PutAsJsonAsync($"/api/v1/agents/{agentId}/draft", new
+        {
+            systemInstructions = "You help.", modelAlias = "standard", maxIterations = 5, maxContextTokens = 4000, toolVersionIds = Array.Empty<Guid>(),
+            inputSchemaJson = input, outputSchemaJson = output,
+        });
+
+        var good = await Save("{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}", "{\"type\":\"object\",\"properties\":{\"total\":{\"type\":\"number\"}}}");
+        Assert.Equal(HttpStatusCode.OK, good.StatusCode);
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentId = @A AND InputSchemaJson LIKE '%\"text\"%' AND OutputSchemaJson LIKE '%total%'", ("@A", agentId)));
+
+        foreach (var (input, output, expectedPath) in new[]
+        {
+            ("{\"type\":\"object\",\"properties\":{\"a\":{\"$ref\":\"https://evil.example/s.json\"}}}", (string?)null, "InputSchemaJson.properties.a.$ref"),
+            ("{\"type\":\"object\"}", "{\"patternProperties\":{}}", "OutputSchemaJson.patternProperties"),
+            ("{\"type\":\"object\",\"properties\":{\"password\":{\"type\":\"string\"}}}", null, "InputSchemaJson"),
+            ("{\"type\":\"string\"}", null, "InputSchemaJson"),
+        })
+        {
+            var response = await Save(input, output);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using var body = JsonDocument.Parse(text);
+            Assert.Equal("AGENT_SCHEMA_INVALID", body.RootElement.GetProperty("code").GetString());
+            Assert.Contains(body.RootElement.GetProperty("errors").EnumerateArray(), e => e.GetProperty("path").GetString()!.StartsWith(expectedPath.Split('.')[0], StringComparison.Ordinal) && !string.IsNullOrEmpty(e.GetProperty("code").GetString()));
+        }
+
+        Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentId = @A", ("@A", agentId)));
+    }
+
     /// <summary>Archive removes the agent from the list but its published version stays readable by id.</summary>
     [Fact]
     public async Task Archive_HidesFromList_KeepsPublishedVersionReadable()

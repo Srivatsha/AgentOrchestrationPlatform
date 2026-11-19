@@ -12,6 +12,7 @@ using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AgentPlatform.AgentCatalog.Infrastructure.DependencyInjection;
 
@@ -41,6 +42,8 @@ public static class AgentCatalogServiceCollectionExtensions
             limits.ModelAliases = aliases;
         }
         services.AddSingleton(limits);
+        // The JSON Schema validator behind the agent contract schemas (ADR 0002): one stateless BCL implementation.
+        services.TryAddSingleton<AgentPlatform.AgentContracts.IJsonSchemaValidator>(AgentPlatform.AgentContracts.JsonSchemaValidator.Default);
         services.AddSingleton<CatalogValidation>();
 
         services.AddScoped<IAgentCatalogStore>(_ => new SqlAgentCatalogStore(connectionString));

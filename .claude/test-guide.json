@@ -431,6 +431,26 @@
         "Repeat with a scanned PDF (status NEEDS_OCR, not an error), a password-protected PDF (PDF_ENCRYPTED), a renamed text file (NOT_A_PDF) and a file over 20 MiB: each is refused with its code and nothing from the file in the log. Task Manager shows a short-lived AgentPlatform.AgentRunner.Pdf.Worker process for each read and none left afterwards."
       ],
       "expect": "The Documents tool saves, publishes and promotes without a credential; read_document is Available only because the Runner registered it. A PDF that belongs to the run is read page by page with simple tables and metadata; a scanned PDF returns NEEDS_OCR as a success; bad, encrypted, oversized, timed-out or unreadable-by-the-isolated-reader (PARSE_FAILED) files return their stable code, and the result carries untrusted:true. A Run tool step reading a PDF from inside a live run cannot be tried by hand yet: the artifact must belong to that run, and email intake (which will attach the PDF to its run) is not built; the automated tests cover that path."
+    },
+    {
+      "id": "agent-contracts",
+      "area": "Agent Hub",
+      "status": "branch",
+      "since": "feat/agent-contracts",
+      "title": "Agent contracts: input and output schemas, typed bindings, Map Data, promotion gate",
+      "where": "Branch worktree on side ports against AgentPlatformOwnerTest (Console http://localhost:5190): Agent Hub, Workflow Studio, Release > Environments",
+      "as": "Dev User with agents.manage, then an Approver for publish; a Project Owner for Studio and promotion",
+      "steps": [
+        "Start the branch services on side ports against AgentPlatformOwnerTest as for the other branch tests (migration 0048 applies there; Broker on 8844), then open http://localhost:5190. A model alias with a real key is needed only for a live run; without one, only the editing, warnings and promotion checks below can be tested.",
+        "Agent Hub: open the Document Extractor example agent, edit its draft and add an Output schema (for example an object with required string vendor and number total). Save. An invalid schema (a bad type name or an unsupported keyword) shows an error and does not save (400 AGENT_SCHEMA_INVALID).",
+        "Publish the version. The schema fields become read-only. Open Version contract to see the input and output schema, then Compare versions against the previous version to see the schema diff.",
+        "Workflow Studio: add an agent step and bind it to the published version. The input fields appear as typed pickers listing upstream outputs of a compatible type.",
+        "Add a Map Data node that feeds a Validator-shaped agent (one whose input schema wants a typed object). Map a text field into a number input: a type mismatch warning appears on the step.",
+        "With the Document Extractor step upstream, see the warning \"needs_review is not handled\". Add a Decision on output.status after the agent and the warning clears.",
+        "Promote a workflow whose binding has a wrong type to an environment (Release > Environments). Promotion is blocked and lists AGENT_INPUT_MISMATCH with the node and the field.",
+        "Fix the binding and promote again: it succeeds. Optional with a real model alias: run the workflow; the step output shows the envelope with status, result and confidence."
+      ],
+      "expect": "Output and input schemas save only when valid and become read-only on publish; Version contract and Compare versions show the schema and its diff; Studio shows typed pickers, a type mismatch warning and the needs_review warning (cleared by a Decision on output.status); promotion with a wrong type is refused with AGENT_INPUT_MISMATCH naming the node and field and succeeds after the fix. A live run needs a model alias with a real key and was not covered by these steps."
     }
   ]
 }

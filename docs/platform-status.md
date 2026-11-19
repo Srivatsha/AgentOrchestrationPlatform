@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0047`. Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0047` on master; `0049` on branch `feat/agent-contracts` (not yet merged; see Agent contracts below). Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -183,7 +183,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - Rows: the migration seeds the Planned connectors Browser Automation (34 operations: 22 Read, 12 Write) and Slack (2). Mainframe 3270 dropped (owner). HttpApi registers itself at Runner start from the embedded manifest `AgentToolkit.Infrastructure/Manifests/HttpApi.connector.json` (idempotent, never deletes). No API writes the catalog. Old Mainframe rows in existing dev databases are kept (owner).
   - Endpoints (user principal, `agents.view`, GET only): `GET /api/v1/connectors`, `GET /api/v1/connectors/{type}/operations?category=&status=&search=`, `GET /api/v1/node-types`.
   - Refusal: anything but an Available operation is refused with `CONNECTOR_NOT_AVAILABLE` / `OPERATION_NOT_AVAILABLE` at tool draft save and publish, agent save and publish, promotion and run. Today only HttpApi `request` has a runtime (`ConnectorOperationRule.HasRuntime`, used by the executor, the harness tool path, `PinnedToolBinding` and promotion).
-  - Studio: the Toolkit Action node is connector, then operation, then that operation's fields; Planned entries are disabled. Node type descriptors come from one server source (`AgentRunner.Application/NodeTypes/NodeTypeDescriptorCatalog.cs`, 13 types), and Studio matches them exactly (parity test, no allow-list); fork, join, for-each and call-workflow are control nodes; new nodes save their required defaults.
+  - Studio: the Toolkit Action node is connector, then operation, then that operation's fields; Planned entries are disabled. Node type descriptors come from one server source (`AgentRunner.Application/NodeTypes/NodeTypeDescriptorCatalog.cs`, 13 types on master; 15 on branch `feat/agent-contracts` with `data.transform`, not yet merged), and Studio matches them exactly (parity test, no allow-list); fork, join, for-each and call-workflow are control nodes; new nodes save their required defaults.
   - Console: Agent Hub Connectors and Node types tabs are tables with category chips, search, status filter and a Schema or Details drawer; the same reference opens from the Studio palette. Side effect is not shown as a column: Write operations and tools show "Changes data", and publishing a writing tool explains the second-person rule.
   - Known limits: the shared `app_role` can still write the catalog (enforced by code; a dedicated Runner role is a deployment follow-up); undeclared Builtin operations are logged, not retired; the Tools list badge reads each tool (add the side effect to the list response).
 - **Telemetry (OpenTelemetry, since `348a2117`):** all three hosts export traces and metrics through one adapter, `AgentPlatform.Observability.OpenTelemetry` (`AddPlatformTelemetry` in each Program.cs). Component code uses only the platform seams (`ILlmSpanEmitter`, `ILlmCallTelemetryPublisher`) and System.Diagnostics; replacing the SDK means replacing the adapter (architecture test).
@@ -262,6 +262,27 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - A tool's side effect is still declared by its author; connector-declared side effects are planned with connector expansion (tier 12).
   - `GET agents/versions/{id}` also returns drafts, so `build-agent-invoke` must refuse a Draft at run time.
   - The model-alias list and limits in Gateway `appsettings.json` are placeholders.
+
+### Agent contracts (branch `feat/agent-contracts`, NOT YET MERGED; chunk `build-agent-contracts`, ADR 0002)
+Everything in this section exists only on the branch. Until merge, the statement above that agents have no schemas (text in, text out) is still true on master.
+- **What now works (on the branch):**
+  - An agent version may declare an **input** and an **output** JSON Schema. Both are optional; no schema keeps the old `{ text }` behaviour. Schemas are validated at save and at publish and are immutable once published (the publish-time snapshot).
+  - **Envelope:** an agent with an output schema returns `{ status, result, confidence, ... , artifacts }`; `result` must match the output schema. The model delivers it through a reserved `submit_result` tool (Anthropic and OpenAI adapters); an invalid submission gets **one repair attempt**, then the run fails. Text instead of a result is refused.
+  - **Typed input:** `agent.invoke` takes `InputBindings` (per-field bindings to upstream node outputs), checked against the input schema; invalid input fails as Validation with zero model calls.
+  - **`data.transform` ("Map Data")**: new node type, a deterministic mapping with an output schema, no I/O and no model.
+  - **Promotion gate `AGENT_INPUT_MISMATCH`:** a binding whose type cannot satisfy the agent's input schema blocks promotion; the issue carries the node and a new `field`. Related codes: `TRANSFORM_MAPPING_INVALID`, `BINDING_NODE_NOT_UPSTREAM`, `TRANSFORM_OUTPUT_SCHEMA_INVALID`.
+  - **Studio:** typed field pickers for agent input, type-mismatch warnings, a "needs_review is not handled" warning (cleared by a Decision on `output.status`), Map Data node. **Agent Hub:** input and output schema editors, Version contract view and a schema diff in Compare versions. Help pages updated.
+- **Endpoints and fields touched:** agent draft save (`PUT` on the agent draft) accepts `InputSchemaJson` and `OutputSchemaJson`; an invalid, unsupported, hostile or secret-looking schema returns 400 `AGENT_SCHEMA_INVALID`. Version reads return both fields. Promotion issues gain `field`. No new route, no new permission.
+- **Tables and columns:** `agents.AgentVersions` gains `InputSchemaJson` and `OutputSchemaJson` (NVARCHAR(MAX) NULL, ISJSON, 200,000 characters at most) in migration **`0049_Agents_ContractSchemas.sql`**. The last migration number is now 0049 on this branch. 0048 is expected to be the connector-credentials chunk's; renaming at merge is a file rename only. The Published-immutable trigger now also freezes both columns.
+- **New project:** `src/AgentContracts/AgentPlatform.AgentContracts.Domain`, a BCL-only JSON Schema validator (no package). Supported keyword subset only; unsupported keywords are refused at save. `pattern` uses the non-backtracking regex engine, `$` is rewritten to `\z`. Hostile-schema limits: document size, depth 128, subschema and pattern caps, and a total application budget per validation (fail closed with one "too expensive to check" error).
+- **Security:** threat note `docs/architecture/threat-models/agent-contracts.md`; findings S1 to S9 (S8 open as a policy question).
+- **Known limits:**
+  - No save-time cost estimate for recursive schemas; the run-time work budget is the control.
+  - `data.transform` is not usable inside sub-workflows.
+  - `submit_result` counts toward the tool-call caps, so a `MaxToolCallsPerNode` of 1 leaves no room to submit.
+  - A schema-only publish needs no second person (owner policy question S8).
+  - `needs_review` is not routed automatically (the author adds a Decision); human-in-the-loop behaviour is unchanged.
+  - Security-sensitive actions still need audit records when `build-platform-audit` exists (threat note section 6).
 
 ### Projects, Queues, Assets, Identity and Access
 - **Status:** built (tier 4) with services and Gateway controllers.

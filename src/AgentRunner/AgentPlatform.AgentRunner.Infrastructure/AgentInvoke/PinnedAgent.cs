@@ -21,6 +21,12 @@ public sealed record PinnedTool(ToolVersionDefinition Definition)
 /// <param name="TenantMaximum">The tenant's tool-call maximum as read when the pin was loaded; the run is held to the lower of this and the version's own caps.</param>
 public sealed record PinnedAgent(AgentVersionDefinition Version, IReadOnlyList<PinnedTool> Tools, AgentToolCallLimits TenantMaximum)
 {
+    /// <summary>The pinned version's input JSON Schema (opaque JSON text), or null for a schema-less agent that takes { text } (ADR 0002). Frozen at publish.</summary>
+    public string? InputSchemaJson => Version.InputSchemaJson;
+
+    /// <summary>The pinned version's output JSON Schema for the envelope's result (opaque JSON text), or null for a schema-less agent (ADR 0002). Frozen at publish.</summary>
+    public string? OutputSchemaJson => Version.OutputSchemaJson;
+
     /// <summary>The caps this run is held to: the pinned version's own caps, lowered to the tenant maximum when that is lower.</summary>
     public AgentToolCallLimits EffectiveToolCallLimits =>
         new AgentToolCallLimits(Version.MaxToolCallsPerResponse, Version.MaxToolCallsPerNode).MinWith(TenantMaximum);

@@ -159,6 +159,23 @@ public sealed class PinnedAgentLoaderTests
         Assert.Equal(missing.FailureMessage, foreign.FailureMessage);
     }
 
+    /// <summary>The loader exposes the pinned version's contract schemas (ADR 0002); a schema-less version loads with null for both.</summary>
+    [Fact]
+    public async Task PinnedAgent_ExposesContractSchemas_NullWhenSchemaLess()
+    {
+        var (withSchemas, agentId, versionId) = LoaderOver(tool: null, versionToolCount: 0, "{\"type\":\"object\"}", "{\"type\":\"string\"}");
+        var loaded = await withSchemas.LoadAsync(Guid.NewGuid(), agentId, versionId, default);
+        Assert.NotNull(loaded.Agent);
+        Assert.Equal("{\"type\":\"object\"}", loaded.Agent!.InputSchemaJson);
+        Assert.Equal("{\"type\":\"string\"}", loaded.Agent.OutputSchemaJson);
+
+        var (schemaLess, agentId2, versionId2) = LoaderOver(tool: null, versionToolCount: 0);
+        var plain = await schemaLess.LoadAsync(Guid.NewGuid(), agentId2, versionId2, default);
+        Assert.NotNull(plain.Agent);
+        Assert.Null(plain.Agent!.InputSchemaJson);
+        Assert.Null(plain.Agent.OutputSchemaJson);
+    }
+
     /// <summary>A pinned tool whose captured name is outside the provider-safe pattern is refused at run time before any model call (a legacy name the old catalog allowed).</summary>
     [Theory]
     [InlineData("has space")]
@@ -197,12 +214,14 @@ public sealed class PinnedAgentLoaderTests
         ToolSideEffect.ReadOnly, "HttpApi", "invoke", Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, "0000000000000001");
 
     /// <summary>Builds a loader over reader doubles that return a published agent version pinning <paramref name="versionToolCount"/> tools and the given tool (or none).</summary>
-    private static (PinnedAgentLoader Loader, Guid AgentId, Guid VersionId) LoaderOver(ToolVersionDefinition? tool, int versionToolCount)
+    private static (PinnedAgentLoader Loader, Guid AgentId, Guid VersionId) LoaderOver(
+        ToolVersionDefinition? tool, int versionToolCount, string? inputSchemaJson = null, string? outputSchemaJson = null)
     {
         var toolIds = Enumerable.Range(0, versionToolCount).Select(_ => Guid.NewGuid()).ToList();
         var version = new AgentVersionDefinition(
             DoubleVersionId, DoubleAgentId, null, "double", 1, DefinitionStatus.Published, "x", null, 5, 8000,
-            Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, toolIds, "0000000000000001");
+            Guid.NewGuid(), Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, toolIds, "0000000000000001",
+            InputSchemaJson: inputSchemaJson, OutputSchemaJson: outputSchemaJson);
         var services = new ServiceCollection();
         services.AddScoped<IAgentCatalogReader>(_ => new AgentReaderDouble(version));
         services.AddScoped<IToolCatalogReader>(_ => new ToolReaderDouble(tool));

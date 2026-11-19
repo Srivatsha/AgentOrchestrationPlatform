@@ -128,6 +128,11 @@ public sealed class AgentHarnessService : IAgentHarness
     ///       continues at 3a.
     /// 4. Persist the final context via IContextStore before returning, whichever outcome was reached
     ///    (skipped entirely in agent mode, which never reads the store back).
+    /// Structured result (agent mode with HarnessAgentOptions.ResultSubmission, agent contracts, ADR 0002): the turn ends ONLY when the model calls
+    /// the submit tool with a result the supplied validator accepts, which returns ResultSubmitted. A final text answer (no submit call) or an invalid
+    /// submission is answered once (the one repair attempt): the model is told what was wrong, as a tool result or a user turn, and goes round again; the next
+    /// failure returns ResultInvalid. The submit call counts against both tool-call caps and the iteration ceiling like any call, is checked after the cap and
+    /// malformed tests, and is never dispatched to the binding. Without a submission contract none of this applies and the loop is unchanged.
     /// Tool-call caps (agent mode): at most HarnessAgentOptions.MaxToolCallsPerResponse (default 8) and
     /// MaxToolCallsPerRun (default 32) calls are CONSUMED: every call the model makes uses one call from both caps, whether it is dispatched,
     /// malformed, not on the allow-list or refused by the binding (amended 2026-11-13, build-library-console), so refused calls cannot dodge
@@ -159,6 +164,9 @@ public sealed class AgentHarnessService : IAgentHarness
         // Tools are only ever dispatched when the request offered some (an agent run, or harness.turn with
         // schemas). A provider response carrying tool calls for a request that offered none is never acted on.
         var toolsOffered = agent is not null || request.ToolSchemas.Count > 0;
+        // Agent contracts: how many repair attempts the model has used (a missing or invalid submission each consume one).
+        var submission = agent?.ResultSubmission;
+        var repairsUsed = 0;
 
         while (true)
         {
@@ -222,6 +230,24 @@ public sealed class AgentHarnessService : IAgentHarness
             }
 
             var parsed = _toolCallParser.Parse(response);
+
+            if (submission is not null && parsed.IsFinalAnswer)
+            {
+                // The turn may only end on the submit tool. A text-only answer uses the one repair attempt: the model is reminded and goes round again.
+                if (repairsUsed >= submission.MaxRepairAttempts)
+                {
+                    _logger.LogWarning("Agent run {RunId} node {NodeId} ended without a valid result submission after its repair attempt.", request.RunId, request.NodeId);
+                    return new HarnessResult(HarnessOutcome.ResultInvalid, null, context, iterations, toolRecords, null, null,
+                        new[] { $"The agent ended its turn with text instead of calling {submission.ToolName}." });
+                }
+
+                repairsUsed++;
+                context = context.WithAppendedTurn(AgentTurn.Create(AgentTurnRole.Assistant, parsed.FinalAnswerText, knownTokenCount: response.Usage.CompletionTokens));
+                context = context.WithAppendedTurn(AgentTurn.Create(
+                    AgentTurnRole.User,
+                    $"You must finish by calling the {submission.ToolName} tool with your result. Do not answer in plain text. Call {submission.ToolName} now."));
+                continue;
+            }
 
             if (parsed.IsFinalAnswer || !toolsOffered)
             {
@@ -299,6 +325,36 @@ public sealed class AgentHarnessService : IAgentHarness
                         false,
                         ToolRefusals.MalformedJson(toolCall.ToolName, toolCall.MalformedReason),
                         ToolInvocationErrorKind.Refused);
+                }
+                else if (submission is not null && string.Equals(toolCall.ToolName, submission.ToolName, StringComparison.Ordinal))
+                {
+                    // The submit tool: validated here, never dispatched. A valid submission ends the turn; an invalid one is answered with the
+                    // problems (the one repair attempt) and the next invalid one ends the run.
+                    var problems = await submission.ValidateAsync(toolCall.ArgumentsJson, ct).ConfigureAwait(false);
+                    if (problems.Count == 0)
+                    {
+                        toolRecords?.Add(new HarnessToolCallRecord(iterations, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson, true, false, "{\"accepted\":true}"));
+                        return new HarnessResult(HarnessOutcome.ResultSubmitted, null, context, iterations, toolRecords, null, toolCall.ArgumentsJson);
+                    }
+
+                    var rejected = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        error = "invalid_result",
+                        message = $"The result was not accepted. Fix every problem listed in errors and call {submission.ToolName} again.",
+                        errors = problems
+                    });
+                    toolRecords?.Add(new HarnessToolCallRecord(iterations, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson, false, false, rejected));
+                    if (repairsUsed >= submission.MaxRepairAttempts)
+                    {
+                        _logger.LogWarning(
+                            "Agent run {RunId} node {NodeId}: the submitted result was still invalid after its repair attempt ({ProblemCount} problem(s)).",
+                            request.RunId, request.NodeId, problems.Count);
+                        return new HarnessResult(HarnessOutcome.ResultInvalid, null, context, iterations, toolRecords, null, null, problems);
+                    }
+
+                    repairsUsed++;
+                    outcomes.Add(new ToolCallOutcome(toolCall.ToolCallId, false, rejected));
+                    continue;
                 }
                 else if (!agent.ToolBinding.AllowedToolNames.Contains(toolCall.ToolName, StringComparer.Ordinal))
                 {

@@ -1,0 +1,14 @@
+{
+  "vendorName": "Acme Industrial Supply",
+  "invoiceNumber": "INV-10234",
+  "poNumber": "PO-5521",
+  "currency": "USD",
+  "lines": [
+    { "description": "Hydraulic hose 2in", "quantity": 4, "unitPrice": 125.5, "amount": 502 },
+    { "description": "Freight", "quantity": 1, "unitPrice": 48, "amount": 48 }
+  ],
+  "subtotal": 550,
+  "tax": 44,
+  "total": 594,
+  "fieldConfidence": { "total": 0.97, "invoiceNumber": 0.99 }
+}

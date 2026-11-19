@@ -231,7 +231,8 @@ public sealed class AgentsController : CatalogControllerBase
             new AgentDraft(
                 request.SystemInstructions ?? string.Empty, request.ModelAlias, request.MaxIterations, request.MaxContextTokens,
                 request.ToolVersionIds ?? Array.Empty<Guid>(),
-                request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode),
+                request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode,
+                request.InputSchemaJson, request.OutputSchemaJson),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { agentVersionId });
     });

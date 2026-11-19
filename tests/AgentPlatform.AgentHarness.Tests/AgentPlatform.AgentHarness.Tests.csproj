@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Domain\AgentPlatform.AgentHarness.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Infrastructure\AgentPlatform.AgentHarness.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

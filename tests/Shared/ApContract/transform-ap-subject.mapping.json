@@ -1,0 +1,10 @@
+{
+  "subject": {
+    "vendorName": "{{nodes.extract.output.result.vendorName}}",
+    "invoiceNumber": "{{nodes.extract.output.result.invoiceNumber}}",
+    "currency": "{{nodes.extract.output.result.currency}}",
+    "total": "{{nodes.extract.output.result.total}}",
+    "firstLineAmount": "{{nodes.extract.output.result.lines[0].amount}}"
+  },
+  "rules": ["total equals subtotal plus tax", "currency is a 3-letter code"]
+}

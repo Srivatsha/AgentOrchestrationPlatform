@@ -9,6 +9,7 @@
 
 import { agentInvokeNodeType } from './agentInvokeNodeType';
 import { approvalHumanNodeType } from './approvalHumanNodeType';
+import { dataTransformNodeType } from './dataTransformNodeType';
 import { decisionNodeType } from './decisionNodeType';
 import { forEachNodeType } from './forEachNodeType';
 import { harnessTurnNodeType } from './harnessTurnNodeType';
@@ -57,6 +58,7 @@ export function buildNodeTypeRegistry(catalogConnectorTypes: readonly string[], 
     forEachNodeType,
     subWorkflowNodeType,
     transformSetNodeType,
+    dataTransformNodeType,
     terminalNodeType,
   ];
 

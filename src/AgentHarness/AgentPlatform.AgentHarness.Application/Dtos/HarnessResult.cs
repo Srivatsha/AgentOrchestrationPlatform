@@ -30,7 +30,13 @@ public enum HarnessOutcome
     ContextLimitExceeded,
 
     /// <summary>Agent runs only: the LLM call itself failed (for example an unknown model alias or a provider outage). See <see cref="HarnessResult.ErrorMessage"/>.</summary>
-    LlmCallFailed
+    LlmCallFailed,
+
+    /// <summary>Agent runs with a result submission contract only: the model called the submit tool with a result that validated. See <see cref="HarnessResult.SubmittedResultJson"/>.</summary>
+    ResultSubmitted,
+
+    /// <summary>Agent runs with a result submission contract only: the model's submission was missing or invalid and its one repair attempt did not fix it. See <see cref="HarnessResult.ResultErrors"/>.</summary>
+    ResultInvalid
 }
 
 /// <summary>The result of one <see cref="Interfaces.IAgentHarness.RunTurnAsync"/> call.</summary>
@@ -40,10 +46,14 @@ public enum HarnessOutcome
 /// <param name="IterationsUsed">How many assemble/call/parse/invoke iterations this call actually ran.</param>
 /// <param name="ToolCalls">Agent runs only: every tool call the model requested, in order, including refusals. Empty for harness.turn.</param>
 /// <param name="ErrorMessage">Agent runs only: the failure detail when <see cref="HarnessOutcome.LlmCallFailed"/>.</param>
+/// <param name="SubmittedResultJson">The validated arguments of the submit tool when <see cref="HarnessOutcome.ResultSubmitted"/>; otherwise null.</param>
+/// <param name="ResultErrors">The validation problems of the last rejected submission when <see cref="HarnessOutcome.ResultInvalid"/>; otherwise null. Lines may name instance properties, so callers must not log them.</param>
 public sealed record HarnessResult(
     HarnessOutcome Outcome,
     string? FinalAnswerText,
     AgentContext FinalContext,
     int IterationsUsed,
     IReadOnlyList<HarnessToolCallRecord>? ToolCalls = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    string? SubmittedResultJson = null,
+    IReadOnlyList<string>? ResultErrors = null);

@@ -64,7 +64,8 @@ export interface PromotionOverview {
 
 /** Whether one version could be promoted, and what promoting it would grant. Promotion enforces the same check. */
 export interface PromotionCheck {
-  issues: { code: string; message: string; nodeId: string | null }[];
+  /** `field` is the property or input field at fault when the server knows it (AGENT_INPUT_MISMATCH names the agent step's input field). */
+  issues: { code: string; message: string; nodeId: string | null; field?: string | null }[];
   credentialScopes: { targetType: string; scopeName: string }[];
 }
 

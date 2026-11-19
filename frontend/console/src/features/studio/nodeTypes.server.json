@@ -224,7 +224,7 @@
     "displayName": "Agent",
     "category": "action",
     "group": "Actions",
-    "description": "Runs one pinned, Published version of a reusable agent from the Agent Catalog. The agent may call the tools it pins, up to its own iteration and tool-call caps, and answers with a final text. There is no 'latest': a newer agent version never changes this step.",
+    "description": "Runs one pinned, Published version of a reusable agent from the Agent Catalog. The agent may call the tools it pins, up to its own iteration and tool-call caps, and answers with a final text, or, when its version declares an output schema, with a typed result in one envelope (status, result, summary, artifacts, evidence, issues, confidence). When its version declares an input schema, the node supplies the input as named fields in InputBindings. There is no 'latest': a newer agent version never changes this step.",
     "executionModel": "Activity",
     "properties": [
       {
@@ -259,30 +259,86 @@
         "defaultValue": null,
         "allowedValues": null,
         "editableInStudio": true
+      },
+      {
+        "name": "InputBindings",
+        "type": "string",
+        "required": false,
+        "bindable": true,
+        "role": "input",
+        "description": "For an agent version that declares an input schema: a JSON object of the input's field names to a binding expression or a literal, for example {\"vendor\": \"{{nodes.extract.output.result.vendorName}}\", \"currency\": \"USD\"}. A value that is exactly one binding keeps its JSON type. Wrap a value as {\"$optional\": \"{{...}}\"} to omit the field when the path is missing or null. The bound input is validated against the version's input schema before the model is called; a mismatch fails the node with Validation. Not used for an agent without an input schema.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
       }
     ],
     "outputs": [
       {
         "name": "turnText",
         "type": "string",
-        "description": "The agent's final answer text."
+        "description": "The agent's final answer text (its summary, for an agent with an output schema)."
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "description": "succeeded or needs_review (a needs_review step still succeeds: branch on this field with a condition node; there is no automatic routing). A failed envelope fails the node instead."
+      },
+      {
+        "name": "result",
+        "type": "object",
+        "description": "The agent's result. For an agent with an output schema, it matches that schema (for example {{nodes.x.output.result.total}}). For an agent without one it is { text }."
+      },
+      {
+        "name": "summary",
+        "type": "string",
+        "description": "One or two sentences describing the outcome."
+      },
+      {
+        "name": "artifacts",
+        "type": "array",
+        "description": "Artifacts the agent produced, by reference only: name, ref (an artifact id such as {{nodes.x.output.artifacts[0].ref}}), rows and format. Contents never travel in the envelope."
+      },
+      {
+        "name": "evidence",
+        "type": "array",
+        "description": "What the agent looked at or did: kind, optional ref and note."
+      },
+      {
+        "name": "issues",
+        "type": "array",
+        "description": "Problems the agent reports: code, message and optional field."
+      },
+      {
+        "name": "confidence",
+        "type": "number",
+        "description": "The model's own confidence from 0 to 1. Model-reported, not calibrated, and present only when the agent gave one."
+      },
+      {
+        "name": "text",
+        "type": "string",
+        "description": "For an agent without an output schema: the answer text, the same as result.text."
       }
     ],
     "behaviour": {
       "retrySupported": true,
       "retry": "Optional MaxAttempts (1-10), BackoffSeconds (0-3600, doubles on each retry, default 5 when MaxAttempts is above 1) and TimeoutSeconds (0-86400, 0 means none) on the node. A failed attempt is retried after a durable-timer backoff; a Validation failure (a configuration error) is never retried. Without the keys the node runs once. An agent run that used up its iteration ceiling is reported as a ToolFailure and is not retried.",
-      "failure": "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+      "failure": "A version that is missing, not Published, archived or pinning an archived tool fails with Validation. A model failure is Unknown. Exceeding the run's token budget is Transient. A tool whose connector operation is Planned is refused at run time with the code OPERATION_NOT_AVAILABLE and executes nothing. Typed contracts: an input that does not match the input schema fails with Validation before any model call; a result that still does not match the output schema after one repair attempt fails with Validation and is not retried; an agent that reports status failed fails with ToolFailure. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
     },
     "limits": [
       {
         "name": "Tool calls",
         "value": "Per the agent version and the tenant maximum",
-        "description": "The lower of the agent version's caps and the tenant's tool-call maximum applies."
+        "description": "The lower of the agent version's caps and the tenant's tool-call maximum applies. For an agent with an output schema the built-in submit_result call counts toward the caps."
       },
       {
         "name": "Iterations",
         "value": "The agent version's MaxIterations",
         "description": "A bound on model-and-tool rounds in one run."
+      },
+      {
+        "name": "Result repair",
+        "value": "One attempt",
+        "description": "A result that fails validation is sent back to the model once with the problems; the next failure ends the step."
       }
     ],
     "example": {
@@ -900,6 +956,63 @@
       "properties": {
         "Fields": "amount = {{input.amount}}\ncurrency = USD",
         "Mode": "replace"
+      }
+    },
+    "acceptsArtifactRef": false
+  },
+  {
+    "key": "data.transform",
+    "displayName": "Map Data",
+    "category": "action",
+    "group": "Flow control",
+    "description": "Reshapes earlier steps' outputs into one new JSON object, with no model and no code: a deterministic mapping of field names to bindings or literals. Use it to turn one agent's result into the next agent's typed input when the field names differ. Unlike Transform Data, the object can be nested and hold lists, and it can declare the schema of its output so later steps can check their bindings against it.",
+    "executionModel": "Activity",
+    "properties": [
+      {
+        "name": "Mapping",
+        "type": "string",
+        "required": true,
+        "bindable": true,
+        "role": "input",
+        "description": "A JSON object whose values are bindings or literals, for example {\"subject\": {\"total\": \"{{nodes.extract.output.result.total}}\"}, \"rules\": [\"total matches the order\"]}. A string that is exactly one binding keeps its JSON type; any other string is text; numbers, booleans and null are literals; objects and lists nest up to 8 levels. A missing path fails the node (Validation) unless the value is written {\"$optional\": \"{{...}}\"}, which omits the field instead. At most 64 KB and 300 values; the result is at most 128 KB. The node itself receives the resolved copy, so nothing here is evaluated twice.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "OutputSchemaJson",
+        "type": "string",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional JSON Schema (an object schema) the mapped object must satisfy. When declared, a step that binds to this node's output is checked against it at promotion, so a wrong type is caught before a run. Checked as a JSON Schema when the workflow is saved.",
+        "defaultValue": null,
+        "allowedValues": null,
+        "editableInStudio": true
+      }
+    ],
+    "outputs": [],
+    "behaviour": {
+      "retrySupported": false,
+      "retry": "Not retried: it is a pure computation.",
+      "failure": "An invalid mapping, a binding that does not resolve (and is not optional) or a result that breaks OutputSchemaJson fails the node with a Validation error rather than running with a blank. The output fields are the keys of the mapping. A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed."
+    },
+    "limits": [
+      {
+        "name": "Mapping size",
+        "value": "64 KB, 300 values, 8 levels",
+        "description": "Bounds what an author can ask one mapping to do."
+      },
+      {
+        "name": "Result size",
+        "value": "128 KB",
+        "description": "The mapped object is also capped, so it can be carried to later steps."
+      }
+    ],
+    "example": {
+      "title": "Build a validator's input from an extractor's result",
+      "properties": {
+        "Mapping": "{\"subject\":{\"vendorName\":\"{{nodes.extract.output.result.vendorName}}\",\"total\":\"{{nodes.extract.output.result.total}}\"},\"rules\":[\"total equals subtotal plus tax\"]}"
       }
     },
     "acceptsArtifactRef": false

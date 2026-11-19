@@ -47,6 +47,8 @@ public static class PromotionGraphValidator
         ["toolkit.http"] = Array.Empty<string>(),
         [CredentialScopeDeriver.ToolRunNodeType] = new[] { "ToolId", "ToolVersionId" },
         ["transform.set"] = new[] { "Fields" },
+        // Agent contracts (ADR 0002): a deterministic JSON mapping (see AgentContractRules for what is checked beyond presence).
+        ["data.transform"] = new[] { "Mapping" },
         ["wait.timer"] = new[] { "Duration" },
         ["workflow.call"] = new[] { "TargetWorkflowId" },
     };
@@ -61,6 +63,8 @@ public static class PromotionGraphValidator
     /// 2. Refuse unknown node types, and known ones missing a required property.
     /// 3. Refuse any loop with no way out (see <see cref="CheckCycles"/>).
     /// 4. Refuse any credential scope that isn't on the allowed list.
+    /// 5. Agent contracts (ADR 0002): AGENT_INPUT_MISMATCH for an agent node whose InputBindings do not fit its pinned version's input schema, and the
+    ///    data.transform mapping rules (see <see cref="AgentContractRules"/>).
     /// </remarks>
     public static IReadOnlyList<PromotionIssue> Validate(
         WorkflowGraphDocument graph,
@@ -95,6 +99,9 @@ public static class PromotionGraphValidator
         issues.AddRange(CheckAgentPins(graph, agentPins));
         issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
         issues.AddRange(CheckToolRunNodes(graph, toolRunPins, workflowProjectId));
+        // Agent contracts (ADR 0002): typed agent inputs against the pinned versions' input schemas (AGENT_INPUT_MISMATCH) and data.transform mappings.
+        issues.AddRange(AgentContractRules.CheckAgentInputs(graph, agentPins));
+        issues.AddRange(AgentContractRules.CheckTransformNodes(graph));
 
         foreach (var node in graph.Nodes)
         {

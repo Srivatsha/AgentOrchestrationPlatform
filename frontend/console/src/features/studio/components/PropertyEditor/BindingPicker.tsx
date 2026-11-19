@@ -12,6 +12,7 @@
 
 import { useState } from 'react';
 import type { AssetSummary } from '@/shared/api/IAssetClient';
+import type { AgentContracts } from '../../domain/dataMapping/agentContracts';
 import { computeAvailableBindings } from '../../domain/dataMapping/bindingScope';
 import { assetBinding, inputBinding, isBindableAssetName, nodeOutputBinding } from '../../domain/dataMapping/bindingSyntax';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
@@ -25,6 +26,11 @@ export interface BindingPickerProps {
   readonly nodeId: string;
   /** Assets visible to this workflow (project + tenant); undefined while unknown. */
   readonly assets?: readonly AssetSummary[];
+  /**
+   * The pinned agent versions' schemas. When an upstream agent step's (or Map Data node's) output schema is known, its typed
+   * paths (`status`, `result.total`, `artifacts[0].ref` ...) are offered instead of the flat field list.
+   */
+  readonly contracts?: AgentContracts;
   /** The id of the property input this picker belongs to, so assistive tech can associate them. */
   readonly describedBy: string;
   /** Called with the text of the chosen binding, e.g. {{nodes.fetch.output.body}}. */
@@ -34,12 +40,12 @@ export interface BindingPickerProps {
 const itemClass = 'text-left text-xs px-2 py-1 rounded-sm text-ink hover:bg-surface-2 w-full';
 
 /** The insert-binding menu. */
-export function BindingPicker({ graph, registry, nodeId, assets, describedBy, onInsert }: BindingPickerProps) {
+export function BindingPicker({ graph, registry, nodeId, assets, contracts, describedBy, onInsert }: BindingPickerProps) {
   const [open, setOpen] = useState(false);
   const [inputPath, setInputPath] = useState('');
   const [itemPath, setItemPath] = useState('');
 
-  const available = computeAvailableBindings(graph, nodeId, registry);
+  const available = computeAvailableBindings(graph, nodeId, registry, contracts);
   const valueAssets = (assets ?? []).filter((a) => a.assetTypeName !== 'Credential' && isBindableAssetName(a.name));
 
   /** Inserts the chosen binding and closes the picker. */
@@ -92,11 +98,17 @@ export function BindingPicker({ graph, registry, nodeId, assets, describedBy, on
                 <button type="button" role="menuitem" className={itemClass} onClick={() => choose(nodeOutputBinding(source.nodeId))}>
                   Whole output
                 </button>
-                {source.fields.map((field) => (
-                  <button key={field.key} type="button" role="menuitem" className={itemClass} onClick={() => choose(nodeOutputBinding(source.nodeId, field.key))}>
-                    {field.key} <span className="text-ink-muted">({field.type})</span>
-                  </button>
-                ))}
+                {source.paths
+                  ? source.paths.map((p) => (
+                      <button key={p.path} type="button" role="menuitem" className={itemClass} data-testid={`binding-path-${source.nodeId}-${p.path}`} onClick={() => choose(nodeOutputBinding(source.nodeId, p.path))}>
+                        <span className="font-mono">{p.path}</span> <span className="text-ink-muted">({p.type ?? 'any'}{p.required ? ', required' : ''})</span>
+                      </button>
+                    ))
+                  : source.fields.map((field) => (
+                      <button key={field.key} type="button" role="menuitem" className={itemClass} onClick={() => choose(nodeOutputBinding(source.nodeId, field.key))}>
+                        {field.key} <span className="text-ink-muted">({field.type})</span>
+                      </button>
+                    ))}
               </div>
             ))}
           </section>

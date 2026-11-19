@@ -98,6 +98,8 @@
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\SentinelCapture.cs" Link="TestSupport\SentinelCapture.cs" />
     <Compile Include="..\Shared\NLogMemoryCapture.cs" Link="TestSupport\NLogMemoryCapture.cs" />
+    <Compile Include="..\Shared\ApContractFixtures.cs" Link="TestSupport\ApContractFixtures.cs" />
+    <Content Include="..\Shared\ApContract\*.json" Link="Fixtures\ap\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- build-pdf-document-reading revision 2: the demo lab's real invoice templates and its dependency-free PDF writer (two self-contained source files, no ERP or SQL code) render the lab layouts for the table-detection tests. -->
     <Compile Include="..\..\demo-lab\invoice-generator\InvoiceTemplates.cs" Link="TestSupport\DemoLab\InvoiceTemplates.cs" />
     <Compile Include="..\..\demo-lab\invoice-generator\PdfWriter.cs" Link="TestSupport\DemoLab\PdfWriter.cs" />

@@ -222,14 +222,16 @@ public static class AgentInvokeTestSupport
     /// <param name="publish">False to leave it a Draft.</param>
     /// <returns>The agent id and agent version id.</returns>
     /// <param name="caps">The version's tool-call caps, or null for the defaults (the tenant maximum must allow them).</param>
+    /// <param name="inputSchemaJson">The version's input schema (agent contracts), or null for a schema-less input.</param>
+    /// <param name="outputSchemaJson">The version's output schema (agent contracts), or null for a free-text output.</param>
     public static async Task<(Guid AgentId, Guid AgentVersionId)> CreateAgentAsync(
         World world, string instructions, string? modelAlias, int maxIterations, int maxContextTokens, IReadOnlyList<Guid> toolVersionIds, bool publish = true,
-        AgentToolCallLimits? caps = null)
+        AgentToolCallLimits? caps = null, string? inputSchemaJson = null, string? outputSchemaJson = null)
     {
         var agentId = await world.Author.Agents.CreateAgentAsync(new CreateAgentRequest(null, "agent-" + Guid.NewGuid().ToString("N")[..8], "test agent"), default);
         var versionId = await world.Author.Agents.SaveDraftVersionAsync(
             agentId,
-            new AgentDraft(instructions, modelAlias, maxIterations, maxContextTokens, toolVersionIds, caps?.MaxToolCallsPerResponse, caps?.MaxToolCallsPerNode),
+            new AgentDraft(instructions, modelAlias, maxIterations, maxContextTokens, toolVersionIds, caps?.MaxToolCallsPerResponse, caps?.MaxToolCallsPerNode, inputSchemaJson, outputSchemaJson),
             default);
         if (publish)
         {
@@ -264,11 +266,11 @@ public static class AgentInvokeTestSupport
     /// <param name="toolVersionIds">The new pinned tools.</param>
     /// <returns>The new published version id.</returns>
     /// <param name="caps">The new version's tool-call caps, or null for the defaults.</param>
-    public static async Task<Guid> PublishNextVersionAsync(World world, Guid agentId, string instructions, IReadOnlyList<Guid> toolVersionIds, AgentToolCallLimits? caps = null)
+    public static async Task<Guid> PublishNextVersionAsync(World world, Guid agentId, string instructions, IReadOnlyList<Guid> toolVersionIds, AgentToolCallLimits? caps = null, string? inputSchemaJson = null, string? outputSchemaJson = null)
     {
         var versionId = await world.Author.Agents.SaveDraftVersionAsync(
             agentId,
-            new AgentDraft(instructions, null, 5, 8000, toolVersionIds, caps?.MaxToolCallsPerResponse, caps?.MaxToolCallsPerNode),
+            new AgentDraft(instructions, null, 5, 8000, toolVersionIds, caps?.MaxToolCallsPerResponse, caps?.MaxToolCallsPerNode, inputSchemaJson, outputSchemaJson),
             default);
         await PublishAgentVersionAsync(world, versionId);
         return versionId;

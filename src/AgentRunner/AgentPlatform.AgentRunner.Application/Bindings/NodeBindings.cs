@@ -12,7 +12,8 @@
 //   * toolkit.http : Url, Body
 //   * notify.webhook : Message, Title      (WebhookUrl is NOT bindable: a notification target stays fixed)
 //   * harness.turn : TaskInput             (SystemInstructions is config and NOT bindable)
-//   * agent.invoke: TaskInput             (AgentId and AgentVersionId are pinned config and NOT bindable)
+//   * agent.invoke: TaskInput, InputBindings  (AgentId and AgentVersionId are pinned config and NOT bindable; InputBindings is a JSON mapping, see MappingEvaluator)
+//   * data.transform : Mapping            (a JSON mapping evaluated by MappingEvaluator; the node receives the resolved copy under MappingResolved)
 //   * tool.run: Arguments                 (ToolId, ToolVersionId and MaxRecords are pinned config and NOT bindable; special: the lines are
 //                                          evaluated to ONE JSON object by TryBuildToolArguments, so the executor gets typed arguments)
 //   * decision : Field                     (special: see ResolveForNode)
@@ -37,6 +38,22 @@ public static class NodeBindings
     /// <summary>The run-tool node's type id (must match the Studio's registry and the executor).</summary>
     public const string ToolRunNodeType = "tool.run";
 
+    /// <summary>The deterministic JSON-mapping node's type id (agent contracts, ADR 0002; must match the Studio's registry and the executor).</summary>
+    public const string DataTransformNodeType = "data.transform";
+
+    /// <summary>The agent.invoke property holding the typed input as a JSON mapping of field name to binding or literal (agent contracts).</summary>
+    public const string InputBindingsKey = "InputBindings";
+
+    /// <summary>The data.transform property holding the JSON mapping.</summary>
+    public const string MappingKey = "Mapping";
+
+    /// <summary>
+    /// Suffix of the property the orchestrator adds next to a JSON-mapping property once its bindings are resolved ("InputBindingsResolved",
+    /// "MappingResolved"). The executor reads the resolved copy and never re-evaluates it: resolved data may itself contain "{{", and a second pass would let data
+    /// smuggle in a reference. Without bindings in the mapping nothing is resolved here and the executor evaluates the literal mapping with an empty scope.
+    /// </summary>
+    public const string ResolvedSuffix = "Resolved";
+
     /// <summary>Most argument lines one tool.run node may define.</summary>
     public const int MaxToolArguments = 50;
 
@@ -46,13 +63,22 @@ public static class NodeBindings
         ["notify.webhook"] = new[] { "Message", "Title" },
         ["harness.turn"] = new[] { "TaskInput" },
         // AgentId and AgentVersionId are pinned configuration and are deliberately NOT bindable.
-        ["agent.invoke"] = new[] { "TaskInput" },
+        // InputBindings (agent contracts): a JSON mapping of the typed input's fields, evaluated to one JSON object by MappingEvaluator.
+        ["agent.invoke"] = new[] { "TaskInput", InputBindingsKey },
+        // data.transform (agent contracts): Mapping is a JSON mapping evaluated by MappingEvaluator; the node executor only receives the resolved copy.
+        [DataTransformNodeType] = new[] { MappingKey },
         // tool.run: only Arguments (one "name = value" per line, evaluated to a JSON object by TryBuildToolArguments).
         // ToolId, ToolVersionId and MaxRecords are pinned configuration and are deliberately NOT bindable.
         [ToolRunNodeType] = new[] { "Arguments" },
         ["decision"] = new[] { "Field" },
         [TransformNodeType] = new[] { "Fields" }
     };
+
+    /// <summary>True when the property holds a JSON mapping (bindings in its string leaves) rather than text with bindings in it.</summary>
+    /// <param name="nodeType">The node type id.</param>
+    /// <param name="key">The property key.</param>
+    public static bool IsMappingProperty(string nodeType, string key) =>
+        (nodeType == "agent.invoke" && key == InputBindingsKey) || (nodeType == DataTransformNodeType && key == MappingKey);
 
     /// <summary>The property keys of <paramref name="nodeType"/> that accept bindings (empty for most types).</summary>
     /// <param name="nodeType">The node type id.</param>
@@ -85,7 +111,9 @@ public static class NodeBindings
                     continue;
                 }
 
-                foreach (var reference in BindingResolver.FindReferences(value))
+                // A JSON mapping holds its bindings in string leaves, so they are found by walking the JSON, not by parsing the whole text as one template.
+                var references = IsMappingProperty(nodeType, key) ? MappingEvaluator.FindReferences(value) : BindingResolver.FindReferences(value);
+                foreach (var reference in references)
                 {
                     if (reference.Root == BindingRoot.Node)
                     {
@@ -140,6 +168,25 @@ public static class NodeBindings
 
                     copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
                     copy[key] = argumentsJson;
+                }
+
+                continue;
+            }
+
+            if (IsMappingProperty(nodeType, key))
+            {
+                // A JSON mapping (agent.invoke InputBindings, data.transform Mapping) is evaluated to one JSON object; the resolved copy is stored beside the
+                // authored one under "<key>Resolved" so the executor never has to (and never does) evaluate resolved data again.
+                if (properties.TryGetValue(key, out var mapping) && BindingTemplate.ContainsBinding(mapping))
+                {
+                    if (!MappingEvaluator.TryEvaluate(mapping, scope, out var mappedJson, out error))
+                    {
+                        error = $"Property '{key}': {error}";
+                        return false;
+                    }
+
+                    copy ??= new Dictionary<string, string>(properties, StringComparer.Ordinal);
+                    copy[key + ResolvedSuffix] = mappedJson;
                 }
 
                 continue;
