@@ -12,6 +12,8 @@
     <ProjectReference Include="..\AgentPlatform.AgentToolkit.Domain\AgentPlatform.AgentToolkit.Domain.csproj" />
     <!-- The manifest validator reuses the platform SecretLikeContent rule (a pure Domain class). -->
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
+    <!-- build-connection-wizard: the host decision contract (allowed hosts per credential scope); a Domain project that references nothing. -->
+    <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Domain\AgentPlatform.CredentialHosts.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

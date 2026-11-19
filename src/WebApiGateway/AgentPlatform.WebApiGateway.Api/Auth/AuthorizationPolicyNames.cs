@@ -61,6 +61,9 @@ public static class AuthorizationPolicyNames
     /// <summary>Connector definitions and connections: create, edit, import, deprecate, archive, test request (build-connector-framework): <c>connectors.manage</c>.</summary>
     public const string CanManageConnectors = User + PermissionCodes.ConnectorsManage;
 
+    /// <summary>Adding, approving and removing the allowed hosts of a credential scope (build-connection-wizard): <c>credentials.hosts.manage</c> (Admin only).</summary>
+    public const string CanManageCredentialHosts = User + PermissionCodes.CredentialHostsManage;
+
     /// <summary>Publishing a connector definition version and activating a connection revision: <c>connectors.publish</c>.</summary>
     public const string CanPublishConnectors = User + PermissionCodes.ConnectorsPublish;
 

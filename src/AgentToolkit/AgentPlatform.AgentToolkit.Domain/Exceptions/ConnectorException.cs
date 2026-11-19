@@ -85,6 +85,12 @@ public enum TargetRejectionReason
 
     /// <summary>Every resolved address is private, loopback, link-local or reserved.</summary>
     PrivateAddress,
+
+    /// <summary>
+    /// build-connection-wizard (W10): a credential is attached to the request but the socket's destination is not the host the credential was bound to (the allowed-hosts decision was
+    /// made for another host). Raised by the connect callback before any DNS resolution, so no socket is opened.
+    /// </summary>
+    HostBindingMismatch,
 }
 
 /// <summary>

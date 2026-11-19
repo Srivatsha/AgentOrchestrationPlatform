@@ -21,6 +21,12 @@ public sealed class SqlConnectionStore : IConnectionStore
         FROM connectors.ConnectionRevisions r ";
 
     private const int MaxTestsPerMinute = 10;
+
+    /// <summary>build-connection-wizard W11: the most tests one requesting user may start in a rolling 10 minutes.</summary>
+    private const int MaxTestsPerUserPerTenMinutes = 10;
+
+    /// <summary>build-connection-wizard W11: the most tests one connection may receive in a rolling hour.</summary>
+    private const int MaxTestsPerConnectionPerHour = 20;
     private readonly string _connectionString;
 
     /// <summary>Creates the store.</summary>
@@ -262,6 +268,14 @@ public sealed class SqlConnectionStore : IConnectionStore
     /// 3. Insert the Pending row: ids and the requester only. The Runner claims it (part 2).
     /// </remarks>
     public Task<ConnectionTestRecord> InsertTestAsync(Guid tenantId, Guid userId, Guid connectionId, Guid? revisionId, CancellationToken cancellationToken) =>
+        InsertTestAsync(tenantId, userId, connectionId, revisionId, ConnectionTestSpec.Reachability, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps: as the method above, and, under the same tenant applock: no more than 10 tests by this REQUESTING USER in the last 10 minutes and no more than 20 of this CONNECTION in
+    /// the last hour (429 with code TEST_RATE_LIMITED, build-connection-wizard W11); the Pending row carries the kind, method and path (nothing else from the request).
+    /// </remarks>
+    public Task<ConnectionTestRecord> InsertTestAsync(Guid tenantId, Guid userId, Guid connectionId, Guid? revisionId, ConnectionTestSpec spec, CancellationToken cancellationToken) =>
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             var activeRevisionId = await LockConnectionAsync(connection, transaction, tenantId, connectionId, requireActive: true, cancellationToken).ConfigureAwait(false);
@@ -318,17 +332,53 @@ public sealed class SqlConnectionStore : IConnectionStore
                 }
             }
 
+            await using (var perUser = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT COUNT(*) FROM connectors.ConnectionTests WHERE RequestedBy = @U AND RequestedAt > DATEADD(MINUTE, -10, SYSUTCDATETIME());", ("@U", userId)))
+            {
+                if (Convert.ToInt32(await perUser.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) >= MaxTestsPerUserPerTenMinutes)
+                {
+                    throw new ConnectorRateLimitedException("TEST_RATE_LIMITED");
+                }
+            }
+
+            await using (var perConnection = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT COUNT(*) FROM connectors.ConnectionTests WHERE ConnectionId = @C AND RequestedAt > DATEADD(HOUR, -1, SYSUTCDATETIME());", ("@C", connectionId)))
+            {
+                if (Convert.ToInt32(await perConnection.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) >= MaxTestsPerConnectionPerHour)
+                {
+                    throw new ConnectorRateLimitedException("TEST_RATE_LIMITED");
+                }
+            }
+
             var testId = Guid.NewGuid();
             await using (var insert = SqlCatalogSupport.Command(
                 connection, transaction,
-                "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy) VALUES (@I, @T, @C, @R, @U);",
-                ("@I", testId), ("@T", tenantId), ("@C", connectionId), ("@R", target), ("@U", userId)))
+                "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Kind, RequestMethod, RequestPath) VALUES (@I, @T, @C, @R, @U, @K, @M, @P);",
+                ("@I", testId), ("@T", tenantId), ("@C", connectionId), ("@R", target), ("@U", userId), ("@K", spec.Kind), ("@M", spec.Method), ("@P", spec.Path)))
             {
                 await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             return await ReadTestAsync(connection, transaction, tenantId, connectionId, testId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         }, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task DeletePendingTestAsync(Guid tenantId, Guid testId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+            await using var command = SqlCatalogSupport.Command(
+                connection, null, "DELETE FROM connectors.ConnectionTests WHERE TestId = @I AND TenantId = @T AND Status = N'Pending';", ("@I", testId), ("@T", tenantId));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlException)
+        {
+            // Best effort: the caller is already failing; a row the Runner claimed meanwhile is left to complete (and to audit its own delivery).
+        }
+    }
 
     /// <inheritdoc />
     public async Task<ConnectionTestRecord?> FindTestAsync(Guid tenantId, Guid connectionId, Guid testId, CancellationToken cancellationToken)
@@ -392,14 +442,15 @@ public sealed class SqlConnectionStore : IConnectionStore
     {
         await using var command = SqlCatalogSupport.Command(
             connection, transaction,
-            @"SELECT TestId, ConnectionId, RevisionId, Status, RequestedAt, CompletedAt, ResultCode, HttpStatus, ElapsedMs
+            @"SELECT TestId, ConnectionId, RevisionId, Status, RequestedAt, CompletedAt, ResultCode, HttpStatus, ElapsedMs, Kind, CredentialMode, PreviewJson
               FROM connectors.ConnectionTests WHERE TestId = @I AND ConnectionId = @C AND TenantId = @T;",
             ("@I", testId), ("@C", connectionId), ("@T", tenantId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
             ? new ConnectionTestRecord(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetDateTime(4), reader.IsDBNull(5) ? null : reader.GetDateTime(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.IsDBNull(8) ? null : reader.GetInt32(8))
+                reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11))
             : null;
     }
 

@@ -139,8 +139,29 @@ public sealed record ConnectionCreated(Guid ConnectionId, Guid RevisionId);
 /// <param name="ResultCode">OK, HOST_NOT_ALLOWED, PRIVATE_ADDRESS, DNS_FAILED, CONNECT_FAILED, TLS_FAILED, TIMEOUT, HTTP_STATUS or REDIRECT_NOT_FOLLOWED.</param>
 /// <param name="HttpStatus">Status code seen, if any.</param>
 /// <param name="ElapsedMs">Elapsed milliseconds.</param>
+/// <param name="Kind">Reachability, TestRequest or SampleRequest (build-connection-wizard).</param>
+/// <param name="CredentialMode">What the Runner did about the credential: NotNeeded, Used, NoScope, HostNotAllowed, NoAllowedHosts or CredentialFailed; null until completed.</param>
+/// <param name="PreviewJson">The bounded type-skeleton preview of the response (never a value), or null.</param>
 public sealed record ConnectionTestRecord(
-    Guid TestId, Guid ConnectionId, Guid RevisionId, string Status, DateTime RequestedAt, DateTime? CompletedAt, string? ResultCode, int? HttpStatus, int? ElapsedMs);
+    Guid TestId, Guid ConnectionId, Guid RevisionId, string Status, DateTime RequestedAt, DateTime? CompletedAt, string? ResultCode, int? HttpStatus, int? ElapsedMs,
+    string Kind = "Reachability", string? CredentialMode = null, string? PreviewJson = null);
+
+/// <summary>What a test request asks for (build-connection-wizard, section 5.3). Nothing else of the body is stored.</summary>
+/// <param name="RevisionId">The revision to test (Draft or Active), or null for the connection's Active revision, else its Draft.</param>
+/// <param name="Kind">reachability (the base URL itself) or testRequest (base URL plus <paramref name="Path"/>); sampleRequest arrives with the wizard's discovery step.</param>
+/// <param name="Method">GET (the default) or HEAD.</param>
+/// <param name="Path">For testRequest: the path (and optional query) under the base URL.</param>
+public sealed record ConnectionTestRequest(Guid? RevisionId, string Kind = "reachability", string? Method = null, string? Path = null);
+
+/// <summary>What the store inserts for a test (already validated by the service).</summary>
+/// <param name="Kind">Reachability or TestRequest.</param>
+/// <param name="Method">GET or HEAD, or null for Reachability.</param>
+/// <param name="Path">The validated path and query for TestRequest, else null.</param>
+public sealed record ConnectionTestSpec(string Kind, string? Method, string? Path)
+{
+    /// <summary>The plain reachability test of before (no method, no path).</summary>
+    public static ConnectionTestSpec Reachability { get; } = new("Reachability", null, null);
+}
 
 /// <summary>A hint shown to the user after an import; never part of an operation.</summary>
 /// <param name="BaseUrl">The server URL the file named (first one), or null.</param>

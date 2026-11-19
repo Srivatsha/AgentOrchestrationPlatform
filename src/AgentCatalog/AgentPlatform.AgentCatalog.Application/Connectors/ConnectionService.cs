@@ -10,7 +10,9 @@ using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Manifests;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentCatalog.Application.Connectors;
@@ -48,6 +50,12 @@ public interface IConnectionService
     /// <summary>Requests a reachability test (a row for the Runner). Needs connectors.manage. Never contacts the data source.</summary>
     Task<ConnectionTestRecord> RequestTestAsync(Guid connectionId, Guid? revisionId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// build-connection-wizard: requests a reachability test or a credentialed TEST REQUEST (GET or HEAD of a validated path under the base URL) of a Draft or Active revision.
+    /// Needs connectors.manage. Never contacts the data source or the Broker; the Runner decides whether the credential may be used.
+    /// </summary>
+    Task<ConnectionTestRecord> RequestTestAsync(Guid connectionId, ConnectionTestRequest request, CancellationToken cancellationToken);
+
     /// <summary>Reads a test's result. Needs agents.view.</summary>
     Task<ConnectionTestRecord> GetTestAsync(Guid connectionId, Guid testId, CancellationToken cancellationToken);
 }
@@ -59,18 +67,26 @@ public sealed class ConnectionService : IConnectionService
     private readonly BaseUrlPolicy _baseUrlPolicy;
     private readonly CatalogCallerGuard _guard;
     private readonly ILogger<ConnectionService> _logger;
+    private readonly IConnectorTestAudit? _testAudit;
+    private readonly ICredentialHostPolicy? _hostPolicy;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence.</param>
     /// <param name="baseUrlPolicy">The platform's base URL policy (C21).</param>
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
-    public ConnectionService(IConnectionStore store, BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionService> logger)
+    /// <param name="testAudit">Writes the platform audit record of every test request and refusal (build-connection-wizard W14). Null (hosts that do not compose the platform audit) refuses a test request that needs one: see <see cref="RequestTestAsync(Guid, ConnectionTestRequest, CancellationToken)"/>.</param>
+    /// <param name="hostPolicy">The allowed-hosts policy, used only for the advisory "will the credential be used" answer recorded in the audit. Null records "Unknown".</param>
+    public ConnectionService(
+        IConnectionStore store, BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionService> logger,
+        IConnectorTestAudit? testAudit = null, ICredentialHostPolicy? hostPolicy = null)
     {
         _store = store;
         _baseUrlPolicy = baseUrlPolicy;
         _guard = guard;
         _logger = logger;
+        _testAudit = testAudit;
+        _hostPolicy = hostPolicy;
     }
 
     /// <inheritdoc />
@@ -222,6 +238,163 @@ public sealed class ConnectionService : IConnectionService
         var test = await _store.InsertTestAsync(tenantId, userId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Connectors: test {TestId} requested for connection {ConnectionId} by {UserId} in tenant {TenantId}.", test.TestId, connectionId, userId, tenantId);
         return test;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps (connection-wizard.md section 5.3, controls W11 and W14):
+    /// 1. Require connectors.manage; tenant and requester come from the caller (never the body, C1).
+    /// 2. The kind is reachability or testRequest (sampleRequest is not built yet: 400 TEST_KIND_INVALID); the method is GET (the default) or HEAD, else 400 TEST_METHOD_NOT_ALLOWED.
+    /// 3. For testRequest the path is required and must pass <see cref="TestRequestPathRule"/> including the manifest's credential parameter name (400 TEST_PATH_INVALID, no echo).
+    /// 4. The store inserts the Pending row under the connection lock and the tenant applock: one open test per connection (409), 10 per tenant per minute (429), plus 10 per
+    ///    requesting user per rolling 10 minutes and 20 per connection per rolling hour (429 TEST_RATE_LIMITED).
+    /// 5. Work out, for the audit only, whether the credential WILL be used (advisory host decision), then write the REQUIRED Granted audit record. If it cannot be written the Pending
+    ///    row is deleted and the call fails: nothing is applied. Every refusal above is audited Denied with its code (best effort) and thrown.
+    /// </remarks>
+    public async Task<ConnectionTestRecord> RequestTestAsync(Guid connectionId, ConnectionTestRequest request, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        var kind = (request.Kind ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "reachability" => "Reachability",
+            "testrequest" => "TestRequest",
+            _ => null,
+        };
+        string? method = null;
+        string? path = null;
+        string? refusal = null;
+        if (kind is null)
+        {
+            refusal = "TEST_KIND_INVALID";
+        }
+        else if (!(string.IsNullOrEmpty(request.Method) || request.Method.Equals("GET", StringComparison.OrdinalIgnoreCase) || request.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase)))
+        {
+            refusal = "TEST_METHOD_NOT_ALLOWED";
+        }
+        else if (kind == "TestRequest")
+        {
+            method = string.IsNullOrEmpty(request.Method) ? "GET" : request.Method.ToUpperInvariant();
+            var detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+            var schema = detail is null ? null : await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
+            path = request.Path;
+            if (detail is not null && schema is not null && TestRequestPathRule.Check(path, CredentialParameterName(schema.ManifestJson)) is not null)
+            {
+                refusal = TestRequestPathRule.InvalidCode;
+            }
+        }
+        else
+        {
+            method = string.IsNullOrEmpty(request.Method) ? null : request.Method.ToUpperInvariant();
+        }
+
+        if (refusal is not null)
+        {
+            await AuditTestAsync(new ConnectorTestAuditEvent(false, refusal, tenantId, connectionId, request.RevisionId, null, request.Kind ?? string.Empty, null, null), required: false, cancellationToken).ConfigureAwait(false);
+            throw refusal == "TEST_METHOD_NOT_ALLOWED"
+                ? new AgentCatalogValidationException(refusal, "A test uses GET (the default) or HEAD only.")
+                : refusal == TestRequestPathRule.InvalidCode
+                    ? new AgentCatalogValidationException(refusal, "The test request path is not acceptable: use a plain path under the base URL, no credentials in it.")
+                    : new AgentCatalogValidationException(refusal, "The test kind must be reachability or testRequest.");
+        }
+
+        ConnectionTestRecord test;
+        try
+        {
+            test = await _store.InsertTestAsync(tenantId, userId, connectionId, request.RevisionId, new ConnectionTestSpec(kind!, method, path), cancellationToken).ConfigureAwait(false);
+        }
+        catch (ConnectorRateLimitedException ex)
+        {
+            await AuditTestAsync(new ConnectorTestAuditEvent(false, ex.Code ?? "TEST_RATE_LIMITED", tenantId, connectionId, request.RevisionId, null, kind!, null, null), required: false, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+        catch (AgentCatalogConflictException)
+        {
+            await AuditTestAsync(new ConnectorTestAuditEvent(false, "TEST_ALREADY_OPEN", tenantId, connectionId, request.RevisionId, null, kind!, null, null), required: false, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        var (revisionState, expected) = await AdvisoryCredentialModeAsync(tenantId, test, path, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await AuditTestAsync(new ConnectorTestAuditEvent(true, null, tenantId, connectionId, test.RevisionId, test.TestId, kind!, revisionState, expected), required: true, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The required record could not be written: nothing is applied, so the Pending row is removed (best effort) and the call fails.
+            await _store.DeletePendingTestAsync(tenantId, test.TestId, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+
+        _logger.LogInformation("Connectors: {Kind} test {TestId} requested for connection {ConnectionId} by {UserId} in tenant {TenantId}.", kind, test.TestId, connectionId, userId, tenantId);
+        return test;
+    }
+
+    /// <summary>Writes the test-request audit record; a null audit seam refuses a REQUIRED write (a test request is never accepted unaudited) and ignores a best-effort one.</summary>
+    private async Task AuditTestAsync(ConnectorTestAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
+    {
+        if (_testAudit is null)
+        {
+            if (required)
+            {
+                throw new InvalidOperationException("No audit writer is composed for connection tests.");
+            }
+
+            return;
+        }
+
+        try
+        {
+            await _testAudit.RecordAsync(auditEvent, required, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!required && ex is not OperationCanceledException)
+        {
+            _logger.LogError("Connectors: a test request audit record could not be written ({FailureType}); the refusal stands.", ex.GetType().Name);
+        }
+    }
+
+    /// <summary>The revision state and the credential mode the Runner is expected to use, for the audit record only (the Runner decides for real, and the Broker again).</summary>
+    private async Task<(string? RevisionState, string? Expected)> AdvisoryCredentialModeAsync(Guid tenantId, ConnectionTestRecord test, string? path, CancellationToken cancellationToken)
+    {
+        var revision = await _store.FindRevisionAsync(tenantId, test.RevisionId, cancellationToken).ConfigureAwait(false);
+        if (revision is null)
+        {
+            return (null, null);
+        }
+
+        if (revision.CredentialTargetType is null || revision.CredentialScopeName is null)
+        {
+            return (revision.Status, "NoScope");
+        }
+
+        if (_hostPolicy is null || !Uri.TryCreate(revision.BaseUrl.TrimEnd('/') + (path ?? string.Empty), UriKind.Absolute, out var target)
+            || CredentialHostNormalizer.FromUrl(target).Value is not { } host)
+        {
+            return (revision.Status, "Unknown");
+        }
+
+        var state = string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
+        var decision = await _hostPolicy.EvaluateAsync(
+            new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, state, CredentialHostPurpose.ConnectionTest), cancellationToken).ConfigureAwait(false);
+        return (revision.Status, decision.MayDeliver ? "Used" : decision.Refusal == CredentialHostRefusal.NoListDraft ? "NoAllowedHosts" : "HostNotAllowed");
+    }
+
+    /// <summary>The name of the query parameter the manifest's credential occupies (apiKey in query placement), or null.</summary>
+    private static string? CredentialParameterName(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("auth", out var auth)
+                && auth.TryGetProperty("placement", out var placement)
+                && placement.TryGetProperty("in", out var place) && place.GetString() == "query"
+                && placement.TryGetProperty("name", out var name)
+                    ? name.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <inheritdoc />

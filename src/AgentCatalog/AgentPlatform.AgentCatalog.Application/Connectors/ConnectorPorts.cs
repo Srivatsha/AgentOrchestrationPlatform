@@ -85,6 +85,16 @@ public interface IConnectionStore
     /// (rate-limited exception), one open test per connection (conflict). Throws not-found for a missing or foreign connection or revision.</summary>
     Task<ConnectionTestRecord> InsertTestAsync(Guid tenantId, Guid userId, Guid connectionId, Guid? revisionId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// build-connection-wizard: as the method above, for a test of a given kind, method and path. Adds the per-user (10 per rolling 10 minutes) and per-connection (20 per rolling hour)
+    /// limits (429 with code TEST_RATE_LIMITED) to the tenant and open-test limits. The default implementation serves only the plain reachability test.
+    /// </summary>
+    Task<ConnectionTestRecord> InsertTestAsync(Guid tenantId, Guid userId, Guid connectionId, Guid? revisionId, ConnectionTestSpec spec, CancellationToken cancellationToken) =>
+        spec.Kind == "Reachability" ? InsertTestAsync(tenantId, userId, connectionId, revisionId, cancellationToken) : throw new NotSupportedException("This store cannot insert a test request.");
+
+    /// <summary>Removes a Pending test row the service could not audit (so nothing was applied). Best effort; a row the Runner already claimed is left alone.</summary>
+    Task DeletePendingTestAsync(Guid tenantId, Guid testId, CancellationToken cancellationToken) => Task.CompletedTask;
+
     /// <summary>Finds one test of the tenant, or null.</summary>
     Task<ConnectionTestRecord?> FindTestAsync(Guid tenantId, Guid connectionId, Guid testId, CancellationToken cancellationToken);
 }

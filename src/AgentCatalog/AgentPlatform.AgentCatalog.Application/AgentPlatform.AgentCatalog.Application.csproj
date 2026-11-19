@@ -16,6 +16,8 @@
     <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <!-- The connector authoring services use the shared manifest validator (a pure Application library, build-connector-framework). -->
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <!-- build-connection-wizard: the host decision contract (a Domain project that references nothing). -->
+    <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Domain\AgentPlatform.CredentialHosts.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>
