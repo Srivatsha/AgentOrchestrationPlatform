@@ -164,6 +164,12 @@ internal sealed class SqlServerCallSession : IAsyncDisposable
         catch (SqlException ex)
         {
             var code = SqlServerErrorMapper.Map(ex);
+            if (code == RelationalErrorCodes.DbTimeout && connection?.State != ConnectionState.Open)
+            {
+                // A timeout before the connection was open means the server never answered the connect or the login handshake: that is "unreachable", not a slow query.
+                code = RelationalErrorCodes.DbUnreachable;
+            }
+
             SqlServerErrorMapper.Log(logger, ex, code, context.ConnectionId);
             await CloseAsync(connection, secret).ConfigureAwait(false);
             deadline.Dispose();
