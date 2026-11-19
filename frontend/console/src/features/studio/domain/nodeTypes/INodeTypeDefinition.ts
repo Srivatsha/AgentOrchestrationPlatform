@@ -15,7 +15,7 @@ import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
  * what is, in this graph model, always a flat string-keyed property bag.
  */
 export interface JsonSchemaProperty {
-  readonly type: 'string' | 'number' | 'enum';
+  readonly type: 'string' | 'number' | 'enum' | 'object' | 'array' | 'boolean';
   readonly title: string;
   readonly required?: boolean;
   readonly default?: string;
@@ -48,6 +48,12 @@ export interface JsonSchemaProperty {
   readonly bindable?: boolean;
   /** Render a multi-line text area (for values that hold several lines, such as transform.set's Fields). */
   readonly multiline?: boolean;
+  /**
+   * Marks a text property whose value is JSON: 'json' (a JSON object, for example Map Data's Mapping) or 'jsonSchema'
+   * (a JSON Schema object, for example Map Data's OutputSchemaJson). The editor then checks the syntax as you type
+   * and, for a schema, offers the property-list form. The server re-validates both when the workflow is saved.
+   */
+  readonly format?: 'json' | 'jsonSchema';
   /** True when this property names a Credential Broker scope: the editor offers Credential assets here (and only here) and fills in the asset's scope name. The secret is never shown or substituted. */
   readonly credentialScope?: boolean;
   /**
@@ -81,6 +87,17 @@ export interface NodeValidationContext {
    * rather than guessed; the server's promotion gate is the authority either way.
    */
   readonly agentVersionPins?: ReadonlyMap<string, AgentPinStatus>;
+  /**
+   * The input and output schemas of each pinned agent version, keyed by lower-case agentVersionId (build-agent-contracts).
+   * Absent, or a version missing from the map, means "not known yet": the type checks that need a schema are skipped.
+   */
+  readonly agentContracts?: ReadonlyMap<string, AgentContract>;
+}
+
+/** The contract of one agent version as the catalog serves it: the schemas as JSON text, null when the version declares none. */
+export interface AgentContract {
+  readonly inputSchemaJson: string | null;
+  readonly outputSchemaJson: string | null;
 }
 
 /**
