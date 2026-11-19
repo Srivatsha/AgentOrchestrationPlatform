@@ -1,40 +1,39 @@
 // File: SinkBackedEvidenceStore.cs
-// The part 1 IBrowserEvidenceStore: stores a screenshot through the Toolkit's artifact sink port (the same path the definition engine's large results take: run scope,
-// encrypted, quota-checked, retained and purged with the run). The artifact store accepts only application/json until the part 2 migration (BE-C38), so the image is wrapped
-// as {"columns":[],"records":[],"truncated":false,"screenshot":{"format","bytesBase64"}}: read_artifact finds no records in it, and the document is served as JSON, never as an
-// image that a browser could render from our origin. Part 2 replaces this with image content types. A quota or backend failure comes back as a code, never a throw.
+// The IBrowserEvidenceStore of the Runner: stores screenshots, traces and downloads through the Toolkit's binary artifact sink port (the same path every large result takes:
+// run scope, encrypted, quota-checked, retained and purged with the run; content type from the kind and the signature checked by the writer, BE-C34, BE-C38). A quota or
+// backend failure comes back as a code, never a throw. The kind fixes the content type: png and jpeg images, the trace zip, and opaque bytes for a download.
 
-using System.Text.Json;
 using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.BrowserEngine.Application.Execution;
 
 namespace AgentPlatform.BrowserEngine.Infrastructure.Runtime;
 
-/// <summary>Stores screenshots as run-scoped JSON artifacts.</summary>
+/// <summary>Stores browser evidence and downloads as artifacts.</summary>
 public sealed class SinkBackedEvidenceStore : IBrowserEvidenceStore
 {
-    private readonly IResultArtifactSink _sink;
+    private readonly IBinaryArtifactSink _sink;
 
-    /// <summary>Creates the store.</summary>
-    /// <param name="sink">The Runner's artifact sink.</param>
-    public SinkBackedEvidenceStore(IResultArtifactSink sink) => _sink = sink;
+    /// <summary>Creates the store over the binary sink.</summary>
+    /// <param name="sink">The artifact sink of the run.</param>
+    public SinkBackedEvidenceStore(IBinaryArtifactSink sink) => _sink = sink;
 
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Build the canonical JSON document around the base64 image (a 16 MiB image becomes about 21 MiB, which the artifact limit may refuse: then the code comes back).
-    /// 2. Hand it to the sink in the run's scope with zero records.
+    /// 1. Map the kind to its content type (image/png, image/jpeg, application/zip, application/octet-stream).
+    /// 2. Hand the bytes to the sink in the run's scope; it checks the type, the signature and the quotas.
+    /// 3. Return the artifact id or the sink's code.
     /// </remarks>
-    public async Task<BrowserEvidenceResult> StoreScreenshotAsync(BrowserEvidenceScope scope, byte[] image, bool jpeg, CancellationToken cancellationToken)
+    public async Task<BrowserEvidenceResult> StoreAsync(BrowserEvidenceScope scope, BrowserArtifactKind kind, byte[] content, CancellationToken cancellationToken)
     {
-        var document = JsonSerializer.SerializeToUtf8Bytes(new
+        var contentType = kind switch
         {
-            columns = Array.Empty<string>(),
-            records = Array.Empty<string>(),
-            truncated = false,
-            screenshot = new { format = jpeg ? "jpeg" : "png", bytesBase64 = Convert.ToBase64String(image) },
-        });
-        var result = await _sink.WriteAsync(new ArtifactSinkScope(scope.TenantId, scope.RunId, scope.NodeId, scope.ToolVersionId), document, 0, cancellationToken).ConfigureAwait(false);
+            BrowserArtifactKind.Png => "image/png",
+            BrowserArtifactKind.Jpeg => "image/jpeg",
+            BrowserArtifactKind.TraceZip => "application/zip",
+            _ => "application/octet-stream",
+        };
+        var result = await _sink.WriteBinaryAsync(new ArtifactSinkScope(scope.TenantId, scope.RunId, scope.NodeId, scope.ToolVersionId), contentType, content, cancellationToken).ConfigureAwait(false);
         return new BrowserEvidenceResult(result.ArtifactId, result.UnavailableCode);
     }
 }

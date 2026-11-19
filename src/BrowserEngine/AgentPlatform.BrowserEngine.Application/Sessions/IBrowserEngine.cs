@@ -31,7 +31,29 @@ public enum BrowserKind
 /// <param name="MaxPages">The most pages the session may hold (BE-C13).</param>
 public sealed record BrowserLaunchRequest(
     string SessionLabel, string ProfileDirectory, string ProxyHost, int ProxyPort, string ProxyUsername, string ProxyPassword, BrowserKind Kind, bool Headed, bool AcceptDownloads,
-    BrowserEgressPolicy Policy, EgressObserver Observer, int MaxPages);
+    BrowserEgressPolicy Policy, EgressObserver Observer, int MaxPages, BrowserSessionHooks? Hooks = null);
+
+/// <summary>The evidence settings of the connection revision (BE-C32): screenshot on failure (default on), per step (off), trace (off). Never set from tool arguments.</summary>
+/// <param name="ScreenshotOnFailure">Take a (masked) screenshot when a command fails.</param>
+/// <param name="ScreenshotPerStep">Take a (masked) screenshot after every command.</param>
+/// <param name="Trace">Record a Playwright trace until the first secure typing (BE-C30).</param>
+public sealed record BrowserEvidenceSettings(bool ScreenshotOnFailure = true, bool ScreenshotPerStep = false, bool Trace = false);
+
+/// <summary>What a session needs from the platform while it runs: where its evidence and downloads are stored, the audit of downloads, and the limits that only the platform knows.</summary>
+public sealed class BrowserSessionHooks
+{
+    /// <summary>Gets the evidence settings.</summary>
+    public BrowserEvidenceSettings Evidence { get; init; } = new();
+
+    /// <summary>Gets the store function for screenshots, traces and downloads; null disables evidence and downloads.</summary>
+    public Func<Execution.BrowserArtifactKind, byte[], CancellationToken, Task<Execution.BrowserEvidenceResult>>? StoreArtifact { get; init; }
+
+    /// <summary>Gets the audit of a stored or refused download (artifact id, size, source host, reason).</summary>
+    public Func<Guid?, long, string, string?, Task>? DownloadAudit { get; init; }
+
+    /// <summary>Gets the per-session byte budget through the proxy (BE-C44); 0 means the default 256 MiB.</summary>
+    public long ByteBudget { get; init; }
+}
 
 /// <summary>Launches browser sessions.</summary>
 public interface IBrowserEngine

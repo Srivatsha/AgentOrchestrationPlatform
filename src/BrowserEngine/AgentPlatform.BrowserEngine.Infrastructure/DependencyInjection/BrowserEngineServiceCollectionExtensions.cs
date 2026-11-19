@@ -66,6 +66,8 @@ public static class BrowserEngineServiceCollectionExtensions
         services.TryAddSingleton<IBrowserHostResolver, SystemBrowserHostResolver>();
         services.TryAddSingleton<IBrowserSessionAudit, LoggingBrowserSessionAudit>();
         services.TryAddSingleton<IBrowserEvidenceStore, SinkBackedEvidenceStore>();
+        services.TryAddSingleton<IFreeMemoryProbe, SystemFreeMemoryProbe>();
+        services.TryAddSingleton<ISecureTextHostGateProvider, StartHostGateProvider>(); // the interim allowed-host source; the wizard's credential-host policy replaces this one registration
         services.AddSingleton<BrowserEngineRegistration>(sp => new BrowserEngineRegistration(
             sp.GetRequiredService<IBrowserEngine>(), sp.GetRequiredService<BrowserEngineOptions>(), name => Environment.GetEnvironmentVariable(name), sp.GetRequiredService<ILogger<BrowserEngineRegistration>>()));
         services.AddSingleton<BrowserSessionService>();

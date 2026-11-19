@@ -30,6 +30,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
     private readonly BrowserEngineOptions _options;
     private readonly BrowserEnvironment _environment;
     private readonly IBrowserSessionAudit _audit;
+    private readonly IFreeMemoryProbe _memory;
     private readonly ILogger<BrowserSessionService> _logger;
 
     /// <summary>Creates the service.</summary>
@@ -44,8 +45,9 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
     /// <param name="logger">Logger (ids and codes only).</param>
     public BrowserSessionService(
         IBrowserEngine engine, IBrowserHostResolver resolver, BrowserAddressClassifier classifier, BrowserSessionRegistry registry, BrowserCapacityLimiter limiter,
-        BrowserEngineOptions options, BrowserEnvironment environment, IBrowserSessionAudit audit, ILogger<BrowserSessionService> logger)
+        BrowserEngineOptions options, BrowserEnvironment environment, IBrowserSessionAudit audit, ILogger<BrowserSessionService> logger, IFreeMemoryProbe? memory = null)
     {
+        _memory = memory ?? new SystemFreeMemoryProbe();
         _engine = engine;
         _resolver = resolver;
         _classifier = classifier;
@@ -71,19 +73,27 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
     /// <param name="kind">The browser kind.</param>
     /// <param name="policy">The session's egress policy.</param>
     /// <param name="acceptDownloads">Whether downloads are on.</param>
+    /// <param name="hooks">Evidence settings, the store and download audit functions of the run, and the byte budget; null for none.</param>
+    /// <param name="auditContext">Who and where the engine audit events belong (the outbound refusals of this session use it).</param>
     /// <param name="cancellationToken">Cancels the launch.</param>
     /// <returns>The registered session; null when a capacity limit was reached (BROWSER_BUSY, nothing was started).</returns>
     /// <exception cref="BrowserEngineException">The launch failed; only a stable code.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Reserve a launch slot under the per-Runner, per-tenant and per-run limits; none means null (BROWSER_BUSY).
+    /// 1. Refuse (null, BROWSER_BUSY, nothing started) when the free memory is under the floor; reserve a launch slot under the per-Runner, per-tenant and per-run limits; none means null too.
     /// 2. Create a fresh random profile folder under the work root, start the session's proxy (own credential), and launch the engine.
     /// 3. On any failure stop the proxy, delete the folder and release the slot, then rethrow.
     /// 4. Register the session under a new 128-bit handle, release the slot, and record the open.
     /// </remarks>
     public async Task<OpenedBrowserSession?> OpenAsync(
-        BrowserSessionBinding binding, Guid revisionId, string nodeId, BrowserSessionMode mode, BrowserKind kind, BrowserEgressPolicy policy, bool acceptDownloads, CancellationToken cancellationToken)
+        BrowserSessionBinding binding, Guid revisionId, string nodeId, BrowserSessionMode mode, BrowserKind kind, BrowserEgressPolicy policy, bool acceptDownloads, BrowserSessionHooks? hooks, BrowserAuditContext auditContext, CancellationToken cancellationToken)
     {
+        if (_options.MinFreeMemoryMegabytes > 0 && _memory.FreeMegabytes() < _options.MinFreeMemoryMegabytes)
+        {
+            _logger.LogWarning("Browser launch refused for run {RunId}: free memory is under the floor.", binding.RunId);
+            return null;
+        }
+
         using var reservation = _limiter.TryReserve(binding.TenantId, binding.RunId);
         if (reservation is null)
         {
@@ -96,7 +106,10 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         Directory.CreateDirectory(profile);
         var observer = new EgressObserver();
         observer.FirstRefusalOfHost += (host, reason) =>
+        {
             _logger.LogInformation("Browser session {Session} refused outbound requests to host {Host} ({Reason}); further refusals of this host are only counted.", label, host, reason);
+            _ = RecordOutboundRefusalAsync(new BrowserOutboundRefusal(auditContext, label, host, reason)); // once per session and host (BE-C56)
+        };
         var proxy = new BrowserEgressProxy(policy, _resolver, _classifier, observer, _logger);
         IBrowserSession session;
         try
@@ -104,7 +117,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
             proxy.Start();
             var headed = _options.Headed && _environment.AllowsHeaded;
             session = await _engine.LaunchAsync(
-                new BrowserLaunchRequest(label, profile, "127.0.0.1", proxy.Port, proxy.Username, proxy.Password, kind, headed, acceptDownloads, policy, observer, _options.EffectivePagesPerSession()),
+                new BrowserLaunchRequest(label, profile, "127.0.0.1", proxy.Port, proxy.Username, proxy.Password, kind, headed, acceptDownloads, policy, observer, _options.EffectivePagesPerSession(), hooks is null ? new BrowserSessionHooks { ByteBudget = _options.EffectiveSessionByteBudget() } : hooks),
                 cancellationToken).ConfigureAwait(false);
         }
         catch
@@ -127,6 +140,19 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         }
 
         return new OpenedBrowserSession(entry);
+    }
+
+    /// <summary>Writes the coalesced outbound-refusal audit event; a failure is logged by type and never reaches the page or the step.</summary>
+    private async Task RecordOutboundRefusalAsync(BrowserOutboundRefusal refusal)
+    {
+        try
+        {
+            await _audit.OutboundRefusedAsync(refusal).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("An outbound refusal audit record failed ({FailureType}).", ex.GetType().Name);
+        }
     }
 
     /// <summary>Closes one session by handle (a no-op when it is already gone).</summary>

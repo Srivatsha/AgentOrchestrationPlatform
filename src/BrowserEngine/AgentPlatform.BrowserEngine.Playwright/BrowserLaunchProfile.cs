@@ -48,6 +48,7 @@ public static class BrowserLaunchProfile
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         "--disable-features=OptimizationHints,MediaRouter,DialMediaRouteProvider,Translate,AutofillServerCommunication,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,Prerender2,SpeculationRulesPrefetchProxy,NetworkPrediction",
+        "--js-flags=--max-old-space-size=768", // BE-C44: a page that allocates without limit crashes its renderer (reported as BROWSER_RESOURCE_LIMIT) instead of exhausting the Runner
         "--no-first-run",
         "--no-default-browser-check",
     };

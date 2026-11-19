@@ -87,6 +87,9 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
         {
             Register(page);
         }
+
+        _observer.ByteBudget = Hooks.ByteBudget > 0 ? Hooks.ByteBudget : 256L * 1024 * 1024;
+        await StartTraceAsync().ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -98,9 +101,31 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     /// </remarks>
     public async Task<BrowserCommandResult> ExecuteAsync(BrowserCommand command, CancellationToken cancellationToken)
     {
+        var result = await ExecuteCoreAsync(command, cancellationToken).ConfigureAwait(false);
+        if (_closed || result.ErrorCode == BrowserErrorCodes.SessionLost)
+        {
+            return result;
+        }
+
+        if (_request.AcceptDownloads && command is ClickCommand)
+        {
+            await Task.Delay(400, CancellationToken.None).ConfigureAwait(false); // a click that starts a download raises the event just after it returns
+        }
+
+        return await WithEvidenceAsync(command, result).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs one command with its hard deadline and error mapping (the evidence is added by <see cref="ExecuteAsync"/>).</summary>
+    private async Task<BrowserCommandResult> ExecuteCoreAsync(BrowserCommand command, CancellationToken cancellationToken)
+    {
         if (_closed)
         {
             return BrowserCommandResult.Fail(BrowserErrorCodes.SessionLost);
+        }
+
+        if (_resourceLimit || _observer.BudgetExceeded)
+        {
+            return BrowserCommandResult.Fail(BrowserErrorCodes.ResourceLimit);
         }
 
         var refusalsBefore = _observer.RefusedTotal;
@@ -141,6 +166,7 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
             return;
         }
 
+        await StopTraceChunkAsync().ConfigureAwait(false); // a trace still running is stored, never lost (no secure value was typed while it ran, BE-C30)
         _closed = true;
         try
         {
@@ -216,6 +242,12 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
         }
 
         page.Dialog += OnDialog;
+        page.Crash += OnPageCrashed;
+        if (_request.AcceptDownloads)
+        {
+            page.Download += OnDownload;
+        }
+
         page.FileChooser += (_, _) => { /* a listener that never sets files cancels the chooser (BE-C43) */ };
         page.Close += OnPageClosed;
         page.FrameNavigated += OnFrameNavigated;

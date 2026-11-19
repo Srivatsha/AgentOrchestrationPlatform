@@ -293,6 +293,11 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
                 }
 
                 _observer.AddBytes(read);
+                if (_observer.BudgetExceeded)
+                {
+                    return; // BE-C44: the session passed its byte budget; the tunnel closes and the session is ended with BROWSER_RESOURCE_LIMIT
+                }
+
                 await to.WriteAsync(buffer.AsMemory(0, read), _stop.Token).ConfigureAwait(false);
             }
         }

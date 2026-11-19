@@ -17,8 +17,9 @@ namespace AgentPlatform.BrowserEngine.Application.Execution;
 /// <param name="StartHost">The normalised host of the start URL.</param>
 /// <param name="OutboundHosts">The outbound host list: the start host plus the listed hosts, exact names and leading-dot suffixes.</param>
 /// <param name="Mode">Per run (default) or per node.</param>
-/// <param name="AcceptDownloads">Whether downloads are on (part 2; default false).</param>
-public sealed record BrowserConnectionSettings(string StartUrl, string StartHost, IReadOnlyList<string> OutboundHosts, BrowserSessionMode Mode, bool AcceptDownloads)
+/// <param name="AcceptDownloads">Whether downloads are on (default false).</param>
+/// <param name="Evidence">The evidence settings (BE-C32): screenshot on failure (on), per step (off), trace (off).</param>
+public sealed record BrowserConnectionSettings(string StartUrl, string StartHost, IReadOnlyList<string> OutboundHosts, BrowserSessionMode Mode, bool AcceptDownloads, BrowserEvidenceSettings Evidence)
 {
     private const int MaxHosts = 50;
 
@@ -44,6 +45,9 @@ public sealed record BrowserConnectionSettings(string StartUrl, string StartHost
         var hosts = new List<string> { start.Host.Text };
         var mode = BrowserSessionMode.PerRun;
         var downloads = false;
+        var onFailure = true;
+        var perStep = false;
+        var trace = false;
         if (!string.IsNullOrWhiteSpace(parametersJson))
         {
             JsonObject? parameters;
@@ -82,11 +86,11 @@ public sealed record BrowserConnectionSettings(string StartUrl, string StartHost
             if (parameters["sessionMode"] is { } modeNode)
             {
                 var text = modeNode is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-                if (text == "perNode")
+                if (text is "perNode" or "node")
                 {
                     mode = BrowserSessionMode.PerNode;
                 }
-                else if (text != "perRun")
+                else if (text is not ("perRun" or "run"))
                 {
                     return false;
                 }
@@ -96,9 +100,31 @@ public sealed record BrowserConnectionSettings(string StartUrl, string StartHost
             {
                 downloads = accept;
             }
+
+            if (!ReadFlag(parameters, "screenshotOnFailure", ref onFailure) || !ReadFlag(parameters, "screenshotPerStep", ref perStep) || !ReadFlag(parameters, "trace", ref trace))
+            {
+                return false; // a flag that is not a boolean fails closed
+            }
         }
 
-        settings = new BrowserConnectionSettings(baseUrl!.Trim(), start.Host.Text, hosts, mode, downloads);
+        settings = new BrowserConnectionSettings(baseUrl!.Trim(), start.Host.Text, hosts, mode, downloads, new BrowserEvidenceSettings(onFailure, perStep, trace));
         return true;
+    }
+
+    /// <summary>Reads an optional boolean property; false means the property exists but is not a boolean.</summary>
+    private static bool ReadFlag(JsonObject parameters, string name, ref bool value)
+    {
+        if (!parameters.TryGetPropertyValue(name, out var node) || node is null)
+        {
+            return true;
+        }
+
+        if (node is JsonValue v && v.TryGetValue<bool>(out var flag))
+        {
+            value = flag;
+            return true;
+        }
+
+        return false;
     }
 }

@@ -83,6 +83,27 @@ public static class BrowserErrorCodes
     /// <summary>The session's audit record could not be written (part 2).</summary>
     public const string AuditFailed = "BROWSER_AUDIT_FAILED";
 
+    /// <summary>The page the secure value would be typed into is not on the allowed host list, is not https, or could not be read (BE-C19).</summary>
+    public const string SecureTextHostNotAllowed = "SECURE_TEXT_HOST_NOT_ALLOWED";
+
+    /// <summary>The element is in a frame of another or an opaque origin (BE-C19).</summary>
+    public const string SecureTextFrameNotAllowed = "SECURE_TEXT_FRAME_NOT_ALLOWED";
+
+    /// <summary>The element is not a password input (password field) or a text-like input (username field) (BE-C20).</summary>
+    public const string SecureTextTargetNotAllowed = "SECURE_TEXT_TARGET_NOT_ALLOWED";
+
+    /// <summary>The fixed secure reference does not name the tool's pinned credential scope (BE-C18).</summary>
+    public const string SecureTextScopeMismatch = "SECURE_TEXT_SCOPE_MISMATCH";
+
+    /// <summary>The credential for a secure text step could not be checked out; nothing was typed.</summary>
+    public const string CredentialUnavailable = "CREDENTIAL_UNAVAILABLE";
+
+    /// <summary>A file reference is not an artifact of this run (or does not exist): one answer for every case (BE-C43).</summary>
+    public const string UploadNotFound = "UPLOAD_NOT_FOUND";
+
+    /// <summary>A download is larger than 16 MiB; it was cancelled and deleted (BE-C36).</summary>
+    public const string DownloadTooLarge = "DOWNLOAD_TOO_LARGE";
+
     /// <summary>Gets the fixed model-safe text of a code.</summary>
     /// <param name="code">The code.</param>
     /// <returns>The text; an unknown code gets the generic action-failed text.</returns>
@@ -112,6 +133,13 @@ public static class BrowserErrorCodes
         UploadNotAvailable => "File upload is not available in this release, so nothing was sent.",
         ScreenshotFailed => "The screenshot could not be taken.",
         AuditFailed => "The browser session could not be recorded in the audit trail, so nothing was run.",
+        SecureTextHostNotAllowed => "The secure value is not typed into this page: its address is not on the allowed list for this credential. Nothing was typed.",
+        SecureTextFrameNotAllowed => "The secure value is not typed into a frame from another origin. Nothing was typed.",
+        SecureTextTargetNotAllowed => "The secure value is not typed into this kind of field. Nothing was typed.",
+        SecureTextScopeMismatch => "This tool's secure text does not name its connection's credential scope, so nothing was run.",
+        CredentialUnavailable => "The credential for this tool could not be checked out, so nothing was typed.",
+        UploadNotFound => "A file to upload was not found among this run's stored files, so nothing was sent.",
+        DownloadTooLarge => "A download was larger than the limit and was discarded.",
         ActionFailed => "The browser action failed.",
         _ => "The browser action failed for an unknown reason.",
     };

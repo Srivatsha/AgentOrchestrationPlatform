@@ -33,6 +33,10 @@ internal sealed partial class PlaywrightBrowserSession
                 return await WaitForPageLoadAsync(wait).ConfigureAwait(false);
             case ClickCommand click:
                 return await ClickAsync(click, refusalsBefore).ConfigureAwait(false);
+            case SecureTypeCommand secureType:
+                return await SecureTypeAsync(secureType, refusalsBefore, ct).ConfigureAwait(false);
+            case UploadFilesCommand upload:
+                return await UploadAsync(upload, refusalsBefore, ct).ConfigureAwait(false);
             case TypeIntoCommand typeInto:
                 return await TypeIntoAsync(typeInto, refusalsBefore).ConfigureAwait(false);
             case SetTextCommand setText:

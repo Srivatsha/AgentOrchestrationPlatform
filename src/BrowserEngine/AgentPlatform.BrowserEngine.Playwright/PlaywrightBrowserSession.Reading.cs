@@ -18,9 +18,6 @@ namespace AgentPlatform.BrowserEngine.Playwright;
 
 internal sealed partial class PlaywrightBrowserSession
 {
-    /// <summary>True for an input element of type password; a constant script.</summary>
-    private const string IsPasswordScript = "el => el instanceof HTMLInputElement && el.type === 'password'";
-
     /// <summary>Reads the header row and body rows of a table (or the first table inside the target); a constant script, no argument.</summary>
     private const string ReadTableScript =
         "table => { const clean = s => (s ?? '').replace(/\\s+/g, ' ').trim().slice(0, 1000); " +
@@ -30,7 +27,7 @@ internal sealed partial class PlaywrightBrowserSession
         "else if (rows[0].cells.length > 0 && Array.from(rows[0].cells).every(c => c.tagName === 'TH')) headerRow = rows[0]; " +
         "const headers = headerRow ? Array.from(headerRow.cells).map(c => clean(c.innerText)) : []; " +
         "const body = rows.filter(r => r !== headerRow && !(t.tHead && t.tHead.contains(r)) && !(t.tFoot && t.tFoot.contains(r))); " +
-        "const isSecret = c => !!c.querySelector('input[type=password]'); " +
+        "const isSecret = c => !!c.querySelector('input[type=password],[data-ap-secure]'); " +
         "return { ok: true, headers, rows: body.map(r => Array.from(r.cells).map(c => isSecret(c) ? '' : clean(c.innerText))) }; }";
 
     /// <summary>Reads an element's text (inner text when hidden text is ignored, else text content).</summary>
@@ -44,7 +41,7 @@ internal sealed partial class PlaywrightBrowserSession
         var page = await CurrentPageAsync().ConfigureAwait(false);
         await SettleAsync(page, command.Wait, command.TimeoutMs).ConfigureAwait(false);
         var locator = Locate(page, command.Target);
-        if (await IsPasswordAsync(locator, command.TimeoutMs).ConfigureAwait(false))
+        if (await IsSecureTargetAsync(locator, command.TimeoutMs).ConfigureAwait(false))
         {
             return BrowserCommandResult.Fail(BrowserErrorCodes.ReadBackRefused);
         }
@@ -71,7 +68,7 @@ internal sealed partial class PlaywrightBrowserSession
         var locator = Locate(page, command.Target);
         if (command.Attribute.Equals("value", StringComparison.OrdinalIgnoreCase) || command.Attribute.Equals("defaultValue", StringComparison.OrdinalIgnoreCase))
         {
-            if (await IsPasswordAsync(locator, command.TimeoutMs).ConfigureAwait(false))
+            if (await IsSecureTargetAsync(locator, command.TimeoutMs).ConfigureAwait(false))
             {
                 return BrowserCommandResult.Fail(BrowserErrorCodes.ReadBackRefused);
             }
@@ -297,13 +294,29 @@ internal sealed partial class PlaywrightBrowserSession
         await SettleAsync(page, command.Wait, command.TimeoutMs).ConfigureAwait(false);
         var type = command.Jpeg ? ScreenshotType.Jpeg : ScreenshotType.Png;
         byte[] bytes;
+        List<ILocator> masks;
+        try
+        {
+            masks = await BuildMasksAsync(page).ConfigureAwait(false); // BE-C31: always masked; when the mask cannot be built there is no screenshot
+        }
+        catch (PlaywrightException)
+        {
+            return BrowserCommandResult.Fail(BrowserErrorCodes.ScreenshotFailed);
+        }
+
         if (command.Target is null)
         {
-            bytes = await page.ScreenshotAsync(new PageScreenshotOptions { FullPage = command.FullPage, Type = type, Timeout = command.TimeoutMs }).ConfigureAwait(false);
+            bytes = await page.ScreenshotAsync(new PageScreenshotOptions { FullPage = command.FullPage, Type = type, Timeout = command.TimeoutMs, Mask = masks }).ConfigureAwait(false);
         }
         else
         {
-            bytes = await Locate(page, command.Target).ScreenshotAsync(new LocatorScreenshotOptions { Type = type, Timeout = command.TimeoutMs }).ConfigureAwait(false);
+            var locator = Locate(page, command.Target);
+            if (await IsSecureTargetAsync(locator, command.TimeoutMs).ConfigureAwait(false))
+            {
+                return BrowserCommandResult.Fail(BrowserErrorCodes.ReadBackRefused); // BE-C31: a screenshot of a secure element itself is refused
+            }
+
+            bytes = await locator.ScreenshotAsync(new LocatorScreenshotOptions { Type = type, Timeout = command.TimeoutMs, Mask = masks }).ConfigureAwait(false);
         }
 
         if (bytes.Length == 0 || bytes.Length > BrowserLimits.MaxScreenshotBytes || !HasImageMagic(bytes, command.Jpeg))
@@ -319,21 +332,4 @@ internal sealed partial class PlaywrightBrowserSession
         jpeg
             ? bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF
             : bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
-
-    /// <summary>Tells whether the target is a password input (its value is never read back).</summary>
-    private static async Task<bool> IsPasswordAsync(ILocator locator, int timeoutMs)
-    {
-        try
-        {
-            return await locator.EvaluateAsync<bool>(IsPasswordScript, null, new LocatorEvaluateOptions { Timeout = timeoutMs }).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-            throw;
-        }
-        catch (PlaywrightException ex) when (ex.Message.Contains("strict mode violation", StringComparison.OrdinalIgnoreCase))
-        {
-            throw;
-        }
-    }
 }

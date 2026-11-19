@@ -51,4 +51,10 @@ public sealed class EgressObserver
     /// <summary>Adds relayed bytes.</summary>
     /// <param name="count">The byte count.</param>
     public void AddBytes(long count) => Interlocked.Add(ref _bytes, count);
+
+    /// <summary>Gets or sets the per-session byte budget (BE-C44); once the relayed bytes pass it, the proxy closes tunnels and the session reports BROWSER_RESOURCE_LIMIT.</summary>
+    public long ByteBudget { get; set; } = long.MaxValue;
+
+    /// <summary>Gets whether the relayed bytes passed the budget.</summary>
+    public bool BudgetExceeded => Interlocked.Read(ref _bytes) > ByteBudget;
 }

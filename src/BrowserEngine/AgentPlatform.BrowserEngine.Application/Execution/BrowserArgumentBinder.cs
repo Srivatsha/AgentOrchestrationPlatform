@@ -27,12 +27,19 @@ namespace AgentPlatform.BrowserEngine.Application.Execution;
 /// <param name="TimeoutMs">The time budget of the first navigation.</param>
 public sealed record OpenBrowserRequest(string Url, BrowserKind Kind, bool CloseOnFinish, int TimeoutMs);
 
-/// <summary>The result of binding: a command or open request, or a refusal code.</summary>
+/// <summary>What upload_file asks for (the references are not resolved yet).</summary>
+/// <param name="Target">The file input, or null for the page's single file input.</param>
+/// <param name="FileRefs">The artifact ids as text (1 to 10).</param>
+/// <param name="TimeoutMs">The time budget.</param>
+/// <param name="Wait">The page-load wait after the upload.</param>
+public sealed record UploadRequest(BrowserTarget? Target, IReadOnlyList<string> FileRefs, int TimeoutMs, LoadWait Wait);
+
+/// <summary>The result of binding: a command, an open request, a secure text request or an upload request, or a refusal code.</summary>
 /// <param name="SessionId">The session handle the call named, or null (the run's only session is used).</param>
 /// <param name="Command">The command to run on a session, or null.</param>
 /// <param name="Open">The open request, or null.</param>
 /// <param name="ErrorCode">The refusal code, or null when binding succeeded.</param>
-public sealed record BoundBrowserCall(string? SessionId, BrowserCommand? Command, OpenBrowserRequest? Open, string? ErrorCode)
+public sealed record BoundBrowserCall(string? SessionId, BrowserCommand? Command, OpenBrowserRequest? Open, string? ErrorCode, SecureTextRequest? Secure = null, UploadRequest? Upload = null)
 {
     /// <summary>True when binding succeeded.</summary>
     public bool IsOk => ErrorCode is null;
@@ -63,7 +70,7 @@ public static class BrowserArgumentBinder
         ["close_tab"] = new[] { "tabId" },
         ["get_page_url"] = Array.Empty<string>(),
         ["handle_dialog"] = new[] { "action", "promptText", "timeoutMs" },
-        ["upload_file"] = new[] { "fileRefs", "timeoutMs" },
+        ["upload_file"] = new[] { "fileRefs", "timeoutMs", "target" },
         ["wait_for_page_load"] = new[] { "state", "timeoutMs" },
         ["click"] = new[] { "clickType", "mouseButton", "keyModifiers", "verifyOutcome" }.Concat(CommonElementKeys).ToArray(),
         ["type_into"] = new[] { "text", "secureTextRef", "clearField", "clickBeforeTyping", "inputMode" }.Concat(CommonElementKeys).ToArray(),
@@ -106,6 +113,12 @@ public static class BrowserArgumentBinder
             return BoundBrowserCall.Refuse(BrowserErrorCodes.InvalidArguments);
         }
 
+        // BE-C18: a secure reference comes ONLY from the tool's fixed parameters; one in the model's arguments (for any operation) is refused before anything is merged.
+        if (args!.ContainsKey("secureTextRef") || fixedValues!.ContainsKey("sessionId"))
+        {
+            return BoundBrowserCall.Refuse(BrowserErrorCodes.InvalidArguments);
+        }
+
         foreach (var pair in fixedValues!)
         {
             args![pair.Key] = pair.Value?.DeepClone();
@@ -122,9 +135,17 @@ public static class BrowserArgumentBinder
             args.Remove("sessionId");
         }
 
-        if (args.ContainsKey("secureTextRef"))
+        (string Scope, string Field)? secureRef = null;
+        if (args.TryGetPropertyValue("secureTextRef", out var secureNode))
         {
-            return BoundBrowserCall.Refuse(operationKey == "type_into" ? BrowserErrorCodes.SecureTextNotAvailable : BrowserErrorCodes.InvalidArguments);
+            // BE-C28: only type_into resolves a secure reference, and it carries no literal text beside it.
+            if (operationKey != "type_into" || args.ContainsKey("text") || !TryReadSecureRef(secureNode, out var parsedRef))
+            {
+                return BoundBrowserCall.Refuse(BrowserErrorCodes.InvalidArguments);
+            }
+
+            secureRef = parsedRef;
+            args.Remove("secureTextRef");
         }
 
         var allowed = AllowedKeys[operationKey];
@@ -133,7 +154,7 @@ public static class BrowserArgumentBinder
             return BoundBrowserCall.Refuse(BrowserErrorCodes.InvalidArguments);
         }
 
-        var reader = new ArgumentReader(args, defaultTimeoutMs, maxTimeoutMs);
+        var reader = new ArgumentReader(args, defaultTimeoutMs, maxTimeoutMs) { SecureRef = secureRef };
         var bound = BindOperation(operationKey, reader);
         if (reader.Error is not null)
         {
@@ -141,6 +162,30 @@ public static class BrowserArgumentBinder
         }
 
         return bound with { SessionId = sessionId };
+    }
+
+    /// <summary>Reads the fixed secure reference: an object with credentialScope (a string) and an optional field (username or password).</summary>
+    private static bool TryReadSecureRef(JsonNode? node, out (string Scope, string Field) secureRef)
+    {
+        secureRef = default;
+        if (node is not JsonObject obj || obj.Any(p => p.Key is not ("credentialScope" or "field")))
+        {
+            return false;
+        }
+
+        if (obj["credentialScope"] is not JsonValue scopeValue || !scopeValue.TryGetValue<string>(out var scope) || string.IsNullOrWhiteSpace(scope) || scope.Length > 100)
+        {
+            return false;
+        }
+
+        var field = "password";
+        if (obj["field"] is { } fieldNode && !(fieldNode is JsonValue fieldValue && fieldValue.TryGetValue<string>(out field!) && field is "username" or "password"))
+        {
+            return false;
+        }
+
+        secureRef = (scope, field);
+        return true;
     }
 
     /// <summary>Binds the operation-specific values.</summary>
@@ -184,7 +229,7 @@ public static class BrowserArgumentBinder
                 }
 
             case "upload_file":
-                return r.Fail(BrowserErrorCodes.UploadNotAvailable);
+                return r.OkUpload(r.Target(required: false), r.StringList("fileRefs", 10, 64), r.Timeout(), r.Wait());
             case "wait_for_page_load":
                 {
                     var state = r.OptionalEnum("state", "complete", "interactive", "complete");
@@ -212,6 +257,11 @@ public static class BrowserArgumentBinder
                     if (r.OptionalEnum("inputMode", "simulate", "simulate", "hardware") == "hardware")
                     {
                         return r.Fail(BrowserErrorCodes.InvalidArguments);
+                    }
+
+                    if (r.SecureRef is { } secure)
+                    {
+                        return r.OkSecure(new SecureTextRequest(target!, secure.Scope, secure.Field, r.Timeout(), r.Wait()));
                     }
 
                     var text = r.RequiredString("text", MaxTextLength, allowEmpty: true);
@@ -389,6 +439,16 @@ public static class BrowserArgumentBinder
             return BoundBrowserCall.Refuse(code);
         }
 
+        /// <summary>The fixed secure reference (credential scope and field) of a type_into step, or null.</summary>
+        public (string Scope, string Field)? SecureRef { get; init; }
+
+        /// <summary>Wraps a secure text request as a success.</summary>
+
+        public BoundBrowserCall OkSecure(SecureTextRequest request) => Error is null ? new BoundBrowserCall(null, null, null, null, request) : BoundBrowserCall.Refuse(Error);
+
+        /// <summary>Wraps an upload request as a success.</summary>
+        public BoundBrowserCall OkUpload(BrowserTarget? target, IReadOnlyList<string> refs, int timeoutMs, LoadWait wait) => Error is null ? new BoundBrowserCall(null, null, null, null, null, new UploadRequest(target, refs, timeoutMs, wait)) : BoundBrowserCall.Refuse(Error);
+
         /// <summary>Wraps a command or open request as a success.</summary>
         public BoundBrowserCall Ok(BrowserCommand? command, OpenBrowserRequest? open = null) => Error is null ? new BoundBrowserCall(null, command, open, null) : BoundBrowserCall.Refuse(Error);
 
@@ -534,6 +594,18 @@ public static class BrowserArgumentBinder
                 }
             }
             else if (Raw("keyModifiers") is not null)
+            {
+                Error ??= BrowserErrorCodes.InvalidArguments;
+            }
+
+            return list;
+        }
+
+        /// <summary>Reads a required array of one to <paramref name="maxItems"/> short strings.</summary>
+        public IReadOnlyList<string> StringList(string key, int maxItems, int maxLength)
+        {
+            var list = StringArray(key, maxItems, maxLength);
+            if (list.Count == 0)
             {
                 Error ??= BrowserErrorCodes.InvalidArguments;
             }
