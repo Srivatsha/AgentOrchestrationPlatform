@@ -2715,6 +2715,14 @@
       "presence": "build-connection-wizard",
       "status": "Offline",
       "startedAt": "2026-11-19T17:24:18.120Z"
+    },
+    {
+      "name": "Data Dev (wizard)",
+      "type": "data-engineer-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Online",
+      "startedAt": "2026-11-19T19:57:35.411Z"
     }
   ]
 }
