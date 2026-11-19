@@ -20,6 +20,11 @@
 // characters, compiled with RegexOptions.NonBacktracking (linear time, no lookaround or back-references) and a match timeout; a reference loop or runaway
 // nesting ends in an error at the apply-depth cap; an instance has a size and depth cap; at most 20 errors are reported. Nothing here reads a file, a
 // URL or the clock, so it is deterministic and safe inside replayed code. Error messages never repeat an instance VALUE.
+// WORK BUDGET: one Validate call may make at most 10,000 + 10 per instance byte schema applications (scratch passes inside anyOf, oneOf and not count too);
+// beyond that the call fails closed with one error ("too expensive"), so a reference DAG or a wide combinator fan-out cannot stall a worker.
+// PATTERNS: JSON Schema patterns are ECMA-262, where "$" matches only at the very end; .NET "$" also matches before a final newline, so an unescaped "$"
+// outside a character class is rewritten to backslash-z before compiling (a value ending in a newline is refused by ^[A-Z]{3}$). Property names taken from an instance are made
+// printable (control characters replaced) and cut before they reach an error path.
 
 using System.Globalization;
 using System.Text;
@@ -474,8 +479,13 @@ public sealed class JsonSchemaValidator : IJsonSchemaValidator
 
             using (instance)
             {
-                var run = new Run(schema.RootElement);
+                var run = new Run(schema.RootElement, JsonSchemaLimits.BaseApplyBudget + (long)JsonSchemaLimits.ApplyBudgetPerInstanceByte * Encoding.UTF8.GetByteCount(instanceJson));
                 run.Apply(schema.RootElement, instance.RootElement, "$", 0, errors);
+                if (run.BudgetExceeded)
+                {
+                    return new[] { new SchemaError("$", "The schema is too expensive to check this value (too many nested or repeated references and alternatives), so the value was refused.") };
+                }
+
                 return errors;
             }
         }
@@ -486,10 +496,20 @@ public sealed class JsonSchemaValidator : IJsonSchemaValidator
     {
         private readonly JsonElement _root;
         private readonly Dictionary<string, Regex?> _patterns = new(StringComparer.Ordinal);
+        private readonly long _budget;
+        private long _applications;
 
         /// <summary>Creates a pass over one schema document.</summary>
         /// <param name="root">The schema root.</param>
-        public Run(JsonElement root) => _root = root;
+        /// <param name="budget">The most schema applications this pass may make.</param>
+        public Run(JsonElement root, long budget)
+        {
+            _root = root;
+            _budget = budget;
+        }
+
+        /// <summary>True once the pass ran out of its work budget; the caller then discards every result of the pass (fail closed).</summary>
+        public bool BudgetExceeded { get; private set; }
 
         /// <summary>Applies one schema to one instance value.</summary>
         /// <param name="schema">The subschema.</param>
@@ -499,8 +519,15 @@ public sealed class JsonSchemaValidator : IJsonSchemaValidator
         /// <param name="errors">Receives the problems (checking stops at the error cap).</param>
         public void Apply(JsonElement schema, JsonElement value, string path, int depth, List<SchemaError> errors)
         {
-            if (errors.Count >= JsonSchemaLimits.MaxErrors)
+            if (BudgetExceeded || errors.Count >= JsonSchemaLimits.MaxErrors)
             {
+                return;
+            }
+
+            if (++_applications > _budget)
+            {
+                BudgetExceeded = true;
+                errors.Add(new SchemaError(path, "The schema is too expensive to check this value."));
                 return;
             }
 
@@ -864,7 +891,7 @@ public sealed class JsonSchemaValidator : IJsonSchemaValidator
     {
         try
         {
-            regex = new Regex(pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant, JsonSchemaLimits.PatternTimeout);
+            regex = new Regex(ToEcmaEnd(pattern), RegexOptions.NonBacktracking | RegexOptions.CultureInvariant, JsonSchemaLimits.PatternTimeout);
             return true;
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or RegexParseException)
@@ -872,6 +899,58 @@ public sealed class JsonSchemaValidator : IJsonSchemaValidator
             regex = null;
             return false;
         }
+    }
+
+    /// <summary>Rewrites each unescaped "$" outside a character class to backslash-z (end of text only, as in ECMA-262) so a trailing newline is not accepted.</summary>
+    /// <param name="pattern">The pattern text.</param>
+    /// <returns>The pattern with end anchors made strict.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Walk the characters; a backslash keeps itself and the next character unchanged (so an escaped dollar stays a literal dollar).
+    /// 2. Track whether inside a character class: "[" opens it, "]" closes it (a "]" right after "[" or "[^" is a literal member).
+    /// 3. Outside a class, replace "$" by backslash-z; inside a class "$" is a literal and is kept.
+    /// </remarks>
+    internal static string ToEcmaEnd(string pattern)
+    {
+        var builder = new StringBuilder(pattern.Length + 4);
+        var inClass = false;
+        var classStart = 0;
+        for (var i = 0; i < pattern.Length; i++)
+        {
+            var c = pattern[i];
+            if (c == '\\' && i + 1 < pattern.Length)
+            {
+                builder.Append(c).Append(pattern[++i]);
+                continue;
+            }
+
+            if (inClass)
+            {
+                var atStart = i == classStart || (i == classStart + 1 && pattern[classStart] == '^');
+                if (c == ']' && !atStart)
+                {
+                    inClass = false;
+                }
+
+                builder.Append(c);
+            }
+            else if (c == '[')
+            {
+                inClass = true;
+                classStart = i + 1;
+                builder.Append(c);
+            }
+            else if (c == '$')
+            {
+                builder.Append("\\z");
+            }
+            else
+            {
+                builder.Append(c);
+            }
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>Resolves a local reference ("#" or "#/a/b") to the element it names.</summary>
@@ -963,6 +1042,13 @@ public sealed class JsonSchemaValidator : IJsonSchemaValidator
     /// <summary>A short schema-side rendering of an enum or const argument for a message (schema text, never an instance value).</summary>
     private static string Preview(JsonElement arg) => Cap(arg.GetRawText(), 120);
 
-    /// <summary>Cuts a name or text taken from the schema or instance to a safe length for a message or path.</summary>
-    private static string Cap(string text, int max = 64) => text.Length <= max ? text : text[..max] + "...";
+    /// <summary>Cuts a name or text taken from the schema or instance to a safe length for a message or path, replacing control characters with "?".</summary>
+    /// <param name="text">The raw text.</param>
+    /// <param name="max">The most characters kept.</param>
+    /// <returns>Printable text of at most max characters (plus an ellipsis when cut).</returns>
+    private static string Cap(string text, int max = 64)
+    {
+        var cut = text.Length <= max ? text : text[..max] + "...";
+        return cut.Any(char.IsControl) ? new string(cut.Select(ch => char.IsControl(ch) ? '?' : ch).ToArray()) : cut;
+    }
 }

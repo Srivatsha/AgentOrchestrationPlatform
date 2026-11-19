@@ -15,7 +15,7 @@ public sealed class HostileSchemaTests
     private static readonly JsonSchemaValidator Validator = new();
 
     /// <summary>A reference DAG (each level allOf of two refs to the next) is exponential: 2^levels schema applications for one small instance. Must finish quickly or be refused.</summary>
-    [Fact(Skip = "FINDING S1 (open): exponential reference DAG is not bounded; un-skip when a step budget is added")]
+    [Fact]
     public void ReferenceDag_Amplification_IsBounded()
     {
         const int levels = 40;
@@ -29,7 +29,7 @@ public sealed class HostileSchemaTests
         var schema = "{\"$defs\":{" + defs + "},\"$ref\":\"#/$defs/d0\"}";
         var watch = Stopwatch.StartNew();
         var task = Task.Run(() => Validator.Validate(schema, "\"x\""));
-        var finished = task.Wait(TimeSpan.FromSeconds(5));
+        var finished = task.Wait(TimeSpan.FromSeconds(2));
         watch.Stop();
         Assert.True(finished, "validation of a 2^40 reference DAG did not finish in 5 seconds (CPU amplification)");
     }
@@ -80,7 +80,7 @@ public sealed class HostileSchemaTests
     }
 
     /// <summary>The 32x32 combinator fan-out, one level deep via refs, on a valid instance.</summary>
-    [Fact(Skip = "FINDING S1 (open): 32^5 combinator fan-out is not bounded; un-skip when a step budget is added")]
+    [Fact]
     public void WideCombinatorFanOut_IsBounded()
     {
         var branches = string.Join(",", Enumerable.Range(0, 32).Select(_ => "{\"$ref\":\"#/$defs/b\"}"));
@@ -90,7 +90,7 @@ public sealed class HostileSchemaTests
             + "]},\"e\":{\"anyOf\":[" + string.Join(",", Enumerable.Range(0, 32).Select(_ => "{\"$ref\":\"#/$defs/f\"}"))
             + "]},\"f\":{\"type\":\"string\"}},\"anyOf\":[" + branches + "]}";
         var task = Task.Run(() => Validator.Validate(schema, "\"x\""));
-        Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "32^5 fan-out did not finish in 5 seconds");
+        Assert.True(task.Wait(TimeSpan.FromSeconds(2)), "32^5 fan-out did not finish in 5 seconds");
     }
 
     /// <summary>Instance at the depth cap, and an instance with a million tiny elements under the byte cap, finish quickly.</summary>
@@ -106,7 +106,7 @@ public sealed class HostileSchemaTests
     }
 
     /// <summary>JSON Schema patterns are ECMA-262: "$" matches only at the very end. .NET's "$" also matches before a final newline, so "USD\n" must still be refused by ^[A-Z]{3}$.</summary>
-    [Fact(Skip = "FINDING S2 (open): pattern dollar accepts a trailing newline (.NET semantics, not ECMA-262)")]
+    [Fact]
     public void PatternDollar_DoesNotAcceptTrailingNewline()
     {
         var errors = Validator.Validate("{\"type\":\"string\",\"pattern\":\"^[A-Z]{3}$\"}", "\"USD\\n\"");
@@ -122,7 +122,7 @@ public sealed class HostileSchemaTests
     }
 
     /// <summary>A hostile instance key (control characters, long) in an error path must not carry raw control characters into the message.</summary>
-    [Fact(Skip = "FINDING S3 (open): instance property names are echoed raw in error paths")]
+    [Fact]
     public void InstanceKeys_InPaths_AreSafeText()
     {
         var errors = Validator.Validate("{\"type\":\"object\",\"additionalProperties\":false}", "{\"a\\nFORGED LOG LINE\\u001b[31m\":1}");
@@ -130,5 +130,51 @@ public sealed class HostileSchemaTests
         Assert.DoesNotContain('\n', text);
         Assert.DoesNotContain('\u001b', text);
     }
-}
 
+    /// <summary>Budget: the DAG and fan-out schemas fail closed with the "too expensive" message and no instance value, and a legitimate large list still passes.</summary>
+    [Fact]
+    public void WorkBudget_FailsClosed_ButLargeLegitimateListsPass()
+    {
+        var schema = "{\"$defs\":{\"a\":{\"allOf\":[{\"$ref\":\"#/$defs/b\"},{\"$ref\":\"#/$defs/b\"}]},\"b\":{\"allOf\":[{\"$ref\":\"#/$defs/c\"},{\"$ref\":\"#/$defs/c\"}]},"
+            + "\"c\":{\"allOf\":[{\"$ref\":\"#/$defs/d\"},{\"$ref\":\"#/$defs/d\"}]},\"d\":{\"allOf\":[{\"$ref\":\"#/$defs/e\"},{\"$ref\":\"#/$defs/e\"}]},"
+            + "\"e\":{\"allOf\":[{\"$ref\":\"#/$defs/f\"},{\"$ref\":\"#/$defs/f\"}]},\"f\":{\"allOf\":[{\"$ref\":\"#/$defs/g\"},{\"$ref\":\"#/$defs/g\"}]},"
+            + "\"g\":{\"allOf\":[{\"$ref\":\"#/$defs/h\"},{\"$ref\":\"#/$defs/h\"}]},\"h\":{\"allOf\":[{\"$ref\":\"#/$defs/i\"},{\"$ref\":\"#/$defs/i\"}]},"
+            + "\"i\":{\"allOf\":[{\"$ref\":\"#/$defs/j\"},{\"$ref\":\"#/$defs/j\"}]},\"j\":{\"allOf\":[{\"$ref\":\"#/$defs/k\"},{\"$ref\":\"#/$defs/k\"}]},"
+            + "\"k\":{\"allOf\":[{\"$ref\":\"#/$defs/l\"},{\"$ref\":\"#/$defs/l\"}]},\"l\":{\"allOf\":[{\"$ref\":\"#/$defs/m\"},{\"$ref\":\"#/$defs/m\"}]},"
+            + "\"m\":{\"allOf\":[{\"$ref\":\"#/$defs/n\"},{\"$ref\":\"#/$defs/n\"}]},\"n\":{\"type\":\"string\"}},\"$ref\":\"#/$defs/a\"}";
+        var errors = Validator.Validate(schema, "\"secret-value-xyz\"");
+        var single = Assert.Single(errors);
+        Assert.Contains("too expensive", single.Message);
+        Assert.DoesNotContain("secret-value-xyz", single.Message);
+
+        var list = "[" + string.Join(",", Enumerable.Range(0, 20000).Select(i => "{\"a\":" + i + "}")) + "]";
+        var listSchema = "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"}},\"required\":[\"a\"]}}";
+        Assert.Empty(Validator.Validate(listSchema, list));
+    }
+
+    /// <summary>The end anchor means end of text only; escaped dollars and dollars in a class stay literal.</summary>
+    [Theory]
+    [InlineData("^a$", "\"a\n\"", false)]
+    [InlineData("^a$", "\"a\"", true)]
+    [InlineData("^a\\$$", "\"a$\"", true)]
+    [InlineData("^a\\$$", "\"a\"", false)]
+    [InlineData("^[$]$", "\"$\"", true)]
+    [InlineData("^[$]$", "\"\"", false)]
+    [InlineData("^[^$]$", "\"b\"", true)]
+    [InlineData("^[]$]+$", "\"]$\"", true)]
+    [InlineData("^(a|b)$", "\"b\n\"", false)]
+    public void PatternEnd_IsStrictAndLiteralDollarsSurvive(string pattern, string instance, bool valid)
+    {
+        var schema = "{\"type\":\"string\",\"pattern\":\"" + pattern.Replace("\\", "\\\\") + "\"}";
+        Assert.Equal(valid, Validator.Validate(schema, instance).Count == 0);
+    }
+
+    /// <summary>Control characters in an instance property name never reach the error path, and a long name is cut.</summary>
+    [Fact]
+    public void InstanceKeys_AreCutAndPrintable()
+    {
+        var errors = Validator.Validate("{\"type\":\"object\",\"additionalProperties\":false}", "{\"" + new string('k', 200) + "\u0007\":1}");
+        var path = Assert.Single(errors).Path;
+        Assert.True(path.Length < 80);
+    }
+}

@@ -10,6 +10,8 @@ namespace AgentPlatform.AgentRunner.Tests.Integration;
 
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentHarness.Application.Interfaces;
+using AgentPlatform.Observability.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Bindings;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Application.Models;
@@ -359,19 +361,19 @@ public sealed class AgentContractsExecutorTests
         Assert.Equal("lookup_items", okOutput.GetProperty("toolCalls")[0].GetProperty("toolName").GetString());
     }
 
-    /// <summary>A pinned tool may not be named submit_result: the name is reserved for the built-in result tool of an agent with an output schema.</summary>
+    /// <summary>
+    /// A pinned tool may not be named submit_result: the catalog refuses it at draft save (S9) and at publish. The run-time refusal in the executor stays as a second layer for legacy
+    /// data, but SQL triggers (published versions are immutable) make that path unreachable in a test.
+    /// </summary>
     [Fact]
     public async Task ReservedToolName_IsRefusedForAnAgentWithAnOutputSchema()
     {
         await using var rig = await BuildAsync(new ScriptedContractProvider(Say("x")));
-        var (_, tool) = await CreateToolAsync(rig.World, "submit_result", GetConfig, QuerySchema);
-        var agent = await CreateAgentAsync(rig.World, "x", null, 4, 8000, new[] { tool }, outputSchemaJson: ApContractFixtures.ExtractorOutput);
-        var runId = await SeedRunAsync(rig.World.TenantId);
+        var (_, savedTool) = await CreateToolAsync(rig.World, "submit_result", GetConfig, QuerySchema);
+        var refusedAtSave = await Assert.ThrowsAsync<AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException>(
+            () => CreateAgentAsync(rig.World, "x", null, 4, 8000, new[] { savedTool }, outputSchemaJson: ApContractFixtures.ExtractorOutput));
+        Assert.Equal("TOOL_NAME_RESERVED", refusedAtSave.Code);
 
-        var result = await rig.Executor.ExecuteAsync(Node(runId, rig.World.TenantId, agent.AgentId, agent.AgentVersionId), default);
-
-        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
-        Assert.Contains("reserved", result.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(0, rig.Llm.CallCount);
     }
 
@@ -459,5 +461,33 @@ public sealed class AgentContractsExecutorTests
 
         string WithArtifact(Guid id) =>
             "{\"status\":\"succeeded\",\"result\":" + ApContractFixtures.ExtractorResultValid + ",\"summary\":\"Done.\",\"artifacts\":[{\"name\":\"table.json\",\"ref\":\"artifact://" + id + "\",\"rows\":1,\"format\":\"json\"}]}";
+    }
+
+    /// <summary>S6: an artifact reference is refused (fail closed) when the artifact store is disabled, and when the executor has no artifact reader or run attribution at all.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ArtifactReference_FailsClosed_WhenTheStoreIsDisabledOrTheDependenciesAreMissing(bool withoutDependencies)
+    {
+        string Envelope() => "{\"status\":\"succeeded\",\"result\":" + ApContractFixtures.ExtractorResultValid + ",\"summary\":\"Done.\",\"artifacts\":[{\"name\":\"t.json\",\"ref\":\"artifact://" + Guid.NewGuid() + "\",\"rows\":1,\"format\":\"json\"}]}";
+        await using var rig = await BuildAsync(new ScriptedContractProvider(Submit(Envelope()), Submit(Envelope())));
+        var executor = rig.Executor;
+        if (withoutDependencies)
+        {
+            executor = new AgentInvokeNodeExecutor(
+                rig.Provider.GetRequiredService<PinnedAgentLoader>(),
+                rig.Provider.GetRequiredService<IAgentHarness>(),
+                rig.Provider.GetRequiredService<IConnectorRegistry>(),
+                rig.Provider.GetRequiredService<ISessionProvider>(),
+                rig.Provider.GetRequiredService<IRedactionFilter>(),
+                rig.Provider.GetRequiredService<ILogger<AgentInvokeNodeExecutor>>());
+        }
+
+        var (agentId, versionId, runId) = await ExtractorAsync(rig);
+        var result = await executor.ExecuteAsync(Node(runId, rig.World.TenantId, agentId, versionId, ("InputBindingsResolved", Input)), default);
+
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
+        Assert.Contains(OutputOf(result).GetProperty("validationErrors").EnumerateArray().Select(e => e.GetString()!), e => e.StartsWith("$.artifacts[0].ref", StringComparison.Ordinal));
     }
 }

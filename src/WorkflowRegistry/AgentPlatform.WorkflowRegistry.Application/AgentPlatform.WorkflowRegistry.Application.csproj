@@ -17,6 +17,8 @@
     <ProjectReference Include="..\AgentPlatform.WorkflowRegistry.Domain\AgentPlatform.WorkflowRegistry.Domain.csproj" />
     <!-- Agent contracts (ADR 0002): the JSON Schema subset validator, a pure BCL library that references nothing. -->
     <ProjectReference Include="..\..\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj" />
+    <!-- Hardening: the shared secret-content scan (Domain only) for a data.transform output schema, as the toolkit already does. -->
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

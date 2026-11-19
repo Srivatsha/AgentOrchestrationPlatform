@@ -43,4 +43,10 @@ public static class JsonSchemaLimits
 
     /// <summary>Most branches one allOf, anyOf or oneOf may have.</summary>
     public const int MaxCombinatorBranches = 32;
+
+    /// <summary>Schema applications one validation may always make, whatever the instance size.</summary>
+    public const int BaseApplyBudget = 10_000;
+
+    /// <summary>Extra schema applications allowed per byte of instance text (a large legitimate list needs several per element).</summary>
+    public const int ApplyBudgetPerInstanceByte = 10;
 }

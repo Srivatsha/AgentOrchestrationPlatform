@@ -163,6 +163,12 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                 throw new AgentCatalogValidationException("An archived tool cannot be added to an agent. Choose a current tool.");
             }
 
+            if (tools.Any(t => ToolNameRule.IsResultToolName(t.ToolName)))
+            {
+                throw new AgentCatalogValidationException(
+                    "TOOL_NAME_RESERVED", $"A tool named '{ToolNameRule.ReservedResultToolName}' cannot be added to an agent: the name is reserved for the built-in result tool.");
+            }
+
             if (tools.FirstOrDefault(t => t.AvailabilityRefusalCode is not null) is { } unavailable)
             {
                 throw new AgentCatalogValidationException(

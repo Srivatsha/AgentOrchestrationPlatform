@@ -131,7 +131,7 @@ export function schemaToRows(text: string): FormModel {
 
 /** Builds the object schema of a list of rows (blank-named rows are skipped). */
 function objectSchemaOf(rows: readonly FieldRow[]): Record<string, unknown> {
-  const properties: Record<string, unknown> = {};
+  const properties: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   const required: string[] = [];
   for (const row of rows) {
     const name = row.name.trim();
@@ -176,6 +176,7 @@ export function rowProblems(rows: readonly FieldRow[]): string[] {
         if (r.description.trim() !== '' || r.required) problems.push(`${where}a row has settings but no name.`);
         continue;
       }
+      if (name === '__proto__' || name === 'constructor' || name === 'prototype') problems.push(`${where}the name "${name}" is reserved; choose another.`);
       if (seen.has(name)) problems.push(`${where}the name "${name}" is used twice.`);
       seen.add(name);
       check(r.children, `In "${name}": `);

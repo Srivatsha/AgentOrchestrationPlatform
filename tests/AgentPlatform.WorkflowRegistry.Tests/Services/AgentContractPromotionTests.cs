@@ -306,4 +306,40 @@ public class AgentContractPromotionTests
         var badSchema = Assert.Throws<WorkflowGraphValidationException>(() => validator.Validate(GraphWith(("Mapping", "{}"), ("OutputSchemaJson", "{\"$ref\":\"https://evil.example/x\"}"))));
         Assert.Contains("INVALID_NODE_SCHEMA", badSchema.Message, StringComparison.Ordinal);
     }
+
+    /// <summary>A graph cannot author the orchestrator-only resolved copies (S5), and a transform output schema holding a secret is refused (S7).</summary>
+    [Theory]
+    [InlineData("data.transform", "MappingResolved")]
+    [InlineData("agent.invoke", "InputBindingsResolved")]
+    [InlineData("data.transform", "InputBindingsResolved")]
+    public void SaveTime_RefusesAuthoredResolvedCopies(string nodeType, string key)
+    {
+        var graph = new WorkflowGraphDocument(
+            "n",
+            new[] { new GraphNode("n", nodeType, "n", new Dictionary<string, string> { [key] = "{\"a\":1}" }), new GraphNode("end", "terminal", null, new Dictionary<string, string>()) },
+            new[] { Edge("n", "end") });
+        var error = Assert.Throws<WorkflowGraphValidationException>(() => new DefaultGraphStructuralValidator().Validate(graph));
+        Assert.Contains("RESERVED_NODE_PROPERTY", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>S7: a secret-like name or value in a data.transform OutputSchemaJson is refused with a masked path and never the value.</summary>
+    [Fact]
+    public void SaveTime_RefusesSecretLikeTransformOutputSchema()
+    {
+        var graph = new WorkflowGraphDocument(
+            "map",
+            new[]
+            {
+                new GraphNode("map", "data.transform", "map", new Dictionary<string, string>
+                {
+                    ["Mapping"] = "{}",
+                    ["OutputSchemaJson"] = "{\"type\":\"object\",\"properties\":{\"apiKey\":{\"type\":\"string\",\"default\":\"sk-live-123456789\"}}}",
+                }),
+                new GraphNode("end", "terminal", null, new Dictionary<string, string>()),
+            },
+            new[] { Edge("map", "end") });
+        var error = Assert.Throws<WorkflowGraphValidationException>(() => new DefaultGraphStructuralValidator().Validate(graph));
+        Assert.Contains("SCHEMA_SECRET_LIKE", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-live-123456789", error.Message, StringComparison.Ordinal);
+    }
 }

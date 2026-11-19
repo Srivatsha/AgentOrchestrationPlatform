@@ -153,6 +153,12 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                         $"A pinned tool cannot be published into an agent version: {unavailable.AvailabilityRefusalMessage} Save a new draft without it before publishing.");
                 }
 
+                if (tools.Any(t => ToolNameRule.IsResultToolName(t.ToolName)))
+                {
+                    throw new AgentCatalogValidationException(
+                        "TOOL_NAME_RESERVED", $"A pinned tool is named '{ToolNameRule.ReservedResultToolName}', which is reserved for the built-in result tool. Rename that tool, then publish.");
+                }
+
                 if (tools.Any(t => !ToolNameRule.IsProviderSafe(t.ToolName)))
                 {
                     throw new AgentCatalogValidationException(

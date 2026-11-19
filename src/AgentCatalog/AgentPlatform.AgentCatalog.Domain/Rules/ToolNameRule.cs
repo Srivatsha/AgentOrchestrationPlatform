@@ -21,6 +21,15 @@ public static class ToolNameRule
     public static bool IsReserved(string? name) =>
         string.Equals(name?.Trim(), ReservedArtifactToolName, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The built-in result tool an agent with an output schema ends its turn on (agent contracts); no pinned tool may take the name.</summary>
+    public const string ReservedResultToolName = "submit_result";
+
+    /// <summary>True when a pinned tool's name collides with the built-in result tool (compared case-insensitively, after trimming).</summary>
+    /// <param name="name">The tool name.</param>
+    /// <returns>True when the name is submit_result.</returns>
+    public static bool IsResultToolName(string? name) =>
+        string.Equals(name?.Trim(), ReservedResultToolName, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The pattern, as documented in spec section 21.</summary>
     public const string Pattern = "^[A-Za-z0-9_-]{1,64}$";
 

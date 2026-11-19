@@ -76,7 +76,8 @@ export function resolveRef(root: SchemaNode, node: SchemaNode): SchemaNode | und
     const match = /^#\/(\$defs|definitions)\/([^/]+)$/.exec(ref);
     if (!match) return undefined;
     const defs = root[match[1]];
-    const target = isObject(defs) ? defs[decodeURIComponent(match[2])] : undefined;
+    const defName = decodeURIComponent(match[2]);
+    const target = isObject(defs) && Object.prototype.hasOwnProperty.call(defs, defName) ? defs[defName] : undefined;
     if (!isObject(target)) return undefined;
     current = target;
   }

@@ -40,6 +40,22 @@ describe('displayOf and valueFromText', () => {
   });
 });
 
+describe('setInputField prototype safety', () => {
+  it('refuses __proto__, constructor and prototype and never pollutes Object.prototype', () => {
+    for (const name of ['__proto__', 'constructor', 'prototype']) {
+      expect(setInputField('{"a":1}', ['a'], name, '{"polluted":true}', 'object', false)).toBe('{"a":1}');
+    }
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+
+  it('keeps a stored __proto__ key as plain data and does not treat inherited names as present', () => {
+    const text = setInputField('{"__proto__":{"x":1},"b":2}', ['toString', 'b'], 'c', '3', 'number', false);
+    expect(JSON.parse(text)).toEqual(JSON.parse('{"b":2,"__proto__":{"x":1},"c":3}'));
+    expect(Object.keys(JSON.parse(text) as object)).not.toContain('toString');
+    expect(({} as Record<string, unknown>)['x']).toBeUndefined();
+  });
+});
+
 describe('setInputField', () => {
   const order = ['vendor', 'total', 'currency'];
 

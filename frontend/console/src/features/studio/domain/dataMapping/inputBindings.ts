@@ -9,6 +9,9 @@
 import { leafText, OPTIONAL_KEY } from './transformMapping';
 import type { SchemaType } from './schemaPaths';
 
+/** Names that must never be used as an object key when editing (they would reach the prototype chain). */
+const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** Reads InputBindings text. */
 export type InputBindingsRead = { readonly ok: true; readonly value: Readonly<Record<string, unknown>> } | { readonly ok: false; readonly error: string };
 
@@ -76,21 +79,22 @@ export function valueFromText(text: string, type: SchemaType | undefined): unkno
  * @param rawText What the author typed; empty clears the field.
  * @param type The field's declared type.
  * @param optional Whether to wrap the value as {"$optional": ...} (only applies to a text value).
- * @returns The new text (pretty-printed), or the original text unchanged when it is not a JSON object (the editor shows that problem).
- * @remarks Steps: parse; set or delete the key; wrap in $optional when asked and the value is a string; rebuild with schema-ordered keys then the rest; an empty object becomes empty text.
+ * @returns The new text (pretty-printed), or the original text unchanged when it is not a JSON object (the editor shows that problem) or the field name is __proto__, constructor or prototype.
+ * @remarks Steps: refuse an unsafe field name; parse; copy into a prototype-less object; set or delete the key; wrap in $optional when asked and the value is a string; rebuild (also prototype-less) with schema-ordered keys then the rest, testing keys by own-property check; an empty object becomes empty text.
  */
 export function setInputField(text: string, order: readonly string[], name: string, rawText: string, type: SchemaType | undefined, optional: boolean): string {
   const read = readInputBindings(text);
-  if (!read.ok) return text;
-  const next: Record<string, unknown> = { ...read.value };
+  if (!read.ok || UNSAFE_KEYS.has(name)) return text;
+  const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+  const next: Record<string, unknown> = Object.assign(Object.create(null) as Record<string, unknown>, read.value);
   if (rawText.trim() === '') {
     delete next[name];
   } else {
     const value = valueFromText(rawText, type);
     next[name] = optional && typeof value === 'string' ? { [OPTIONAL_KEY]: value } : value;
   }
-  const ordered: Record<string, unknown> = {};
-  for (const key of order) if (key in next) ordered[key] = next[key];
-  for (const key of Object.keys(next)) if (!(key in ordered)) ordered[key] = next[key];
+  const ordered: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const key of order) if (has(next, key)) ordered[key] = next[key];
+  for (const key of Object.keys(next)) if (!has(ordered, key)) ordered[key] = next[key];
   return Object.keys(ordered).length === 0 ? '' : JSON.stringify(ordered, null, 2);
 }

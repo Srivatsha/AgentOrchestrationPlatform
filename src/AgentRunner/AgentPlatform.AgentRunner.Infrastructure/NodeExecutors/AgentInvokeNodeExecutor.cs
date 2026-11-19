@@ -502,13 +502,14 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <remarks>
     /// Steps:
     /// 1. Validate the envelope and the result (ResultEnvelopeSchema.Validate).
-    /// 2. When that passes and an artifact store is configured, require every artifacts[].ref to name a readable artifact of this run in the run's project (metadata only; the
-    ///    content is never read). A guessed or foreign id is refused with the same message as a missing one.
+    /// 2. When that passes, require every artifacts[].ref to name a readable artifact of this run in the run's project (metadata only; the content is never read). A guessed or
+    ///    foreign id is refused with the same message as a missing one. If the artifact reader or run attribution is not available the check cannot be made, so every
+    ///    reference is refused (fail closed); a disabled store reads nothing, so it refuses them too.
     /// </remarks>
     private async Task<IReadOnlyList<string>> ValidateSubmissionAsync(NodeContext context, string outputSchemaJson, string submittedJson, CancellationToken cancellationToken)
     {
         var errors = ResultEnvelopeSchema.Validate(_schemas, outputSchemaJson, submittedJson).ToList();
-        if (errors.Count == 0 && _artifactReader is not null && _runAttribution is not null)
+        if (errors.Count == 0)
         {
             using var document = JsonDocument.Parse(submittedJson);
             if (document.RootElement.TryGetProperty("artifacts", out var artifacts) && artifacts.ValueKind == JsonValueKind.Array)
@@ -517,7 +518,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                 foreach (var artifact in artifacts.EnumerateArray())
                 {
                     var reference = artifact.GetProperty("ref").GetString();
-                    var reachable = ResultEnvelopeSchema.TryReadArtifactId(reference, out var artifactId)
+                    var reachable = _artifactReader is not null && _runAttribution is not null
+                        && ResultEnvelopeSchema.TryReadArtifactId(reference, out var artifactId)
                         && await ArtifactRefResolver.IsRunArtifactAsync(_artifactReader, _runAttribution, context.TenantId, context.RunId, artifactId, cancellationToken).ConfigureAwait(false);
                     if (!reachable)
                     {
