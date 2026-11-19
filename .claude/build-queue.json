@@ -45,7 +45,7 @@
       "chunks": [
         "build-email-intake"
       ],
-      "note": "PDF reading merged bb3d7c58. Its mailbox connection plugs into the connection wizard, so it starts when wizard part A (the plug-in contract) is approved. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
+      "note": "PDF reading merged bb3d7c58. Its mailbox connection plugs into the connection wizard, so it branches from feat/connection-wizard and merges after it. Running since 2026-11-19 (branch feat/email-intake). AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
       "step": 5,
@@ -53,7 +53,7 @@
       "chunks": [
         "build-browser-engine"
       ],
-      "note": "Starting now in parallel with the connection wizard (owner, 2026-11-19). AP milestone: supplier portal downloads. Secure text is typed only on hosts on the credential scope's allowed list once the wizard lands it; until then only the connection's own start host."
+      "note": "Built on feat/browser-engine (head e6305c53); awaiting owner merge approval. Security finding N5 (frame-origin race in the secure-text check) accepted by the owner as a tracked follow-up, 2026-11-19. AP milestone: supplier portal downloads. Secure text is typed only on hosts on the credential scope's allowed list once the wizard lands it; until then only the connection's own start host."
     },
     {
       "step": 6,
