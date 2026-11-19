@@ -27,7 +27,7 @@ WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND
 DECLARE @picked TABLE (JobId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, ConnectionId UNIQUEIDENTIFIER, RevisionId UNIQUEIDENTIFIER, RequestedBy UNIQUEIDENTIFIER, JobKind NVARCHAR(20));
 WITH next AS (
     SELECT TOP (1) * FROM connectors.RelationalIntrospectionJobs WITH (UPDLOCK, READPAST, ROWLOCK)
-    WHERE Status = N'Pending'
+    WHERE Status = N'Pending'{TENANT}
     ORDER BY RequestedAt)
 UPDATE next SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = @Runner
 OUTPUT inserted.JobId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId, inserted.RequestedBy, inserted.JobKind INTO @picked;
@@ -46,16 +46,31 @@ WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND
     private const string Expire = @"
 UPDATE connectors.RelationalIntrospectionJobs
 SET Status = N'Expired', CompletedAt = SYSUTCDATETIME()
-WHERE Status IN (N'Pending', N'Running') AND RequestedAt < @Cutoff;";
+WHERE Status IN (N'Pending', N'Running') AND RequestedAt < @Cutoff{TENANT};";
 
     private readonly string _connectionString;
+    private readonly Guid? _onlyTenant;
 
     /// <summary>Creates the store.</summary>
     /// <param name="connectionString">The platform database connection string.</param>
-    public SqlRelationalJobResultStore(string connectionString)
+    /// <param name="onlyTenant">Optional scope: when set, ClaimNextAsync and ExpireStaleAsync touch only this tenant's jobs (QA-B06: tests that share one database with other suites must not claim or expire their jobs). Production leaves it null, so the Runner serves every tenant.</param>
+    public SqlRelationalJobResultStore(string connectionString, Guid? onlyTenant = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         _connectionString = connectionString;
+        _onlyTenant = onlyTenant;
+    }
+
+    /// <summary>Applies the optional tenant scope to a statement and adds its parameter.</summary>
+    /// <param name="command">The command to fill.</param>
+    /// <param name="sql">The statement with the {TENANT} marker.</param>
+    private void Scope(SqlCommand command, string sql)
+    {
+        command.CommandText = sql.Replace("{TENANT}", _onlyTenant is null ? string.Empty : " AND TenantId = @OnlyTenant", StringComparison.Ordinal);
+        if (_onlyTenant is { } tenant)
+        {
+            command.Parameters.Add(new SqlParameter { ParameterName = "@OnlyTenant", SqlDbType = SqlDbType.UniqueIdentifier, Value = tenant });
+        }
     }
 
     /// <inheritdoc/>
@@ -85,7 +100,7 @@ WHERE Status IN (N'Pending', N'Running') AND RequestedAt < @Cutoff;";
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = ClaimNext;
+        Scope(command, ClaimNext);
         AddRunner(command, runnerId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
@@ -144,7 +159,7 @@ WHERE Status IN (N'Pending', N'Running') AND RequestedAt < @Cutoff;";
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = Expire;
+        Scope(command, Expire);
         command.Parameters.Add(new SqlParameter { ParameterName = "@Cutoff", SqlDbType = SqlDbType.DateTime2, Value = DateTime.UtcNow - olderThan });
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }

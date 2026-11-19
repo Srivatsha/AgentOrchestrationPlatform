@@ -176,6 +176,19 @@ public sealed class CredentialHostRulesTests
         Assert.Equal(CredentialHostOutcome.Refuse, decision.Outcome);
     }
 
+    /// <summary>WB-F02: the "no allowed hosts" warning of an unbound Relational scope says nothing can use it (no legacy wording); an HTTP scope keeps its wording; a bound scope has none.</summary>
+    [Fact]
+    public void UnboundRelationalScope_WarningSaysNothingIsSentWithoutAList()
+    {
+        var relational = new CredentialScopeView("Relational", "db-read", false, Array.Empty<CredentialHostEntryRecord>(), 0);
+        var http = new CredentialScopeView("HttpApi", "invoke", false, Array.Empty<CredentialHostEntryRecord>(), 0);
+
+        Assert.Contains("cannot Test, Discover or run", relational.Warning);
+        Assert.DoesNotContain("still receive it", relational.Warning);
+        Assert.Contains("Active connections still receive it", http.Warning);
+        Assert.Null(new CredentialScopeView("Relational", "db-read", true, Array.Empty<CredentialHostEntryRecord>(), 0).Warning);
+    }
+
     /// <summary>WB-F02: a BOUND Relational scope still decides on the list alone (a listed server is allowed for a Draft test and an Active run call; an unlisted one is not).</summary>
     [Fact]
     public void BoundRelationalScope_DecidesOnTheList()

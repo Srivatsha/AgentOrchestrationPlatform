@@ -290,6 +290,8 @@ public sealed class RelationalWizardEndToEndTests
             services.AddAgentRunnerInfrastructureCore(configuration, "Development");
             services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
             services.AddRunnerAuditing();
+            // QA-B06: the job store claims and expires only THIS test's tenant, so suites sharing the database never lose a job to this worker.
+            services.AddSingleton<AgentPlatform.RelationalEngine.Application.Discovery.IRelationalJobResultStore>(new AgentPlatform.RelationalEngine.SqlServer.Platform.SqlRelationalJobResultStore(TestDatabase.ConnectionString(), world.TenantId));
             services.AddAgentRunnerWorkerHost(); // the worker host half (relational job worker, connector catalog registration): the test starts what it needs by hand and never runs the hosted loops
             provider = services.BuildServiceProvider();
             Assert.IsType<AgentPlatform.AgentRunner.Infrastructure.ExternalServices.BrokerDatabaseLoginSource>(provider.GetRequiredService<IDatabaseLoginSource>());
