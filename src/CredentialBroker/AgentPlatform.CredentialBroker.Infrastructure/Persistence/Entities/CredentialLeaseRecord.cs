@@ -39,4 +39,10 @@ public sealed class CredentialLeaseRecord
 
     /// <summary>When the lease was revoked (UTC), or null while outstanding.</summary>
     public DateTime? RevokedAt { get; set; }
+
+    /// <summary>How many reaper sweeps failed to close this record (CC-F05). The one counter the reaper may update besides RevokedAt.</summary>
+    public int ReapAttempts { get; set; }
+
+    /// <summary>The earliest time the reaper retries a record whose revoke failed (UTC), or null.</summary>
+    public DateTime? NextReapAt { get; set; }
 }

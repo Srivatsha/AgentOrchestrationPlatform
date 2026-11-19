@@ -79,7 +79,6 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
             body.LeaseId,
             new RunId(body.RunId),
             new Domain.ValueObjects.CredentialScope(body.TargetType, body.ScopeName),
-            body.BackendLeaseId,
             body.IssuedAt,
             body.ExpiresAt,
             body.Secret is { Count: > 0 } fields ? new LeasedSecret(fields) : null);
@@ -173,7 +172,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
     private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds);
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>
-    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)
+    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)
     {
         // The generated ToString would print the secret dictionary; this prints the lease id only.
         private bool PrintMembers(System.Text.StringBuilder builder)

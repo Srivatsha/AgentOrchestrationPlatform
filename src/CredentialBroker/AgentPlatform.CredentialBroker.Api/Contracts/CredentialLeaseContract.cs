@@ -15,7 +15,6 @@ using System.Text;
 /// <param name="RunId">The run the lease was issued for.</param>
 /// <param name="TargetType">The scope's target type.</param>
 /// <param name="ScopeName">The scope's name.</param>
-/// <param name="BackendLeaseId">The backend's own lease identifier (informational; revoke needs only <paramref name="LeaseId"/>).</param>
 /// <param name="IssuedAt">When the backend issued the secret.</param>
 /// <param name="ExpiresAt">The effective expiry: min(vault grant, requested TTL, the Broker's maximum).</param>
 /// <param name="Secret">The credential: named string fields, delivered once and never stored.</param>
@@ -24,7 +23,6 @@ public sealed record CredentialLeaseContract(
     Guid RunId,
     string TargetType,
     string ScopeName,
-    string BackendLeaseId,
     DateTimeOffset IssuedAt,
     DateTimeOffset ExpiresAt,
     IReadOnlyDictionary<string, string> Secret)

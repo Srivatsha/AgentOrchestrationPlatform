@@ -127,7 +127,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<ISessionCapacityGovernor, SemaphoreSessionCapacityGovernor>();
 
-        var credentialBrokerBaseAddress = configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443";
+        // CC-F01: outside Development and Test the Broker address must be https (loopback http excepted); the host refuses to start otherwise.
+        var credentialBrokerBaseAddress = AgentPlatform.AgentRuntime.Application.Options.BrokerAddressGuard.Require(
+            configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443", environmentName, "CredentialBrokerBaseAddress");
         // build-connector-credentials: the Broker authenticates every caller, so each request carries a Broker-audience service token minted per request for the
         // run's tenant (BrokerTokenHandler; the tenant comes from the ServiceCallScope the Runner establishes from the validated run context). Every call has a
         // hard timeout and a circuit breaker so a degraded Broker cannot pile up blocked activities; there is no automatic retry (a lease request is not idempotent).
@@ -135,7 +137,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddTransient<BrokerTokenHandler>();
         services.AddHttpClient<ICredentialBrokerClient, HttpCredentialBrokerClient>(client =>
             {
-                client.BaseAddress = new Uri(credentialBrokerBaseAddress);
+                client.BaseAddress = credentialBrokerBaseAddress;
             })
             .RemoveAllLoggers()
             .AddHttpMessageHandler<BrokerTokenHandler>()

@@ -201,14 +201,23 @@ and `SELECT` on `audit.AuditPurgeAnchors`. `UPDATE`, `DELETE` and `ALTER` (the `
 | `broker.lease.revoke-denied` | unknown or foreign lease | Denied; LeaseNotFound or LeaseNotOwned (the HTTP answer is one 404). |
 | `broker.lease.reaped` | the reaper closed an expired lease | Granted; system principal `system:credential-broker`. |
 | `broker.probe.granted` | a run-less probe lease was issued for a claimed connection test (`POST /credentials/probe`) | Granted; lease id, granted TTL, vault **provider name**; attribute `connectionTestId`; `RunId` NULL. **Required** write: a failed write revokes the backend lease, closes the record and issues nothing. |
-| `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished or scope-less test: one reason, one HTTP answer), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
+| `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished, scope-less or Draft-revision test: one reason, one HTTP answer; a credential is leased only for an Active revision), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
 | `broker.probe.failed` | probe issuance failed after policy | Error; BackendFailed, RecordWriteFailed, AuditWriteFailed. |
 | `broker.auth.failed` | authentication or authorization failure | Denied; TokenMissing, TokenInvalid, TokenExpired, WrongAudience, UserToken, PermissionMissing, AccountInactive, AccountUnknown. |
 
-*Authentication failures are coalesced*: the first failure of a (source address, reason) pair in a window
+*Authentication failures are coalesced*: the first failure of a (source group, reason) pair in a window
 (`Audit:CoalesceWindowSeconds`, 10 s) is written at once; further ones in the window only count; when the window closes one
-**summary row** of the same type carries `suppressedCount`. At most two rows per source and reason per window, so an
-unauthenticated flood cannot fill the table (memory is bounded too: 10,000 keys, then a shared overflow key).
+**summary row** of the same type carries `suppressedCount`. The source group is the IPv4 address, or the /64 prefix of an IPv6
+address. A request that lands after its window closed and before the flush writes the old window's summary row first, so a
+sustained flood loses no count. Across ALL sources at most `Audit:CoalesceMaxImmediatePerWindow` (default 100, 0 = off) first
+rows are written per window; beyond that an occurrence only increments a counter, written as ONE global summary row
+(`ReasonCode = GlobalCapExceeded`, `suppressedCount`) when the window closes. Memory is bounded too: 10,000 keys, then a
+shared overflow key. An authentication failure is never written on the request thread: the request enqueues on a bounded
+drop-oldest background queue (capacity `Audit:BufferCapacity`; drops are counted in `audit.buffer.dropped` and warned about),
+drained by one background reader and flushed at shutdown, so the chain lock is not taken for an unauthenticated request. The
+Broker also answers 429 with Retry-After to a source group that fails authentication more than
+`ServiceAuth:FailureRateLimitPermits` times (default 60) per `ServiceAuth:FailureRateLimitWindowSeconds` (default 60), and
+does no audit or log work for those requests; only failures spend permits, so a valid token is never throttled.
 
 **Runner**: `runner.connector.secret-delivered` (run, tenant, node, target system, scope, lease as columns; connector id and
 placement as attributes; Granted when delivered, Error with a reason otherwise; **no value**). `IConnectorSecretDeliveryAudit`
@@ -286,7 +295,7 @@ ship to a SIEM, point a collector at that file, or replace the `audit` target wi
 | Forged or lying `host` claim | Stored as `CallerHostReported`, never used for a decision, optional, no verified field exists. |
 | Secret in an audit row, attribute or log | Per-event-type allow-list, secret guard on every string, only loggable attributes in the log, test scans every column with secret-shaped vault values. |
 | Edit or delete of rows | Hash chain with first-broken-row verifier; `UPDATE`, `DELETE`, `ALTER` denied to the application role; purge only through a governed procedure with an anchor. A privileged DBA can still rewrite history: mitigated by the external copy in the SIEM (`audit.hash`). |
-| Unauthenticated flood fills the table | Coalescing per (source, reason, window), bounded memory, bounded buffer. |
+| Unauthenticated flood fills the table or starves grants | Coalescing per (source group, reason, window) with no lost counts, a global cap on immediate rows, a bounded background queue off the request thread, a per-source failed-authentication rate limit, bounded memory. |
 | Audit store down | Grants fail closed (no lease); denials are still returned; secrets and other background events are buffered and retried. |
 | Audit used to learn about other tenants | The read API filters by the validated tenant on the server; null-tenant rows invisible; user routes refuse service principals. |
 | Personal data in an append-only table | User id and persona names only; the email lives in IdentityAccess. |

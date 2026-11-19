@@ -79,6 +79,9 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddSingleton<IAuditEventTypeProvider, BrokerAuditEventTypes>();
         var vaultProviderName = services.Any(d => d.ServiceType == typeof(ISecretStore)) ? (configuration["Secrets:Provider"] is { Length: > 0 } p ? p : "Development") : "InMemory";
         services.AddSingleton(new BrokerAuditOptions(vaultProviderName));
+        services.AddSingleton<AuthFailureAuditQueue>(); // CC-F04: bounded background queue for authentication-failure rows
+        services.AddSingleton<IAuthFailureAuditQueue>(sp => sp.GetRequiredService<AuthFailureAuditQueue>());
+        services.AddHostedService(sp => sp.GetRequiredService<AuthFailureAuditQueue>());
         services.AddSingleton<IBrokerAuditTrail, BrokerAuditTrail>();
 
         services.AddSingleton(TimeProvider.System);

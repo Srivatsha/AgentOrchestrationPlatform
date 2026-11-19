@@ -113,7 +113,12 @@ public static class PromotionGraphValidator
 
         foreach (var (targetType, scopeName) in CredentialScopeDeriver.Derive(graph, agentPins, toolRunPins))
         {
-            if (!allowedScopes.Contains((targetType, scopeName)))
+            // CC-F10: a scope name the Credential Broker would always refuse cannot be declared (one shared rule, clear error).
+            if (!AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.IsValid(scopeName))
+            {
+                issues.Add(new PromotionIssue("SCOPE_NAME_INVALID", $"It asks for credential scope name '{scopeName}'. " + AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.Description));
+            }
+            else if (!allowedScopes.Contains((targetType, scopeName)))
             {
                 issues.Add(new PromotionIssue("SCOPE_NOT_ALLOWED", $"It asks for credential scope '{targetType} / {scopeName}', which isn't on the allowed list."));
             }

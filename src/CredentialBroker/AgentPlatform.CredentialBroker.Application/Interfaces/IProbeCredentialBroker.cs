@@ -19,7 +19,7 @@ public interface IProbeCredentialBroker
     /// <exception cref="CredentialIssuanceFailedException">Nothing was issued (backend, record or audit failure); any backend lease obtained was revoked.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Read the test row. It must exist, belong to the caller's token tenant, be Running, be on a Draft or Active revision and have a credential scope;
+    /// 1. Read the test row. It must exist, belong to the caller's token tenant, be Running, be on an Active revision and have a credential scope;
     ///    otherwise ProbeNotAvailable (one answer for all of those).
     /// 2. Deny while an unrevoked probe lease exists for the test; deny past the per-tenant hourly probe cap and the tenant's hourly lease quota.
     /// 3. Issue from the backend for (token tenant, scope from the row) with the fixed probe TTL.

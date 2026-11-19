@@ -95,7 +95,6 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
             body.LeaseId,
             body.RunId,
             new CredentialScope(body.TargetType, body.ScopeName),
-            body.BackendLeaseId,
             body.IssuedAt,
             body.ExpiresAt);
     }
@@ -104,7 +103,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
     private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds);
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>
-    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
+    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
 
     /// <summary>Minimal shape of an ASP.NET Core ProblemDetails response body, for reading the Broker's 403 denial reason.</summary>
     private sealed record ProblemDetailsWire(string? Title, string? Detail, int? Status);

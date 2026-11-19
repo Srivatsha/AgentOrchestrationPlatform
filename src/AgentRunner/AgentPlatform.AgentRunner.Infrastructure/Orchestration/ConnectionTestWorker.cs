@@ -183,7 +183,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
     /// Steps:
     /// 1. No credential wiring (no validator or probe client): the unauthenticated probe of before.
     /// 2. Read the connection's connector manifest (the newest non-archived version of its definition), validate it, and take its auth block. An unreadable
-    ///    manifest fails closed (the credential is never silently dropped). Auth type none, or a revision without a credential scope: unauthenticated probe.
+    ///    manifest fails closed (the credential is never silently dropped). Auth type none, a revision without a credential scope, or a revision that is not Active (a Draft has had no maker-checker review, CC-F02): unauthenticated probe, no lease requested.
     /// 3. A placement this engine cannot apply (database-login) is refused before any lease: audited (best effort), CONNECT_FAILED.
     /// 4. Lease the probe credential for the claimed test inside a ServiceCallScope for the row's tenant. A denial or failure is audited and is CONNECT_FAILED.
     /// 5. From here the lease is revoked in a finally on every path. Build the credential for the placement (the revealed field copy is cleared at once);
@@ -215,7 +215,9 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         }
 
         var auth = validation.Manifest.Auth;
-        if (string.Equals(auth.Type, "none", StringComparison.Ordinal) || revision.CredentialTargetType is null || revision.CredentialScopeName is null)
+        // CC-F02: a credential is leased only for an ACTIVE (published, maker-checked) revision. A Draft is probed without one: the target's own 401 shows as HTTP_STATUS 401.
+        if (string.Equals(auth.Type, "none", StringComparison.Ordinal) || revision.CredentialTargetType is null || revision.CredentialScopeName is null
+            || !string.Equals(revision.Status, "Active", StringComparison.Ordinal))
         {
             return await _probe.ProbeAsync(revision.BaseUrl, cancellationToken).ConfigureAwait(false);
         }

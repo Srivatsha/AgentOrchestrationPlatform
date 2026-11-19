@@ -7,9 +7,11 @@
 // timestamp), so two Broker instances sweeping at once only repeat harmless work. A SQL application lease would reduce that repetition but is not
 // needed for correctness, and the Broker does not take on the Coordination library for it.
 //
-// Known limit, stated honestly: records are taken oldest-expiry first, up to the batch size, per sweep. A record whose backend revoke fails every
-// time (for example a malformed backend lease id) is retried at the head of each sweep and logged at Error; with more such records than the batch
-// size, newer expired records wait behind them until an operator clears the cause. The error log and the backend's own lease TTL are the backstops.
+// Failing records (CC-F05): the record is marked revoked IMMEDIATELY after the backend revoke succeeds; the legacy audit row and the platform audit event are
+// written afterwards, best effort, so a failing audit write can never keep a revoked lease at the head of every sweep. A record whose backend revoke (or mark)
+// fails is given an attempt count and a next-attempt time (exponential back-off from one minute, capped at one hour), and the batch is ordered by attempts then
+// expiry, so records that keep failing neither starve nor repeat ahead of newer expired leases. The error log and the backend's own lease TTL remain the
+// backstops for the failing record itself.
 // No value is ever logged: lines carry lease and run ids, scope names and exception type names only.
 
 namespace AgentPlatform.CredentialBroker.Application.Services;
@@ -22,6 +24,9 @@ using Microsoft.Extensions.Logging;
 /// <summary>Revokes expired, never-revoked lease records.</summary>
 public sealed class LeaseReaperService : ILeaseReaper
 {
+    private static readonly TimeSpan BackoffBase = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan BackoffMax = TimeSpan.FromHours(1);
+
     private readonly ILeaseStore _leaseStore;
     private readonly ISecretBackend _secretBackend;
     private readonly IAuditLogger _auditLogger;
@@ -49,11 +54,11 @@ public sealed class LeaseReaperService : ILeaseReaper
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. List up to batchSize records with ExpiresAt at or before now and no RevokedAt, oldest first.
-    /// 2. For each: rebuild the lease from the record and revoke it at the backend. A failure is logged and the record stays outstanding for the next sweep.
-    /// 3. Write the revocation audit row; a failure is logged and the record stays outstanding (the next sweep repeats the idempotent revoke).
-    /// 4. Mark the record revoked. A failure is logged; the next sweep repeats the idempotent work.
-    /// 5. Return how many records were revoked and closed in this sweep.
+    /// 1. List up to batchSize records with ExpiresAt at or before now, no RevokedAt and no pending back-off, fewest failed attempts first, then oldest.
+    /// 2. For each: rebuild the lease from the record and revoke it at the backend; then mark the record revoked at once. A failure of either is logged, counted
+    ///    against the record (attempts + 1, next attempt after an exponential back-off) and the record stays outstanding.
+    /// 3. Only after the record is closed, write the legacy audit row and the platform audit event, each best effort (a failure is logged and changes nothing).
+    /// 4. Return how many records were revoked and closed in this sweep.
     /// </remarks>
     public async Task<int> ReapExpiredAsync(int batchSize, CancellationToken cancellationToken = default)
     {
@@ -66,22 +71,39 @@ public sealed class LeaseReaperService : ILeaseReaper
             try
             {
                 await _secretBackend.RevokeAsync(CredentialBrokerService.RebuildLease(record)).ConfigureAwait(false);
-                if (record.RunId is { } run)
-                {
-                    await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(run, record.Scope, now, "Reaped after expiry: backend revocation succeeded.")).ConfigureAwait(false);
-                }
-
-
                 await _leaseStore.MarkRevokedAsync(record.LeaseId, now).ConfigureAwait(false);
-                await _auditTrail.RecordAsync(
-                    new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseReaped, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "Expired" },
-                    required: false,
-                    cancellationToken).ConfigureAwait(false);
                 closed++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogError(ex, "The reaper could not close expired lease {LeaseId} (run {RunId}, {FailureType}); it stays outstanding for the next sweep.", record.LeaseId, record.RunId, ex.GetType().Name);
+                _logger.LogError(ex, "The reaper could not close expired lease {LeaseId} (run {RunId}, attempt {Attempt}, {FailureType}); it backs off before the next try.", record.LeaseId, record.RunId, record.ReapAttempts + 1, ex.GetType().Name);
+                await BackOffQuietlyAsync(record, now).ConfigureAwait(false);
+                continue;
+            }
+
+            // The record is closed. The audit writes are best effort: neither can put it back at the head of a sweep.
+            try
+            {
+                if (record.RunId is { } run)
+                {
+                    await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(run, record.Scope, now, "Reaped after expiry: backend revocation succeeded.")).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "The legacy audit row of reaped lease {LeaseId} could not be written ({FailureType}); the lease is revoked.", record.LeaseId, ex.GetType().Name);
+            }
+
+            try
+            {
+                await _auditTrail.RecordAsync(
+                    new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseReaped, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "Expired" },
+                    required: false,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "The platform audit event of reaped lease {LeaseId} could not be written ({FailureType}); the lease is revoked.", record.LeaseId, ex.GetType().Name);
             }
         }
 
@@ -91,5 +113,21 @@ public sealed class LeaseReaperService : ILeaseReaper
         }
 
         return closed;
+    }
+
+    /// <summary>Records a failed reap against the record: attempts + 1 and a next-attempt time that doubles from one minute up to one hour; never throws.</summary>
+    /// <param name="record">The record that failed.</param>
+    /// <param name="now">The sweep time.</param>
+    private async Task BackOffQuietlyAsync(LeaseRecord record, DateTimeOffset now)
+    {
+        var minutes = Math.Min(BackoffMax.TotalMinutes, BackoffBase.TotalMinutes * Math.Pow(2, Math.Min(record.ReapAttempts, 16)));
+        try
+        {
+            await _leaseStore.RecordReapFailureAsync(record.LeaseId, now.AddMinutes(minutes)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "The reap back-off of lease {LeaseId} could not be recorded ({FailureType}).", record.LeaseId, ex.GetType().Name);
+        }
     }
 }

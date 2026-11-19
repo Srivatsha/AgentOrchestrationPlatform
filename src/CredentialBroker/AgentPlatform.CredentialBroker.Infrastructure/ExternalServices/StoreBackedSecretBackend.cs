@@ -142,8 +142,10 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
     /// <exception cref="ArgumentException">The value is not one valid segment (the message never echoes it).</exception>
     private static string Segment(string value)
     {
-        var lower = (value ?? string.Empty).ToLowerInvariant();
-        if (!SecretName.TryCreate(lower, out _) || lower.Contains('/', StringComparison.Ordinal))
+        // CC-F10: the raw text is checked BEFORE lower-casing, so characters that fold onto ASCII letters (the Kelvin sign) are refused, not collided.
+        var raw = value ?? string.Empty;
+        var lower = raw.ToLowerInvariant();
+        if (!raw.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-') || !SecretName.TryCreate(lower, out _))
         {
             throw new ArgumentException("A credential target type and scope name must each be one segment of letters, digits and hyphens (at most 40 characters).");
         }

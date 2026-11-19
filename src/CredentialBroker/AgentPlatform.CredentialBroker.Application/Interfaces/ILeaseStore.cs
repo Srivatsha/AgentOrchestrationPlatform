@@ -24,11 +24,19 @@ public interface ILeaseStore
     /// <param name="revokedAt">When the revocation happened.</param>
     Task MarkRevokedAsync(Guid leaseId, DateTimeOffset revokedAt);
 
-    /// <summary>Lists records that are past their expiry and not yet revoked, oldest expiry first.</summary>
+    /// <summary>
+    /// Lists records that are past their expiry, not yet revoked and not backed off (NextReapAt null or at or before the cut-off), fewest failed attempts first and
+    /// then oldest expiry, so a record whose revoke keeps failing cannot starve newer expired leases (CC-F05).
+    /// </summary>
     /// <param name="expiredBefore">The cut-off: records with ExpiresAt at or before this are listed.</param>
     /// <param name="batchSize">The largest number of records to return.</param>
     /// <returns>Up to <paramref name="batchSize"/> outstanding expired records.</returns>
     Task<IReadOnlyList<LeaseRecord>> ListExpiredUnrevokedAsync(DateTimeOffset expiredBefore, int batchSize);
+
+    /// <summary>Records one failed reap of a still-outstanding record: increments ReapAttempts and sets NextReapAt (CC-F05).</summary>
+    /// <param name="leaseId">The lease id.</param>
+    /// <param name="nextAttemptAt">The earliest time the reaper may try again.</param>
+    Task RecordReapFailureAsync(Guid leaseId, DateTimeOffset nextAttemptAt);
 
     /// <summary>True when an unrevoked probe lease exists for the connection test (one outstanding probe lease per test).</summary>
     /// <param name="connectionTestId">The connection test.</param>

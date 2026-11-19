@@ -18,6 +18,8 @@
 --   BackendLeaseId    the vault's lease id (an opaque id used to revoke; NOT a credential).
 --   IssuedToClientId  the service client id the lease was issued to; only that client may revoke it.
 --   IssuedAt/ExpiresAt/RevokedAt   UTC. ExpiresAt is the effective expiry min(vault grant, requested TTL, Broker maximum).
+--   ReapAttempts/NextReapAt   the reaper's back-off for a record whose revoke keeps failing (CC-F05): a failed sweep increments the counter and sets the
+--                     earliest retry time, so failing records cannot starve newer expired leases. These two (with RevokedAt) are the ONLY updatable columns.
 --
 -- GRANTS. 0011 grants app_role INSERT/UPDATE/DELETE on the whole security schema, which covers this table. This table is a record of what was
 -- issued, so after insert only RevokedAt may change: UPDATE is DENIED on every other column and DELETE is DENIED (DENY overrides the schema
@@ -43,6 +45,8 @@ BEGIN
         IssuedAt         DATETIME2        NOT NULL,
         ExpiresAt        DATETIME2        NOT NULL,
         RevokedAt        DATETIME2        NULL,
+        ReapAttempts     INT              NOT NULL CONSTRAINT DF_CredentialLeases_ReapAttempts DEFAULT 0,
+        NextReapAt       DATETIME2        NULL,
         CONSTRAINT CK_CredentialLeases_Lifetime CHECK (ExpiresAt > IssuedAt)
     );
     CREATE INDEX IX_CredentialLeases_Run ON security.CredentialLeases (RunId);

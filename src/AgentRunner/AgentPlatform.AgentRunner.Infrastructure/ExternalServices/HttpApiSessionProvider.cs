@@ -17,7 +17,7 @@
 //
 // HONEST SCOPE NOTE (mirroring TcpLoopbackSessionProvider's own header): Agent Runtime's real
 // CredentialLease (Application/Models/CredentialLease.cs) carries lease METADATA only - LeaseId,
-// BackendLeaseId, IssuedAt, ExpiresAt, Scope - never a secret VALUE. That is Runtime's own,
+// IssuedAt, ExpiresAt, Scope - never a secret VALUE. That is Runtime's own,
 // already-Approved design (see HttpCredentialBrokerClient.cs's wire shapes), not something this
 // chunk can or should change. Consequently, HttpConnectionInfo.AuthorizationHeaderValue is left
 // null here (a documented-valid case per HttpConnectionInfo's own header: "null if this target

@@ -63,7 +63,10 @@ public sealed class BrokerServiceAuthOptions
     public const string SectionName = "ServiceAuth";
 
     /// <summary>The audience the Platform API uses for the same Runner; the Broker refuses to be configured with it, so a token minted for the Platform API is never valid here.</summary>
-    public const string PlatformApiAudience = "agentplatform-platform-api-internal";
+    public const string DefaultPlatformApiAudience = "agentplatform-platform-api-internal";
+
+    /// <summary>Gets or sets the audience the DEPLOYED Platform API uses (ServiceAuth:PlatformApiAudience); the Broker refuses to be configured with it (and with the default constant). Defaults to <see cref="DefaultPlatformApiAudience"/>.</summary>
+    public string PlatformApiAudience { get; set; } = DefaultPlatformApiAudience;
 
     /// <summary>Gets or sets the expected issuer; must equal the Runner's ServiceAuth:Issuer.</summary>
     public string Issuer { get; set; } = "agentplatform-agent-runner";
@@ -79,6 +82,12 @@ public sealed class BrokerServiceAuthOptions
 
     /// <summary>Gets or sets the longest a token may live (not-before to expiry), in seconds. Defaults to 300 (the Runner caps its tokens at five minutes).</summary>
     public int MaxTokenLifetimeSeconds { get; set; } = 300;
+
+    /// <summary>Gets or sets how many FAILED authentications one source group (IPv4 address or IPv6 /64) may make per window before it is answered 429 (CC-F04). 0 disables the limit. Default 60.</summary>
+    public int FailureRateLimitPermits { get; set; } = 60;
+
+    /// <summary>Gets or sets the length of that window in seconds. Default 60.</summary>
+    public int FailureRateLimitWindowSeconds { get; set; } = 60;
 
     /// <summary>Gets or sets how often the public key set is re-read from the Broker's secret store, in seconds. Defaults to 60. Zero or less disables the refresh after start.</summary>
     public int KeyRefreshSeconds { get; set; } = 60;

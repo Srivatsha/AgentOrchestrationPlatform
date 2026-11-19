@@ -13,6 +13,7 @@ using AgentPlatform.CredentialBroker.Application.Models;
 public sealed class FakeLeaseStore : ILeaseStore
 {
     private readonly ConcurrentDictionary<Guid, LeaseRecord> _records = new();
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _nextReap = new();
 
     /// <summary>When set, <see cref="AddAsync"/> throws this and stores nothing.</summary>
     public Exception? AddFailure { get; set; }
@@ -46,10 +47,19 @@ public sealed class FakeLeaseStore : ILeaseStore
     /// <inheritdoc/>
     public Task<IReadOnlyList<LeaseRecord>> ListExpiredUnrevokedAsync(DateTimeOffset expiredBefore, int batchSize) =>
         Task.FromResult<IReadOnlyList<LeaseRecord>>(_records.Values
-            .Where(r => r.RevokedAt is null && r.ExpiresAt <= expiredBefore)
-            .OrderBy(r => r.ExpiresAt)
+            .Where(r => r.RevokedAt is null && r.ExpiresAt <= expiredBefore && (!_nextReap.TryGetValue(r.LeaseId, out var next) || next <= expiredBefore))
+            .OrderBy(r => r.ReapAttempts)
+            .ThenBy(r => r.ExpiresAt)
             .Take(batchSize)
             .ToList());
+
+    /// <inheritdoc/>
+    public Task RecordReapFailureAsync(Guid leaseId, DateTimeOffset nextAttemptAt)
+    {
+        _records.AddOrUpdate(leaseId, _ => throw new KeyNotFoundException(), (_, existing) => existing with { ReapAttempts = existing.ReapAttempts + 1 });
+        _nextReap[leaseId] = nextAttemptAt;
+        return Task.CompletedTask;
+    }
 
     /// <inheritdoc/>
     public Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId) =>

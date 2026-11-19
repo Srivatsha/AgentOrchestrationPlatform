@@ -16,8 +16,8 @@
 //
 // Write modes. A grant is written REQUIRED: a failure propagates so the Broker revokes the backend lease and issues nothing. Everything else is best effort:
 // a failed write is logged at Error (event type and exception type only; the audit writer has already counted it) and swallowed, so a denial is always
-// returned. Authentication failures go through the coalescing writer (one row per source address and reason per window, plus a summary row with the
-// suppressed count), so an unauthenticated flood cannot fill the table.
+// returned. Authentication failures go through the coalescing writer (one row per source group (IPv6 by /64) and reason per window, plus a summary row with the
+// suppressed count), so an unauthenticated flood cannot fill the table; the request only enqueues on a bounded background queue (CC-F04).
 //
 // What never enters a row: the credential value, the vault path, the token. The vault is named by PROVIDER only. A scope name or target type that is
 // secret-shaped (the caller chose it) is replaced by a fixed marker so the denial of that very request can still be recorded.
@@ -97,7 +97,7 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
     private const string WithheldMarker = "[withheld: secret-shaped]";
 
     private readonly IAuditWriter _writer;
-    private readonly IAuditCoalescingWriter _coalescer;
+    private readonly IAuthFailureAuditQueue _authFailures;
     private readonly IAuditCallerContextAccessor _context;
     private readonly AuditEventTypeCatalog _catalog;
     private readonly BrokerAuditOptions _options;
@@ -105,15 +105,15 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
 
     /// <summary>Creates the trail.</summary>
     /// <param name="writer">The shared audit writer.</param>
-    /// <param name="coalescer">The coalescing writer for authentication failures.</param>
+    /// <param name="authFailures">The bounded background queue that carries authentication failures to the coalescing writer (never blocks the request).</param>
     /// <param name="context">The ambient caller context (the request's, or the system's in the reaper).</param>
     /// <param name="catalog">The catalog, whose secret guard screens caller-chosen text.</param>
     /// <param name="options">The vault provider name.</param>
     /// <param name="logger">Logs a failed best-effort write (event type and exception type only).</param>
-    public BrokerAuditTrail(IAuditWriter writer, IAuditCoalescingWriter coalescer, IAuditCallerContextAccessor context, AuditEventTypeCatalog catalog, BrokerAuditOptions options, ILogger<BrokerAuditTrail> logger)
+    public BrokerAuditTrail(IAuditWriter writer, IAuthFailureAuditQueue authFailures, IAuditCallerContextAccessor context, AuditEventTypeCatalog catalog, BrokerAuditOptions options, ILogger<BrokerAuditTrail> logger)
     {
         _writer = writer;
-        _coalescer = coalescer;
+        _authFailures = authFailures;
         _context = context;
         _catalog = catalog;
         _options = options;
@@ -165,9 +165,10 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
     /// Steps:
     /// 1. Build the broker.auth.failed event with the reason code, method and path (no query string; the writer truncates).
     /// 2. The caller context is the request's: the real remote address and, when a token validated, its claims; an unauthenticated request is Anonymous.
-    /// 3. Coalesce on (remote address, reason). Never throws.
+    /// 3. Enqueue on the bounded background queue, keyed by (source group, reason): the request thread never takes the audit chain lock for an
+    ///    unauthenticated request (CC-F04). The source group is the exact IPv4 address or the /64 prefix of an IPv6 address. Never throws.
     /// </remarks>
-    public async Task RecordAuthFailureAsync(BrokerAuthFailureReason reason, string method, string path, CancellationToken cancellationToken = default)
+    public Task RecordAuthFailureAsync(BrokerAuthFailureReason reason, string method, string path, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -181,12 +182,14 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
                 Caller = caller,
                 Attributes = new Dictionary<string, object?> { ["method"] = Clip(method, 10), ["path"] = Screen(Clip(path, 100)) },
             };
-            await _coalescer.AppendCoalescedAsync(auditEvent, (caller.CallerIp ?? "-") + "|" + reason, cancellationToken).ConfigureAwait(false);
+            _authFailures.Enqueue(auditEvent, AgentPlatform.CredentialBroker.Application.Services.SourceAddressGroup.Of(caller.CallerIp) + "|" + reason);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError("A broker authentication failure could not be audited ({FailureType}).", ex.GetType().Name);
         }
+
+        return Task.CompletedTask;
     }
 
     private static (string Type, AuditOutcome Outcome) Map(BrokerAuditEntry entry) => entry.Kind switch

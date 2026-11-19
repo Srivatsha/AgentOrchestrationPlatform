@@ -102,7 +102,7 @@ public sealed class AssetReaderServiceTests
         store.NextFindResult = new Asset(AssetId.New(), TenantId, null, "db-conn", AssetType.Credential, null, null, null, null, "sql-server", "connect", Now, Now);
 
         var runId = Guid.NewGuid();
-        var expectedLease = new CredentialLease(Guid.NewGuid(), runId, new CredentialScope("sql-server", "connect"), "backend-lease-1", Now, Now.AddMinutes(15));
+        var expectedLease = new CredentialLease(Guid.NewGuid(), runId, new CredentialScope("sql-server", "connect"), Now, Now.AddMinutes(15));
         broker.NextLease = expectedLease;
 
         var result = await service.GetCredentialAsync("db-conn", null, runId);

@@ -37,6 +37,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Host.UseNLog();
 
+// CC-F01: outside Development and Test the Broker refuses a plain-HTTP listener on a non-loopback address (the secret and the service token would cross the network in clear).
+BrokerListenerGuard.Validate(builder.Configuration, builder.Environment.EnvironmentName);
+
 // VS-04: the vault overlay runs BEFORE AddPlatformTelemetry, which binds Observability:Otlp:Headers while registering; a vault-held
 // OTLP header must already be in configuration by then.
 // Secrets seam (build-vault-secrets): a database connection string that carries credentials comes from the vault; the production guard refuses

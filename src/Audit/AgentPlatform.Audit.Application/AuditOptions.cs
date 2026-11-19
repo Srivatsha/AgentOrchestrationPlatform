@@ -37,6 +37,12 @@ public sealed class AuditOptions
     /// <summary>Gets or sets the coalescing window of repeated failure events, in seconds.</summary>
     public int CoalesceWindowSeconds { get; set; } = 10;
 
+    /// <summary>
+    /// Gets or sets the most IMMEDIATE (first-in-window) rows the coalescing writer writes per window across ALL keys (CC-F04): beyond it an occurrence that
+    /// would open a new key window only increments one in-memory counter, folded into one global summary row. 0 disables the cap. Default 100.
+    /// </summary>
+    public int CoalesceMaxImmediatePerWindow { get; set; } = 100;
+
     /// <summary>Gets or sets the capacity of the in-memory buffer of the background sink.</summary>
     public int BufferCapacity { get; set; } = 1000;
 
@@ -75,6 +81,11 @@ public sealed class AuditOptions
         if (PurgeIntervalMinutes <= 0 || CoalesceWindowSeconds <= 0 || BufferCapacity <= 0 || BufferRetryDelayMs <= 0 || ChainLockTimeoutMs <= 0)
         {
             throw new InvalidOperationException("Audit interval, window, capacity and timeout settings must be positive.");
+        }
+
+        if (CoalesceMaxImmediatePerWindow < 0)
+        {
+            throw new InvalidOperationException("Audit:CoalesceMaxImmediatePerWindow must not be negative (0 disables the cap).");
         }
 
         _ = new TrustedProxyList(TrustedProxies);

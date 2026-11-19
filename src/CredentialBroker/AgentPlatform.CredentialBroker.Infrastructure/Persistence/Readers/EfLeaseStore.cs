@@ -80,13 +80,25 @@ public sealed class EfLeaseStore : ILeaseStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: UPDATE ReapAttempts = ReapAttempts + 1 and NextReapAt on a still-unrevoked row (only these two columns; every other column is denied to the application role).</remarks>
+    public async Task RecordReapFailureAsync(Guid leaseId, DateTimeOffset nextAttemptAt)
+    {
+        var next = nextAttemptAt.UtcDateTime;
+        await _db.CredentialLeases
+            .Where(r => r.LeaseId == leaseId && r.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.ReapAttempts, r => r.ReapAttempts + 1).SetProperty(r => r.NextReapAt, next))
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>Steps: select unrevoked rows with ExpiresAt at or before the cut-off, oldest expiry first, at most the batch size; map each.</remarks>
     public async Task<IReadOnlyList<LeaseRecord>> ListExpiredUnrevokedAsync(DateTimeOffset expiredBefore, int batchSize)
     {
         var cutoff = expiredBefore.UtcDateTime;
         var rows = await _db.CredentialLeases.AsNoTracking()
-            .Where(r => r.RevokedAt == null && r.ExpiresAt <= cutoff)
-            .OrderBy(r => r.ExpiresAt)
+            .Where(r => r.RevokedAt == null && r.ExpiresAt <= cutoff && (r.NextReapAt == null || r.NextReapAt <= cutoff))
+            .OrderBy(r => r.ReapAttempts)
+            .ThenBy(r => r.ExpiresAt)
             .Take(batchSize)
             .ToListAsync()
             .ConfigureAwait(false);
@@ -120,5 +132,6 @@ public sealed class EfLeaseStore : ILeaseStore
         new DateTimeOffset(DateTime.SpecifyKind(row.IssuedAt, DateTimeKind.Utc)),
         new DateTimeOffset(DateTime.SpecifyKind(row.ExpiresAt, DateTimeKind.Utc)),
         row.RevokedAt is { } revoked ? new DateTimeOffset(DateTime.SpecifyKind(revoked, DateTimeKind.Utc)) : null,
-        row.ConnectionTestId);
+        row.ConnectionTestId,
+        row.ReapAttempts);
 }

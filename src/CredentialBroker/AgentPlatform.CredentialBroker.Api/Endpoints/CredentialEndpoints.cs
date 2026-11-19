@@ -166,7 +166,6 @@ public static class CredentialEndpoints
             lease.RunId!.Value.Value,
             lease.Scope.TargetType,
             lease.Scope.ScopeName,
-            lease.BackendLeaseId,
             lease.IssuedAt,
             lease.ExpiresAt,
             lease.Secret?.Reveal() ?? new Dictionary<string, string>());

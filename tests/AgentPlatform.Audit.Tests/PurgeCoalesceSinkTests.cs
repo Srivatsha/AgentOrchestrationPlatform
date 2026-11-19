@@ -193,6 +193,121 @@ public sealed class PurgeCoalesceSinkTests
         Assert.Equal(4, (await h.RowsAsync()).Count);
     }
 
+
+    private static AuditEvent CoalesceFailure() => new() { Category = TestEventTypes.Category, EventType = "test.failure", Outcome = AuditOutcome.Denied, ReasonCode = "TokenMissing", Attributes = new Dictionary<string, object?> { ["path"] = "/credentials" } };
+
+    private static int SuppressedTotal(IEnumerable<AuditRecord> rows) =>
+        rows.Select(r => System.Text.RegularExpressions.Regex.Match(r.AttributesJson ?? string.Empty, "\"suppressedCount\":([0-9]+)")).Where(m => m.Success).Sum(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// CC-F03: a sustained flood across windows loses no count. A request lands after its window closed and BEFORE any flush ran (the flush runs once per window,
+    /// so under a flood it almost never wins); the old window's summary row is written before the new one opens. The summary counts add up to every suppressed failure.
+    /// </summary>
+    [Fact]
+    public async Task Coalescing_SustainedFloodAcrossWindows_LosesNoSuppressedCount()
+    {
+        using var h = AuditHarness.Create(o => o.CoalesceWindowSeconds = 10);
+        const int windows = 5;
+        const int perWindow = 25;
+        for (var w = 0; w < windows; w++)
+        {
+            for (var i = 0; i < perWindow; i++)
+            {
+                await h.Coalescer.AppendCoalescedAsync(CoalesceFailure(), "203.0.113.9|TokenMissing");
+            }
+
+            h.Time.Advance(TimeSpan.FromSeconds(11)); // the window closes; NO flush runs
+        }
+
+        await h.Coalescer.FlushAsync();
+        var rows = await h.RowsAsync();
+        var immediate = rows.Count(r => !(r.AttributesJson ?? string.Empty).Contains("suppressedCount", StringComparison.Ordinal));
+        Assert.Equal(windows, immediate);
+        Assert.Equal((windows * perWindow) - windows, SuppressedTotal(rows));
+        Assert.True((await h.Verifier.VerifyAsync(new AuditVerifyRange())).Ok);
+    }
+
+    /// <summary>The same holds under concurrency: many threads across closing windows, and the flush racing the appends, never lose or double a count.</summary>
+    [Fact]
+    public async Task Coalescing_ConcurrentAppendsAndFlushes_ConserveTheCount()
+    {
+        using var h = AuditHarness.Create(o => o.CoalesceWindowSeconds = 10);
+        const int total = 400;
+        var written = 0;
+        var tasks = Enumerable.Range(0, 8).Select(t => Task.Run(async () =>
+        {
+            for (var i = 0; i < total / 8; i++)
+            {
+                await h.Coalescer.AppendCoalescedAsync(CoalesceFailure(), "203.0.113.9|TokenMissing");
+                Interlocked.Increment(ref written);
+                if (i % 10 == 0)
+                {
+                    h.Time.Advance(TimeSpan.FromSeconds(11));
+                }
+
+                if (i % 7 == 0)
+                {
+                    await h.Coalescer.FlushAsync();
+                }
+            }
+        })).ToArray();
+        await Task.WhenAll(tasks);
+        h.Time.Advance(TimeSpan.FromSeconds(11));
+        await h.Coalescer.FlushAsync();
+
+        var rows = await h.RowsAsync();
+        var immediate = rows.Count(r => !(r.AttributesJson ?? string.Empty).Contains("suppressedCount", StringComparison.Ordinal));
+        Assert.Equal(total, immediate + SuppressedTotal(rows));
+        Assert.True((await h.Verifier.VerifyAsync(new AuditVerifyRange())).Ok);
+    }
+
+    /// <summary>
+    /// CC-F04: beyond the global per-window cap an occurrence that would open a new key window only increments a counter; the next flush after the window
+    /// writes ONE global summary row (reason GlobalCapExceeded) with the count, so the table work of a many-source flood is bounded.
+    /// </summary>
+    [Fact]
+    public async Task Coalescing_GlobalCap_BoundsImmediateRows_AndSummarisesTheRest()
+    {
+        using var h = AuditHarness.Create(o =>
+        {
+            o.CoalesceWindowSeconds = 10;
+            o.CoalesceMaxImmediatePerWindow = 5;
+        });
+        for (var i = 0; i < 20; i++)
+        {
+            await h.Coalescer.AppendCoalescedAsync(CoalesceFailure(), $"198.51.100.{i}|TokenMissing");
+        }
+
+        Assert.Equal(5, (await h.RowsAsync()).Count);
+
+        h.Time.Advance(TimeSpan.FromSeconds(11));
+        await h.Coalescer.FlushAsync();
+        var rows = await h.RowsAsync();
+        Assert.Equal(6, rows.Count);
+        var global = rows[^1];
+        Assert.Equal(AuditCoalescingWriter.CappedReasonCode, global.ReasonCode);
+        Assert.Contains("\"suppressedCount\":15", global.AttributesJson, StringComparison.Ordinal);
+        Assert.True((await h.Verifier.VerifyAsync(new AuditVerifyRange())).Ok);
+
+        // The next window admits immediate rows again.
+        await h.Coalescer.AppendCoalescedAsync(CoalesceFailure(), "198.51.100.200|TokenMissing");
+        Assert.Equal(7, (await h.RowsAsync()).Count);
+    }
+
+    /// <summary>A negative cap is refused by the options; zero disables the cap.</summary>
+    [Fact]
+    public async Task Coalescing_CapOfZero_DisablesTheCap_AndNegativeIsRefused()
+    {
+        Assert.Throws<InvalidOperationException>(() => AuditHarness.Create(o => o.CoalesceMaxImmediatePerWindow = -1));
+        using var h = AuditHarness.Create(o => o.CoalesceMaxImmediatePerWindow = 0);
+        for (var i = 0; i < 150; i++)
+        {
+            await h.Coalescer.AppendCoalescedAsync(CoalesceFailure(), $"198.51.100.{i % 250}|k{i}");
+        }
+
+        Assert.Equal(150, (await h.RowsAsync()).Count);
+    }
+
     /// <summary>A coalesced write that fails never throws (a denial is still returned).</summary>
     [Fact]
     public async Task Coalescing_NeverThrows_WhenTheStoreIsDown()

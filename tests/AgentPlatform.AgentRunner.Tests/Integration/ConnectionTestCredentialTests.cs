@@ -161,6 +161,24 @@ public sealed class ConnectionTestCredentialTests
         Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(wrong, StringComparison.Ordinal));
     }
 
+    /// <summary>CC-F02: a DRAFT revision (no maker-checker review) is probed WITHOUT a credential: no lease is requested, the upstream sees no key, and its own 401 shows as HTTP_STATUS 401.</summary>
+    [Fact]
+    public async Task DraftRevision_IsProbedWithoutACredential()
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth);
+        await RowsAsync("UPDATE connectors.ConnectionRevisions SET Status = N'Draft', ActivatedBy = NULL, ActivatedAt = NULL WHERE RevisionId = @R", ("@R", rig.RevisionId));
+
+        var testId = await RunTestAsync(rig);
+
+        Assert.Equal(("Completed", "HTTP_STATUS", "401"), await ResultAsync(testId));
+        var request = Assert.Single(rig.Server.Requests);
+        Assert.False(request.Headers.ContainsKey("X-Api-Key"));
+        Assert.Empty(await LeasesAsync(testId));
+        Assert.DoesNotContain("broker.probe", string.Join("\n", await AuditAsync(testId)), StringComparison.Ordinal);
+    }
+
     /// <summary>A lease the Broker cannot issue (the vault holds a secret for another tenant only) is the generic CONNECT_FAILED; nothing is sent and no lease record remains outstanding.</summary>
     [Fact]
     public async Task LeaseThatCannotBeIssued_IsAGenericFailure_AndNothingIsSent()

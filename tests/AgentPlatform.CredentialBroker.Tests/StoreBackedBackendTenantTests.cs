@@ -91,6 +91,9 @@ public sealed class StoreBackedBackendTenantTests
     [InlineData("target", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
     [InlineData("target", "-leading")]
     [InlineData("target", "trailing-")]
+    [InlineData("target", "Key")]
+    [InlineData("Kelvin", "scope")]
+    [InlineData("target", "café")]
     public async Task UnsafeNames_AreRefused_WithNoVaultCall(string target, string scope)
     {
         var vault = new FakeLeaseVault();

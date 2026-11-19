@@ -7,7 +7,7 @@
 //   AuditWriter             IAuditWriter: draft, store, log, count.
 //   AuditVerifier           IAuditVerifier: streams the chain, recomputes every hash, reports the first broken row.
 //   AuditPurgeJob           IAuditPurgeJob: computes the cutoff from retention, runs the store's governed purge, logs the purge event.
-//   AuditCoalescingWriter   IAuditCoalescingWriter: one row per key and window plus one summary row for what the window suppressed.
+//   AuditCoalescingWriter   IAuditCoalescingWriter: one row per key and window plus one summary row for what the window suppressed. A sustained flood loses no count (a closed window is summarised before a new one opens) and a global per-window cap bounds the immediate rows (CC-F03, CC-F04).
 
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
@@ -425,11 +425,17 @@ public sealed class AuditCoalescingWriter : IAuditCoalescingWriter
 {
     private const int MaxKeys = 10_000;
 
+    /// <summary>The reason code of the global summary row of occurrences the per-window cap kept out of the table.</summary>
+    public const string CappedReasonCode = "GlobalCapExceeded";
+
     private sealed class Window
     {
         public DateTimeOffset OpenedAt;
         public int Suppressed;
         public AuditEvent Template = default!;
+
+        /// <summary>Set (under the window's lock) once the window was closed and its count taken; a thread that finds it must start over on a fresh window.</summary>
+        public bool Retired;
     }
 
     private readonly IAuditWriter _writer;
@@ -438,6 +444,13 @@ public sealed class AuditCoalescingWriter : IAuditCoalescingWriter
     private readonly Microsoft.Extensions.Logging.ILogger<AuditCoalescingWriter> _logger;
     private readonly IAuditCallerContextAccessor _context;
     private readonly ConcurrentDictionary<string, Window> _windows = new(StringComparer.Ordinal);
+
+    // The global cap (CC-F04): immediate rows written in the current global window, and what was kept out of the table beyond the cap.
+    private readonly object _globalGate = new();
+    private DateTimeOffset _globalOpenedAt = DateTimeOffset.MinValue;
+    private int _globalImmediate;
+    private int _globalCapped;
+    private AuditEvent? _globalCappedTemplate;
 
     /// <summary>Creates the coalescing writer.</summary>
     /// <param name="writer">The underlying writer.</param>
@@ -458,10 +471,13 @@ public sealed class AuditCoalescingWriter : IAuditCoalescingWriter
     /// <remarks>
     /// Steps:
     /// 1. A key whose window is open (younger than the configured window) only counts the occurrence: no row, no write.
-    /// 2. A key with no open window opens one and writes the event now (the first occurrence is always recorded). The first row is NOT delayed, so
-    ///    a denial is visible at once.
-    /// 3. When more than the key limit are open, new keys share one overflow window so an unauthenticated flood cannot grow memory without bound.
-    /// 4. A write failure is logged and counted; it never throws (a denial must still be returned).
+    /// 2. A key with no open window, or whose window closed, needs an IMMEDIATE row. The global per-window cap is asked first: beyond it the occurrence only
+    ///    increments one in-memory counter (folded into one global summary row) and touches nothing else, so memory and chain-lock work stay bounded.
+    /// 3. When the window closed before the flush ran, its suppressed count is taken under the window's lock and written as a summary row BEFORE the new
+    ///    window opens, so no count is lost under a sustained flood (CC-F03). Nothing with a side effect runs inside a dictionary callback.
+    /// 4. The first occurrence of a window is always written at once (a denial is visible immediately).
+    /// 5. When more than the key limit are open, new keys share one overflow window so an unauthenticated flood cannot grow memory without bound.
+    /// 6. A write failure is logged and counted; it never throws (a denial must still be returned).
     /// </remarks>
     public async Task AppendCoalescedAsync(AuditEvent incoming, string key, CancellationToken cancellationToken = default)
     {
@@ -469,29 +485,101 @@ public sealed class AuditCoalescingWriter : IAuditCoalescingWriter
         var now = _time.GetUtcNow();
         var window = TimeSpan.FromSeconds(_options.CoalesceWindowSeconds);
         var effectiveKey = _windows.Count >= MaxKeys && !_windows.ContainsKey(key) ? "overflow" : key;
+
+        AuditEvent? closedSummary = null;
         var write = false;
-        _windows.AddOrUpdate(
-            effectiveKey,
-            _ =>
+        while (true)
+        {
+            if (!_windows.TryGetValue(effectiveKey, out var existing))
+            {
+                if (!Admit(now, auditEvent, window, out var globalSummary))
+                {
+                    await WriteGlobalSummaryAsync(globalSummary, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                await WriteGlobalSummaryAsync(globalSummary, cancellationToken).ConfigureAwait(false);
+                if (_windows.TryAdd(effectiveKey, new Window { OpenedAt = now, Template = auditEvent }))
+                {
+                    write = true;
+                    break;
+                }
+
+                RefundImmediate();
+                continue;
+            }
+
+            var expired = false;
+            lock (existing)
+            {
+                if (existing.Retired)
+                {
+                    continue;
+                }
+
+                expired = now - existing.OpenedAt >= window;
+                if (!expired)
+                {
+                    existing.Suppressed++;
+                    break;
+                }
+            }
+
+            // The window closed and the flush has not run yet. Admit the new immediate row first (cap), then retire the old window exactly once.
+            if (!Admit(now, auditEvent, window, out var summary))
+            {
+                await WriteGlobalSummaryAsync(summary, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            await WriteGlobalSummaryAsync(summary, cancellationToken).ConfigureAwait(false);
+            var retired = false;
+            lock (existing)
+            {
+                if (!existing.Retired)
+                {
+                    existing.Retired = true;
+                    retired = true;
+                    if (existing.Suppressed > 0)
+                    {
+                        closedSummary = SummaryOf(existing.Template, existing.Suppressed);
+                    }
+                }
+            }
+
+            if (!retired)
+            {
+                RefundImmediate();
+                continue;
+            }
+
+            _windows.TryRemove(new KeyValuePair<string, Window>(effectiveKey, existing));
+            if (_windows.TryAdd(effectiveKey, new Window { OpenedAt = now, Template = auditEvent }))
             {
                 write = true;
-                return new Window { OpenedAt = now, Template = auditEvent };
-            },
-            (_, existing) =>
-            {
-                lock (existing)
-                {
-                    if (now - existing.OpenedAt >= window)
-                    {
-                        // The old window closed: its suppressed count is written by the flush; this occurrence opens a fresh one.
-                        write = true;
-                        return new Window { OpenedAt = now, Template = auditEvent, Suppressed = 0 };
-                    }
+                break;
+            }
 
-                    existing.Suppressed++;
-                    return existing;
+            // Another thread opened the replacement first: this occurrence is one more suppressed one of THAT window; its immediate admission is returned.
+            RefundImmediate();
+            if (_windows.TryGetValue(effectiveKey, out var winner))
+            {
+                lock (winner)
+                {
+                    if (!winner.Retired)
+                    {
+                        winner.Suppressed++;
+                    }
                 }
-            });
+            }
+
+            break;
+        }
+
+        if (closedSummary is not null)
+        {
+            await SafeAppendAsync(closedSummary, cancellationToken).ConfigureAwait(false);
+        }
 
         if (!write)
         {
@@ -505,8 +593,10 @@ public sealed class AuditCoalescingWriter : IAuditCoalescingWriter
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. For every window older than the configured length: remove it.
+    /// 1. For every window older than the configured length: retire it under its lock (a window already retired by an append is skipped, so a count is
+    ///    written exactly once) and remove it.
     /// 2. When it suppressed occurrences, write one summary row of the same event type with the count in the "suppressedCount" attribute.
+    /// 3. Write the global summary row of occurrences the immediate-row cap kept out, once its window has closed.
     /// </remarks>
     public async Task FlushAsync(CancellationToken cancellationToken = default)
     {
@@ -514,30 +604,119 @@ public sealed class AuditCoalescingWriter : IAuditCoalescingWriter
         var window = TimeSpan.FromSeconds(_options.CoalesceWindowSeconds);
         foreach (var (key, w) in _windows.ToArray())
         {
-            int suppressed;
-            AuditEvent template;
+            AuditEvent? summary = null;
             lock (w)
             {
-                if (now - w.OpenedAt < window)
+                if (w.Retired || now - w.OpenedAt < window)
                 {
                     continue;
                 }
 
-                suppressed = w.Suppressed;
-                template = w.Template;
+                w.Retired = true;
+                if (w.Suppressed > 0)
+                {
+                    summary = SummaryOf(w.Template, w.Suppressed);
+                }
             }
 
-            if (!_windows.TryRemove(new KeyValuePair<string, Window>(key, w)))
+            _windows.TryRemove(new KeyValuePair<string, Window>(key, w));
+            if (summary is not null)
             {
-                continue;
-            }
-
-            if (suppressed > 0)
-            {
-                var attributes = new Dictionary<string, object?>(template.Attributes) { ["suppressedCount"] = suppressed };
-                await SafeAppendAsync(template with { Attributes = attributes, OccurredAt = null }, cancellationToken).ConfigureAwait(false);
+                await SafeAppendAsync(summary, cancellationToken).ConfigureAwait(false);
             }
         }
+
+        AuditEvent? global = null;
+        lock (_globalGate)
+        {
+            if (_globalCapped > 0 && now - _globalOpenedAt >= window)
+            {
+                global = TakeGlobalSummary();
+            }
+        }
+
+        await WriteGlobalSummaryAsync(global, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Asks the global per-window cap for one immediate row.</summary>
+    /// <param name="now">The current time.</param>
+    /// <param name="candidate">The occurrence that wants an immediate row (kept as the template of the capped summary when refused).</param>
+    /// <param name="window">The window length.</param>
+    /// <param name="summary">The global summary row of the PREVIOUS global window, when this call rolled it over and it had capped occurrences.</param>
+    /// <returns>True when the row may be written now; false when the cap is reached (the occurrence was counted instead).</returns>
+    private bool Admit(DateTimeOffset now, AuditEvent candidate, TimeSpan window, out AuditEvent? summary)
+    {
+        summary = null;
+        var cap = _options.CoalesceMaxImmediatePerWindow;
+        if (cap <= 0)
+        {
+            return true;
+        }
+
+        lock (_globalGate)
+        {
+            if (now - _globalOpenedAt >= window)
+            {
+                summary = _globalCapped > 0 ? TakeGlobalSummary() : null;
+                _globalOpenedAt = now;
+                _globalImmediate = 0;
+            }
+
+            if (_globalImmediate >= cap)
+            {
+                _globalCapped++;
+                _globalCappedTemplate ??= candidate;
+                AuditMetrics.Coalesced.Add(1);
+                return false;
+            }
+
+            _globalImmediate++;
+            return true;
+        }
+    }
+
+    /// <summary>Gives back one admitted immediate row that was not used (another thread won the race to open the window).</summary>
+    private void RefundImmediate()
+    {
+        if (_options.CoalesceMaxImmediatePerWindow <= 0)
+        {
+            return;
+        }
+
+        lock (_globalGate)
+        {
+            if (_globalImmediate > 0)
+            {
+                _globalImmediate--;
+            }
+        }
+    }
+
+    /// <summary>Takes the capped count and its template (caller holds the global gate) and resets them.</summary>
+    /// <returns>The global summary event.</returns>
+    private AuditEvent TakeGlobalSummary()
+    {
+        var template = _globalCappedTemplate!;
+        var count = _globalCapped;
+        _globalCapped = 0;
+        _globalCappedTemplate = null;
+        return SummaryOf(template, count) with { ReasonCode = CappedReasonCode };
+    }
+
+    /// <summary>Writes the global summary row when there is one.</summary>
+    /// <param name="summary">The summary, or null.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    private Task WriteGlobalSummaryAsync(AuditEvent? summary, CancellationToken cancellationToken) =>
+        summary is null ? Task.CompletedTask : SafeAppendAsync(summary, cancellationToken);
+
+    /// <summary>Builds the summary row of a closed window.</summary>
+    /// <param name="template">The first event of the window.</param>
+    /// <param name="suppressed">How many occurrences it suppressed.</param>
+    /// <returns>The summary event (the same type, with the suppressedCount attribute).</returns>
+    private static AuditEvent SummaryOf(AuditEvent template, int suppressed)
+    {
+        var attributes = new Dictionary<string, object?>(template.Attributes) { ["suppressedCount"] = suppressed };
+        return template with { Attributes = attributes, OccurredAt = null };
     }
 
     private async Task SafeAppendAsync(AuditEvent e, CancellationToken ct)

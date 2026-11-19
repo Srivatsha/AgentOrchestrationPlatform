@@ -291,7 +291,7 @@ public sealed class ConnectionService : IConnectionService
 
             if (!CredentialPointerRule.IsValidScopeName(content.CredentialScopeName!.Trim()))
             {
-                details.Add(new ValidationDetail("CREDENTIAL_SCOPE_INVALID", "$.credentialScopeName", "The credential scope name must match ^[a-z0-9][a-z0-9._-]{0,99}$."));
+                details.Add(new ValidationDetail("CREDENTIAL_SCOPE_INVALID", "$.credentialScopeName", AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.Description));
             }
             else if (!scopeAllowed)
             {

@@ -41,7 +41,7 @@ public enum CredentialDenyReason
 
     /// <summary>
     /// A probe lease request (build-connector-credentials part 3) named a connection test that is unknown, belongs to another tenant, is not in the claimed
-    /// (Running) state, is on a revision that is not Draft or Active, or has no credential scope. ONE reason for all of them, so the answer is no oracle.
+    /// (Running) state, is on a revision that is not Active, or has no credential scope. ONE reason for all of them, so the answer is no oracle.
     /// </summary>
     ProbeNotAvailable,
 

@@ -4,7 +4,7 @@
 //
 // Properties this file is load-bearing for:
 //   - Everything is derived server-side from the claimed ConnectionTests row: the tenant must equal the token's tenant, the row must be Running (claimed, not
-//     finished) on a Draft or Active revision, and the target type and scope name come from that revision. The request carries the test id and nothing else.
+//     finished) on an Active revision only (CC-F02: a Draft is probed without a credential), and the target type and scope name come from that revision. The request carries the test id and nothing else.
 //   - ONE denial for an unknown, foreign, unclaimed, finished or scope-less test (ProbeNotAvailable): no oracle for another tenant's test ids.
 //   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease
 //     and issues nothing. A denial's audit write is best effort (the denial is returned regardless).
@@ -83,7 +83,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         if (test is null
             || test.TenantId != tenant.Value
             || !string.Equals(test.Status, RunningStatus, StringComparison.Ordinal)
-            || test.RevisionStatus is not ("Draft" or "Active")
+            || !string.Equals(test.RevisionStatus, "Active", StringComparison.Ordinal)
             || string.IsNullOrWhiteSpace(test.TargetType)
             || string.IsNullOrWhiteSpace(test.ScopeName)
             || test.TargetType!.Length > 50

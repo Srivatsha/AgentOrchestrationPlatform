@@ -143,6 +143,7 @@ public static class BrokerAuthenticationExtensions
         var keys = pem is null ? ServicePublicKeySet.Empty() : new ServicePublicKeySet(pem);
         services.AddSingleton(options);
         services.AddSingleton(keys);
+        services.AddSingleton<BrokerAuthFailureLimiter>(); // CC-F04: per-source budget of failed authentications
 
         services.AddAuthentication(BrokerAuthSchemes.Service)
             .AddJwtBearer(BrokerAuthSchemes.Service, jwt => ConfigureService(jwt, options, keys));
@@ -196,7 +197,8 @@ public static class BrokerAuthenticationExtensions
             throw new InvalidOperationException("ServiceAuth:Issuer and ServiceAuth:Audience must both be configured.");
         }
 
-        if (string.Equals(options.Audience, BrokerServiceAuthOptions.PlatformApiAudience, StringComparison.Ordinal))
+        if (string.Equals(options.Audience, BrokerServiceAuthOptions.DefaultPlatformApiAudience, StringComparison.Ordinal)
+            || (!string.IsNullOrWhiteSpace(options.PlatformApiAudience) && string.Equals(options.Audience, options.PlatformApiAudience, StringComparison.Ordinal)))
         {
             throw new InvalidOperationException("ServiceAuth:Audience must be the Credential Broker's own audience, not the Platform API's; a token minted for one service must never be valid at the other.");
         }
@@ -278,6 +280,14 @@ public static class BrokerAuthenticationExtensions
             },
             OnAuthenticationFailed = async context =>
             {
+                // CC-F04: a source over its failure budget does no audit and log work; the challenge that follows answers 429.
+                if (!SpendFailurePermit(context.HttpContext))
+                {
+                    context.HttpContext.Items[ThrottledKey] = true;
+                    context.HttpContext.Items[AuditedKey] = true;
+                    return;
+                }
+
                 Logger(context.HttpContext).LogWarning(
                     "Service token rejected for {Method} {Path} from {RemoteIp}: {Reason}.",
                     context.Request.Method, context.Request.Path, context.HttpContext.Connection.RemoteIpAddress, context.Exception.GetType().Name);
@@ -286,6 +296,16 @@ public static class BrokerAuthenticationExtensions
             },
             OnChallenge = async context =>
             {
+                // A source over its failure budget (decided by OnAuthenticationFailed, or here for a request with no token) is answered 429 with no further work.
+                if (context.HttpContext.Items.ContainsKey(ThrottledKey)
+                    || (!context.HttpContext.Items.ContainsKey(AuditedKey) && !SpendFailurePermit(context.HttpContext)))
+                {
+                    context.HandleResponse();
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                    context.Response.Headers.RetryAfter = context.HttpContext.RequestServices.GetRequiredService<BrokerAuthFailureLimiter>().WindowSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    return;
+                }
+
                 Logger(context.HttpContext).LogWarning(
                     "Unauthenticated request challenged for {Method} {Path} from {RemoteIp}.",
                     context.Request.Method, context.Request.Path, context.HttpContext.Connection.RemoteIpAddress);
@@ -308,6 +328,15 @@ public static class BrokerAuthenticationExtensions
             },
         };
     }
+
+    /// <summary>The HttpContext.Items key that marks a request whose source is over its failed-authentication budget (answered 429, nothing audited or logged).</summary>
+    private const string ThrottledKey = "broker.auth.throttled";
+
+    /// <summary>Spends one failed-authentication permit for the request's connection address.</summary>
+    /// <param name="http">The request.</param>
+    /// <returns>True while within budget.</returns>
+    private static bool SpendFailurePermit(HttpContext http) =>
+        http.RequestServices.GetRequiredService<BrokerAuthFailureLimiter>().TryAcquire(http.Connection.RemoteIpAddress?.ToString());
 
     /// <summary>The HttpContext.Items key that marks a request whose authentication failure was already audited (so a challenge does not write a second row).</summary>
     private const string AuditedKey = "broker.auth.audited";

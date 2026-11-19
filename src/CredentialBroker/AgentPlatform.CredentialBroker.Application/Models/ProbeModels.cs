@@ -18,7 +18,7 @@ public sealed record ProbeRequest(Guid ConnectionTestId, BrokerCaller Caller);
 /// <param name="TestId">The test.</param>
 /// <param name="TenantId">The row's tenant.</param>
 /// <param name="Status">Pending, Running, Completed or Expired (only Running is eligible).</param>
-/// <param name="RevisionStatus">The tested revision's status (Draft or Active are eligible).</param>
+/// <param name="RevisionStatus">The tested revision's status (only Active is eligible: CC-F02).</param>
 /// <param name="TargetType">The revision's credential target type, or null when it has none.</param>
 /// <param name="ScopeName">The revision's credential scope name, or null when it has none.</param>
 public sealed record ProbeTestSnapshot(Guid TestId, Guid TenantId, string Status, string RevisionStatus, string? TargetType, string? ScopeName);

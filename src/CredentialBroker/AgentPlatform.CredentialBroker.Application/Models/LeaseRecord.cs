@@ -18,6 +18,7 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// <param name="ExpiresAt">The effective expiry: min(vault grant, requested TTL, Broker maximum). The reaper revokes unrevoked records past it.</param>
 /// <param name="RevokedAt">When the lease was revoked, or null while it is outstanding.</param>
 /// <param name="ConnectionTestId">The connection test a probe lease was issued for; null for a run lease.</param>
+/// <param name="ReapAttempts">How many sweeps failed to close this record (CC-F05); used to order the reaper's batch and back off a record that keeps failing.</param>
 public sealed record LeaseRecord(
     Guid LeaseId,
     RunId? RunId,
@@ -28,4 +29,5 @@ public sealed record LeaseRecord(
     DateTimeOffset IssuedAt,
     DateTimeOffset ExpiresAt,
     DateTimeOffset? RevokedAt,
-    Guid? ConnectionTestId = null);
+    Guid? ConnectionTestId = null,
+    int ReapAttempts = 0);
