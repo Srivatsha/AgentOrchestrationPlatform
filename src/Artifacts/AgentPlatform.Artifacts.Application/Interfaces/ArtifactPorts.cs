@@ -46,7 +46,7 @@ public interface IArtifactStore : IArtifactReader
 /// <param name="SizeBytes">Plaintext size.</param>
 /// <param name="RecordCount">Record count.</param>
 /// <param name="ExpiresAt">Expiry (UTC).</param>
-public sealed record NewArtifactRow(Guid ArtifactId, Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, long SizeBytes, int RecordCount, DateTime ExpiresAt);
+public sealed record NewArtifactRow(Guid ArtifactId, Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, long SizeBytes, int RecordCount, DateTime ExpiresAt, string ContentType = ArtifactContentTypes.Json);
 
 /// <summary>What a tenant, and one run, hold already (Committed or Pending, not Deleted), for the quotas (C41).</summary>
 /// <param name="RunArtifacts">Artifacts of the run.</param>
@@ -138,7 +138,7 @@ public interface IArtifactSettingsStore
 /// <param name="ToolVersionId">Producing tool version, or null.</param>
 /// <param name="RecordCount">Records in the document.</param>
 /// <param name="Plaintext">The canonical JSON document bytes.</param>
-public sealed record ArtifactWriteRequest(Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, int RecordCount, byte[] Plaintext);
+public sealed record ArtifactWriteRequest(Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, int RecordCount, byte[] Plaintext, string ContentType = ArtifactContentTypes.Json);
 
 /// <summary>The outcome of a write: an id, or a stable unavailable code. Never both.</summary>
 /// <param name="ArtifactId">The Committed artifact, or null.</param>

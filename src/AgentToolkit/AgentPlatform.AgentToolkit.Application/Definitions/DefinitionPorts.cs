@@ -65,6 +65,18 @@ public sealed record ArtifactSinkScope(Guid TenantId, Guid RunId, string NodeId,
 /// <param name="UnavailableCode">The code when nothing was stored, or null.</param>
 public sealed record ArtifactSinkResult(Guid? ArtifactId, string? UnavailableCode);
 
+/// <summary>Stores binary evidence or a file as an artifact of the run (a screenshot, a trace zip, a download): the content type is one of the artifact store's five and the bytes must start like it (BE-C38). Never throws for a quota or backend failure: it returns the code.</summary>
+public interface IBinaryArtifactSink
+{
+    /// <summary>Writes the bytes.</summary>
+    /// <param name="scope">Where it belongs (tenant, run, node and tool version come from the validated run).</param>
+    /// <param name="contentType">image/png, image/jpeg, application/zip or application/octet-stream.</param>
+    /// <param name="content">The bytes (at most 16 MiB).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The artifact id, or the code why there is none.</returns>
+    Task<ArtifactSinkResult> WriteBinaryAsync(ArtifactSinkScope scope, string contentType, byte[] content, CancellationToken cancellationToken);
+}
+
 /// <summary>Stores a large result as an artifact. Never throws for a quota or backend failure: it returns the code.</summary>
 public interface IResultArtifactSink
 {

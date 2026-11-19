@@ -61,9 +61,55 @@ public sealed class ManifestTests
         {
             var marker = "(N'BrowserAutomation', N'" + operation.OperationKey + "',";
             var tokens = SqlStrings(lines.Single(l => l.Contains(marker, StringComparison.Ordinal)));
-            Assert.True(JsonNode.DeepEquals(JsonNode.Parse(tokens[5]), JsonNode.Parse(operation.InputSchemaJson)), "input schema differs: " + operation.OperationKey);
+            var seed = JsonNode.Parse(tokens[5])!;
+            var current = JsonNode.Parse(operation.InputSchemaJson)!;
+            if (operation.Status == ConnectorOperationStatus.Available)
+            {
+                StripDocumentedExtensions(operation.OperationKey, current, seed); // the part 2 additions (session handle, secure field, upload target) are asserted in AvailableSchemasCarryTheDocumentedExtensions
+            }
+
+            Assert.True(JsonNode.DeepEquals(seed, current), "input schema differs: " + operation.OperationKey);
             Assert.True(JsonNode.DeepEquals(JsonNode.Parse(tokens[6]), JsonNode.Parse(operation.OutputSchemaJson)), "output schema differs: " + operation.OperationKey);
             Assert.Equal(tokens[2], operation.DisplayName);
+        }
+    }
+
+    /// <summary>The schemas of the Available operations carry the part 2 extensions: an optional sessionId on every operation that acts on an existing session, the secure reference's field, and the upload target.</summary>
+    [Fact]
+    public void AvailableSchemasCarryTheDocumentedExtensions()
+    {
+        foreach (var operation in Browser().Operations)
+        {
+            var properties = JsonNode.Parse(operation.InputSchemaJson)!["properties"]!.AsObject();
+            var acts = operation.Status == ConnectorOperationStatus.Available && operation.OperationKey != "open_browser";
+            Assert.Equal(acts, properties.ContainsKey("sessionId"));
+            Assert.DoesNotContain("sessionId", JsonNode.Parse(operation.InputSchemaJson)!["required"]!.AsArray().Select(n => n!.GetValue<string>()));
+        }
+
+        var typeInto = JsonNode.Parse(Browser().Operations.Single(o => o.OperationKey == "type_into").InputSchemaJson)!;
+        Assert.Equal(new[] { "username", "password" }, typeInto["properties"]!["secureTextRef"]!["properties"]!["field"]!["enum"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        var upload = JsonNode.Parse(Browser().Operations.Single(o => o.OperationKey == "upload_file").InputSchemaJson)!;
+        Assert.NotNull(upload["properties"]!["target"]);
+        Assert.NotNull(upload["$defs"]!["target"]);
+        Assert.Equal("string", JsonNode.Parse(Browser().Operations.Single(o => o.OperationKey == "open_browser").OutputSchemaJson)!["properties"]!["sessionId"]!["type"]!.GetValue<string>());
+    }
+
+    /// <summary>Removes the documented part 2 additions from a current schema (and the descriptions they reworded) so it can be compared with the 0044 seed.</summary>
+    private static void StripDocumentedExtensions(string key, JsonNode current, JsonNode seed)
+    {
+        var properties = current["properties"]!.AsObject();
+        properties.Remove("sessionId");
+        if (key == "type_into")
+        {
+            properties["secureTextRef"]!["properties"]!.AsObject().Remove("field");
+            properties["secureTextRef"]!["description"] = seed["properties"]!["secureTextRef"]!["description"]!.DeepClone();
+        }
+
+        if (key == "upload_file")
+        {
+            properties.Remove("target");
+            current.AsObject().Remove("$defs");
+            properties["fileRefs"]!["description"] = seed["properties"]!["fileRefs"]!["description"]!.DeepClone();
         }
     }
 

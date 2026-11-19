@@ -17,6 +17,47 @@ public static class ArtifactStates
     public const string Deleted = "Deleted";
 }
 
+/// <summary>The content types an artifact may have (migration 0055 repeats the list in SQL): exactly these five, nothing a browser would render from our origin (BE-C38).</summary>
+public static class ArtifactContentTypes
+{
+    /// <summary>The canonical result document.</summary>
+    public const string Json = "application/json";
+
+    /// <summary>A PNG image (a browser screenshot).</summary>
+    public const string Png = "image/png";
+
+    /// <summary>A JPEG image (a browser screenshot).</summary>
+    public const string Jpeg = "image/jpeg";
+
+    /// <summary>A zip (a Playwright trace; credential-bearing, Admin download only).</summary>
+    public const string Zip = "application/zip";
+
+    /// <summary>Opaque bytes (a downloaded or uploaded file).</summary>
+    public const string OctetStream = "application/octet-stream";
+
+    /// <summary>Tells whether a content type is one of the five.</summary>
+    /// <param name="contentType">The content type text (compared ordinally).</param>
+    /// <returns>True for an allowed type.</returns>
+    public static bool IsAllowed(string? contentType) => contentType is Json or Png or Jpeg or Zip or OctetStream;
+
+    /// <summary>Gets the file extension of a type for the download file name.</summary>
+    /// <param name="contentType">The content type.</param>
+    /// <returns>json, png, jpg, zip or bin.</returns>
+    public static string Extension(string? contentType) => contentType switch { Json => "json", Png => "png", Jpeg => "jpg", Zip => "zip", _ => "bin" };
+
+    /// <summary>Checks that the bytes start like their declared type (PNG and JPEG signatures, the zip local-header signature); JSON and opaque bytes are not sniffed here.</summary>
+    /// <param name="contentType">The declared type.</param>
+    /// <param name="content">The bytes.</param>
+    /// <returns>True when the signature fits (always true for JSON and octet-stream).</returns>
+    public static bool SignatureMatches(string contentType, byte[] content) => contentType switch
+    {
+        Png => content.Length > 8 && content[0] == 0x89 && content[1] == 0x50 && content[2] == 0x4E && content[3] == 0x47,
+        Jpeg => content.Length > 3 && content[0] == 0xFF && content[1] == 0xD8 && content[2] == 0xFF,
+        Zip => content.Length > 4 && content[0] == 0x50 && content[1] == 0x4B,
+        _ => true,
+    };
+}
+
 /// <summary>Stable machine-readable codes of the artifact store. Messages that carry them hold fixed text only.</summary>
 public static class ArtifactErrorCodes
 {
@@ -85,9 +126,10 @@ public sealed record ArtifactCrypto(string KekId, byte[] WrappedDek, byte[] DekN
 /// <param name="ExpiresAt">Expiry stored at write time (UTC).</param>
 /// <param name="EffectiveExpiresAt">The earlier of ExpiresAt and CreatedAt plus the tenant's CURRENT retention (so lowering retention applies to old artifacts).</param>
 /// <param name="Crypto">Encryption parameters; null while Pending.</param>
+/// <param name="ContentType">One of <see cref="ArtifactContentTypes"/>; application/json for every artifact written before migration 0055.</param>
 public sealed record ArtifactMetadata(
     Guid ArtifactId, Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, string State, long SizeBytes, int RecordCount,
-    DateTime CreatedAt, DateTime ExpiresAt, DateTime EffectiveExpiresAt, ArtifactCrypto? Crypto)
+    DateTime CreatedAt, DateTime ExpiresAt, DateTime EffectiveExpiresAt, ArtifactCrypto? Crypto, string ContentType = ArtifactContentTypes.Json)
 {
     /// <summary>The object key rebuilt from the row's own Guid columns (C37, C50): never from text.</summary>
     public ArtifactKey Key => ArtifactKey.From(TenantId, ProjectId, RunId, NodeKey, ArtifactId);

@@ -227,7 +227,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.IConnectionStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionStore(connectionString));
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator>();
         services.AddArtifactsForRunner(configuration, connectionString, environmentName);
-        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink, RunnerArtifactSink>();
+        services.AddSingleton<RunnerArtifactSink>();
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink>(sp => sp.GetRequiredService<RunnerArtifactSink>());
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IBinaryArtifactSink>(sp => sp.GetRequiredService<RunnerArtifactSink>());
         services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.DefinitionToolRuntime>();
 
