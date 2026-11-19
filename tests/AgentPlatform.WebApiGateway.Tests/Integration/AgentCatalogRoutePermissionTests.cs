@@ -90,6 +90,10 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         yield return new object[] { "GET", "/api/v1/connectors", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/connectors/{CONNECTOR}/operations", Everyone, NoneOnly };
         yield return new object[] { "GET", "/api/v1/node-types", Everyone, NoneOnly };
+        // build-starter-agents: the shipped templates are agents.view reads; using one creates an agent, so it needs agents.manage (an unknown id answers 404, past authorization).
+        yield return new object[] { "GET", "/api/v1/agent-templates", Everyone, NoneOnly };
+        yield return new object[] { "GET", "/api/v1/agent-templates/{RANDOM}", Everyone, NoneOnly };
+        yield return new object[] { "POST", "/api/v1/agent-templates/{RANDOM}/use", Managers, NotManagers };
     }
 
     /// <summary>Sends one request with a body suited to the route and returns the status.</summary>

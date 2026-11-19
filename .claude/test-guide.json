@@ -1,6 +1,6 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-18",
+  "updated": "2026-11-19",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
@@ -451,6 +451,27 @@
         "Fix the binding and promote again: it succeeds. Optional with a real model alias: run the workflow; the step output shows the envelope with status, result and confidence."
       ],
       "expect": "Output and input schemas save only when valid and become read-only on publish; Version contract and Compare versions show the schema and its diff; Studio shows typed pickers, a type mismatch warning and the needs_review warning (cleared by a Decision on output.status); promotion with a wrong type is refused with AGENT_INPUT_MISMATCH naming the node and field and succeeds after the fix. A live run needs a model alias with a real key and was not covered by these steps."
+    },
+    {
+      "id": "build-starter-agents",
+      "area": "Build",
+      "status": "branch",
+      "since": "feat/starter-agents",
+      "title": "Starter agent templates (phase 1)",
+      "where": "Agent Hub > Templates tab (/agent-hub?tab=templates), Console http://localhost:5190",
+      "as": "Admin to use a template, Author to browse, Approver to publish",
+      "steps": [
+        "Start the branch services on side ports against AgentPlatformOwnerTest as for the other branch tests (no new migration; Broker on 8844), then open http://localhost:5190. A model alias with a real key is needed only for a live run.",
+        "1. Sign in as an Author and open Agent Hub > Templates (/agent-hub?tab=templates). Six cards appear; Data Fetcher and Web Navigator are marked Planned and their Use template button is disabled. The Author can browse and preview but not use a template.",
+        "2. Open the preview of Document Extractor: purpose, instructions, input and output schema summaries, the read_document tool and the limits show.",
+        "3. Sign in as an Admin and choose Use template on Document Extractor. Pick a model alias (Admins get a list; others type it), keep or change the name and project, and confirm.",
+        "4. The result shows a Draft agent (nothing is published) with the tool outcome (Created, or Reused if the tenant already had one) and the ordered next steps. Open the agent in the Agents tab: its description ends with \"Created from template document-extractor version 1.\"",
+        "5. Publish the read_document tool as a second person where the tool rules need it (an Approver), then in the agent draft add the published tool, and publish the agent through the normal maker-checker step (a second person with agents.publish).",
+        "6. Use the same template again: the existing read_document tool is reused, not duplicated.",
+        "7. Switch to a user of the second dev tenant: the copy, its description and the tool do not appear in that tenant's Agent Hub.",
+        "8. Read the five help pages: Start from a template, and the Document Extractor, Validator, Classifier/Router and Summarizer/Reporter template pages."
+      ],
+      "expect": "The Templates tab shows six cards, four usable and two Planned and disabled; Use template creates only a Draft agent (and a draft or reused read_document tool) with provenance in the description and clear next steps; nothing is published until a person does it, with a second person for the tool where required; a second use reuses the tool; another tenant sees none of it; the five help pages open. A live run needs a model alias with a real key and was not covered by these steps."
     },
     {
       "id": "build-connector-credentials",

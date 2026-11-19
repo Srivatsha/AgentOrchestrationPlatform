@@ -28,6 +28,11 @@ import connectorResults from './content/connector-results.md?raw';
 import readDocument from './content/read-a-document.md?raw';
 import runTool from './content/run-a-tool-as-a-step.md?raw';
 import agentContracts from './content/agent-contracts.md?raw';
+import startFromTemplate from './content/start-from-a-template.md?raw';
+import tplExtractor from './content/template-document-extractor.md?raw';
+import tplValidator from './content/template-validator.md?raw';
+import tplClassifier from './content/template-classifier-router.md?raw';
+import tplSummarizer from './content/template-summarizer-reporter.md?raw';
 import keyRotation from './content/key-rotation.md?raw';
 import updatingTheDocs from './content/updating-the-docs.md?raw';
 import { extractHeadings, extractTitle, type GuideHeading } from './slug';
@@ -59,6 +64,11 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'read-a-document', group: 'Build', markdown: readDocument },
   { slug: 'run-a-tool-as-a-step', group: 'Build', markdown: runTool },
   { slug: 'agent-contracts', group: 'Build', markdown: agentContracts },
+  { slug: 'start-from-a-template', group: 'Build', markdown: startFromTemplate },
+  { slug: 'template-document-extractor', group: 'Build', markdown: tplExtractor },
+  { slug: 'template-validator', group: 'Build', markdown: tplValidator },
+  { slug: 'template-classifier-router', group: 'Build', markdown: tplClassifier },
+  { slug: 'template-summarizer-reporter', group: 'Build', markdown: tplSummarizer },
   { slug: 'environments', group: 'Release', markdown: environments },
   { slug: 'runs', group: 'Execution', markdown: runs },
   { slug: 'approvals', group: 'Execution', markdown: approvals },

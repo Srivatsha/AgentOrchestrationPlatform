@@ -1,0 +1,15 @@
+{
+  "templateId": "web-navigator",
+  "templateVersion": 1,
+  "name": "Web Navigator",
+  "description": "Reaches a goal on a website: signs in, finds a page, reads values or downloads a file. Planned: it becomes available when the browser engine is registered.",
+  "purpose": "Planned. Not usable yet.",
+  "category": "Web",
+  "requiredEngines": [ "Browser" ],
+  "instructions": "",
+  "inputSchema": null,
+  "outputSchema": null,
+  "limits": { "maxIterations": 20, "maxContextTokens": 64000, "maxToolCallsPerResponse": 4, "maxToolCallsPerNode": 40 },
+  "suggestedModelAlias": null,
+  "minimumTools": []
+}

@@ -59,6 +59,8 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<IAgentCatalogWriter, AgentCatalogWriter>();
         services.AddScoped<IToolCatalogReader, ToolCatalogReader>();
         services.AddScoped<IToolCatalogWriter, ToolCatalogWriter>();
+        // Starter agent templates (build-starter-agents): shipped definitions are embedded; "use" copies one into the tenant through the writers above.
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Templates.IAgentTemplateService, AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService>();
 
         // Connector authoring (build-connector-framework part 1). IConnectorImporter is registered by AddAgentToolkit (it needs a YAML parser).
         services.AddScoped<IConnectorDefinitionStore>(_ => new SqlConnectorDefinitionStore(connectionString));

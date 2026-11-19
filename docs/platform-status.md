@@ -195,7 +195,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - Logs: NLog files carry `trace=` and `span=` ids; logs are not exported over OTLP yet (owner: later). HttpClient log lines below Warning are not written; header values are redacted.
   - Provider keys: rolling key-encryption-key rotation (with a vault, rotate the `llm/provider-kek-ring` secret, no restart; see `docs/secrets.md`; `KeyEncryptionKeys` + `ActiveKeyEncryptionKeyId`, or the single `KeyEncryptionKey` shorthand; CLI `--provider-key-kek-counts` and `--rotate-provider-keys [--max-rows=N]` on the Platform API); Vault replace without Vault is refused (409); old Vault paths deleted only under a configured prefix; a missing or undecryptable key is an error, never a fallback; "require project keys" refuses key-free providers anywhere in the chain; composite tenant and project foreign keys (migration 0043).
   - Known limits: traceparent goes to every outbound host unless `TraceContextHosts` is set; the Credential Broker does not re-root inbound trace context; error spans are kept per span (whole-trace retention needs collector tail sampling); the File exporter writes only LLM and run-start records.
-- **Agent Hub (since `87b0971`, `build-library-console`):** Build > Agent Hub at `/agent-hub`, tabs Agents, Tools, Connectors and Node types (gated on `agents.view`).
+- **Agent Hub (since `87b0971`, `build-library-console`):** Build > Agent Hub at `/agent-hub`, tabs Agents, Tools, Connectors and Node types (gated on `agents.view`); on branch `feat/starter-agents` (not yet merged) there are five, in this order: Agents, Templates, Tools, Connectors, Node types.
   - Agent and tool editors with version history, diff and If-Match publish (409, 428 and maker-checker messages). Tool publish is unchanged: `tools.publish`, a second person.
   - Where used: `GET /api/v1/agents/{id}/usage` (workflow versions pinning the agent; unreachable projects omitted; 500-row cap after project filtering, `truncated` flag shown as "This list may be incomplete") and `GET /api/v1/tools/{id}/usage` (agent versions pinning the tool).
   - Tool archive: `POST /api/v1/tools/{id}/archive` and `/unarchive`, and `GET /api/v1/tools?includeArchived=true`, all need `tools.archive`, Admin only (migration 0042). Project names are withheld from non-members.
@@ -285,6 +285,29 @@ Everything in this section exists only on the branch. Until merge, the statement
   - A schema-only publish needs no second person (owner policy question S8).
   - `needs_review` is not routed automatically (the author adds a Decision); human-in-the-loop behaviour is unchanged.
   - Security-sensitive actions still need audit records when `build-platform-audit` exists (threat note section 6).
+
+### Starter agent templates (phase 1; NOT YET MERGED, branch feat/starter-agents, chunk build-starter-agents)
+Everything in this section exists only on the branch (ADR 0002). Phase 1 is the templates, the use flow and the Console tab; example workflows and tool generation are not in it.
+- **What now works (on the branch):**
+  - **Templates are embedded, versioned JSON** under `src/AgentCatalog/AgentPlatform.AgentCatalog.Application/Templates/Definitions/*.template.json`, read by `AgentTemplateLoader`. Six ship; four are **Available**: `document-extractor` (tool `read_document`; needs the Documents engine), `validator` (the AP lab's nine reason codes), `classifier-router` and `summarizer-reporter`. Two are **Planned**: `data-fetcher` (engines Relational, Files) and `web-navigator` (engine Browser).
+  - **Status is derived, never stored:** a template is Available only when every engine it requires is registered (the Runner-written engine catalog); a template with no instructions or no schemas is Planned whatever engines exist.
+  - **Use copies a template into the caller's tenant as a Draft agent** through the normal agent and tool writers, so every content rule, limit and permission applies as for a hand-made agent. It never publishes; maker-checker is unchanged (agents.publish for the agent, tools.publish for a tool).
+  - **Tools:** a template tool is generic (no connection, no credential). An existing tenant tool for the same connector operation is reused, never duplicated; otherwise a tenant-level draft tool is created. A created `read_document` tool is a draft that must be published (second person where the tool rules require it) and then added to the agent draft, because an agent draft can only pin Published tool versions. The result and its next steps say so.
+  - **Provenance** is the agent description ("Created from template <id> version <n>."). Tenant, owner, author and project come from the validated caller, never from the request; a project the caller cannot reach answers the same 404 as a missing one.
+  - **Console:** Agent Hub **Templates** tab (`/agent-hub?tab=templates`, second tab after Agents), cards with a preview, a Use template dialog (name, project, model alias, limits) and the Draft result with next steps. Five help pages: Start from a template, and one each for Document Extractor, Validator, Classifier/Router and Summarizer/Reporter.
+- **Endpoints** (`AgentTemplatesController`, user principals only):
+  - `GET /api/v1/agent-templates` (`agents.view`): the templates with status, required and missing engines, tool names and input/output summaries.
+  - `GET /api/v1/agent-templates/{id}` (`agents.view`): one template in full (instructions, schemas, limits, suggested alias, tools). 404 for an unknown id.
+  - `POST /api/v1/agent-templates/{id}/use` (`agents.manage`; `tools.manage` is also needed to create the tool, without it the tool is reported as not created and the agent draft is still made): 201 with the agent id, draft version id, tool outcomes (Created, Reused, NotCreated) and next steps; 400 invalid override; 403 missing permission; 404 unknown template or unreachable project; 409 Planned template (names the missing engines).
+- **Tables and migration:** none, no migration. The last migration number is unchanged (0049 on this branch, from the agent contracts chunk).
+- **Security:** threat note `docs/architecture/threat-models/starter-agents.md`; S1 and S2 are fixed and pending a re-check by the Security Engineer.
+- **Known limits:**
+  - Data Fetcher and Web Navigator are Planned, and the engine ids Relational, Files and Browser are provisional until those engine chunks land (check the ids then).
+  - No example workflows, no "generate tools from a connection", no tenant-to-tenant or environment migration of a template copy.
+  - The classifier cannot constrain `category` to the supplied ids by schema, so a workflow must route an unknown category to review.
+  - Schema `maxLength` bounds are a follow-up (they also change the AP fixtures and lab expectations).
+  - The alias picker lists aliases only for tenant Admins; other users type the alias.
+  - Audit actions are not wired (they wait for `build-platform-audit`; see the implementation log follow-ups).
 
 ### Projects, Queues, Assets, Identity and Access
 - **Status:** built (tier 4) with services and Gateway controllers.

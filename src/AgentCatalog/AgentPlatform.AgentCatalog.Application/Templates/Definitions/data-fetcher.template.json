@@ -1,0 +1,15 @@
+{
+  "templateId": "data-fetcher",
+  "templateVersion": 1,
+  "name": "Data Fetcher",
+  "description": "Answers a request for data from connected relational databases and files, combining and filtering what it finds. Planned: it becomes available when the data engines are registered.",
+  "purpose": "Planned. Not usable yet.",
+  "category": "Data",
+  "requiredEngines": [ "Relational", "Files" ],
+  "instructions": "",
+  "inputSchema": null,
+  "outputSchema": null,
+  "limits": { "maxIterations": 10, "maxContextTokens": 64000, "maxToolCallsPerResponse": 4, "maxToolCallsPerNode": 16 },
+  "suggestedModelAlias": null,
+  "minimumTools": []
+}

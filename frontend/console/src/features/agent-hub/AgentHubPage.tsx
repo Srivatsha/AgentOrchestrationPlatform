@@ -3,6 +3,7 @@
  * Added 2026-11-13 (build-library-console). Build > Agent Hub: where agents, tools, connectors and node types
  * live. Four tabs held in the URL (`?tab=agents|tools|connectors|node-types`); opening an agent, a tool or a connector
  * puts its id in the URL too (`?agent=`, `?tool=` or `?connector=`), so it can be linked to and survives a reload.
+ * Updated 2026-11-19 (build-starter-agents): a Templates tab (after Agents) shows the shipped agent templates and the Use template flow.
  * Updated 2026-11-18 (build-connector-framework): the Connectors tab is `ConnectorsHub`: the built-in catalog plus tenant
  * connector definitions and connections (`?section=definitions|connections`, with `?definition=` and `?connection=`).
  * Updated 2026-11-14 (build-connector-operations-catalog): the Connectors tab opens a connector's operations catalog
@@ -18,12 +19,14 @@ import { AgentEditor } from './AgentEditor';
 import { AgentsTab } from './AgentsTab';
 import { ConnectorsHub } from './connectors/ConnectorsHub';
 import { NodeTypesTab } from './NodeTypesTab';
+import { TemplatesTab } from './templates/TemplatesTab';
 import { ToolEditor } from './ToolEditor';
 import { ToolsTab } from './ToolsTab';
 import { useProjectScope } from '@/features/projects/useProjectScope';
 
 const TABS: TabDef[] = [
   { id: 'agents', label: 'Agents' },
+  { id: 'templates', label: 'Templates' },
   { id: 'tools', label: 'Tools' },
   { id: 'connectors', label: 'Connectors' },
   { id: 'node-types', label: 'Node types' },
@@ -71,6 +74,7 @@ export function AgentHubPage() {
           <>
             {active === 'agents' &&
               (agentId ? <AgentEditor agentId={agentId} onBack={() => setParam('agent', null)} /> : <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} />)}
+            {active === 'templates' && <TemplatesTab />}
             {active === 'tools' &&
               (toolId ? <ToolEditor toolId={toolId} onBack={() => setParam('tool', null)} /> : <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} />)}
             {active === 'connectors' && <ConnectorsHub />}

@@ -17,9 +17,9 @@ const VIEW = [PERMISSIONS.agentsView];
 const FORBIDDEN = () => Promise.reject(new ApiError('no', 403, 'forbidden'));
 
 describe('AgentHubPage tabs', () => {
-  it('shows the four tabs, in order, and the page header links to the Agent Hub help page', () => {
+  it('shows the five tabs, in order, and the page header links to the Agent Hub help page', () => {
     renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient(), toolCatalogClient: fakeToolClient(), connectorCatalogClient: fakeConnectorClient() } });
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Agents', 'Tools', 'Connectors', 'Node types']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Agents', 'Templates', 'Tools', 'Connectors', 'Node types']);
     expect(screen.getByRole('heading', { level: 1, name: 'Agent Hub' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Help for this page' })).toHaveAttribute('href', '/help/agent-hub');
     expect(screen.queryByRole('tab', { name: /knowledge/i })).not.toBeInTheDocument();
