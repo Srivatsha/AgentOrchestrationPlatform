@@ -136,6 +136,7 @@ public sealed class ConnectionDraftToolService : IConnectionDraftToolService
         return results;
     }
 
+    /// <summary>The description of a generated tool: the operation's description, else its display name, else its key, at most 1,000 characters.</summary>
     private static string Describe(OperationInfo operation)
     {
         var text = string.IsNullOrWhiteSpace(operation.Description) ? operation.DisplayName : operation.Description;
@@ -169,8 +170,15 @@ public sealed class ConnectionDraftToolService : IConnectionDraftToolService
         return name + suffix;
     }
 
+    /// <summary>One operation of a manifest as the generator needs it.</summary>
     private sealed record OperationInfo(string Key, string DisplayName, string? Description);
 
+    /// <summary>Reads the key, display name and description of every operation of a manifest.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the manifest and walk "operations"; an entry without a key is skipped.
+    /// 2. An unreadable manifest yields no operations (the generator then has nothing to create).
+    /// </remarks>
     private static List<OperationInfo> ReadOperations(string manifestJson)
     {
         var list = new List<OperationInfo>();

@@ -213,6 +213,7 @@ public static class SampleRequestProposalBuilder
         : string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase) ? "boolean"
         : "string";
 
+    /// <summary>URL-decodes a path segment; text that is not valid percent-encoding is returned unchanged.</summary>
     private static string SafeUnescape(string text)
     {
         try

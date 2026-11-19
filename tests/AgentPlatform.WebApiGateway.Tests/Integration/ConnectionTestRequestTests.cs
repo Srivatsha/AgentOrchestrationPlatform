@@ -317,7 +317,10 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
             rows.Add((reader.GetValue(0).ToString()!, reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetString(5)));
         }
 
-        Assert.Equal(new[] { "Denied:TEST_METHOD_NOT_ALLOWED", "Denied:TEST_PATH_INVALID", "Granted:-", "Denied:TEST_ALREADY_OPEN" }, rows.Select(r => r.Outcome + ":" + (r.Reason ?? "-")).ToArray());
+        // WA-F09: the REQUIRED Granted record is written BEFORE the row is inserted, so a request that then meets a state limit (here: a test is already open) leaves its Granted record
+        // followed by a Denied record that carries the SAME test id (an audit trail can over-record, never under-record).
+        Assert.Equal(new[] { "Denied:TEST_METHOD_NOT_ALLOWED", "Denied:TEST_PATH_INVALID", "Granted:-", "Granted:-", "Denied:TEST_ALREADY_OPEN" }, rows.Select(r => r.Outcome + ":" + (r.Reason ?? "-")).ToArray());
+        Assert.Equal(System.Text.Json.JsonDocument.Parse(rows[3].Raw).RootElement.GetProperty("testId").GetString(), System.Text.Json.JsonDocument.Parse(rows[4].Raw).RootElement.GetProperty("testId").GetString());
         Assert.All(rows, r => Assert.DoesNotContain("zz-unique-path-marker", r.Raw, StringComparison.Ordinal));
         var granted = rows[2];
         Assert.Equal(("testrequest", "Draft"), (granted.Kind, granted.State));

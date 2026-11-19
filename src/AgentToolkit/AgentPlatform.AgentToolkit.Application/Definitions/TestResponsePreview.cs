@@ -265,6 +265,7 @@ public static class TestResponsePreview
         return SecretLikeContent.FindPaths(asObject).Count > 0 || SecretLikeContent.FindPaths(asValue).Count > 0 ? "<redacted>" : text;
     }
 
+    /// <summary>True for a bidirectional-control or zero-width character, which is replaced in preview keys so a key cannot reorder or hide text.</summary>
     private static bool IsBidiOrZeroWidth(char c) =>
         c is '​' or '‌' or '‍' or '‎' or '‏' or '⁠' or '﻿' || c is >= '‪' and <= '‮' || c is >= '⁦' and <= '⁩';
 }

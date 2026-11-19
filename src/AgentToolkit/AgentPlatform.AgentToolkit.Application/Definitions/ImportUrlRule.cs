@@ -3,7 +3,7 @@
 //   * absolute, https (http only where the base URL policy tolerates it: Development and Test), no userinfo, no fragment, at most 2,048 characters, no whitespace or control character;
 //   * the port is on the platform's allowed ports, the host is not a private or reserved IP literal and is on the platform outbound allow-list (the same BaseUrlPolicy a base URL uses);
 //   * SIGNED or credentialed links are refused (IMPORT_URL_SIGNED): a query name that is a signature or token marker (X-Amz-Signature, X-Amz-Credential, sig, signature, token,
-//     code ...), a secret-like query name, or a secret-shaped value. The text of the refusal never echoes the URL.
+//     code ...), a secret-like query name, a secret-shaped value, or a secret-shaped PATH segment (pre-signed path styles, WA-F07). The text of the refusal never echoes the URL.
 // The same check runs at the Platform API (fast feedback) and again in the Runner (authoritative). No credential is ever attached to an import fetch.
 
 using System.Text;

@@ -46,11 +46,13 @@ public sealed class ConnectionWizardRoutePermissionTests : IClassFixture<AuthAnd
         yield return new object[] { "POST", "/api/v1/connections/submissions/{RANDOM}/approve", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connections/submissions/{RANDOM}/withdraw", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/draft-tools", ToolManagers, NotToolManagers };
+        yield return new object[] { "POST", "/api/v1/connector-definitions/import/preview", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connector-definitions/import/url", AdminOnly, NotAdmin };
         yield return new object[] { "GET", "/api/v1/connector-definitions/import/url/{RANDOM}", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connector-definitions/import/url/{RANDOM}/accept", AdminOnly, NotAdmin };
     }
 
+    /// <summary>Replaces every {RANDOM} token of a path with a new GUID.</summary>
     private static string Fill(string path)
     {
         while (path.Contains("{RANDOM}", StringComparison.Ordinal))
@@ -62,6 +64,7 @@ public sealed class ConnectionWizardRoutePermissionTests : IClassFixture<AuthAnd
         return path;
     }
 
+    /// <summary>Sends the request (an empty JSON body for POST and PUT) and returns only the status.</summary>
     private static async Task<HttpStatusCode> SendAsync(HttpClient client, string method, string path)
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), Fill(path));

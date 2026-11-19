@@ -30,6 +30,7 @@ public sealed class ConnectionApprovalTests
         return (tenant, maker, checker, saved, submission);
     }
 
+    /// <summary>Loads the approver's view of a submission and its If-Match token (the Draft revision's row version).</summary>
     private static async Task<(SubmissionView View, string ETag)> LoadAsync(WizardActor actor, Guid submissionId)
     {
         var view = await actor.Approvals.GetAsync(submissionId, default);

@@ -37,6 +37,7 @@ public sealed class DraftCredentialedTestTests
 
     private static readonly object HeaderAuth = new { type = "apiKey", placement = new { @in = "header", name = "X-Api-Key" } };
 
+    /// <summary>An upstream that answers 200 only when the X-Api-Key header carries the expected key (compared in constant time) and its own 401 otherwise.</summary>
     private static Func<HttpListenerContext, SeenRequest, Task> RequiresKey(string expected) => (context, seen) =>
     {
         var supplied = seen.Headers.TryGetValue("X-Api-Key", out var value) ? value : string.Empty;
@@ -46,6 +47,7 @@ public sealed class DraftCredentialedTestTests
             : LoopbackServer.WriteAsync(context, 401, "application/problem+json", "{\"title\":\"Unauthorized\",\"status\":401}");
     };
 
+    /// <summary>Registers the real platform audit components for the Runner on the test database.</summary>
     private static Action<IServiceCollection> RunnerAudit() => services =>
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
@@ -54,10 +56,12 @@ public sealed class DraftCredentialedTestTests
         services.AddRunnerAuditing();
     };
 
-    private static async Task<DefinitionRig> RigAsync(AgentInvokeTestSupport.World world, Func<HttpListenerContext, SeenRequest, Task> upstream, SecretServingBrokerProcess broker)
+    private static readonly object QueryAuth = new { type = "apiKey", placement = new { @in = "query", name = "zq" } };
+
+    private static async Task<DefinitionRig> RigAsync(AgentInvokeTestSupport.World world, Func<HttpListenerContext, SeenRequest, Task> upstream, SecretServingBrokerProcess broker, object? auth = null)
     {
         var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["AgentToolkit:AllowedHosts:1"] = "127.0.0.1" };
-        return await DefinitionRig.CreateAsync(upstream, scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", configure: configure, replace: RunnerAudit(), existingWorld: world);
+        return await DefinitionRig.CreateAsync(upstream, scope: "invoke", auth: auth ?? HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", configure: configure, replace: RunnerAudit(), existingWorld: world);
     }
 
     /// <summary>Requests a test through the store the Platform API uses, claims exactly that row and completes it.</summary>
@@ -73,6 +77,7 @@ public sealed class DraftCredentialedTestTests
         return testId;
     }
 
+    /// <summary>Reads a test row's status, result code, HTTP status, credential mode, preview and remaining path.</summary>
     private static async Task<(string Status, string? Code, string? HttpStatus, string? Mode, string? Preview, string? Path)> ResultAsync(Guid testId)
     {
         var row = Assert.Single(await RowsAsync("SELECT Status, ResultCode, HttpStatus, CredentialMode, PreviewJson, RequestPath FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId))).Split('|');
@@ -80,9 +85,11 @@ public sealed class DraftCredentialedTestTests
         return (row[0], Nullable(row[1]), Nullable(row[2]), Nullable(row[3]), Nullable(row[4]), Nullable(row[5]));
     }
 
+    /// <summary>Reads the probe leases the Broker recorded for a test.</summary>
     private static Task<List<string>> LeasesAsync(Guid testId) =>
         RowsAsync("SELECT LeaseId, RunId, TenantId, TargetType, ScopeName, IssuedToClientId, RevokedAt FROM security.CredentialLeases WHERE ConnectionTestId = @I", ("@I", testId));
 
+    /// <summary>Collects every audit record, row, lease and log line of a test into one text, so a test can prove a value appears nowhere.</summary>
     private static async Task<string> EverythingAsync(DefinitionRig rig, Guid testId) =>
         string.Join("\n", await TestAuditAsync(testId))
         + string.Join("\n", await RowsAsync("SELECT * FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId)))
@@ -174,15 +181,21 @@ public sealed class DraftCredentialedTestTests
         Assert.Contains("runner.connector.secret-delivered|Granted|null|null|NoListLegacyAllow|", audit, StringComparison.Ordinal);
     }
 
-    /// <summary>W12: a redirect to a path of the SAME host is refused too (it could reach a path nobody reviewed): REDIRECT_NOT_FOLLOWED, one request only, and the Location is nowhere.</summary>
-    [Fact]
-    public async Task SameHostRedirect_NotFollowed()
+    /// <summary>W12 (QA-A04, every redirect status 301, 302, 303, 307, 308): a redirect to a path of the SAME host is refused too (it could reach a path nobody reviewed): REDIRECT_NOT_FOLLOWED, one request only, and the Location is nowhere.</summary>
+    /// <param name="status">The redirect status the target answers.</param>
+    [Theory]
+    [InlineData(301)]
+    [InlineData(302)]
+    [InlineData(303)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task SameHostRedirect_NotFollowed(int status)
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, async (context, seen) =>
         {
-            context.Response.StatusCode = 302;
+            context.Response.StatusCode = status;
             context.Response.RedirectLocation = $"http://localhost:{context.Request.Url!.Port}{RedirectMarker}";
             await Task.CompletedTask;
         }, broker);
@@ -192,21 +205,27 @@ public sealed class DraftCredentialedTestTests
         var testId = await RunTestAsync(rig, draft, new ConnectionTestSpec("TestRequest", "GET", "/vendors"));
 
         var result = await ResultAsync(testId);
-        Assert.Equal(("Completed", "REDIRECT_NOT_FOLLOWED", "302", "Used"), (result.Status, result.Code, result.HttpStatus, result.Mode));
+        Assert.Equal(("Completed", "REDIRECT_NOT_FOLLOWED", status.ToString(System.Globalization.CultureInfo.InvariantCulture), "Used"), (result.Status, result.Code, result.HttpStatus, result.Mode));
         Assert.Single(rig.Server.Requests);
         Assert.DoesNotContain(RedirectMarker, await EverythingAsync(rig, testId), StringComparison.Ordinal);
     }
 
-    /// <summary>W12: a redirect to ANOTHER host is not followed and the second server saw nothing at all (no request, so no credential).</summary>
-    [Fact]
-    public async Task OtherHostRedirect_NotFollowed_SecondServerSawNothing()
+    /// <summary>W12 (QA-A04, every redirect status 301, 302, 303, 307, 308): a redirect to ANOTHER host is not followed and the second server saw nothing at all (no request, so no credential).</summary>
+    /// <param name="status">The redirect status the target answers.</param>
+    [Theory]
+    [InlineData(301)]
+    [InlineData(302)]
+    [InlineData(303)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task OtherHostRedirect_NotFollowed_SecondServerSawNothing(int status)
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var second = LoopbackServer.Json("{\"leaked\":true}");
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, async (context, seen) =>
         {
-            context.Response.StatusCode = 307;
+            context.Response.StatusCode = status;
             context.Response.RedirectLocation = second.Origin + RedirectMarker;
             await Task.CompletedTask;
         }, broker);
@@ -218,6 +237,74 @@ public sealed class DraftCredentialedTestTests
         Assert.Equal("REDIRECT_NOT_FOLLOWED", (await ResultAsync(testId)).Code);
         Assert.Empty(second.Requests);
         Assert.DoesNotContain(RedirectMarker, await EverythingAsync(rig, testId), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// WA-F02: an ACTIVE revision on an unbound scope gets NO credential for a TEST REQUEST or a SAMPLE REQUEST: no lease, the upstream sees no key and answers its own 401, the row says NoAllowedHosts
+    /// and the refused delivery is audited NoListNotPermitted. (A reachability probe of the same revision still uses the credential: the test above.)
+    /// </summary>
+    /// <param name="kind">TestRequest or SampleRequest.</param>
+    [Theory]
+    [InlineData("TestRequest")]
+    [InlineData("SampleRequest")]
+    public async Task ActiveOnUnboundScope_TestOrSampleRequest_RunsUnauthenticated(string kind)
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var rig = await RigAsync(world, RequiresKey(Key), broker);
+
+        var testId = await RunTestAsync(rig, rig.RevisionId, new ConnectionTestSpec(kind, "GET", "/vendors"));
+
+        var result = await ResultAsync(testId);
+        Assert.Equal(("Completed", "HTTP_STATUS", "401", "NoAllowedHosts"), (result.Status, result.Code, result.HttpStatus, result.Mode));
+        Assert.False(Assert.Single(rig.Server.Requests).Headers.ContainsKey("X-Api-Key"));
+        Assert.Empty(await LeasesAsync(testId));
+        var audit = string.Join("\n", await TestAuditAsync(testId));
+        Assert.Contains("runner.connector.secret-delivered|Error|NoListNotPermitted|null|Refused|", audit, StringComparison.Ordinal);
+        Assert.DoesNotContain("broker.probe", audit, StringComparison.Ordinal);
+        Assert.DoesNotContain(Key, await EverythingAsync(rig, testId), StringComparison.Ordinal);
+    }
+
+    /// <summary>WA-F02: once the scope is BOUND and the host listed, an ACTIVE revision's test request IS sent with the credential (the list decides, not the legacy rule).</summary>
+    [Fact]
+    public async Task ActiveOnListedHost_TestRequest_UsesTheCredential()
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var rig = await RigAsync(world, RequiresKey(Key), broker);
+        await BindAsync(rig, "localhost", rig.Server.Port);
+
+        var testId = await RunTestAsync(rig, rig.RevisionId, new ConnectionTestSpec("TestRequest", "GET", "/vendors"));
+
+        var result = await ResultAsync(testId);
+        Assert.Equal(("Completed", "OK", "200", "Used"), (result.Status, result.Code, result.HttpStatus, result.Mode));
+        Assert.Equal(Key, Assert.Single(rig.Server.Requests).Headers["X-Api-Key"]);
+    }
+
+    /// <summary>
+    /// WA-F05: the Runner repeats the Platform API's path rule INCLUDING the credential parameter name: a row whose path carries the manifest's query credential parameter (a name no secret rule
+    /// would flag on its own) is CONNECT_FAILED with nothing sent and no lease, even on a listed host.
+    /// </summary>
+    [Fact]
+    public async Task PathWithTheCredentialParameter_SendsNothing()
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var rig = await RigAsync(world, RequiresKey(Key), broker, QueryAuth);
+        await BindAsync(rig, "localhost", rig.Server.Port);
+        var draft = await NewDraftAsync(rig);
+        var worker = rig.Provider.GetRequiredService<ConnectionTestWorker>();
+        var testId = Guid.NewGuid();
+        await RowsAsync(
+            "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Kind, RequestMethod, RequestPath, Status, ClaimedAt, ClaimedBy) VALUES (@I, @T, @C, @R, @U, N'TestRequest', N'GET', N'/vendors?zq=1', N'Running', SYSUTCDATETIME(), N'test')",
+            ("@I", testId), ("@T", rig.World.TenantId), ("@C", rig.ConnectionId), ("@R", draft), ("@U", rig.Checker));
+
+        await worker.CompleteAsync(new ConnectionTestWorker.Claim(testId, rig.World.TenantId, rig.ConnectionId, draft, "TestRequest", "GET", "/vendors?zq=1"), default);
+
+        var result = await ResultAsync(testId);
+        Assert.Equal(("Completed", "CONNECT_FAILED"), (result.Status, result.Code));
+        Assert.Empty(await LeasesAsync(testId));
+        Assert.Empty(rig.Server.Requests);
     }
 
     /// <summary>W12: a test whose path no longer validates (the Runner checks again), whose method is not GET or HEAD, or that leaves the base URL, is CONNECT_FAILED with nothing sent and no lease.</summary>

@@ -477,5 +477,6 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
         return null;
     }
 
+    /// <summary>The host of a URL for logs and audit (IDN form), or "unknown"; never the path or query.</summary>
     private static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.IdnHost : "unknown";
 }

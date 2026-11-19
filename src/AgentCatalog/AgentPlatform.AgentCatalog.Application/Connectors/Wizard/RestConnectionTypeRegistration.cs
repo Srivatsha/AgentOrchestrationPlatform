@@ -30,6 +30,7 @@ public sealed class RestConnectionTypeRegistration : IConnectionTypeRegistration
     /// <summary>The one operation of a connection saved before Discover chose any (a manifest needs at least one): a plain read of the base URL.</summary>
     private static readonly WizardOperation DefaultOperation = new("get_root", "Read the base URL", "General", "Reads the base URL of the API.", "GET", "/", string.Empty, null);
 
+    /// <summary>Builds the REST Details form: name, description, base URL, credential scope, parameters and record cap, with the same fields as a closed JSON schema. It declares no secret field.</summary>
     private static ConnectionFormSchema BuildForm()
     {
         var fields = new List<ConnectionFormField>

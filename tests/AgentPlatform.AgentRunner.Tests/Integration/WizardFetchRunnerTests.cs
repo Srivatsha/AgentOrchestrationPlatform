@@ -44,6 +44,7 @@ public sealed class SampleRequestRunnerTests
     private const string VendorsBody = "{\"vendors\":[{\"id\":7,\"name\":\"MARKER-VENDOR-NAME\"}],\"total\":1}";
     private static readonly object HeaderAuth = new { type = "apiKey", placement = new { @in = "header", name = "X-Api-Key" } };
 
+    /// <summary>Registers the real platform audit components for the Runner on the test database.</summary>
     private static Action<IServiceCollection> RealAudit() => services =>
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
@@ -52,6 +53,7 @@ public sealed class SampleRequestRunnerTests
         services.AddRunnerAuditing();
     };
 
+    /// <summary>Adds a connection with a Draft revision at the given base URL.</summary>
     private static async Task<(Guid ConnectionId, Guid RevisionId)> AddDraftAsync(DefinitionRig rig, string baseUrl)
     {
         var connectionId = Guid.NewGuid();
@@ -63,6 +65,7 @@ public sealed class SampleRequestRunnerTests
         return (connectionId, revisionId);
     }
 
+    /// <summary>Requests a sample request through the store, claims exactly that row and completes it; returns the test id.</summary>
     private static async Task<Guid> RunSampleAsync(DefinitionRig rig, Guid connectionId, Guid revisionId, string path)
     {
         var store = new SqlConnectionStore(SqlTestSupport.ConnectionString);
@@ -74,6 +77,7 @@ public sealed class SampleRequestRunnerTests
         return testId;
     }
 
+    /// <summary>Reads a sample test row's status, result code, credential mode, proposal and remaining path.</summary>
     private static async Task<(string Status, string? Code, string? Mode, string? Proposal, string? Path)> ResultAsync(Guid testId)
     {
         var row = Assert.Single(await RowsAsync("SELECT Status, ResultCode, CredentialMode, ProposalJson, RequestPath FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId)));
@@ -142,14 +146,20 @@ public sealed class SampleRequestRunnerTests
         Assert.Empty(rig.Server.Requests);
     }
 
-    /// <summary>W15: EVERY redirect is refused, the same host included; the other server sees nothing; no proposal is written.</summary>
-    [Fact]
-    public async Task Redirect_Refused()
+    /// <summary>W15 (QA-A04, every redirect status 301, 302, 303, 307, 308): EVERY redirect is refused, the same host included; the other server sees nothing; no proposal is written.</summary>
+    /// <param name="status">The redirect status the target answers.</param>
+    [Theory]
+    [InlineData(301)]
+    [InlineData(302)]
+    [InlineData(303)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task Redirect_Refused(int status)
     {
         await using var other = LoopbackServer.Json("{}");
         await using var rig = await CreateAsync((c, _) =>
         {
-            c.Response.StatusCode = 302;
+            c.Response.StatusCode = status;
             c.Response.RedirectLocation = c.Request.RawUrl!.Contains("same", StringComparison.Ordinal) ? "/v1/elsewhere" : other.Origin + "/stolen";
             return Task.CompletedTask;
         });
@@ -164,6 +174,7 @@ public sealed class SampleRequestRunnerTests
         Assert.Equal(2, rig.Server.Requests.Count); // one request each: the redirects were not followed
     }
 
+    /// <summary>An upstream that answers 200 only when the X-Api-Key header carries the expected key (compared in constant time) and its own 401 otherwise.</summary>
     private static Func<HttpListenerContext, SeenRequest, Task> RequiresKey(string expected) => (context, seen) =>
     {
         var supplied = seen.Headers.TryGetValue("X-Api-Key", out var value) ? value : string.Empty;
@@ -173,6 +184,7 @@ public sealed class SampleRequestRunnerTests
             : LoopbackServer.WriteAsync(context, 401, "application/problem+json", "{\"title\":\"Unauthorized\",\"status\":401}");
     };
 
+    /// <summary>A rig with a real Broker process that serves the sample key from the Development secret provider.</summary>
     private static async Task<DefinitionRig> CredentialRigAsync(AgentInvokeTestSupport.World world, SecretServingBrokerProcess broker)
     {
         var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["AgentToolkit:AllowedHosts:1"] = "127.0.0.1" };
@@ -223,6 +235,7 @@ public sealed class SpecImportByUrlTests
         + "\"servers\":[{\"url\":\"https://api.example.test/v1\"}],\"paths\":{\"/vendors\":{\"get\":{\"operationId\":\"listVendors\",\"summary\":\"List vendors\","
         + "\"responses\":{\"200\":{\"description\":\"RAW-DOC-MARKER-RESPONSE\"}}},\"delete\":{\"operationId\":\"dropVendors\",\"responses\":{\"200\":{\"description\":\"gone\"}}}}}}";
 
+    /// <summary>Registers the real platform audit components for the Runner on the test database.</summary>
     private static Action<IServiceCollection> RealAudit() => services =>
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
@@ -240,6 +253,7 @@ public sealed class SpecImportByUrlTests
         return jobId;
     }
 
+    /// <summary>Claims and runs one import job and reads its status, code, proposal and remaining URL.</summary>
     private static async Task<(string Status, string? Code, string? Proposal, string? Url)> RunAsync(DefinitionRig rig, Guid jobId)
     {
         var worker = rig.Provider.GetRequiredService<SpecImportWorker>();
@@ -252,6 +266,7 @@ public sealed class SpecImportByUrlTests
         return (parts[0], Nullable(parts[1]), Nullable(string.Join('|', parts[2..^2])), Nullable(parts[^2]));
     }
 
+    /// <summary>A rig whose loopback upstream is the given handler, with the real platform audit unless replaced.</summary>
     private static Task<DefinitionRig> RigAsync(Func<HttpListenerContext, SeenRequest, Task> handler, Action<IServiceCollection>? replace = null, string? scope = null, object? auth = null) =>
         CreateAsync(handler, scope: scope, auth: auth, replace: replace);
 
@@ -307,14 +322,20 @@ public sealed class SpecImportByUrlTests
         Assert.Empty(rig.Server.Requests);
     }
 
-    /// <summary>W16: EVERY redirect is refused (same host or another); the other server sees nothing.</summary>
-    [Fact]
-    public async Task Redirect_Refused()
+    /// <summary>W16 (QA-A04, every redirect status 301, 302, 303, 307, 308): EVERY redirect is refused (same host or another); the other server sees nothing.</summary>
+    /// <param name="status">The redirect status the target answers.</param>
+    [Theory]
+    [InlineData(301)]
+    [InlineData(302)]
+    [InlineData(303)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task Redirect_Refused(int status)
     {
         await using var other = LoopbackServer.Json(Doc);
         await using var rig = await RigAsync((c, _) =>
         {
-            c.Response.StatusCode = 302;
+            c.Response.StatusCode = status;
             c.Response.RedirectLocation = c.Request.RawUrl!.Contains("same", StringComparison.Ordinal) ? "/openapi.json" : other.Origin + "/openapi.json";
             return Task.CompletedTask;
         });
@@ -411,6 +432,7 @@ public sealed class SpecImportByUrlTests
 
     private sealed class Allowed : IPermissionChecker
     {
+        /// <summary>Grants every permission (the import service is exercised for its fetch behaviour, not for authorization).</summary>
         public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) => Task.FromResult(true);
     }
 

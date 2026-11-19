@@ -36,6 +36,7 @@ public sealed class FakeHostPolicy : ICredentialHostPolicy, ICredentialScopeBind
 /// <summary>An <see cref="IRunLeaseConnectionReader"/> backed by an in-memory dictionary keyed by (tenant, connection).</summary>
 public sealed class FakeRunLeaseConnectionReader : IRunLeaseConnectionReader
 {
+    /// <summary>The registered Active revisions, by tenant and connection.</summary>
     private readonly Dictionary<(Guid Tenant, Guid Connection), RunLeaseConnection> _connections = new();
 
     /// <summary>Registers a connection's Active revision for a tenant.</summary>

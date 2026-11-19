@@ -175,9 +175,11 @@ public sealed class SpecImportService : ISpecImportService
         }
     }
 
+    /// <summary>Builds the discovery audit event of an import by URL (kind ImportByUrl, host only).</summary>
     private static WizardAuditEvent Event(bool granted, string? code, Guid tenantId, Guid? connectionId, Guid? jobId, string? host) =>
         new(WizardAuditAction.DiscoveryRequested, granted ? WizardAuditOutcome.Granted : WizardAuditOutcome.Denied, code, tenantId, connectionId, JobId: jobId, Kind: "ImportByUrl", Host: host);
 
+    /// <summary>Writes one import audit record: a REQUIRED write that fails (or has no audit seam) throws so nothing is applied; a best-effort failure is logged by exception type only.</summary>
     private async Task AuditAsync(WizardAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
     {
         if (_audit is null)

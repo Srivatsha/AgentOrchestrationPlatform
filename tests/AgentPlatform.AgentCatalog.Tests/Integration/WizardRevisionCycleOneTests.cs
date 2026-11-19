@@ -25,6 +25,7 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>WA-F01: legacy routes refuse a definition the wizard owns.</summary>
 public sealed class OwnedDefinitionLegacyRouteTests
 {
+    /// <summary>A tenant, a wizard-saved connection (so its definition is owned) and the manifest of its Draft version.</summary>
     private static async Task<(WizardActor Maker, WizardSaveResult Saved, string Manifest)> OwnedAsync()
     {
         var (_, maker, _) = await NewTenantAsync();
@@ -33,6 +34,7 @@ public sealed class OwnedDefinitionLegacyRouteTests
         return (maker, saved, manifest);
     }
 
+    /// <summary>The number of versions a definition has.</summary>
     private static Task<long> VersionsAsync(Guid definitionId) =>
         ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorDefinitionVersions WHERE DefinitionId = @D;", ("@D", definitionId));
 
@@ -157,6 +159,7 @@ public sealed class ConnectionContractTests
         Assert.Equal("db.example.test:1444/erp", ConnectionTypeKeys.DatabaseTarget("db.example.test", 1444, "erp"));
     }
 
+    /// <summary>Gives a user a display name and makes them a member of the tenant (the tenant users table).</summary>
     private static async Task MakeMemberAsync(Guid tenantId, Guid userId, string displayName)
     {
         await ExecAsync("UPDATE tenancy.Users SET DisplayName = @N WHERE UserId = @U;", ("@N", displayName), ("@U", userId));
@@ -260,6 +263,7 @@ public class NoSchemaStoreProxy : System.Reflection.DispatchProxy
 /// <summary>WA-F05, WA-F06, WA-F09 on the request side.</summary>
 public sealed class ConnectionTestRequestHardeningTests
 {
+    /// <summary>Builds a connection service over the given store and audit stand-ins for a maker.</summary>
     private static ConnectionService ServiceWith(WizardActor actor, IConnectionStore store, IConnectorTestAudit? testAudit, IConnectionWizardAudit? discovery) =>
         new(store, ConnectorServiceSupport.Policy, GuardFor(actor.TenantId, actor.UserId, MakerCodes), NullLogger<ConnectionService>.Instance, testAudit, null, discovery);
 
@@ -348,8 +352,10 @@ public sealed class ConnectionTestRequestHardeningTests
 /// <summary>WA-F08: the preview-only file import stores nothing.</summary>
 public sealed class FileImportPreviewTests
 {
+    /// <summary>The petstore OpenAPI fixture text.</summary>
     private static string Petstore() => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "petstore.openapi.json"));
 
+    /// <summary>The number of definitions, versions and import jobs a tenant holds (what a preview must leave unchanged).</summary>
     private static Task<long> StoredAsync(Guid tenant) =>
         ScalarAsync("SELECT (SELECT COUNT(*) FROM connectors.ConnectorDefinitions WHERE TenantId = @T) + (SELECT COUNT(*) FROM connectors.ConnectorDefinitionVersions WHERE TenantId = @T) + (SELECT COUNT(*) FROM connectors.SpecImportJobs WHERE TenantId = @T);", ("@T", tenant));
 
@@ -423,6 +429,7 @@ public sealed class FileImportPreviewTests
 /// <summary>QA-A05: the boundaries of every rate limit.</summary>
 public sealed class RateLimitBoundaryTests
 {
+    /// <summary>A tenant with two makers and one saved connection.</summary>
     private static async Task<(WizardActor Maker, WizardActor Other, WizardSaveResult Saved)> ConnectionAsync()
     {
         var (_, maker, _) = await NewTenantAsync();
@@ -430,6 +437,7 @@ public sealed class RateLimitBoundaryTests
         return (maker, other, await maker.Wizard.SaveDraftAsync(Save(), default));
     }
 
+    /// <summary>Inserts completed test rows requested by a user a number of seconds ago (to fill a rate-limit window).</summary>
     private static Task AddTestsAsync(WizardActor actor, WizardActor by, WizardSaveResult saved, int count, int secondsAgo) =>
         count == 0
             ? Task.CompletedTask
@@ -438,6 +446,7 @@ public sealed class RateLimitBoundaryTests
                   SELECT TOP (@N) @T, @C, @R, @U, DATEADD(SECOND, -@S, SYSUTCDATETIME()), N'Completed', SYSUTCDATETIME(), SYSUTCDATETIME(), N'OK' FROM sys.all_objects;",
                 ("@N", count), ("@T", actor.TenantId), ("@C", saved.ConnectionId), ("@R", saved.RevisionId), ("@U", by.UserId), ("@S", secondsAgo));
 
+    /// <summary>Inserts completed import jobs requested by a user a number of seconds ago (to fill a rate-limit window).</summary>
     private static Task AddImportsAsync(WizardActor actor, WizardActor by, int count, int secondsAgo) =>
         count == 0
             ? Task.CompletedTask
@@ -446,9 +455,11 @@ public sealed class RateLimitBoundaryTests
                   SELECT TOP (@N) @T, @U, DATEADD(SECOND, -@S, SYSUTCDATETIME()), N'openapi', N'Completed', SYSUTCDATETIME(), N'OK' FROM sys.all_objects;",
                 ("@N", count), ("@T", actor.TenantId), ("@U", by.UserId), ("@S", secondsAgo));
 
+    /// <summary>Requests a reachability test of the saved connection.</summary>
     private static Task<ConnectionTestRecord> Request(WizardActor actor, WizardSaveResult saved) =>
         actor.Connections.RequestConnectionTestAsync(saved.ConnectionId, new ConnectionTestRequest(null, "reachability"), default);
 
+    /// <summary>Runs the call and asserts that it is accepted, or refused as rate limited with the given code.</summary>
     private static async Task Expect(bool accepted, string? code, Func<Task> call)
     {
         if (accepted)

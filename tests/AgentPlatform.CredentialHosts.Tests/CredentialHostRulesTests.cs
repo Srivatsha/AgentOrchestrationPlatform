@@ -17,14 +17,18 @@ public sealed class CredentialHostRulesTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();
 
+    /// <summary>Normalises a list entry (fails the test when it does not normalise).</summary>
     private static CredentialHostPattern Entry(string text, string targetType = "HttpApi", int? port = null) =>
         CredentialHostNormalizer.FromEntry(text, port, targetType).Value ?? throw new InvalidOperationException("entry did not normalise: " + text);
 
+    /// <summary>Normalises a destination URL.</summary>
     private static CredentialHost Host(string url) => CredentialHostNormalizer.FromUrl(new Uri(url)).Value!;
 
+    /// <summary>A bound list of Active entries with fresh ids.</summary>
     private static CredentialHostList List(params string[] entries) =>
         new(entries.Select(e => new CredentialHostEntry(Guid.NewGuid(), Entry(e))).ToList());
 
+    /// <summary>A host question for a tenant, an HttpApi scope, a destination, a revision state and a purpose.</summary>
     private static CredentialHostQuery Query(string url, CredentialRevisionState state = CredentialRevisionState.Active, CredentialHostPurpose purpose = CredentialHostPurpose.RunCall, string scope = "invoke") =>
         new(Tenant, "HttpApi", scope, Host(url), state, purpose);
 
@@ -102,11 +106,14 @@ public sealed class CredentialHostRulesTests
         Assert.False(draft.MayDeliver);
         Assert.Equal("NoListDraft", draft.ReasonCode);
 
-        // 4. unbound Active browser secure text: refused
-        Assert.Equal(CredentialHostRefusal.NoListNotPermitted, CredentialHostRules.Decide(Query("https://api.example.com/", purpose: CredentialHostPurpose.BrowserSecureText), null).Refusal);
+        // 4. unbound Active browser secure text, sample request or test request (new capabilities, WA-F02): refused
+        foreach (var refused in new[] { CredentialHostPurpose.BrowserSecureText, CredentialHostPurpose.SampleRequest, CredentialHostPurpose.TestRequest })
+        {
+            Assert.Equal(CredentialHostRefusal.NoListNotPermitted, CredentialHostRules.Decide(Query("https://api.example.com/", purpose: refused), null).Refusal);
+        }
 
-        // 5. unbound Active, any other purpose: legacy allow, audited as such
-        foreach (var purpose in new[] { CredentialHostPurpose.ConnectionTest, CredentialHostPurpose.SampleRequest, CredentialHostPurpose.Introspection, CredentialHostPurpose.RunCall })
+        // 5. unbound Active, any other purpose (reachability probe, introspection, run call): legacy allow, audited as such
+        foreach (var purpose in new[] { CredentialHostPurpose.ConnectionTest, CredentialHostPurpose.Introspection, CredentialHostPurpose.RunCall })
         {
             var legacy = CredentialHostRules.Decide(Query("https://api.example.com/", purpose: purpose), null);
             Assert.Equal(CredentialHostOutcome.NoListLegacyAllow, legacy.Outcome);
@@ -116,6 +123,46 @@ public sealed class CredentialHostRulesTests
 
         Assert.Equal("HostNotListed", CredentialHostRules.Decide(Query("https://x.example.com/"), bound).ReasonCode);
         Assert.Null(allowed.ReasonCode);
+    }
+
+    /// <summary>
+    /// WA-F02 decision table: for an UNBOUND scope the outcome depends on the revision state and the purpose. A Draft never gets a credential; an Active revision keeps today's
+    /// no-list behaviour only for the reachability probe, introspection and a run call; the wizard's test request and sample request, like browser secure text, get none even on an
+    /// Active revision (the test then runs unauthenticated).
+    /// </summary>
+    /// <param name="state">The revision state.</param>
+    /// <param name="purpose">The purpose.</param>
+    /// <param name="expected">The refusal, or None for the legacy allow.</param>
+    [Theory]
+    [InlineData(CredentialRevisionState.Draft, CredentialHostPurpose.ConnectionTest, CredentialHostRefusal.NoListDraft)]
+    [InlineData(CredentialRevisionState.Draft, CredentialHostPurpose.TestRequest, CredentialHostRefusal.NoListDraft)]
+    [InlineData(CredentialRevisionState.Draft, CredentialHostPurpose.SampleRequest, CredentialHostRefusal.NoListDraft)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.ConnectionTest, CredentialHostRefusal.None)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.Introspection, CredentialHostRefusal.None)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.RunCall, CredentialHostRefusal.None)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.TestRequest, CredentialHostRefusal.NoListNotPermitted)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.SampleRequest, CredentialHostRefusal.NoListNotPermitted)]
+    [InlineData(CredentialRevisionState.Active, CredentialHostPurpose.BrowserSecureText, CredentialHostRefusal.NoListNotPermitted)]
+    public void UnboundScope_DecisionByStateAndPurpose(CredentialRevisionState state, CredentialHostPurpose purpose, CredentialHostRefusal expected)
+    {
+        var decision = CredentialHostRules.Decide(Query("https://api.example.com/", state, purpose), null);
+
+        Assert.Equal(expected, decision.Refusal);
+        Assert.Equal(expected == CredentialHostRefusal.None, decision.MayDeliver);
+        Assert.Equal(expected == CredentialHostRefusal.None ? CredentialHostOutcome.NoListLegacyAllow : CredentialHostOutcome.Refuse, decision.Outcome);
+    }
+
+    /// <summary>WA-F02: once the scope is BOUND the purpose no longer matters: a listed host is allowed for a test request and a sample request, an unlisted one is refused.</summary>
+    /// <param name="purpose">The purpose.</param>
+    [Theory]
+    [InlineData(CredentialHostPurpose.TestRequest)]
+    [InlineData(CredentialHostPurpose.SampleRequest)]
+    public void BoundScope_DecidesOnTheListAlone_ForTheNewPurposes(CredentialHostPurpose purpose)
+    {
+        var bound = List("api.example.com");
+
+        Assert.Equal(CredentialHostOutcome.Allow, CredentialHostRules.Decide(Query("https://api.example.com/", CredentialRevisionState.Active, purpose), bound).Outcome);
+        Assert.Equal(CredentialHostRefusal.HostNotListed, CredentialHostRules.Decide(Query("https://other.example.com/", CredentialRevisionState.Active, purpose), bound).Refusal);
     }
 
     /// <summary>W3: a bound scope with no entries refuses every host (removing the last entry never reverts to allow-anywhere).</summary>

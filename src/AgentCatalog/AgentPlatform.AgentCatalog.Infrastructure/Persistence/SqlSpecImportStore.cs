@@ -126,9 +126,11 @@ public sealed class SqlSpecImportStore : ISpecImportStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Reads a string property of a JSON object, or null when it is missing or not a string.</summary>
     private static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    /// <summary>Runs a single-value COUNT query inside the open transaction and returns the number.</summary>
     private static async Task<int> CountAsync(Microsoft.Data.SqlClient.SqlConnection connection, Microsoft.Data.SqlClient.SqlTransaction transaction, string sql, (string, object) parameter, CancellationToken cancellationToken)
     {
         await using var command = SqlCatalogSupport.Command(connection, transaction, sql, parameter);

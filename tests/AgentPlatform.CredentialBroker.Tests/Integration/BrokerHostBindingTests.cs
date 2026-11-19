@@ -69,6 +69,7 @@ SELECT ConnectionId FROM connectors.ConnectionTests WHERE TestId = @I;";
         return (Guid)(await command.ExecuteScalarAsync())!;
     }
 
+    /// <summary>Runs a statement with parameters on an open connection.</summary>
     private static async Task Exec(SqlConnection connection, string sql, params (string Name, object Value)[] parameters)
     {
         await using var command = connection.CreateCommand();
@@ -144,8 +145,10 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
     /// <param name="fixture">The shared host and seed.</param>
     public BrokerProbeHostBindingTests(HostBindingFixture fixture) => _f = fixture;
 
+    /// <summary>Mints a Runner service token for a tenant.</summary>
     private static string Token(Guid tenant) => ServiceTokens.Mint(new TokenSpec(tenant) { ClientId = "agent-runner" });
 
+    /// <summary>Calls POST /credentials/probe as the Runner of a tenant.</summary>
     private async Task<HttpResponseMessage> ProbeAsync(Guid tenant, object body)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/credentials/probe") { Content = JsonContent.Create(body) };
@@ -153,6 +156,7 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
         return await _f.Client.SendAsync(request);
     }
 
+    /// <summary>Reads the audit records of one connection test (event type, reason, revision state and host policy).</summary>
     private static async Task<List<(string EventType, string? Reason, string? RevisionState, string? HostPolicy)>> AuditAsync(Guid testId)
     {
         await using var connection = await BrokerTestData.OpenAsync();
@@ -225,6 +229,43 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
         Assert.Equal(("Active", "NoListLegacyAllow"), (audit.RevisionState, audit.HostPolicy));
     }
 
+    /// <summary>
+    /// WA-F02: an Active revision on an unbound scope gets NO credential for a TEST REQUEST or a SAMPLE REQUEST (new capabilities: a GET of a path with the live credential): the probe is denied
+    /// HostNotAllowed with hostPolicy NoListNotPermitted and nothing is leased, so the Runner sends the test unauthenticated (NoAllowedHosts). Only the Reachability probe keeps the legacy no-list
+    /// behaviour (the test above).
+    /// </summary>
+    /// <param name="kind">TestRequest or SampleRequest.</param>
+    [Theory]
+    [InlineData("TestRequest")]
+    [InlineData("SampleRequest")]
+    public async Task ActiveOnUnboundScope_TestAndSampleRequest_Denied(string kind)
+    {
+        var testId = await ProbeTestData.SeedTestAsync(_f.Unbound.TenantId, revisionStatus: "Active", kind: kind, requestMethod: "GET");
+
+        var response = await ProbeAsync(_f.Unbound.TenantId, new { connectionTestId = testId });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await ProbeTestData.LeasesAsync(testId));
+        var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.denied");
+        Assert.Equal(("HostNotAllowed", "Active", "NoListNotPermitted"), (audit.Reason, audit.RevisionState, audit.HostPolicy));
+    }
+
+    /// <summary>WA-F02: once the scope is BOUND and the host listed, an Active test request is granted the credential like any other kind (the list decides).</summary>
+    /// <param name="kind">TestRequest or SampleRequest.</param>
+    [Theory]
+    [InlineData("TestRequest")]
+    [InlineData("SampleRequest")]
+    public async Task ActiveOnListedHost_TestAndSampleRequest_Granted(string kind)
+    {
+        var testId = await ProbeTestData.SeedTestAsync(_f.Listed.TenantId, revisionStatus: "Active", baseUrl: "https://example.test/v1", kind: kind, requestMethod: "GET");
+
+        var response = await ProbeAsync(_f.Listed.TenantId, new { connectionTestId = testId });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.granted");
+        Assert.Equal(("Active", "Listed"), (audit.RevisionState, audit.HostPolicy));
+    }
+
     /// <summary>An Active revision whose host is not on the BOUND scope's list is denied too: a list, once set, binds Active revisions as well.</summary>
     [Fact]
     public async Task ActiveOnUnlistedHostOfBoundScope_Denied()
@@ -279,6 +320,7 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
 
         public FixedReader(ProbeTestSnapshot snapshot) => _snapshot = snapshot;
 
+        /// <summary>Returns the fixed snapshot whatever the id.</summary>
         public Task<ProbeTestSnapshot?> FindAsync(Guid testId) => Task.FromResult<ProbeTestSnapshot?>(_snapshot);
     }
 }
@@ -308,6 +350,7 @@ public sealed class BrokerRunLeaseHostBindingTests : IClassFixture<HostBindingFi
         return await HostBindingData.ActivateConnectionAsync(testId);
     }
 
+    /// <summary>Reads the audit records of one run (event type, reason, host policy and connection id).</summary>
     private static async Task<List<(string EventType, string? Reason, string? HostPolicy, string? ConnectionId)>> AuditAsync(Guid runId)
     {
         await using var connection = await BrokerTestData.OpenAsync();

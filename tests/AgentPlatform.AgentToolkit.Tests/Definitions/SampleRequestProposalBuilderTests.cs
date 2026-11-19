@@ -21,6 +21,7 @@ public sealed class SampleRequestProposalBuilderTests
 {
     private static readonly BaseUrlPolicy Policy = new(false, new HashSet<int> { 443 }, host => host == "api.example.test" || host == "specs.example.test");
 
+    /// <summary>Builds a proposal from a response body and returns it as JSON for assertions.</summary>
     private static JsonElement Build(string path, string body, string contentType = "application/json", bool truncated = false, string[]? scrub = null, string method = "GET") =>
         JsonDocument.Parse(SampleRequestProposalBuilder.Build(method, path, Encoding.UTF8.GetBytes(body), truncated, contentType, scrub ?? Array.Empty<string>())).RootElement.Clone();
 
@@ -133,6 +134,13 @@ public sealed class SampleRequestProposalBuilderTests
     [InlineData("https://specs.example.test/o.json?code=abc", "IMPORT_URL_SIGNED")]
     [InlineData("https://specs.example.test/o.json?api_key=abc", "IMPORT_URL_SIGNED")]
     [InlineData("https://specs.example.test/o.json?v=AKIAIOSFODNN7EXAMPLE", "IMPORT_URL_SIGNED")]
+    // WA-F07: a token in the PATH (pre-signed path styles) is refused too, plain and percent-encoded, in any segment; ordinary paths stay acceptable.
+    [InlineData("https://specs.example.test/download/AKIAIOSFODNN7EXAMPLE/openapi.json", "IMPORT_URL_SIGNED")]
+    [InlineData("https://specs.example.test/download/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc_DEF-123/spec.json", "IMPORT_URL_SIGNED")]
+    [InlineData("https://specs.example.test/%41KIAIOSFODNN7EXAMPLE/spec.json", "IMPORT_URL_SIGNED")]
+    [InlineData("https://specs.example.test/v1/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig/", "IMPORT_URL_SIGNED")]
+    [InlineData("https://specs.example.test/docs/v1/openapi.json", null)]
+    [InlineData("https://specs.example.test/api-specs/payments-service/2024-05/openapi.yaml", null)]
     public void ImportUrlRule_Codes(string url, string? expectedCode)
     {
         var result = ImportUrlRule.Check(url, Policy);

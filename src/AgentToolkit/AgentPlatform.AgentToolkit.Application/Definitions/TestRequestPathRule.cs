@@ -167,6 +167,7 @@ public static class TestRequestPathRule
         return true;
     }
 
+    /// <summary>URL-decodes a path segment or query part; text that is not valid percent-encoding is returned unchanged.</summary>
     private static string SafeUnescape(string text)
     {
         try

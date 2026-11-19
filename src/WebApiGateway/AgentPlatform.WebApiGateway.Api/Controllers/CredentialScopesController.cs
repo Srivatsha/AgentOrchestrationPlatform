@@ -143,9 +143,11 @@ public sealed class CredentialScopesController : CatalogControllerBase
         }
     }
 
+    /// <summary>Maps an allowed-host entry to its response body.</summary>
     private static AllowedHostEntryDto ToDto(CredentialHostEntryRecord e) =>
         new(e.EntryId, e.Pattern.Name, e.Pattern.Port, e.Pattern.IsWildcard, e.Status, e.AddedBy, e.AddedAt, e.ApprovedBy, e.ApprovedAt, e.RowVersion);
 
+    /// <summary>Maps a credential scope with its entries to its response body.</summary>
     private static CredentialScopeDto ToDto(CredentialScopeView v) =>
         new(v.TargetType, v.ScopeName, v.IsBound, v.Warning, v.ActiveConnectionCount, v.Entries.Select(ToDto).ToList());
 }

@@ -226,6 +226,7 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
         return attributes;
     }
 
+    /// <summary>Maps a Broker audit kind to its platform event type and outcome (a revoke that failed at the backend is Error).</summary>
     private static (string Type, AuditOutcome Outcome) Map(BrokerAuditEntry entry) => entry.Kind switch
     {
         BrokerAuditKind.LeaseGranted => (BrokerAuditEventTypes.LeaseGranted, AuditOutcome.Granted),
@@ -239,8 +240,10 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
         _ => (BrokerAuditEventTypes.LeaseReaped, AuditOutcome.Granted),
     };
 
+    /// <summary>Rounds a time span to whole seconds (never negative), or null when there is none.</summary>
     private static int? Seconds(TimeSpan? value) => value is { } v ? (int)Math.Clamp(Math.Round(v.TotalSeconds), 0, int.MaxValue) : null;
 
+    /// <summary>Cuts text to at most the given number of characters.</summary>
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];
 
     /// <summary>Replaces caller-chosen text that looks like a secret with a fixed marker, so the request can still be audited.</summary>

@@ -470,6 +470,29 @@ public sealed class SqlConnectionStore : IConnectionStore
     private static async Task<IReadOnlyList<ConnectionSummary>> ReadSummariesAsync(
         SqlConnection connection, string extraWhere, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
+        // The statement is read-only and idempotent: a deadlock victim (this read touches more tables than before, so it can meet a writer in the other order) is simply run again, up to three times.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await ReadSummariesOnceAsync(connection, extraWhere, cancellationToken, parameters).ConfigureAwait(false);
+            }
+            catch (SqlException ex) when (attempt < 3 && ex.Number == 1205)
+            {
+                continue;
+            }
+        }
+    }
+
+    /// <summary>Runs the summaries statement once (see <see cref="ReadSummariesAsync"/>).</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="extraWhere">A constant SQL fragment starting with AND.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="parameters">The parameters of the statement.</param>
+    /// <returns>The summaries ordered by name.</returns>
+    private static async Task<IReadOnlyList<ConnectionSummary>> ReadSummariesOnceAsync(
+        SqlConnection connection, string extraWhere, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    {
         await using var command = SqlCatalogSupport.Command(
             connection, null,
             @"SELECT c.ConnectionId, c.DefinitionId, d.[Key], c.Name, c.Description, c.ActiveRevisionId, c.CreatedAt, c.ArchivedAt, c.[RowVersion],

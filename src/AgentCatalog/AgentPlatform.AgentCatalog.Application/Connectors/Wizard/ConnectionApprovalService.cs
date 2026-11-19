@@ -4,7 +4,8 @@
 // parameters). One SUBMISSION covers both; a SECOND person with connectors.publish approves it, and approval publishes the version and activates the revision in ONE transaction.
 //   * Submit (connectors.manage): records the SHA-256 of the manifest and of the canonical revision content. Any later save of the revision, its details or the owned Draft version
 //     supersedes the submission (a trigger, so a legacy-route save does too): the approver sees "changed since submitted" and the author must resubmit.
-//   * Approve (connectors.publish): the caller must be neither the SUBMITTER nor a CONTRIBUTOR (anyone who saved any part: A saves, B saves, A approves is refused), must send If-Match
+//   * Approve (connectors.publish): the caller must be neither the SUBMITTER nor a CONTRIBUTOR (anyone who saved any part of the revision OR inserted or edited the submitted Draft definition
+//     version, with or without a Draft revision: A saves, B saves, A approves is refused), must send If-Match
 //     (the Draft revision's token) and ECHO both hashes of what was shown; under the lock the hashes are recomputed (409 SUBMISSION_STALE on any difference), the validators run
 //     again over the locked content, and only then are the version published and the revision activated, atomically. SQL triggers repeat the contributor and author rules.
 //   * Withdraw (connectors.manage): returns a Pending submission to Draft (it narrows; any manager may).
@@ -267,6 +268,12 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         ValidateBundle(bundle, scopeAllowed, registered);
     }
 
+    /// <summary>Validates a bundle's manifest and revision content with the shared validators.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. The manifest in force (the Draft version, else the Published one) must exist (409 DEFINITION_MISSING) and pass the manifest validator (400 MANIFEST_INVALID, masked paths).
+    /// 2. The revision content (base URL, parameters, credential scope, cap) is checked against that manifest and the scope list (400 CONNECTION_INVALID).
+    /// </remarks>
     private void ValidateBundle(SubmissionBundle bundle, bool scopeAllowed, RegisteredEngines registered)
     {
         var manifestVersion = bundle.DraftVersion ?? bundle.PublishedVersion ?? throw new AgentCatalogConflictException("DEFINITION_MISSING", "The connection has no definition version.");
@@ -343,6 +350,12 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         return new CredentialLine(revision.CredentialScopeName, host.Display, status, $"Credential {revision.CredentialScopeName} will be sent to {host.Display}: {phrase}.");
     }
 
+    /// <summary>Writes one wizard audit record through the audit seam.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. With no audit seam composed a REQUIRED record is refused (InvalidOperationException) and a best-effort one is skipped.
+    /// 2. Otherwise the record is written; a REQUIRED failure propagates so the caller applies nothing, a best-effort failure is logged by exception type only and swallowed.
+    /// </remarks>
     private async Task AuditAsync(WizardAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
     {
         if (_audit is null)
@@ -365,6 +378,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         }
     }
 
+    /// <summary>Writes a best-effort Denied record for a refusal that has a known tenant (nothing is written for an unknown caller).</summary>
     private Task DeniedAsync(
         WizardAuditAction action, string code, Guid? tenantId, Guid? connectionId, CancellationToken cancellationToken, Guid? submissionId = null, Guid? revisionId = null, Guid? definitionVersionId = null) =>
         tenantId is null
@@ -434,6 +448,12 @@ public static class DefinitionDiffBuilder
         return new DefinitionDiff(kind, beforeAuth, afterAuth, rows, after.ManifestJson);
     }
 
+    /// <summary>Reads the operations (key, method and path) of a manifest for the diff.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the manifest; take each entry of "operations" with its key and the method and path of its "http" block (empty text when absent).
+    /// 2. An unreadable manifest yields no operations; the validators refuse it at approval.
+    /// </remarks>
     private static List<(string Key, string Method, string Path)> Operations(string manifestJson)
     {
         var list = new List<(string, string, string)>();
@@ -460,6 +480,7 @@ public static class DefinitionDiffBuilder
         return list;
     }
 
+    /// <summary>Reads the manifest's auth type ("none" when it declares none, null when the manifest is unreadable).</summary>
     private static string? AuthType(string manifestJson)
     {
         try

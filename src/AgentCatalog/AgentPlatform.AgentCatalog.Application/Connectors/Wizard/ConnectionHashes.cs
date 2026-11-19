@@ -55,6 +55,7 @@ public static class ConnectionHashes
     public static ConnectionRevisionContent ContentOf(ConnectionRevisionRecord revision) =>
         new(revision.BaseUrl, revision.ParametersJson, revision.CredentialTargetType, revision.CredentialScopeName, revision.MaxRecordsPerCall);
 
+    /// <summary>Writes JSON text in canonical form (sorted object keys, no whitespace); text that is not JSON is written as one string.</summary>
     private static void WriteCanonical(Utf8JsonWriter writer, string json)
     {
         try
@@ -68,6 +69,7 @@ public static class ConnectionHashes
         }
     }
 
+    /// <summary>Writes one JSON element canonically: objects with their properties sorted by ordinal name, arrays in order, scalars as they are.</summary>
     private static void WriteElement(Utf8JsonWriter writer, JsonElement element)
     {
         switch (element.ValueKind)
@@ -97,5 +99,6 @@ public static class ConnectionHashes
         }
     }
 
+    /// <summary>The lower-case hexadecimal SHA-256 of the bytes (64 characters).</summary>
     private static string Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 }

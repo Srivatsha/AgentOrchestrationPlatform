@@ -93,6 +93,7 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Integer("count", loggable: true)),
     };
 
+    /// <summary>Defines a submission event type: submission, connection, revision and definition version ids and the two content digests.</summary>
     private static AuditEventTypeDefinition SubmissionEvent(string name) => AuditEventTypeDefinition.Of(
         name,
         ConnectorsCategory,
@@ -103,6 +104,7 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
         AuditAttributeSpec.Digest("manifestSha256", loggable: true),
         AuditAttributeSpec.Digest("revisionSha256", loggable: true));
 
+    /// <summary>Defines an allowed-host event type: entry id, host, port and the wildcard flag.</summary>
     private static AuditEventTypeDefinition HostEvent(string name) => AuditEventTypeDefinition.Of(
         name,
         CredentialsCategory,

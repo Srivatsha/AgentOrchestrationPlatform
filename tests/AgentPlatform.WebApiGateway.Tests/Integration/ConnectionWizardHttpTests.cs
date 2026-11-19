@@ -48,6 +48,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
+    /// <summary>A client of the real host signed in as the given user (dev token).</summary>
     private async Task<HttpClient> ClientForAsync(Guid userId)
     {
         var client = _factory.CreateClient();
@@ -58,14 +59,17 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         return client;
     }
 
+    /// <summary>Two Admin clients of the tenant: the seeded one and a new second person.</summary>
     private async Task<(HttpClient Maker, HttpClient Checker, Guid CheckerId)> AdminsAsync()
     {
         var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
         return (await ClientForAsync(_tenant.Users["Admin"]), await ClientForAsync(second), second);
     }
 
+    /// <summary>Reads a response body as JSON.</summary>
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
 
+    /// <summary>The stable "code" of a problem body, or empty.</summary>
     private static string Code(JsonElement problem) => problem.TryGetProperty("code", out var code) ? code.GetString()! : string.Empty;
 
     private static HttpRequestMessage WithIfMatch(HttpMethod method, string url, string? etag, object? body = null)
@@ -84,6 +88,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         return request;
     }
 
+    /// <summary>Wizard operations for the request body (GET reads with the given keys and paths).</summary>
     private static object[] Operations(params (string Key, string Path)[] ops) =>
         ops.Select(o => (object)new
         {
@@ -103,8 +108,10 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         return (body.GetProperty("connectionId").GetGuid(), body.GetProperty("revisionId").GetGuid(), body.GetProperty("definitionVersionId").GetGuid(), body.GetProperty("definitionId").GetGuid());
     }
 
+    /// <summary>Runs a scalar query on the test database.</summary>
     private static async Task<long> ScalarAsync(string sql, params (string Name, object Value)[] parameters) => await PersonaTenant.ScalarAsync(sql, parameters);
 
+    /// <summary>Reads the tenant's audit records whose event type matches the pattern.</summary>
     private static async Task<List<(string EventType, string Outcome, string? Reason, string Attributes)>> AuditAsync(Guid tenantId, string like)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
@@ -123,6 +130,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         return rows;
     }
 
+    /// <summary>Adds a unique HttpApi credential scope to the platform catalogue.</summary>
     private async Task<string> NewScopeAsync()
     {
         var scope = "w" + Guid.NewGuid().ToString("N")[..12];
@@ -386,6 +394,78 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/draft-tools", new { })).StatusCode);
     }
 
+    /// <summary>
+    /// WA-F08 over HTTP: POST api/v1/connector-definitions/import/preview parses a file with the same importer and limits and returns the proposal (manifest, hint, skipped, warnings) with nothing stored;
+    /// a bad format is 400 IMPORT_FORMAT_INVALID, a file over the body limit 413, a persona without connectors.manage 403, no token 401; it is audited as a discovery request (kind ImportFile).
+    /// </summary>
+    [Fact]
+    public async Task FilePreview_OverHttp_StoresNothing()
+    {
+        var (maker, _, _) = await AdminsAsync();
+        using var viewer = await ClientForAsync(_tenant.Users["Viewer"]);
+        using var anonymous = _factory.CreateClient();
+        const string petstore = "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"Mini\",\"version\":\"1\"},\"servers\":[{\"url\":\"https://api.example.test/v1\"}],\"paths\":{\"/vendors\":{\"get\":{\"operationId\":\"listVendors\",\"summary\":\"List vendors\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}";
+        var before = await ScalarAsync("SELECT (SELECT COUNT(*) FROM connectors.ConnectorDefinitions WHERE TenantId = @T) + (SELECT COUNT(*) FROM connectors.ConnectorDefinitionVersions WHERE TenantId = @T) + (SELECT COUNT(*) FROM connectors.SpecImportJobs WHERE TenantId = @T);", ("@T", _tenant.TenantId));
+
+        var ok = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/preview", new { format = "openapi", content = petstore });
+        var badFormat = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/preview", new { format = "soap", content = "{}" });
+        var tooLarge = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/preview", new { format = "openapi", content = new string('x', 2 * 1024 * 1024 + 1) });
+
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var preview = await JsonAsync(ok);
+        Assert.Equal("https://api.example.test/v1", preview.GetProperty("hint").GetProperty("baseUrl").GetString());
+        Assert.Equal("HttpApi", JsonDocument.Parse(preview.GetProperty("manifestJson").GetString()!).RootElement.GetProperty("engine").GetString());
+        Assert.True(preview.TryGetProperty("skipped", out _) && preview.TryGetProperty("warnings", out _));
+        Assert.Equal("IMPORT_FORMAT_INVALID", Code(await JsonAsync(badFormat)));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode); // the import body limit filter answers 413 before the service sees the file
+        Assert.Equal(before, await ScalarAsync("SELECT (SELECT COUNT(*) FROM connectors.ConnectorDefinitions WHERE TenantId = @T) + (SELECT COUNT(*) FROM connectors.ConnectorDefinitionVersions WHERE TenantId = @T) + (SELECT COUNT(*) FROM connectors.SpecImportJobs WHERE TenantId = @T);", ("@T", _tenant.TenantId)));
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/v1/connector-definitions/import/preview", new { format = "openapi", content = petstore })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync("/api/v1/connector-definitions/import/preview", new { format = "openapi", content = petstore })).StatusCode);
+        var rows = await AuditAsync(_tenant.TenantId, "connectors.discovery.requested");
+        Assert.Contains(rows, r => r.Outcome == "Granted" && r.Attributes.Contains("ImportFile", StringComparison.Ordinal));
+        Assert.Contains(rows, r => r.Outcome == "Denied" && r.Reason == "IMPORT_FORMAT_INVALID");
+    }
+
+    /// <summary>WA-F01 over HTTP: the legacy draft save and the file imports into the OWNED definition of a wizard connection are 409 USE_CONNECTION_WIZARD and change nothing.</summary>
+    [Fact]
+    public async Task LegacyDraftRoutes_RefuseAnOwnedDefinition()
+    {
+        var (maker, _, _) = await AdminsAsync();
+        var created = await CreateAsync(maker, null, ("list_vendors", "/vendors"));
+        var manifest = await (await maker.GetAsync($"/api/v1/connector-definitions/versions/{created.VersionId}/export")).Content.ReadAsStringAsync();
+
+        var save = await maker.PutAsJsonAsync($"/api/v1/connector-definitions/{created.DefinitionId}/draft", new { manifest = JsonDocument.Parse(manifest).RootElement });
+        var import = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/manifest", new { content = manifest, definitionId = created.DefinitionId });
+        var openApi = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/openapi", new { content = "{}", definitionId = created.DefinitionId });
+
+        foreach (var response in new[] { save, import, openApi })
+        {
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("USE_CONNECTION_WIZARD", Code(await JsonAsync(response)));
+        }
+    }
+
+    /// <summary>The list contract of the Console over HTTP: every connection carries typeKey, target (host only) and toolCount; the submission view carries submitterName and contributorNames beside the ids.</summary>
+    [Fact]
+    public async Task ListAndSubmissionView_Contracts()
+    {
+        var (maker, checker, _) = await AdminsAsync();
+        var created = await CreateAsync(maker, null, ("list_vendors", "/vendors"));
+        var submissionId = (await JsonAsync(await maker.PostAsync($"/api/v1/connections/{created.ConnectionId}/submit", null))).GetProperty("submissionId").GetGuid();
+
+        var list = (await JsonAsync(await maker.GetAsync("/api/v1/connections"))).EnumerateArray().Single(c => c.GetProperty("connectionId").GetGuid() == created.ConnectionId);
+        var view = await JsonAsync(await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}"));
+
+        Assert.Equal(("rest-api", "api.example.test", 0), (list.GetProperty("typeKey").GetString(), list.GetProperty("target").GetString(), list.GetProperty("toolCount").GetInt32()));
+        Assert.Equal(view.GetProperty("contributors").GetArrayLength(), view.GetProperty("contributorNames").GetArrayLength());
+        Assert.False(string.IsNullOrEmpty(view.GetProperty("submitterName").GetString()));
+        Assert.All(view.GetProperty("contributorNames").EnumerateArray(), p =>
+        {
+            Assert.NotEqual(Guid.Empty, p.GetProperty("userId").GetGuid());
+            Assert.False(string.IsNullOrEmpty(p.GetProperty("displayName").GetString()));
+        });
+    }
+
     /// <summary>W16: the Platform API never fetches: the engine's named HTTP clients are not configured in this host and none of the wizard, approval, import or draft tool services (nor the import store) takes an HTTP client, a Broker client or a network type.</summary>
     [Fact]
     public void PlatformApiNeverFetches()
@@ -418,6 +498,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         }
     }
 
+    /// <summary>Runs a statement with parameters on the test database.</summary>
     private static async Task ExecAsync(string sql, params (string Name, object Value)[] parameters)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
@@ -432,6 +513,7 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         await command.ExecuteNonQueryAsync();
     }
 
+    /// <summary>Creates a project in a tenant.</summary>
     private static async Task<Guid> NewProjectAsync(Guid tenantId, Guid createdBy)
     {
         var id = Guid.NewGuid();

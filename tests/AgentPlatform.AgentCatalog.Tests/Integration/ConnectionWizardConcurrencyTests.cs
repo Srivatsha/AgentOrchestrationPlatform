@@ -53,6 +53,7 @@ public sealed class ConnectionWizardConcurrencyTests
         return await Task.WhenAll(tasks);
     }
 
+    /// <summary>A fresh tenant with a maker and two checkers, a saved connection, its Pending submission and the first checker's view of it.</summary>
     private static async Task<(WizardActor Maker, WizardActor Checker, WizardActor Checker2, WizardSaveResult Saved, SubmissionRecord Submission, SubmissionView View)> SubmittedAsync()
     {
         var (_, maker, checker) = await NewTenantAsync();
@@ -201,6 +202,7 @@ public sealed class ConnectionWizardConcurrencyTests
             return result;
         }
 
+        /// <summary>Returns the bundle with its contributors removed (null stays null).</summary>
         private static async Task<SubmissionBundle?> Strip(Task<SubmissionBundle?> task) => (await task.ConfigureAwait(false)) is { } bundle ? bundle with { Contributors = Array.Empty<Guid>() } : null;
     }
 

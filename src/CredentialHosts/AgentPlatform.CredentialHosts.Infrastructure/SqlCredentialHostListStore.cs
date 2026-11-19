@@ -267,6 +267,7 @@ WHERE EntryId = @EntryId AND TenantId = @TenantId AND Status = N'Pending';";
         return list;
     }
 
+    /// <summary>Opens a connection with the host's platform connection string, resolved at use time.</summary>
     private async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var connection = new SqlConnection(_connectionString());
@@ -274,6 +275,7 @@ WHERE EntryId = @EntryId AND TenantId = @TenantId AND Status = N'Pending';";
         return connection;
     }
 
+    /// <summary>Adds the tenant, target type and scope name parameters (explicit SQL types) to a command.</summary>
     private static void AddScope(SqlCommand command, Guid tenantId, string targetType, string scopeName)
     {
         command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
@@ -281,6 +283,7 @@ WHERE EntryId = @EntryId AND TenantId = @TenantId AND Status = N'Pending';";
         command.Parameters.Add(new SqlParameter("@ScopeName", SqlDbType.NVarChar, 100) { Value = scopeName });
     }
 
+    /// <summary>Reads one entry of the tenant, optionally WITH (UPDLOCK, ROWLOCK) inside a transaction; null when it is missing or foreign.</summary>
     private static async Task<CredentialHostEntryRecord?> FindAsync(SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid entryId, bool forUpdate, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();

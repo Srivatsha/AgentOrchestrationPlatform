@@ -177,6 +177,7 @@ public sealed class ConnectionTypeCatalog
     /// <summary>The Services group name.</summary>
     public const string Services = "Services";
 
+    /// <summary>The nine cards of the Type step that always show (key, name, group, icon key); a card without a registered engine is "coming soon".</summary>
     private static readonly (string Key, string Name, string Group, string Icon)[] FixedCards =
     {
         ("sql-server", "SQL Server", Databases, "sql-server"),
@@ -243,6 +244,7 @@ public sealed class ConnectionTypeCatalog
     /// <returns>The registration, or null when the type is unknown or its engine is not registered (coming soon).</returns>
     public IConnectionTypeRegistration? Find(string? typeKey) => typeKey is not null && _registrations.TryGetValue(typeKey, out var registration) ? registration : null;
 
+    /// <summary>Builds the card of an AVAILABLE type from its descriptor.</summary>
     private static ConnectionTypeCard Available(ConnectionTypeDescriptor d) =>
         new(d.TypeKey, d.DisplayName, d.Group, d.IconKey, "available", d.Engine, d.Provider, d.FormSchema, d.Test, d.Discover);
 }

@@ -434,6 +434,13 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
                 required,
                 cancellationToken);
 
+    /// <summary>Writes the end of a test row.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. With no outcome the Running row becomes Expired.
+    /// 2. With an outcome it becomes Completed with the result code, status, elapsed time, credential mode, response preview and proposal; the request path is cleared either way.
+    /// 3. Only a row that is still Running is touched.
+    /// </remarks>
     private async Task WriteAsync(Guid testId, TestOutcome? outcome, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(_connectionString);

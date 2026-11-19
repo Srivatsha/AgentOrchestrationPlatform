@@ -42,7 +42,7 @@ public sealed class SqlCredentialHostListReader : ICredentialHostListReader
         command.CommandText = @"
 SELECT 1 FROM security.CredentialScopeHostBindings
 WHERE TenantId = @TenantId AND TargetType COLLATE Latin1_General_CI_AS = @TargetType AND ScopeName COLLATE Latin1_General_CI_AS = @ScopeName;
-SELECT EntryId, HostPattern, Port FROM security.CredentialScopeAllowedHosts
+SELECT EntryId, HostPattern, Port, TargetType FROM security.CredentialScopeAllowedHosts
 WHERE TenantId = @TenantId AND TargetType COLLATE Latin1_General_CI_AS = @TargetType AND ScopeName COLLATE Latin1_General_CI_AS = @ScopeName AND Status = N'Active';";
         command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
         command.Parameters.Add(new SqlParameter("@TargetType", SqlDbType.NVarChar, 50) { Value = targetType });
@@ -55,7 +55,7 @@ WHERE TenantId = @TenantId AND TargetType COLLATE Latin1_General_CI_AS = @Target
         var dropped = 0;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var parsed = CredentialHostNormalizer.FromEntry(reader.GetString(1), reader.GetInt32(2), targetType);
+            var parsed = CredentialHostNormalizer.FromEntry(reader.GetString(1), reader.GetInt32(2), reader.GetString(3)); // the STORED target type decides the normalisation rules, so a case variant in the query cannot change them
             if (parsed.IsOk)
             {
                 entries.Add(new CredentialHostEntry(reader.GetGuid(0), parsed.Value!));
