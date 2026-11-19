@@ -1,0 +1,80 @@
+// File: IBrowserEngine.cs
+// The engine seam (BE-C53): everything the rest of the platform knows about a real browser. The Playwright adapter (the ONLY project that references the
+// Playwright package) implements it; nothing above it names a Playwright type. A session is one browser PROCESS with ONE context in a fresh profile folder (BE-C15),
+// reached only through a per-session egress proxy (BE-C02). The engine never receives a URL, selector or text except inside a validated command.
+
+using AgentPlatform.BrowserEngine.Application.Commands;
+using AgentPlatform.BrowserEngine.Application.Network;
+using AgentPlatform.BrowserEngine.Application.Policy;
+
+namespace AgentPlatform.BrowserEngine.Application.Sessions;
+
+/// <summary>The browser kinds the engine can launch.</summary>
+public enum BrowserKind
+{
+    /// <summary>Playwright's bundled, version-pinned Chromium (what the catalog's chrome maps to, E2).</summary>
+    Chromium = 0,
+}
+
+/// <summary>Everything the engine needs to launch one session; every field is decided by platform code, none comes from the model (BE-C14, BE-C40).</summary>
+/// <param name="SessionLabel">The first 8 characters of the session handle, for log lines.</param>
+/// <param name="ProfileDirectory">The fresh random profile folder under the work root (created by the session service, deleted at close).</param>
+/// <param name="ProxyHost">The loopback address of the session's egress proxy.</param>
+/// <param name="ProxyPort">The proxy's port.</param>
+/// <param name="ProxyUsername">The per-session proxy user name.</param>
+/// <param name="ProxyPassword">The per-session random proxy credential (BE-C02).</param>
+/// <param name="Kind">The browser kind.</param>
+/// <param name="Headed">True only in Development with BrowserEngine:Headed (BE-C40).</param>
+/// <param name="AcceptDownloads">From the connection revision (default false).</param>
+/// <param name="Policy">The session's egress policy, used by the route layer and the page-URL checks.</param>
+/// <param name="Observer">Receives refusals and counts.</param>
+/// <param name="MaxPages">The most pages the session may hold (BE-C13).</param>
+public sealed record BrowserLaunchRequest(
+    string SessionLabel, string ProfileDirectory, string ProxyHost, int ProxyPort, string ProxyUsername, string ProxyPassword, BrowserKind Kind, bool Headed, bool AcceptDownloads,
+    BrowserEgressPolicy Policy, EgressObserver Observer, int MaxPages);
+
+/// <summary>Launches browser sessions.</summary>
+public interface IBrowserEngine
+{
+    /// <summary>Tells whether the engine can launch (the version-locked browsers are installed).</summary>
+    /// <param name="reason">A fixed reason code when not available (BROWSERS_MISSING), else null.</param>
+    /// <returns>True when sessions can be launched.</returns>
+    bool IsAvailable(out string? reason);
+
+    /// <summary>Launches one session: one browser process, one context, the fixed profile, behind the proxy.</summary>
+    /// <param name="request">The launch request.</param>
+    /// <param name="cancellationToken">Cancels the launch.</param>
+    /// <returns>The session. Throws <see cref="BrowserEngineException"/> with a stable code on failure; never an exception that carries driver text.</returns>
+    Task<IBrowserSession> LaunchAsync(BrowserLaunchRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>One running browser session.</summary>
+public interface IBrowserSession : IAsyncDisposable
+{
+    /// <summary>The number of open pages (tabs).</summary>
+    int PageCount { get; }
+
+    /// <summary>Executes one command on the current page. Never throws for a page, driver or policy failure: it returns a result with a stable code (BE-C25).</summary>
+    /// <param name="command">The command.</param>
+    /// <param name="cancellationToken">Cancels the command.</param>
+    /// <returns>The result.</returns>
+    Task<BrowserCommandResult> ExecuteAsync(BrowserCommand command, CancellationToken cancellationToken);
+
+    /// <summary>Closes the context and the browser, ends the process tree. Idempotent; never throws.</summary>
+    /// <returns>A task that completes when the browser is gone.</returns>
+    Task CloseAsync();
+}
+
+/// <summary>A launch failure carrying only a stable code (BE-C25).</summary>
+public sealed class BrowserEngineException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="code">The stable code.</param>
+    public BrowserEngineException(string code) : base(code)
+    {
+        Code = code;
+    }
+
+    /// <summary>The stable code.</summary>
+    public string Code { get; }
+}

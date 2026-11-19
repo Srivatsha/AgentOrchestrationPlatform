@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Domain: zero ProjectReference and no PackageReference (CLAUDE.md layout rule). Constants, error codes, limits and the options of the Browser engine. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.BrowserEngine.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

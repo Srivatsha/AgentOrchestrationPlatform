@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Application: references Domain only (CLAUDE.md layout rule). The engine seam (IBrowserEngine, IBrowserSession), the outbound policy, the session registry
+       and the argument binders live here; no Playwright type crosses it (BE-C53). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.BrowserEngine.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.BrowserEngine.Domain\AgentPlatform.BrowserEngine.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.BrowserEngine.Tests" />
+  </ItemGroup>
+
+</Project>
