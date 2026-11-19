@@ -88,7 +88,7 @@ public sealed class PlatformDetailsLiveTests
             columns.Add(reader.GetString(0));
         }
 
-        Assert.Equal(new[] { "TenantId", "ConnectionId", "RevisionId", "ServerName", "Port", "DatabaseName", "EncryptMode", "TrustServerCertificate", "ReadIntent", "CreatedAt" }, columns);
+        Assert.Equal(new[] { "TenantId", "ConnectionId", "RevisionId", "ServerName", "Port", "DatabaseName", "EncryptMode", "TrustServerCertificate", "ReadIntent", "CreatedAt", "CostGuardMode", "CostGuardLimit" }, columns);
         Assert.DoesNotContain(columns, c => System.Text.RegularExpressions.Regex.IsMatch(c, "pass|secret|user|login|key|token|credential|connectionstring", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
     }
 
@@ -269,7 +269,7 @@ public sealed class PlatformDetailsLiveTests
         }
 
         Assert.Equal(
-            new[] { "JobId", "TenantId", "ConnectionId", "RevisionId", "RequestedBy", "RequestedAt", "Status", "ClaimedAt", "ClaimedBy", "CompletedAt", "OutcomeCode", "ObjectCount", "ColumnCount", "Truncated", "ProposalJson" },
+            new[] { "JobId", "TenantId", "ConnectionId", "RevisionId", "RequestedBy", "RequestedAt", "Status", "ClaimedAt", "ClaimedBy", "CompletedAt", "OutcomeCode", "ObjectCount", "ColumnCount", "Truncated", "ProposalJson", "JobKind", "WarningCodes", "ElapsedMs" },
             columns);
     }
 

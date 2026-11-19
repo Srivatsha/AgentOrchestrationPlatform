@@ -30,6 +30,7 @@ public sealed class MetadataAndSessionLiveTests
     private static bool IsEngineConstant(string statement) =>
         statement.StartsWith("SET NOCOUNT ON; SET XACT_ABORT ON;", StringComparison.Ordinal)
         || statement == "SELECT DB_NAME();"
+        || statement == SqlServerMetadataQueries.PlatformIdentity
         || statement == SqlServerMetadataQueries.WriteRights
         || statement == SqlServerMetadataQueries.Introspection
         || statement == SqlServerMetadataQueries.ObjectColumns;
@@ -413,7 +414,7 @@ public sealed class MetadataAndSessionLiveTests
 
         var success = await provider.ExecuteReadAsync(new RelationalReadRequest(_fixture.Context(good), op), default);
         var wrong = await provider.ExecuteReadAsync(new RelationalReadRequest(_fixture.Context(bad), op), default);
-        var timeout = await provider.ExecuteReadAsync(new RelationalReadRequest(_fixture.Context(good, new RelationalExecutionLimits(10, 1000, 2)), slow), default);
+        var timeout = await provider.ExecuteReadAsync(new RelationalReadRequest(_fixture.Context(good, new RelationalExecutionLimits(10, 1000, 2), _fixture.Details with { CostGuardMode = CostGuardMode.Off }), slow), default);
 
         Assert.True(success.IsOk);
         Assert.Equal(RelationalErrorCodes.DbLoginFailed, wrong.ErrorCode);

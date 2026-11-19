@@ -37,10 +37,10 @@ public sealed class ApprovedQueryLiveTests
 
     private async Task<RelationalReadResult> RunAsync(
         string sql, IReadOnlyList<RelationalParameter> parameters, IReadOnlyList<RelationalColumnDeclaration> columns, DatabaseLogin? login = null, RelationalExecutionLimits? limits = null,
-        SqlServerRelationalProvider? provider = null, CancellationToken cancellationToken = default)
+        SqlServerRelationalProvider? provider = null, CancellationToken cancellationToken = default, ConnectionDetails? details = null)
     {
         using var own = login is null ? _fixture.ReaderLogin() : null;
-        var context = _fixture.Context(login ?? own!, limits);
+        var context = _fixture.Context(login ?? own!, limits, details);
         return await (provider ?? ScratchFixture.NewProvider()).ExecuteReadAsync(new RelationalReadRequest(context, new ApprovedQueryOperation(sql, parameters, columns)), cancellationToken);
     }
 
@@ -242,7 +242,8 @@ public sealed class ApprovedQueryLiveTests
         const string slow = "SELECT SUM(CAST(a.Id AS bigint) * b.Id + c.Id * d.Id) AS S FROM dbo.Nums a CROSS JOIN dbo.Nums b CROSS JOIN dbo.Nums c CROSS JOIN dbo.Nums d";
         var watch = Stopwatch.StartNew();
 
-        var result = await RunAsync(slow, Array.Empty<RelationalParameter>(), new[] { Col("S", "bigint") }, limits: new RelationalExecutionLimits(1000, RelationalLimits.DefaultMaxBytes, 2));
+        // S3: the deliberately huge cross join would be refused by the default cost guard (see SessionSettingsTests); this test is about the TIMEOUT, so the connection runs with the guard Off.
+        var result = await RunAsync(slow, Array.Empty<RelationalParameter>(), new[] { Col("S", "bigint") }, limits: new RelationalExecutionLimits(1000, RelationalLimits.DefaultMaxBytes, 2), details: _fixture.Details with { CostGuardMode = CostGuardMode.Off });
 
         Assert.Equal(RelationalErrorCodes.DbTimeout, result.ErrorCode);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
@@ -285,7 +286,7 @@ public sealed class ApprovedQueryLiveTests
         const string slow = "SELECT SUM(CAST(a.Id AS bigint) * b.Id + c.Id * d.Id) AS S FROM dbo.Nums a CROSS JOIN dbo.Nums b CROSS JOIN dbo.Nums c CROSS JOIN dbo.Nums d";
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(slow, Array.Empty<RelationalParameter>(), new[] { Col("S", "bigint") }, cancellationToken: cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(slow, Array.Empty<RelationalParameter>(), new[] { Col("S", "bigint") }, cancellationToken: cts.Token, details: _fixture.Details with { CostGuardMode = CostGuardMode.Off }));
 
         await WaitForNoEngineRequestAsync();
     }

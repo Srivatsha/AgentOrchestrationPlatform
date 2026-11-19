@@ -59,12 +59,13 @@ internal static class PlatformIdentityGuard
     /// <summary>Runs the fixed identity query on an open connection and reads the one row.</summary>
     /// <param name="command">A command already bound to the open connection (the caller sets its timeout); its text is replaced here by the constant query.</param>
     /// <param name="cancellationToken">Cancellation (the call's deadline).</param>
+    /// <param name="queryOverrideForTests">TEST SEAM (internal): replaces the constant query to prove that a failing or empty identity query refuses the connection. Null in production.</param>
     /// <returns>The identity, or null when the query returned no row or an unexpected shape.</returns>
     /// <remarks>Steps: set the constant text, read one row, map the five columns (a NULL machine, instance or database name, or a NULL GUID, is an unusable answer).</remarks>
-    public static async Task<PlatformDatabaseIdentity?> ReadIdentityAsync(DbCommand command, CancellationToken cancellationToken)
+    public static async Task<PlatformDatabaseIdentity?> ReadIdentityAsync(DbCommand command, CancellationToken cancellationToken, string? queryOverrideForTests = null)
     {
         ArgumentNullException.ThrowIfNull(command);
-        command.CommandText = SqlServerMetadataQueries.PlatformIdentity;
+        command.CommandText = queryOverrideForTests ?? SqlServerMetadataQueries.PlatformIdentity;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.FieldCount != 5)
         {

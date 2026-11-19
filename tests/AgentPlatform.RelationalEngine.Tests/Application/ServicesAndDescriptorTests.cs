@@ -175,7 +175,7 @@ public sealed class ServicesAndDescriptorTests
         Assert.Null(registry.Find("Relational", "Oracle"));
         Assert.Null(registry.Find("relational", "SqlServer"));
         var schema = descriptor!.GetDetailsFormSchema();
-        Assert.Equal(new[] { "server", "port", "database", "encrypt", "trustServerCertificate", "readIntent" }, schema.Fields.Select(f => f.Name).ToArray());
+        Assert.Equal(new[] { "server", "port", "database", "encrypt", "trustServerCertificate", "readIntent", "costGuardMode", "costGuardLimit" }, schema.Fields.Select(f => f.Name).ToArray());
         Assert.DoesNotContain(schema.Fields, f => f.Name.Contains("pass", StringComparison.OrdinalIgnoreCase) || f.Name.Contains("user", StringComparison.OrdinalIgnoreCase) || f.Name.Contains("key", StringComparison.OrdinalIgnoreCase) || f.Name.Contains("secret", StringComparison.OrdinalIgnoreCase));
         using var json = JsonDocument.Parse(schema.JsonSchema);
         Assert.False(json.RootElement.GetProperty("additionalProperties").GetBoolean());

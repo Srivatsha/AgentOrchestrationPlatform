@@ -72,13 +72,14 @@ internal sealed class SqlServerCallSession : IAsyncDisposable
     /// <param name="logger">The logger (ids and codes only).</param>
     /// <param name="cancellationToken">The caller's token.</param>
     /// <param name="expectedDatabaseOverride">TEST SEAM (internal, visible to the test project only): the name DB_NAME() must equal instead of the configured database, to prove DATABASE_MISMATCH on a server where the Initial Catalog always wins. Null in production.</param>
+    /// <param name="identityQueryOverride">TEST SEAM (internal): replaces the fixed identity query to prove that a failing or empty identity query refuses the connection. Null in production.</param>
     /// <param name="fingerprint">The platform fingerprint source (S1). Null means a host that holds no platform database (tests and tools): nothing is refused by identity, but the identity query still runs.</param>
     /// <returns>The open session, or a stable code.</returns>
     /// <remarks>
     /// Steps: see the file header (policy, one DNS lookup and CheckResolved, typed connection string, open, fixed SET batch, DB_NAME check, BEGIN TRANSACTION).
     /// A caller cancellation propagates as OperationCanceledException; the deadline maps to DB_TIMEOUT; no driver message ever leaves this method.
     /// </remarks>
-    public static async Task<SqlServerSessionOpenResult> OpenAsync(RelationalCallContext context, IHostAddressResolver resolver, ILogger logger, CancellationToken cancellationToken, string? expectedDatabaseOverride = null, IPlatformFingerprintSource? fingerprint = null)
+    public static async Task<SqlServerSessionOpenResult> OpenAsync(RelationalCallContext context, IHostAddressResolver resolver, ILogger logger, CancellationToken cancellationToken, string? expectedDatabaseOverride = null, IPlatformFingerprintSource? fingerprint = null, string? identityQueryOverride = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         var details = context.Details;
@@ -170,7 +171,7 @@ internal sealed class SqlServerCallSession : IAsyncDisposable
                 PlatformDatabaseIdentity? identity;
                 try
                 {
-                    identity = await PlatformIdentityGuard.ReadIdentityAsync(identityCommand, deadline.Token).ConfigureAwait(false);
+                    identity = await PlatformIdentityGuard.ReadIdentityAsync(identityCommand, deadline.Token, identityQueryOverride).ConfigureAwait(false);
                 }
                 catch (SqlException ex)
                 {
@@ -193,7 +194,7 @@ internal sealed class SqlServerCallSession : IAsyncDisposable
             var lockTimeout = (int)Math.Min(timeout.TotalMilliseconds, MaxLockTimeoutMilliseconds);
             await using (var set = connection.CreateCommand())
             {
-                set.CommandText = SessionSettingsBatch(lockTimeout, RelationalLimits.ResolveQueryCostLimit(details.CostGuard, details.CostGuardLimit, context.Policy.QueryCostLimit));
+                set.CommandText = SessionSettingsBatch(lockTimeout, RelationalLimits.ResolveQueryCostLimit(details.CostGuardMode, details.CostGuardLimit, context.Policy.QueryCostLimit));
                 set.CommandTimeout = (int)timeout.TotalSeconds;
                 await set.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
             }

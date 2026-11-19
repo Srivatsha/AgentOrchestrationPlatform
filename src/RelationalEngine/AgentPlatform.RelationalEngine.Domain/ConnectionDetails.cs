@@ -39,8 +39,8 @@ public enum CostGuardMode
 /// <param name="Encrypt">The encrypt mode (R34).</param>
 /// <param name="TrustServerCertificate">True skips certificate validation; refused outside Development (R34).</param>
 /// <param name="ReadIntent">True sets ApplicationIntent=ReadOnly (R14).</param>
-/// <param name="CostGuard">The cost guard mode (S3); Default unless the revision says otherwise.</param>
+/// <param name="CostGuardMode">The cost guard mode (S3); Default unless the revision says otherwise.</param>
 /// <param name="CostGuardLimit">The Custom limit (1 to 10,000), null unless the mode is Custom.</param>
 public sealed record ConnectionDetails(
     string Server, int Port, string Database, EncryptMode Encrypt, bool TrustServerCertificate, bool ReadIntent,
-    CostGuardMode CostGuard = CostGuardMode.Default, int? CostGuardLimit = null);
+    CostGuardMode CostGuardMode = CostGuardMode.Default, int? CostGuardLimit = null);

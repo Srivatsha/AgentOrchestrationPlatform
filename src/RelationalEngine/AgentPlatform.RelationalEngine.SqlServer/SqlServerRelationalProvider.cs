@@ -61,6 +61,9 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     /// <summary>TEST SEAM (internal, visible to the test project only): the database name DB_NAME() must equal instead of the configured one. Null in production.</summary>
     internal string? ExpectedDatabaseOverrideForTests { get; init; }
 
+    /// <summary>TEST SEAM (internal, visible to the test project only): replaces the fixed post-login identity query, to prove that a failing or empty identity query refuses the connection (S1). Null in production.</summary>
+    internal string? IdentityQueryOverrideForTests { get; init; }
+
     /// <inheritdoc/>
     public string ProviderName => RelationalConstants.SqlServerProvider;
 
@@ -130,7 +133,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
                 return RelationalReadResult.Fail(RelationalErrorCodes.InvalidArguments);
         }
 
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint, IdentityQueryOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return RelationalReadResult.Fail(open.ErrorCode!);
@@ -179,7 +182,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
             return DescribeSchemaResult.Fail(RelationalErrorCodes.InvalidArguments);
         }
 
-        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint, IdentityQueryOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return DescribeSchemaResult.Fail(open.ErrorCode!);
@@ -214,7 +217,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     {
         ArgumentNullException.ThrowIfNull(request);
         var bounds = request.Bounds;
-        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint, IdentityQueryOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return IntrospectionResult.Fail(open.ErrorCode!);
@@ -365,7 +368,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     public async Task<WriteRightsResult> ProbeWriteRightsAsync(RelationalCallContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint, IdentityQueryOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return new WriteRightsResult(Array.Empty<string>(), open.ErrorCode);
@@ -430,7 +433,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     {
         ArgumentNullException.ThrowIfNull(context);
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint, IdentityQueryOverrideForTests).ConfigureAwait(false);
         if (open.Session is not null)
         {
             await open.Session.DisposeAsync().ConfigureAwait(false);

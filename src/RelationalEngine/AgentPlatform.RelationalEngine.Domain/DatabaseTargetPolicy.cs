@@ -96,8 +96,8 @@ public sealed class DatabaseTargetPolicy
         }
 
         // S3: the cost guard shape (Custom needs a limit of 1 to 10,000; any other mode carries none).
-        if (!Enum.IsDefined(details.CostGuard)
-            || (details.CostGuard == CostGuardMode.Custom ? details.CostGuardLimit is not (>= 1 and <= RelationalLimits.MaxQueryCostLimit) : details.CostGuardLimit is not null))
+        if (!Enum.IsDefined(details.CostGuardMode)
+            || (details.CostGuardMode == CostGuardMode.Custom ? details.CostGuardLimit is not (>= 1 and <= RelationalLimits.MaxQueryCostLimit) : details.CostGuardLimit is not null))
         {
             return RelationalErrorCodes.ServerNotAllowed;
         }

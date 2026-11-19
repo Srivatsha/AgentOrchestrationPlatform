@@ -1,7 +1,7 @@
 // File: SqlRelationalJobResultStore.cs
 // SQL implementation of IRelationalJobResultStore over connectors.RelationalIntrospectionJobs (threat model R42, R44, E5; connection-wizard.md 5.6.2, control W40). Every write is a CONDITIONAL
 // UPDATE (no read-then-write): the claim moves Pending to Running, the completion moves Running to Completed or Failed, each filtered by the job's own tenant, connection and revision, so a double
-// claim, a double completion or a foreign job id changes nothing and reports false. ClaimNextAsync is the Runner's poll: ONE short transaction that picks the oldest Pending job with
+// claim, a double completion or a foreign job id changes nothing and reports false. ClaimNextAsync is the Runner's poll: ONE autocommit statement that picks the oldest Pending job with
 // UPDLOCK, READPAST (two Runners never wait on, or take, the same row) and then runs the same conditional update; no external call is made while the lock is held. It writes codes, counts, warning
 // codes, the elapsed time and the metadata-only proposal text; it never writes a value read from a data row (introspection reads none, R43). It lives in the SqlServer adapter project because that
 // is the only engine project allowed to reference the SQL driver. The platform restrictions (0052, 0055) let the Runner update a job but never create or delete one.
@@ -22,11 +22,16 @@ UPDATE connectors.RelationalIntrospectionJobs
 SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = @Runner
 WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND Status = N'Pending';";
 
-    private const string PickNext = @"
-SELECT TOP (1) JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind
-FROM connectors.RelationalIntrospectionJobs WITH (UPDLOCK, READPAST, ROWLOCK)
-WHERE Status = N'Pending'
-ORDER BY RequestedAt;";
+    // One autocommit statement: the oldest Pending row is picked with UPDLOCK and READPAST and claimed in the same statement (OUTPUT ... INTO a table variable, because the table has a trigger).
+    private const string ClaimNext = @"
+DECLARE @picked TABLE (JobId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, ConnectionId UNIQUEIDENTIFIER, RevisionId UNIQUEIDENTIFIER, RequestedBy UNIQUEIDENTIFIER, JobKind NVARCHAR(20));
+WITH next AS (
+    SELECT TOP (1) * FROM connectors.RelationalIntrospectionJobs WITH (UPDLOCK, READPAST, ROWLOCK)
+    WHERE Status = N'Pending'
+    ORDER BY RequestedAt)
+UPDATE next SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = @Runner
+OUTPUT inserted.JobId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId, inserted.RequestedBy, inserted.JobKind INTO @picked;
+SELECT JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind FROM @picked;";
 
     private const string Complete = @"
 UPDATE connectors.RelationalIntrospectionJobs
@@ -71,44 +76,21 @@ WHERE Status IN (N'Pending', N'Running') AND RequestedAt < @Cutoff;";
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Begin a short transaction; pick the oldest Pending job with UPDLOCK, READPAST (a row another Runner is claiming is skipped, not waited on).
-    /// 2. Run the same conditional UPDATE as TryClaimAsync on the picked row and commit; nothing else happens inside the transaction.
-    /// 3. Return the ids and kind, or null when nothing was pending (or the update lost, which cannot happen under the lock).
+    /// 1. Run ONE autocommit statement that picks the oldest Pending job with UPDLOCK, READPAST (a row another Runner is claiming is skipped, not waited on) and moves it to Running.
+    /// 2. Read the ids and kind the statement returned; no row means nothing was pending. No external call and no explicit transaction are involved.
     /// </remarks>
     public async Task<RelationalJobTarget?> ClaimNextAsync(string runnerId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runnerId);
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
-        RelationalJobTarget? picked = null;
-        await using (var pick = connection.CreateCommand())
-        {
-            pick.Transaction = transaction;
-            pick.CommandText = PickNext;
-            await using var reader = await pick.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                picked = new RelationalJobTarget(reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(0), reader.GetGuid(4), reader.GetString(5));
-            }
-        }
-
-        if (picked is null)
-        {
-            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            return null;
-        }
-
-        await using (var update = connection.CreateCommand())
-        {
-            update.Transaction = transaction;
-            update.CommandText = Claim;
-            AddIds(update, picked);
-            AddRunner(update, runnerId);
-            var claimed = await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return claimed ? picked : null;
-        }
+        await using var command = connection.CreateCommand();
+        command.CommandText = ClaimNext;
+        AddRunner(command, runnerId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new RelationalJobTarget(reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(0), reader.GetGuid(4), reader.GetString(5))
+            : null;
     }
 
     /// <inheritdoc/>
