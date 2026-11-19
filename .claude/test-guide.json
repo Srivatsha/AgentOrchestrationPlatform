@@ -411,10 +411,10 @@
     {
       "id": "pdf-document-reading",
       "area": "Agent Hub",
-      "status": "branch",
-      "since": "feat/pdf-reading",
+      "status": "master",
+      "since": "bb3d7c58",
       "title": "Read a PDF document (Documents connector, read_document)",
-      "where": "Console http://localhost:5190 (branch on side ports against AgentPlatformOwnerTest; no new migration; the branch Runner must be running so it registers the Documents catalog entry at start)",
+      "where": "Main folder (Runner rebuilt); quick check: the PDF worker exe on lab invoices",
       "as": "Dev User (the tool needs no credential, so no second person is needed to publish it)",
       "steps": [
         "Start the branch Runner and Platform API on side ports against AgentPlatformOwnerTest as for the other branch tests (DOTNET_ENVIRONMENT=Development, Broker on 8844). In the Runner log look for \"Registered connector catalog entry Documents\".",

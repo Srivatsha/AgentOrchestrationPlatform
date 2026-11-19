@@ -10,6 +10,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 
+## 2026-11-18: PDF document reading
+`bb3d7c58` merges `feat/pdf-reading` (chunk `build-pdf-document-reading`; Backend Architect (pdf), Backend Dev, Security Engineer, QA Engineer; 2 revision cycles: a sandboxed worker process after hostile PDFs crashed the Runner, then line-table detection after owner testing found it on only 3 of 20 lab invoices). Master (vault-backed secrets) was merged into the branch first; the solution and Runner project conflicts kept both sides. No migration.
+- **`read_document`:** text and tables per page from PDFs in the artifact store, from the Run tool step or agents; scans return `NEEDS_OCR`; output marked untrusted.
+- **Safety:** PdfPig behind one adapter, parsing in a separate worker process with size, page, time and memory caps; seven hostile PDF cases leave the Runner running.
+- **Tests:** full AgentRunner 686 on the merged code, catalog documents 12, Secrets 209; owner-run validator on 20 lab invoices: line table found on 20 of 20.
+
 ## 2026-11-18: AP demo lab, phase 1
 `951687ff` merges `feat/ap-demo-lab` phase 1 (chunk `build-ap-demo-lab`, still open for phase 2; Backend Architect (aplab), DevOps Dev, Backend Dev, Security Engineer, QA Engineer; 2 revision cycles: a flaky smoke script, then invoice text in reading order).
 - **Lab:** ERP database and read-only ERP API, supplier portal, smtp4dev mail server, invoice generator with an answer-key manifest, and start, stop, reset, smoke, send and drop scripts. New files only; nothing in `src/`, `tests/` or the main solution.

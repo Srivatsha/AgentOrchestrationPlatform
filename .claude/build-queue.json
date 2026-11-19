@@ -14,7 +14,8 @@
         "build-run-tool-step",
         "build-console-pagination",
         "build-repo-restructure",
-        "build-vault-secrets"
+        "build-vault-secrets",
+        "build-pdf-document-reading"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
@@ -24,7 +25,7 @@
       "chunks": [
         "build-connector-credentials"
       ],
-      "note": "Next, after PDF reading merges. Includes Broker app-to-app client credentials and a lease record (E1). Tenant-bound scopes and secret delivery (E1, E2)."
+      "note": "Running next. Includes Broker app-to-app client credentials and a lease record (E1). Tenant-bound scopes and secret delivery (E1, E2)."
     },
     {
       "step": 3,
@@ -44,12 +45,11 @@
     },
     {
       "step": 5,
-      "label": "Email intake + PDF reading",
+      "label": "Email intake",
       "chunks": [
-        "build-email-intake",
-        "build-pdf-document-reading"
+        "build-email-intake"
       ],
-      "note": "PDF reading running now, alongside vault (no shared files). Email intake follows after the relational engine. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
+      "note": "PDF reading merged bb3d7c58. Email intake follows after the relational engine. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
       "step": 6,
