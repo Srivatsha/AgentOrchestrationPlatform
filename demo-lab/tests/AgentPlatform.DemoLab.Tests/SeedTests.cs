@@ -62,7 +62,7 @@ public class SeedTests
             Assert.True(await ErpSeeder.SeedAsync(cs, reset: true));
             var second = await Fingerprint(cs);
             Assert.Equal(first, second);
-            Assert.StartsWith("40,150,", first);
+            Assert.StartsWith("40,166,", first); // 150 base purchase orders plus 16 lab extras
         }
         finally { await SqlFixture.DropDatabaseAsync(name); }
     }
