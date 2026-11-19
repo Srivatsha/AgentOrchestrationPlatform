@@ -68,7 +68,7 @@ public static class RelationalEngineServiceCollectionExtensions
 
         services.AddSingleton<IRelationalProvider, SqlServerRelationalProvider>();
         services.AddSingleton<IRelationalProviderRegistry, RelationalProviderRegistry>();
-        services.TryAddSingleton<IReadOnlyStatementValidator, FailClosedStatementValidator>();
+        services.TryAddSingleton<IReadOnlyStatementValidator, AllowListStatementValidator>();
         services.TryAddSingleton<IRelationalConnectionDetailsReader, NotConfiguredConnectionDetailsReader>();
         services.TryAddSingleton<IDatabaseLoginSource, IntegratedSecurityLoginSource>();
         services.TryAddSingleton<IRelationalUsageRecorder, LoggingRelationalUsageRecorder>();
