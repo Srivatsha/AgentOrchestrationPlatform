@@ -1,0 +1,203 @@
+// File: BrowserToolValidationTests.cs
+// build-browser-engine part 2, against the REAL definition, connection and tool services over the migrated test database (nothing but the ambient caller is faked):
+//   * the usable path (BE-C01): a Browser definition, a Browser connection (start URL, outbound hosts, session mode, downloads, evidence settings, a scope of target type Browser)
+//     activated through maker-checker, a browser tool saved, published and pinned to it, with the derived closed input schema and the connection's credential pair copied;
+//   * BE-C01 ToolWithoutConnectionRefusedAtSaveAndPublish: an Available browser operation with no pinned connection is refused with the same answer as a missing connection;
+//   * BE-C18 SecureTextRefMustBeFixedAndMatchScope: a secure reference is accepted only fixed, only on type_into, only for the connection's scope;
+//   * BE-C28: no other operation accepts a secure reference; BE-C29 LiteralSecretsRefused: literal secrets, a JWT-shaped value and URL user information are refused;
+//   * the HttpApi pin rules of migration 0045 are not weakened by migration 0054;
+//   * connection validation: the Browser parameter rules and the Browser credential target type.
+
+using System.Text.Json.Nodes;
+using AgentPlatform.AgentCatalog.Application.Connectors;
+using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentCatalog.Domain.Enums;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentToolkit.Application.Manifests;
+using Microsoft.Data.SqlClient;
+using Xunit;
+using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
+using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSupport;
+
+namespace AgentPlatform.AgentCatalog.Tests.Integration;
+
+/// <summary>Browser connections and browser tools through the real catalog services.</summary>
+public sealed class BrowserToolValidationTests
+{
+    private const string Scope = "portal-login";
+
+    private sealed record World(Guid TenantId, ConnectorActor Maker, ConnectorActor Checker, Actor Author, Actor Approver, Guid DefinitionId, Guid DefinitionVersionId, Guid ConnectionId, Guid RevisionId);
+
+    private static ConnectionRevisionContent Content(string? scope = Scope, string parameters = "{\"outboundHosts\":[\"cdn.example.test\"],\"sessionMode\":\"perRun\",\"acceptDownloads\":false,\"screenshotOnFailure\":true,\"trace\":false}") =>
+        new("https://" + AllowedHost + "/start", parameters, scope is null ? null : "Browser", scope, null);
+
+    private static async Task<World> NewWorldAsync(string? scope = Scope)
+    {
+        await ConnectorCatalogTestSeed.EnsureBrowserOperationsAvailableAsync(ConnectionString);
+        var (tenant, maker, checker) = await NewTenantAsync();
+        var created = await maker.Definitions.CreateAsync(new NewDefinition(NewKey(), BrowserDefinitionRules.EngineType, BrowserDefinitionRules.Provider, "Portal browser", "Test", "generic"), BrowserDefinitionRules.Manifest("Portal browser"), default);
+        await checker.Definitions.PublishAsync(created.DefinitionVersionId, await TokenAsync(checker, created.DefinitionVersionId), default);
+        var connection = await maker.Connections.CreateAsync(created.DefinitionId, "browser-" + Guid.NewGuid().ToString("N")[..10], "A browser connection", Content(scope), default);
+        var revision = await checker.Connections.GetRevisionAsync(connection.RevisionId, default);
+        await checker.Connections.ActivateRevisionAsync(connection.RevisionId, revision.RowVersion, default);
+        var author = ActAs(tenant, await CreateUserAsync(), AuthorCodes);
+        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        return new World(tenant, maker, checker, author, approver, created.DefinitionId, created.DefinitionVersionId, connection.ConnectionId, connection.RevisionId);
+    }
+
+    private static ToolDraft Browser(World w, string key, string? fixedJson = null) =>
+        new("BrowserAutomation", "{}", "{}", ToolSideEffect.Write, null, null, key, new DefinitionPin(w.DefinitionVersionId, w.ConnectionId, key, null, fixedJson));
+
+    private static async Task<(Guid ToolId, Guid VersionId)> SaveAsync(World w, ToolDraft draft)
+    {
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "A browser tool."), default);
+        return (toolId, await w.Author.Tools.SaveDraftVersionAsync(toolId, draft, default));
+    }
+
+    private static async Task<ToolVersionDefinition> ReadAsync(World w, Guid versionId) =>
+        (await w.Author.ToolReader.GetVersionsAsync(w.TenantId, new[] { versionId }, default)).Single();
+
+    /// <summary>BE-C01 usable path: definition, connection (maker-checker), tool save, publish and pin; the content is forced and the credential pair copied.</summary>
+    [Fact]
+    public async Task BrowserConnectionAndToolCanBeCreatedPublishedAndPinned()
+    {
+        var w = await NewWorldAsync();
+
+        var (_, versionId) = await SaveAsync(w, Browser(w, "click", "{\"target\":{\"strictSelector\":\"#go\"}}"));
+
+        var version = await ReadAsync(w, versionId);
+        Assert.Equal(("BrowserAutomation", "click", ToolSideEffect.Write, "{}"), (version.ConnectorType, version.ConnectorOperationKey, version.SideEffect, version.OperationConfigJson));
+        Assert.Equal(("Browser", Scope), (version.CredentialTargetType, version.CredentialScopeName));
+        Assert.Equal((w.DefinitionVersionId, w.ConnectionId, "click"), (version.ConnectorDefinitionVersionId, version.ConnectionId, version.DefinitionOperationKey));
+        Assert.True(version.IsDefinitionBacked);
+        Assert.Null(version.DefinitionRefusalCode);
+        Assert.Equal("Available", version.OperationStatus);
+        var schema = JsonNode.Parse(version.InputSchemaJson)!;
+        Assert.False(schema["additionalProperties"]!.GetValue<bool>());
+
+        await w.Approver.Tools.PublishVersionAsync(versionId, version.RowVersion, default);
+        Assert.Equal(DefinitionStatus.Published, (await ReadAsync(w, versionId)).Status);
+    }
+
+    /// <summary>BE-C01: a browser operation with a runtime and no pinned connection is refused at save and at publish with the answer a missing connection gets.</summary>
+    [Fact]
+    public async Task ToolWithoutConnectionRefusedAtSaveAndPublish()
+    {
+        var w = await NewWorldAsync();
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "No pin."), default);
+
+        var onSave = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
+            w.Author.Tools.SaveDraftVersionAsync(toolId, new ToolDraft("BrowserAutomation", "{}", "{}", ToolSideEffect.Write, null, null, "click"), default));
+        Assert.Equal("DEFINITION_PIN_INVALID", onSave.Code);
+        var missing = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
+            w.Author.Tools.SaveDraftVersionAsync(toolId, new ToolDraft("BrowserAutomation", "{}", "{}", ToolSideEffect.Write, null, null, "click", new DefinitionPin(Guid.NewGuid(), Guid.NewGuid(), "click", null)), default));
+        Assert.Equal(onSave.Code, missing.Code);
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T;", ("@T", toolId)));
+
+        var versionId = await w.Author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
+        await ExecAsync("UPDATE agents.ToolVersions SET ConnectorType = 'BrowserAutomation', ConnectorOperationKey = 'click' WHERE ToolVersionId = @V;", ("@V", versionId));
+        var reviewed = await ReadAsync(w, versionId);
+        var onPublish = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Approver.Tools.PublishVersionAsync(versionId, reviewed.RowVersion, default));
+        Assert.Equal(onSave.Code, onPublish.Code);
+        Assert.Equal(DefinitionStatus.Draft, (await ReadAsync(w, versionId)).Status);
+    }
+
+    /// <summary>BE-C18 and BE-C28: a secure reference is accepted only fixed, only on type_into and only for the connection's scope; the model loses text and the reference.</summary>
+    [Fact]
+    public async Task SecureTextRefMustBeFixedAndMatchScope()
+    {
+        var w = await NewWorldAsync();
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "Secure text."), default);
+
+        async Task<AgentCatalogValidationException> Refused(string key, string fixedJson) =>
+            await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, key, fixedJson), default));
+
+        var other = await Refused("type_into", "{\"secureTextRef\":{\"credentialScope\":\"another-scope\",\"field\":\"password\"}}");
+        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", other.Code);
+        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", (await Refused("type_into", "{\"secureTextRef\":{\"field\":\"password\"}}")).Code);
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("set_text", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}")).Code);   // BE-C28: set_text declares no secure reference
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("click", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}")).Code);
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("type_into", "{\"secureTextRef\":\"" + Scope + "\"}")).Code);                      // a bare string is not a reference object
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"token\"}}")).Code);
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T;", ("@T", toolId)));
+
+        var versionId = await w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, "type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"},\"target\":{\"strictSelector\":\"#pw\"}}"), default);
+        var saved = await ReadAsync(w, versionId);
+        var properties = JsonNode.Parse(saved.InputSchemaJson)!["properties"]!.AsObject().Select(p => p.Key).ToArray();
+        Assert.DoesNotContain("secureTextRef", properties);
+        Assert.DoesNotContain("text", properties);
+        await w.Approver.Tools.PublishVersionAsync(versionId, saved.RowVersion, default);
+        Assert.Equal(DefinitionStatus.Published, (await ReadAsync(w, versionId)).Status);
+
+        // a connection with no scope cannot back a secure reference
+        var noScope = await NewWorldAsync(scope: null);
+        var tool2 = await noScope.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "No scope."), default);
+        var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
+            noScope.Author.Tools.SaveDraftVersionAsync(tool2, Browser(noScope, "type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}"), default));
+        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", refused.Code);
+    }
+
+    /// <summary>BE-C29: literal secrets in fixed parameters, a JWT-shaped value and URL user information are refused; the message never echoes the value.</summary>
+    [Fact]
+    public async Task LiteralSecretsRefused()
+    {
+        var w = await NewWorldAsync();
+        var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "Literal secrets."), default);
+
+        async Task<AgentCatalogValidationException> Refused(string key, string fixedJson) =>
+            await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, key, fixedJson), default));
+
+        var literal = await Refused("set_text", "{\"text\":\"password=Hunter2-NeverEchoThis-99\"}");
+        Assert.DoesNotContain("Hunter2", literal.Message, StringComparison.Ordinal);
+        var jwt = await Refused("set_text", "{\"text\":\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\"}");
+        Assert.DoesNotContain("eyJ", jwt.Message, StringComparison.Ordinal);
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("navigate_to_url", "{\"url\":\"https://u:p@" + AllowedHost + "/\"}")).Code);
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T;", ("@T", toolId)));
+    }
+
+    /// <summary>Migration 0054 adds a branch for BrowserAutomation only: an HttpApi row that pins a connection still needs the key definition, and a browser row cannot carry a config or the key definition.</summary>
+    [Fact]
+    public async Task HttpApiPinRulesAreNotWeakened()
+    {
+        var w = await NewWorldAsync();
+        var (toolId, versionId) = await SaveAsync(w, Browser(w, "click"));
+        var other = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "HttpApi row."), default);
+        var draft = await w.Author.Tools.SaveDraftVersionAsync(other, ToolDraft(), default);
+
+        // an HttpApi row with the pin columns and a browser operation key is refused by the CHECK (547)
+        var http = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
+            "UPDATE agents.ToolVersions SET ConnectorDefinitionVersionId = @D, ConnectionId = @C, DefinitionOperationKey = 'click', ConnectorOperationKey = 'click' WHERE ToolVersionId = @V;",
+            ("@D", w.DefinitionVersionId), ("@C", w.ConnectionId), ("@V", draft)));
+        Assert.Equal(547, http.Number);
+
+        // a browser row with a non-empty config is refused
+        var config = await Assert.ThrowsAsync<SqlException>(() => ExecAsync("UPDATE agents.ToolVersions SET OperationConfigJson = N'{\"url\":\"https://evil.example/\"}' WHERE ToolVersionId = @V;", ("@V", versionId)));
+        Assert.Equal(547, config.Number);
+
+        // a browser row cannot take the internal HttpApi key
+        var key = await Assert.ThrowsAsync<SqlException>(() => ExecAsync("UPDATE agents.ToolVersions SET ConnectorOperationKey = 'definition', DefinitionOperationKey = 'definition' WHERE ToolVersionId = @V;", ("@V", versionId)));
+        Assert.True(key.Number is 547 or 50332);
+        Assert.NotEqual(Guid.Empty, toolId);
+    }
+
+    /// <summary>Connection validation (BE-C32): unknown keys, a wildcard host, a wrong type and the HttpApi target type are refused; evidence settings are accepted.</summary>
+    [Fact]
+    public async Task BrowserConnectionParametersAndTargetTypeAreValidated()
+    {
+        var w = await NewWorldAsync();
+
+        async Task<AgentCatalogValidationException> Refused(ConnectionRevisionContent content) =>
+            await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Maker.Connections.SaveDraftRevisionAsync(w.ConnectionId, content, default));
+
+        Assert.Contains((await Refused(Content(parameters: "{\"unknown\":1}"))).Details!, d => d.Code is "PARAMETER_UNKNOWN");
+        Assert.Contains((await Refused(Content(parameters: "{\"outboundHosts\":[\"*.example.test\"]}"))).Details!, d => d.Code == "PARAMETER_HOST");
+        Assert.Contains((await Refused(Content(parameters: "{\"outboundHosts\":[\"https://x.example.test/\"]}"))).Details!, d => d.Code == "PARAMETER_HOST");
+        Assert.Contains((await Refused(Content(parameters: "{\"sessionMode\":\"forever\"}"))).Details!, d => d.Code is "PARAMETER_ENUM");
+        Assert.Contains((await Refused(Content(parameters: "{\"trace\":\"yes\"}"))).Details!, d => d.Code is "PARAMETER_TYPE");
+        var wrongTarget = await Refused(new ConnectionRevisionContent("https://" + AllowedHost + "/start", "{}", "HttpApi", Scope, null));
+        Assert.Contains(wrongTarget.Details!, d => d.Code == "CREDENTIAL_TARGET_INVALID");
+
+        var draft = await w.Maker.Connections.SaveDraftRevisionAsync(w.ConnectionId, Content(parameters: "{\"outboundHosts\":[\"cdn.example.test\",\".static.example.test\"],\"sessionMode\":\"perNode\",\"acceptDownloads\":true,\"screenshotOnFailure\":true,\"screenshotPerStep\":true,\"trace\":true}"), default);
+        Assert.NotEqual(Guid.Empty, draft);
+    }
+}

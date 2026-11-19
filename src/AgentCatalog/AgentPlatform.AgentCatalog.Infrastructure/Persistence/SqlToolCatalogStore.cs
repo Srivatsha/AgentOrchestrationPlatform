@@ -447,9 +447,10 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
         string versionStatus;
         string manifestJson;
         Guid definitionId;
+        string engineType;
         await using (var versionCommand = SqlCatalogSupport.Command(
             connection, transaction,
-            "SELECT Status, ManifestJson, DefinitionId FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V AND TenantId = @T;",
+            "SELECT v.Status, v.ManifestJson, v.DefinitionId, d.EngineType FROM connectors.ConnectorDefinitionVersions v INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = v.DefinitionId WHERE v.DefinitionVersionId = @V AND v.TenantId = @T;",
             ("@V", pin.DefinitionVersionId), ("@T", tenantId)))
         await using (var reader = await versionCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -461,6 +462,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             versionStatus = reader.GetString(0);
             manifestJson = reader.GetString(1);
             definitionId = reader.GetGuid(2);
+            engineType = reader.GetString(3);
         }
 
         if (versionStatus == "Deprecated")
@@ -532,6 +534,11 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             connectionCap = reader.GetInt32(2);
         }
 
+        if (string.Equals(engineType, AgentPlatform.AgentToolkit.Application.Manifests.BrowserDefinitionRules.EngineType, StringComparison.Ordinal))
+        {
+            return await ResolveBrowserPinAsync(connection, transaction, draft, pin, targetType, scopeName, connectionCap, cancellationToken).ConfigureAwait(false);
+        }
+
         var parsed = new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator()
             .Validate(manifestJson, AgentPlatform.AgentToolkit.Application.Manifests.RegisteredEngines.HttpApiOnly);
         if (!parsed.IsValid)
@@ -565,6 +572,76 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             CredentialTargetType = targetType,
             CredentialScopeName = scopeName,
             InputSchemaJson = AgentPlatform.AgentToolkit.Application.Manifests.DefinitionToolSchemaDeriver.Derive(operation, fixedNames),
+        };
+    }
+
+    /// <summary>Resolves the pin of a BROWSER tool (build-browser-engine; BE-C01, BE-C18, BE-C28, BE-C29): the same tenant-filtered reads as a definition tool, then the forced content of a browser tool.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The save transaction.</param>
+    /// <param name="draft">The submitted draft; its connector fields are overridden.</param>
+    /// <param name="pin">The pin (the operation key is the browser operation).</param>
+    /// <param name="targetType">The active revision's credential target type.</param>
+    /// <param name="scopeName">The active revision's credential scope.</param>
+    /// <param name="connectionCap">The connection's record cap.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <returns>The draft with BrowserAutomation, the operation key, the operation's own side effect, an empty config, the connection's credential pair and the derived input schema.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The operation key must be one of the 24 browser operations that have a runtime; anything else is the one PIN message.
+    /// 2. Read the operation's catalog row (side effect, input schema); a missing row is the PIN message (an unavailable one is refused by the caller's availability checks).
+    /// 3. Validate the fixed parameters against the schema and the connection's pinned scope (BrowserToolRules), then derive the closed schema for the model.
+    /// </remarks>
+    private static async Task<ToolDraft> ResolveBrowserPinAsync(
+        SqlConnection connection, SqlTransaction transaction, ToolDraft draft, DefinitionPin pin, string? targetType, string? scopeName, int connectionCap, CancellationToken cancellationToken)
+    {
+        if (!ConnectorOperationRule.IsBrowser(ConnectorOperationRule.BrowserConnectorType, pin.OperationKey))
+        {
+            throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+        }
+
+        string sideEffect;
+        string inputSchema;
+        await using (var operationCommand = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT o.SideEffect, o.InputSchema FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.OperationKey = @K;",
+            ("@C", ConnectorOperationRule.BrowserConnectorType), ("@K", pin.OperationKey)))
+        await using (var reader = await operationCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+            }
+
+            sideEffect = reader.GetString(0);
+            inputSchema = reader.GetString(1);
+        }
+
+        if (pin.MaxRecordsPerCall is { } cap && (cap < 1 || cap > connectionCap))
+        {
+            throw new AgentCatalogValidationException("MAX_RECORDS_INVALID", "The tool record cap must be from 1 up to the connection's cap (at most 1,000).");
+        }
+
+        IReadOnlySet<string> fixedNames = new HashSet<string>(StringComparer.Ordinal);
+        if (pin.FixedParametersJson is { } fixedJson)
+        {
+            var checkedFixed = BrowserToolRules.ValidateFixed(pin.OperationKey, fixedJson, scopeName, inputSchema);
+            if (!checkedFixed.IsValid)
+            {
+                throw new AgentCatalogValidationException(checkedFixed.Code!, checkedFixed.Message!);
+            }
+
+            fixedNames = checkedFixed.FixedNames;
+        }
+
+        return draft with
+        {
+            ConnectorType = ConnectorOperationRule.BrowserConnectorType,
+            ConnectorOperationKey = pin.OperationKey,
+            SideEffect = string.Equals(sideEffect, "Write", StringComparison.Ordinal) ? ToolSideEffect.Write : ToolSideEffect.ReadOnly,
+            OperationConfigJson = "{}",
+            CredentialTargetType = targetType,
+            CredentialScopeName = scopeName,
+            InputSchemaJson = BrowserToolRules.DeriveSchema(inputSchema, fixedNames),
         };
     }
 

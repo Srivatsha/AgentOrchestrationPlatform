@@ -260,6 +260,7 @@ public sealed class ConnectionService : IConnectionService
     private List<ValidationDetail> CheckContent(string manifestJson, ConnectionRevisionContent content, bool scopeAllowed)
     {
         var details = new List<ValidationDetail>();
+        var isBrowser = string.Equals(ReadEngine(manifestJson), AgentPlatform.AgentToolkit.Application.Manifests.BrowserDefinitionRules.EngineType, StringComparison.Ordinal);
         if (BaseUrlRule.Check(content.BaseUrl ?? string.Empty, _baseUrlPolicy) is { } urlProblem)
         {
             details.Add(new ValidationDetail(urlProblem.Code, "$.baseUrl", urlProblem.Message));
@@ -274,6 +275,11 @@ public sealed class ConnectionService : IConnectionService
         {
             var schema = ReadParametersSchema(manifestJson);
             details.AddRange(ConnectionParameterEvaluator.Validate(schema, parameters).Select(e => new ValidationDetail(e.Code, "$.parameters" + e.Path[1..], e.Message)));
+            if (isBrowser)
+            {
+                // The generic evaluator does not walk array items; the Browser rules check the host list and the booleans (BE-C32).
+                details.AddRange(AgentPlatform.AgentToolkit.Application.Manifests.BrowserDefinitionRules.ValidateParameters(parameters).Select(e => new ValidationDetail(e.Code, e.Path, e.Message)));
+            }
         }
 
         var hasTarget = !string.IsNullOrWhiteSpace(content.CredentialTargetType);
@@ -284,9 +290,10 @@ public sealed class ConnectionService : IConnectionService
         }
         else if (hasTarget)
         {
-            if (!string.Equals(content.CredentialTargetType!.Trim(), CredentialPointerRule.HttpApiTargetType, StringComparison.Ordinal))
+            var expectedTarget = isBrowser ? AgentPlatform.AgentToolkit.Application.Manifests.BrowserDefinitionRules.CredentialTargetType : CredentialPointerRule.HttpApiTargetType;
+            if (!string.Equals(content.CredentialTargetType!.Trim(), expectedTarget, StringComparison.Ordinal))
             {
-                details.Add(new ValidationDetail("CREDENTIAL_TARGET_INVALID", "$.credentialTargetType", "The credential target type must be the one of the definition's engine (HttpApi)."));
+                details.Add(new ValidationDetail("CREDENTIAL_TARGET_INVALID", "$.credentialTargetType", $"The credential target type must be the one of the definition's engine ({expectedTarget})."));
             }
 
             if (!CredentialPointerRule.IsValidScopeName(content.CredentialScopeName!.Trim()))
@@ -305,6 +312,13 @@ public sealed class ConnectionService : IConnectionService
         }
 
         return details;
+    }
+
+    /// <summary>Reads the engine name out of a stored manifest (empty when it has none).</summary>
+    private static string ReadEngine(string manifestJson)
+    {
+        using var document = JsonDocument.Parse(manifestJson);
+        return document.RootElement.TryGetProperty("engine", out var engine) && engine.ValueKind == JsonValueKind.String ? engine.GetString() ?? string.Empty : string.Empty;
     }
 
     /// <summary>Reads the connection-parameters schema out of a stored manifest (a closed empty object when it declares none).</summary>

@@ -15,6 +15,7 @@ public sealed class SqlRegisteredEngineSource : IRegisteredEngineSource
     private static readonly IReadOnlyDictionary<string, string[]> ProvidersByEngine = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["HttpApi"] = new[] { "generic" },
+        ["Browser"] = new[] { "playwright" }, // build-browser-engine: a Browser definition is registered once a Runner with the engine has registered the connector
     };
 
     private readonly string _connectionString;
