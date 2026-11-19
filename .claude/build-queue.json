@@ -74,7 +74,7 @@
         "build-agent-contracts",
         "build-starter-agents"
       ],
-      "note": "AP milestone: typed outputs; starter agents narrowed to Document Extractor, Validator, Summarizer first."
+      "note": "Agent contracts running now, alongside connector credentials (owner, 2026-11-18: not a real dependency on the engines). Starter agents follow after the engines. AP milestone: typed outputs; starter agents narrowed to Document Extractor, Validator, Summarizer first."
     },
     {
       "step": 9,
