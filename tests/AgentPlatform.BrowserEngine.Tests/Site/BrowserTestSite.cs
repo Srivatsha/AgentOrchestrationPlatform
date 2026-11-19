@@ -144,6 +144,8 @@ document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { do
         app.MapGet("/login-redirect", () => Results.Redirect("http://other.test:7801/login"));
         app.MapGet("/login-inner", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\"><input id=\"user\" type=\"text\">" + InputBeacon, "Inner"));
         app.MapGet("/login-frame", () => Html("<iframe id=\"x\" src=\"http://frame.test:7801/login-inner\" width=\"300\" height=\"80\"></iframe><input id=\"top-pw\" type=\"password\">" + InputBeacon, "LoginFrame"));
+        app.MapGet("/login-inner-spoof", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\"><span id=\"o\"></span><script>self.origin = 'http://allowed.test:7801'; document.getElementById('o').textContent = self.origin;</script>" + InputBeacon, "InnerSpoof"));
+        app.MapGet("/login-frame-spoof", () => Html("<iframe id=\"x\" src=\"http://frame.test:7801/login-inner-spoof\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginFrameSpoof"));
         app.MapGet("/login-same-frame", () => Html("<iframe id=\"x\" src=\"/login-inner\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSameFrame"));
         app.MapGet("/login-sandbox", () => Html("<iframe id=\"x\" sandbox=\"allow-scripts\" src=\"/login-inner\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSandbox"));
         app.MapGet("/login-srcdoc", () => Html("<iframe id=\"x\" srcdoc=\"&lt;input id=pw type=password&gt;\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSrcdoc"));

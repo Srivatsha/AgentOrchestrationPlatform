@@ -112,7 +112,7 @@ public static class BrowserErrorCodes
         EngineNotAvailable => "The browser engine is not available on this runner, so nothing was run.",
         OperationNotAvailable => "This browser operation is not available, so nothing was run.",
         ConnectionNotFound => "This tool's browser connection is not available, so nothing was run.",
-        ConnectionChanged => "This tool's connection changed its credential scope since the tool was published, so nothing was run.",
+        ConnectionChanged => "This tool's connection changed (a new revision or a different credential scope), so nothing was run and any open browser session was closed.",
         DefinitionInvalid => "This tool's browser connection settings are incomplete or invalid, so nothing was run.",
         InvalidArguments => "The arguments do not fit this browser operation, so nothing was run.",
         OutboundBlocked => "The browser was not allowed to reach that address.",

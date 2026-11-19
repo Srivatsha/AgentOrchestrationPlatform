@@ -146,7 +146,7 @@ public sealed class PinnedToolBinding : IToolBinding
                 return new ToolInvocationResult(request.ToolCallId, true, browserOutcome.ResultJson!, ToolInvocationErrorKind.None);
             }
 
-            if (browserOutcome.ErrorCode == "BROWSER_BUSY")
+            if (browserOutcome.Retryable)
             {
                 return Failed(request, browserOutcome.ErrorCode, "Transient", browserOutcome.ErrorMessage!, ToolInvocationErrorKind.Transient);
             }

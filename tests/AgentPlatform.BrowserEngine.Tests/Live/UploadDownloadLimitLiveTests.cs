@@ -160,7 +160,9 @@ public sealed class UploadDownloadLimitLiveTests
         var click = await harness.RunAsync(session, new ClickCommand(SessionHarness.T("#big"), false, "left", Array.Empty<string>(), 5_000, LoadWait.None));
 
         Assert.True(click.IsOk, click.ErrorCode);
-        Assert.Equal(BrowserErrorCodes.DownloadTooLarge, click.Data!["downloads"]![0]!["error"]!.GetValue<string>());
+        var downloads = click.Data?["downloads"]?.AsArray();
+        Assert.True(downloads is { Count: 1 }, "the step must report exactly one download outcome (the engine waits for it); data was: " + click.Data?.ToJsonString());
+        Assert.Equal(BrowserErrorCodes.DownloadTooLarge, downloads![0]!["error"]!.GetValue<string>());
         Assert.Empty(stored);
         Assert.Contains(harness.Audit.Events, e => e.Event == "download.stored" && e.Detail.EndsWith(BrowserErrorCodes.DownloadTooLarge, StringComparison.Ordinal));
         var folder = Path.Combine(session.ProfileDirectory, "downloads");
@@ -186,21 +188,31 @@ public sealed class UploadDownloadLimitLiveTests
     // ---------------------------------------------------------------- BE-C44
 
     /// <summary>BE-C44: a page that allocates without limit crashes its renderer; the session answers BROWSER_RESOURCE_LIMIT (non-retryable) and a second session on the same engine keeps working.</summary>
-    [LiveFact]
+    [LiveMemoryFact]
     public async Task MemoryBombEndsTheSessionAndTheEngineKeepsServing()
     {
-        await using var harness = _fixture.NewHarness();
-        var bomb = await harness.OpenAsync("/memory-bomb");
+        // A hard deadline: the body runs as its own task and the test fails (never hangs) when it does not finish in two minutes. The test needs LiveMemoryFact.RequiredMegabytes of free RAM (it is skipped with a reason otherwise).
+        var started = DateTime.UtcNow;
+        var body = Task.Run(async () =>
+        {
+            await using var harness = _fixture.NewHarness();
+            var bomb = await harness.OpenAsync("/memory-bomb");
 
-        var result = await harness.RunAsync(bomb, new ClickCommand(SessionHarness.T("#bomb"), false, "left", Array.Empty<string>(), 20_000, LoadWait.None));
+            var result = await harness.RunAsync(bomb, new ClickCommand(SessionHarness.T("#bomb"), false, "left", Array.Empty<string>(), 20_000, LoadWait.None));
 
-        Assert.Equal(BrowserErrorCodes.ResourceLimit, result.ErrorCode);
-        Assert.False(BrowserErrorCodes.IsRetryable(result.ErrorCode!));
-        Assert.Equal(BrowserErrorCodes.ResourceLimit, (await harness.RunAsync(bomb, new GetPageUrlCommand())).ErrorCode); // the session stays refused until the runtime closes it
-        await harness.Service.CloseAsync(bomb.Handle, "resourceLimit");
+            Assert.Equal(BrowserErrorCodes.ResourceLimit, result.ErrorCode);
+            Assert.False(BrowserErrorCodes.IsRetryable(result.ErrorCode!));
+            Assert.Equal(BrowserErrorCodes.ResourceLimit, (await harness.RunAsync(bomb, new GetPageUrlCommand())).ErrorCode); // the session stays refused until the runtime closes it
+            await harness.Service.CloseAsync(bomb.Handle, "resourceLimit");
 
-        var other = await harness.OpenAsync("/blank");
-        Assert.True((await harness.RunAsync(other, new GetPageUrlCommand())).IsOk);
+            var other = await harness.OpenAsync("/blank");
+            Assert.True((await harness.RunAsync(other, new GetPageUrlCommand())).IsOk);
+        });
+
+        var finished = await Task.WhenAny(body, Task.Delay(TimeSpan.FromMinutes(2)));
+        Assert.True(finished == body, "the memory bomb test did not finish within two minutes (renderer cap did not fire in time)");
+        await body;
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(90), "the renderer cap should fire within seconds when memory is available");
     }
 
     /// <summary>BE-C44: a session that moves more bytes through its proxy than its budget is ended with BROWSER_RESOURCE_LIMIT.</summary>

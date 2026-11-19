@@ -23,14 +23,15 @@ public sealed record BrowserSessionOpened(Guid TenantId, Guid ProjectId, Guid Ru
 
 /// <summary>What was recorded when a session closed.</summary>
 /// <param name="TenantId">The tenant.</param>
+/// <param name="ProjectId">The project from the session's binding (empty when the run has none).</param>
 /// <param name="RunId">The run.</param>
 /// <param name="ConnectionId">The connection.</param>
 /// <param name="HandlePrefix">The first 8 characters of the handle.</param>
-/// <param name="Reason">explicit, closeOnFinish, nodeEnd, runEnd, cancel, failure, idle, lifetime, resourceLimit or shutdown.</param>
+/// <param name="Reason">explicit, closeOnFinish, nodeEnd, runEnd, cancel, failure, idle, lifetime, resourceLimit, connectionChanged or shutdown.</param>
 /// <param name="DurationMs">How long the session lived.</param>
 /// <param name="PageCount">Pages open at close.</param>
 /// <param name="RefusedRequestCount">Outbound requests refused during the session.</param>
-public sealed record BrowserSessionClosed(Guid TenantId, Guid RunId, Guid ConnectionId, string HandlePrefix, string Reason, long DurationMs, int PageCount, long RefusedRequestCount);
+public sealed record BrowserSessionClosed(Guid TenantId, Guid ProjectId, Guid RunId, Guid ConnectionId, string HandlePrefix, string Reason, long DurationMs, int PageCount, long RefusedRequestCount);
 
 /// <summary>Who and where an engine audit event belongs to (typed audit columns).</summary>
 /// <param name="TenantId">The run's tenant.</param>

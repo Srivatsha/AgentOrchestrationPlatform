@@ -97,7 +97,7 @@ public sealed class RunnerBrowserAudit : IBrowserSessionAudit
     /// <inheritdoc/>
     public Task ClosedAsync(BrowserSessionClosed record) =>
         AppendAsync(
-            new BrowserAuditContext(record.TenantId, Guid.Empty, record.RunId, "session", record.ConnectionId, Guid.Empty), BrowserAuditEventTypes.SessionClosed, AuditOutcome.Granted, null, null,
+            new BrowserAuditContext(record.TenantId, record.ProjectId, record.RunId, "session", record.ConnectionId, Guid.Empty), BrowserAuditEventTypes.SessionClosed, AuditOutcome.Granted, null, null,
             new Dictionary<string, object?> { ["connectionId"] = record.ConnectionId, ["handlePrefix"] = record.HandlePrefix, ["reason"] = record.Reason, ["durationMs"] = (int)Math.Min(record.DurationMs, int.MaxValue), ["pageCount"] = record.PageCount, ["refusedRequestCount"] = (int)Math.Min(record.RefusedRequestCount, int.MaxValue) },
             required: false, CancellationToken.None);
 

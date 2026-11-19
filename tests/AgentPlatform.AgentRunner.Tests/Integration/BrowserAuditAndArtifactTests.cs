@@ -79,7 +79,7 @@ public sealed class BrowserAuditTests
         await audit.DownloadStoredAsync(context, Guid.NewGuid(), 1234, "allowed.test", null);
         await audit.DownloadStoredAsync(context, null, 17_000_000, "allowed.test", "DOWNLOAD_TOO_LARGE");
         await audit.OutboundRefusedAsync(new BrowserOutboundRefusal(context, "bs_AbCdE", "blocked.test", "HOST_NOT_ALLOWED"));
-        await audit.ClosedAsync(new BrowserSessionClosed(tenant, run, connection, "bs_AbCdE", "runEnd", 4200, 2, 1));
+        await audit.ClosedAsync(new BrowserSessionClosed(tenant, project, run, connection, "bs_AbCdE", "runEnd", 4200, 2, 1));
         await provider.GetRequiredService<AgentPlatform.Audit.Application.IAuditCoalescingWriter>().FlushAsync();
 
         var rows = await RowsAsync(run);
@@ -92,6 +92,7 @@ public sealed class BrowserAuditTests
         Assert.Equal(new[] { "Denied", "Granted" }, byType["browser.download.stored"].Select(r => (string)r["Outcome"]!).OrderBy(o => o, StringComparer.Ordinal).ToArray());
         Assert.Equal("portal-login", (string?)byType["browser.secure-text.used"][0]["ScopeName"]);
         Assert.Equal((Guid?)project, (Guid?)byType["browser.session.opened"][0]["ProjectId"]);
+        Assert.Equal((Guid?)project, (Guid?)byType["browser.session.closed"][0]["ProjectId"]); // S10: the close record names the project of the binding
         Assert.Contains("\"fieldKind\":\"password\"", (string)byType["browser.secure-text.used"][0]["Attributes"]!, StringComparison.Ordinal);
 
         var text = string.Join('\n', rows.Select(r => r["Attributes"] + "|" + r["ScopeName"] + "|" + r["ReasonCode"]));

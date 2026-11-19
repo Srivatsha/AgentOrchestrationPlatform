@@ -1,7 +1,7 @@
 // File: ContainmentTests.cs
 // BE-C41: process containment. A host process (the containment probe) launches a real session and is KILLED with Process.Kill, which gives it no chance to clean up. The engine put
 // the host into a kill-on-close job object, so the operating system must end the Playwright driver and every browser process of the session within seconds: none may still carry the
-// session's profile folder in its command line. Windows only (on Linux the container is the containment; the test then proves nothing and is skipped).
+// session's profile folder in its command line. Windows only (on Linux the container is the containment; the test is then SKIPPED with a reason, never a silent pass).
 
 using System.Diagnostics;
 using AgentPlatform.BrowserEngine.Tests.TestSupport;
@@ -29,14 +29,9 @@ public sealed class ContainmentTests
     }
 
     /// <summary>The browser and its driver die within 15 seconds of the host being killed.</summary>
-    [LiveFact]
+    [WindowsLiveFact]
     public async Task BrowserDiesWithTheRunner()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         var work = Path.Combine(Path.GetTempPath(), "be-probe-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         var ready = Path.Combine(work, "ready.txt");

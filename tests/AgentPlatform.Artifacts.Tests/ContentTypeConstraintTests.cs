@@ -34,6 +34,39 @@ public sealed class ContentTypeConstraintTests
         }
     }
 
+    /// <summary>BE-C34: browser evidence (a screenshot, a trace, a download) is stored in the run's own scope (tenant, project, run) and purged with the run's retention: past expiry nothing is readable, the rows are Deleted and no object stays.</summary>
+    [Fact]
+    public async Task BrowserEvidenceStoredInRunScopeAndPurged()
+    {
+        using var stack = new ArtifactStack();
+        var scope = await ArtifactTestSupport.NewScopeAsync();
+        var ids = new List<Guid>();
+        foreach (var (type, bytes) in new[] { (ArtifactContentTypes.Png, Png), (ArtifactContentTypes.Zip, Zip), (ArtifactContentTypes.OctetStream, new byte[] { 9, 8, 7 }) })
+        {
+            var written = await stack.Writer().WriteAsync(new ArtifactWriteRequest(scope.TenantId, scope.ProjectId, scope.RunId, Guid.NewGuid(), Guid.NewGuid(), 0, bytes, type), default);
+            ids.Add(written.ArtifactId!.Value);
+        }
+
+        foreach (var id in ids)
+        {
+            Assert.Equal(scope.RunId.ToString("D"), (await ArtifactTestSupport.ScalarAsync("SELECT CONVERT(NVARCHAR(40), RunId) FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", id)))!, ignoreCase: true);
+            Assert.Equal(scope.ProjectId.ToString("D"), (await ArtifactTestSupport.ScalarAsync("SELECT CONVERT(NVARCHAR(40), ProjectId) FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", id)))!, ignoreCase: true);
+            Assert.NotNull(await stack.Reader().FindReadableAsync(scope.TenantId, id, default));
+        }
+
+        Assert.Equal(3, Directory.EnumerateFiles(stack.Root, "*.bin", SearchOption.AllDirectories).Count());
+        stack.Time = new OffsetTimeProvider(TimeSpan.FromDays(31));
+        await stack.Purge().PurgeOnceAsync(100000, default);
+
+        foreach (var id in ids)
+        {
+            Assert.Null(await stack.Reader().FindReadableAsync(scope.TenantId, id, default));
+            Assert.Equal("Deleted", await ArtifactTestSupport.ScalarAsync("SELECT State FROM artifacts.Artifacts WHERE ArtifactId = @A", ("@A", id)));
+        }
+
+        Assert.Empty(Directory.EnumerateFiles(stack.Root, "*.bin", SearchOption.AllDirectories));
+    }
+
     /// <summary>SQL refuses everything but the five types, including a plain INSERT that bypasses the writer.</summary>
     [Theory]
     [InlineData("text/html")]

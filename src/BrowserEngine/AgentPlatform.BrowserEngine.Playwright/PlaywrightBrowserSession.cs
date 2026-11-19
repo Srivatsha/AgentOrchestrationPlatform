@@ -55,6 +55,18 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     }
 
     /// <inheritdoc/>
+    public string? CurrentUrl
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return (_current is { IsClosed: false } ? _current : _pages.LastOrDefault(p => !p.IsClosed))?.Url;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
     public int PageCount
     {
         get

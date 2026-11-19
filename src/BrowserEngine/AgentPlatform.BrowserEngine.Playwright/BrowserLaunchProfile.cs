@@ -53,6 +53,43 @@ public static class BrowserLaunchProfile
         "--no-default-browser-check",
     };
 
+    /// <summary>The variables the browser process may inherit from the Runner (S6): none of them carries a secret; everything else (connection strings, tokens, dev credentials) is dropped.</summary>
+    public static readonly IReadOnlyList<string> InheritedEnvironment = new[]
+    {
+        "LANG", "LC_ALL", "TZ", "FONTCONFIG_PATH", "FONTCONFIG_FILE", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "PATH", "SystemRoot", "windir", "DISPLAY", "WAYLAND_DISPLAY",
+    };
+
+    /// <summary>The variables set to the session's profile folder, so the browser writes temporary data nowhere else.</summary>
+    public static readonly IReadOnlyList<string> ProfileEnvironment = new[] { "HOME", "TMPDIR", "TEMP", "TMP", "USERPROFILE" };
+
+    /// <summary>Builds the allow-listed environment of the browser process.</summary>
+    /// <param name="profileDirectory">The session's profile folder.</param>
+    /// <param name="get">Reads a variable of the Runner's own environment (null when unset).</param>
+    /// <returns>Only the keys of <see cref="ProfileEnvironment"/> (set to the profile folder) and the set keys of <see cref="InheritedEnvironment"/>.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Point HOME, TMPDIR, TEMP, TMP and USERPROFILE at the profile folder.
+    /// 2. Copy each allow-listed variable that is set and non-empty from the Runner; nothing else is ever copied.
+    /// </remarks>
+    public static Dictionary<string, string> BuildEnvironment(string profileDirectory, Func<string, string?> get)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in ProfileEnvironment)
+        {
+            env[name] = profileDirectory;
+        }
+
+        foreach (var name in InheritedEnvironment)
+        {
+            if (get(name) is { Length: > 0 } value)
+            {
+                env[name] = value;
+            }
+        }
+
+        return env;
+    }
+
     /// <summary>Builds the launch options of one session.</summary>
     /// <param name="request">The launch request (decided by platform code).</param>
     /// <param name="headed">True only when the environment allows it and the operator asked for it; the caller computes this, this method applies it as given.</param>
@@ -65,6 +102,7 @@ public static class BrowserLaunchProfile
             Headless = !headed,
             ChromiumSandbox = true,
             Args = Arguments.ToArray(),
+            Env = BuildEnvironment(request.ProfileDirectory, Environment.GetEnvironmentVariable),
             Proxy = new Proxy
             {
                 Server = $"http://{request.ProxyHost}:{request.ProxyPort}",

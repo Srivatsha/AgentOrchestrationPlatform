@@ -29,6 +29,46 @@ public sealed class LiveFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A live fact that needs Windows (a job-object containment test): on another platform it is SKIPPED with a reason, never a silent pass.</summary>
+public sealed class WindowsLiveFactAttribute : FactAttribute
+{
+    /// <summary>Creates the attribute; sets Skip when the platform is not Windows or the browsers are missing and live tests are not required.</summary>
+    public WindowsLiveFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "Windows only: on Linux the container is the containment (job objects do not exist), so this test proves nothing there.";
+        }
+        else if (!LiveSupport.BrowsersInstalled)
+        {
+            Skip = LiveSupport.RequireLive ? null : "Chromium is not installed (set AGENTPLATFORM_REQUIRE_LIVE=1 to make this a failure).";
+        }
+    }
+}
+
+/// <summary>A live fact that needs a minimum of free RAM (a memory-bomb test). With too little free memory it is SKIPPED with an explicit reason, also under AGENTPLATFORM_REQUIRE_LIVE (an exhausted box would hang, which helps nobody).</summary>
+public sealed class LiveMemoryFactAttribute : FactAttribute
+{
+    /// <summary>The free memory the test needs, in megabytes.</summary>
+    public const long RequiredMegabytes = 3000;
+
+    /// <summary>Creates the attribute; sets Skip when the browsers are missing (and not required) or the free memory is under the requirement.</summary>
+    public LiveMemoryFactAttribute()
+    {
+        if (!LiveSupport.BrowsersInstalled)
+        {
+            Skip = LiveSupport.RequireLive ? null : "Chromium is not installed (set AGENTPLATFORM_REQUIRE_LIVE=1 to make this a failure).";
+            return;
+        }
+
+        var free = new AgentPlatform.BrowserEngine.Infrastructure.Sessions.SystemFreeMemoryProbe().FreeMegabytes();
+        if (free < RequiredMegabytes)
+        {
+            Skip = $"Skipped: this test makes a renderer allocate until it crashes and needs about {RequiredMegabytes} MB of free RAM; {free} MB is free.";
+        }
+    }
+}
+
 /// <summary>Locations and switches for live tests.</summary>
 public static class LiveSupport
 {

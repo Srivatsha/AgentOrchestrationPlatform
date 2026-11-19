@@ -154,11 +154,11 @@ public sealed class SecureTextRuntimeTests
         Assert.NotNull(used.Detail);
     }
 
-    /// <summary>BE-C21: when the required audit cannot be written nothing is typed (the engine callback throws, the step fails with the audit code) and the lease is revoked.</summary>
+    /// <summary>BE-C21 (what the runtime owns): when the required delivery audit cannot be written the callback the engine calls before typing throws, the step answers BROWSER_AUDIT_FAILED, and the lease is revoked. That nothing is typed is proven by the live AuditFailureMeansNothingTyped (page input counters stay at zero).</summary>
     [Fact]
-    public async Task AuditFailureMeansNothingTyped()
+    public async Task AuditFailureFailsTheStepAndRevokesTheLease()
     {
-        var order = new List<string>();
+        var callbackThrew = false;
         var h = Harness(command =>
         {
             if (command is SecureTypeCommand secure)
@@ -166,10 +166,10 @@ public sealed class SecureTextRuntimeTests
                 try
                 {
                     secure.Context.BeforeTypingAsync(new SecureTextFacts("allowed.test", "password", 0), CancellationToken.None).GetAwaiter().GetResult();
-                    order.Add("typed");
                 }
                 catch (InvalidOperationException)
                 {
+                    callbackThrew = true;
                     secure.Secret.Clear();
                     return BrowserCommandResult.Fail(BrowserErrorCodes.AuditFailed);
                 }
@@ -184,8 +184,10 @@ public sealed class SecureTextRuntimeTests
 
         Assert.False(outcome.IsOk);
         Assert.Equal(BrowserErrorCodes.AuditFailed, outcome.ErrorCode);
-        Assert.Empty(order);
+        Assert.True(callbackThrew);
+        Assert.Equal(1, h.Leaser.Leased);
         Assert.Equal(h.Leaser.Leased, h.Leaser.Revoked);
+        Assert.DoesNotContain(h.Audit.Events, e => e.Event == "secure_text.used");
     }
 
     /// <summary>BE-C22: the lease is revoked at step end on every path: success, an engine refusal after the lease, a failure after the lease, and cancellation.</summary>

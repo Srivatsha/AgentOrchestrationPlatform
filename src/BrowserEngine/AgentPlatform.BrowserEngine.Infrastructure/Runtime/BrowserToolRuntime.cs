@@ -121,7 +121,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     /// 1. Refuse an operation with no runtime, and refuse ENGINE_NOT_AVAILABLE when the engine cannot launch.
     /// 2. Load the pinned Browser definition version and the connection with its Active revision by id and the run's tenant (one answer for every failure); check the credential pair (C19).
     /// 3. Parse the revision's settings (fail closed) and bind the arguments to a command, an open request, a secure text request or an upload request.
-    /// 4. Read the run's project; open a session (open_browser) or find the bound session and run the command on it, one at a time per session.
+    /// 4. Read the run's project; open a session (open_browser) or find the bound session and run the command on it, one at a time per session; a session opened from another revision than the active one is closed (connectionChanged) and the step is refused CONNECTION_CHANGED.
     /// 5. Shape the result: untrusted marker always, a large table to the artifact store, a screenshot to the evidence store; a lost session is removed and closed.
     /// </remarks>
     public async Task<BrowserToolOutcome> RunAsync(BrowserToolCall call, CancellationToken cancellationToken)
@@ -196,6 +196,11 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
             return Refused(call, BrowserErrorCodes.OutboundBlocked);
         }
 
+        foreach (var stale in _sessions.Registry.ForRun(binding.RunId).Where(e => e.Binding == binding && e.RevisionId != audit.RevisionId))
+        {
+            await _sessions.CloseAsync(stale.Handle, "connectionChanged").ConfigureAwait(false); // an older revision's session never survives a new open of the same connection
+        }
+
         var scope = new BrowserEvidenceScope(call.TenantId, call.RunId, call.NodeId, call.ToolVersionId);
         var hooks = new BrowserSessionHooks
         {
@@ -255,6 +260,13 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         if (found is null)
         {
             return Refused(call, BrowserErrorCodes.SessionLost);
+        }
+
+        if (found.RevisionId != audit.RevisionId)
+        {
+            // BE-C16: a session belongs to the connection revision it was opened from; once another revision is active (new base URL, hosts or credential scope) it is closed and never reused.
+            await _sessions.CloseAsync(found.Handle, "connectionChanged").ConfigureAwait(false);
+            return Refused(call, BrowserErrorCodes.ConnectionChanged);
         }
 
         if (bound.Secure is { } secure)
@@ -328,7 +340,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     /// <summary>Runs a secure typing step (see the file header, point 4).</summary>
     /// <remarks>
     /// Steps:
-    /// 1. The fixed scope must equal the tool's pinned scope (SECURE_TEXT_SCOPE_MISMATCH, refused and audited); a host with no leaser or no delivery audit refuses (nothing leased).
+    /// 1. The fixed scope must equal the tool's pinned scope (SECURE_TEXT_SCOPE_MISMATCH, refused and audited); a host with no leaser or no delivery audit refuses (nothing leased); a page host the gate refuses is refused before any lease (S12).
     /// 2. Lease the secret for the run's tenant with the step's time budget plus a margin; a failed lease is CREDENTIAL_UNAVAILABLE (refused, nothing typed).
     /// 3. Build the command with the host gate and the callbacks: before typing the delivery audit and the secure-text audit are written (both required), a refusal is audited.
     /// 4. Run it on the session; clear the holder and revoke the lease in finally on every path (success, refusal, failure, cancellation).
@@ -347,6 +359,20 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         {
             await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.EngineNotAvailable).ConfigureAwait(false);
             return Refused(call, BrowserErrorCodes.EngineNotAvailable);
+        }
+
+        if (found.Session.CurrentUrl is { } currentUrl)
+        {
+            // S12: ask the host gate about the page the session is on BEFORE leasing; a refusal never leases (the check at the moment of typing stays the authority).
+            var preGate = _gates.For(settings);
+            var allowed = BrowserUrlNormaliser.TryNormaliseUrl(currentUrl, out var pageUrl) && pageUrl.Host.Kind == HostKind.Name
+                && await preGate.IsAllowedAsync(call.TenantId, audit.ConnectionId, scope, pageUrl.Host.Text, cancellationToken).ConfigureAwait(false);
+            if (!allowed)
+            {
+                var preHost = pageUrl is not null && pageUrl.Host.Kind == HostKind.Name ? pageUrl.Host.Text : "none";
+                await _audit.SecureTextRefusedAsync(audit, scope, preHost, BrowserErrorCodes.SecureTextHostNotAllowed).ConfigureAwait(false);
+                return Refused(call, BrowserErrorCodes.SecureTextHostNotAllowed);
+            }
         }
 
         ISecureValueLease lease;
@@ -385,7 +411,11 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
                 },
                 RefusedAsync = async (reason, host, ct) =>
                 {
-                    await RecordDeliveryAsync(call, scope, null, false, reason, false, ct).ConfigureAwait(false);
+                    if (reason != BrowserErrorCodes.ActionFailed)
+                    {
+                        await RecordDeliveryAsync(call, scope, null, false, reason, false, ct).ConfigureAwait(false); // an ACTION_FAILED record follows a delivery that already happened
+                    }
+
                     await _audit.SecureTextRefusedAsync(audit, scope, host, reason).ConfigureAwait(false);
                 },
             };
@@ -508,7 +538,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     /// <summary>Copies the evidence ids and download outcomes (ids, sizes and fixed codes only) from an engine result into an output.</summary>
     private static void CopyEvidence(JsonObject? data, JsonObject output)
     {
-        foreach (var name in new[] { "evidence", "downloads", "screenshotSkipped" })
+        foreach (var name in new[] { "evidence", "downloads", "screenshotSkipped", "traceRef" })
         {
             if (data is not null && data[name] is { } value && !output.ContainsKey(name))
             {

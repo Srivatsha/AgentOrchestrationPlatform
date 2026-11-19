@@ -634,7 +634,25 @@ public static class BrowserArgumentBinder
                 list.Add(name.ToLowerInvariant() switch { "ctrl" => "Control", "control" => "Control", "alt" => "Alt", "shift" => "Shift", "meta" => "Meta", _ => name });
             }
 
+            if (IsClipboardChord(list))
+            {
+                Error ??= BrowserErrorCodes.InvalidArguments; // S7: a hotkey never copies, cuts or pastes (the clipboard is a channel around the masking and the read-back refusal)
+            }
+
             return list;
+        }
+
+        /// <summary>Tells whether a key list is a clipboard chord: Control or Meta with C, X, V or Insert, Shift with Insert or Delete.</summary>
+        /// <param name="keys">The mapped key names.</param>
+        /// <returns>True for copy, cut and paste chords.</returns>
+        public static bool IsClipboardChord(IReadOnlyList<string> keys)
+        {
+            var names = keys.Select(k => k.ToLowerInvariant()).ToList();
+            var commandKey = names.Any(n => n is "control" or "meta" or "controlormeta");
+            var shift = names.Contains("shift");
+            var plain = names.Where(n => n is not ("control" or "meta" or "controlormeta" or "shift" or "alt")).ToList();
+            return (commandKey && plain.Any(n => n is "c" or "x" or "v" or "keyc" or "keyx" or "keyv" or "insert"))
+                || (shift && plain.Any(n => n is "insert" or "delete"));
         }
 
         /// <summary>Reads an optional array of short strings.</summary>

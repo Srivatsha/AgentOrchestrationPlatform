@@ -76,6 +76,9 @@ public interface IBrowserSession : IAsyncDisposable
     /// <summary>The number of open pages (tabs).</summary>
     int PageCount { get; }
 
+    /// <summary>The URL of the current page as the browser reports it, or null when unknown (a pre-check only; the check at the moment of typing is the authority).</summary>
+    string? CurrentUrl => null;
+
     /// <summary>Executes one command on the current page. Never throws for a page, driver or policy failure: it returns a result with a stable code (BE-C25).</summary>
     /// <param name="command">The command.</param>
     /// <param name="cancellationToken">Cancels the command.</param>

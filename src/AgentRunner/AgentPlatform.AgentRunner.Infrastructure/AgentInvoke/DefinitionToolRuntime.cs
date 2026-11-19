@@ -49,7 +49,8 @@ public sealed record DefinitionRunContext(Guid TenantId, DefinitionToolRuntime R
 /// <param name="ErrorCode">The stable code on failure, else null.</param>
 /// <param name="ErrorMessage">Fixed model-safe text on failure, else null.</param>
 /// <param name="Refused">True when nothing was sent anywhere (no session, no socket).</param>
-public sealed record DefinitionToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused)
+/// <param name="Retryable">True only when the engine says a retry of the same call can help (the browser engine's BROWSER_BUSY); false for every other outcome.</param>
+public sealed record DefinitionToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused, bool Retryable = false)
 {
     /// <summary>True when the call produced a result.</summary>
     public bool IsOk => ResultJson is not null;

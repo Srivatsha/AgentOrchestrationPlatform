@@ -26,7 +26,7 @@ public sealed partial class DefinitionToolRuntime
     /// Steps:
     /// 1. Refuse ENGINE_NOT_AVAILABLE when this host composes no browser runtime.
     /// 2. Build the call from the run context and the pinned tool version (the engine refuses a tool that pins no connection).
-    /// 3. Map the engine outcome onto DefinitionToolOutcome unchanged.
+    /// 3. Map the engine outcome onto DefinitionToolOutcome unchanged, including the engine's own Retryable flag (the caller never re-derives it from a code string).
     /// </remarks>
     private async Task<DefinitionToolOutcome> RunBrowserAsync(DefinitionToolCall call, CancellationToken cancellationToken)
     {
@@ -41,6 +41,6 @@ public sealed partial class DefinitionToolRuntime
                 call.TenantId, call.RunId, call.NodeId, tool.ToolVersionId, tool.EffectiveOperationKey ?? string.Empty, tool.ConnectorDefinitionVersionId, tool.ConnectionId,
                 tool.CredentialTargetType, tool.CredentialScopeName, tool.FixedParametersJson, call.ArgumentsJson, tool.MaxRecordsPerCall),
             cancellationToken).ConfigureAwait(false);
-        return new DefinitionToolOutcome(outcome.ResultJson, outcome.ErrorCode, outcome.ErrorMessage, outcome.Refused);
+        return new DefinitionToolOutcome(outcome.ResultJson, outcome.ErrorCode, outcome.ErrorMessage, outcome.Refused, outcome.Retryable);
     }
 }

@@ -27,6 +27,7 @@ internal sealed partial class PlaywrightBrowserSession
     private readonly List<Task<JsonObject>> _downloadTasks = new();
     private int _downloadCount;
     private bool _tracing;
+    private Guid? _pendingTraceRef;
     private volatile bool _resourceLimit;
 
     /// <summary>Gets the session hooks (never null).</summary>
@@ -80,6 +81,10 @@ internal sealed partial class PlaywrightBrowserSession
             if (stored.ArtifactId is null)
             {
                 _logger.LogWarning("Browser session {Session}: the trace was dropped ({Code}).", _request.SessionLabel, stored.UnavailableCode);
+            }
+            else
+            {
+                _pendingTraceRef = stored.ArtifactId; // the next step result carries it as traceRef (S21)
             }
         }
         catch (Exception ex) when (ex is PlaywrightException or IOException)
@@ -165,7 +170,7 @@ internal sealed partial class PlaywrightBrowserSession
     /// 1. A spent byte budget or a crashed page overrides the result with BROWSER_RESOURCE_LIMIT.
     /// 2. take_screenshot and a lost session get no extra evidence.
     /// 3. Per the revision: a masked screenshot on failure (default) or after every step; stored in the run's scope; the artifact id goes into the data.
-    /// 4. Finished downloads are attached.
+    /// 4. The id of a trace stored by this step (the stop before the first secure typing) goes in as traceRef; finished downloads are attached.
     /// </remarks>
     private async Task<BrowserCommandResult> WithEvidenceAsync(BrowserCommand command, BrowserCommandResult result)
     {
@@ -208,6 +213,14 @@ internal sealed partial class PlaywrightBrowserSession
             changed = true;
         }
 
+        var traceRef = _pendingTraceRef;
+        if (traceRef is { } traceId)
+        {
+            _pendingTraceRef = null;
+            data["traceRef"] = traceId.ToString("D");
+            changed = true;
+        }
+
         var downloads = await DrainDownloadsAsync().ConfigureAwait(false);
         if (downloads.Count > 0)
         {
@@ -238,8 +251,8 @@ internal sealed partial class PlaywrightBrowserSession
     /// <remarks>
     /// Steps:
     /// 1. Refuse when downloads are off, no store exists, or the per-session count is spent.
-    /// 2. Save to a random temp file in the session profile; above 16 MiB delete it and report DOWNLOAD_TOO_LARGE.
-    /// 3. Store the bytes as application/octet-stream, audit (host only), delete the temp file.
+    /// 2. Stream the download into a bounded buffer; past 16 MiB cancel it and report DOWNLOAD_TOO_LARGE (nothing is kept).
+    /// 3. Store the bytes as application/octet-stream, audit (host only); the temp path is deleted in finally if it exists.
     /// </remarks>
     private async Task<JsonObject> HandleDownloadAsync(IDownload download)
     {
@@ -253,16 +266,15 @@ internal sealed partial class PlaywrightBrowserSession
                 return new JsonObject { ["error"] = BrowserErrorCodes.ActionFailed };
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
-            await download.SaveAsAsync(temp).ConfigureAwait(false);
-            var size = new FileInfo(temp).Length;
-            if (size > MaxDownloadBytes)
+            var content = await ReadDownloadCappedAsync(download).ConfigureAwait(false);
+            if (content is null)
             {
-                await AuditDownloadAsync(null, size, host, BrowserErrorCodes.DownloadTooLarge).ConfigureAwait(false);
-                return new JsonObject { ["error"] = BrowserErrorCodes.DownloadTooLarge, ["sizeBytes"] = size };
+                await AuditDownloadAsync(null, MaxDownloadBytes + 1, host, BrowserErrorCodes.DownloadTooLarge).ConfigureAwait(false);
+                return new JsonObject { ["error"] = BrowserErrorCodes.DownloadTooLarge, ["sizeBytes"] = MaxDownloadBytes + 1 };
             }
 
-            var stored = await Hooks.StoreArtifact(BrowserArtifactKind.Download, await File.ReadAllBytesAsync(temp).ConfigureAwait(false), CancellationToken.None).ConfigureAwait(false);
+            var size = (long)content.Length;
+            var stored = await Hooks.StoreArtifact(BrowserArtifactKind.Download, content, CancellationToken.None).ConfigureAwait(false);
             await AuditDownloadAsync(stored.ArtifactId, size, host, stored.ArtifactId is null ? stored.UnavailableCode ?? "ARTIFACT_WRITE_FAILED" : null).ConfigureAwait(false);
             return stored.ArtifactId is { } id
                 ? new JsonObject { ["artifactId"] = id.ToString("D"), ["sizeBytes"] = size }
@@ -286,6 +298,102 @@ internal sealed partial class PlaywrightBrowserSession
         }
     }
 
+    /// <summary>One download is handled at a time, so the size watcher below can tell which download an oversized partial file belongs to.</summary>
+    private readonly SemaphoreSlim _downloadGate = new(1, 1);
+
+    /// <summary>Reads one download, refusing it as soon as it is known to be over the cap (S5, B4b).</summary>
+    /// <param name="download">The download.</param>
+    /// <returns>The bytes, or null when the download is over the cap (it was cancelled and its partial file removed by the browser).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the download gate (one download at a time).
+    /// 2. Start a watcher that polls the downloads folder every 100 ms; a partial file over the cap means the download is cancelled at once (the browser can take a long time to finish and scan a big file, so the cap is enforced WHILE it downloads, not after).
+    /// 3. Read the finished download through <see cref="ReadDownloadBoundedAsync"/>, which also enforces the cap while copying; a cancelled download ends the read with an exception that is reported as too large.
+    /// </remarks>
+    private async Task<byte[]?> ReadDownloadCappedAsync(IDownload download)
+    {
+        await _downloadGate.WaitAsync().ConfigureAwait(false);
+        using var stopWatching = new CancellationTokenSource();
+        var oversize = false;
+        var watcher = Task.Run(async () =>
+        {
+            var folder = Path.Combine(_request.ProfileDirectory, "downloads");
+            try
+            {
+                while (!stopWatching.IsCancellationRequested)
+                {
+                    if (Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any(f => TryLength(f) > MaxDownloadBytes))
+                    {
+                        oversize = true;
+                        await download.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
+
+                    await Task.Delay(100, stopWatching.Token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or PlaywrightException or IOException)
+            {
+                // the watcher is best effort; the bounded read below is the second check
+            }
+        });
+        try
+        {
+            return await ReadDownloadBoundedAsync(download).ConfigureAwait(false);
+        }
+        catch (PlaywrightException) when (oversize)
+        {
+            return null;
+        }
+        finally
+        {
+            stopWatching.Cancel();
+            await watcher.ConfigureAwait(false);
+            _downloadGate.Release();
+        }
+    }
+
+    /// <summary>Gets the length of a file, or 0 when it vanished.</summary>
+    private static long TryLength(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Length;
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>Reads a download into memory while enforcing the size cap during the read (S5).</summary>
+    /// <param name="download">The download.</param>
+    /// <returns>The bytes, or null when the download is larger than the cap (it was cancelled; nothing else was kept).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Open the download's read stream.
+    /// 2. Copy into a bounded buffer; once more than the cap has been read, cancel the download and return null.
+    /// </remarks>
+    private static async Task<byte[]?> ReadDownloadBoundedAsync(IDownload download)
+    {
+        await using var stream = await download.CreateReadStreamAsync().ConfigureAwait(false) ?? throw new IOException("The download has no stream.");
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > MaxDownloadBytes)
+            {
+                await download.CancelAsync().ConfigureAwait(false);
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
+    }
+
     /// <summary>Calls the download audit hook; a failure is logged by type and never changes the outcome.</summary>
     private async Task AuditDownloadAsync(Guid? artifactId, long size, string host, string? reason)
     {
@@ -304,26 +412,47 @@ internal sealed partial class PlaywrightBrowserSession
         }
     }
 
-    /// <summary>Waits (up to 20 s) for the downloads that started during a command and returns their outcomes (empty when there were none).</summary>
+    /// <summary>Downloads a step did not wait for any more (still being finished by the browser); a later step reports them without waiting.</summary>
+    private readonly List<Task<JsonObject>> _carriedDownloads = new();
+
+    /// <summary>Waits (bounded, 20 s) for the downloads that started during a command and returns their outcomes (empty when there were none).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the downloads that started during this command and the ones carried over from earlier steps.
+    /// 2. Wait up to 20 s for the new ones only; carried ones are only checked, never waited for (a stuck browser must not slow every step).
+    /// 3. Return every finished outcome; a download still unfinished is carried to the next step instead of being dropped.
+    /// </remarks>
     private async Task<JsonArray> DrainDownloadsAsync()
     {
-        Task<JsonObject>[] pending;
+        Task<JsonObject>[] fresh;
+        Task<JsonObject>[] carried;
         lock (_lock)
         {
-            pending = _downloadTasks.ToArray();
+            fresh = _downloadTasks.ToArray();
             _downloadTasks.Clear();
+            carried = _carriedDownloads.ToArray();
+            _carriedDownloads.Clear();
         }
 
         var array = new JsonArray();
-        if (pending.Length == 0)
+        if (fresh.Length > 0)
         {
-            return array;
+            await Task.WhenAny(Task.WhenAll(fresh), Task.Delay(TimeSpan.FromSeconds(20))).ConfigureAwait(false);
         }
 
-        await Task.WhenAny(Task.WhenAll(pending), Task.Delay(TimeSpan.FromSeconds(20))).ConfigureAwait(false);
-        foreach (var task in pending.Where(t => t.IsCompletedSuccessfully))
+        var all = carried.Concat(fresh).ToArray();
+        foreach (var task in all.Where(t => t.IsCompletedSuccessfully))
         {
             array.Add(task.Result);
+        }
+
+        var unfinished = all.Where(t => !t.IsCompleted).ToArray();
+        if (unfinished.Length > 0)
+        {
+            lock (_lock)
+            {
+                _carriedDownloads.AddRange(unfinished);
+            }
         }
 
         return array;

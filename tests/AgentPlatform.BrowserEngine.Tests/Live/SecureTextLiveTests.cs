@@ -142,19 +142,62 @@ public sealed class SecureTextLiveTests
         Assert.True((await harness.RunAsync(same, Secure("frame=#x >> css=#pw", "S3cr3t-value", "password", harness.Audit))).IsOk); // a same-origin frame is fine
     }
 
+    /// <summary>B1: a cross-origin iframe whose script overwrites self.origin with the allowed origin is still refused: the origin comes from the browser-reported frame URL, nothing is typed, and the refusal is audited.</summary>
+    [LiveFact]
+    public async Task SpoofedSelfOriginInACrossOriginFrameIsRefused()
+    {
+        await using var harness = _fixture.NewHarness();
+        var beforeFrame = harness.Site.Hits("input-frame.test");
+        var beforeAllowed = harness.Site.Hits("input-allowed.test");
+        var session = await harness.OpenAsync("/login-frame-spoof");
+
+        // positive control: the frame's own script really did overwrite self.origin with the allowed origin
+        var claimed = await harness.RunAsync(session, new GetTextCommand(SessionHarness.T("frame=#x >> css=#o"), false, 10_000, LoadWait.None));
+        Assert.True(claimed.IsOk, claimed.ErrorCode);
+        Assert.Equal("http://allowed.test:7801", claimed.Data!["text"]!.GetValue<string>());
+
+        var result = await harness.RunAsync(session, Secure("frame=#x >> css=#pw", "S3cr3t-value", "password", harness.Audit));
+
+        Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, result.ErrorCode);
+        await Task.Delay(700);
+        Assert.Equal(beforeFrame, harness.Site.Hits("input-frame.test"));
+        Assert.Equal(beforeAllowed, harness.Site.Hits("input-allowed.test"));
+        Assert.Contains(harness.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextFrameNotAllowed, StringComparison.Ordinal));
+        Assert.DoesNotContain(harness.Audit.Events, e => e.Event == "secure_text.used");
+    }
+
     /// <summary>BE-C19 (g): a page that navigates itself away right after the element was resolved never receives the value: the fill fails or lands on the allowed page only.</summary>
     [LiveFact]
     public async Task PageNavigatingAwayNeverReceivesTheValue()
     {
         await using var harness = _fixture.NewHarness();
         var before = harness.Site.Hits("input-other.test");
+        var beforeAllowed = harness.Site.Hits("input-allowed.test");
         var session = await harness.OpenAsync("/login-slow-nav");
 
         var result = await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "password", harness.Audit));
-        _ = result; // it may succeed (typed on the allowed page before it left) or fail; it must never land on the other page
 
-        await Task.Delay(700);
-        Assert.Equal(before, harness.Site.Hits("input-other.test"));
+        await Task.Delay(1000);
+        Assert.Equal(before, harness.Site.Hits("input-other.test")); // never on the page it navigated to
+        var used = harness.Audit.Events.Count(e => e.Event == "secure_text.used");
+        if (result.IsOk)
+        {
+            // typed on the allowed page before it left: its input counter went up and exactly one use was audited
+            Assert.True(harness.Site.Hits("input-allowed.test") > beforeAllowed, "a successful step must have typed into the allowed page");
+            Assert.Equal(1, used);
+        }
+        else
+        {
+            // the step failed: either a check refused it before the audit (no typing, no use audited), or the page left while the fill was under way (the value never reached the page it left for)
+            var refusedBeforeTyping = new[] { BrowserErrorCodes.SecureTextHostNotAllowed, BrowserErrorCodes.SecureTextFrameNotAllowed, BrowserErrorCodes.SecureTextTargetNotAllowed, BrowserErrorCodes.ElementNotFound };
+            var failedDuringFill = new[] { BrowserErrorCodes.ActionTimeout, BrowserErrorCodes.ActionFailed };
+            Assert.True(refusedBeforeTyping.Contains(result.ErrorCode) || failedDuringFill.Contains(result.ErrorCode), "unexpected code " + result.ErrorCode);
+            if (refusedBeforeTyping.Contains(result.ErrorCode))
+            {
+                Assert.Equal(beforeAllowed, harness.Site.Hits("input-allowed.test"));
+                Assert.Equal(0, used);
+            }
+        }
     }
 
     /// <summary>BE-C19 (h): plain http is accepted only in Development and Test (pure decision), https is always fine; an unparsable or address-literal top-level URL is refused.</summary>
@@ -290,41 +333,78 @@ public sealed class SecureTextLiveTests
         Assert.Equal(images[0], images[1]);
     }
 
-    /// <summary>BE-C32, BE-C31: a failure screenshot is taken by default, masked, stored in the run's scope through the store function, and its id is in the failure data.</summary>
+    /// <summary>BE-C32, BE-C31: a failure screenshot is taken by default, masked, stored in the run's scope through the store function, and its id is in the failure data; two sessions with DIFFERENT secrets give byte-identical failure images.</summary>
     [LiveFact]
     public async Task FailureScreenshotIsStoredMasked()
     {
         await using var harness = _fixture.NewHarness();
-        var stored = new List<(BrowserArtifactKind Kind, byte[] Content)>();
-        var hooks = new BrowserSessionHooks
+        var images = new List<byte[]>();
+        foreach (var secret in new[] { "S3cr3t-FAILSHOT-AAAA", "Other-secret-BBBBBBBBBBBB" })
         {
-            Evidence = new BrowserEvidenceSettings(),
-            StoreArtifact = (kind, bytes, ct) =>
+            var stored = new List<(BrowserArtifactKind Kind, byte[] Content)>();
+            var hooks = new BrowserSessionHooks
             {
-                stored.Add((kind, bytes));
-                return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
-            },
-        };
-        var session = await harness.OpenAsync("/login", hooks: hooks);
-        Assert.True((await harness.RunAsync(session, Secure("#pw", "S3cr3t-FAILSHOT", "password", harness.Audit))).IsOk);
+                Evidence = new BrowserEvidenceSettings(),
+                StoreArtifact = (kind, bytes, ct) =>
+                {
+                    stored.Add((kind, bytes));
+                    return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
+                },
+            };
+            var session = await harness.OpenAsync("/login", hooks: hooks);
+            Assert.True((await harness.RunAsync(session, Secure("#pw", secret, "password", harness.Audit))).IsOk);
 
-        var failed = await harness.RunAsync(session, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
+            var failed = await harness.RunAsync(session, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
 
-        Assert.False(failed.IsOk);
-        var evidence = Assert.Single(failed.Data!["evidence"]!.AsArray());
-        Assert.True(Guid.TryParse(evidence!.GetValue<string>(), out _));
-        var image = Assert.Single(stored.Where(s => s.Kind == BrowserArtifactKind.Png)).Content;
-        Assert.True(image.Length > 100 && image[0] == 0x89 && image[1] == 0x50);
-
-        // the same page without any typing yields a different (unmasked, empty-field) image only when something visible differs; with nothing typed the field is still masked (password input)
-        var noEvidence = _fixture.NewHarness();
-        await using (noEvidence)
-        {
-            var quiet = await noEvidence.OpenAsync("/login", hooks: new BrowserSessionHooks { Evidence = new BrowserEvidenceSettings(false, false, false), StoreArtifact = (k, b, c) => Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null)) });
-            var none = await noEvidence.RunAsync(quiet, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
-            Assert.False(none.IsOk);
-            Assert.Null(none.Data?["evidence"]); // screenshotOnFailure off in the revision: nothing is recorded
+            Assert.False(failed.IsOk);
+            var evidence = Assert.Single(failed.Data!["evidence"]!.AsArray());
+            Assert.True(Guid.TryParse(evidence!.GetValue<string>(), out _));
+            var image = Assert.Single(stored.Where(s => s.Kind == BrowserArtifactKind.Png)).Content;
+            Assert.True(image.Length > 100 && image[0] == 0x89 && image[1] == 0x50);
+            images.Add(image);
         }
+
+        Assert.Equal(images[0], images[1]); // the typed value is masked: nothing of it is in the picture
+
+        // with screenshotOnFailure off in the revision nothing is recorded
+        var quiet = await harness.OpenAsync("/login", hooks: new BrowserSessionHooks { Evidence = new BrowserEvidenceSettings(false, false, false), StoreArtifact = (k, b, c) => Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null)) });
+        var none = await harness.RunAsync(quiet, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
+        Assert.False(none.IsOk);
+        Assert.Null(none.Data?["evidence"]);
+    }
+
+    /// <summary>S14: with screenshotPerStep on, the SUCCESSFUL secure type_into step carries an evidence id, and the per-step image of two sessions typing different secrets is byte-identical (the typed field is masked).</summary>
+    [LiveFact]
+    public async Task PerStepScreenshotAfterSecureTypingIsMasked()
+    {
+        await using var harness = _fixture.NewHarness();
+        var images = new List<byte[]>();
+        foreach (var secret in new[] { "S3cr3t-STEP-AAAAAAAA", "Different-STEP-BBBBBBBBBB" })
+        {
+            var stored = new List<(BrowserArtifactKind Kind, byte[] Content)>();
+            var hooks = new BrowserSessionHooks
+            {
+                Evidence = new BrowserEvidenceSettings(false, true, false),
+                StoreArtifact = (kind, bytes, ct) =>
+                {
+                    stored.Add((kind, bytes));
+                    return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
+                },
+            };
+            var session = await harness.OpenAsync("/login", hooks: hooks);
+            var before = stored.Count;
+
+            var result = await harness.RunAsync(session, Secure("#pw", secret, "password", harness.Audit));
+
+            Assert.True(result.IsOk, result.ErrorCode);
+            var evidence = Assert.Single(result.Data!["evidence"]!.AsArray());
+            Assert.True(Guid.TryParse(evidence!.GetValue<string>(), out _));
+            var step = Assert.Single(stored.Skip(before));
+            Assert.Equal(BrowserArtifactKind.Png, step.Kind);
+            images.Add(step.Content);
+        }
+
+        Assert.Equal(images[0], images[1]);
     }
 
     /// <summary>BE-C31: when the mask cannot be built the failure screenshot is SKIPPED (screenshotSkipped, nothing stored) and an explicit take_screenshot fails; there is no unmasked fallback.</summary>

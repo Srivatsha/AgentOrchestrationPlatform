@@ -6,7 +6,9 @@
 //      pure SecureTextGuard decide; a refusal is audited (best effort) and nothing is typed;
 //   3. stop and store the trace chunk (tracing stays off for the rest of the session), mark the element secure (masking and read-back refusal);
 //   4. write the REQUIRED audit; a failure refuses the step and nothing is typed;
-//   5. fill the SAME handle (a navigation after step 2 detaches it, so the value can never land on another document), then clear the holder.
+//   5. fill the SAME handle (a navigation after step 2 detaches it, so the value can never land on another document), then clear the holder, then check (without reading the value)
+//      that the element is the active element and holds as many characters as were typed; a mismatch fails ACTION_FAILED and is audited.
+// Frame origins are the BROWSER-reported frame URLs (a page script can overwrite self.origin, so it is only an additional AND check).
 // The value is revealed only in step 5, held in one local string for the one call, never logged, never put in a result, an exception text or a span.
 // Uploads attach files the runtime resolved from THIS run's artifacts: they are written to a random folder under the session profile, set on the file input after the
 // REQUIRED audit, and the folder is deleted in finally (BE-C43).
@@ -84,6 +86,7 @@ internal sealed partial class PlaywrightBrowserSession
         }
 
         var text = command.Secret.Reveal();
+        var typedLength = text.Length;
         try
         {
             await handle.FillAsync(text, new ElementHandleFillOptions { Timeout = command.TimeoutMs }).ConfigureAwait(false);
@@ -94,7 +97,30 @@ internal sealed partial class PlaywrightBrowserSession
             command.Secret.Clear();
         }
 
+        if (!await FillLandedAsync(handle, typedLength).ConfigureAwait(false))
+        {
+            _logger.LogWarning("Browser session {Session}: the secure text did not land in the focused element as expected; the step fails.", _request.SessionLabel);
+            await TryRefusedAsync(command, BrowserErrorCodes.ActionFailed, host, ct).ConfigureAwait(false);
+            return BrowserCommandResult.Fail(BrowserErrorCodes.ActionFailed);
+        }
+
         return await FinishActionAsync(checkedPage, command.Wait, command.TimeoutMs, refusalsBefore, new JsonObject { ["succeeded"] = true }).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks, without reading the value, that the secure fill landed: the element is its document's active element and holds exactly as many characters as were typed.</summary>
+    /// <param name="handle">The element that was filled.</param>
+    /// <param name="typedLength">The number of characters typed.</param>
+    /// <returns>False on a mismatch (a page that moved focus or rewrote the field); true when it matched or could not be checked because the document was replaced.</returns>
+    private async Task<bool> FillLandedAsync(IElementHandle handle, int typedLength)
+    {
+        try
+        {
+            return await handle.EvaluateAsync<bool>("(el, n) => el === el.ownerDocument.activeElement && typeof el.value === 'string' && el.value.length === n", typedLength).ConfigureAwait(false);
+        }
+        catch (PlaywrightException)
+        {
+            return true; // the document was replaced after the fill (a navigation): nothing to compare
+        }
     }
 
     /// <summary>Calls the best-effort refusal audit; a failure is logged by type and never changes the refusal.</summary>
@@ -110,8 +136,14 @@ internal sealed partial class PlaywrightBrowserSession
         }
     }
 
-    /// <summary>Reads the page facts for the guard: the real origin of every frame up to the main frame, the element's own origin and its kind.</summary>
+    /// <summary>Reads the page facts for the guard: the browser-reported origin of every frame up to the main frame, the element's own origin and its kind.</summary>
     /// <returns>The facts, or null when an origin could not be read (the caller refuses).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Each frame's origin comes from the URL the BROWSER reports for that frame (frame.Url, normalised); a page script cannot change it (it can overwrite self.origin, so that is never the source).
+    /// 2. The element's origin comes from its owner frame's URL (or the page URL for a top-level element).
+    /// 3. self.origin is read as an additional AND check: when it differs from the URL-derived origin the origin becomes "null" (refused).
+    /// </remarks>
     private static async Task<SecureTextPageFacts?> ReadSecureFactsAsync(IElementHandle handle, IFrame? owner, string topUrl)
     {
         try
@@ -123,8 +155,11 @@ internal sealed partial class PlaywrightBrowserSession
             }
 
             var element = await handle.EvaluateAsync<JsonElement>(ElementFactsScript).ConfigureAwait(false);
+            var urlOrigin = UrlOrigin(owner?.Url ?? topUrl);
+            var selfOrigin = element.GetProperty("origin").GetString() ?? "null";
+            var elementOrigin = string.Equals(urlOrigin, selfOrigin, StringComparison.Ordinal) ? urlOrigin : "null";
             return new SecureTextPageFacts(
-                topUrl, origins, element.GetProperty("origin").GetString() ?? "null", element.GetProperty("tag").GetString() ?? string.Empty, (element.GetProperty("type").GetString() ?? string.Empty).ToLowerInvariant(),
+                topUrl, origins, elementOrigin, element.GetProperty("tag").GetString() ?? string.Empty, (element.GetProperty("type").GetString() ?? string.Empty).ToLowerInvariant(),
                 element.GetProperty("editable").GetBoolean(), element.GetProperty("disabled").GetBoolean(), element.GetProperty("hidden").GetBoolean());
         }
         catch (PlaywrightException)
@@ -133,18 +168,29 @@ internal sealed partial class PlaywrightBrowserSession
         }
     }
 
-    /// <summary>Evaluates self.origin inside a frame (the browser's own answer; "null" for an opaque origin).</summary>
+    /// <summary>The origin text of a browser-reported URL, or "null" when it is not an http(s) URL with a name host (about:, blob:, data:, address literals).</summary>
+    /// <param name="url">The URL the browser reported for a frame or page.</param>
+    private static string UrlOrigin(string url) =>
+        BrowserUrlNormaliser.TryNormaliseUrl(url, out var normalised) && normalised.Host.Kind == HostKind.Name ? SecureTextGuard.OriginOf(normalised) : "null";
+
+    /// <summary>The origin of one frame: from the browser-reported frame URL, confirmed by self.origin (an additional check only).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Derive the origin from frame.Url; "null" when it is not an http(s) name URL.
+    /// 2. Evaluate self.origin in the frame; when it is not exactly the URL-derived origin (a spoof or a sandboxed document) the answer is "null".
+    /// </remarks>
     private static async Task<string> OriginOfFrameAsync(IFrame frame)
     {
-        // about:blank, about:srcdoc, blob: and data: documents are never acceptable (BE-C19): they inherit or invent an origin the URL does not show.
-        if (!frame.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !frame.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        var urlOrigin = UrlOrigin(frame.Url);
+        if (urlOrigin == "null")
         {
             return "null";
         }
 
         try
         {
-            return await frame.EvaluateAsync<string>("() => self.origin").ConfigureAwait(false) ?? "null";
+            var self = await frame.EvaluateAsync<string>("() => self.origin").ConfigureAwait(false);
+            return string.Equals(self, urlOrigin, StringComparison.Ordinal) ? urlOrigin : "null";
         }
         catch (PlaywrightException)
         {

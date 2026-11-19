@@ -216,18 +216,37 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         }
     }
 
+    /// <summary>The names of the engine's own profile folders: "p" and 32 lower-case hex digits (see OpenAsync).</summary>
+    private static readonly System.Text.RegularExpressions.Regex ProfileFolderName = new("^p[0-9a-f]{32}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Tells whether a folder name is one of the engine's own profile folders.</summary>
+    /// <param name="name">The folder name (no path).</param>
+    /// <returns>True for "p" followed by 32 lower-case hex digits.</returns>
+    public static bool IsProfileFolderName(string name) => ProfileFolderName.IsMatch(name);
+
     /// <summary>Deletes every leftover profile folder under the work root (BE-C42). Called at Runner start, before any session exists.</summary>
     /// <returns>The number of folders deleted.</returns>
+    /// <exception cref="InvalidOperationException">The work root is a filesystem root (a misconfiguration the Runner refuses to start with).</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse a work root that is a filesystem root (nothing is deleted).
+    /// 2. Delete only direct sub-folders whose name matches the engine's own profile pattern; any other folder or file is left alone.
+    /// </remarks>
     public int PurgeWorkRoot()
     {
         var root = WorkRoot;
+        if (string.Equals(Path.GetPathRoot(root)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The browser work root must not be a filesystem root.");
+        }
+
         if (!Directory.Exists(root))
         {
             return 0;
         }
 
         var deleted = 0;
-        foreach (var folder in Directory.EnumerateDirectories(root, "p*"))
+        foreach (var folder in Directory.EnumerateDirectories(root).Where(f => IsProfileFolderName(Path.GetFileName(f))))
         {
             if (DeleteProfile(folder, attempts: 1))
             {
@@ -268,7 +287,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
 
         DeleteProfile(entry.ProfileDirectory);
         await _audit.ClosedAsync(new BrowserSessionClosed(
-            entry.Binding.TenantId, entry.Binding.RunId, entry.Binding.ConnectionId, entry.LogLabel, reason, (long)(DateTime.UtcNow - entry.OpenedUtc).TotalMilliseconds, pages, entry.Observer.RefusedTotal)).ConfigureAwait(false);
+            entry.Binding.TenantId, entry.Binding.ProjectId, entry.Binding.RunId, entry.Binding.ConnectionId, entry.LogLabel, reason, (long)(DateTime.UtcNow - entry.OpenedUtc).TotalMilliseconds, pages, entry.Observer.RefusedTotal)).ConfigureAwait(false);
     }
 
     /// <summary>Deletes a profile folder, retrying briefly while the browser releases its files.</summary>

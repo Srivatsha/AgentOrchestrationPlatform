@@ -56,9 +56,13 @@ public sealed class RecordingAudit : IBrowserSessionAudit
         return Task.CompletedTask;
     }
 
+    /// <summary>The close records in order (the project, reason and ids of each).</summary>
+    public ConcurrentQueue<BrowserSessionClosed> ClosedRecords { get; } = new();
+
     /// <inheritdoc/>
     public Task ClosedAsync(BrowserSessionClosed record)
     {
+        ClosedRecords.Enqueue(record);
         Add("closed", record.Reason + "|" + record.HandlePrefix);
         return Task.CompletedTask;
     }

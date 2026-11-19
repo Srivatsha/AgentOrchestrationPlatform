@@ -34,8 +34,8 @@ public sealed class FakeCatalog : IConnectorDefinitionStore, IConnectionStore
     /// <summary>The connection id.</summary>
     public Guid ConnectionId { get; } = Guid.NewGuid();
 
-    /// <summary>The active revision id.</summary>
-    public Guid RevisionId { get; } = Guid.NewGuid();
+    /// <summary>The active revision id (a test changes it to simulate a new revision being activated).</summary>
+    public Guid RevisionId { get; set; } = Guid.NewGuid();
 
     /// <summary>The definition version status (Published by default).</summary>
     public string VersionStatus { get; set; } = "Published";
@@ -150,6 +150,9 @@ public sealed class FakeBrowserSession : IBrowserSession
 
     /// <summary>True after CloseAsync.</summary>
     public bool Closed { get; private set; }
+
+    /// <summary>The page URL the session reports (null means unknown, so the runtime skips the pre-lease host check).</summary>
+    public string? CurrentUrl { get; set; }
 
     /// <inheritdoc/>
     public int PageCount => 1;
