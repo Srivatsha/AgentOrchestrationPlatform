@@ -5,6 +5,7 @@
 // a submitted value that could be a secret (a secret-like JSON key is reported by a masked path only).
 
 using System.Text.Json;
+using AgentPlatform.AgentContracts;
 using System.Text.RegularExpressions;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
@@ -20,10 +21,16 @@ public sealed class CatalogValidation
     private static readonly Regex PointerPattern = new("^[A-Za-z0-9_.:/-]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     private readonly AgentCatalogLimits _limits;
+    private readonly IJsonSchemaValidator _schemas;
 
     /// <summary>Creates the validator over the configured limits.</summary>
     /// <param name="limits">The configured bounds.</param>
-    public CatalogValidation(AgentCatalogLimits limits) => _limits = limits;
+    /// <param name="schemas">The JSON Schema validator used for an agent version's input and output schemas (null: the shared BCL validator).</param>
+    public CatalogValidation(AgentCatalogLimits limits, IJsonSchemaValidator? schemas = null)
+    {
+        _limits = limits;
+        _schemas = schemas ?? JsonSchemaValidator.Default;
+    }
 
     /// <summary>Validates a create-agent request.</summary>
     /// <param name="request">The request.</param>
@@ -114,7 +121,104 @@ public sealed class CatalogValidation
         }
 
         ValidateCaps(draft.MaxToolCallsPerResponse, draft.MaxToolCallsPerNode, tenantMaximum, errors);
+
+        var schemaProblems = ContractSchemaProblems(draft);
+        if (schemaProblems.Count > 0)
+        {
+            // One coded 400 that lists every problem (schema problems with their masked paths, then the other draft problems under the root path).
+            var details = schemaProblems.Concat(errors.Select(e => new ValidationDetail("DRAFT_INVALID", "$", e))).ToList();
+            throw new AgentCatalogValidationException("AGENT_SCHEMA_INVALID", details);
+        }
+
         Throw(errors);
+    }
+
+    /// <summary>The error code for a contract schema that is not a schema this platform can enforce.</summary>
+    public const string SchemaInvalidCode = "SCHEMA_INVALID";
+
+    /// <summary>The error code for a contract schema that looks like it holds a secret.</summary>
+    public const string SchemaSecretCode = "SCHEMA_SECRET_LIKE";
+
+    /// <summary>The error code for an input schema whose top level is not an object.</summary>
+    public const string SchemaRootCode = "SCHEMA_ROOT_NOT_OBJECT";
+
+    /// <summary>Checks an agent version's optional input and output schemas (ADR 0002).</summary>
+    /// <param name="draft">The draft content.</param>
+    /// <returns>The coded problems with masked paths; empty when both schemas are absent or acceptable.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. A null schema is fine (a schema-less agent). A blank one is refused.
+    /// 2. The secret-content rule runs first: a secret-looking key or value is reported by masked path only and ends the check of that schema.
+    /// 3. The schema must be acceptable to the JSON Schema validator: valid JSON within the size and depth caps, supported keywords only, local references only, safe patterns.
+    /// 4. The input schema must describe an object at its top level (type object), because the agent's input is a set of named fields.
+    /// </remarks>
+    private IReadOnlyList<ValidationDetail> ContractSchemaProblems(AgentDraft draft)
+    {
+        var details = new List<ValidationDetail>();
+        foreach (var (field, json, mustBeObject) in new[]
+        {
+            ("InputSchemaJson", draft.InputSchemaJson, true),
+            ("OutputSchemaJson", draft.OutputSchemaJson, false),
+        })
+        {
+            if (json is null)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                details.Add(new ValidationDetail(SchemaInvalidCode, field, "The schema must be omitted or a JSON Schema, not blank."));
+                continue;
+            }
+
+            var secretPaths = SecretLikeContent.FindPaths(json);
+            if (secretPaths.Count > 0)
+            {
+                details.AddRange(secretPaths.Take(5).Select(p => new ValidationDetail(
+                    SchemaSecretCode, field + p.TrimStart('$'), "A schema must not contain secrets; this looks like one. Reference a credential scope on a tool instead.")));
+                continue;
+            }
+
+            var problems = _schemas.ValidateSchemaDocument(json);
+            if (problems.Count > 0)
+            {
+                details.AddRange(problems.Take(5).Select(p => new ValidationDetail(SchemaInvalidCode, field + p.Path.TrimStart('$'), p.Message)));
+                continue;
+            }
+
+            if (!IsObjectRoot(json))
+            {
+                details.Add(new ValidationDetail(SchemaInvalidCode, field, "A schema must be a JSON object (a bare true or false is not stored)."));
+                continue;
+            }
+
+            if (mustBeObject && !DeclaresObjectRoot(json))
+            {
+                details.Add(new ValidationDetail(SchemaRootCode, field, "An input schema must describe an object: declare \"type\": \"object\" at the top level, with the input fields under \"properties\"."));
+            }
+        }
+
+        return details;
+    }
+
+    /// <summary>True when the schema text is a JSON object (the database column accepts only an object or array).</summary>
+    /// <param name="json">A schema already known to be valid.</param>
+    private static bool IsObjectRoot(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.ValueKind == JsonValueKind.Object;
+    }
+
+    /// <summary>True when the schema's top level declares <c>"type": "object"</c>.</summary>
+    /// <param name="json">A schema already known to be valid.</param>
+    private static bool DeclaresObjectRoot(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.ValueKind == JsonValueKind.Object
+            && document.RootElement.TryGetProperty("type", out var type)
+            && type.ValueKind == JsonValueKind.String
+            && type.GetString() == "object";
     }
 
     /// <summary>Adds an error for each tool-call cap that is out of range, misordered, or above the tenant maximum.</summary>

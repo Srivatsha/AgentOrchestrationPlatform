@@ -16,6 +16,7 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 public sealed class AgentContractSchemasSqlTests
 {
     private const string InputSchema = "{\"type\":\"object\",\"properties\":{\"invoiceId\":{\"type\":\"string\"}},\"required\":[\"invoiceId\"]}";
+    private const string MinimalInput = "{\"type\":\"object\"}";
     private const string OutputSchema = "{\"type\":\"object\",\"properties\":{\"total\":{\"type\":\"number\"}}}";
 
     /// <summary>Creates a tenant, a user, an agent and one Draft version that omits the schema columns.</summary>
@@ -121,10 +122,10 @@ public sealed class AgentContractSchemasSqlTests
         Assert.Equal(InputSchema, draft!.InputSchemaJson);
         Assert.Equal(OutputSchema, draft.OutputSchemaJson);
 
-        var resaved = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { InputSchemaJson = "{}", OutputSchemaJson = null }, default);
+        var resaved = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { InputSchemaJson = MinimalInput, OutputSchemaJson = null }, default);
         Assert.Equal(versionId, resaved);
         var again = await author.AgentReader.GetVersionAsync(tenantId, versionId, default);
-        Assert.Equal("{}", again!.InputSchemaJson);
+        Assert.Equal(MinimalInput, again!.InputSchemaJson);
         Assert.Null(again.OutputSchemaJson);
 
         await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft() with { InputSchemaJson = InputSchema, OutputSchemaJson = OutputSchema }, default);

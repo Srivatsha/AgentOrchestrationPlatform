@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
+    <!-- Agent contracts (ADR 0002): the JSON Schema subset validator, a pure BCL library that references nothing. -->
+    <ProjectReference Include="..\..\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj" />
     <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <!-- The connector authoring services use the shared manifest validator (a pure Application library, build-connector-framework). -->
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
