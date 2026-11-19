@@ -144,6 +144,8 @@ document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { do
         app.MapGet("/login-redirect", () => Results.Redirect("http://other.test:7801/login"));
         app.MapGet("/login-inner", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\"><input id=\"user\" type=\"text\">" + InputBeacon, "Inner"));
         app.MapGet("/login-frame", () => Html("<iframe id=\"x\" src=\"http://frame.test:7801/login-inner\" width=\"300\" height=\"80\"></iframe><input id=\"top-pw\" type=\"password\">" + InputBeacon, "LoginFrame"));
+        app.MapGet("/login-blur", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\" oninput=\"this.blur()\">" + InputBeacon, "LoginBlur")); // moves focus away as soon as it receives input
+        app.MapGet("/login-mask", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\" oninput=\"this.value = this.value.slice(0, 2)\">" + InputBeacon, "LoginMask")); // rewrites the value it received
         app.MapGet("/login-inner-spoof", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\"><span id=\"o\"></span><script>self.origin = 'http://allowed.test:7801'; document.getElementById('o').textContent = self.origin;</script>" + InputBeacon, "InnerSpoof"));
         app.MapGet("/login-frame-spoof", () => Html("<iframe id=\"x\" src=\"http://frame.test:7801/login-inner-spoof\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginFrameSpoof"));
         app.MapGet("/login-same-frame", () => Html("<iframe id=\"x\" src=\"/login-inner\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSameFrame"));
@@ -252,7 +254,7 @@ open.onsuccess = () => { const tx = open.result.transaction('s', 'readwrite'); t
         app.MapGet("/probe-markup", (string t) => Html(
             $"<link rel=\"dns-prefetch\" href=\"//blocked.test\"><link rel=\"preconnect\" href=\"http://blocked.test:7801\"><link rel=\"prefetch\" href=\"http://blocked.test:7801/secret\">" +
             $"<link rel=\"prerender\" href=\"http://blocked.test:7801/secret\"><link rel=\"preconnect\" href=\"{WebUtility.HtmlEncode(t)}\"><link rel=\"prefetch\" href=\"{WebUtility.HtmlEncode(t)}/x\">" +
-            "<script type=\"speculationrules\">{\"prefetch\":[{\"source\":\"list\",\"urls\":[\"http://127.0.0.1:7817/\"]}]}</script><span id=\"s\">markup</span>", "Markup"));
+            "<script type=\"speculationrules\">{\"prefetch\":[{\"source\":\"list\",\"urls\":[\"http://127.0.0.1:7817/\"]}]}</script><script>fetch('http://allowed.test:7801/api/ping').catch(() => 0); fetch('http://blocked.test:7801/secret').catch(() => 0);</script><span id=\"s\">markup</span>", "Markup"));
     }
 
     private void Hit(string name)

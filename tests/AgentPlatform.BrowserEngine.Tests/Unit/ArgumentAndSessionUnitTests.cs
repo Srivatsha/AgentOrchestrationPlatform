@@ -314,7 +314,7 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.Equal("http://127.0.0.1:5555", options.Proxy.Server);
         var allowedSet = new HashSet<string>
         {
-            "Headless", "ChromiumSandbox", "Args", "Proxy", "AcceptDownloads", "DownloadsPath", "IgnoreHTTPSErrors", "BypassCSP", "JavaScriptEnabled", "ServiceWorkers", "Permissions", "ViewportSize", "Timeout",
+            "Headless", "ChromiumSandbox", "Args", "Env", "Proxy", "AcceptDownloads", "DownloadsPath", "IgnoreHTTPSErrors", "BypassCSP", "JavaScriptEnabled", "ServiceWorkers", "Permissions", "ViewportSize", "Timeout",
         };
         foreach (var property in options.GetType().GetProperties())
         {

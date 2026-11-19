@@ -171,12 +171,14 @@ public sealed class EgressProxyTests
     public async Task PrefetchAndPreconnectDoNotLeak()
     {
         await using var harness = _fixture.NewHarness();
+        var pingsBefore = harness.Site.Hits("ping");
         var session = await harness.OpenAsync("/probe-markup?t=" + Uri.EscapeDataString("http://127.0.0.1:7813"));
         await Task.Delay(3000);
+        Assert.True(harness.Site.Hits("ping") > pingsBefore, "control: the page's own fetch to the allowed host went through the proxy");
+        Assert.True(session.Observer.RefusedTotal > 0, "control: the page's fetch to the blocked host was seen and refused by the proxy");
         Assert.Equal(0, harness.Canaries.TotalLoopbackTcp);
         Assert.Equal(0, harness.Resolver.Calls("blocked.test"));
         Assert.DoesNotContain("blocked.test:7801", harness.Site.RequestedHosts);
-        Assert.NotNull(session);
     }
 
     /// <summary>BE-C04: an idle browser opens no outbound connection at all.</summary>

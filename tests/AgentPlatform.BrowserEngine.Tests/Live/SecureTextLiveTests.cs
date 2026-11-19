@@ -166,6 +166,37 @@ public sealed class SecureTextLiveTests
         Assert.DoesNotContain(harness.Audit.Events, e => e.Event == "secure_text.used");
     }
 
+    /// <summary>S11: after the fill the engine checks (without reading the value) that the field is still the active element and holds as many characters as were typed; a page that moves focus or rewrites the field fails the step ACTION_FAILED and the failure is audited, with no value anywhere.</summary>
+    /// <param name="path">The test page.</param>
+    [LiveTheory]
+    [InlineData("/login-blur")]
+    [InlineData("/login-mask")]
+    public async Task FillThatDidNotLandFailsAndIsAudited(string path)
+    {
+        const string secret = "S3cr3t-NOLAND-0123456789";
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync(path);
+
+        var result = await harness.RunAsync(session, Secure("#pw", secret, "password", harness.Audit));
+
+        Assert.Equal(BrowserErrorCodes.ActionFailed, result.ErrorCode);
+        Assert.Contains(harness.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.ActionFailed, StringComparison.Ordinal));
+        Assert.DoesNotContain(secret, harness.Audit.Text + harness.Logs.Text + _fixture.Logs.Text + (result.Data?.ToJsonString() ?? string.Empty), StringComparison.Ordinal);
+    }
+
+    /// <summary>S11 (control): a normal page passes the landing check and the step succeeds.</summary>
+    [LiveFact]
+    public async Task FillThatLandedSucceeds()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/login");
+
+        var result = await harness.RunAsync(session, Secure("#pw", "S3cr3t-LANDED-0123456789", "password", harness.Audit));
+
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.DoesNotContain(harness.Audit.Events, e => e.Detail.EndsWith(BrowserErrorCodes.ActionFailed, StringComparison.Ordinal));
+    }
+
     /// <summary>BE-C19 (g): a page that navigates itself away right after the element was resolved never receives the value: the fill fails or lands on the allowed page only.</summary>
     [LiveFact]
     public async Task PageNavigatingAwayNeverReceivesTheValue()
@@ -446,6 +477,35 @@ public sealed class SecureTextLiveTests
 
     // ---------------------------------------------------------------- BE-C30
 
+    /// <summary>S21: the trace is stopped and stored before the audit, so even a secure step that then fails (the audit cannot be written) carries the trace artifact id as traceRef.</summary>
+    [LiveFact]
+    public async Task TraceRefIsReportedWhenTheSecureStepFails()
+    {
+        await using var harness = _fixture.NewHarness();
+        Guid? traceId = null;
+        var hooks = new BrowserSessionHooks
+        {
+            Evidence = new BrowserEvidenceSettings(false, false, true),
+            StoreArtifact = (kind, bytes, ct) =>
+            {
+                var id = Guid.NewGuid();
+                if (kind == BrowserArtifactKind.TraceZip)
+                {
+                    traceId = id;
+                }
+
+                return Task.FromResult(new BrowserEvidenceResult(id, null));
+            },
+        };
+        var session = await harness.OpenAsync("/login", hooks: hooks);
+
+        var result = await harness.RunAsync(session, Secure("#pw", "S3cr3t-TRACEFAIL-0123456789", "password", harness.Audit, failAudit: true));
+
+        Assert.Equal(BrowserErrorCodes.AuditFailed, result.ErrorCode);
+        Assert.NotNull(traceId);
+        Assert.Equal(traceId!.Value.ToString("D"), result.Data!["traceRef"]!.GetValue<string>());
+    }
+
     /// <summary>BE-C30: with the trace on, the chunk is stopped and stored before the first secure typing and never restarts; no entry of the stored trace holds the marker, and nothing is stored after the typing.</summary>
     [LiveFact]
     public async Task SecureTypingEndsTracing()
@@ -453,13 +513,20 @@ public sealed class SecureTextLiveTests
         const string marker = "BEMARK-TRACE-0123456789ABCDEF";
         await using var harness = _fixture.NewHarness();
         var stored = new List<(BrowserArtifactKind Kind, byte[] Content)>();
+        var traceIds = new List<Guid>();
         var hooks = new BrowserSessionHooks
         {
             Evidence = new BrowserEvidenceSettings(false, false, true),
             StoreArtifact = (kind, bytes, ct) =>
             {
                 stored.Add((kind, bytes));
-                return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
+                var id = Guid.NewGuid();
+                if (kind == BrowserArtifactKind.TraceZip)
+                {
+                    traceIds.Add(id);
+                }
+
+                return Task.FromResult(new BrowserEvidenceResult(id, null));
             },
         };
         var session = await harness.OpenAsync("/login", hooks: hooks);
@@ -467,9 +534,11 @@ public sealed class SecureTextLiveTests
         await harness.RunAsync(session, new NavigateCommand("http://allowed.test:7801/login", LoadWait.Complete, 10_000));
         Assert.Empty(stored);
 
-        Assert.True((await harness.RunAsync(session, Secure("#pw", marker, "password", harness.Audit))).IsOk);
+        var typed = await harness.RunAsync(session, Secure("#pw", marker, "password", harness.Audit));
+        Assert.True(typed.IsOk);
         var traces = stored.Where(s => s.Kind == BrowserArtifactKind.TraceZip).ToList();
         Assert.Single(traces);
+        Assert.Equal(traceIds.Single().ToString("D"), typed.Data!["traceRef"]!.GetValue<string>()); // S21: the step that ended the tracing carries the trace artifact id
 
         await harness.RunAsync(session, new ClickCommand(SessionHarness.T("#go"), false, "left", Array.Empty<string>(), 5_000, LoadWait.None));
         await harness.RunAsync(session, new NavigateCommand("http://allowed.test:7801/blank", LoadWait.Complete, 10_000));

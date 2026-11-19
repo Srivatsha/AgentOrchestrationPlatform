@@ -293,8 +293,11 @@ public sealed class BrowserToolRuntimeTests
         Directory.CreateDirectory(Path.Combine(root, "p" + Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(Path.Combine(root, "p" + Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(Path.Combine(root, "keep-me"));
+        Directory.CreateDirectory(Path.Combine(root, "pictures")); // starts with p but is not the engine's profile pattern (S8)
+        Directory.CreateDirectory(Path.Combine(root, "p" + Guid.NewGuid().ToString("N").ToUpperInvariant()));
         Assert.Equal(2, h.Sessions.PurgeWorkRoot());
-        Assert.Single(Directory.GetDirectories(root));
+        Assert.Equal(3, Directory.GetDirectories(root).Length);
+        Assert.True(Directory.Exists(Path.Combine(root, "pictures")) && Directory.Exists(Path.Combine(root, "keep-me")));
         Directory.Delete(root, true);
     }
 

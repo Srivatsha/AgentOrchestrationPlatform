@@ -28,6 +28,8 @@
     <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
+    <!-- The marker sweep writes the Runner's real audit rows (RunnerBrowserAudit over AddPlatformAuditing). -->
+    <ProjectReference Include="..\..\src\Audit\AgentPlatform.Audit.Infrastructure\AgentPlatform.Audit.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +44,8 @@
     <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <!-- The marker sweep proves the secret is in no NLog output (the platform logs through NLog behind ILogger). -->
+    <PackageReference Include="NLog.Extensions.Logging" Version="6.2.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
     <PackageReference Include="System.Text.Json" Version="8.0.5" />

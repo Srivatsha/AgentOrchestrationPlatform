@@ -246,7 +246,10 @@ public sealed class RuntimeHarness
     /// <param name="configure">Changes the engine options, or null.</param>
     /// <param name="environment">The environment variables the registration check reads (null means none set).</param>
     /// <param name="engine">The engine to use, or null for a new fake one.</param>
-    public RuntimeHarness(Func<BrowserEngineOptions, BrowserEngineOptions>? configure = null, IReadOnlyDictionary<string, string>? environment = null, IBrowserEngine? engine = null, long freeMemoryMegabytes = long.MaxValue)
+    /// <param name="freeMemoryMegabytes">The free memory the launch floor sees.</param>
+    /// <param name="audit">The audit seam the services use instead of the recording one (a test that writes real audit rows), or null.</param>
+    /// <param name="extraLogProvider">An extra logger provider (for example NLog) every component also logs to, or null.</param>
+    public RuntimeHarness(Func<BrowserEngineOptions, BrowserEngineOptions>? configure = null, IReadOnlyDictionary<string, string>? environment = null, IBrowserEngine? engine = null, long freeMemoryMegabytes = long.MaxValue, IBrowserSessionAudit? audit = null, ILoggerProvider? extraLogProvider = null)
     {
         Options = new BrowserEngineOptions { Enabled = true, WorkRoot = Path.Combine(Path.GetTempPath(), "be-rt-" + Guid.NewGuid().ToString("N")), AllowedPorts = new[] { 7801 } };
         if (configure is not null)
@@ -256,15 +259,23 @@ public sealed class RuntimeHarness
 
         Engine = engine ?? new FakeBrowserEngine();
         Logs = new CapturingLoggerProvider();
-        var factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs));
+        var factory = LoggerFactory.Create(b =>
+        {
+            b.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs);
+            if (extraLogProvider is not null)
+            {
+                b.AddProvider(extraLogProvider);
+            }
+        });
+        var auditSeam = audit ?? Audit;
         Registry = new BrowserSessionRegistry();
         Sessions = new BrowserSessionService(
             Engine, new TestHostResolver(), TestClassifier.Instance, Registry, new BrowserCapacityLimiter(Options, Registry), Options, new BrowserEnvironment("Test"),
-            Audit, factory.CreateLogger<BrowserSessionService>(), new FixedMemoryProbe(freeMemoryMegabytes));
+            auditSeam, factory.CreateLogger<BrowserSessionService>(), new FixedMemoryProbe(freeMemoryMegabytes));
         Registration = new BrowserEngineRegistration(Engine, Options, name => environment is not null && environment.TryGetValue(name, out var value) ? value : null, factory.CreateLogger<BrowserEngineRegistration>());
         Runtime = new BrowserToolRuntime(
             Catalog, Catalog, Attribution, Sessions, Registration, Evidence, Sink, Options, new BrowserEnvironment("Test"),
-            new BrowserOperatorHosts(new[] { "allowed.test", "other.test", ".sub.test" }), Audit, factory.CreateLogger<BrowserToolRuntime>(), Leaser, DeliveryAudit, Uploads);
+            new BrowserOperatorHosts(new[] { "allowed.test", "other.test", ".sub.test" }), auditSeam, factory.CreateLogger<BrowserToolRuntime>(), Leaser, DeliveryAudit, Uploads);
     }
 
     /// <summary>The options.</summary>

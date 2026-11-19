@@ -29,6 +29,19 @@ public sealed class LiveFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A theory that needs the real browsers (skipped when they are missing unless AGENTPLATFORM_REQUIRE_LIVE=1).</summary>
+public sealed class LiveTheoryAttribute : TheoryAttribute
+{
+    /// <summary>Creates the attribute; sets Skip when the browsers are missing and live tests are not required.</summary>
+    public LiveTheoryAttribute()
+    {
+        if (!LiveSupport.BrowsersInstalled)
+        {
+            Skip = LiveSupport.RequireLive ? null : "Chromium is not installed (set AGENTPLATFORM_REQUIRE_LIVE=1 to make this a failure).";
+        }
+    }
+}
+
 /// <summary>A live fact that needs Windows (a job-object containment test): on another platform it is SKIPPED with a reason, never a silent pass.</summary>
 public sealed class WindowsLiveFactAttribute : FactAttribute
 {

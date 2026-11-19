@@ -70,8 +70,7 @@ public sealed class SessionLifecycleAndIsolationTests
             var session = await harness.OpenAsync("/sw");
             await Task.Delay(800);
             var state = (await harness.RunAsync(session, Text("#sw"))).Data!["text"]!.GetValue<string>();
-            Assert.NotEqual("registered", state);
-            Assert.NotEqual("pending", state);
+            Assert.Contains(state, new[] { "rejected", "absent" });
         }
     }
 
