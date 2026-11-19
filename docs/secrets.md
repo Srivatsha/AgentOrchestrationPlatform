@@ -58,7 +58,7 @@ Values under `Secrets:Development:<logical name>` (user secrets), for example `d
 
 ### The Credential Broker
 
-The Broker uses the same adapters on a separate path. Put overrides under `Secrets:Broker:<adapter>` (for example `Secrets:Broker:HashiCorp:PathPrefix=broker-credentials`, or its own `Role`). HashiCorp issues and revokes dynamic leases (`LeaseMount`); Azure and Conjur hold each credential as `credentials/<target>/<scope>`. The in-memory backend runs only in Development.
+The Broker uses the same adapters on a separate path. Put overrides under `Secrets:Broker:<adapter>` (for example `Secrets:Broker:HashiCorp:PathPrefix=broker-credentials`, or its own `Role`). HashiCorp issues and revokes dynamic leases (`LeaseMount`) from the role `t<tenant id, 32 hex digits>_<target>_<scope>`; Azure and Conjur hold each credential as `credentials/<tenant id>/<target>/<scope>` (build-connector-credentials: every name carries the tenant, so two tenants never share a credential even with the same scope name). Target and scope are lower-cased and must each be one segment of letters, digits and inner hyphens, at most 40 characters; anything else is refused with no vault call. A credential stored under the old name `credentials/<target>/<scope>` is no longer read: move it to the tenant-bound name. The in-memory backend runs only in Development.
 
 ## Logical names
 
