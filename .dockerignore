@@ -11,7 +11,8 @@ obj/
 .git/
 .github/
 planning/
-docs/
+docs/*
+!docs/connectors
 infra/
 scripts/*
 !scripts/install-browsers.sh

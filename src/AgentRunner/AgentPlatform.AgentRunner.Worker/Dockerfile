@@ -24,6 +24,8 @@ WORKDIR /src
 # The host references several component projects, so the whole src tree is copied before restore.
 COPY AgentOrchestrationPlatform.sln ./
 COPY src/ src/
+# AgentPlatform.AgentToolkit.Application embeds docs/connectors/connector-manifest.schema.json (..\..\..\docs\connectors from its project folder).
+COPY docs/connectors/ docs/connectors/
 
 RUN dotnet restore "src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj"
 RUN dotnet publish "src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj" -c Release -o /app/publish --no-restore
@@ -38,7 +40,9 @@ COPY --from=build /app/publish .
 # root-owned, world-readable folder; the engine reads it through BrowserEngine:BrowsersPath. The Runner's work folder (a fresh profile folder per session)
 # is a separate writable folder, which the deployment mounts as an emptyDir.
 COPY scripts/install-browsers.sh /tmp/install-browsers.sh
-RUN bash /tmp/install-browsers.sh --driver /app/.playwright --path /opt/ms-playwright --with-deps \
+#   libatomic1 first: the driver's bundled node needs it and the slim aspnet image lacks it.
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && bash /tmp/install-browsers.sh --driver /app/.playwright --path /opt/ms-playwright --with-deps \
     && rm -rf /var/lib/apt/lists/* /tmp/install-browsers.sh \
     && chmod -R a+rX /opt/ms-playwright \
     && mkdir -p /var/browser-work \
