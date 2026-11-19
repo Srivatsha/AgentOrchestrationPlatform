@@ -163,7 +163,8 @@
     "A2A interop (when the system matures)",
     "Mainframe engine (skipped: no mainframe to validate against)",
     "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)",
-    "Run retention: runs never deleted, only purged or archived by date (owner E5, later)"
+    "Run retention: runs never deleted, only purged or archived by date (owner E5, later)",
+    "Deterministic agents (parked 2026-11-19, after the AP milestone, when the product matures): small rule-based agents with no LLM, built by an SME or developer (e.g. invoice fetch and update rules), versioned and discoverable like agents, pinned in workflows and callable by LLM agents for a specific rule. Owner keeps the name 'deterministic agent'. Agreed conditions: one Agent object with Kind = Reasoning or Deterministic; kind badge shown everywhere (Agent Hub, Studio, run timeline, audit); no-model rule enforced at publish; LLM agents call them through the existing tool-calling path (same caps, allow-list, audit); typed input and output contracts required (ADR 0002); usage and cost reports show the kind; declarative rules first (decision tables, conditions, connector operations as steps), sandboxed developer code later, after network boundaries. Next step when picked up: ADR 0004."
   ],
   "milestone": "AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target.",
   "frozen": [

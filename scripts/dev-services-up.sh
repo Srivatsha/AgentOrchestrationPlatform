@@ -143,6 +143,23 @@ else
     echo "    Skipped (SKIP_BUILD=true)."
 fi
 
+# Added 2026-11-19 (same as the PowerShell script): apply pending migrations and the idempotent dev seed to the services' database
+# (CONNECTION_STRING, else AgentPlatformDev on SQL_INSTANCE) unless SKIP_MIGRATIONS=true. DbUp applies only scripts not yet journaled.
+if [ "${SKIP_MIGRATIONS:-false}" != "true" ]; then
+    MIGRATION_CS="${CONNECTION_STRING:-Server=$SQL_INSTANCE;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;}"
+    step "Applying pending migrations"
+    NO_BUILD=""; [ "$SKIP_BUILD" != "true" ] && NO_BUILD="--no-build"
+    (cd "$REPO_ROOT" && dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations $NO_BUILD -- --seed --connection-string "$MIGRATION_CS") > "$REPO_ROOT/scripts/.logs/migrations.log" 2>&1 || {
+        tail -n 15 "$REPO_ROOT/scripts/.logs/migrations.log" >&2
+        echo "Migrations failed - see above (full log scripts/.logs/migrations.log), or re-run with SKIP_MIGRATIONS=true." >&2
+        exit 1
+    }
+    APPLIED="$(grep -o "Scripts\.Schema\.[^']*" "$REPO_ROOT/scripts/.logs/migrations.log" | sed 's/Scripts\.Schema\.//' | paste -sd, -)"
+    echo "    ${APPLIED:+Applied: $APPLIED}${APPLIED:-Up to date.}"
+else
+    echo "    Migrations skipped (SKIP_MIGRATIONS=true)."
+fi
+
 step "Starting the Agent Runner Worker (no HTTP port)"
 # The Runner generates its service-token key pair into $KEY_DIR on first start (Development only, git-ignored); started FIRST so the
 # pair exists before the Platform API needs the public half.
