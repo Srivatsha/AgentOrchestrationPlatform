@@ -18,6 +18,8 @@ import { HttpPersonaClient } from './HttpPersonaClient';
 import { HttpAgentCatalogClient } from './HttpAgentCatalogClient';
 import type { IAgentCatalogClient } from './IAgentCatalogClient';
 import type { IAgentAuthoringClient } from './IAgentCatalogClient';
+import { HttpAgentTemplateClient } from './HttpAgentTemplateClient';
+import type { IAgentTemplateClient } from './IAgentTemplateClient';
 import { HttpToolCatalogClient } from './HttpToolCatalogClient';
 import type { IToolCatalogClient } from './IToolCatalogClient';
 import { HttpConnectorCatalogClient } from './HttpConnectorCatalogClient';
@@ -68,6 +70,8 @@ export interface Clients {
   agentCatalogClient: IAgentCatalogClient;
   /** Agent Hub: agent authoring (full reads, save draft, publish, archive, where-used). The same HTTP client as the catalog read (build-library-console). */
   agentAuthoringClient: IAgentAuthoringClient;
+  /** Agent Hub: the shipped agent templates (list, preview, use) (build-starter-agents). */
+  agentTemplateClient: IAgentTemplateClient;
   /** Agent Hub: the tool catalog (list, versions, drafts, publish, archive and unarchive, where-used). */
   toolCatalogClient: IToolCatalogClient;
   /** Agent Hub: the read-only connector catalog. */
@@ -126,6 +130,7 @@ function defaultClients(): Clients {
     adminUsersClient: new HttpAdminUsersClient(),
     agentCatalogClient: agentClient,
     agentAuthoringClient: agentClient,
+    agentTemplateClient: new HttpAgentTemplateClient(),
     toolCatalogClient: new HttpToolCatalogClient(),
     connectorCatalogClient: new HttpConnectorCatalogClient(),
     connectorOperationsClient: new HttpConnectorOperationsClient(),

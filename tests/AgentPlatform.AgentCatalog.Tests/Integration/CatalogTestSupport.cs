@@ -187,6 +187,45 @@ internal static class CatalogTestSupport
             new ToolCatalogReader(toolStore));
     }
 
+    /// <summary>Builds the real agent template service (real stores, real writers, real engine source unless one is given) for a caller holding <paramref name="codes"/>.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller's user id.</param>
+    /// <param name="codes">The permission codes the caller holds.</param>
+    /// <param name="engines">A stand-in engine source (tests of availability); null uses the real SqlRegisteredEngineSource.</param>
+    /// <returns>The service.</returns>
+    public static AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService TemplatesFor(
+        Guid tenantId, Guid userId, IEnumerable<string> codes, AgentPlatform.AgentCatalog.Application.Connectors.IRegisteredEngineSource? engines = null)
+    {
+        var codeList = codes.ToArray();
+        var limits = new AgentCatalogLimits();
+        var actor = ActAs(tenantId, userId, codeList, limits);
+        return new AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService(
+            GuardFor(tenantId, userId, codeList),
+            engines ?? new SqlRegisteredEngineSource(ConnectionString),
+            actor.Agents, actor.Tools, actor.ToolReader, SettingsService(limits), new CatalogValidation(limits), limits,
+            NullLogger<AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService>.Instance);
+    }
+
+    /// <summary>Arranges the runtime-registered Documents connector and its Available read_document operation, as the Runner's registrar writes them.</summary>
+    /// <remarks>Steps: insert the registry row (Source Builtin, EngineType Documents) and the operation (Available, Read) when absent; ignore a duplicate-key race.</remarks>
+    public static async Task EnsureDocumentsReadOperationAsync()
+    {
+        try
+        {
+            await ExecAsync(@"
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = N'Documents')
+    INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source)
+    VALUES (NEWID(), N'Documents', N'Documents', N'1.0.0', N'Documents', N'Builtin');
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = N'Documents' AND OperationKey = N'read_document')
+    INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
+    VALUES (N'Documents', N'read_document', N'Read document', N'Documents', N'Test arrange row mirroring the Documents manifest.', N'{""type"":""object""}', N'{""type"":""object""}', N'Read', N'Normal', N'Available', N'1.0.0', 10, 1, N'Builtin');");
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 2627 or 2601)
+        {
+            // A parallel test inserted the same row; the wanted state exists.
+        }
+    }
+
     /// <summary>Builds a real caller guard for a caller holding <paramref name="codes"/> (used by the connector service tests).</summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="userId">The caller's user id.</param>

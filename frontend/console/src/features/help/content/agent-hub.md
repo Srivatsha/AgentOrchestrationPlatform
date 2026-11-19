@@ -4,8 +4,9 @@ The **Agent Hub** (Build > Agent Hub) is where the building blocks of your workf
 
 You need permission to view agents to open the page. What you can change depends on your persona. Anything you cannot do is hidden, and the server checks every action again. See [Personas](/help/personas).
 
-The page has four tabs, kept in the address so you can link to one:
+The page has five tabs, kept in the address so you can link to one:
 - **Agents**: the agents in your tenant. You can create, edit, publish and archive them.
+- **Templates**: ready-made starter agents the platform ships. You copy one into your tenant as a Draft, then publish it. See [Start from a template](/help/start-from-a-template), and the pages for the [Document Extractor](/help/template-document-extractor), [Validator](/help/template-validator), [Classifier / Router](/help/template-classifier-router) and [Summarizer / Reporter](/help/template-summarizer-reporter). Data Fetcher and Web Navigator are Planned until their engines exist.
 - **Tools**: the tools agents can call. You can create, edit and publish them; only Admins can archive them.
 - **Connectors**: three sections. **Built-in catalog** lists the connectors the platform knows and their operations (see [Connectors and operations](#connectors-and-operations); read only). **Definitions** and **Connections** let you describe your own HTTP APIs and bind them to a service: see [Connector definitions](/help/connectors), [Connections](/help/connections), [Import an API description](/help/import-connector) and [Results and artifacts](/help/connector-results).
 - **Node types**: the steps Workflow Studio can place on a canvas, with their properties, outputs and limits. See [Node types](#node-types). Nothing here can be edited.

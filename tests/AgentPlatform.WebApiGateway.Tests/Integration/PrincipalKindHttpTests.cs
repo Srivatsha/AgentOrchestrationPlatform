@@ -246,6 +246,30 @@ public sealed class PrincipalKindHttpTests : IClassFixture<PrincipalKindHttpTest
         }
     }
 
+    /// <summary>The agent template routes (list, detail, use) are person routes in the host's route table, and a service token is refused with 403 on each.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Find the three agent-templates routes in the enumerated host routes and assert each is a person (User) route that is not anonymous.
+    /// 2. Call list, detail and use with the fully permitted agent-runner service token and assert 403 each time, so no service principal can read or copy a template.
+    /// </remarks>
+    [Fact]
+    public async Task ServiceToken_IsRefusedOnTheAgentTemplateRoutes()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        var routes = PlatformRoutes.Describe(_factory.Services).Where(r => r.Template.TrimStart('/').StartsWith("api/v1/agent-templates", StringComparison.Ordinal)).ToList();
+        Assert.True(routes.Count >= 3, "Expected the list, detail and use routes of agent templates.");
+        Assert.All(routes, r => Assert.Equal(PrincipalKind.User, r.Kind));
+        Assert.All(routes, r => Assert.False(r.Anonymous));
+
+        using var client = ClientWith(ServiceToken(tenantId: tenant.TenantId));
+        using var list = await client.GetAsync("/api/v1/agent-templates");
+        using var detail = await client.GetAsync("/api/v1/agent-templates/document-extractor");
+        using var use = await client.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, detail.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, use.StatusCode);
+    }
+
     // ------------------------------------------------------------------ service permission sets
 
     /// <summary>agent-runner holds the approval-task codes: both internal routes are reachable (a missing run is the service's 404, not 403/401).</summary>

@@ -13,6 +13,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj" />
+    <ProjectReference Include="../../src/AgentHarness/AgentPlatform.AgentHarness.Application/AgentPlatform.AgentHarness.Application.csproj" />
+    <ProjectReference Include="../../src/AgentHarness/AgentPlatform.AgentHarness.Infrastructure/AgentPlatform.AgentHarness.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
@@ -32,6 +34,9 @@
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\ApContractFixtures.cs" Link="TestSupport\ApContractFixtures.cs" />
+    <Compile Include="../AgentPlatform.AgentHarness.Tests/Fakes/ScriptedLlmClient.cs" Link="TestSupport/Harness/ScriptedLlmClient.cs" />
+    <Compile Include="../AgentPlatform.AgentHarness.Tests/Fakes/FakeToolInvoker.cs" Link="TestSupport/Harness/FakeToolInvoker.cs" />
+    <Compile Include="../AgentPlatform.AgentHarness.Tests/Fakes/NullLogger.cs" Link="TestSupport/Harness/NullLogger.cs" />
   </ItemGroup>
 
   <ItemGroup>
