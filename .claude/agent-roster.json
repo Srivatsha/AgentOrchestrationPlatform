@@ -2674,8 +2674,8 @@
       "name": "Backend Dev (browser)",
       "type": "middleware-api-agent",
       "chunk": "build-browser-engine",
-      "presence": "Offline",
-      "status": "Completed (parts 1 and 2; review pending)",
+      "presence": "Online",
+      "status": "Needs Revision (cycle 1)",
       "startedAt": "2026-11-19T13:40:13.547Z"
     },
     {
@@ -2706,8 +2706,8 @@
       "name": "QA Engineer (browser)",
       "type": "qa-test-engineer-agent",
       "chunk": "build-browser-engine",
-      "presence": "Online",
-      "status": "In Progress (review)",
+      "presence": "Offline",
+      "status": "Review done (3 blocking); re-review pending",
       "startedAt": "2026-11-19T18:14:05.892Z"
     }
   ]
