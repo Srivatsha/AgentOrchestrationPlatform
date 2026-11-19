@@ -50,7 +50,7 @@
       "chunks": [
         "build-data-engine-relational"
       ],
-      "note": "AP milestone: SQL Server first, then PostgreSQL and Oracle."
+      "note": "Running now in parallel (owner, 2026-11-19): SQL Server engine core with the login behind one seam (Windows integrated, Development only, until connector credentials merges and the vault-delivered login is wired in); wizard plug-in registered for later. PostgreSQL and Oracle after the milestone."
     },
     {
       "step": 6,
