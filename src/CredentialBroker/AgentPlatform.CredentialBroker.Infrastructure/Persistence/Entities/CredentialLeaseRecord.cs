@@ -10,8 +10,11 @@ public sealed class CredentialLeaseRecord
     /// <summary>Primary key: the Broker's own lease id.</summary>
     public Guid LeaseId { get; set; }
 
-    /// <summary>The run the lease was issued for (FK to execution.RunHistory).</summary>
-    public Guid RunId { get; set; }
+    /// <summary>The run the lease was issued for (FK to execution.RunHistory); null for a run-less probe lease (exactly one of RunId and ConnectionTestId is set).</summary>
+    public Guid? RunId { get; set; }
+
+    /// <summary>The connection test a probe lease was issued for (no foreign key, see migration 0050); null for a run lease.</summary>
+    public Guid? ConnectionTestId { get; set; }
 
     /// <summary>The run's tenant (FK to tenancy.Tenants).</summary>
     public Guid TenantId { get; set; }

@@ -27,7 +27,7 @@ using Microsoft.Extensions.Logging;
 /// <c>AgentPlatform.CredentialBroker.Api</c> process running locally - see the test project's
 /// header for how that real process is started for verification.
 /// </summary>
-public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
+public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbeCredentialBrokerClient
 {
     private readonly HttpClient _httpClient;
     private readonly ILogger<HttpCredentialBrokerClient> _logger;
@@ -113,6 +113,63 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
     }
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialRequestContract</c> exactly.</summary>
+    /// <summary>
+    /// Requests the run-less probe lease of a claimed connection test (build-connector-credentials part 3): POST /credentials/probe with the test id as the ONLY member.
+    /// </summary>
+    /// <param name="connectionTestId">The claimed test.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The lease, the credential held in a redacted LeasedSecret.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Post the test id. The tenant is NOT sent: the BrokerTokenHandler mints the Broker-audience token for the ambient ServiceCallScope tenant.
+    /// 2. A 403 is a denial (one generic exception: the reason text is the Broker's fixed text, never a value); any other failure status throws HttpRequestException.
+    /// 3. Move the secret fields into a LeasedSecret at once; the wire record never leaves this method.
+    /// </remarks>
+    public async Task<ProbeCredentialLease> RequestProbeAsync(Guid connectionTestId, CancellationToken ct)
+    {
+        var response = await _httpClient.PostAsJsonAsync("/credentials/probe", new ProbeRequestWire(connectionTestId), ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsWire>(cancellationToken: ct).ConfigureAwait(false);
+            _logger.LogWarning("Credential Broker denied the probe credential for connection test {TestId}.", connectionTestId);
+            throw new CredentialCheckoutDeniedException(problem?.Detail ?? "no reason provided");
+        }
+
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<ProbeLeaseWire>(cancellationToken: ct).ConfigureAwait(false)
+            ?? throw new HttpRequestException("Credential Broker probe response body could not be parsed.");
+        return new ProbeCredentialLease(body.LeaseId, body.ConnectionTestId, body.IssuedAt, body.ExpiresAt, body.Secret is { Count: > 0 } fields ? new LeasedSecret(fields) : null);
+    }
+
+    /// <summary>Revokes a probe lease by id (POST /credentials/revoke, the same route as any lease); a failure is logged by type and never thrown.</summary>
+    /// <param name="leaseId">The lease id.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>A task.</returns>
+    public async Task RevokeProbeAsync(Guid leaseId, CancellationToken ct)
+    {
+        try
+        {
+            var response = await _httpClient.PostAsJsonAsync("/credentials/revoke", new RevokeRequestWire(leaseId), ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning("Revoke call to Credential Broker failed for probe lease {LeaseId}: {FailureType}; relying on the Broker's short TTL and reaper.", leaseId, ex.GetType().Name);
+        }
+    }
+
+    private sealed record ProbeRequestWire(Guid ConnectionTestId);
+
+    private sealed record ProbeLeaseWire(Guid LeaseId, Guid ConnectionTestId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)
+    {
+        // The generated ToString would print the secret dictionary; this prints the lease id only.
+        private bool PrintMembers(System.Text.StringBuilder builder)
+        {
+            builder.Append("LeaseId = ").Append(LeaseId).Append(", Secret = [redacted]");
+            return true;
+        }
+    }
+
     private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds);
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>

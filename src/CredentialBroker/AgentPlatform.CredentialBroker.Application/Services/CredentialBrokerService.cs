@@ -234,14 +234,18 @@ public sealed class CredentialBrokerService : ICredentialBroker
         if (record.TenantId != request.Caller.TenantId || !string.Equals(record.IssuedToClientId, request.Caller.ClientId, StringComparison.Ordinal))
         {
             _logger.LogWarning("Revoke refused for lease {LeaseId}: the lease belongs to another tenant or client.", request.LeaseId);
-            await TryAuditAsync(CredentialAuditEntry.ForDenial(record.RunId, record.Scope, "Revoke refused: the lease is not the caller's.")).ConfigureAwait(false);
-            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "LeaseNotOwned", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+            if (record.RunId is { } foreignRun)
+            {
+                await TryAuditAsync(CredentialAuditEntry.ForDenial(foreignRun, record.Scope, "Revoke refused: the lease is not the caller's.")).ConfigureAwait(false);
+            }
+
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "LeaseNotOwned", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.NotFound;
         }
 
         if (record.RevokedAt is not null)
         {
-            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "AlreadyRevoked", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "AlreadyRevoked", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.Revoked;
         }
 
@@ -266,8 +270,13 @@ public sealed class CredentialBrokerService : ICredentialBroker
 
         // Audit-before-response: this write completes before RevokeAsync returns, in both the success and failure branches above. A failure here
         // propagates, leaving the record outstanding so a retry repeats the (idempotent) revoke and writes the row.
-        await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(record.RunId, record.Scope, revokedAt, outcomeText)).ConfigureAwait(false);
-        await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = backendRevoked ? "Revoked" : "BackendRevokeFailed", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+        if (record.RunId is { } revokedRun)
+        {
+            // A probe lease has no run, so no row can be written to the legacy table (its RunId is a foreign key); the platform audit below records it.
+            await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(revokedRun, record.Scope, revokedAt, outcomeText)).ConfigureAwait(false);
+        }
+
+        await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = backendRevoked ? "Revoked" : "BackendRevokeFailed", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
 
         if (backendRevoked)
         {
@@ -301,7 +310,11 @@ public sealed class CredentialBrokerService : ICredentialBroker
     internal static CredentialLease RebuildLease(LeaseRecord record)
     {
         var lease = new CredentialLease(record.LeaseId, record.Scope, record.BackendLeaseId, record.IssuedAt, record.ExpiresAt);
-        lease.AssociateRun(record.RunId);
+        if (record.RunId is { } runId)
+        {
+            lease.AssociateRun(runId);
+        }
+
         lease.AssociateTenant(record.TenantId);
         return lease;
     }

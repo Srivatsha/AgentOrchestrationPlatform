@@ -29,4 +29,15 @@ public interface ILeaseStore
     /// <param name="batchSize">The largest number of records to return.</param>
     /// <returns>Up to <paramref name="batchSize"/> outstanding expired records.</returns>
     Task<IReadOnlyList<LeaseRecord>> ListExpiredUnrevokedAsync(DateTimeOffset expiredBefore, int batchSize);
+
+    /// <summary>True when an unrevoked probe lease exists for the connection test (one outstanding probe lease per test).</summary>
+    /// <param name="connectionTestId">The connection test.</param>
+    /// <returns>True when a probe lease with no RevokedAt exists for the test.</returns>
+    Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId);
+
+    /// <summary>Counts the probe leases issued to a tenant at or after the window start (revoked or not): the per-hour probe cap and quota input.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="windowStart">The start of the trailing window.</param>
+    /// <returns>The number of probe lease records issued in the window.</returns>
+    Task<int> CountProbeLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart);
 }

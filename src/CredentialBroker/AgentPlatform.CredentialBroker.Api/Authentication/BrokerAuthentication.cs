@@ -153,7 +153,9 @@ public static class BrokerAuthenticationExtensions
             .AddPolicy(BrokerPolicies.Lease, policy => policy
                 .AddAuthenticationSchemes(BrokerAuthSchemes.Service).RequireAuthenticatedUser().AddRequirements(new ServicePermissionRequirement(BrokerPermissions.Lease)))
             .AddPolicy(BrokerPolicies.Revoke, policy => policy
-                .AddAuthenticationSchemes(BrokerAuthSchemes.Service).RequireAuthenticatedUser().AddRequirements(new ServicePermissionRequirement(BrokerPermissions.Revoke)));
+                .AddAuthenticationSchemes(BrokerAuthSchemes.Service).RequireAuthenticatedUser().AddRequirements(new ServicePermissionRequirement(BrokerPermissions.Revoke)))
+            .AddPolicy(BrokerPolicies.Probe, policy => policy
+                .AddAuthenticationSchemes(BrokerAuthSchemes.Service).RequireAuthenticatedUser().AddRequirements(new ServicePermissionRequirement(BrokerPermissions.Probe)));
 
         services.AddHostedService<BrokerKeySetRefresher>();
         return services;
@@ -371,7 +373,7 @@ public static class BrokerAuthenticationExtensions
     private static async Task<BrokerAuthFailureReason> ClassifyForbiddenAsync(HttpContext http, string? clientId)
     {
         var policy = http.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>()?.Policy;
-        var permission = policy == BrokerPolicies.Revoke ? BrokerPermissions.Revoke : BrokerPermissions.Lease;
+        var permission = policy == BrokerPolicies.Revoke ? BrokerPermissions.Revoke : policy == BrokerPolicies.Probe ? BrokerPermissions.Probe : BrokerPermissions.Lease;
         if (string.IsNullOrWhiteSpace(clientId))
         {
             return BrokerAuthFailureReason.AccountUnknown;

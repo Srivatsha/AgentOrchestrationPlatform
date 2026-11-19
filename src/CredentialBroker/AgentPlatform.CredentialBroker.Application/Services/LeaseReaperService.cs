@@ -66,10 +66,15 @@ public sealed class LeaseReaperService : ILeaseReaper
             try
             {
                 await _secretBackend.RevokeAsync(CredentialBrokerService.RebuildLease(record)).ConfigureAwait(false);
-                await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(record.RunId, record.Scope, now, "Reaped after expiry: backend revocation succeeded.")).ConfigureAwait(false);
+                if (record.RunId is { } run)
+                {
+                    await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(run, record.Scope, now, "Reaped after expiry: backend revocation succeeded.")).ConfigureAwait(false);
+                }
+
+
                 await _leaseStore.MarkRevokedAsync(record.LeaseId, now).ConfigureAwait(false);
                 await _auditTrail.RecordAsync(
-                    new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseReaped, TenantId = record.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "Expired" },
+                    new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseReaped, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "Expired" },
                     required: false,
                     cancellationToken).ConfigureAwait(false);
                 closed++;

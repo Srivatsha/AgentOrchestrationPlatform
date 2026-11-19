@@ -34,6 +34,15 @@ public enum BrokerAuditKind
 
     /// <summary>The reaper revoked an expired, never-revoked lease.</summary>
     LeaseReaped,
+
+    /// <summary>A run-less probe lease was issued for a connection test.</summary>
+    ProbeGranted,
+
+    /// <summary>A probe lease request was denied by policy.</summary>
+    ProbeDenied,
+
+    /// <summary>A probe lease could not be issued (backend, record or audit failure).</summary>
+    ProbeFailed,
 }
 
 /// <summary>One thing the Broker did, with the facts the audit record needs. No credential value, ever.</summary>
@@ -47,6 +56,9 @@ public sealed record BrokerAuditEntry
 
     /// <summary>Gets the run id, when known. Not a foreign key: an unknown run is still recorded.</summary>
     public RunId? RunId { get; init; }
+
+    /// <summary>Gets the connection test a probe event (or the revoke or reap of a probe lease) concerns. Recorded as the <c>connectionTestId</c> attribute; no foreign key.</summary>
+    public Guid? ConnectionTestId { get; init; }
 
     /// <summary>Gets the scope.</summary>
     public CredentialScope? Scope { get; init; }

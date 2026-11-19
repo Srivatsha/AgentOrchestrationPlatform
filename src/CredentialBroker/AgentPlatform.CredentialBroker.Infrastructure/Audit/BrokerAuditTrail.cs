@@ -9,6 +9,9 @@
 //   broker.lease.revoked         a lease was revoked            Outcome Granted   (Error with BackendRevokeFailed; Granted with AlreadyRevoked for a repeat)
 //   broker.lease.revoke-denied   a revoke was refused           Outcome Denied    LeaseNotFound or LeaseNotOwned (the HTTP answer is the same 404 for both)
 //   broker.lease.reaped          the reaper closed an expired lease   Outcome Granted   attributed to the system principal (system:<service>)
+//   broker.probe.granted         a run-less probe lease was issued for a claimed connection test   Outcome Granted   (attribute connectionTestId; RunId NULL). REQUIRED write.
+//   broker.probe.denied          a probe lease request was denied   Outcome Denied   ReasonCode = ProbeNotAvailable (unknown, foreign, unclaimed or finished test: one reason), ProbeLeaseOutstanding, ProbeCapExceeded, QuotaExceeded
+//   broker.probe.failed          probe issuance failed after policy   Outcome Error   BackendFailed, RecordWriteFailed or AuditWriteFailed
 //   broker.auth.failed           a request failed authentication or authorization   Outcome Denied   ReasonCode = BrokerAuthFailureReason name
 //
 // Write modes. A grant is written REQUIRED: a failure propagates so the Broker revokes the backend lease and issues nothing. Everything else is best effort:
@@ -54,15 +57,27 @@ public sealed class BrokerAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A request failed authentication or authorization.</summary>
     public const string AuthFailed = "broker.auth.failed";
 
+    /// <summary>A probe lease was issued for a connection test.</summary>
+    public const string ProbeGranted = "broker.probe.granted";
+
+    /// <summary>A probe lease request was denied.</summary>
+    public const string ProbeDenied = "broker.probe.denied";
+
+    /// <summary>Probe issuance failed after the policy allowed it.</summary>
+    public const string ProbeFailed = "broker.probe.failed";
+
     /// <inheritdoc/>
     public IEnumerable<AuditEventTypeDefinition> Definitions { get; } = new[]
     {
         AuditEventTypeDefinition.Of(LeaseGranted, Category),
         AuditEventTypeDefinition.Of(LeaseDenied, Category),
         AuditEventTypeDefinition.Of(LeaseFailed, Category),
-        AuditEventTypeDefinition.Of(LeaseRevoked, Category),
-        AuditEventTypeDefinition.Of(RevokeDenied, Category),
-        AuditEventTypeDefinition.Of(LeaseReaped, Category),
+        AuditEventTypeDefinition.Of(LeaseRevoked, Category, AuditAttributeSpec.Identifier("connectionTestId")),
+        AuditEventTypeDefinition.Of(RevokeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId")),
+        AuditEventTypeDefinition.Of(LeaseReaped, Category, AuditAttributeSpec.Identifier("connectionTestId")),
+        AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
+        AuditEventTypeDefinition.Of(ProbeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
+        AuditEventTypeDefinition.Of(ProbeFailed, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
         AuditEventTypeDefinition.Of(
             AuthFailed,
             Category,
@@ -129,9 +144,10 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
             LeaseId = entry.LeaseId,
             RequestedTtlSeconds = Seconds(entry.RequestedTtl),
             GrantedTtlSeconds = Seconds(entry.GrantedTtl),
-            VaultProvider = entry.Kind == BrokerAuditKind.LeaseGranted ? _options.VaultProvider : null,
+            VaultProvider = entry.Kind is BrokerAuditKind.LeaseGranted or BrokerAuditKind.ProbeGranted ? _options.VaultProvider : null,
             DurationMs = entry.Duration is { } d ? (int)Math.Min(int.MaxValue, d.TotalMilliseconds) : null,
             Caller = _context.Current,
+            Attributes = entry.ConnectionTestId is { } testId ? new Dictionary<string, object?> { ["connectionTestId"] = testId } : new Dictionary<string, object?>(),
         };
 
         try
@@ -180,6 +196,9 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
         BrokerAuditKind.LeaseFailed => (BrokerAuditEventTypes.LeaseFailed, AuditOutcome.Error),
         BrokerAuditKind.LeaseRevoked => (BrokerAuditEventTypes.LeaseRevoked, entry.ReasonCode == "BackendRevokeFailed" ? AuditOutcome.Error : AuditOutcome.Granted),
         BrokerAuditKind.RevokeDenied => (BrokerAuditEventTypes.RevokeDenied, AuditOutcome.Denied),
+        BrokerAuditKind.ProbeGranted => (BrokerAuditEventTypes.ProbeGranted, AuditOutcome.Granted),
+        BrokerAuditKind.ProbeDenied => (BrokerAuditEventTypes.ProbeDenied, AuditOutcome.Denied),
+        BrokerAuditKind.ProbeFailed => (BrokerAuditEventTypes.ProbeFailed, AuditOutcome.Error),
         _ => (BrokerAuditEventTypes.LeaseReaped, AuditOutcome.Granted),
     };
 

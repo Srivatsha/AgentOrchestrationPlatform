@@ -232,7 +232,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             connectionString,
             sp.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.IConnectionStore>(),
             sp.GetRequiredService<AgentPlatform.AgentToolkit.Infrastructure.ExternalServices.ConnectionProbe>(),
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ConnectionTestWorker>>()));
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ConnectionTestWorker>>(),
+            sp.GetService<AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator>(),
+            // build-connector-credentials part 3: the run-less probe lease rides the same typed Broker client (token handler, timeout, breaker) as the run leases.
+            sp.GetService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>() as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient,
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>()));
         AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AddCoordinationLeaseTiming(services, configuration);
         services.AddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(_ => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(connectionString));
         services.AddSingleton<INodeExecutor, AgentInvokeNodeExecutor>();

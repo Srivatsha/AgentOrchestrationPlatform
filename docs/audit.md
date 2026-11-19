@@ -200,6 +200,9 @@ and `SELECT` on `audit.AuditPurgeAnchors`. `UPDATE`, `DELETE` and `ALTER` (the `
 | `broker.lease.revoked` | revoke | Granted (`Revoked`, `AlreadyRevoked`) or Error (`BackendRevokeFailed`). |
 | `broker.lease.revoke-denied` | unknown or foreign lease | Denied; LeaseNotFound or LeaseNotOwned (the HTTP answer is one 404). |
 | `broker.lease.reaped` | the reaper closed an expired lease | Granted; system principal `system:credential-broker`. |
+| `broker.probe.granted` | a run-less probe lease was issued for a claimed connection test (`POST /credentials/probe`) | Granted; lease id, granted TTL, vault **provider name**; attribute `connectionTestId`; `RunId` NULL. **Required** write: a failed write revokes the backend lease, closes the record and issues nothing. |
+| `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished or scope-less test: one reason, one HTTP answer), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
+| `broker.probe.failed` | probe issuance failed after policy | Error; BackendFailed, RecordWriteFailed, AuditWriteFailed. |
 | `broker.auth.failed` | authentication or authorization failure | Denied; TokenMissing, TokenInvalid, TokenExpired, WrongAudience, UserToken, PermissionMissing, AccountInactive, AccountUnknown. |
 
 *Authentication failures are coalesced*: the first failure of a (source address, reason) pair in a window
@@ -210,7 +213,11 @@ unauthenticated flood cannot fill the table (memory is bounded too: 10,000 keys,
 **Runner**: `runner.connector.secret-delivered` (run, tenant, node, target system, scope, lease as columns; connector id and
 placement as attributes; Granted when delivered, Error with a reason otherwise; **no value**). `IConnectorSecretDeliveryAudit`
 (Application port, `ConnectorSecretDeliveryAudit` in Infrastructure, registered by `AddRunnerAuditing`). The call at the
-delivery point is part 2's.
+delivery point is part 2's. The connection test worker (part 3) writes the same event for a probe: `RunId` NULL, `NodeId` `connection-test`,
+connector id `connection:<connection id>`, and the extra attribute `connectionTestId`; the delivery audit is **required** (no record, nothing sent).
+
+**Probe leases and the legacy table (part 3):** a probe lease has no run, so **nothing is written to `security.CredentialAuditLog`** for it (its `RunId` is a NOT NULL
+foreign key); `audit.AuditEvents` (no foreign key) is the record. Revoke and reap rows of a probe lease also carry the `connectionTestId` attribute and `RunId` NULL.
 
 **Platform secret reads** (category `secrets`): `secrets.secret.first-read`, `secrets.secret.version-changed`,
 `secrets.keyset.refresh-accepted`, `secrets.keyset.refresh-refused` (ReasonCode = the fixed refusal reason, outcome Denied).

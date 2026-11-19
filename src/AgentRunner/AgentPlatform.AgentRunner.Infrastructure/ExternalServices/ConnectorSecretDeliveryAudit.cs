@@ -32,7 +32,8 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
             SecretDelivered,
             Category,
             AuditAttributeSpec.Text("connectorId", 100, loggable: true),
-            AuditAttributeSpec.Text("placement", 20, loggable: true)),
+            AuditAttributeSpec.Text("placement", 20, loggable: true),
+            AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
     };
 }
 
@@ -66,6 +67,12 @@ public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
     /// </remarks>
     public async Task RecordAsync(ConnectorSecretDelivery delivery, bool required, CancellationToken cancellationToken = default)
     {
+        var attributes = new Dictionary<string, object?> { ["connectorId"] = delivery.ConnectorId, ["placement"] = delivery.Placement };
+        if (delivery.ConnectionTestId is { } testId)
+        {
+            attributes["connectionTestId"] = testId;
+        }
+
         var auditEvent = new AuditEvent
         {
             Category = RunnerAuditEventTypes.Category,
@@ -78,8 +85,8 @@ public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
             TargetSystem = delivery.TargetSystem,
             ScopeName = delivery.ScopeName,
             LeaseId = delivery.LeaseId,
-            Caller = _contexts.ForService(_clientId, delivery.TenantId, delivery.RunId.ToString("D")),
-            Attributes = new Dictionary<string, object?> { ["connectorId"] = delivery.ConnectorId, ["placement"] = delivery.Placement },
+            Caller = _contexts.ForService(_clientId, delivery.TenantId, (delivery.RunId ?? delivery.ConnectionTestId)?.ToString("D")),
+            Attributes = attributes,
         };
 
         try

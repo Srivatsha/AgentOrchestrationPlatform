@@ -19,6 +19,9 @@ public static class BrokerPolicies
 
     /// <summary>POST /credentials/revoke requires <see cref="BrokerPermissions.Revoke"/>.</summary>
     public const string Revoke = "BrokerRevoke";
+
+    /// <summary>POST /credentials/probe requires <see cref="BrokerPermissions.Probe"/>.</summary>
+    public const string Probe = "BrokerProbe";
 }
 
 /// <summary>The service permission codes (rows of tenancy.ServicePermissions, seeded by migration 0048).</summary>
@@ -29,6 +32,9 @@ public static class BrokerPermissions
 
     /// <summary>Revoke a lease the caller was issued.</summary>
     public const string Revoke = "svc.credentials.revoke";
+
+    /// <summary>Lease the run-less probe credential of one claimed connection test (the Runner's test-connection worker).</summary>
+    public const string Probe = "svc.credentials.probe";
 }
 
 /// <summary>The token claim names the Broker reads (claims stay as issued; inbound claim mapping is off).</summary>

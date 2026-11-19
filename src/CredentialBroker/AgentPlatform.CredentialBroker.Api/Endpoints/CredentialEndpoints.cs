@@ -26,7 +26,7 @@ using AgentPlatform.CredentialBroker.Domain.Enums;
 using AgentPlatform.CredentialBroker.Domain.Exceptions;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 
-/// <summary>Maps the Credential Broker's two HTTP endpoints.</summary>
+/// <summary>Maps the Credential Broker's three HTTP endpoints (lease, probe lease, revoke).</summary>
 public static class CredentialEndpoints
 {
     /// <summary>The longest TargetType the audit and lease tables hold.</summary>
@@ -34,6 +34,9 @@ public static class CredentialEndpoints
 
     /// <summary>The longest ScopeName the audit and lease tables hold.</summary>
     private const int MaxScopeNameLength = 100;
+
+    /// <summary>The fixed 403 detail for a connection test that is unknown, foreign, unclaimed, finished or without a credential scope.</summary>
+    private const string ProbeNotAvailableDetail = "No such connection test for the authenticated tenant.";
 
     /// <summary>The fixed 403 detail for a run that is unknown OR belongs to another tenant (one text for both: no oracle for run existence).</summary>
     private const string RunNotAvailableDetail = "No such run for the authenticated tenant.";
@@ -81,6 +84,38 @@ public static class CredentialEndpoints
                 return Results.Problem(title: "Credential could not be issued", statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         }).RequireAuthorization(BrokerPolicies.Lease);
+
+        // POST /credentials/probe (build-connector-credentials part 3): the run-less lease of ONE claimed connection test. The body is the test id and nothing
+        // else (any other member is ignored); the tenant is the token's, and the target type and scope come from the claimed test's connection revision.
+        app.MapPost("/credentials/probe", async (ProbeRequestContract body, ClaimsPrincipal user, IProbeCredentialBroker broker) =>
+        {
+            if (body.ConnectionTestId == Guid.Empty)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["connectionTestId"] = new[] { "A connection test id is required." } });
+            }
+
+            try
+            {
+                var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user))).ConfigureAwait(false);
+                return Results.Ok(new ProbeLeaseContract(
+                    lease.LeaseId, body.ConnectionTestId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>()));
+            }
+            catch (CredentialDeniedException ex)
+            {
+                // Fixed text per reason; the unknown, foreign, unclaimed and finished cases share ONE text (no oracle for another tenant's test ids).
+                var detail = ex.Reason switch
+                {
+                    CredentialDenyReason.ProbeLeaseOutstanding => "A probe credential is already outstanding for this connection test.",
+                    CredentialDenyReason.ProbeCapExceeded or CredentialDenyReason.QuotaExceeded => "The tenant's credential lease limit was reached.",
+                    _ => ProbeNotAvailableDetail,
+                };
+                return Results.Problem(title: "Probe credential request denied", detail: detail, statusCode: StatusCodes.Status403Forbidden);
+            }
+            catch (CredentialIssuanceFailedException)
+            {
+                return Results.Problem(title: "Credential could not be issued", statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        }).RequireAuthorization(BrokerPolicies.Probe);
 
         app.MapPost("/credentials/revoke", async (RevokeRequestContract body, ClaimsPrincipal user, ICredentialBroker broker) =>
         {

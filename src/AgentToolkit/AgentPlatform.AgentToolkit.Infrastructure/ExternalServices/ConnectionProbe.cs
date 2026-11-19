@@ -9,8 +9,8 @@
 // milliseconds. No exception text, banner, header, body or resolved address leaves this class.
 // build-connector-credentials part 2: the probe accepts an OPTIONAL credential (a ConnectorCredential the caller leased through the Broker for this test) and
 // applies it with the very placement code a real call uses; the answers stay generic: OK, HTTP_STATUS with 401 or 403 (the target rejected the credential),
-// or CONNECT_FAILED, TLS_FAILED, TIMEOUT, DNS_FAILED (unreachable). The probe does not lease: the Broker's lease needs a run, and a connection test has none
-// (see the part 2 hand-back), so the Runner's test worker passes no credential until the Broker has a run-less probe lease.
+// or CONNECT_FAILED, TLS_FAILED, TIMEOUT, DNS_FAILED (unreachable). The probe does not lease: the Runner's test worker leases the credential from the Broker's
+// run-less probe route (part 3: POST /credentials/probe) and passes it here, revoking the lease afterwards.
 
 using System.Diagnostics;
 using System.Net.Security;

@@ -76,10 +76,13 @@ internal sealed class SwitchableAuditWriter : IAuditWriter
     /// <summary>Gets or sets whether every write fails.</summary>
     public volatile bool FailAll;
 
+    /// <summary>Gets or sets whether a broker.probe.granted write fails.</summary>
+    public volatile bool FailProbeGrants;
+
     /// <inheritdoc/>
     public Task AppendAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
     {
-        if (FailAll || (FailGrants && auditEvent.EventType == "broker.lease.granted"))
+        if (FailAll || (FailGrants && auditEvent.EventType == "broker.lease.granted") || (FailProbeGrants && auditEvent.EventType == "broker.probe.granted"))
         {
             throw new AuditWriteException(AuditWriteFailure.StoreFailure, "simulated audit store failure");
         }

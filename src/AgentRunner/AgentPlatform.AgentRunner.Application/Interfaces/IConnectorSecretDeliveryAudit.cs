@@ -12,7 +12,7 @@ namespace AgentPlatform.AgentRunner.Application.Interfaces;
 
 /// <summary>The facts of one secret delivery. No credential value.</summary>
 /// <param name="TenantId">The run's tenant.</param>
-/// <param name="RunId">The run.</param>
+/// <param name="RunId">The run; null for a connection test (a probe has no run: see <paramref name="ConnectionTestId"/>).</param>
 /// <param name="NodeId">The workflow node making the connector call.</param>
 /// <param name="ConnectorId">The tool or connector id (a label, never a URL with credentials).</param>
 /// <param name="TargetSystem">The system the call targets (a host-free label such as the connector id or the target type).</param>
@@ -21,9 +21,10 @@ namespace AgentPlatform.AgentRunner.Application.Interfaces;
 /// <param name="Delivered">True when the credential was applied to the outgoing request; false when delivery failed or was refused.</param>
 /// <param name="ReasonCode">A fixed machine-readable reason for a failed delivery (for example LeaseDenied, PlacementFailed); null when delivered.</param>
 /// <param name="Placement">Where the credential was applied: header, query or basic. Null when unknown.</param>
+/// <param name="ConnectionTestId">The claimed connection test whose probe the credential was delivered to (build-connector-credentials part 3); null for a run's call. Recorded as an attribute.</param>
 public sealed record ConnectorSecretDelivery(
     Guid TenantId,
-    Guid RunId,
+    Guid? RunId,
     string NodeId,
     string ConnectorId,
     string TargetSystem,
@@ -31,7 +32,8 @@ public sealed record ConnectorSecretDelivery(
     Guid? LeaseId,
     bool Delivered,
     string? ReasonCode = null,
-    string? Placement = null);
+    string? Placement = null,
+    Guid? ConnectionTestId = null);
 
 /// <summary>Records secret deliveries in the platform audit.</summary>
 public interface IConnectorSecretDeliveryAudit

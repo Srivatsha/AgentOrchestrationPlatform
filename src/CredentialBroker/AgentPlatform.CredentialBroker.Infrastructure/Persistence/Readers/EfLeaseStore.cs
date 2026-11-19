@@ -37,7 +37,8 @@ public sealed class EfLeaseStore : ILeaseStore
         _db.CredentialLeases.Add(new CredentialLeaseRecord
         {
             LeaseId = record.LeaseId,
-            RunId = record.RunId.Value,
+            RunId = record.RunId?.Value,
+            ConnectionTestId = record.ConnectionTestId,
             TenantId = record.TenantId.Value,
             TargetType = record.Scope.TargetType,
             ScopeName = record.Scope.ScopeName,
@@ -92,17 +93,32 @@ public sealed class EfLeaseStore : ILeaseStore
         return rows.Select(Map).ToList();
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Steps: one EXISTS query on ConnectionTestId with RevokedAt null (backed by the filtered unique index).</remarks>
+    public Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId) =>
+        _db.CredentialLeases.AsNoTracking().AnyAsync(r => r.ConnectionTestId == connectionTestId && r.RevokedAt == null);
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: count the tenant's rows that carry a ConnectionTestId and were issued at or after the window start (revoked or not).</remarks>
+    public Task<int> CountProbeLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
+    {
+        var from = windowStart.UtcDateTime;
+        var tenant = tenantId.Value;
+        return _db.CredentialLeases.AsNoTracking().CountAsync(r => r.TenantId == tenant && r.ConnectionTestId != null && r.IssuedAt >= from);
+    }
+
     /// <summary>Maps an EF row to the Application record (DATETIME2 values come back Unspecified; they are UTC by construction).</summary>
     /// <param name="row">The row.</param>
     /// <returns>The record.</returns>
     private static LeaseRecord Map(CredentialLeaseRecord row) => new(
         row.LeaseId,
-        new RunId(row.RunId),
+        row.RunId is { } runId ? new RunId(runId) : null,
         new TenantId(row.TenantId),
         new CredentialScope(row.TargetType, row.ScopeName),
         row.BackendLeaseId,
         row.IssuedToClientId,
         new DateTimeOffset(DateTime.SpecifyKind(row.IssuedAt, DateTimeKind.Utc)),
         new DateTimeOffset(DateTime.SpecifyKind(row.ExpiresAt, DateTimeKind.Utc)),
-        row.RevokedAt is { } revoked ? new DateTimeOffset(DateTime.SpecifyKind(revoked, DateTimeKind.Utc)) : null);
+        row.RevokedAt is { } revoked ? new DateTimeOffset(DateTime.SpecifyKind(revoked, DateTimeKind.Utc)) : null,
+        row.ConnectionTestId);
 }

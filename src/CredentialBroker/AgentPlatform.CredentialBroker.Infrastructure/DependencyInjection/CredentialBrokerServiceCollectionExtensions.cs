@@ -71,6 +71,7 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddScoped<ITenantCredentialQuotaReader, EfTenantCredentialQuotaReader>();
         services.AddScoped<IAuditLogger, EfCredentialAuditLogger>();
         services.AddScoped<ILeaseStore, EfLeaseStore>();
+        services.AddScoped<IProbeTestReader, EfProbeTestReader>();
         services.AddScoped<IServicePrincipalReader, EfServicePrincipalReader>();
 
         // Platform audit (build-connector-credentials part 1b): the Broker's event types are registered here, in its own composition; the host must also
@@ -83,6 +84,7 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IPolicyEvaluator, PolicyEvaluatorService>();
         services.AddScoped<ICredentialBroker, CredentialBrokerService>();
+        services.AddScoped<IProbeCredentialBroker, ProbeCredentialBrokerService>();
         services.AddScoped<ILeaseReaper, LeaseReaperService>();
         services.AddHostedService<LeaseReaperHostedService>();
 

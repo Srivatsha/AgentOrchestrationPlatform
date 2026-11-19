@@ -35,4 +35,16 @@ public sealed class CredentialBrokerPolicyOptions
 
     /// <summary>The most expired leases one sweep revokes (a sweep repeats on its own interval, so a backlog drains over several sweeps). Defaults to 100.</summary>
     public int ReaperBatchSize { get; set; } = 100;
+
+    /// <summary>
+    /// The longest a PROBE lease (the run-less lease of a connection test, <c>POST /credentials/probe</c>) may live. Defaults to 60 seconds and is never above
+    /// <see cref="MaxTtl"/>: a probe is one GET with a ten-second budget, so its credential is short-lived by construction. The caller cannot ask for more or less.
+    /// </summary>
+    public TimeSpan ProbeMaxTtl { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// The most probe leases one tenant may be issued in any trailing hour. Defaults to 60. A probe lease also counts towards the tenant's hourly lease quota
+    /// (<c>MaxCredentialLeasesPerHour</c>), so a flood of connection tests is bounded twice.
+    /// </summary>
+    public int ProbeMaxPerTenantPerHour { get; set; } = 60;
 }

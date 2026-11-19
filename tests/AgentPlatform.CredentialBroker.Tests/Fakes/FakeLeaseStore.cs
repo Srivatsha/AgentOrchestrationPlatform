@@ -50,4 +50,12 @@ public sealed class FakeLeaseStore : ILeaseStore
             .OrderBy(r => r.ExpiresAt)
             .Take(batchSize)
             .ToList());
+
+    /// <inheritdoc/>
+    public Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId) =>
+        Task.FromResult(_records.Values.Any(r => r.ConnectionTestId == connectionTestId && r.RevokedAt is null));
+
+    /// <inheritdoc/>
+    public Task<int> CountProbeLeasesAsync(AgentPlatform.CredentialBroker.Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) =>
+        Task.FromResult(_records.Values.Count(r => r.ConnectionTestId is not null && r.TenantId == tenantId && r.IssuedAt >= windowStart));
 }
