@@ -37,6 +37,8 @@
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
     <Compile Include="..\Shared\MassMembershipSeed.cs" Link="TestSupport\MassMembershipSeed.cs" />
     <Compile Include="..\Shared\BackgroundServicesOffForTests.cs" Link="TestSupport\BackgroundServicesOffForTests.cs" />
+    <Compile Include="..\Shared\ApContractFixtures.cs" Link="TestSupport\ApContractFixtures.cs" />
+    <Content Include="..\Shared\ApContract\*.json" Link="Fixtures\ap\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

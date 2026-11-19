@@ -22,6 +22,9 @@ public sealed class DefaultGraphStructuralValidator : IGraphStructuralValidator
     /// <summary>The maximum number of edges a single graph document may declare.</summary>
     public const int MaxEdgeCount = 8000;
 
+    /// <summary>The largest InputBindings, Mapping or OutputSchemaJson text a node may carry, in UTF-8 bytes (agent contracts).</summary>
+    public const int MaxContractJsonBytes = 64 * 1024;
+
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
@@ -45,6 +48,27 @@ public sealed class DefaultGraphStructuralValidator : IGraphStructuralValidator
         {
             throw new WorkflowGraphValidationException(
                 $"Graph document declares {graph.Edges.Count} edges, exceeding the maximum of {MaxEdgeCount}.");
+        }
+
+        // Agent contracts (ADR 0002): the JSON properties of agent.invoke (InputBindings) and data.transform (Mapping, OutputSchemaJson) are bounded at save, and a declared
+        // OutputSchemaJson must be a schema the platform can enforce. Everything else about them is judged at promotion (autosave stores unfinished graphs on purpose).
+        foreach (var node in graph.Nodes.Where(n => n.NodeType is "agent.invoke" or "data.transform"))
+        {
+            foreach (var key in new[] { "InputBindings", "Mapping", "OutputSchemaJson" })
+            {
+                if (node.Properties.TryGetValue(key, out var text) && System.Text.Encoding.UTF8.GetByteCount(text) > MaxContractJsonBytes)
+                {
+                    throw new WorkflowGraphValidationException(
+                        $"CONTRACT_PROPERTY_TOO_LARGE: node '{node.NodeId}' ({node.NodeType}) has a '{key}' larger than {MaxContractJsonBytes} bytes.");
+                }
+            }
+
+            if (node.NodeType == "data.transform" && node.Properties.TryGetValue("OutputSchemaJson", out var schema) && !string.IsNullOrWhiteSpace(schema)
+                && AgentPlatform.AgentContracts.JsonSchemaValidator.Default.ValidateSchemaDocument(schema) is { Count: > 0 } problems)
+            {
+                throw new WorkflowGraphValidationException(
+                    $"INVALID_NODE_SCHEMA: node '{node.NodeId}' (data.transform) has an OutputSchemaJson that is not a usable JSON Schema: {problems[0].Message}");
+            }
         }
 
         // build-connector-framework (C44): an artifactRef binding is accepted only by node types that can receive it.
