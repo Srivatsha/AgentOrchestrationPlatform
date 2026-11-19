@@ -27,6 +27,7 @@ public static class EmailIntakeServiceCollectionExtensions
     /// <param name="environmentName">The host environment name.</param>
     /// <param name="connectionString">The platform connection string.</param>
     /// <param name="clientId">The Runner's registered service client id (audit caller).</param>
+    /// <param name="registerHostedServices">False to compose everything but the two hosted services (the Runner registers them in its worker host).</param>
     /// <returns>The services.</returns>
     /// <remarks>
     /// Steps:
@@ -34,7 +35,7 @@ public static class EmailIntakeServiceCollectionExtensions
     /// 2. Register the policy, factories, parser, stores, limiter, writers and audit; the cycle service is scoped (one per cycle).
     /// 3. Register the worker and its hosted service.
     /// </remarks>
-    public static IServiceCollection AddEmailIntakeRunner(this IServiceCollection services, IConfiguration configuration, string environmentName, string connectionString, string clientId)
+    public static IServiceCollection AddEmailIntakeRunner(this IServiceCollection services, IConfiguration configuration, string environmentName, string connectionString, string clientId, bool registerHostedServices = true)
     {
         AddOptions(services, configuration, environmentName);
         services.TryAddSingleton(TimeProvider.System);
@@ -68,8 +69,11 @@ public static class EmailIntakeServiceCollectionExtensions
             sp.GetServices<IMailboxClientFactory>(),
             sp.GetRequiredService<ILogger<MailboxJobService>>()));
         services.TryAddSingleton<EmailIntakeWorker>();
-        services.AddHostedService<EmailIntakeHostedService>();
-        services.AddHostedService<MailboxJobHostedService>();
+        if (registerHostedServices)
+        {
+            services.AddHostedService<EmailIntakeHostedService>();
+            services.AddHostedService<MailboxJobHostedService>();
+        }
         return services;
     }
 

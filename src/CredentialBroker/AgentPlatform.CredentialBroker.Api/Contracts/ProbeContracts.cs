@@ -11,7 +11,9 @@ using System.Text;
 /// <summary>What the Runner POSTs to <c>/credentials/probe</c>.</summary>
 /// <param name="ConnectionTestId">The claimed connection test the credential is for; exactly one of this and <paramref name="RelationalJobId"/> must be given.</param>
 /// <param name="RelationalJobId">The claimed relational Test or Introspection job the credential is for (build-connection-wizard W31).</param>
-public sealed record ProbeRequestContract(Guid? ConnectionTestId = null, Guid? RelationalJobId = null);
+/// <param name="IntakeCycleId">The email intake cycle the credential is for (build-email-intake EI-C05).</param>
+/// <param name="MailboxJobId">The mailbox Test or Discover job the credential is for (build-email-intake EI-C03).</param>
+public sealed record ProbeRequestContract(Guid? ConnectionTestId = null, Guid? RelationalJobId = null, Guid? IntakeCycleId = null, Guid? MailboxJobId = null);
 
 /// <summary>What the Api returns after a successful probe lease request.</summary>
 /// <param name="LeaseId">The lease id; the only thing the caller sends back to revoke it (POST /credentials/revoke).</param>

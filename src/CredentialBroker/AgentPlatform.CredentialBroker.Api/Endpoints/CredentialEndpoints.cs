@@ -101,14 +101,14 @@ public static class CredentialEndpoints
         {
             try
             {
-                var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user), body.RelationalJobId)).ConfigureAwait(false);
+                var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user), body.RelationalJobId, body.IntakeCycleId, body.MailboxJobId)).ConfigureAwait(false);
                 return Results.Ok(new ProbeLeaseContract(
                     lease.LeaseId, body.ConnectionTestId, body.RelationalJobId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>()));
             }
             catch (ArgumentException)
             {
                 // Both ids, neither, or an empty id: the service already wrote the denial audit record.
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["connectionTestId"] = new[] { "Exactly one of connectionTestId and relationalJobId is required." } });
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["connectionTestId"] = new[] { "Exactly one of connectionTestId, relationalJobId, intakeCycleId and mailboxJobId is required." } });
             }
             catch (CredentialDeniedException ex)
             {

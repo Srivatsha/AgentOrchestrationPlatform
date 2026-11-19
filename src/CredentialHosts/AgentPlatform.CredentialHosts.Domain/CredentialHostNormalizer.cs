@@ -38,6 +38,9 @@ public static class CredentialHostNormalizer
     /// <summary>Target type of a relational (SQL) connection (default port 1433, wildcards never allowed).</summary>
     public const string RelationalTargetType = "Relational";
 
+    /// <summary>Target type of a mailbox connection (build-email-intake: IMAP default port 993; Graph uses 443 entries; wildcards never allowed).</summary>
+    public const string MailboxTargetType = "Mailbox";
+
     /// <summary>Refusal code: the host text is not acceptable.</summary>
     public const string HostInvalid = "HOST_INVALID";
 
@@ -59,11 +62,12 @@ public static class CredentialHostNormalizer
 
     /// <summary>The default port of a target type.</summary>
     /// <param name="targetType">The target type.</param>
-    /// <returns>443 for HttpApi and Browser, 1433 for Relational, or null for an unknown target type.</returns>
+    /// <returns>443 for HttpApi and Browser, 1433 for Relational, 993 for Mailbox, or null for an unknown target type.</returns>
     public static int? DefaultPort(string? targetType) => targetType switch
     {
         HttpApiTargetType or BrowserTargetType => 443,
         RelationalTargetType => 1433,
+        MailboxTargetType => 993,
         _ => null,
     };
 
@@ -228,7 +232,7 @@ public static class CredentialHostNormalizer
     /// <returns>The pattern or HOST_WILDCARD_INVALID.</returns>
     private static HostParseResult<CredentialHostPattern> BuildWildcard(string hostText, int port, string targetType)
     {
-        if (targetType == RelationalTargetType
+        if (targetType == RelationalTargetType || targetType == MailboxTargetType
             || !hostText.StartsWith("*.", StringComparison.Ordinal)
             || hostText.IndexOf('*', 1) >= 0)
         {

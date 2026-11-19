@@ -48,6 +48,12 @@ public interface ILeaseStore
     /// <returns>True when a lease with no RevokedAt exists for the job.</returns>
     Task<bool> HasOutstandingRelationalJobLeaseAsync(Guid relationalJobId);
 
+    /// <summary>True when an unrevoked lease exists for the email intake cycle or mailbox job (build-email-intake EI-C05: one open lease per owner).</summary>
+    /// <param name="ownerId">The cycle or job id.</param>
+    /// <param name="isMailboxJob">True for a mailbox job, false for a cycle.</param>
+    /// <returns>True when one is outstanding.</returns>
+    Task<bool> HasOutstandingIntakeLeaseAsync(Guid ownerId, bool isMailboxJob);
+
     /// <summary>Counts the probe leases issued to a tenant at or after the window start (revoked or not): the per-hour probe cap and quota input.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="windowStart">The start of the trailing window.</param>

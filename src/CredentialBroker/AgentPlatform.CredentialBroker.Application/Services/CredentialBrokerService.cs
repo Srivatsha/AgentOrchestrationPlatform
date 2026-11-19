@@ -239,13 +239,13 @@ public sealed class CredentialBrokerService : ICredentialBroker
                 await TryAuditAsync(CredentialAuditEntry.ForDenial(foreignRun, record.Scope, "Revoke refused: the lease is not the caller's.")).ConfigureAwait(false);
             }
 
-            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "LeaseNotOwned", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, IntakeCycleId = record.IntakeCycleId, MailboxJobId = record.MailboxJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "LeaseNotOwned", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.NotFound;
         }
 
         if (record.RevokedAt is not null)
         {
-            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "AlreadyRevoked", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, IntakeCycleId = record.IntakeCycleId, MailboxJobId = record.MailboxJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "AlreadyRevoked", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.Revoked;
         }
 
@@ -276,7 +276,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
             await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(revokedRun, record.Scope, revokedAt, outcomeText)).ConfigureAwait(false);
         }
 
-        await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = backendRevoked ? "Revoked" : "BackendRevokeFailed", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+        await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, IntakeCycleId = record.IntakeCycleId, MailboxJobId = record.MailboxJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = backendRevoked ? "Revoked" : "BackendRevokeFailed", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
 
         if (backendRevoked)
         {

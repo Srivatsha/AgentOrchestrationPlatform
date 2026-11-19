@@ -12,8 +12,8 @@ public sealed class EmailIntakeOptions
     /// <summary>The configuration section name.</summary>
     public const string SectionName = "EmailIntake";
 
-    /// <summary>Gets or sets whether the Runner worker polls (default true where composed).</summary>
-    public bool Enabled { get; set; } = true;
+    /// <summary>Gets or sets whether the Runner polls mailboxes and runs mailbox jobs (default FALSE: deny by default; the Runner's Development settings turn it on, any other environment must opt in).</summary>
+    public bool Enabled { get; set; }
 
     /// <summary>Gets or sets the operator's allowed mail servers (host names, or CIDR ranges for IP literals). Empty allows none (EI-C07).</summary>
     public List<string> AllowedServers { get; set; } = new();

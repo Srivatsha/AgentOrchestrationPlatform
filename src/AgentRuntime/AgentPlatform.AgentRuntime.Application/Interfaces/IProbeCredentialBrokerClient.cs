@@ -30,4 +30,13 @@ public interface IProbeCredentialBrokerClient
     /// <param name="ct">Cancellation.</param>
     /// <returns>A task.</returns>
     Task RevokeProbeAsync(Guid leaseId, CancellationToken ct);
+
+    /// <summary>Requests the run-less lease of ONE email intake cycle or mailbox Test/Discover job (build-email-intake EI-C05): the Broker reads the cycle (or job),
+    /// intake, connection, revision and mailbox details itself. Implemented by the HTTP adapter; the default refuses so older test doubles stay valid.</summary>
+    /// <param name="ownerId">The intake cycle id, or the mailbox job id.</param>
+    /// <param name="isMailboxJob">True for a mailbox job.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The lease.</returns>
+    Task<ProbeCredentialLease> RequestIntakeProbeAsync(Guid ownerId, bool isMailboxJob, CancellationToken ct) =>
+        throw new NotSupportedException("This Broker client does not serve email intake leases.");
 }

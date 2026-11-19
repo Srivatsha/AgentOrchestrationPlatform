@@ -42,6 +42,9 @@ public sealed class CredentialBrokerPolicyOptions
     /// </summary>
     public TimeSpan ProbeMaxTtl { get; set; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>Gets or sets the lease lifetime of one email intake cycle (build-email-intake EI-C05; default 5 minutes, never above 10 minutes or MaxTtl).</summary>
+    public TimeSpan IntakeCycleTtl { get; set; } = TimeSpan.FromMinutes(5);
+
     /// <summary>
     /// The most probe leases one tenant may be issued in any trailing hour. Defaults to 60. A probe lease also counts towards the tenant's hourly lease quota
     /// (<c>MaxCredentialLeasesPerHour</c>), so a flood of connection tests is bounded twice.

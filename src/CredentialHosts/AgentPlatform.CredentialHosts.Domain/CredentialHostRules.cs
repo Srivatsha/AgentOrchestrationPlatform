@@ -122,7 +122,7 @@ public static class CredentialHostRules
             return CredentialHostDecision.Refuse(CredentialHostRefusal.NoListDraft);
         }
 
-        return query.Purpose is CredentialHostPurpose.BrowserSecureText or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest
+        return query.Purpose is CredentialHostPurpose.BrowserSecureText or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest or CredentialHostPurpose.MailboxIntake
             ?CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted)
             : CredentialHostDecision.LegacyAllow;
     }

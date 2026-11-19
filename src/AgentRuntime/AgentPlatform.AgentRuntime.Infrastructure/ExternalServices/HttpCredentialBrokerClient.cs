@@ -126,7 +126,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
     /// 3. Move the secret fields into a LeasedSecret at once; the wire record never leaves this method.
     /// </remarks>
     public Task<ProbeCredentialLease> RequestProbeAsync(Guid connectionTestId, CancellationToken ct) =>
-        PostProbeAsync(new ProbeRequestWire(connectionTestId, null), connectionTestId, "connection test", ct);
+        PostProbeAsync(new ProbeRequestWire(connectionTestId, null, null, null), connectionTestId, "connection test", ct);
 
     /// <summary>Requests the run-less probe lease of a claimed relational job (W31): POST /credentials/probe with the job id as the ONLY member.</summary>
     /// <param name="relationalJobId">The claimed relational job.</param>
@@ -134,7 +134,11 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
     /// <returns>The lease, the credential held in a redacted LeasedSecret.</returns>
     /// <remarks>Steps: the same as <see cref="RequestProbeAsync"/>, with relationalJobId in place of connectionTestId (the Broker accepts exactly one of the two).</remarks>
     public Task<ProbeCredentialLease> RequestRelationalProbeAsync(Guid relationalJobId, CancellationToken ct) =>
-        PostProbeAsync(new ProbeRequestWire(null, relationalJobId), relationalJobId, "relational job", ct);
+        PostProbeAsync(new ProbeRequestWire(null, relationalJobId, null, null), relationalJobId, "relational job", ct);
+
+    /// <inheritdoc/>
+    public Task<ProbeCredentialLease> RequestIntakeProbeAsync(Guid ownerId, bool isMailboxJob, CancellationToken ct) =>
+        PostProbeAsync(isMailboxJob ? new ProbeRequestWire(null, null, null, ownerId) : new ProbeRequestWire(null, null, ownerId, null), ownerId, isMailboxJob ? "mailbox job" : "intake cycle", ct);
 
     /// <summary>Posts one probe request and maps the answer (shared by the test and the relational job path).</summary>
     private async Task<ProbeCredentialLease> PostProbeAsync(ProbeRequestWire wire, Guid ownerId, string ownerKind, CancellationToken ct)
@@ -170,7 +174,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
         }
     }
 
-    private sealed record ProbeRequestWire(Guid? ConnectionTestId, Guid? RelationalJobId);
+    private sealed record ProbeRequestWire(Guid? ConnectionTestId, Guid? RelationalJobId, Guid? IntakeCycleId, Guid? MailboxJobId);
 
     private sealed record ProbeLeaseWire(Guid LeaseId, Guid? ConnectionTestId, Guid? RelationalJobId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)
     {

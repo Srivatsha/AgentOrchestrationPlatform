@@ -66,6 +66,9 @@ public sealed class FakeLeaseStore : ILeaseStore
         Task.FromResult(_records.Values.Any(r => r.ConnectionTestId == connectionTestId && r.RevokedAt is null));
 
     /// <inheritdoc/>
+    public Task<bool> HasOutstandingIntakeLeaseAsync(Guid ownerId, bool isMailboxJob) =>
+        Task.FromResult(_records.Values.Any(r => (isMailboxJob ? r.MailboxJobId : r.IntakeCycleId) == ownerId && r.RevokedAt is null));
+
     public Task<bool> HasOutstandingRelationalJobLeaseAsync(Guid relationalJobId) =>
         Task.FromResult(_records.Values.Any(r => r.RelationalJobId == relationalJobId && r.RevokedAt is null));
 

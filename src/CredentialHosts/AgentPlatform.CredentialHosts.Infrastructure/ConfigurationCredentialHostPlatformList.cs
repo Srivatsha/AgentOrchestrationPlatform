@@ -6,6 +6,8 @@
 //                      entry ".suffix" on that list; the port must be in Connectors:AllowedPorts (default 443).
 //   Relational         server must be on RelationalEngine:AllowedServers (a name, or an IP literal that is that name or inside a listed CIDR range); the port must be in
 //                      RelationalEngine:AllowedPorts (default 1433); a platform endpoint (RelationalEngine:PlatformEndpoints, host or host:port) is never allowed.
+//   Mailbox            (build-email-intake EI-C07) server on EmailIntake:AllowedServers (name, IP literal or CIDR), port in EmailIntake:AllowedPorts (default 993 and 143), or
+//                      one of the two fixed Graph hosts on 443 (graph.microsoft.com, login.microsoftonline.com); never a wildcard.
 // Pure configuration reads: no network, no DNS.
 
 using System.Net;
@@ -30,7 +32,8 @@ public sealed class ConfigurationCredentialHostPlatformList : ICredentialHostPla
     /// Steps:
     /// 1. HttpApi and Browser: port in Connectors:AllowedPorts (default 443); host (or the wildcard's leading-dot suffix) on AgentToolkit:AllowedHosts.
     /// 2. Relational: port in RelationalEngine:AllowedPorts (default 1433); not a platform endpoint; name on AllowedServers, or an IP literal on the list or inside a listed range.
-    /// 3. Any other target type is refused.
+    /// 3. Mailbox: never a wildcard; the Graph hosts on 443; otherwise port in EmailIntake:AllowedPorts (default 993, 143) and server on EmailIntake:AllowedServers (or inside a range).
+    /// 4. Any other target type is refused.
     /// </remarks>
     public bool Allows(string targetType, CredentialHostPattern pattern)
     {
@@ -66,6 +69,28 @@ public sealed class ConfigurationCredentialHostPlatformList : ICredentialHostPla
                 }
 
                 return IPAddress.TryParse(pattern.Name, out var address) && servers.Any(s => InCidr(address, s));
+
+            case CredentialHostNormalizer.MailboxTargetType:
+                if (pattern.IsWildcard)
+                {
+                    return false;
+                }
+
+                if (pattern.Port == 443 && (string.Equals(pattern.Name, "graph.microsoft.com", StringComparison.OrdinalIgnoreCase) || string.Equals(pattern.Name, "login.microsoftonline.com", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+
+                var mailPorts = _configuration.GetSection("EmailIntake:AllowedPorts").Get<int[]>() is { Length: > 0 } mp ? mp : new[] { 993, 143 };
+                var mailServers = (_configuration.GetSection("EmailIntake:AllowedServers").Get<string[]>() ?? Array.Empty<string>())
+                    .Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToArray();
+                if (!mailPorts.Contains(pattern.Port))
+                {
+                    return false;
+                }
+
+                return mailServers.Any(s => string.Equals(s, pattern.Name, StringComparison.OrdinalIgnoreCase))
+                    || (IPAddress.TryParse(pattern.Name, out var mailAddress) && mailServers.Any(s => InCidr(mailAddress, s)));
 
             default:
                 return false;

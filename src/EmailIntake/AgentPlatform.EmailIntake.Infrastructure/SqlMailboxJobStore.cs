@@ -85,12 +85,15 @@ public sealed class MailboxJobHostedService : BackgroundService
 {
     private readonly IServiceScopeFactory _scopes;
     private readonly ILogger<MailboxJobHostedService> _logger;
+    private readonly bool _enabled;
 
     /// <summary>Creates the service.</summary>
     /// <param name="scopes">The scope factory.</param>
     /// <param name="logger">The logger.</param>
-    public MailboxJobHostedService(IServiceScopeFactory scopes, ILogger<MailboxJobHostedService> logger)
+    /// <param name="options">The options (EmailIntake:Enabled gates the loop).</param>
+    public MailboxJobHostedService(IServiceScopeFactory scopes, ILogger<MailboxJobHostedService> logger, Microsoft.Extensions.Options.IOptions<EmailIntakeOptions> options)
     {
+        _enabled = options.Value.Enabled;
         _scopes = scopes;
         _logger = logger;
     }
@@ -99,6 +102,11 @@ public sealed class MailboxJobHostedService : BackgroundService
     /// <remarks>Steps: loop: run jobs until none is waiting, then wait two seconds; failures are logged by type and the loop continues.</remarks>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!_enabled)
+        {
+            return;
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             var ran = 0;

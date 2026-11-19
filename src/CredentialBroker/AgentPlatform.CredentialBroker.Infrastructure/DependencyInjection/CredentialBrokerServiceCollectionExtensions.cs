@@ -73,6 +73,7 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddScoped<ILeaseStore, EfLeaseStore>();
         services.AddScoped<IProbeTestReader, EfProbeTestReader>();
         services.AddScoped<IProbeRelationalJobReader, EfProbeRelationalJobReader>();
+        services.AddScoped<IProbeIntakeReader, EfProbeIntakeReader>(); // build-email-intake EI-C05
         services.AddScoped<IRunLeaseConnectionReader, EfRunLeaseConnectionReader>(); // build-connection-wizard W9: the host of a run lease comes from the connection's Active revision row
         services.AddScoped<IServicePrincipalReader, EfServicePrincipalReader>();
 
