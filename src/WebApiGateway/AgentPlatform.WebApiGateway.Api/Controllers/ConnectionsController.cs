@@ -140,7 +140,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> RequestTest(Guid connectionId, [FromBody] RequestConnectionTestHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>
     {
-        var test = await _service.RequestTestAsync(
+        var test = await _service.RequestConnectionTestAsync(
             connectionId, new ConnectionTestRequest(request?.RevisionId, request?.Kind ?? "reachability", request?.Method, request?.Path), cancellationToken).ConfigureAwait(false);
         return Accepted($"/api/v1/connections/{connectionId}/tests/{test.TestId}", test);
     });

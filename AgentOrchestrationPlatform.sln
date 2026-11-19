@@ -270,6 +270,7 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Audit.SecretsAdapter", "src\Audit\AgentPlatform.Audit.SecretsAdapter\AgentPlatform.Audit.SecretsAdapter.csproj", "{AB0F413A-F542-4DD4-AE0F-ACE61A5AE4D6}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Audit.Tests", "tests\AgentPlatform.Audit.Tests\AgentPlatform.Audit.Tests.csproj", "{8FA8D135-56EB-4C33-BF80-F9B39F1E252A}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentContracts", "AgentContracts", "{4948DE3C-3BC2-4478-A8C8-D0D9EDBB40F5}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentContracts.Domain", "src\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj", "{D37085EF-9567-47A2-B897-5930784CFC22}"
 EndProject

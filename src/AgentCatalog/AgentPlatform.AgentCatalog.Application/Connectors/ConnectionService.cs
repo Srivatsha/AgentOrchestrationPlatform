@@ -54,7 +54,7 @@ public interface IConnectionService
     /// build-connection-wizard: requests a reachability test or a credentialed TEST REQUEST (GET or HEAD of a validated path under the base URL) of a Draft or Active revision.
     /// Needs connectors.manage. Never contacts the data source or the Broker; the Runner decides whether the credential may be used.
     /// </summary>
-    Task<ConnectionTestRecord> RequestTestAsync(Guid connectionId, ConnectionTestRequest request, CancellationToken cancellationToken);
+    Task<ConnectionTestRecord> RequestConnectionTestAsync(Guid connectionId, ConnectionTestRequest request, CancellationToken cancellationToken);
 
     /// <summary>Reads a test's result. Needs agents.view.</summary>
     Task<ConnectionTestRecord> GetTestAsync(Guid connectionId, Guid testId, CancellationToken cancellationToken);
@@ -75,7 +75,7 @@ public sealed class ConnectionService : IConnectionService
     /// <param name="baseUrlPolicy">The platform's base URL policy (C21).</param>
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
-    /// <param name="testAudit">Writes the platform audit record of every test request and refusal (build-connection-wizard W14). Null (hosts that do not compose the platform audit) refuses a test request that needs one: see <see cref="RequestTestAsync(Guid, ConnectionTestRequest, CancellationToken)"/>.</param>
+    /// <param name="testAudit">Writes the platform audit record of every test request and refusal (build-connection-wizard W14). Null (hosts that do not compose the platform audit) refuses a test request that needs one: see <see cref="RequestConnectionTestAsync"/>.</param>
     /// <param name="hostPolicy">The allowed-hosts policy, used only for the advisory "will the credential be used" answer recorded in the audit. Null records "Unknown".</param>
     public ConnectionService(
         IConnectionStore store, BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionService> logger,
@@ -251,7 +251,7 @@ public sealed class ConnectionService : IConnectionService
     /// 5. Work out, for the audit only, whether the credential WILL be used (advisory host decision), then write the REQUIRED Granted audit record. If it cannot be written the Pending
     ///    row is deleted and the call fails: nothing is applied. Every refusal above is audited Denied with its code (best effort) and thrown.
     /// </remarks>
-    public async Task<ConnectionTestRecord> RequestTestAsync(Guid connectionId, ConnectionTestRequest request, CancellationToken cancellationToken)
+    public async Task<ConnectionTestRecord> RequestConnectionTestAsync(Guid connectionId, ConnectionTestRequest request, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var kind = (request.Kind ?? string.Empty).Trim().ToLowerInvariant() switch
