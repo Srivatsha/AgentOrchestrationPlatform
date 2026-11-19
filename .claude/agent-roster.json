@@ -2674,8 +2674,8 @@
       "name": "Backend Dev (browser)",
       "type": "middleware-api-agent",
       "chunk": "build-browser-engine",
-      "presence": "Online",
-      "status": "Needs Revision (cycle 2, final)",
+      "presence": "Offline",
+      "status": "Revision 2 done (8ec1e871)",
       "startedAt": "2026-11-19T13:40:13.547Z"
     },
     {
@@ -2698,8 +2698,8 @@
       "name": "Security Engineer (browser)",
       "type": "security-agent",
       "chunk": "build-browser-engine",
-      "presence": "Offline",
-      "status": "Re-review: 1 blocking (opaque-origin residual); re-review pending",
+      "presence": "Online",
+      "status": "In Progress (re-review 2)",
       "startedAt": "2026-11-19T18:04:21.125Z"
     },
     {
