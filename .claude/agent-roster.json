@@ -2697,7 +2697,7 @@
       "type": "ui-ux-ax-agent",
       "chunk": "build-browser-engine",
       "presence": "build-connection-wizard",
-      "status": "Offline",
+      "status": "Online",
       "startedAt": "2026-11-19T16:33:39.389Z"
     },
     {
@@ -2721,7 +2721,7 @@
       "type": "data-engineer-agent",
       "chunk": "build-browser-engine",
       "presence": "build-connection-wizard",
-      "status": "Online",
+      "status": "Offline",
       "startedAt": "2026-11-19T19:57:35.411Z"
     }
   ]
