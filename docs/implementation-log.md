@@ -10,7 +10,7 @@ A running record of what landed on `master`, newest first. It covers what was ac
 ---
 
 ## 2026-11-19: Relational engine (NOT YET MERGED, branch `feat/data-relational`)
-Chunk `build-data-engine-relational` (Data Dev (relational); revision cycle 1 after QA). Nothing is on `master`. Migration `0049` is provisional; the coordinator renumbers it (expected `0053`).
+Chunk `build-data-engine-relational` (Data Dev (relational); revision cycle 1 after QA). Nothing is on `master`. Migration `0052` (renumbered from the provisional `0049` at merge).
 - **Achieved:** a read-only SQL Server engine (`Relational`): approved queries with bound parameters, read-table, describe schema, introspection proposals for review, write-right warning on test connection, 1,000-record cap with `truncated`, artifact-store spill, sensitive-column redaction, fixed error codes, usage records as log events, Runner dispatch, and a help page. Demo-lab proof against a throwaway ERP database (dropped afterwards).
 - **Revision 1 (QA):** the validator accepted system catalogs written as `[sys ].objects` or with fullwidth letters; delimited identifiers must now be ASCII with no padding and COLLATE takes a collation-shaped word only (R4 variants plus a live proof that none reaches the server). Added recorder and Activity-capture tests, the `Sensitive` flag on parameter declarations, and `AGENTPLATFORM_REQUIRE_LIVE=1`.
 - **Tests:** RelationalEngine 656, AgentToolkit 313, AgentCatalog 446; Console help tests 15.

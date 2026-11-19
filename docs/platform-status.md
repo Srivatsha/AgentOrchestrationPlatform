@@ -293,7 +293,7 @@ Everything in this section exists only on the branch. Until merge, master has no
   - Test connection warns when the login can write. Introspection reads metadata only and stores a proposal for review (never published automatically).
   - Usage records are written as structured log events (ids, counts and codes only).
   - Help page `Connect a database / approved queries`.
-- **Tables:** `connectors.RelationalConnectionDetails` and `connectors.RelationalIntrospectionJobs` (plus reference tables `ref.RelationalEncryptModeCodes` and `ref.RelationalJobStatusCodes`), migration `0049_Connectors_RelationalConnectionDetails.sql`. The number is **provisional**: the coordinator renumbers it to the next free number at merge (expected `0053`).
+- **Tables:** `connectors.RelationalConnectionDetails` and `connectors.RelationalIntrospectionJobs` (plus reference tables `ref.RelationalEncryptModeCodes` and `ref.RelationalJobStatusCodes`), migration `0052_Connectors_RelationalConnectionDetails.sql`.
 - **Tests (branch):** RelationalEngine 656, AgentToolkit 313, AgentCatalog 446. The live tests and the demo-lab proof (throwaway `DemoLabErpTest_Rel`) run on `.\SRI`; `AGENTPLATFORM_REQUIRE_LIVE=1` turns their skips into failures.
 - **Known limits:**
   - SQL Server only.

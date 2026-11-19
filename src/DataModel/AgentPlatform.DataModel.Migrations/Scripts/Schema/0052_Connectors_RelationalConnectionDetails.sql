@@ -1,4 +1,4 @@
--- File: 0049_Connectors_RelationalConnectionDetails.sql
+-- File: 0052_Connectors_RelationalConnectionDetails.sql
 -- build-data-engine-relational (Data Dev). PROVISIONAL NUMBER: the file name is the only thing that carries the number, so taking the next free number at
 -- merge time is a rename (the script is idempotent, so a database that already ran it under another name is unaffected).
 --

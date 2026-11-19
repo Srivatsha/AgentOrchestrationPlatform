@@ -3,7 +3,7 @@
 // UPDATES (no read-then-write): the claim moves Pending to Running, the completion moves Running to Completed or Failed, each filtered by the job's own tenant,
 // connection and revision, so a double claim, a double completion or a foreign job id changes nothing and reports false. It writes codes, counts and the
 // metadata-only proposal text; it never writes a value read from a data row (introspection reads none, R43). It lives in the SqlServer adapter project because
-// that is the only engine project allowed to reference the SQL driver. The platform restrictions (0049) let the Runner update a job but never create or delete one.
+// that is the only engine project allowed to reference the SQL driver. The platform restrictions (0052) let the Runner update a job but never create or delete one.
 
 using AgentPlatform.RelationalEngine.Application.Discovery;
 using AgentPlatform.RelationalEngine.Application.Execution;

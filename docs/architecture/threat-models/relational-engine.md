@@ -739,7 +739,7 @@ These notes record decisions taken while implementing section 7; each is a refin
 - **R41 evidence.** Instead of a recording `DbCommand` wrapper (the adapter creates its own commands) the tests listen to the SqlClient diagnostic listener on the engine's connections and assert that every statement sent is one of the engine's fixed constants.
 - **R22 optional cost guard:** not built. **R43 time bound:** implemented (`TIME` code with the partial listing) but not tested live.
 - **R24 and R9:** a sensitive read-table column is selected as the constant `N'[redacted]'`, so its value never leaves the server; `startsWith` also escapes the escape character itself (`\`), which the `ESCAPE ''` clause requires.
-- **E5 resolved in this chunk:** `connectors.RelationalIntrospectionJobs` (migration 0049) holds the job ids and the Runner's result (outcome code, counts, metadata-only proposal text); `IRelationalJobResultStore` claims and completes it with conditional updates.
+- **E5 resolved in this chunk:** `connectors.RelationalIntrospectionJobs` (migration 0052) holds the job ids and the Runner's result (outcome code, counts, metadata-only proposal text); `IRelationalJobResultStore` claims and completes it with conditional updates.
 
 ## 14. Revision cycle 1 (QA, 2026-11-19)
 
