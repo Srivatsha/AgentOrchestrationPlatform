@@ -61,8 +61,17 @@ public sealed class AgentTemplateServiceTests
         Assert.Equal(AgentTemplateStatus.Planned, fetcher.Status);
         Assert.Equal(new[] { "Relational", "Files" }, fetcher.MissingEngines);
         var navigator = list.Single(t => t.TemplateId == "web-navigator");
-        Assert.Equal(AgentTemplateStatus.Planned, navigator.Status);
-        Assert.Equal(new[] { "Browser" }, navigator.MissingEngines);
+        // Planned while no Runner with the Browser engine has registered the connector in this database; Available once one has (build-browser-engine). Either way it is derived, not hardcoded.
+        var browserRegistered = await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorRegistry r WHERE r.EngineType = 'Browser' AND r.Source = 'Builtin' AND r.TenantId IS NULL AND EXISTS (SELECT 1 FROM connectors.ConnectorOperations o WHERE o.ConnectorType = r.ConnectorType AND o.Status = 'Available');") > 0;
+        if (browserRegistered)
+        {
+            Assert.Empty(navigator.MissingEngines);
+        }
+        else
+        {
+            Assert.Equal(AgentTemplateStatus.Planned, navigator.Status);
+            Assert.Equal(new[] { "Browser" }, navigator.MissingEngines);
+        }
         var extractor = list.Single(t => t.TemplateId == "document-extractor");
         Assert.Equal(new[] { "read_document" }, extractor.ToolNames);
         Assert.Contains(extractor.InputSummary, s => s.StartsWith("documentRef", StringComparison.Ordinal));
@@ -179,12 +188,24 @@ public sealed class AgentTemplateServiceTests
     /// <summary>A Planned template is refused naming the missing engines, and nothing is created.</summary>
     [Theory]
     [InlineData("data-fetcher", "Relational")]
-    [InlineData("web-navigator", "Browser")]
     public async Task Use_PlannedTemplate_IsRefusedAndCreatesNothing(string id, string missingEngine)
     {
         var (tenant, _, _, templates) = await WorldAsync();
         var ex = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync(id, Defaults, default));
         Assert.Contains(missingEngine, ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Planned", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await AgentCountAsync(tenant));
+    }
+
+    /// <summary>With no Browser engine registered (a stand-in source, so the test does not depend on the database state) the web navigator is Planned and refused naming the Browser engine; nothing is created.</summary>
+    [Fact]
+    public async Task Use_WebNavigatorWithoutTheBrowserEngine_IsRefusedAndCreatesNothing()
+    {
+        var tenant = await CreateTenantAsync();
+        var user = await CreateUserAsync();
+        var templates = TemplatesFor(tenant, user, AuthorCodes, new NoEngines());
+        var ex = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync("web-navigator", Defaults, default));
+        Assert.Contains("Browser", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Planned", ex.Message, StringComparison.Ordinal);
         Assert.Equal(0, await AgentCountAsync(tenant));
     }
