@@ -2658,8 +2658,8 @@
       "name": "Backend Architect (browser)",
       "type": "architect",
       "chunk": "build-browser-engine",
-      "presence": "Online",
-      "status": "In Progress",
+      "presence": "Offline",
+      "status": "Escalated (revision cap; owner decision on N5)",
       "startedAt": "2026-11-19T13:22:19.262Z"
     },
     {
@@ -2667,7 +2667,7 @@
       "type": "security-agent",
       "chunk": "build-browser-engine",
       "presence": "Offline",
-      "status": "Threat model done (d6e41a01); sign-off pending",
+      "status": "Sign-off withheld (N5 open)",
       "startedAt": "2026-11-19T13:30:00.000Z"
     },
     {
@@ -2675,7 +2675,7 @@
       "type": "middleware-api-agent",
       "chunk": "build-browser-engine",
       "presence": "Offline",
-      "status": "Revision 2 done (8ec1e871)",
+      "status": "Completed (cap reached; N5 open)",
       "startedAt": "2026-11-19T13:40:13.547Z"
     },
     {
@@ -2683,7 +2683,7 @@
       "type": "devops-agent",
       "chunk": "build-browser-engine",
       "presence": "Offline",
-      "status": "Revision 1 done (re-review pending)",
+      "status": "Completed",
       "startedAt": "2026-11-19T17:22:59.761Z"
     },
     {
@@ -2691,15 +2691,15 @@
       "type": "ui-ux-ax-agent",
       "chunk": "build-browser-engine",
       "presence": "Offline",
-      "status": "Completed (review pending)",
+      "status": "Completed",
       "startedAt": "2026-11-19T17:45:13.169Z"
     },
     {
       "name": "Security Engineer (browser)",
       "type": "security-agent",
       "chunk": "build-browser-engine",
-      "presence": "Online",
-      "status": "In Progress (re-review 2)",
+      "presence": "Offline",
+      "status": "Re-review 2: N5 open (blocking); owner decision",
       "startedAt": "2026-11-19T18:04:21.125Z"
     },
     {
@@ -2707,7 +2707,7 @@
       "type": "qa-test-engineer-agent",
       "chunk": "build-browser-engine",
       "presence": "Offline",
-      "status": "Re-review: conditional (memory bomb, gate, template tests)",
+      "status": "Completed (conditions met in cycle 2)",
       "startedAt": "2026-11-19T18:14:05.892Z"
     }
   ]
