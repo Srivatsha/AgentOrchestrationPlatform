@@ -130,6 +130,12 @@ internal sealed partial class PlaywrightBrowserSession
     /// <summary>Evaluates self.origin inside a frame (the browser's own answer; "null" for an opaque origin).</summary>
     private static async Task<string> OriginOfFrameAsync(IFrame frame)
     {
+        // about:blank, about:srcdoc, blob: and data: documents are never acceptable (BE-C19): they inherit or invent an origin the URL does not show.
+        if (!frame.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !frame.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return "null";
+        }
+
         try
         {
             return await frame.EvaluateAsync<string>("() => self.origin").ConfigureAwait(false) ?? "null";

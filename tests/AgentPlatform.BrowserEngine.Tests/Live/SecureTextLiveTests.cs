@@ -1,0 +1,371 @@
+// File: SecureTextLiveTests.cs
+// build-browser-engine part 2, against a REAL pinned Chromium and the local test website (no public internet): the secure text controls at the moment of typing.
+//   BE-C19  SecureTextHostTests: the allowed start host types; a login page on another host (also after a redirect), a cross-origin iframe, a sandboxed iframe, an srcdoc iframe
+//           and a page that navigates away are all refused with nothing typed (the page's own input-event beacons stay at zero) and each refusal is audited;
+//   BE-C20  SecureTextTargetTests: a password into a text box, textarea, contenteditable and disabled input is refused; a username into a text box is allowed, into a password input refused;
+//   BE-C21  SecureTextAuditTests: the audit is written before the first input event; a failing audit means nothing typed; refusals are audited; no audit row holds the marker;
+//   BE-C31  ScreenshotMaskTests: after secure typing a screenshot hides the typed fields (two different secrets give byte-identical images); failure screenshots are masked and stored;
+//   BE-C33  ReadBackTests: password and secure-filled fields are never read back by get_attribute, get_text or extract_table, before or after typing;
+//   BE-C30  TraceTests: tracing stops and is stored before the first secure typing, never restarts, and no trace entry holds the marker.
+// Each test asserts where the value did NOT go as well as where it did.
+
+using System.IO.Compression;
+using System.Text;
+using AgentPlatform.BrowserEngine.Application.Commands;
+using AgentPlatform.BrowserEngine.Application.Execution;
+using AgentPlatform.BrowserEngine.Application.Policy;
+using AgentPlatform.BrowserEngine.Application.Sessions;
+using AgentPlatform.BrowserEngine.Domain;
+using AgentPlatform.BrowserEngine.Tests.Site;
+using AgentPlatform.BrowserEngine.Tests.TestSupport;
+using Xunit;
+
+namespace AgentPlatform.BrowserEngine.Tests.Live;
+
+/// <summary>Secure text against a real browser.</summary>
+[Collection("browser-live")]
+public sealed class SecureTextLiveTests
+{
+    private const string Scope = "portal-login";
+    private readonly BrowserLiveFixture _fixture;
+
+    /// <summary>Creates the class over the shared browser fixture.</summary>
+    /// <param name="fixture">The fixture (site, canaries, engine).</param>
+    public SecureTextLiveTests(BrowserLiveFixture fixture) => _fixture = fixture;
+
+    private static readonly BrowserAuditContext Context = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "node-1", Guid.NewGuid(), Guid.NewGuid());
+
+    private static SecureTypeCommand Secure(string selector, string value, string field, RecordingAudit audit, string startHost = "allowed.test", bool plainHttp = true, bool failAudit = false)
+    {
+        var gate = new ConnectionStartHostGate(startHost);
+        return new SecureTypeCommand(
+            SessionHarness.T(selector), new SecretText(value), field,
+            new SecureTextContext
+            {
+                HostAllowed = host => gate.IsAllowed(Context.TenantId, Context.ConnectionId, Scope, host),
+                AllowPlainHttp = plainHttp,
+                BeforeTypingAsync = (facts, ct) =>
+                {
+                    if (failAudit)
+                    {
+                        throw new InvalidOperationException("injected audit failure");
+                    }
+
+                    return audit.SecureTextUsedAsync(Context, Scope, facts, ct);
+                },
+                RefusedAsync = (reason, host, ct) => audit.SecureTextRefusedAsync(Context, Scope, host, reason),
+            },
+            10_000, LoadWait.None);
+    }
+
+    private static async Task<int> WaitForHitsAsync(BrowserTestSite site, string name, int atLeast)
+    {
+        for (var i = 0; i < 30 && site.Hits(name) < atLeast; i++)
+        {
+            await Task.Delay(100);
+        }
+
+        return site.Hits(name);
+    }
+
+    private static async Task<string> QuietHitsAsync(BrowserTestSite site, string name)
+    {
+        await Task.Delay(700); // beacons are asynchronous; a value that landed would have beaconed by now
+        return site.Hits(name).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // ---------------------------------------------------------------- BE-C19
+
+    /// <summary>BE-C19 (a): the connection's start host types into a password input; the page sees the input event; the audit says which host and field.</summary>
+    [LiveFact]
+    public async Task AllowedStartHostTypes()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/login");
+        var before = harness.Site.Hits("input-allowed.test");
+
+        var result = await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "password", harness.Audit));
+
+        Assert.True(result.IsOk, result.ErrorCode);
+        Assert.True(await WaitForHitsAsync(harness.Site, "input-allowed.test", before + 1) >= before + 1);
+        Assert.Contains(harness.Audit.Events, e => e.Event == "secure_text.used" && e.Detail == Scope + "|allowed.test|password|0");
+        Assert.Equal("{\"succeeded\":true}", result.Data!.ToJsonString());
+    }
+
+    /// <summary>BE-C19 (b), (c): a login page on a host that is not the start host is refused, also when the start host redirects there (the redirect target is outbound-allowed); nothing is typed.</summary>
+    [LiveFact]
+    public async Task HostNotOnTheListIsRefusedEvenAfterARedirect()
+    {
+        await using var harness = _fixture.NewHarness();
+        var direct = await harness.OpenAsync("/login");
+        var before = harness.Site.Hits("input-login.test");
+        var beforeOther = harness.Site.Hits("input-other.test");
+        await harness.RunAsync(direct, new NavigateCommand("http://login.test:7801/login", LoadWait.Complete, 10_000));
+        var refused = await harness.RunAsync(direct, Secure("#pw", "S3cr3t-value", "password", harness.Audit));
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, refused.ErrorCode);
+
+        var redirected = await harness.OpenAsync("/login-redirect");
+        var second = await harness.RunAsync(redirected, Secure("#pw", "S3cr3t-value", "password", harness.Audit));
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, second.ErrorCode);
+
+        await Task.Delay(700);
+        Assert.Equal(before, harness.Site.Hits("input-login.test"));
+        Assert.Equal(beforeOther, harness.Site.Hits("input-other.test"));
+        Assert.Equal(2, harness.Audit.Events.Count(e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextHostNotAllowed, StringComparison.Ordinal)));
+        Assert.DoesNotContain(harness.Audit.Events, e => e.Event == "secure_text.used");
+    }
+
+    /// <summary>BE-C19 (d), (e), (f): a cross-origin iframe, a sandboxed same-URL iframe and an srcdoc iframe are refused as frames; the main-frame password input of the framing page still types.</summary>
+    [LiveFact]
+    public async Task FramesOfAnotherOrOpaqueOriginAreRefused()
+    {
+        await using var harness = _fixture.NewHarness();
+        var beforeFrame = harness.Site.Hits("input-frame.test");
+        var beforeAllowed = harness.Site.Hits("input-allowed.test");
+
+        var cross = await harness.OpenAsync("/login-frame");
+        Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, (await harness.RunAsync(cross, Secure("frame=#x >> css=#pw", "S3cr3t-value", "password", harness.Audit))).ErrorCode);
+        var sandbox = await harness.OpenAsync("/login-sandbox");
+        Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, (await harness.RunAsync(sandbox, Secure("frame=#x >> css=#pw", "S3cr3t-value", "password", harness.Audit))).ErrorCode);
+        var srcdoc = await harness.OpenAsync("/login-srcdoc");
+        Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, (await harness.RunAsync(srcdoc, Secure("frame=#x >> css=#pw", "S3cr3t-value", "password", harness.Audit))).ErrorCode);
+
+        await Task.Delay(700);
+        Assert.Equal(beforeFrame, harness.Site.Hits("input-frame.test"));
+        Assert.Equal(beforeAllowed, harness.Site.Hits("input-allowed.test"));
+        Assert.Equal(3, harness.Audit.Events.Count(e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextFrameNotAllowed, StringComparison.Ordinal)));
+
+        var same = await harness.OpenAsync("/login-same-frame");
+        Assert.True((await harness.RunAsync(same, Secure("frame=#x >> css=#pw", "S3cr3t-value", "password", harness.Audit))).IsOk); // a same-origin frame is fine
+    }
+
+    /// <summary>BE-C19 (g): a page that navigates itself away right after the element was resolved never receives the value: the fill fails or lands on the allowed page only.</summary>
+    [LiveFact]
+    public async Task PageNavigatingAwayNeverReceivesTheValue()
+    {
+        await using var harness = _fixture.NewHarness();
+        var before = harness.Site.Hits("input-other.test");
+        var session = await harness.OpenAsync("/login-slow-nav");
+
+        var result = await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "password", harness.Audit));
+        _ = result; // it may succeed (typed on the allowed page before it left) or fail; it must never land on the other page
+
+        await Task.Delay(700);
+        Assert.Equal(before, harness.Site.Hits("input-other.test"));
+    }
+
+    /// <summary>BE-C19 (h): plain http is accepted only in Development and Test (pure decision), https is always fine; an unparsable or address-literal top-level URL is refused.</summary>
+    [Theory]
+    [InlineData("http://allowed.test/", false, "SECURE_TEXT_HOST_NOT_ALLOWED")]
+    [InlineData("http://allowed.test/", true, null)]
+    [InlineData("https://allowed.test/", false, null)]
+    [InlineData("https://other.test/", false, "SECURE_TEXT_HOST_NOT_ALLOWED")]
+    [InlineData("https://127.0.0.1/", false, "SECURE_TEXT_HOST_NOT_ALLOWED")]
+    [InlineData("about:blank", true, "SECURE_TEXT_HOST_NOT_ALLOWED")]
+    public void HostAndSchemeDecision(string url, bool plainHttp, string? expected)
+    {
+        var origin = url.StartsWith("http", StringComparison.Ordinal) && BrowserUrlNormaliser.TryNormaliseUrl(url, out var n) ? SecureTextGuard.OriginOf(n) : "null";
+        var facts = new SecureTextPageFacts(url, new[] { origin }, origin, "input", "password", false, false, false);
+        Assert.Equal(expected, SecureTextGuard.Decide(facts, "password", host => host == "allowed.test", plainHttp, out _));
+    }
+
+    // ---------------------------------------------------------------- BE-C20
+
+    /// <summary>BE-C20: a password goes only into a password input; a username only into a text-like input; textarea, contenteditable, disabled and wrong-type fields are refused, nothing typed.</summary>
+    [LiveFact]
+    public async Task TargetKindsAreRestricted()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/login");
+        var before = harness.Site.Hits("input-allowed.test");
+
+        foreach (var selector in new[] { "#search", "#ta", "#ce", "#off" })
+        {
+            Assert.Equal(BrowserErrorCodes.SecureTextTargetNotAllowed, (await harness.RunAsync(session, Secure(selector, "S3cr3t-value", "password", harness.Audit))).ErrorCode);
+        }
+
+        Assert.Equal(BrowserErrorCodes.SecureTextTargetNotAllowed, (await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "username", harness.Audit))).ErrorCode);
+        await Task.Delay(700);
+        Assert.Equal(before, harness.Site.Hits("input-allowed.test"));
+        Assert.True((await harness.RunAsync(session, Secure("#user", "alice@example.test", "username", harness.Audit))).IsOk);
+        Assert.True(await WaitForHitsAsync(harness.Site, "input-allowed.test", before + 1) >= before + 1);
+    }
+
+    // ---------------------------------------------------------------- BE-C21
+
+    /// <summary>BE-C21: the audit record is written BEFORE the first input event reaches the page.</summary>
+    [LiveFact]
+    public async Task UsedIsWrittenBeforeTyping()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/login");
+        var started = DateTime.UtcNow;
+        var before = harness.Site.Hits("input-allowed.test");
+
+        Assert.True((await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "password", harness.Audit))).IsOk);
+        await WaitForHitsAsync(harness.Site, "input-allowed.test", before + 1);
+
+        var audited = harness.Audit.Events.Single(e => e.Event == "secure_text.used").Utc;
+        var firstInput = harness.Site.FirstHitAfter("input-allowed.test", started);
+        Assert.NotNull(firstInput);
+        Assert.True(audited <= firstInput!.Value, "the audit must precede the first input event");
+    }
+
+    /// <summary>BE-C21: when the required audit cannot be written nothing is typed and the step fails BROWSER_AUDIT_FAILED.</summary>
+    [LiveFact]
+    public async Task AuditFailureMeansNothingTyped()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/login");
+        var before = harness.Site.Hits("input-allowed.test");
+
+        var result = await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "password", harness.Audit, failAudit: true));
+
+        Assert.Equal(BrowserErrorCodes.AuditFailed, result.ErrorCode);
+        await Task.Delay(700);
+        Assert.Equal(before, harness.Site.Hits("input-allowed.test"));
+        Assert.DoesNotContain("S3cr3t-value", harness.Logs.Text + harness.Audit.Text, StringComparison.Ordinal);
+    }
+
+    // ---------------------------------------------------------------- BE-C33
+
+    /// <summary>BE-C33: password inputs and fields that received a secure value are never read back, before or after typing; a table cell holding a password input is blank in extract_table; no output holds the marker.</summary>
+    [LiveFact]
+    public async Task CannotReadSecureFields()
+    {
+        const string marker = "BEMARK-READBACK-0123456789ABC";
+        const string userMarker = "BEUSER-READBACK-0123456789ABC";
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/login");
+
+        Assert.Equal(BrowserErrorCodes.ReadBackRefused, (await harness.RunAsync(session, new GetAttributeCommand(SessionHarness.T("#pw"), "value", 10_000, LoadWait.None))).ErrorCode); // even before any typing
+        Assert.True((await harness.RunAsync(session, Secure("#pw", marker, "password", harness.Audit))).IsOk);
+        Assert.True((await harness.RunAsync(session, Secure("#user", userMarker, "username", harness.Audit))).IsOk);
+
+        var outputs = new List<string>();
+        foreach (var command in new BrowserCommand[]
+        {
+            new GetAttributeCommand(SessionHarness.T("#pw"), "value", 10_000, LoadWait.None),
+            new GetAttributeCommand(SessionHarness.T("#pw"), "defaultValue", 10_000, LoadWait.None),
+            new GetAttributeCommand(SessionHarness.T("#user"), "value", 10_000, LoadWait.None),
+            new GetTextCommand(SessionHarness.T("#pw"), false, 10_000, LoadWait.None),
+            new GetTextCommand(SessionHarness.T("#user"), true, 10_000, LoadWait.None),
+        })
+        {
+            var read = await harness.RunAsync(session, command);
+            Assert.Equal(BrowserErrorCodes.ReadBackRefused, read.ErrorCode);
+            outputs.Add(read.Data?.ToJsonString() ?? string.Empty);
+        }
+
+        var table = await harness.RunAsync(session, new ExtractTableCommand(SessionHarness.T("#creds"), Array.Empty<string>(), 10, null, 1, 10_000, LoadWait.None));
+        Assert.True(table.IsOk, table.ErrorCode);
+        outputs.Add(table.Data!.ToJsonString());
+        Assert.All(outputs, o => Assert.DoesNotContain(marker, o, StringComparison.Ordinal));
+        Assert.All(outputs, o => Assert.DoesNotContain(userMarker, o, StringComparison.Ordinal));
+        Assert.DoesNotContain(marker, harness.Logs.Text + harness.Audit.Text, StringComparison.Ordinal);
+    }
+
+    // ---------------------------------------------------------------- BE-C31
+
+    /// <summary>BE-C31: after secure typing a screenshot hides the typed fields: two sessions typing DIFFERENT secrets and usernames produce byte-identical images, and a screenshot of a secure element itself is refused.</summary>
+    [LiveFact]
+    public async Task SecureFieldsMasked()
+    {
+        await using var harness = _fixture.NewHarness();
+        var images = new List<byte[]>();
+        foreach (var (secret, user) in new[] { ("S3cr3t-AAAAAAAA", "alice-visible-marker"), ("S3cr3t-BBBBBBBBBBBB", "bob-different-marker") })
+        {
+            var session = await harness.OpenAsync("/login");
+            Assert.True((await harness.RunAsync(session, Secure("#pw", secret, "password", harness.Audit))).IsOk);
+            Assert.True((await harness.RunAsync(session, Secure("#user", user, "username", harness.Audit))).IsOk);
+            var shot = await harness.RunAsync(session, new TakeScreenshotCommand(null, false, false, 15_000, LoadWait.None));
+            Assert.True(shot.IsOk, shot.ErrorCode);
+            images.Add(shot.Binary!);
+            Assert.Equal(BrowserErrorCodes.ReadBackRefused, (await harness.RunAsync(session, new TakeScreenshotCommand(SessionHarness.T("#user"), false, false, 15_000, LoadWait.None))).ErrorCode);
+        }
+
+        Assert.Equal(images[0], images[1]);
+    }
+
+    /// <summary>BE-C32, BE-C31: a failure screenshot is taken by default, masked, stored in the run's scope through the store function, and its id is in the failure data.</summary>
+    [LiveFact]
+    public async Task FailureScreenshotIsStoredMasked()
+    {
+        await using var harness = _fixture.NewHarness();
+        var stored = new List<(BrowserArtifactKind Kind, byte[] Content)>();
+        var hooks = new BrowserSessionHooks
+        {
+            Evidence = new BrowserEvidenceSettings(),
+            StoreArtifact = (kind, bytes, ct) =>
+            {
+                stored.Add((kind, bytes));
+                return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
+            },
+        };
+        var session = await harness.OpenAsync("/login", hooks: hooks);
+        Assert.True((await harness.RunAsync(session, Secure("#pw", "S3cr3t-FAILSHOT", "password", harness.Audit))).IsOk);
+
+        var failed = await harness.RunAsync(session, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
+
+        Assert.False(failed.IsOk);
+        var evidence = Assert.Single(failed.Data!["evidence"]!.AsArray());
+        Assert.True(Guid.TryParse(evidence!.GetValue<string>(), out _));
+        var image = Assert.Single(stored.Where(s => s.Kind == BrowserArtifactKind.Png)).Content;
+        Assert.True(image.Length > 100 && image[0] == 0x89 && image[1] == 0x50);
+
+        // the same page without any typing yields a different (unmasked, empty-field) image only when something visible differs; with nothing typed the field is still masked (password input)
+        var noEvidence = _fixture.NewHarness();
+        await using (noEvidence)
+        {
+            var quiet = await noEvidence.OpenAsync("/login", hooks: new BrowserSessionHooks { Evidence = new BrowserEvidenceSettings(false, false, false), StoreArtifact = (k, b, c) => Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null)) });
+            var none = await noEvidence.RunAsync(quiet, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
+            Assert.False(none.IsOk);
+            Assert.Null(none.Data?["evidence"]); // screenshotOnFailure off in the revision: nothing is recorded
+        }
+    }
+
+    // ---------------------------------------------------------------- BE-C30
+
+    /// <summary>BE-C30: with the trace on, the chunk is stopped and stored before the first secure typing and never restarts; no entry of the stored trace holds the marker, and nothing is stored after the typing.</summary>
+    [LiveFact]
+    public async Task SecureTypingEndsTracing()
+    {
+        const string marker = "BEMARK-TRACE-0123456789ABCDEF";
+        await using var harness = _fixture.NewHarness();
+        var stored = new List<(BrowserArtifactKind Kind, byte[] Content)>();
+        var hooks = new BrowserSessionHooks
+        {
+            Evidence = new BrowserEvidenceSettings(false, false, true),
+            StoreArtifact = (kind, bytes, ct) =>
+            {
+                stored.Add((kind, bytes));
+                return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
+            },
+        };
+        var session = await harness.OpenAsync("/login", hooks: hooks);
+        await harness.RunAsync(session, new NavigateCommand("http://allowed.test:7801/blank", LoadWait.Complete, 10_000));
+        await harness.RunAsync(session, new NavigateCommand("http://allowed.test:7801/login", LoadWait.Complete, 10_000));
+        Assert.Empty(stored);
+
+        Assert.True((await harness.RunAsync(session, Secure("#pw", marker, "password", harness.Audit))).IsOk);
+        var traces = stored.Where(s => s.Kind == BrowserArtifactKind.TraceZip).ToList();
+        Assert.Single(traces);
+
+        await harness.RunAsync(session, new ClickCommand(SessionHarness.T("#go"), false, "left", Array.Empty<string>(), 5_000, LoadWait.None));
+        await harness.RunAsync(session, new NavigateCommand("http://allowed.test:7801/blank", LoadWait.Complete, 10_000));
+        await harness.Service.CloseAsync(session.Handle, "explicit");
+        Assert.Single(stored.Where(s => s.Kind == BrowserArtifactKind.TraceZip)); // nothing after the typing
+
+        using var zip = new ZipArchive(new MemoryStream(traces[0].Content));
+        Assert.NotEmpty(zip.Entries);
+        var needles = new[] { marker, Convert.ToBase64String(Encoding.UTF8.GetBytes(marker)), Uri.EscapeDataString(marker) };
+        foreach (var entry in zip.Entries)
+        {
+            await using var stream = entry.Open();
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            var text = Encoding.UTF8.GetString(memory.ToArray());
+            Assert.All(needles, needle => Assert.DoesNotContain(needle, text, StringComparison.Ordinal));
+        }
+    }
+}

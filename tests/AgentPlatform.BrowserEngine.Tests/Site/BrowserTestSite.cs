@@ -156,6 +156,8 @@ document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { do
         app.MapGet("/downloads", () => Html("<a id=\"small\" href=\"/download-small\" download>small</a><a id=\"big\" href=\"/download-big\" download>big</a><a id=\"blocked\" href=\"http://blocked.test:7801/download-small\" download>blocked</a>", "Downloads"));
         app.MapGet("/memory-bomb", () => Html("<button id=\"bomb\" onclick=\"const a=[]; for(;;){ a.push(new Array(1000000).fill(Math.random())); }\">bomb</button>", "Bomb"));
 
+        app.MapGet("/big-page", () => Html("<pre>" + new string('x', 3 * 1024 * 1024) + "</pre>", "Big"));
+
         app.MapGet("/table", () => Html(TableWithClientPaging(), "Table"));
         app.MapGet("/bigtable", () => Html(BigTable(1200), "Big"));
         app.MapGet("/pagedtable", (int? page) => Html(PagedTable(page ?? 1), "Paged"));
@@ -251,7 +253,26 @@ open.onsuccess = () => { const tx = open.result.transaction('s', 'readwrite'); t
             "<script type=\"speculationrules\">{\"prefetch\":[{\"source\":\"list\",\"urls\":[\"http://127.0.0.1:7817/\"]}]}</script><span id=\"s\">markup</span>", "Markup"));
     }
 
-    private void Hit(string name) => _hits.AddOrUpdate(name, 1, (_, count) => count + 1);
+    private void Hit(string name)
+    {
+        _firstHit.TryAdd(name, DateTime.UtcNow);
+        _hitLog.Enqueue((name, DateTime.UtcNow));
+        _hits.AddOrUpdate(name, 1, (_, count) => count + 1);
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _firstHit = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(string Name, DateTime Utc)> _hitLog = new();
+
+    /// <summary>The time of the first hit of a named counter at or after a moment, or null when there is none.</summary>
+    /// <param name="name">The counter.</param>
+    /// <param name="sinceUtc">The moment.</param>
+    /// <returns>The UTC time.</returns>
+    public DateTime? FirstHitAfter(string name, DateTime sinceUtc) => _hitLog.Where(h => h.Name == name && h.Utc >= sinceUtc).Select(h => (DateTime?)h.Utc).OrderBy(t => t).FirstOrDefault();
+
+    /// <summary>The time of the first hit of a named counter, or null when it has none.</summary>
+    /// <param name="name">The counter.</param>
+    /// <returns>The UTC time.</returns>
+    public DateTime? FirstHitUtc(string name) => _firstHit.TryGetValue(name, out var at) ? at : null;
 
     private static string Rows(int from, int count) =>
         string.Join(string.Empty, Enumerable.Range(from, count).Select(i => $"<tr><td>{i}</td><td>name{i}</td><td>{i * 2}</td></tr>"));
