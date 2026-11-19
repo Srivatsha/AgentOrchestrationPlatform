@@ -6,6 +6,8 @@
 // half), wire NLog as the logging provider, and run the generic host. No business logic here.
 
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
+using AgentPlatform.Audit.Infrastructure;
+using AgentPlatform.Audit.SecretsAdapter;
 using AgentPlatform.Observability.OpenTelemetry;
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
@@ -36,6 +38,10 @@ VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder
     ["ConnectionStrings:DurableTaskSqlServer"] = SecretNames.DatabaseConnection("durable-task"),
     ["Observability:Otlp:Headers"] = SecretNames.OtlpHeaders,
 });
+// Platform audit (build-connector-credentials part 1b): audit.AuditEvents in the Runner's own database. The secrets adapter reports first reads, version
+// changes and key-set refresh outcomes by secret NAME, buffered in memory until the first successful database connection.
+builder.Services.AddPlatformAuditing(builder.Configuration, "AgentRunner", "agent-runner-worker");
+builder.Services.AddSecretsAuditing();
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 
 // Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
@@ -43,6 +49,7 @@ builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration, builder.Environment.EnvironmentName);
 builder.Services.AddAgentRunnerWorkerHost();
+builder.Services.AddRunnerAuditing();
 
 var host = builder.Build();
 

@@ -58,7 +58,92 @@ Values under `Secrets:Development:<logical name>` (user secrets), for example `d
 
 ### The Credential Broker
 
-The Broker uses the same adapters on a separate path. Put overrides under `Secrets:Broker:<adapter>` (for example `Secrets:Broker:HashiCorp:PathPrefix=broker-credentials`, or its own `Role`). HashiCorp issues and revokes dynamic leases (`LeaseMount`); Azure and Conjur hold each credential as `credentials/<target>/<scope>`. The in-memory backend runs only in Development.
+The Broker uses the same adapters on a separate path. Put overrides under `Secrets:Broker:<adapter>` (for example `Secrets:Broker:HashiCorp:PathPrefix=broker-credentials`, or its own `Role`). HashiCorp issues and revokes dynamic leases (`LeaseMount`) from the role `t<tenant id, 32 hex digits>_<target>_<scope>`; Azure and Conjur hold each credential as `credentials/<tenant id>/<target>/<scope>` (build-connector-credentials: every name carries the tenant, so two tenants never share a credential even with the same scope name; see "Connector credentials (Broker)" below). Target and scope are lower-cased and must each be one segment of letters, digits and inner hyphens, at most 40 characters; anything else is refused with no vault call. A credential stored under the old name `credentials/<target>/<scope>` is no longer read: move it to the tenant-bound name. The in-memory backend runs only in Development.
+
+## Connector credentials (Broker)
+
+Status: since `03c9da80`. Design record: ADR 0001 addendum and `docs/architecture/threat-model-connector-credentials.md` (ids CC-nn and CC-Fnn below). Every security-relevant event on these paths is a row in `audit.AuditEvents`: see `docs/audit.md`.
+
+### How a connector call gets its secret
+
+A connector (today the HttpApi `request` operation) never holds a credential in its definition, tool, connection or run input. The path at call time is:
+
+1. The Runner is about to send a credentialed connector call (or a connection test, see "Probe lease"). It mints a short-lived **Broker service token** for the tenant of the run and calls the Broker (`POST /credentials`).
+2. The Broker checks the caller (below), checks that the run is Running, belongs to the token's tenant and declared the scope, applies the quota and TTL clamp, then asks the vault for the secret.
+3. The Broker writes the lease record and the audit row **before** it answers (no record or no audit row means nothing is issued and the backend lease is revoked), then returns the secret once in the response.
+4. The Runner places it on the wire (see "Placements"), scrubs the response, and revokes the lease (`POST /credentials/revoke`) at step end on every path, success, failure or cancel. A revoke failure never fails the step.
+
+The secret is never stored by the Broker (no column holds it), never logged, never put in a span, audit row, step output or artifact (CC-31..CC-33, tests `NoSecretEntersAnyAuditRowOrLog`, `AnEchoedSecret_LeavesNoTraceAnywhere`). Every Broker response is `Cache-Control: no-store`.
+
+**Names are tenant-bound.** For a dynamic vault (HashiCorp) the lease comes from the role `t<tenant id, 32 hex digits>_<target>_<scope>`. For a static vault (Azure, Conjur, and the Development store) the secret is `credentials/<tenant id>/<target>/<scope>`. Target and scope each are one segment (see "Scope name rule"), so the name cannot be forged by a crafted scope and two tenants never share a credential even with the same scope name (CC-14, CC-15). The tenant is the token's `tenant_id`, compared with the run's tenant first; a request body never supplies it.
+
+### App-to-app authentication (Runner to Broker)
+
+Every Broker route needs a **signed service assertion** (an RS256 or ES256 JWT) from the Runner; there is no anonymous route, and a fallback policy denies anything undeclared (an unknown route answers 401).
+
+| Check | Rule |
+|---|---|
+| Algorithm and key | RS256 or ES256 only, signature required; the Broker holds only the Runner **public** key set (primary and secondary, rotation rules above). Private or symmetric key material in the Broker's settings stops the host. |
+| Audience | `agentplatform-credential-broker` (`ServiceAuth:Audience`). The Broker refuses to start configured with the Platform API audience (`ServiceAuth:PlatformApiAudience`, default `agentplatform-platform-api-internal`), so a token for one service is no good at the other. |
+| Lifetime | Expiry required, 30 s clock skew, not-before to expiry at most 300 s. The Runner mints per request with a 2 minute lifetime. |
+| Principal | `token_use=service`, `sub` equal to `client_id`; `client_id` must be an ACTIVE `tenancy.ServiceAccounts` row. A user token is refused (401). |
+| Permission | `svc.credentials.lease` for `POST /credentials`, `svc.credentials.revoke` for `POST /credentials/revoke`, `svc.credentials.probe` for `POST /credentials/probe`. Only the `agent-runner` account holds them (migrations 0049, 0051). A valid token without the permission is 403. |
+| `host` claim | The Runner adds the machine name it asserts. It is recorded as `CallerHostReported` only; it is **never trusted** and never used for a decision. |
+
+Failures are audited (`broker.auth.failed`, coalesced) and a source that fails authentication too often gets 429. The `jti` is recorded but there is no replay cache: a captured token is replayable until it expires (at most 5 minutes) for its own tenant (CC-F14, deferred), which is one more reason the transport guard below matters.
+
+### The lease table, the reaper and revoke
+
+`security.CredentialLeases` (migration 0049, extended by 0051) holds one row per issued credential: lease id, run id (or connection test id for a probe lease: exactly one of the two), tenant, target type, scope name, the vault's backend lease id, the client it was issued to, issued, expiry and revoked times, and the reaper back-off columns. **No column holds the credential.** After insert only `RevokedAt`, `ReapAttempts` and `NextReapAt` may change (`DENY UPDATE` on the rest, `DENY DELETE`, both for `app_role`).
+
+* **Revoke** takes only the lease id. Scope, backend lease id, tenant and owner client come from the row; a foreign tenant or client, or an unknown id, gets the same 404. Revoking twice is harmless.
+* **Reaper.** A hosted service sweeps every `CredentialBrokerPolicy:ReaperInterval` (default 1 minute; zero or less turns it off) and revokes up to `ReaperBatchSize` (default 100) unrevoked rows past `ExpiresAt`, oldest first. A row whose revoke keeps failing backs off exponentially, so failing rows cannot starve newer ones. A lease past its TTL is therefore revoked even if the Runner crashed. TTL is the Broker's default 15 minutes, clamped to `MaxTtl` (1 hour); the vault role's own `default_ttl` and `max_ttl` must not exceed `MaxTtl` (an operator rule, not checked in code: CC-F07).
+
+### Probe lease (credentialed Test connection)
+
+A connection test has no run, so it cannot use the run-bound lease. `POST /credentials/probe` (`svc.credentials.probe`) takes only a connection test id. Target and scope come from the claimed test's revision, never from the request. It is granted only when the test exists, is claimed and running, belongs to the token's tenant, and its revision is **Active**. A Draft revision is probed **without** a credential (that would let one author send a tenant credential to any allowed host without a publisher's review: CC-F02). Every other case (unknown, foreign, unclaimed, finished, no scope, Draft) is one denial and one HTTP answer. Limits: the lease lives 60 seconds (`ProbeMaxTtl`), one unrevoked probe lease per test, 60 per tenant per hour (`ProbeMaxPerTenantPerHour`), and probe leases also count towards the tenant's hourly lease quota. Test results show only generic outcomes (OK, `HTTP_STATUS <code>`, and the like).
+
+### Placements (where the secret goes on the wire)
+
+A connector manifest states only the placement; the secret fields come from the vault secret (a JSON object, or plain text, which arrives as `{"value": text}`).
+
+| Manifest auth | Secret fields read | HttpApi engine |
+|---|---|---|
+| `apiKey`, placement `header` (named header) | `apiKey` (or `value`) | Sets that header to the value, replacing a same-named one |
+| `apiKey`, placement `query` (named parameter) | `apiKey` (or `value`) | Adds the query parameter at send time and drops a same-named one; the logged and paged URL never carries it |
+| `basic` | `username`, `password` | `Authorization: Basic base64(username:password)` |
+| `bearer` | `token` (or `value`) | `Authorization: Bearer <token>` |
+| `databaseLogin` (placement `database-login`) | `username`, `password` | **Refused** by the HTTP engine (`PLACEMENT_NOT_SUPPORTED`); a future relational engine reads these two fields |
+| `oauth2ClientCredentials` | none defined | Refused (`PLACEMENT_NOT_SUPPORTED`) |
+| `none` | none | No credential is delivered |
+
+The engine follows no redirects, uses no proxy, and scrubs every exact leased value (and its JSON, backslash and URL escapes, and the Basic header's base64) of **6 or more characters** from records and error text; shorter values are not scrubbed, and a transformed echo is not caught. A model argument or fixed parameter cannot override the credential: a fixed parameter on the credential's own name is refused at tool definition and at run time (rule N1).
+
+### Scope name rule
+
+One rule everywhere (connection revisions, tool versions, workflow promotion and the Broker): a scope name is ASCII letters, digits and inner hyphens, 1 to 40 characters, no `_`, `.`, `/` or leading and trailing hyphen. It is lower-cased after the check. The same rule applies to the target type. A scope must also be in `registry.AllowedCredentialScopes` (`HttpApi/invoke` ships in migration 0029) and declared by the workflow version the run executes.
+
+### TLS guards, and mutual TLS
+
+* The Runner and the Agent Runtime refuse to start outside Development and Test when `CredentialBrokerBaseAddress` is not https, unless its host is loopback.
+* The Broker refuses to start outside Development and Test when it is configured to listen on plain http on a non-loopback address (including the port-only `http_ports` settings, which bind every interface).
+* Connector targets: plain `http` to a target is honoured only in Development and Test.
+
+The Broker address guard is the floor the code enforces (https, or loopback http behind a TLS-terminating proxy or sidecar on the same host). Mutual TLS or a service mesh between Runner and Broker is deployment configuration and is recommended in any real network.
+
+### Key placement: the Broker needs the Runner public key
+
+The Broker verifies the Runner's tokens with the Runner **public** key. With a vault it reads `service-auth/runner-public-key` under **its own** vault prefix (`Secrets:Broker:<provider>:PathPrefix`, for example `broker-credentials`), not the platform prefix, and follows rotation live under the same rules as the Platform API. Without a vault in Development, set `ServiceAuth:PublicKeyPath` (`scripts/dev-services-up.ps1` passes the Runner's generated `public.pem`) or `ServiceAuth:PublicKeyPem`. The Broker never receives the private key (the identity table above).
+
+### Static vaults are standing secrets
+
+For Azure Key Vault and Conjur the "lease" is a standing secret: the Broker's expiry and revoke are bookkeeping only, and the value the Runner received stays valid until the owner rotates it in the vault. Least privilege in time exists only with a dynamic backend (a HashiCorp role that creates a short-lived login). Rotate static connector credentials on a schedule (CC-F06, deferred). An orphaned vault lease (a crash between issue and record, CC-F07) ends only with the vault's own TTL.
+
+### Dev helper
+
+`scripts/dev-seed-connector-secret.ps1 -TenantId <guid> -ApiKeyFromEnv <ENV NAME>` places a dev-only credential at the tenant-bound name (`credentials/<tenant>/httpapi/invoke` by default; `-TargetType`, `-ScopeName`, `-FieldsJson` override) in the **Development** secret provider and prints how to start the Broker in the same PowerShell session so it serves it. Nothing is written to disk or git; the value goes only to the environment of the Broker you start from that session. A credential left at the old name `credentials/<target>/<scope>` is not found.
+
+Known limits and the deferred findings are listed in the threat model (section 5) and in `docs/platform-status.md`.
 
 ## Logical names
 
@@ -68,7 +153,7 @@ The Broker uses the same adapters on a separate path. Put overrides under `Secre
 | `artifacts/s3-access-key`, `artifacts/s3-secret-key` | static S3 keys, only when there is no workload identity | Runner, Platform API |
 | `llm/provider-kek-ring` | key ring (JSON), two keys | LLM Gateway hosts |
 | `service-auth/runner-private-key` | PEM key set (JSON), two RSA 2048 or larger private keys (a single PEM still works) | Runner only |
-| `service-auth/runner-public-key` | PEM key set (JSON), the two matching public keys (a single PEM still works) | Platform API (read at start from configuration, then followed live) |
+| `service-auth/runner-public-key` | PEM key set (JSON), the two matching public keys (a single PEM still works) | Platform API (read at start from configuration, then followed live); the Credential Broker reads its own copy under its own prefix |
 | `auth/user-token-signing-key` | key ring (JSON), two keys (a single base64 key still works) | Platform API (read at start from configuration, then followed live) |
 | `observability/otlp-headers` | OTLP auth headers | hosts with telemetry (overlaid) |
 | `db/platform-connection`, `db/runner-connection`, `db/tenancy-connection`, `db/durable-task-connection`, `db/broker-connection` | full connection string when it carries a password (omit for integrated or workload identity) | each host |
@@ -146,7 +231,7 @@ The application cannot tell the three hosts apart at the vault: they all read th
 |---|---|---|
 | Platform API | `artifacts/*`, `llm/provider-kek-ring`, `service-auth/runner-public-key`, `auth/user-token-signing-key`, `observability/otlp-headers`, `db/platform-connection`, `db/tenancy-connection`, `db/durable-task-connection` | `service-auth/runner-private-key` (denied explicitly), the Broker prefix, the lease mount |
 | Runner | `artifacts/*`, `llm/provider-kek-ring`, `service-auth/runner-private-key`, `observability/otlp-headers`, `db/runner-connection`, `db/durable-task-connection` | the Broker prefix, the lease mount |
-| Credential Broker | only its own prefix (`credentials/*` under `Secrets:Broker:<provider>:PathPrefix`), `db/broker-connection` under the platform prefix, `observability/otlp-headers`, and (HashiCorp) the lease mount | every other platform secret, above all `service-auth/runner-private-key` |
+| Credential Broker | only its own prefix (`credentials/*` and `service-auth/runner-public-key` under `Secrets:Broker:<provider>:PathPrefix`), `db/broker-connection` under the platform prefix, `observability/otlp-headers`, and (HashiCorp) the lease mount | every other platform secret, above all `service-auth/runner-private-key` |
 
 **The Broker has its own prefix.** Set `Secrets:Broker:HashiCorp:PathPrefix` (or the Azure or Conjur equivalent) to a value different from the platform's `PathPrefix`. Outside Development the Broker host refuses to start when its effective prefix equals the platform prefix.
 
@@ -166,7 +251,7 @@ path "secret/data/agentplatform/service-auth/runner-private-key" { capabilities 
 Runner: the same, except that `service-auth/runner-public-key` and `auth/*` are not needed and `service-auth/runner-private-key` is `read`. Credential Broker (prefix `broker-credentials`, lease mount `database`):
 
 ```hcl
-path "secret/data/broker-credentials/*"                    { capabilities = ["read"] }
+path "secret/data/broker-credentials/*"                    { capabilities = ["read"] }   # credentials/* and service-auth/runner-public-key
 path "secret/metadata/broker-credentials/*"                { capabilities = ["read"] }
 path "secret/data/agentplatform/db/broker-connection"      { capabilities = ["read"] }
 path "secret/data/agentplatform/observability/*"           { capabilities = ["read"] }

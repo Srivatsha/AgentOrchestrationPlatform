@@ -58,7 +58,7 @@ public sealed class RunnerDispatchTests
         pinned ? rig.DefinitionVersionId : null, pinned ? rig.ConnectionId : null, pinned ? pinKey : null, null, null, null, false);
 
     private static DefinitionToolRuntime Runtime(EngineRig rig, bool withRelational = true) => new(
-        rig.Definitions, rig.Connections, new ConnectorManifestValidator(), null!, null!, rig.Sink, null!, null!, NullLogger<DefinitionToolRuntime>.Instance, withRelational ? rig.Runtime : null);
+        rig.Definitions, rig.Connections, new ConnectorManifestValidator(), null!, null!, rig.Sink, null!, null!, NullLogger<DefinitionToolRuntime>.Instance, relational: withRelational ? rig.Runtime : null);
 
     /// <summary>A tool of connector Relational (operation query) runs through the definition runtime into the engine, with the tenant from the run (R26).</summary>
     [Fact]

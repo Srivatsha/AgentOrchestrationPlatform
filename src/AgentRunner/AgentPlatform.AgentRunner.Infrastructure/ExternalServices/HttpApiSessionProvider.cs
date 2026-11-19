@@ -10,9 +10,14 @@
 // Runtime's own real ICredentialBrokerClient/ISessionCapacityGovernor/ISessionRecorder ports
 // (all real, already-Approved) exactly the way TcpLoopbackSessionProvider itself does.
 //
+// UPDATE (build-connector-credentials part 2): the lease the Broker issues now also carries the credential value (a redacted LeasedSecret). The session handle
+// exposes it (ICredentialSessionHandle) to the DEFINITION path (DefinitionToolRuntime), which applies it per the manifest's auth placement for the one call and
+// closes the session (revoking the lease) in a finally. This provider itself still never puts a value into HttpConnectionInfo, so the legacy request path
+// (no manifest, no placement) stays unauthenticated; it leases only for the audited checkout. The note below describes that legacy path.
+//
 // HONEST SCOPE NOTE (mirroring TcpLoopbackSessionProvider's own header): Agent Runtime's real
 // CredentialLease (Application/Models/CredentialLease.cs) carries lease METADATA only - LeaseId,
-// BackendLeaseId, IssuedAt, ExpiresAt, Scope - never a secret VALUE. That is Runtime's own,
+// IssuedAt, ExpiresAt, Scope - never a secret VALUE. That is Runtime's own,
 // already-Approved design (see HttpCredentialBrokerClient.cs's wire shapes), not something this
 // chunk can or should change. Consequently, HttpConnectionInfo.AuthorizationHeaderValue is left
 // null here (a documented-valid case per HttpConnectionInfo's own header: "null if this target

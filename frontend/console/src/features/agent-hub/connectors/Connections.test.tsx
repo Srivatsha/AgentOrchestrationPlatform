@@ -64,6 +64,19 @@ describe('ConnectionsSection', () => {
     expect(screen.queryByRole('button', { name: 'New connection' })).not.toBeInTheDocument();
   });
 
+  it('states the vault note and the scope name rule, and refuses a bad scope name before sending', async () => {
+    const { client } = mount(fakeConnectionsClient(), MANAGE);
+    fireEvent.click(await screen.findByRole('button', { name: 'New connection' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/The secret lives in the vault, never here. This only names the credential scope. Scope names are bound to your tenant./)).toBeInTheDocument();
+    expect(within(dialog).getByText('Letters, digits and inner hyphens, 1 to 40 characters.')).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('Credential target type'), { target: { value: 'HttpApi' } });
+    fireEvent.change(within(dialog).getByLabelText('Credential scope name'), { target: { value: 'orders_read' } });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('letters, digits and inner hyphens only');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create connection' }));
+    expect(client.createConnection).not.toHaveBeenCalled();
+  });
+
   it('creates a connection from a published definition, sending names only and the cap', async () => {
     const { client, onOpen } = mount(fakeConnectionsClient(), MANAGE);
     fireEvent.click(await screen.findByRole('button', { name: 'New connection' }));

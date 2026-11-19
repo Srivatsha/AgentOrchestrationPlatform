@@ -26,6 +26,12 @@
     <ProjectReference Include="..\..\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Api\AgentPlatform.WorkflowRegistry.Api.csproj" />
     <ProjectReference Include="..\..\ApprovalsHitl\AgentPlatform.ApprovalsHitl.Api\AgentPlatform.ApprovalsHitl.Api.csproj" />
     <ProjectReference Include="..\AgentPlatform.PlatformApi.Security\AgentPlatform.PlatformApi.Security.csproj" />
+    <!-- build-connector-credentials part 1b: the shared platform audit (the Admin read API library; Infrastructure and the secrets adapter are composition-only). -->
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.Api\AgentPlatform.Audit.Api.csproj" />
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.Application\AgentPlatform.Audit.Application.csproj" />
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.AspNetCore\AgentPlatform.Audit.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.Infrastructure\AgentPlatform.Audit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.SecretsAdapter\AgentPlatform.Audit.SecretsAdapter.csproj" />
 
     <!-- Infrastructure: referenced here only, and imported only by Program.cs. -->
     <ProjectReference Include="..\..\WebApiGateway\AgentPlatform.WebApiGateway.Infrastructure\AgentPlatform.WebApiGateway.Infrastructure.csproj" />

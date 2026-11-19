@@ -45,6 +45,8 @@
     <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+    <!-- build-connector-credentials part 1b: the shared platform audit seams (the Runner writes secret-delivery events through IAuditWriter). -->
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.Application\AgentPlatform.Audit.Application.csproj" />
     <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
     <ProjectReference Include="..\..\LlmGateway\AgentPlatform.LlmGateway.Domain\AgentPlatform.LlmGateway.Domain.csproj" />
   </ItemGroup>

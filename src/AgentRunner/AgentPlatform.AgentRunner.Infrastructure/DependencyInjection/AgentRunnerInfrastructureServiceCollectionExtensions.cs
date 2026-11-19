@@ -127,11 +127,22 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddSingleton<ISessionCapacityGovernor, SemaphoreSessionCapacityGovernor>();
 
-        var credentialBrokerBaseAddress = configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443";
+        // CC-F01: outside Development and Test the Broker address must be https (loopback http excepted); the host refuses to start otherwise.
+        var credentialBrokerBaseAddress = AgentPlatform.AgentRuntime.Application.Options.BrokerAddressGuard.Require(
+            configuration["CredentialBrokerBaseAddress"] ?? "http://localhost:8443", environmentName, "CredentialBrokerBaseAddress");
+        // build-connector-credentials: the Broker authenticates every caller, so each request carries a Broker-audience service token minted per request for the
+        // run's tenant (BrokerTokenHandler; the tenant comes from the ServiceCallScope the Runner establishes from the validated run context). Every call has a
+        // hard timeout and a circuit breaker so a degraded Broker cannot pile up blocked activities; there is no automatic retry (a lease request is not idempotent).
+        // The default HttpClient logging is removed: it writes request URLs, and nothing about a Broker call belongs in a log line beyond what the client logs itself.
+        services.AddTransient<BrokerTokenHandler>();
         services.AddHttpClient<ICredentialBrokerClient, HttpCredentialBrokerClient>(client =>
-        {
-            client.BaseAddress = new Uri(credentialBrokerBaseAddress);
-        });
+            {
+                client.BaseAddress = credentialBrokerBaseAddress;
+            })
+            .RemoveAllLoggers()
+            .AddHttpMessageHandler<BrokerTokenHandler>()
+            .AddPolicyHandler(Polly.Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(15)))
+            .AddTransientHttpErrorPolicy(b => b.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
 
         services.AddSingleton<HttpApiSessionProvider>();
         services.AddSingleton<ISessionProvider>(sp => sp.GetRequiredService<HttpApiSessionProvider>());
@@ -224,7 +235,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             connectionString,
             sp.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.IConnectionStore>(),
             sp.GetRequiredService<AgentPlatform.AgentToolkit.Infrastructure.ExternalServices.ConnectionProbe>(),
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ConnectionTestWorker>>()));
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ConnectionTestWorker>>(),
+            sp.GetService<AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator>(),
+            // build-connector-credentials part 3: the run-less probe lease rides the same typed Broker client (token handler, timeout, breaker) as the run leases.
+            sp.GetService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>() as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient,
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>()));
         AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AddCoordinationLeaseTiming(services, configuration);
         services.AddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(_ => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(connectionString));
         // Agent contracts (ADR 0002): the shared JSON Schema validator (one stateless BCL implementation) and the pure data.transform node.

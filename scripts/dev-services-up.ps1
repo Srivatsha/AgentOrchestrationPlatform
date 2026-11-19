@@ -374,7 +374,9 @@ $consoleWindow = Start-ServiceWindow -Title "Console (Studio UI)" -Command "cd '
 Write-Step "Starting the Credential Broker (http://localhost:$CredentialBrokerPort)"
 # The configuration-key override, not --urls: the Broker's appsettings.json sets the Kestrel endpoint,
 # and --urls has no effect against that.
-$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
+# build-connector-credentials: the Broker authenticates every caller with the Runner's service token, so it is given the Runner's PUBLIC key
+# (the same public.pem the Platform API reads; with -Vault the key comes from the Broker's own vault path instead).
+$credentialBrokerWindow = Start-ServiceWindow -Title "Credential Broker :$CredentialBrokerPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; ${publicKeyEnv}dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$CredentialBrokerPort"
 
 Write-Step "Waiting for the HTTP services to come up"
 Wait-ForHttp -Url "http://localhost:$ApiPort/health" -Label "Platform API" | Out-Null

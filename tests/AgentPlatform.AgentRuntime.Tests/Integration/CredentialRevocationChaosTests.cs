@@ -65,7 +65,7 @@ public class CredentialRevocationChaosTests
 
         var startInfo = new ProcessStartInfo(
             "dotnet",
-            $"\"{harnessDllPath}\" \"{_brokerFixture.BaseAddress}\" \"{runId}\" \"{server.Port}\" \"{leaseTtlSeconds}\"")
+            $"\"{harnessDllPath}\" \"{_brokerFixture.BaseAddress}\" \"{runId}\" \"{server.Port}\" \"{leaseTtlSeconds}\" \"{BrokerTestAuth.MintToken(RealRunFixture.DevTenantId)}\"")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,

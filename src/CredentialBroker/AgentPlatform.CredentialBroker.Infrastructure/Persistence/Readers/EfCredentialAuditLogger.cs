@@ -65,7 +65,17 @@ public sealed class EfCredentialAuditLogger : IAuditLogger
         };
 
         _dbContext.CredentialAuditLog.Add(record);
-        await _dbContext.SaveChangesAsync().ConfigureAwait(false);
+        try
+        {
+            await _dbContext.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // The context is shared for the whole request: a failed row must not stay tracked and be retried by the next SaveChanges
+            // (the lease store's, or a later audit row), which would turn one failure into several.
+            _dbContext.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     /// <summary>Truncates a string to at most <paramref name="maxLength"/> characters, or returns it unchanged (including <see langword="null"/>) if already within bounds.</summary>

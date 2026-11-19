@@ -37,7 +37,7 @@ public sealed class CredentialBrokerIntegrationTests
     /// <summary>Builds a real <see cref="ICredentialBrokerClient"/> (<see cref="HttpCredentialBrokerClient"/>) pointed at the fixture's real, running Broker process - never a fake.</summary>
     private ICredentialBrokerClient BuildRealBrokerClient() =>
         new HttpCredentialBrokerClient(
-            new HttpClient { BaseAddress = new Uri(_credentialBroker.BaseAddress) },
+            new HttpClient(new BrokerTestTokenHandler()) { BaseAddress = new Uri(_credentialBroker.BaseAddress) },
             NullLogger<HttpCredentialBrokerClient>.Instance);
 
     /// <summary>Seeds the real prerequisites a real Broker checkout's own policy evaluation needs: a tenant, a quota row, a workflow version, and (when <paramref name="declareScope"/>) a CredentialScopeDeclaration authorizing the scope this test's Credential-typed asset points at.</summary>

@@ -549,7 +549,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
         IReadOnlySet<string> fixedNames = new HashSet<string>(StringComparer.Ordinal);
         if (pin.FixedParametersJson is { } fixedJson)
         {
-            var fixedProblem = AgentPlatform.AgentToolkit.Application.Definitions.DefinitionRequestBuilder.ValidateFixedParameters(operation, fixedJson, out fixedNames);
+            var fixedProblem = AgentPlatform.AgentToolkit.Application.Definitions.DefinitionRequestBuilder.ValidateFixedParameters(operation, fixedJson, out fixedNames, parsed.Manifest!.Auth);
             if (fixedProblem is not null)
             {
                 throw new AgentCatalogValidationException("FIXED_PARAMETERS_INVALID", fixedProblem);

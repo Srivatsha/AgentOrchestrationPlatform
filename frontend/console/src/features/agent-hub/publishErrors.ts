@@ -49,6 +49,9 @@ export function describeCatalogFailure(error: unknown, action: string): CatalogF
       reload: false,
     };
   }
+  if (error.code === 'SCOPE_NAME_INVALID') {
+    return { kind: 'validation', message: `The credential scope name was not accepted, so nothing was saved. A scope name may use ASCII letters, digits and inner hyphens only, 1 to 40 characters. It only names the credential: the secret lives in the vault. Correct the name, then try to ${action} again.`, reload: false };
+  }
   if (error.code === 'FIXED_PARAMETERS_INVALID') {
     const why = error.detail ?? error.message;
     return { kind: 'validation', message: `A fixed parameter was not accepted, so nothing was saved. ${why} Change or remove it, then try to ${action} again.`, reload: false };

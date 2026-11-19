@@ -151,16 +151,18 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <summary>The manifest the rig publishes: a list operation (query q) and a get_item operation (path id).</summary>
     /// <param name="extraHeader">An extra static header value, or null.</param>
     /// <returns>The manifest JSON.</returns>
-    public static string Manifest(string? extraHeader = "static-value") => JsonSerializer.Serialize(new
+    /// <param name="auth">The manifest's auth block (an anonymous object), or null for auth type none.</param>
+    /// <param name="listPath">The path of the list operation (default /items).</param>
+    public static string Manifest(string? extraHeader = "static-value", object? auth = null, string listPath = "/items") => JsonSerializer.Serialize(new
     {
         manifestVersion = 1, engine = "HttpApi", provider = "generic", version = "1.0.0",
         display = new { name = "Items", description = "Reads items.", iconKey = "http" },
-        auth = new { type = "none" },
+        auth = auth ?? new { type = "none" },
         headers = extraHeader is null ? null : new Dictionary<string, string> { ["X-Static"] = extraHeader },
         connectionParameters = new { type = "object", properties = new { }, additionalProperties = false },
         operations = new object[]
         {
-            new { key = "list", displayName = "List", category = "Items", description = "Lists items.", http = new { method = "GET", path = "/items", recordsPath = "/items" }, parameters = new[] { new { name = "q", @in = "query", type = "string", required = false } } },
+            new { key = "list", displayName = "List", category = "Items", description = "Lists items.", http = new { method = "GET", path = listPath, recordsPath = "/items" }, parameters = new[] { new { name = "q", @in = "query", type = "string", required = false } } },
             new { key = "get_item", displayName = "Get item", category = "Items", description = "One item.", http = new { method = "GET", path = "/items/{id}", recordsPath = string.Empty }, parameters = new[] { new { name = "id", @in = "path", type = "string", required = true } } },
         },
     }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
@@ -183,12 +185,19 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <param name="configure">Extra configuration for the container.</param>
     /// <param name="replace">A hook to override registrations after the real composition.</param>
     /// <param name="fixedParametersJson">The tool's fixed parameter values (a JSON object), or null.</param>
+    /// <param name="auth">The manifest's auth block (an anonymous object), or null for auth type none.</param>
+    /// <param name="useRealSessions">True keeps the REAL session provider the Runner composes (a real Broker lease); false (the default) replaces it with the recording double.</param>
+    /// <param name="basePath">The path prefix of the connection's base URL (default /v1).</param>
+    /// <param name="listPath">The path of the list operation (default /items).</param>
+    /// <param name="upstreamOrigin">An origin to call instead of the rig's loopback server (a real running lab); null uses the loopback server.</param>
+    /// <param name="existingWorld">A tenant world created earlier (so a Broker can be started with that tenant's secret first); null creates one.</param>
     /// <returns>The rig.</returns>
     public static async Task<DefinitionRig> CreateAsync(
         Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap = 1000, int? toolCap = null, string? scope = "invoke", string operationKey = "list",
-        string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, string? fixedParametersJson = null)
+        string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, string? fixedParametersJson = null,
+        object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null)
     {
-        var world = await CreateWorldAsync();
+        var world = existingWorld ?? await CreateWorldAsync();
         await EnsureDefinitionOperationAsync();
         var server = LoopbackServer.Start(handler);
         var (projectId, runId) = await SeedRunAsync(world, projectId: null);
@@ -196,7 +205,9 @@ internal sealed class DefinitionRig : IAsyncDisposable
         var versionId = Guid.NewGuid();
         var connectionId = Guid.NewGuid();
         var revisionId = Guid.NewGuid();
-        var manifest = Manifest();
+        var manifest = Manifest(auth: auth, listPath: listPath);
+        var origin = upstreamOrigin ?? server.Origin;
+        var upstreamPort = new Uri(origin).Port;
         var sha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest))).ToLowerInvariant();
         await ExecAsync("INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, @E, N'generic', N'Items', N'http', @U);",
             ("@D", definitionId), ("@T", world.TenantId), ("@K", "d" + definitionId.ToString("N")[..12]), ("@E", engine), ("@U", world.Author.UserId));
@@ -206,7 +217,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
             ("@P", world.Approver.UserId), ("@H", sha), ("@V", versionId));
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
             ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", "conn-" + connectionId.ToString("N")), ("@U", world.Author.UserId));
-        await InsertActiveRevisionAsync(world, connectionId, revisionId, 1, $"{server.Origin}/v1", scope is null ? null : "HttpApi", scope, connectionCap, previousRevisionId: null);
+        await InsertActiveRevisionAsync(world, connectionId, revisionId, 1, origin + basePath, scope is null ? null : "HttpApi", scope, connectionCap, previousRevisionId: null);
 
         var tool = await CreateToolAsync(world, versionId, connectionId, operationKey, scope, toolCap, fixedParametersJson);
         var artifactRoot = Path.Combine(Path.GetTempPath(), "runner-artifacts-" + Guid.NewGuid().ToString("N"));
@@ -215,7 +226,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
         var settings = new Dictionary<string, string?>
         {
             ["Connectors:AllowInsecureHttp"] = "true",
-            ["Connectors:AllowedPorts:0"] = server.Port.ToString(),
+            ["Connectors:AllowedPorts:0"] = upstreamPort.ToString(),
             ["Artifacts:Backend"] = "Local",
             ["Artifacts:Local:Root"] = artifactRoot,
             ["Artifacts:Encryption:KeyEncryptionKeys:rig"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
@@ -233,7 +244,11 @@ internal sealed class DefinitionRig : IAsyncDisposable
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(logs));
         services.AddAgentRunnerInfrastructureCore(configuration, "Development");
-        services.AddSingleton<ISessionProvider>(sessions);
+        if (!useRealSessions)
+        {
+            services.AddSingleton<ISessionProvider>(sessions);
+        }
+
         services.AddSingleton<INetworkAddressClassifier, AllowLoopbackAddresses>();
         replace?.Invoke(services);
         return new DefinitionRig

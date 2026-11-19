@@ -18,6 +18,8 @@
 // build-vault-secrets: this backend is registered ONLY in the Development environment. Every other environment uses
 // StoreBackedSecretBackend over the shared secrets adapters (HashiCorp, Azure Key Vault, CyberArk Conjur), chosen by
 // configuration; the old Vault-shaped HTTP backend was folded into the HashiCorp adapter project.
+// build-connector-credentials: it keys nothing by tenant (every synthetic secret is unique per lease, so there is nothing to cross), carries the
+// tenant on the lease like every backend, and delivers its synthetic value as the lease secret {"value": "..."}.
 
 namespace AgentPlatform.CredentialBroker.Infrastructure.ExternalServices;
 
@@ -28,9 +30,8 @@ using AgentPlatform.CredentialBroker.Domain.Entities;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 
 /// <summary>
-/// A real, in-process <see cref="ISecretBackend"/> implementation standing in for Vault/CyberArk
-/// on a machine with no reachable secrets server - see this file's header for exactly what that
-/// does and does not prove.
+/// A real, in-process <see cref="ISecretBackend"/> implementation standing in for Vault/CyberArk on a machine with no reachable secrets server - see
+/// this file's header for exactly what that does and does not prove.
 /// </summary>
 public sealed class InMemorySecretBackend : ISecretBackend
 {
@@ -51,10 +52,10 @@ public sealed class InMemorySecretBackend : ISecretBackend
     ///    issuance (a real backend would mint an actual dynamic credential here).
     /// 2. Record IssuedAt/ExpiresAt from the injected clock and the requested TTL.
     /// 3. Store the record keyed by backend lease id, for later revocation/inspection.
-    /// 4. Return the Domain CredentialLease the Application layer works with - its RunId is
+    /// 4. Return the Domain CredentialLease the Application layer works with, carrying the tenant and the synthetic value - its RunId is
     ///    unset here (see CredentialLease.cs's header) for CredentialBrokerService to associate.
     /// </remarks>
-    public Task<CredentialLease> IssueAsync(CredentialScope scope, TimeSpan ttl)
+    public Task<CredentialLease> IssueAsync(TenantId tenantId, CredentialScope scope, TimeSpan ttl)
     {
         var backendLeaseId = Guid.NewGuid().ToString("N");
         var issuedAt = _timeProvider.GetUtcNow();
@@ -67,7 +68,9 @@ public sealed class InMemorySecretBackend : ISecretBackend
             scope: scope,
             backendLeaseId: backendLeaseId,
             issuedAt: issuedAt,
-            expiresAt: expiresAt);
+            expiresAt: expiresAt,
+            secret: new LeaseSecret(new Dictionary<string, string> { ["value"] = "inmemory-" + Guid.NewGuid().ToString("N") }));
+        lease.AssociateTenant(tenantId);
 
         return Task.FromResult(lease);
     }

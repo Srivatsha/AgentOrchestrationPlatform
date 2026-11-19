@@ -184,6 +184,24 @@ export interface OperationParameter {
 }
 
 /**
+ * Lists the parameter names that carry the connector's credential on the wire.
+ * @param manifestJson A version's manifest text.
+ * @returns The apiKey header or query name from the auth placement (when there is one), plus Authorization for basic and bearer; empty otherwise or when unreadable.
+ * @remarks Steps: parse; read auth.type and auth.placement.name; apiKey contributes its placement name; basic and bearer contribute Authorization.
+ */
+export function readCredentialParameterNames(manifestJson: string): string[] {
+  const m = parseManifestObject(manifestJson);
+  const auth = m && typeof m.auth === 'object' && m.auth !== null ? (m.auth as Manifest) : null;
+  if (!auth) return [];
+  const type = text(auth.type);
+  const names: string[] = [];
+  const placement = typeof auth.placement === 'object' && auth.placement !== null ? (auth.placement as Manifest) : null;
+  if (type === 'apiKey' && placement && text(placement.name) !== '') names.push(text(placement.name));
+  if (type === 'basic' || type === 'bearer') names.push('Authorization');
+  return names;
+}
+
+/**
  * Lists the parameters one operation of a manifest declares.
  * @param manifestJson A version's manifest text.
  * @param operationKey The operation key.

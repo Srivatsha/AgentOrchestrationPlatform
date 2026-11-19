@@ -15,12 +15,16 @@
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Models;
+using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRuntime.Application.Models;
+using AgentPlatform.AgentRuntime.Domain.Exceptions;
 using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using Microsoft.Extensions.Logging;
+using ICredentialSessionHandle = AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialSessionHandle;
 using ISessionProvider = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider;
 using IRuntimeSessionHandle = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionHandle;
 
@@ -89,8 +93,21 @@ public sealed partial class DefinitionToolRuntime
     private readonly IResultArtifactSink _sink;
     private readonly ISessionProvider _sessions;
     private readonly BaseUrlPolicy _baseUrlPolicy;
+    private readonly IConnectorSecretDeliveryAudit? _audit;
     private readonly ILogger<DefinitionToolRuntime> _logger;
     private readonly AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? _relational;
+
+    /// <summary>The extra life, beyond the step's own time budget, a credential lease is requested for (the Broker clamps the request to its own maximum).</summary>
+    private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
+
+    /// <summary>Code: the connector's auth placement or type is not one this engine can deliver (for example database-login).</summary>
+    public const string PlacementNotSupported = ConnectorCredentialResult.PlacementNotSupported;
+
+    /// <summary>Code: the manifest needs a credential but the tool has no credential scope.</summary>
+    public const string CredentialScopeRequired = "CREDENTIAL_SCOPE_REQUIRED";
+
+    /// <summary>Code: the credential could not be delivered because its audit record could not be written (nothing was sent).</summary>
+    public const string CredentialAuditFailed = "credential_audit_failed";
 
     /// <summary>Creates the runtime.</summary>
     /// <param name="definitions">Reads definition versions by id and tenant.</param>
@@ -102,12 +119,15 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="sessions">Opens the credential-backed session with the tool version's scope.</param>
     /// <param name="baseUrlPolicy">The host's base-URL policy (C21), re-applied to the revision's base URL on every call.</param>
     /// <param name="logger">Logger (ids, host, counts, codes).</param>
+    /// <param name="audit">Records every secret delivery (and refusal) in the platform audit. When absent no credential is ever delivered: a tool whose connector needs one is refused (no secret reaches a connector without a record).</param>
     /// <param name="relational">The Relational engine runtime (build-data-engine-relational); null when this host does not compose it.</param>
     public DefinitionToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, ConnectorManifestValidator validator, IConnectorRegistry registry,
         IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, ILogger<DefinitionToolRuntime> logger,
+        IConnectorSecretDeliveryAudit? audit = null,
         AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null)
     {
+        _audit = audit;
         _relational = relational;
         _baseUrlPolicy = baseUrlPolicy;
         _definitions = definitions;
@@ -225,29 +245,94 @@ public sealed partial class DefinitionToolRuntime
         var timeout = Math.Min(operation.TimeoutSeconds ?? manifest.TimeoutSeconds ?? ConnectorLimits.PlatformMaxTimeoutSeconds, ConnectorLimits.PlatformMaxTimeoutSeconds);
         var engineRequest = new HttpEngineRequest(revision.BaseUrl, operation, manifest.Headers, built.Url!, cap, timeout, 8 * 1024 * 1024, manifest.RequestsPerMinute, call.TenantId.ToString("D"));
 
+        // Credential delivery (build-connector-credentials part 2). A manifest whose auth type is not "none" needs a leased credential applied per its placement.
+        // Everything that can be refused WITHOUT touching the Broker is refused first: an unsupported placement (database-login), no credential scope, no audit
+        // sink, or a stored tool whose fixed values name the very parameter the credential occupies (N1, again at run time).
+        var auth = manifest.Auth;
+        var hasScope = tool.CredentialTargetType is not null && tool.CredentialScopeName is not null;
+        var needsCredential = !string.Equals(auth.Type, "none", StringComparison.Ordinal);
+        var connectorLabel = "definition:" + version.DefinitionId.ToString("D"); // hyphenated: a 32-digit hex run would trip the audit secret guard
+        var scopeLabel = tool.CredentialScopeName ?? "none";
+        if (needsCredential)
+        {
+            if (tool.FixedParametersJson is { } fixedJson && FixedNamesCredential(fixedJson, auth))
+            {
+                return DefinitionToolOutcome.Refuse(DefinitionRunCodes.DefinitionInvalid, "This tool's fixed parameters name the parameter that carries the credential, so nothing was run.");
+            }
+
+            if (!ConnectorCredential.IsSupported(auth))
+            {
+                await RecordDeliveryAsync(call, connectorLabel, scopeLabel, null, false, "PlacementUnsupported", auth.PlacementIn ?? auth.Type, false, cancellationToken).ConfigureAwait(false);
+                return DefinitionToolOutcome.Refuse(PlacementNotSupported, "This connector's authentication placement is not supported by this engine, so nothing was run.");
+            }
+
+            if (!hasScope)
+            {
+                return DefinitionToolOutcome.Refuse(CredentialScopeRequired, "This tool's connector needs a credential but the tool has no credential scope, so nothing was run.");
+            }
+
+            if (_audit is null)
+            {
+                return DefinitionToolOutcome.Refuse(CredentialAuditFailed, "No audit record can be written for this credential, so nothing was run.");
+            }
+        }
+
         IRuntimeSessionHandle? session = null;
+        var scrubValues = (IReadOnlyList<string>)Array.Empty<string>();
         try
         {
-            if (tool.CredentialTargetType is not null && tool.CredentialScopeName is not null)
+            if (hasScope)
             {
                 try
                 {
+                    // One lease per step execution that needs a credential, short-lived: the step's own time budget plus a margin (the Broker clamps it).
+                    // The Broker token is minted for exactly the run's tenant (the scope below), never from anything the model or a client supplied.
+                    using var tenantScope = ServiceCallScope.ForTenant(call.TenantId);
                     session = await _sessions.OpenAsync(
-                        new SessionRequest(new RunId(call.RunId), call.NodeId, tool.CredentialTargetType, tool.CredentialScopeName, null, false, new Dictionary<string, string>()),
+                        new SessionRequest(new RunId(call.RunId), call.NodeId, tool.CredentialTargetType!, tool.CredentialScopeName!, TimeSpan.FromSeconds(timeout) + LeaseMargin, false, new Dictionary<string, string>()),
                         cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger.LogWarning(ex, "Node {NodeId}: session for definition tool {ToolName} could not be opened.", call.NodeId, tool.ToolName);
+                    // Type only: nothing about a lease request belongs in a log line.
+                    _logger.LogWarning("Node {NodeId}: session for definition tool {ToolName} could not be opened ({FailureType}).", call.NodeId, tool.ToolName, ex.GetType().Name);
+                    if (needsCredential)
+                    {
+                        await RecordDeliveryAsync(call, connectorLabel, scopeLabel, null, false, ex is CredentialCheckoutDeniedException ? "LeaseDenied" : "LeaseFailed", auth.PlacementIn ?? auth.Type, false, cancellationToken).ConfigureAwait(false);
+                    }
+
                     return new DefinitionToolOutcome(null, "credential_unavailable", "The credential for this tool could not be checked out.", false);
                 }
             }
 
-            var result = await _engine.ExecuteAsync(engineRequest, cancellationToken).ConfigureAwait(false);
+            if (needsCredential)
+            {
+                var delivered = await DeliverCredentialAsync(call, session, auth, connectorLabel, scopeLabel, cancellationToken).ConfigureAwait(false);
+                if (delivered.Failure is not null)
+                {
+                    return delivered.Failure;
+                }
+
+                engineRequest = engineRequest with { Credential = delivered.Credential };
+                scrubValues = delivered.Credential!.ScrubValues();
+            }
+
+            HttpEngineResult result;
+            try
+            {
+                result = await _engine.ExecuteAsync(engineRequest, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (needsCredential && ex is not OperationCanceledException)
+            {
+                // An exception on a credentialed call is reported by type only and with fixed text: its message or inner exceptions could echo the request.
+                _logger.LogWarning("Node {NodeId}: definition tool {ToolName} raised {FailureType}.", call.NodeId, tool.ToolName, ex.GetType().Name);
+                return new DefinitionToolOutcome(null, DefinitionRunCodes.UpstreamError, "The call to the upstream failed.", false);
+            }
+
             if (!result.IsOk)
             {
                 _logger.LogWarning("Node {NodeId}: definition tool {ToolName} failed with {Code}.", call.NodeId, tool.ToolName, result.ErrorCode);
-                return new DefinitionToolOutcome(null, result.ErrorCode, result.ErrorMessage, false);
+                return new DefinitionToolOutcome(null, result.ErrorCode, SecretScrubber.Scrub(result.ErrorMessage, scrubValues), false);
             }
 
             var shaped = ResultShaper.Shape(result.Records, cap, result.MoreAvailable);
@@ -261,10 +346,123 @@ public sealed partial class DefinitionToolRuntime
         }
         finally
         {
+            // The lease is revoked at step end on every path: success, failure, timeout, cancel or exception. The close never throws past this block: a revoke
+            // failure is logged by type inside the Broker client and never fails the step (the Broker's reaper and the lease's own expiry are the backstop).
             if (session is not null)
             {
-                await _sessions.CloseAsync(session).ConfigureAwait(false);
+                try
+                {
+                    using var tenantScope = ServiceCallScope.ForTenant(call.TenantId);
+                    await _sessions.CloseAsync(session).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _logger.LogWarning("Node {NodeId}: closing the credential session failed ({FailureType}).", call.NodeId, ex.GetType().Name);
+                }
             }
+        }
+    }
+
+    /// <summary>The outcome of building the credential for one call: the credential, or the outcome to return instead.</summary>
+    /// <param name="Credential">The credential ready to put on the wire, or null on failure.</param>
+    /// <param name="Failure">The outcome to return when delivery was refused, or null.</param>
+    private sealed record Delivery(ConnectorCredential? Credential, DefinitionToolOutcome? Failure);
+
+    /// <summary>Turns the leased secret into the wire credential for the manifest's placement and records the delivery in the platform audit BEFORE any request is sent.</summary>
+    /// <param name="call">The call.</param>
+    /// <param name="session">The open session holding the lease.</param>
+    /// <param name="auth">The manifest's auth block.</param>
+    /// <param name="connectorLabel">The audit label of the connector.</param>
+    /// <param name="scopeLabel">The credential scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The credential, or the outcome that refuses the call.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the delivered secret fields from the session (none means the Broker's lease carried no value: audited as an error, call refused).
+    /// 2. Build the credential for the placement; a missing field is audited as an error and refused. The revealed copy of the fields is cleared at once.
+    /// 3. Write the delivery audit record with required = true: if the write fails, nothing is sent and the caller's finally revokes the lease.
+    /// </remarks>
+    private async Task<Delivery> DeliverCredentialAsync(DefinitionToolCall call, IRuntimeSessionHandle? session, ManifestAuth auth, string connectorLabel, string scopeLabel, CancellationToken cancellationToken)
+    {
+        var carrier = session as ICredentialSessionHandle;
+        var placementLabel = auth.PlacementIn ?? auth.Type;
+        var fields = carrier?.LeasedSecret?.Reveal();
+        if (fields is null || fields.Count == 0)
+        {
+            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier?.LeaseId, false, "NoSecretDelivered", placementLabel, false, cancellationToken).ConfigureAwait(false);
+            return new Delivery(null, new DefinitionToolOutcome(null, "credential_unavailable", "The credential for this tool could not be checked out.", false));
+        }
+
+        ConnectorCredentialResult created;
+        try
+        {
+            created = ConnectorCredential.Create(auth, fields);
+        }
+        finally
+        {
+            fields.Clear();
+        }
+
+        if (!created.IsOk || created.Credential is null)
+        {
+            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, false, created.FailureCode == ConnectorCredentialResult.PlacementNotSupported ? "PlacementUnsupported" : "SecretFieldMissing", placementLabel, false, cancellationToken).ConfigureAwait(false);
+            return new Delivery(null, new DefinitionToolOutcome(null, "credential_unavailable", "The credential for this tool does not fit this connector's authentication, so nothing was run.", false));
+        }
+
+        try
+        {
+            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, true, null, KindLabel(created.Credential.Kind), true, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("Node {NodeId}: the secret delivery audit record could not be written ({FailureType}); nothing was sent.", call.NodeId, ex.GetType().Name);
+            return new Delivery(null, new DefinitionToolOutcome(null, CredentialAuditFailed, "The credential could not be delivered because its audit record could not be written, so nothing was run.", false));
+        }
+
+        return new Delivery(created.Credential, null);
+    }
+
+    /// <summary>Writes one secret-delivery audit record (ids, names and the placement only; never a value).</summary>
+    /// <param name="call">The call.</param>
+    /// <param name="connectorLabel">The audit label of the connector.</param>
+    /// <param name="scopeLabel">The credential scope name.</param>
+    /// <param name="leaseId">The lease id, or null when none was obtained.</param>
+    /// <param name="delivered">True when the credential was applied.</param>
+    /// <param name="reason">The fixed reason code of a failed delivery, or null.</param>
+    /// <param name="placement">The placement label.</param>
+    /// <param name="required">True when a failed write must throw.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    private Task RecordDeliveryAsync(DefinitionToolCall call, string connectorLabel, string scopeLabel, Guid? leaseId, bool delivered, string? reason, string? placement, bool required, CancellationToken cancellationToken) =>
+        _audit is null
+            ? Task.CompletedTask
+            : _audit.RecordAsync(new ConnectorSecretDelivery(call.TenantId, call.RunId, call.NodeId, connectorLabel, "http-api", scopeLabel, leaseId, delivered, reason, placement), required, cancellationToken);
+
+    /// <summary>The audit label of a credential placement.</summary>
+    /// <param name="kind">The credential kind.</param>
+    /// <returns>header, query, basic or bearer.</returns>
+    private static string KindLabel(CredentialKind kind) => kind switch
+    {
+        CredentialKind.Header => "header",
+        CredentialKind.Query => "query",
+        CredentialKind.Basic => "basic",
+        _ => "bearer",
+    };
+
+    /// <summary>Tells whether a tool's fixed-parameter JSON names the parameter the manifest's credential occupies (N1 at run time).</summary>
+    /// <param name="fixedParametersJson">The fixed values (a JSON object).</param>
+    /// <param name="auth">The manifest's auth block.</param>
+    /// <returns>True when a fixed name is the credential's parameter; an unparsable text is also treated as a conflict (the call is refused).</returns>
+    private static bool FixedNamesCredential(string fixedParametersJson, ManifestAuth auth)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(fixedParametersJson, new JsonDocumentOptions { MaxDepth = 4 });
+            return document.RootElement.ValueKind != JsonValueKind.Object
+                || document.RootElement.EnumerateObject().Any(p => DefinitionRequestBuilder.OccupiedByCredential(auth, p.Name));
+        }
+        catch (JsonException)
+        {
+            return true;
         }
     }
 }

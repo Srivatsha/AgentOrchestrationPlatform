@@ -205,6 +205,25 @@ public static class DefinitionRequestBuilder
         return OriginCheck(baseUrl, assembled) is { } error ? Refuse(DefinitionRunCodes.InvalidRequestTarget, error) : new DefinitionRequestBuildResult(assembled, null, null);
     }
 
+    /// <summary>Tells whether a parameter name is the one the manifest's credential occupies: the apiKey header or query name, or Authorization for Basic and Bearer (case-insensitive).</summary>
+    /// <param name="auth">The manifest's auth block, or null.</param>
+    /// <param name="name">The parameter name.</param>
+    /// <returns>True when the credential occupies that name.</returns>
+    public static bool OccupiedByCredential(Manifests.ManifestAuth? auth, string name)
+    {
+        if (auth is null)
+        {
+            return false;
+        }
+
+        return auth.Type switch
+        {
+            "apiKey" => auth.PlacementName is { } placed && string.Equals(placed, name, StringComparison.OrdinalIgnoreCase),
+            "basic" or "bearer" => string.Equals("Authorization", name, StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+    }
+
     /// <summary>Checks a tool's fixed parameter values against the operation's declared parameters at draft-save time (S5 / C30).</summary>
     /// <param name="operation">The operation of the pinned, validated manifest.</param>
     /// <param name="fixedParametersJson">The fixed values as JSON text.</param>
@@ -216,7 +235,8 @@ public static class DefinitionRequestBuilder
     /// 2. Every name must be declared by the operation (an unknown name is refused, so a typo cannot silently fix nothing).
     /// 3. Every value must have the declared type and obey enum, maxLength and pattern, and a path value must be one safe segment.
     /// </remarks>
-    public static string? ValidateFixedParameters(Manifests.ManifestOperation operation, string fixedParametersJson, out IReadOnlySet<string> names)
+    /// <param name="auth">The manifest's auth block (build-connector-credentials N1), or null to skip the credential check. A fixed parameter whose name is the parameter the credential occupies is refused.</param>
+    public static string? ValidateFixedParameters(Manifests.ManifestOperation operation, string fixedParametersJson, out IReadOnlySet<string> names, Manifests.ManifestAuth? auth = null)
     {
         names = new HashSet<string>(StringComparer.Ordinal);
         if (fixedParametersJson.Length > 8192)
@@ -245,6 +265,13 @@ public static class DefinitionRequestBuilder
             var found = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in document.RootElement.EnumerateObject())
             {
+                // N1: the credential is delivered by the Broker, never by a tool's fixed values. A fixed parameter on the very name the credential occupies (the
+                // header, the query parameter, or Authorization for Basic and Bearer) is refused, case-insensitively, with the same text for every placement.
+                if (OccupiedByCredential(auth, property.Name))
+                {
+                    return "fixedParameters may not set the parameter that carries the connector's credential; the credential comes from the connection's credential scope in the vault.";
+                }
+
                 if (!declared.TryGetValue(property.Name, out var parameter))
                 {
                     return "fixedParameters names a parameter the operation does not declare.";

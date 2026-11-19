@@ -10,12 +10,15 @@
 
 namespace AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
 
+using AgentPlatform.Audit.Domain;
 using AgentPlatform.CredentialBroker.Application.Interfaces;
 using AgentPlatform.CredentialBroker.Application.Options;
 using AgentPlatform.CredentialBroker.Application.Services;
+using AgentPlatform.CredentialBroker.Infrastructure.Audit;
 using AgentPlatform.CredentialBroker.Infrastructure.ExternalServices;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence.Readers;
+using AgentPlatform.CredentialBroker.Infrastructure.Reaper;
 
 using AgentPlatform.Secrets.Application;
 
@@ -23,6 +26,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 /// <summary>Registers the Credential Broker's services against a real, live SQL Server database.</summary>
 public static class CredentialBrokerServiceCollectionExtensions
@@ -44,9 +48,10 @@ public static class CredentialBrokerServiceCollectionExtensions
     /// 1. Bind CredentialBrokerPolicyOptions from configuration (falling back to its own
     ///    defaults - 15 minute default TTL, 1 hour hard maximum - if the section is absent).
     /// 2. Register CredentialBrokerDbContext against the configured connection string.
-    /// 3. Register the three real EF-backed readers and the real audit logger.
-    /// 4. Register TimeProvider.System as the ambient clock, PolicyEvaluatorService and
-    ///    CredentialBrokerService as the Application-layer implementations.
+    /// 3. Register the three real EF-backed readers, the real audit logger, the real lease store (security.CredentialLeases) and the real
+    ///    service-principal reader (tenancy.ServiceAccounts and permissions).
+    /// 4. Register TimeProvider.System as the ambient clock, PolicyEvaluatorService, CredentialBrokerService and the lease reaper (plus its
+    ///    hosted sweep) as the Application-layer implementations.
     /// 5. ISecretBackend: StoreBackedSecretBackend when a secret store is registered; InMemorySecretBackend in Development otherwise;
     ///    anything else is a refusal to start.
     /// </remarks>
@@ -65,15 +70,32 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddScoped<ICredentialScopeAuthorizationReader, EfCredentialScopeAuthorizationReader>();
         services.AddScoped<ITenantCredentialQuotaReader, EfTenantCredentialQuotaReader>();
         services.AddScoped<IAuditLogger, EfCredentialAuditLogger>();
+        services.AddScoped<ILeaseStore, EfLeaseStore>();
+        services.AddScoped<IProbeTestReader, EfProbeTestReader>();
+        services.AddScoped<IServicePrincipalReader, EfServicePrincipalReader>();
+
+        // Platform audit (build-connector-credentials part 1b): the Broker's event types are registered here, in its own composition; the host must also
+        // call AddPlatformAuditing (shared audit component) so IAuditWriter and the catalog exist.
+        services.AddSingleton<IAuditEventTypeProvider, BrokerAuditEventTypes>();
+        var vaultProviderName = services.Any(d => d.ServiceType == typeof(ISecretStore)) ? (configuration["Secrets:Provider"] is { Length: > 0 } p ? p : "Development") : "InMemory";
+        services.AddSingleton(new BrokerAuditOptions(vaultProviderName));
+        services.AddSingleton<AuthFailureAuditQueue>(); // CC-F04: bounded background queue for authentication-failure rows
+        services.AddSingleton<IAuthFailureAuditQueue>(sp => sp.GetRequiredService<AuthFailureAuditQueue>());
+        services.AddHostedService(sp => sp.GetRequiredService<AuthFailureAuditQueue>());
+        services.AddSingleton<IBrokerAuditTrail, BrokerAuditTrail>();
 
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IPolicyEvaluator, PolicyEvaluatorService>();
         services.AddScoped<ICredentialBroker, CredentialBrokerService>();
+        services.AddScoped<IProbeCredentialBroker, ProbeCredentialBrokerService>();
+        services.AddScoped<ILeaseReaper, LeaseReaperService>();
+        services.AddHostedService<LeaseReaperHostedService>();
 
         if (services.Any(d => d.ServiceType == typeof(ISecretStore)))
         {
             services.AddSingleton<ISecretBackend>(sp => new StoreBackedSecretBackend(
-                sp.GetRequiredService<ISecretStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetService<ISecretLeaseStore>()));
+                sp.GetRequiredService<ISecretStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetService<ISecretLeaseStore>(),
+                sp.GetService<ILoggerFactory>()?.CreateLogger<StoreBackedSecretBackend>()));
         }
         else if (environment is null || environment.IsDevelopment())
         {

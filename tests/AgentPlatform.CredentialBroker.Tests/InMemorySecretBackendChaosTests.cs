@@ -21,6 +21,7 @@ using Xunit;
 public sealed class InMemorySecretBackendChaosTests
 {
     private static readonly CredentialScope TestScope = new("Snowflake", "read-only");
+    private static readonly TenantId TestTenant = new(Guid.NewGuid());
 
     /// <summary>The chaos test itself: a lease issued and then never revoked still becomes inactive once its TTL elapses, purely from the backend's own clock check.</summary>
     [Fact]
@@ -29,7 +30,7 @@ public sealed class InMemorySecretBackendChaosTests
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         var backend = new InMemorySecretBackend(clock);
 
-        var lease = await backend.IssueAsync(TestScope, TimeSpan.FromSeconds(30));
+        var lease = await backend.IssueAsync(TestTenant, TestScope, TimeSpan.FromSeconds(30));
 
         // Immediately after issuance (before the caller's session would even open), the backend
         // itself considers the lease active - this is the state a real Vault lease would also
@@ -53,7 +54,7 @@ public sealed class InMemorySecretBackendChaosTests
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         var backend = new InMemorySecretBackend(clock);
 
-        var lease = await backend.IssueAsync(TestScope, TimeSpan.FromMinutes(15));
+        var lease = await backend.IssueAsync(TestTenant, TestScope, TimeSpan.FromMinutes(15));
         clock.Advance(TimeSpan.FromMinutes(10));
 
         Assert.True(backend.IsLeaseActive(lease));
@@ -66,7 +67,7 @@ public sealed class InMemorySecretBackendChaosTests
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         var backend = new InMemorySecretBackend(clock);
 
-        var lease = await backend.IssueAsync(TestScope, TimeSpan.FromHours(1));
+        var lease = await backend.IssueAsync(TestTenant, TestScope, TimeSpan.FromHours(1));
         Assert.True(backend.IsLeaseActive(lease));
 
         await backend.RevokeAsync(lease);

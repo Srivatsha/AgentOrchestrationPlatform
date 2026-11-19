@@ -101,9 +101,13 @@ public sealed class OutboundTraceContextTests : IAsyncLifetime
         span.AddBaggage("secret.tenant", "must-not-leave");
         span.TraceStateString = "vendor=must-not-leave";
 
-        await Assert.ThrowsAsync<CredentialCheckoutDeniedException>(() => broker.RequestAsync(
-            new CredentialLeaseRequest(new AgentPlatform.AgentRuntime.Domain.ValueObjects.RunId(Guid.NewGuid()), new AgentPlatform.AgentRuntime.Domain.ValueObjects.CredentialScope("server-tcp", "connect"), null),
-            CancellationToken.None));
+        // The Broker client authenticates (build-connector-credentials): the call needs the run's tenant in the ServiceCallScope to mint its token.
+        using (ServiceCallScope.ForTenant(Guid.NewGuid()))
+        {
+            await Assert.ThrowsAsync<CredentialCheckoutDeniedException>(() => broker.RequestAsync(
+                new CredentialLeaseRequest(new AgentPlatform.AgentRuntime.Domain.ValueObjects.RunId(Guid.NewGuid()), new AgentPlatform.AgentRuntime.Domain.ValueObjects.CredentialScope("server-tcp", "connect"), null),
+                CancellationToken.None));
+        }
 
         using (ServiceCallScope.ForTenant(Guid.NewGuid()))
         {

@@ -26,7 +26,7 @@ public sealed class ConnectorManifestValidator
     private static readonly Regex ProviderPattern = new("^[A-Za-z][A-Za-z0-9_.-]{0,99}$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static readonly string[] TopLevelKeys = { "manifestVersion", "engine", "provider", "version", "display", "auth", "connectionParameters", "headers", "rateLimits", "timeoutSeconds", "operations" };
-    private static readonly string[] AuthTypes = { "none", "apiKey", "bearer", "basic", "oauth2ClientCredentials" };
+    private static readonly string[] AuthTypes = { "none", "apiKey", "bearer", "basic", "oauth2ClientCredentials", AuthPlacements.DatabaseLoginType };
     private static readonly string[] ParameterTypes = { "string", "integer", "number", "boolean" };
     private static readonly string[] PagingTypes = { "cursor", "offset", "link" };
 
@@ -192,7 +192,7 @@ public sealed class ConnectorManifestValidator
         var type = ReadString(auth, "type", "$.auth", 50, true, errors) ?? "none";
         if (!AuthTypes.Contains(type, StringComparer.Ordinal))
         {
-            errors.Add(new ManifestError("AUTH_TYPE_INVALID", "$.auth.type", "auth.type must be none, apiKey, bearer, basic or oauth2ClientCredentials."));
+            errors.Add(new ManifestError("AUTH_TYPE_INVALID", "$.auth.type", "auth.type must be none, apiKey, bearer, basic, oauth2ClientCredentials or databaseLogin."));
         }
 
         var hint = ReadString(auth, "credentialScopeHint", "$.auth", 200, false, errors);
@@ -207,11 +207,24 @@ public sealed class ConnectorManifestValidator
             else
             {
                 CheckKeys(placement, "$.auth.placement", new[] { "in", "name" }, errors);
-                placeIn = ReadString(placement, "in", "$.auth.placement", 10, true, errors);
-                placeName = ReadString(placement, "name", "$.auth.placement", 64, true, errors);
-                if (placeIn is not null and not ("header" or "query"))
+                placeIn = ReadString(placement, "in", "$.auth.placement", 20, true, errors);
+
+                // database-login (build-connector-credentials) carries the secret fields username and password to a relational engine; it has no name.
+                var isDatabaseLogin = string.Equals(placeIn, AuthPlacements.DatabaseLogin, StringComparison.Ordinal);
+                placeName = ReadString(placement, "name", "$.auth.placement", 64, !isDatabaseLogin, errors);
+                if (placeIn is not null and not (AuthPlacements.Header or AuthPlacements.Query or AuthPlacements.DatabaseLogin))
                 {
-                    errors.Add(new ManifestError("AUTH_PLACEMENT_INVALID", "$.auth.placement.in", "placement.in must be header or query."));
+                    errors.Add(new ManifestError("AUTH_PLACEMENT_INVALID", "$.auth.placement.in", "placement.in must be header, query or database-login."));
+                }
+
+                if (isDatabaseLogin && placement.TryGetProperty("name", out _))
+                {
+                    errors.Add(new ManifestError("AUTH_PLACEMENT_INVALID", "$.auth.placement.name", "A database-login placement has no name."));
+                }
+
+                if (isDatabaseLogin && type != AuthPlacements.DatabaseLoginType)
+                {
+                    errors.Add(new ManifestError("AUTH_PLACEMENT_INVALID", "$.auth.placement.in", "database-login placement needs auth.type databaseLogin."));
                 }
 
                 if (placeName is not null && !HeaderNamePattern.IsMatch(placeName))
@@ -227,6 +240,17 @@ public sealed class ConnectorManifestValidator
         else if (type == "apiKey")
         {
             errors.Add(new ManifestError("AUTH_PLACEMENT_INVALID", "$.auth.placement", "apiKey auth needs a placement."));
+        }
+
+        if (type == AuthPlacements.DatabaseLoginType)
+        {
+            // The type implies its placement; a databaseLogin manifest that omits the placement block is the same manifest.
+            if (placeIn is not null && placeIn != AuthPlacements.DatabaseLogin)
+            {
+                errors.Add(new ManifestError("AUTH_PLACEMENT_INVALID", "$.auth.placement.in", "auth.type databaseLogin needs the database-login placement."));
+            }
+
+            placeIn = AuthPlacements.DatabaseLogin;
         }
 
         return new ManifestAuth(type, placeIn, placeName, hint);

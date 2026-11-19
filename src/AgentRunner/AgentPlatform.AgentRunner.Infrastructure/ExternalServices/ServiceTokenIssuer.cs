@@ -43,6 +43,13 @@ public sealed class ServiceAuthOptions
     /// <summary>Gets or sets the token audience; must equal the Platform API's ServiceAuth:Audience.</summary>
     public string Audience { get; set; } = "agentplatform-platform-api-internal";
 
+    /// <summary>
+    /// Gets or sets the audience of the token the Runner presents to the Credential Broker (build-connector-credentials); must equal the Broker's
+    /// ServiceAuth:Audience and differ from <see cref="Audience"/>, so a token minted for one service is worthless at the other. Same issuer, key,
+    /// client id and claims otherwise: the Broker validates the same token family.
+    /// </summary>
+    public string BrokerAudience { get; set; } = "agentplatform-credential-broker";
+
     /// <summary>Gets or sets the registered service client id (a row of tenancy.ServiceAccounts).</summary>
     public string ClientId { get; set; } = "agent-runner";
 
@@ -67,6 +74,12 @@ public sealed class ServiceTokenIssuer
 
     /// <summary>The service token's client id claim.</summary>
     public const string ClientIdClaim = "client_id";
+
+    /// <summary>
+    /// The signed claim carrying the machine name of the Runner that minted the token. It is OPTIONAL on validation and never trusted: the Broker and the Platform
+    /// API record it as "reported host" in the audit trail (the signer asserted it; nothing verified it) and never base a decision on it.
+    /// </summary>
+    public const string HostClaim = "host";
 
     /// <summary>The longest a service token may live, whatever <see cref="ServiceAuthOptions.Lifetime"/> says.</summary>
     public static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(5);
@@ -121,7 +134,23 @@ public sealed class ServiceTokenIssuer
     /// 2. Load (once) the RSA private key from PEM text or file; refuse a missing or too-small key.
     /// 3. Cap the lifetime at five minutes and sign RS256 with sub and client_id = the registered client id, the tenant, token_use and a unique jti.
     /// </remarks>
-    public string Mint(Guid tenantId)
+    public string Mint(Guid tenantId) => Mint(tenantId, _options.Audience);
+
+    /// <summary>
+    /// Mints a service token for one tenant with the CREDENTIAL BROKER's audience (<see cref="ServiceAuthOptions.BrokerAudience"/>): the same key, issuer, client id,
+    /// tenant claim, token_use and short lifetime as <see cref="Mint(Guid)"/>, valid only at the Broker.
+    /// </summary>
+    /// <param name="tenantId">The run's tenant (the Broker also checks it equals the run's own tenant).</param>
+    /// <returns>The compact JWT.</returns>
+    /// <exception cref="ArgumentException">The tenant is empty.</exception>
+    /// <exception cref="InvalidOperationException">No usable private key or client id is configured.</exception>
+    public string MintForBroker(Guid tenantId) => Mint(tenantId, _options.BrokerAudience);
+
+    /// <summary>Mints a service token for one tenant and one audience.</summary>
+    /// <param name="tenantId">The run's tenant.</param>
+    /// <param name="audience">The audience (the Platform API's or the Broker's).</param>
+    /// <returns>The compact JWT.</returns>
+    private string Mint(Guid tenantId, string audience)
     {
         if (tenantId == Guid.Empty)
         {
@@ -144,7 +173,7 @@ public sealed class ServiceTokenIssuer
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var token = new JwtSecurityToken(
             issuer: _options.Issuer,
-            audience: _options.Audience,
+            audience: audience,
             claims: new[]
             {
                 new Claim(JwtRegisteredClaimNames.Sub, _options.ClientId),
@@ -152,6 +181,7 @@ public sealed class ServiceTokenIssuer
                 new Claim("tenant_id", tenantId.ToString()),
                 new Claim(TokenUseClaim, ServiceTokenUse),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+                new Claim(HostClaim, Environment.MachineName),
             },
             notBefore: now,
             expires: now.Add(lifetime),

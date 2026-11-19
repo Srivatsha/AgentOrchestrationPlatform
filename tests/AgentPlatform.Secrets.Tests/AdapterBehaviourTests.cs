@@ -116,6 +116,31 @@ public sealed class HashiCorpAdapterBehaviourTests
         await Assert.ThrowsAsync<SecretAccessDeniedException>(() => ((ISecretLeaseStore)store).IssueLeaseAsync("db", "read-only", default));
     }
 
+    /// <summary>
+    /// A lease response whose data cannot be delivered (a nested value, an empty object, or no data object) still returns the grant with null fields and the
+    /// lease id intact, so the Broker can revoke the lease instead of orphaning it; a flat object is delivered.
+    /// </summary>
+    /// <param name="dataJson">The raw "data" member ("" leaves it out).</param>
+    /// <param name="delivered">Whether fields are expected.</param>
+    [Theory]
+    [InlineData("{\"username\":\"u\",\"nested\":{\"a\":\"b\"}}", false)]
+    [InlineData("{}", false)]
+    [InlineData("", false)]
+    [InlineData("[1,2]", false)]
+    [InlineData("{\"username\":\"u\",\"password\":\"p\",\"ttl\":5}", true)]
+    public async Task LeaseData_ThatCannotBeDelivered_StillReturnsTheGrantWithItsLeaseId(string dataJson, bool delivered)
+    {
+        var fake = new FakeHashiCorp { LeaseDataJson = dataJson };
+        var store = Kubernetes(fake);
+
+        var grant = await ((ISecretLeaseStore)store).IssueLeaseAsync("db", "read-only", default);
+
+        Assert.StartsWith("database/creds/read-only/", grant.LeaseId);
+        Assert.Equal(delivered, grant.Fields is not null);
+        await ((ISecretLeaseStore)store).RevokeLeaseAsync("read-only", grant.LeaseId, default);
+        Assert.Equal(new[] { grant.LeaseId }, fake.RevokedLeases.ToArray());
+    }
+
     /// <summary>A role with unsafe characters is escaped in the URL, not interpreted as path.</summary>
     [Fact]
     public async Task LeaseRole_IsEscaped()

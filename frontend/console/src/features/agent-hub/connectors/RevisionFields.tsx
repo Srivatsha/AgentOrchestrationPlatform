@@ -6,7 +6,7 @@
  * could hold a secret value: the credential is named here and resolved by the Credential Broker at run time.
  */
 import { useId } from 'react';
-import { MAX_RECORDS_LIMIT, fieldsFor, type ParameterField, type RevisionFormValues } from './connectionForm';
+import { MAX_RECORDS_LIMIT, fieldsFor, scopeNameProblem, type ParameterField, type RevisionFormValues } from './connectionForm';
 
 /**
  * The revision fields.
@@ -27,6 +27,7 @@ export function RevisionFields({
   const base = useId();
   const fields = fieldsFor(schemaFields, values);
   const set = (patch: Partial<RevisionFormValues>) => onChange({ ...values, ...patch });
+  const scopeProblem = scopeNameProblem(values.credentialScopeName);
   return (
     <fieldset className="flex flex-col gap-3" disabled={disabled}>
       <div>
@@ -70,10 +71,12 @@ export function RevisionFields({
           <label className="field-label" htmlFor={`${base}-scope`}>
             Credential scope name
           </label>
-          <input id={`${base}-scope`} className="field-input" value={values.credentialScopeName} onChange={(e) => set({ credentialScopeName: e.target.value })} />
+          <input id={`${base}-scope`} className="field-input" value={values.credentialScopeName} aria-describedby={`${base}-scope-help`} aria-invalid={scopeProblem !== null} onChange={(e) => set({ credentialScopeName: e.target.value })} />
+          <p id={`${base}-scope-help`} className="mt-1 text-xs text-ink-muted">Letters, digits and inner hyphens, 1 to 40 characters.</p>
+          {scopeProblem && <p role="alert" className="mt-1 text-xs text-danger">{scopeProblem}</p>}
         </div>
       </div>
-      <p className="text-xs text-ink-muted">These name a credential the Credential Broker holds. The secret itself is never shown or entered here. Leave both empty if the API needs no credential.</p>
+      <p className="text-xs text-ink-muted">The secret lives in the vault, never here. This only names the credential scope. Scope names are bound to your tenant. Leave both empty if the API needs no credential.</p>
       <div className="max-w-xs">
         <label className="field-label" htmlFor={`${base}-max`}>
           Max records per call (1 to 1,000)

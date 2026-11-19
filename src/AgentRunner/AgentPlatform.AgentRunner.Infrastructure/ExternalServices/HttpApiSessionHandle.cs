@@ -27,7 +27,7 @@ public interface IConnectionPayloadCarrier
 }
 
 /// <summary>Real Agent Runtime <see cref="ISessionHandle"/> for the <c>"HttpApi"</c> target type - no live socket, just the credential-bound connection info a Toolkit HTTP connector rides.</summary>
-public sealed class HttpApiSessionHandle : ISessionHandle, IConnectionPayloadCarrier
+public sealed class HttpApiSessionHandle : ISessionHandle, IConnectionPayloadCarrier, ICredentialSessionHandle
 {
     private readonly AgentSession _session;
     private readonly TimeProvider _timeProvider;
@@ -37,6 +37,13 @@ public sealed class HttpApiSessionHandle : ISessionHandle, IConnectionPayloadCar
 
     /// <summary>The capacity-governor release token this session's <c>OpenAsync</c> call acquired.</summary>
     internal IDisposable CapacitySlot { get; }
+
+    /// <inheritdoc/>
+    public Guid LeaseId => Lease.LeaseId;
+
+    /// <inheritdoc/>
+    /// <remarks>Held in memory for the life of the session only; the redacted holder never prints a value.</remarks>
+    public LeasedSecret? LeasedSecret => Lease.Secret;
 
     /// <inheritdoc/>
     public SessionId Id => _session.Id;
