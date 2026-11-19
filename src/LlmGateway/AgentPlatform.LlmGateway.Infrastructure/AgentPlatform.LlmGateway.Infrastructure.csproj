@@ -29,6 +29,7 @@
     -->
     <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\Observability\AgentPlatform.Observability.Application\AgentPlatform.Observability.Application.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -28,6 +28,9 @@
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
     <!-- The PDF worker process (build-pdf-document-reading): referenced so its executable and parser libraries are built and published next to the Runner. -->
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Pdf.Worker\AgentPlatform.AgentRunner.Pdf.Worker.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Domain\AgentPlatform.Secrets.Domain.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+    <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Infrastructure\AgentPlatform.Secrets.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

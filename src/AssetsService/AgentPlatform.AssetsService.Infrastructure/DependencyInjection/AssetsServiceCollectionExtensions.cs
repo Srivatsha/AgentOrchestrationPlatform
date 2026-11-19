@@ -44,6 +44,10 @@ public static class AssetsServiceCollectionExtensions
     /// <see cref="AssetsServiceOptions.SectionName"/> section (Credential Broker base address, HTTP
     /// timeout, and Polly retry/circuit-breaker tuning).
     /// </param>
+    /// <param name="credentialBrokerReachable">
+    /// True (the default) registers the HTTP client of the Credential Broker. False (the Platform API, which must never call the Broker)
+    /// registers a client that always refuses, with no HttpClient and no base address.
+    /// </param>
     /// <returns>The same <paramref name="services"/> instance, for chaining.</returns>
     /// <remarks>
     /// Steps:
@@ -62,7 +66,7 @@ public static class AssetsServiceCollectionExtensions
     /// 6. Register TimeProvider.System and the two Application-layer services
     ///    (AssetReaderService/AssetWriterService) that compose the above.
     /// </remarks>
-    public static IServiceCollection AddAssetsService(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddAssetsService(this IServiceCollection services, IConfiguration configuration, bool credentialBrokerReachable = true)
     {
         services.AddOptions<AssetsServiceOptions>()
             .Bind(configuration.GetSection(AssetsServiceOptions.SectionName));
@@ -85,14 +89,22 @@ public static class AssetsServiceCollectionExtensions
 
         services.AddScoped<IAssetStore, EfAssetStore>();
 
-        services.AddHttpClient<ICredentialBrokerClient, HttpCredentialBrokerClient>((sp, client) =>
-            {
-                var options = sp.GetRequiredService<IOptions<AssetsServiceOptions>>().Value;
-                client.BaseAddress = new Uri(options.CredentialBrokerBaseAddress);
-                client.Timeout = TimeSpan.FromSeconds(options.RequestTimeoutSeconds);
-            })
-            .AddPolicyHandler((sp, _) => BuildRetryPolicy(sp.GetRequiredService<IOptions<AssetsServiceOptions>>().Value))
-            .AddPolicyHandler((sp, _) => BuildCircuitBreakerPolicy(sp.GetRequiredService<IOptions<AssetsServiceOptions>>().Value));
+        if (credentialBrokerReachable)
+        {
+            services.AddHttpClient<ICredentialBrokerClient, HttpCredentialBrokerClient>((sp, client) =>
+                {
+                    var options = sp.GetRequiredService<IOptions<AssetsServiceOptions>>().Value;
+                    client.BaseAddress = new Uri(options.CredentialBrokerBaseAddress);
+                    client.Timeout = TimeSpan.FromSeconds(options.RequestTimeoutSeconds);
+                })
+                .AddPolicyHandler((sp, _) => BuildRetryPolicy(sp.GetRequiredService<IOptions<AssetsServiceOptions>>().Value))
+                .AddPolicyHandler((sp, _) => BuildCircuitBreakerPolicy(sp.GetRequiredService<IOptions<AssetsServiceOptions>>().Value));
+        }
+        else
+        {
+            // build-vault-secrets: the Platform API must never call the Credential Broker. No HttpClient and no base address are registered.
+            services.AddTransient<ICredentialBrokerClient, UnreachableCredentialBrokerClient>();
+        }
 
         services.AddScoped<CallerContextAccessor>();
         services.AddScoped<ICallerContextAccessor>(sp => sp.GetRequiredService<CallerContextAccessor>());
