@@ -2705,8 +2705,16 @@
       "type": "security-agent",
       "chunk": "build-browser-engine",
       "presence": "build-connection-wizard",
-      "status": "Online",
+      "status": "Offline",
       "startedAt": "2026-11-19T17:07:00.769Z"
+    },
+    {
+      "name": "QA Engineer (wizard)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Online",
+      "startedAt": "2026-11-19T17:24:18.120Z"
     }
   ]
 }
