@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-19T22:49:45.989Z",
+  "lastUpdated": "2026-11-19T23:02:01.264Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -2737,9 +2737,18 @@
       "name": "QA Engineer (wizard)",
       "type": "qa-test-engineer-agent",
       "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Part B review: Needs Revision",
+      "startedAt": "2026-11-19T22:49:45.989Z",
+      "completedAt": "2026-11-19T23:02:01.120Z"
+    },
+    {
+      "name": "Data Dev (wizard)",
+      "type": "data-engineer-agent",
+      "chunk": "build-connection-wizard",
       "presence": "Online",
-      "status": "Reviewing part B",
-      "startedAt": "2026-11-19T22:49:45.989Z"
+      "status": "Revision cycle 2",
+      "startedAt": "2026-11-19T23:02:01.264Z"
     }
   ]
 }
