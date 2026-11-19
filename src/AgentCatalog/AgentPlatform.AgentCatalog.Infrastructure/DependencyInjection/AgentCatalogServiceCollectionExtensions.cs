@@ -67,6 +67,8 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<IConnectionStore>(_ => new SqlConnectionStore(connectionString));
         services.AddScoped<IRegisteredEngineSource>(_ => new SqlRegisteredEngineSource(connectionString));
         services.AddSingleton<ConnectorManifestValidator>();
+        // build-connection-wizard part B (W38): the manifest validator picks the relational validators for a Relational definition. Pure: no SqlServer adapter, no SQL driver, the Platform API never connects (R40).
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator>(sp => new AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator(sp.GetRequiredService<ConnectorManifestValidator>()));
         services.AddSingleton(BuildBaseUrlPolicy(configuration));
         services.AddScoped<IConnectorDefinitionService, ConnectorDefinitionService>();
         services.AddScoped<IConnectionService, ConnectionService>();
@@ -74,6 +76,13 @@ public static class AgentCatalogServiceCollectionExtensions
         // build-connection-wizard part A2: the engine plug-in registry (REST registers here; data engines add their own IConnectionTypeRegistration), the one-transaction save, the one
         // approval, import by URL (job rows only: the Runner fetches) and draft tool generation. The audit seam (IConnectionWizardAudit) is composed by the host.
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.RestConnectionTypeRegistration>();
+        // SQL Server (relational engine): the wizard card, the typed details, the Test and Discover job rows. The card is "coming soon" until a Runner reports the Relational engine into the connector catalog.
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SqlServerConnectionTypeRegistration>();
+        services.AddSingleton(sp => new AgentPlatform.RelationalEngine.Domain.DatabaseTargetPolicy(BuildRelationalOptions(configuration), Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Production"));
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.RelationalDetailsChecker>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalDetailsStore>(_ => new SqlRelationalDetailsStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalJobStore>(_ => new SqlRelationalJobStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalWizardService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.RelationalWizardService>();
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionTypeCatalog>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardStore>(_ => new SqlConnectionWizardStore(connectionString));
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionApprovalStore>(_ => new SqlConnectionApprovalStore(connectionString));
@@ -83,6 +92,16 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ISpecImportService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SpecImportService>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionDraftToolService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionDraftToolService>();
         return services;
+    }
+
+    /// <summary>Reads the operator's relational target settings (RelationalEngine:AllowedServers, AllowedPorts, PlatformEndpoints) for the details check; the Runner decides again at connect time.</summary>
+    /// <param name="configuration">The host configuration.</param>
+    /// <returns>The options (only the lists the policy reads).</returns>
+    internal static AgentPlatform.RelationalEngine.Domain.RelationalEngineOptions BuildRelationalOptions(IConfiguration configuration)
+    {
+        var options = new AgentPlatform.RelationalEngine.Domain.RelationalEngineOptions();
+        configuration.GetSection(AgentPlatform.RelationalEngine.Domain.RelationalEngineOptions.SectionName).Bind(options);
+        return options;
     }
 
     /// <summary>Builds the base URL policy (C21) from configuration: Connectors:AllowInsecureHttp (default false, only in Development and Test),

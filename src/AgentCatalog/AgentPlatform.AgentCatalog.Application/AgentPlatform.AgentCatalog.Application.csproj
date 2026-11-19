@@ -18,6 +18,8 @@
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
     <!-- build-connection-wizard: the host decision contract (a Domain project that references nothing). -->
     <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Domain\AgentPlatform.CredentialHosts.Domain.csproj" />
+    <!-- build-connection-wizard part B: the relational validators, target policy and descriptor form (pure: Application and Domain only, never the SqlServer adapter or the SQL driver, R40). -->
+    <ProjectReference Include="..\..\RelationalEngine\AgentPlatform.RelationalEngine.Application\AgentPlatform.RelationalEngine.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

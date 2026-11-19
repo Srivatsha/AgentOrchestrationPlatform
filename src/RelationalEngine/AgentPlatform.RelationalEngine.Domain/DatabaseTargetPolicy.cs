@@ -33,6 +33,7 @@ public sealed class DatabaseTargetPolicy
     {
         ArgumentNullException.ThrowIfNull(options);
         _isDevelopment = string.Equals(environmentName, RelationalConstants.DevelopmentEnvironment, StringComparison.Ordinal);
+        QueryCostLimit = options.EffectiveQueryCostLimit();
         _allowedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in options.AllowedServers.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()))
         {
@@ -64,6 +65,9 @@ public sealed class DatabaseTargetPolicy
     /// <summary>True when the environment is exactly Development.</summary>
     public bool IsDevelopment => _isDevelopment;
 
+    /// <summary>The operator default of the query cost guard (S3): the integer SET QUERY_GOVERNOR_COST_LIMIT uses for a connection whose mode is Default.</summary>
+    public int QueryCostLimit { get; }
+
     /// <summary>Checks the shape, the TLS policy and the allow-list of the details, without any DNS lookup.</summary>
     /// <param name="details">The details of a connection revision.</param>
     /// <returns>Null when acceptable, else a stable code (SERVER_NOT_ALLOWED, ADDRESS_NOT_ALLOWED, TLS_NOT_ALLOWED).</returns>
@@ -87,6 +91,13 @@ public sealed class DatabaseTargetPolicy
         }
 
         if (details.Port is < 1 or > 65535 || !IsValidDatabaseName(details.Database))
+        {
+            return RelationalErrorCodes.ServerNotAllowed;
+        }
+
+        // S3: the cost guard shape (Custom needs a limit of 1 to 10,000; any other mode carries none).
+        if (!Enum.IsDefined(details.CostGuard)
+            || (details.CostGuard == CostGuardMode.Custom ? details.CostGuardLimit is not (>= 1 and <= RelationalLimits.MaxQueryCostLimit) : details.CostGuardLimit is not null))
         {
             return RelationalErrorCodes.ServerNotAllowed;
         }

@@ -340,7 +340,10 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
             }
         }
 
-        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names);
+        // SQL Server: the typed details are part of the revision content, so the bundle (and its hash) carries them (null for other engines).
+        var details = await SqlRelationalDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
+        var activeDetails = active is null ? null : await SqlRelationalDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, active.RevisionId, cancellationToken).ConfigureAwait(false);
+        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names, details, activeDetails);
     }
 
     /// <summary>Reads one submission of the tenant.</summary>

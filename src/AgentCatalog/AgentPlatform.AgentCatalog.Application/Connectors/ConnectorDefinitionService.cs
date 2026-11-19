@@ -81,7 +81,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
 
     private readonly IConnectorDefinitionStore _store;
     private readonly IRegisteredEngineSource _engines;
-    private readonly ConnectorManifestValidator _validator;
+    private readonly EngineManifestValidator _validator;
     private readonly IConnectorImporter _importer;
     private readonly CatalogCallerGuard _guard;
     private readonly ILogger<ConnectorDefinitionService> _logger;
@@ -94,7 +94,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
     public ConnectorDefinitionService(
-        IConnectorDefinitionStore store, IRegisteredEngineSource engines, ConnectorManifestValidator validator, IConnectorImporter importer,
+        IConnectorDefinitionStore store, IRegisteredEngineSource engines, EngineManifestValidator validator, IConnectorImporter importer,
         CatalogCallerGuard guard, ILogger<ConnectorDefinitionService> logger)
     {
         _store = store;

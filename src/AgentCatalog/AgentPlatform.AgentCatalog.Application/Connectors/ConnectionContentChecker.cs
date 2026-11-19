@@ -24,6 +24,7 @@ public sealed class ConnectionContentChecker
     /// <param name="manifestJson">The definition version whose connection-parameters schema applies.</param>
     /// <param name="content">The content.</param>
     /// <param name="scopeAllowed">Whether the credential pair is on the platform list (read by the caller).</param>
+    /// <param name="engine">The definition's engine: HttpApi (default) or Relational. A Relational revision has no base URL or parameters to check (its details are checked by RelationalDetailsChecker) and its credential target type is Relational.</param>
     /// <returns>The problems, empty when valid.</returns>
     /// <remarks>
     /// Steps:
@@ -32,16 +33,25 @@ public sealed class ConnectionContentChecker
     /// 3. Credential pair: both or neither; the target type is HttpApi; the scope name has the allowed shape and is on the platform list (C23).
     /// 4. Record cap from 1 to 1,000 (C34).
     /// </remarks>
-    public List<ValidationDetail> Check(string manifestJson, ConnectionRevisionContent content, bool scopeAllowed)
+    public List<ValidationDetail> Check(string manifestJson, ConnectionRevisionContent content, bool scopeAllowed, string engine = "HttpApi")
     {
         var details = new List<ValidationDetail>();
-        if (BaseUrlRule.Check(content.BaseUrl ?? string.Empty, _baseUrlPolicy) is { } urlProblem)
+        var relational = string.Equals(engine, "Relational", StringComparison.Ordinal);
+        if (!relational && BaseUrlRule.Check(content.BaseUrl ?? string.Empty, _baseUrlPolicy) is { } urlProblem)
         {
             details.Add(new ValidationDetail(urlProblem.Code, "$.baseUrl", urlProblem.Message));
         }
 
         var parameters = string.IsNullOrWhiteSpace(content.ParametersJson) ? "{}" : content.ParametersJson;
-        if (parameters.Length > 100_000)
+        if (relational)
+        {
+            // A relational revision carries no connection parameters; its server, port and database are the typed details.
+            if (!string.Equals(parameters.Trim(), "{}", StringComparison.Ordinal))
+            {
+                details.Add(new ValidationDetail("PARAMETERS_NOT_ALLOWED", "$.parameters", "A relational connection has no connection parameters."));
+            }
+        }
+        else if (parameters.Length > 100_000)
         {
             details.Add(new ValidationDetail("PARAMETERS_TOO_LARGE", "$.parameters", "The parameters must be at most 100 K characters."));
         }
@@ -59,9 +69,10 @@ public sealed class ConnectionContentChecker
         }
         else if (hasTarget)
         {
-            if (!string.Equals(content.CredentialTargetType!.Trim(), CredentialPointerRule.HttpApiTargetType, StringComparison.Ordinal))
+            var expectedTarget = relational ? "Relational" : CredentialPointerRule.HttpApiTargetType;
+            if (!string.Equals(content.CredentialTargetType!.Trim(), expectedTarget, StringComparison.Ordinal))
             {
-                details.Add(new ValidationDetail("CREDENTIAL_TARGET_INVALID", "$.credentialTargetType", "The credential target type must be the one of the definition's engine (HttpApi)."));
+                details.Add(new ValidationDetail("CREDENTIAL_TARGET_INVALID", "$.credentialTargetType", $"The credential target type must be the one of the definition's engine ({expectedTarget})."));
             }
 
             if (!CredentialPointerRule.IsValidScopeName(content.CredentialScopeName!.Trim()))

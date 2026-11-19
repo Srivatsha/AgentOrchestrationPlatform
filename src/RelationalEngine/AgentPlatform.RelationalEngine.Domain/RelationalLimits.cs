@@ -52,6 +52,29 @@ public static class RelationalLimits
     /// <summary>Longest identifier (schema, object, column) in characters (R8).</summary>
     public const int MaxIdentifierLength = 128;
 
+    /// <summary>Default estimated-cost limit of the query governor (S3, R22): SET QUERY_GOVERNOR_COST_LIMIT.</summary>
+    public const int DefaultQueryCostLimit = 100;
+
+    /// <summary>Highest per-connection (Custom) cost limit and highest operator value (S3).</summary>
+    public const int MaxQueryCostLimit = 10_000;
+
+    /// <summary>Clamps the operator's configured cost limit into 1 to 10,000 (the operator may lower the default of 100 and never raise it above 10,000).</summary>
+    /// <param name="configured">The configured value, or null for the default.</param>
+    /// <returns>The effective operator default.</returns>
+    public static int ClampQueryCostLimit(int? configured) => Math.Clamp(configured ?? DefaultQueryCostLimit, 1, MaxQueryCostLimit);
+
+    /// <summary>Resolves the cost limit one connection runs under: Default is the operator value, Custom is the revision's own limit (1 to 10,000), Off is 0 (no limit).</summary>
+    /// <param name="mode">The connection's mode.</param>
+    /// <param name="customLimit">The connection's Custom limit.</param>
+    /// <param name="operatorDefault">The operator default (already clamped).</param>
+    /// <returns>The integer for SET QUERY_GOVERNOR_COST_LIMIT.</returns>
+    public static int ResolveQueryCostLimit(CostGuardMode mode, int? customLimit, int operatorDefault) => mode switch
+    {
+        CostGuardMode.Off => 0,
+        CostGuardMode.Custom => Math.Clamp(customLimit ?? operatorDefault, 1, MaxQueryCostLimit),
+        _ => operatorDefault,
+    };
+
     /// <summary>Clamps a configured command timeout into 1 to the platform maximum.</summary>
     /// <param name="configuredSeconds">The configured or manifest value, or null for the default.</param>
     /// <returns>The effective timeout in seconds.</returns>

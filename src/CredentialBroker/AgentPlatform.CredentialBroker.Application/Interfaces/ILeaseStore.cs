@@ -43,6 +43,11 @@ public interface ILeaseStore
     /// <returns>True when a probe lease with no RevokedAt exists for the test.</returns>
     Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId);
 
+    /// <summary>True when an unrevoked probe lease exists for the relational job (one outstanding lease per job; W31).</summary>
+    /// <param name="relationalJobId">The relational job.</param>
+    /// <returns>True when a lease with no RevokedAt exists for the job.</returns>
+    Task<bool> HasOutstandingRelationalJobLeaseAsync(Guid relationalJobId);
+
     /// <summary>Counts the probe leases issued to a tenant at or after the window start (revoked or not): the per-hour probe cap and quota input.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="windowStart">The start of the trailing window.</param>

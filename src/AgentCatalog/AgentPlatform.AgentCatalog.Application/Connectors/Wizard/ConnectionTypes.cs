@@ -59,7 +59,10 @@ public sealed record ConnectionTypeDescriptor(
 /// <param name="Description">The description.</param>
 /// <param name="Auth">The auth block of the manifest as a JSON object (type, placement), or null for none.</param>
 /// <param name="Operations">The operations the user ticked in Discover.</param>
-public sealed record ConnectionManifestInput(string DisplayName, string? Description, JsonElement? Auth, IReadOnlyList<WizardOperation> Operations);
+/// <param name="ProposedManifestJson">Relational: the proposal manifest of a completed introspection job (metadata the Runner wrote), or null.</param>
+/// <param name="SelectedOperationKeys">Relational: the operation keys the user ticked in Discover, or null.</param>
+public sealed record ConnectionManifestInput(
+    string DisplayName, string? Description, JsonElement? Auth, IReadOnlyList<WizardOperation> Operations, string? ProposedManifestJson = null, IReadOnlyList<string>? SelectedOperationKeys = null);
 
 /// <summary>One parameter of a wizard operation.</summary>
 /// <param name="Name">The parameter name.</param>
@@ -89,6 +92,9 @@ public interface IConnectionTypeRegistration
     /// <param name="input">The connection facts and chosen operations.</param>
     /// <returns>The manifest text.</returns>
     string BuildManifest(ConnectionManifestInput input);
+
+    /// <summary>True for a type whose engine runs in the execution zone and is reported into the connector catalog by a Runner: the wizard shows it as available only while that engine and provider are registered (the SQL Server card is "coming soon" until then).</summary>
+    bool RequiresRegisteredEngine => false;
 }
 
 /// <summary>One card of the Type step, as the API returns it.</summary>

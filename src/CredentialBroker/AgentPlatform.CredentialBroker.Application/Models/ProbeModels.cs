@@ -7,9 +7,26 @@ namespace AgentPlatform.CredentialBroker.Application.Models;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 
 /// <summary>A request for a probe lease: the connection test and the authenticated caller. Nothing else is accepted from the wire.</summary>
-/// <param name="ConnectionTestId">The claimed connection test the credential is for.</param>
+/// <param name="ConnectionTestId">The claimed connection test the credential is for, or null when the request is for a relational job (exactly one of the two ids is set).</param>
 /// <param name="Caller">The authenticated service caller (client id and token tenant).</param>
-public sealed record ProbeRequest(Guid ConnectionTestId, BrokerCaller Caller);
+/// <param name="RelationalJobId">The claimed relational Test or Introspection job the credential is for (build-connection-wizard W31), or null.</param>
+public sealed record ProbeRequest(Guid? ConnectionTestId, BrokerCaller Caller, Guid? RelationalJobId = null);
+
+/// <summary>
+/// What the Broker reads about a relational job from <c>connectors.RelationalIntrospectionJobs</c> joined to its revision and that revision's <c>connectors.RelationalConnectionDetails</c>
+/// (build-connection-wizard W31). Read-only; the Broker never writes the job row.
+/// </summary>
+/// <param name="JobId">The job.</param>
+/// <param name="TenantId">The row's tenant.</param>
+/// <param name="Status">Pending, Running, Completed, Failed or Expired (only Running is eligible).</param>
+/// <param name="JobKind">Test or Introspection.</param>
+/// <param name="RevisionStatus">The revision's status (Active or Draft are eligible).</param>
+/// <param name="TargetType">The revision's credential target type (must be Relational), or null.</param>
+/// <param name="ScopeName">The revision's credential scope name, or null.</param>
+/// <param name="ServerName">The details' server (the destination the host policy decides on), or null when the revision has no details.</param>
+/// <param name="ServerPort">The details' port, or null.</param>
+public sealed record ProbeRelationalJobSnapshot(
+    Guid JobId, Guid TenantId, string Status, string JobKind, string RevisionStatus, string? TargetType, string? ScopeName, string? ServerName, int? ServerPort);
 
 /// <summary>
 /// What the Broker reads about a connection test from <c>connectors.ConnectionTests</c> joined to its revision: enough to decide whether a probe lease may be

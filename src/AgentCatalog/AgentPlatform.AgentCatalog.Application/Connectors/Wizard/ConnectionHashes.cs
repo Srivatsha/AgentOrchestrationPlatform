@@ -24,6 +24,7 @@ public static class ConnectionHashes
 
     /// <summary>SHA-256 of the canonical JSON of a revision's content.</summary>
     /// <param name="content">The revision content (as stored: trimmed base URL, parameters text, credential pair, cap).</param>
+    /// <param name="relational">The revision's relational details, or null for a non-relational revision.</param>
     /// <returns>64 hex characters.</returns>
     /// <remarks>
     /// Steps:
@@ -31,7 +32,7 @@ public static class ConnectionHashes
     /// 2. Write the parameters as canonical JSON: properties sorted ordinally at every depth, no whitespace; text that is not JSON is hashed as a string.
     /// 3. Hash the UTF-8 bytes.
     /// </remarks>
-    public static string Revision(ConnectionRevisionContent content)
+    public static string Revision(ConnectionRevisionContent content, RelationalDetailsRecord? relational = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -43,6 +44,23 @@ public static class ConnectionHashes
             WriteCanonical(writer, string.IsNullOrWhiteSpace(content.ParametersJson) ? "{}" : content.ParametersJson);
             writer.WriteString("scopeName", string.IsNullOrWhiteSpace(content.CredentialScopeName) ? null : content.CredentialScopeName.Trim());
             writer.WriteString("targetType", string.IsNullOrWhiteSpace(content.CredentialTargetType) ? null : content.CredentialTargetType.Trim());
+            if (relational is not null)
+            {
+                // build-connection-wizard part B (part A deviation 10): the relational details are revision content, so the approver's hash covers the server, port, database, encryption and cost guard.
+                // The members are written in ordinal name order, like the canonical parameters; a non-relational revision hashes exactly as before (this block is absent).
+                writer.WritePropertyName("relational");
+                writer.WriteStartObject();
+                writer.WriteNumber("costGuardLimit", relational.CostGuardLimit ?? 0);
+                writer.WriteString("costGuardMode", relational.CostGuardMode);
+                writer.WriteString("database", relational.Database);
+                writer.WriteString("encryptMode", relational.EncryptMode);
+                writer.WriteNumber("port", relational.Port);
+                writer.WriteBoolean("readIntent", relational.ReadIntent);
+                writer.WriteString("server", relational.Server);
+                writer.WriteBoolean("trustServerCertificate", relational.TrustServerCertificate);
+                writer.WriteEndObject();
+            }
+
             writer.WriteEndObject();
         }
 

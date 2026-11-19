@@ -92,6 +92,12 @@ public static class IntrospectionProposalBuilder
                 continue;
             }
 
+            // S2 (W36): the shared rule keeps system objects, padded and non-ASCII names out of every proposal, so the manifest parser never has to refuse what the builder proposed.
+            if (SystemObjectRule.IsSystemObject(obj.Schema, obj.Name))
+            {
+                continue;
+            }
+
             var schema = SanitizeIdentifier(obj.Schema);
             var name = SanitizeIdentifier(obj.Name);
             var key = DeriveKey(name, taken);

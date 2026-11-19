@@ -11,6 +11,7 @@
 //   DB_OBJECT_NOT_FOUND   207, 208
 //   DB_CONVERSION_FAILED  245, 8114, 8115, 241, 242
 //   DB_TRANSIENT          1205, 40613, 40501, 40197, 49918, 49919, 49920, 10928, 10929
+//   DB_QUERY_TOO_EXPENSIVE 8649 (the query governor refused the estimated cost, S3)
 //   DB_QUERY_FAILED       everything else
 
 using System.Security.Authentication;
@@ -51,6 +52,7 @@ internal static class SqlServerErrorMapper
             229 or 230 or 262 or 297 or 300 or 916 => RelationalErrorCodes.DbPermissionDenied,
             207 or 208 => RelationalErrorCodes.DbObjectNotFound,
             245 or 8114 or 8115 or 241 or 242 => RelationalErrorCodes.DbConversionFailed,
+            8649 => RelationalErrorCodes.DbQueryTooExpensive,
             1205 or 40613 or 40501 or 40197 or 49918 or 49919 or 49920 or 10928 or 10929 => RelationalErrorCodes.DbTransient,
             _ => RelationalErrorCodes.DbQueryFailed,
         };

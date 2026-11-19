@@ -615,8 +615,7 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
         /// <returns>True for sys or INFORMATION_SCHEMA.</returns>
         private static bool IsSystemSchemaName(string text)
         {
-            var trimmed = text.Trim();
-            return string.Equals(trimmed, "sys", StringComparison.OrdinalIgnoreCase) || string.Equals(trimmed, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase);
+            return SystemObjectRule.IsSystemSchema(text);
         }
 
         /// <summary>Parses a literal, parameter, NULL, CASE, CAST, CONVERT, parenthesised expression or subquery, built-in function call, or a column name.</summary>
@@ -921,8 +920,7 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
 
             if (isTable)
             {
-                var objectName = parts[^1].Text.Trim();
-                if (objectName.StartsWith("sys", StringComparison.OrdinalIgnoreCase) || objectName.StartsWith("spt_", StringComparison.OrdinalIgnoreCase))
+                if (SystemObjectRule.HasSystemObjectPrefix(parts[^1].Text))
                 {
                     throw Fail(parts[^1]);
                 }

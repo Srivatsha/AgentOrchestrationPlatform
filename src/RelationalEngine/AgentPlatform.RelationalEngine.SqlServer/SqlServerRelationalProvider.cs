@@ -24,6 +24,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
 {
     private readonly ILogger<SqlServerRelationalProvider> _logger;
     private readonly IHostAddressResolver _resolver;
+    private readonly IPlatformFingerprintSource? _fingerprint;
 
     /// <summary>Creates the provider with no logging and the system resolver (tests, tools).</summary>
     public SqlServerRelationalProvider()
@@ -42,9 +43,19 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     /// <param name="logger">The logger.</param>
     /// <param name="resolver">The DNS seam.</param>
     public SqlServerRelationalProvider(ILogger<SqlServerRelationalProvider> logger, IHostAddressResolver resolver)
+        : this(logger, resolver, null)
+    {
+    }
+
+    /// <summary>Creates the provider with a platform fingerprint source (S1): the host's composition passes the real one, so an unreadable fingerprint refuses every connection.</summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="resolver">The DNS seam.</param>
+    /// <param name="fingerprint">The platform fingerprint source, or null for a host that holds no platform database (tests and tools).</param>
+    public SqlServerRelationalProvider(ILogger<SqlServerRelationalProvider> logger, IHostAddressResolver resolver, IPlatformFingerprintSource? fingerprint)
     {
         _logger = logger;
         _resolver = resolver;
+        _fingerprint = fingerprint;
     }
 
     /// <summary>TEST SEAM (internal, visible to the test project only): the database name DB_NAME() must equal instead of the configured one. Null in production.</summary>
@@ -119,7 +130,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
                 return RelationalReadResult.Fail(RelationalErrorCodes.InvalidArguments);
         }
 
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
         if (open.Session is null)
         {
             return RelationalReadResult.Fail(open.ErrorCode!);
@@ -168,7 +179,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
             return DescribeSchemaResult.Fail(RelationalErrorCodes.InvalidArguments);
         }
 
-        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
         if (open.Session is null)
         {
             return DescribeSchemaResult.Fail(open.ErrorCode!);
@@ -203,7 +214,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     {
         ArgumentNullException.ThrowIfNull(request);
         var bounds = request.Bounds;
-        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
         if (open.Session is null)
         {
             return IntrospectionResult.Fail(open.ErrorCode!);
@@ -354,7 +365,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     public async Task<WriteRightsResult> ProbeWriteRightsAsync(RelationalCallContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
         if (open.Session is null)
         {
             return new WriteRightsResult(Array.Empty<string>(), open.ErrorCode);
@@ -419,7 +430,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     {
         ArgumentNullException.ThrowIfNull(context);
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint).ConfigureAwait(false);
         if (open.Session is not null)
         {
             await open.Session.DisposeAsync().ConfigureAwait(false);

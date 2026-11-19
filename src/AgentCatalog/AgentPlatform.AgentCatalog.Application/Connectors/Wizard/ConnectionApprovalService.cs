@@ -49,8 +49,9 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     private readonly IConnectionApprovalStore _store;
     private readonly IConnectionStore _connections;
     private readonly IRegisteredEngineSource _engines;
-    private readonly ConnectorManifestValidator _validator;
+    private readonly EngineManifestValidator _validator;
     private readonly ConnectionContentChecker _checker;
+    private readonly RelationalDetailsChecker? _relationalChecker;
     private readonly CatalogCallerGuard _guard;
     private readonly IConnectionWizardAudit? _audit;
     private readonly ICredentialHostPolicy? _hostPolicy;
@@ -66,10 +67,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <param name="logger">Audit log (ids only, C17).</param>
     /// <param name="audit">The platform audit seam; null (a host without it) refuses every action that needs a required record.</param>
     /// <param name="hostPolicy">The allowed-hosts policy for the credential line; null shows "unknown".</param>
+    /// <param name="relationalChecker">The relational details rules (SQL Server connections); null refuses to submit or approve a relational connection (fail closed).</param>
     public ConnectionApprovalService(
-        IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, ConnectorManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
-        CatalogCallerGuard guard, ILogger<ConnectionApprovalService> logger, IConnectionWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null)
+        IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
+        CatalogCallerGuard guard, ILogger<ConnectionApprovalService> logger, IConnectionWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null,
+        RelationalDetailsChecker? relationalChecker = null)
     {
+        _relationalChecker = relationalChecker;
         _store = store;
         _connections = connections;
         _engines = engines;
@@ -283,7 +287,26 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
             throw new AgentCatalogValidationException("MANIFEST_INVALID", result.Errors.Take(100).Select(e => new ValidationDetail(e.Code, e.Path, e.Message)).ToList());
         }
 
-        var problems = _checker.Check(manifestVersion.ManifestJson, ConnectionHashes.ContentOf(bundle.Revision), scopeAllowed);
+        var relational = string.Equals(manifestVersion.Engine, "Relational", StringComparison.Ordinal);
+        var problems = _checker.Check(manifestVersion.ManifestJson, ConnectionHashes.ContentOf(bundle.Revision), scopeAllowed, manifestVersion.Engine);
+        if (relational)
+        {
+            // build-connection-wizard part B: the typed details are part of the revision content: they must exist, pass the engine's target policy, and at least one real operation must be chosen.
+            if (bundle.RelationalDetails is null || _relationalChecker is null)
+            {
+                problems.Add(new ValidationDetail("DETAILS_REQUIRED", "$.relational", "The connection details are required."));
+            }
+            else
+            {
+                problems.AddRange(_relationalChecker.CheckRecord(bundle.RelationalDetails));
+            }
+
+            if (manifestVersion.ManifestJson.Contains("\"" + SqlServerConnectionTypeRegistration.PendingDiscoveryKey + "\"", StringComparison.Ordinal))
+            {
+                problems.Add(new ValidationDetail("DISCOVERY_REQUIRED", "$.operations", "Choose at least one table or view in Discover before submitting."));
+            }
+        }
+
         if (problems.Count > 0)
         {
             throw new AgentCatalogValidationException("CONNECTION_INVALID", problems);
@@ -294,7 +317,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     private static SubmissionHashes HashesOf(SubmissionBundle bundle)
     {
         var version = bundle.DraftVersion ?? bundle.PublishedVersion;
-        return new SubmissionHashes(version is null ? new string('0', 64) : ConnectionHashes.Manifest(version.ManifestJson), ConnectionHashes.Revision(ConnectionHashes.ContentOf(bundle.Revision)));
+        return new SubmissionHashes(version is null ? new string('0', 64) : ConnectionHashes.Manifest(version.ManifestJson), ConnectionHashes.Revision(ConnectionHashes.ContentOf(bundle.Revision), bundle.RelationalDetails));
     }
 
     /// <summary>Builds the approver's view from a bundle.</summary>
@@ -314,8 +337,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
                 && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
         return new SubmissionView(
-            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision),
-            await CredentialLineAsync(tenantId, bundle.Revision, cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
+            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails),
+            await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
             NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList());
     }
 
@@ -324,14 +347,16 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         bundle.PersonNames is not null && bundle.PersonNames.TryGetValue(userId, out var name) ? name : "Unknown user";
 
     /// <summary>The credential line: which host the credential would go to once the revision is Active, and whether the scope's allowed-hosts list permits it.</summary>
-    private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, CancellationToken cancellationToken)
+    private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, RelationalDetailsRecord? relational, CancellationToken cancellationToken)
     {
         if (revision.CredentialScopeName is null || revision.CredentialTargetType is null)
         {
             return new CredentialLine(null, null, "noCredential", "No credential is attached: calls are sent without one.");
         }
 
-        var host = Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
+        var host = relational is not null
+            ? CredentialHostNormalizer.FromServer(relational.Server, relational.Port).Value
+            : Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
         if (host is null)
         {
             return new CredentialLine(revision.CredentialScopeName, null, "notListed", $"Credential {revision.CredentialScopeName} cannot be matched to a valid host.");
@@ -468,6 +493,17 @@ public static class DefinitionDiffBuilder
                     var http = operation.TryGetProperty("http", out var h) && h.ValueKind == JsonValueKind.Object ? h : default;
                     var method = http.ValueKind == JsonValueKind.Object && http.TryGetProperty("method", out var m) ? m.GetString() ?? string.Empty : string.Empty;
                     var path = http.ValueKind == JsonValueKind.Object && http.TryGetProperty("path", out var p) ? p.GetString() ?? string.Empty : string.Empty;
+                    if (http.ValueKind != JsonValueKind.Object)
+                    {
+                        // A relational operation has no http block: its kind stands for the method and its declared object (or a short hash of its SQL text) for the path, so a changed template shows as "changed".
+                        method = operation.TryGetProperty("kind", out var kind) ? kind.GetString() ?? string.Empty : string.Empty;
+                        path = operation.TryGetProperty("object", out var obj) && obj.ValueKind == JsonValueKind.Object
+                            ? (obj.TryGetProperty("schema", out var s) ? s.GetString() : null) + "." + (obj.TryGetProperty("name", out var n) ? n.GetString() : null)
+                            : operation.TryGetProperty("sql", out var sql) && sql.ValueKind == JsonValueKind.String
+                                ? "sql:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sql.GetString()!)))[..12].ToLowerInvariant()
+                                : string.Empty;
+                    }
+
                     list.Add((key, method, path));
                 }
             }
@@ -502,7 +538,9 @@ public static class RevisionDiffBuilder
     /// <param name="revision">The submitted Draft revision.</param>
     /// <param name="active">The Active revision, or null.</param>
     /// <returns>The changes (baseUrl as host and port plus path, credentialScope, parameters, maxRecordsPerCall).</returns>
-    public static IReadOnlyList<RevisionChange> Build(ConnectionRevisionRecord revision, ConnectionRevisionRecord? active)
+    /// <param name="relational">The submitted revision's relational details, or null.</param>
+    /// <param name="activeRelational">The Active revision's relational details, or null.</param>
+    public static IReadOnlyList<RevisionChange> Build(ConnectionRevisionRecord revision, ConnectionRevisionRecord? active, RelationalDetailsRecord? relational = null, RelationalDetailsRecord? activeRelational = null)
     {
         var changes = new List<RevisionChange>();
         void Add(string field, string? before, string? after)
@@ -517,6 +555,19 @@ public static class RevisionDiffBuilder
         Add("credentialScope", active?.CredentialScopeName, revision.CredentialScopeName);
         Add("parameters", active?.ParametersJson, revision.ParametersJson);
         Add("maxRecordsPerCall", active?.MaxRecordsPerCall.ToString(), revision.MaxRecordsPerCall.ToString());
+        if (relational is not null)
+        {
+            // The approver sees every relational detail that changes, including the cost guard (a change to Off or Custom is revision content).
+            Add("server", activeRelational?.Server, relational.Server);
+            Add("port", activeRelational?.Port.ToString(), relational.Port.ToString());
+            Add("database", activeRelational?.Database, relational.Database);
+            Add("encryptMode", activeRelational?.EncryptMode, relational.EncryptMode);
+            Add("trustServerCertificate", activeRelational?.TrustServerCertificate.ToString(), relational.TrustServerCertificate.ToString());
+            Add("readIntent", activeRelational?.ReadIntent.ToString(), relational.ReadIntent.ToString());
+            Add("costGuardMode", activeRelational?.CostGuardMode, relational.CostGuardMode);
+            Add("costGuardLimit", activeRelational?.CostGuardLimit?.ToString(), relational.CostGuardLimit?.ToString());
+        }
+
         return changes;
     }
 }

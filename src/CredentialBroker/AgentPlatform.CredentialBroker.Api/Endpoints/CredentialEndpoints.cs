@@ -95,20 +95,20 @@ public static class CredentialEndpoints
             }
         }).RequireAuthorization(BrokerPolicies.Lease);
 
-        // POST /credentials/probe (build-connector-credentials part 3): the run-less lease of ONE claimed connection test. The body is the test id and nothing
-        // else (any other member is ignored); the tenant is the token's, and the target type and scope come from the claimed test's connection revision.
+        // POST /credentials/probe (build-connector-credentials part 3; build-connection-wizard W31): the run-less lease of ONE claimed connection test OR ONE claimed relational job. The body is
+        // exactly one of the two ids and nothing else (both or neither is a 400, audited); the tenant is the token's, and the target type, scope and destination come from the claimed row's revision.
         app.MapPost("/credentials/probe", async (ProbeRequestContract body, ClaimsPrincipal user, IProbeCredentialBroker broker) =>
         {
-            if (body.ConnectionTestId == Guid.Empty)
-            {
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["connectionTestId"] = new[] { "A connection test id is required." } });
-            }
-
             try
             {
-                var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user))).ConfigureAwait(false);
+                var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user), body.RelationalJobId)).ConfigureAwait(false);
                 return Results.Ok(new ProbeLeaseContract(
-                    lease.LeaseId, body.ConnectionTestId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>()));
+                    lease.LeaseId, body.ConnectionTestId, body.RelationalJobId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>()));
+            }
+            catch (ArgumentException)
+            {
+                // Both ids, neither, or an empty id: the service already wrote the denial audit record.
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["connectionTestId"] = new[] { "Exactly one of connectionTestId and relationalJobId is required." } });
             }
             catch (CredentialDeniedException ex)
             {

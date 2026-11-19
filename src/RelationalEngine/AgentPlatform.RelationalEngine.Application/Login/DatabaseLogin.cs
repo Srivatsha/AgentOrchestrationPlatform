@@ -8,6 +8,9 @@
 //     adapter can build a read-only SqlCredential (never a "Password=" connection-string fragment). Dispose zeroes the buffer.
 //   * IntegratedSecurity carries no password at all.
 // UserName is exposed because the adapter needs it to build the credential; it is never logged (R39) and the converter blocks serialisation.
+// BoundServer (W32): the normalised server (host and port, as DatabaseServerKey.For writes it) a vault-delivered login was leased FOR. The Broker source sets it;
+// the SqlServer adapter refuses (LOGIN_HOST_MISMATCH) when it differs from the server the details name, so a SQL login is never used against a server it was not bound to.
+// It is not a secret (a server name) and it is the only thing besides the user name and the length that a login exposes.
 
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -47,14 +50,19 @@ public sealed class DatabaseLogin : IDisposable
     private readonly string? _userName;
 
     private bool _disposed;
+    private Action? _release;
 
-    private DatabaseLogin(DatabaseLoginKind kind, string? userName, char[]? password, string credentialVersion)
+    private DatabaseLogin(DatabaseLoginKind kind, string? userName, char[]? password, string credentialVersion, string? boundServer)
     {
         Kind = kind;
         _userName = userName;
         _password = password;
         CredentialVersion = credentialVersion;
+        BoundServer = boundServer;
     }
+
+    /// <summary>The normalised server this login is bound to (for example "sql01:1433", written by DatabaseServerKey.For), or null when the login is not server-bound (integrated security, Development only).</summary>
+    public string? BoundServer { get; }
 
     /// <summary>How this login authenticates.</summary>
     public DatabaseLoginKind Kind { get; }
@@ -70,19 +78,21 @@ public sealed class DatabaseLogin : IDisposable
 
     /// <summary>Creates an integrated-security login (Development only; the source decides when that is allowed).</summary>
     /// <returns>A login with no user name and no password.</returns>
-    public static DatabaseLogin IntegratedSecurity() => new(DatabaseLoginKind.IntegratedSecurity, null, null, "integrated");
+    public static DatabaseLogin IntegratedSecurity() => new(DatabaseLoginKind.IntegratedSecurity, null, null, "integrated", null);
 
     /// <summary>Creates a SQL login; the password is copied into a pinned buffer and the caller's span is not retained.</summary>
     /// <param name="userName">The SQL login name.</param>
     /// <param name="password">The password characters (copied).</param>
     /// <param name="credentialVersion">An opaque rotation stamp.</param>
-    /// <returns>The login; dispose it to zero the buffer.</returns>
-    public static DatabaseLogin SqlPassword(string userName, ReadOnlySpan<char> password, string credentialVersion)
+    /// <param name="boundServer">The normalised server the login was leased for (W32), or null for a login that is not server-bound.</param>
+    /// <param name="release">Runs once when the login is disposed, after the buffer is zeroed (the Broker source revokes its lease here, W30); it must not throw. Null for none.</param>
+    /// <returns>The login; dispose it to zero the buffer and run the release.</returns>
+    public static DatabaseLogin SqlPassword(string userName, ReadOnlySpan<char> password, string credentialVersion, string? boundServer = null, Action? release = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(userName);
         var buffer = GC.AllocateArray<char>(password.Length, pinned: true);
         password.CopyTo(buffer);
-        return new DatabaseLogin(DatabaseLoginKind.SqlPassword, userName, buffer, credentialVersion);
+        return new DatabaseLogin(DatabaseLoginKind.SqlPassword, userName, buffer, credentialVersion, boundServer) { _release = release };
     }
 
     /// <summary>Hands the password to a consumer as a span for the length of the call.</summary>
@@ -97,7 +107,7 @@ public sealed class DatabaseLogin : IDisposable
         return consumer(_password is null ? ReadOnlySpan<char>.Empty : _password);
     }
 
-    /// <summary>Zeroes the password buffer; the login is unusable afterwards.</summary>
+    /// <summary>Zeroes the password buffer and runs the release callback once; the login is unusable afterwards.</summary>
     public void Dispose()
     {
         if (_disposed)
@@ -110,6 +120,10 @@ public sealed class DatabaseLogin : IDisposable
         {
             CryptographicOperations.ZeroMemory(System.Runtime.InteropServices.MemoryMarshal.AsBytes(_password.AsSpan()));
         }
+
+        var release = _release;
+        _release = null;
+        release?.Invoke();
     }
 
     /// <summary>Returns the fixed redacted text; never a member value.</summary>

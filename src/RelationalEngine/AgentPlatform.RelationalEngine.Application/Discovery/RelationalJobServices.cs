@@ -22,7 +22,18 @@ namespace AgentPlatform.RelationalEngine.Application.Discovery;
 /// <param name="RevisionId">The revision to test or introspect.</param>
 /// <param name="JobId">The job (also the test id).</param>
 /// <param name="RequestedBy">The requesting user.</param>
-public sealed record RelationalJobTarget(Guid TenantId, Guid ConnectionId, Guid RevisionId, Guid JobId, Guid RequestedBy);
+/// <param name="Kind">Test or Introspection (the job's kind); Introspection when a caller does not say.</param>
+public sealed record RelationalJobTarget(Guid TenantId, Guid ConnectionId, Guid RevisionId, Guid JobId, Guid RequestedBy, string Kind = RelationalJobKinds.Introspection);
+
+/// <summary>The two kinds of Relational job (ref.RelationalJobKindCodes).</summary>
+public static class RelationalJobKinds
+{
+    /// <summary>A connection test.</summary>
+    public const string Test = "Test";
+
+    /// <summary>An introspection that proposes read operations.</summary>
+    public const string Introspection = "Introspection";
+}
 
 /// <summary>The result of a connection test (R32).</summary>
 /// <param name="ResultCode">OK, CONNECTION_NOT_FOUND, SERVER_NOT_ALLOWED, ADDRESS_NOT_ALLOWED, TLS_NOT_ALLOWED, DNS_FAILED, DB_UNREACHABLE, DB_TLS_FAILED, DB_LOGIN_FAILED, DB_TIMEOUT, DATABASE_MISMATCH, LOGIN_SOURCE_UNAVAILABLE, ENGINE_NOT_AVAILABLE.</param>
@@ -110,6 +121,12 @@ public sealed class RelationalConnectionTestService : IRelationalConnectionTestS
         var limits = new RelationalExecutionLimits(1, RelationalLimits.DefaultMaxBytes, RelationalLimits.DefaultTimeoutSeconds);
         var context = new RelationalCallContext(target.TenantId, target.ConnectionId, target.RevisionId, resolved.Details!, login, limits, _resolver.Policy);
         var outcome = await provider.TestConnectionAsync(context, cancellationToken).ConfigureAwait(false);
+        if (RelationalAuditActions.IsTargetRefusalCode(outcome.ResultCode))
+        {
+            // R32: the wizard sees one generic result; the audit trail keeps the real code under relational.target.refused.
+            return await FinishAsync(target, RelationalErrorCodes.ServerNotAllowed, Array.Empty<string>(), watch, cancellationToken, outcome.ResultCode).ConfigureAwait(false);
+        }
+
         var warnings = (IReadOnlyList<string>)Array.Empty<string>();
         if (outcome.IsOk)
         {
@@ -124,11 +141,11 @@ public sealed class RelationalConnectionTestService : IRelationalConnectionTestS
     }
 
     /// <summary>Writes the audit record and builds the result.</summary>
-    private async Task<ConnectionTestResult> FinishAsync(RelationalJobTarget target, string code, IReadOnlyList<string> warnings, Stopwatch watch, CancellationToken cancellationToken)
+    private async Task<ConnectionTestResult> FinishAsync(RelationalJobTarget target, string code, IReadOnlyList<string> warnings, Stopwatch watch, CancellationToken cancellationToken, string? realCode = null)
     {
         var elapsed = watch.ElapsedMilliseconds;
         await _recorder.RecordAsync(
-            new RelationalUsageRecord(RelationalAuditActions.ConnectionTested, target.TenantId, null, null, null, null, target.RequestedBy, null, null, null, null, target.ConnectionId, target.RevisionId, null, false, null, null, elapsed, null, code),
+            new RelationalUsageRecord(realCode is not null ? RelationalAuditActions.TargetRefused : RelationalAuditActions.ConnectionTested, target.TenantId, null, null, null, null, target.RequestedBy, null, null, null, null, target.ConnectionId, target.RevisionId, null, false, null, null, elapsed, null, realCode ?? code),
             cancellationToken).ConfigureAwait(false);
         return new ConnectionTestResult(code, warnings, elapsed);
     }
@@ -180,7 +197,10 @@ public sealed class RelationalDiscoveryService : IRelationalDiscoveryService
         var result = await provider.IntrospectAsync(new IntrospectionRequest(context, bounds), cancellationToken).ConfigureAwait(false);
         if (!result.IsOk)
         {
-            return await FinishAsync(target, result.ErrorCode!, null, cancellationToken).ConfigureAwait(false);
+            // R32: a platform-target or login-binding refusal is one generic code to the wizard; the audit record keeps the real one under relational.target.refused.
+            return RelationalAuditActions.IsTargetRefusalCode(result.ErrorCode!)
+                ? await FinishAsync(target, RelationalErrorCodes.ServerNotAllowed, null, cancellationToken, result.ErrorCode).ConfigureAwait(false)
+                : await FinishAsync(target, result.ErrorCode!, null, cancellationToken).ConfigureAwait(false);
         }
 
         var proposal = IntrospectionProposalBuilder.Build(result, bounds.MaxProposalBytes);
@@ -188,10 +208,10 @@ public sealed class RelationalDiscoveryService : IRelationalDiscoveryService
     }
 
     /// <summary>Writes the audit record and builds the outcome.</summary>
-    private async Task<DiscoveryOutcome> FinishAsync(RelationalJobTarget target, string code, IntrospectionProposal? proposal, CancellationToken cancellationToken)
+    private async Task<DiscoveryOutcome> FinishAsync(RelationalJobTarget target, string code, IntrospectionProposal? proposal, CancellationToken cancellationToken, string? realCode = null)
     {
         await _recorder.RecordAsync(
-            new RelationalUsageRecord(RelationalAuditActions.IntrospectionCompleted, target.TenantId, null, null, null, null, target.RequestedBy, null, null, null, null, target.ConnectionId, target.RevisionId, proposal?.ObjectCount, proposal?.Truncated ?? false, null, null, 0, null, code),
+            new RelationalUsageRecord(realCode is not null ? RelationalAuditActions.TargetRefused : RelationalAuditActions.IntrospectionCompleted, target.TenantId, null, null, null, null, target.RequestedBy, null, null, null, null, target.ConnectionId, target.RevisionId, proposal?.ObjectCount, proposal?.Truncated ?? false, null, null, 0, null, realCode ?? code),
             cancellationToken).ConfigureAwait(false);
         return new DiscoveryOutcome(code, proposal, proposal?.ObjectCount ?? 0, proposal?.ColumnCount ?? 0);
     }

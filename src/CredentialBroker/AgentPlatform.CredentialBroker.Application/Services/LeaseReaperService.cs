@@ -97,7 +97,7 @@ public sealed class LeaseReaperService : ILeaseReaper
             try
             {
                 await _auditTrail.RecordAsync(
-                    new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseReaped, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "Expired" },
+                    new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseReaped, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "Expired" },
                     required: false,
                     cancellationToken).ConfigureAwait(false);
             }

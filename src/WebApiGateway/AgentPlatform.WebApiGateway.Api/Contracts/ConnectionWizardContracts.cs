@@ -4,6 +4,7 @@
 // are NEVER body fields (C1); a body carries ids of the caller's own objects, plain text and numbers, never a secret (a credential is chosen by scope NAME).
 
 using System.Text.Json;
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 
 namespace AgentPlatform.WebApiGateway.Api.Contracts;
 
@@ -38,9 +39,21 @@ public sealed record WizardOperationHttpRequest(
 /// <param name="Auth">The manifest auth block (type, placement), or null for none.</param>
 /// <param name="Operations">The operations ticked in Discover; may be empty on the first save.</param>
 /// <param name="Manifest">An explicit manifest (object or text) used instead of the generated one, or null.</param>
+/// <param name="Relational">SQL Server: the connection details (server, port, database, encryptMode, trustServerCertificate, readIntent, costGuardMode, costGuardLimit); BaseUrl, Parameters and MaxRecordsPerCall do not apply.</param>
+/// <param name="Discovery">SQL Server: the finished Discover job and the operation keys the user ticked.</param>
 public sealed record SaveWizardConnectionHttpRequest(
     string? TypeKey, string? Name, string? Description, string? BaseUrl, string? CredentialTargetType, string? CredentialScopeName, int? MaxRecordsPerCall,
-    JsonElement? Parameters, JsonElement? Auth, List<WizardOperationHttpRequest>? Operations, JsonElement? Manifest);
+    JsonElement? Parameters, JsonElement? Auth, List<WizardOperationHttpRequest>? Operations, JsonElement? Manifest,
+    RelationalDetailsInput? Relational = null, RelationalDiscoveryHttpRequest? Discovery = null);
+
+/// <summary>The Discover choice of a SQL Server save.</summary>
+/// <param name="JobId">The Completed Discover job of this connection.</param>
+/// <param name="Keys">The item keys (operation keys) the user ticked; at least one.</param>
+public sealed record RelationalDiscoveryHttpRequest(Guid? JobId, List<string>? Keys);
+
+/// <summary>Request a relational Test or Discover job.</summary>
+/// <param name="Kind">test or discover.</param>
+public sealed record RelationalJobHttpRequest(string? Kind);
 
 /// <summary>What the approver sends back: the two hashes of what the review panel showed.</summary>
 /// <param name="ManifestSha256">The manifest hash from the submission view.</param>

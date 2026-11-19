@@ -20,7 +20,7 @@ namespace AgentPlatform.RelationalEngine.SqlServer.Platform;
 public sealed class SqlRelationalConnectionDetailsReader : IRelationalConnectionDetailsReader
 {
     private const string Select = @"
-SELECT d.ServerName, d.Port, d.DatabaseName, d.EncryptMode, d.TrustServerCertificate, d.ReadIntent
+SELECT d.ServerName, d.Port, d.DatabaseName, d.EncryptMode, d.TrustServerCertificate, d.ReadIntent, d.CostGuardMode, d.CostGuardLimit
 FROM connectors.RelationalConnectionDetails d
 JOIN connectors.Connections c ON c.TenantId = d.TenantId AND c.ConnectionId = d.ConnectionId
 JOIN connectors.ConnectionRevisions r ON r.ConnectionId = d.ConnectionId AND r.RevisionId = d.RevisionId AND r.TenantId = d.TenantId
@@ -66,8 +66,17 @@ WHERE d.TenantId = @T AND d.ConnectionId = @C AND d.RevisionId = @R
             "Strict" => EncryptMode.Strict,
             _ => null,
         };
-        return encrypt is null
+        var guard = reader.GetString(6) switch
+        {
+            "Default" => (CostGuardMode?)CostGuardMode.Default,
+            "Custom" => CostGuardMode.Custom,
+            "Off" => CostGuardMode.Off,
+            _ => null,
+        };
+        return encrypt is null || guard is null
             ? null
-            : new ConnectionDetails(reader.GetString(0), reader.GetInt32(1), reader.GetString(2), encrypt.Value, reader.GetBoolean(4), reader.GetBoolean(5));
+            : new ConnectionDetails(
+                reader.GetString(0), reader.GetInt32(1), reader.GetString(2), encrypt.Value, reader.GetBoolean(4), reader.GetBoolean(5),
+                guard.Value, reader.IsDBNull(7) ? null : reader.GetInt32(7));
     }
 }

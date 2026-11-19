@@ -24,9 +24,12 @@ namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 /// <param name="Auth">The manifest auth block chosen in Details (type and placement), or null for none.</param>
 /// <param name="Operations">The operations ticked in Discover; empty is allowed while the user is still on Details.</param>
 /// <param name="ManifestJson">An explicit manifest (an import result or an Advanced edit) used INSTEAD of generating one from <paramref name="Operations"/>; null to generate.</param>
+/// <param name="Relational">SQL Server (relational engine): the connection details (server, port, database, encryption, cost guard). BaseUrl, parameters and record cap do not apply. No secret member exists.</param>
+/// <param name="DiscoverySelection">SQL Server: the completed Discover job and the operation keys the user ticked; the manifest is generated from that job's proposal.</param>
 public sealed record WizardSaveRequest(
     Guid? ConnectionId, string TypeKey, string Name, string? Description, string BaseUrl, string? CredentialTargetType, string? CredentialScopeName,
-    int? MaxRecordsPerCall, string? ParametersJson, JsonElement? Auth, IReadOnlyList<WizardOperation>? Operations, string? ManifestJson);
+    int? MaxRecordsPerCall, string? ParametersJson, JsonElement? Auth, IReadOnlyList<WizardOperation>? Operations, string? ManifestJson,
+    RelationalDetailsInput? Relational = null, RelationalDiscoverySelection? DiscoverySelection = null);
 
 /// <summary>What a wizard save returns.</summary>
 /// <param name="ConnectionId">The connection.</param>
@@ -46,7 +49,10 @@ public sealed record WizardSaveResult(Guid ConnectionId, Guid RevisionId, Guid D
 /// <param name="Provider">The provider the manifest declares.</param>
 /// <param name="ManifestJson">The validated manifest.</param>
 /// <param name="Content">The validated revision content.</param>
-public sealed record WizardSaveCommand(Guid? ConnectionId, string Name, string Description, NewDefinition? NewDefinition, string Engine, string Provider, string ManifestJson, ConnectionRevisionContent Content);
+/// <param name="RelationalDetails">SQL Server: the validated details written to the revision in the same transaction (null for other engines).</param>
+public sealed record WizardSaveCommand(
+    Guid? ConnectionId, string Name, string Description, NewDefinition? NewDefinition, string Engine, string Provider, string ManifestJson, ConnectionRevisionContent Content,
+    RelationalDetailsRecord? RelationalDetails = null);
 
 /// <summary>Persistence of the wizard save: one SQL transaction over definition, version, connection and revision.</summary>
 public interface IConnectionWizardStore
@@ -86,10 +92,12 @@ public sealed record SubmissionRecord(
 /// <param name="Contributors">Every user who saved any part of the Draft revision.</param>
 /// <param name="DefinitionOwned">True when the connection's definition is owned by this connection.</param>
 /// <param name="PersonNames">Display names (never e-mail addresses) of the submitter and the contributors who belong to the caller's tenant, by user id; null when not read.</param>
+/// <param name="RelationalDetails">The relational details of <paramref name="Revision"/> (part of the revision content and of its hash), or null for a non-relational connection.</param>
+/// <param name="ActiveRelationalDetails">The relational details of <paramref name="ActiveRevision"/>, for the approver's diff, or null.</param>
 public sealed record SubmissionBundle(
     SubmissionRecord? Submission, ConnectionSummary Connection, ConnectionRevisionRecord Revision, ConnectionRevisionRecord? ActiveRevision,
     DefinitionVersionRecord? DraftVersion, DefinitionVersionRecord? PublishedVersion, IReadOnlyList<Guid> Contributors, bool DefinitionOwned,
-    IReadOnlyDictionary<Guid, string>? PersonNames = null);
+    IReadOnlyDictionary<Guid, string>? PersonNames = null, RelationalDetailsRecord? RelationalDetails = null, RelationalDetailsRecord? ActiveRelationalDetails = null);
 
 /// <summary>A person in the approver's view: the user id and the display name.</summary>
 /// <param name="UserId">The user id.</param>

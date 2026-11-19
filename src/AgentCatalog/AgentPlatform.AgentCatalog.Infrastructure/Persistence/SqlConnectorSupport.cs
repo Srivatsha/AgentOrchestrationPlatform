@@ -53,6 +53,8 @@ internal static class SqlConnectorSupport
             new AgentCatalogConflictException("A published or activated record cannot be changed."),
         // build-connection-wizard (migration 0054): owner, submission and contributor rules.
         50494 or 50495 => new ConnectorMakerCheckerException("Someone who edited this connection cannot approve or activate it: a different person with connectors.publish must review it."),
+        // build-data-engine-relational (migration 0052): details are written only while the revision is a Draft and never deleted afterwards.
+        50470 or 50471 or 50472 or 50473 => new AgentCatalogConflictException("DETAILS_FROZEN", "The details of an activated revision cannot be changed: save a new revision."),
         50490 or 50491 or 50492 or 50493 or 50496 => new AgentCatalogConflictException("A record of the connection wizard cannot be changed that way."),
         50371 or 50372 => new AgentCatalogValidationException("TOOL_PIN_INVALID", "The definition version, connection and operation must belong to your tenant and match each other."),
         50373 => new AgentCatalogValidationException("DEFINITION_VERSION_NOT_PUBLISHED", "A tool can only pin a Published definition version."),

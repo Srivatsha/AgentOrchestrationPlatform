@@ -332,7 +332,9 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
     private async Task<RelationalToolOutcome> FailAsync(
         RelationalToolCall call, string? kind, Guid? definitionVersionId, Guid? revisionId, string code, Stopwatch watch, string operationKey, int rows, long bytes, CancellationToken cancellationToken)
     {
-        await TryRecordAsync(call, RelationalAuditActions.QueryFailed, kind, definitionVersionId, revisionId, operationKey, rows, bytes, watch, code, cancellationToken).ConfigureAwait(false);
+        // S1 and W32 refusals happen after the login but before any command: they are target refusals in the audit trail (relational.target.refused), not query failures.
+        var action = RelationalAuditActions.IsTargetRefusalCode(code) ? RelationalAuditActions.TargetRefused : RelationalAuditActions.QueryFailed;
+        await TryRecordAsync(call, action, kind, definitionVersionId, revisionId, operationKey, rows, bytes, watch, code, cancellationToken).ConfigureAwait(false);
         _logger.LogWarning("Relational call failed with {Code} for connection {ConnectionId}.", code, call.ConnectionId);
         return RelationalToolOutcome.Fail(code);
     }

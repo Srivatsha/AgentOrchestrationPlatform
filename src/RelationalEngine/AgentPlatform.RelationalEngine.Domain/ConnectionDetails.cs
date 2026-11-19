@@ -19,6 +19,19 @@ public enum EncryptMode
     Strict = 2
 }
 
+/// <summary>How the query cost guard applies to a connection (S3, W37). Revision content: changing it needs a new revision approved by a second person.</summary>
+public enum CostGuardMode
+{
+    /// <summary>The operator default limit (RelationalEngine:QueryCostLimit, 100).</summary>
+    Default = 0,
+
+    /// <summary>The revision's own limit, 1 to 10,000.</summary>
+    Custom = 1,
+
+    /// <summary>No limit (SET QUERY_GOVERNOR_COST_LIMIT 0).</summary>
+    Off = 2
+}
+
 /// <summary>The target of one connection revision.</summary>
 /// <param name="Server">The configured host name or IP literal (a Development-only named instance may carry a backslash).</param>
 /// <param name="Port">The TCP port, 1 to 65535.</param>
@@ -26,4 +39,8 @@ public enum EncryptMode
 /// <param name="Encrypt">The encrypt mode (R34).</param>
 /// <param name="TrustServerCertificate">True skips certificate validation; refused outside Development (R34).</param>
 /// <param name="ReadIntent">True sets ApplicationIntent=ReadOnly (R14).</param>
-public sealed record ConnectionDetails(string Server, int Port, string Database, EncryptMode Encrypt, bool TrustServerCertificate, bool ReadIntent);
+/// <param name="CostGuard">The cost guard mode (S3); Default unless the revision says otherwise.</param>
+/// <param name="CostGuardLimit">The Custom limit (1 to 10,000), null unless the mode is Custom.</param>
+public sealed record ConnectionDetails(
+    string Server, int Port, string Database, EncryptMode Encrypt, bool TrustServerCertificate, bool ReadIntent,
+    CostGuardMode CostGuard = CostGuardMode.Default, int? CostGuardLimit = null);

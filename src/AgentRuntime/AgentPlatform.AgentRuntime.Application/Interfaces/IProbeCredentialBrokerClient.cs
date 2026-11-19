@@ -18,6 +18,13 @@ public interface IProbeCredentialBrokerClient
     /// <exception cref="AgentPlatform.AgentRuntime.Domain.Exceptions.CredentialCheckoutDeniedException">The Broker denied the request (any reason).</exception>
     Task<ProbeCredentialLease> RequestProbeAsync(Guid connectionTestId, CancellationToken ct);
 
+    /// <summary>Requests the run-less probe lease of a claimed relational job (build-connection-wizard part B, W31): a Test or Introspection job of the relational engine. Must be called inside a ServiceCallScope for the job's tenant.</summary>
+    /// <param name="relationalJobId">The claimed job (connectors.RelationalIntrospectionJobs).</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The lease; its ConnectionTestId property carries the job id.</returns>
+    /// <exception cref="AgentPlatform.AgentRuntime.Domain.Exceptions.CredentialCheckoutDeniedException">The Broker denied the request (any reason).</exception>
+    Task<ProbeCredentialLease> RequestRelationalProbeAsync(Guid relationalJobId, CancellationToken ct);
+
     /// <summary>Revokes a probe lease by its id. Never throws for a Broker failure (the Broker's reaper and the short TTL are the backstop).</summary>
     /// <param name="leaseId">The lease id.</param>
     /// <param name="ct">Cancellation.</param>

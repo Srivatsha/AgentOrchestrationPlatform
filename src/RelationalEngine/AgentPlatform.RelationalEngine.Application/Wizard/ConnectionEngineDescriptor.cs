@@ -108,7 +108,11 @@ public sealed class SqlServerConnectionEngineDescriptor : IConnectionEngineDescr
 
     /// <inheritdoc/>
     /// <remarks>The fields mirror <see cref="ConnectionDetails"/>; there is deliberately no password, user or connection-string field.</remarks>
-    public DetailsFormSchema GetDetailsFormSchema()
+    public DetailsFormSchema GetDetailsFormSchema() => BuildDetailsFormSchema();
+
+    /// <summary>Builds the Details form schema without any service (the Platform API, which never connects, bridges its wizard registration to this so the engine owns the field list).</summary>
+    /// <returns>The form schema: server, port, database, encrypt, trustServerCertificate, readIntent, costGuardMode, costGuardLimit; no secret field.</returns>
+    public static DetailsFormSchema BuildDetailsFormSchema()
     {
         var fields = new List<DetailsFormField>
         {
@@ -118,11 +122,14 @@ public sealed class SqlServerConnectionEngineDescriptor : IConnectionEngineDescr
             new("encrypt", "Encryption", "select", true, "Mandatory", new[] { "Mandatory", "Strict", "Optional" }, "Mandatory or Strict encrypt the connection. Optional is only allowed in Development."),
             new("trustServerCertificate", "Trust the server certificate", "boolean", false, "false", null, "Skips certificate checks. Only allowed in Development."),
             new("readIntent", "Read intent", "boolean", false, "true", null, "Asks for a read-only replica where the server offers one."),
+            new("costGuardMode", "Query cost limit", "select", false, "Default", new[] { "Default", "Custom", "Off" }, "Default refuses queries the server estimates as very expensive. Custom or Off is approved with the connection."),
+            new("costGuardLimit", "Custom cost limit", "integer", false, null, null, "Only with Custom: an estimated-cost limit from 1 to 10,000."),
         };
         const string schema = "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"server\",\"port\",\"database\",\"encrypt\"],\"properties\":{"
             + "\"server\":{\"type\":\"string\",\"maxLength\":253},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535},\"database\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128},"
-            + "\"encrypt\":{\"type\":\"string\",\"enum\":[\"Mandatory\",\"Strict\",\"Optional\"]},\"trustServerCertificate\":{\"type\":\"boolean\"},\"readIntent\":{\"type\":\"boolean\"}}}";
-        return new DetailsFormSchema(Engine, Provider, fields, schema);
+            + "\"encrypt\":{\"type\":\"string\",\"enum\":[\"Mandatory\",\"Strict\",\"Optional\"]},\"trustServerCertificate\":{\"type\":\"boolean\"},\"readIntent\":{\"type\":\"boolean\"},"
+            + "\"costGuardMode\":{\"type\":\"string\",\"enum\":[\"Default\",\"Custom\",\"Off\"]},\"costGuardLimit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":10000}}}";
+        return new DetailsFormSchema(RelationalConstants.EngineType, RelationalConstants.SqlServerProvider, fields, schema);
     }
 
     /// <inheritdoc/>

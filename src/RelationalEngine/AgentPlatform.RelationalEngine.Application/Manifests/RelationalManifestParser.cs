@@ -472,7 +472,24 @@ public static class RelationalManifestParser
     private static (string? Schema, string? Name) ReadObject(JsonElement element, string path, List<RelationalManifestError> errors)
     {
         CheckKeys(element, path, new[] { "schema", "name" }, errors);
-        return (ReadIdentifier(element, "schema", path, errors), ReadIdentifier(element, "name", path, errors));
+        var schema = ReadIdentifier(element, "schema", path, errors);
+        var name = ReadIdentifier(element, "name", path, errors);
+        if (schema is null || name is null)
+        {
+            return (null, null);
+        }
+
+        // S2 (W36): the shared system-object rule. Printable ASCII only, no padding; sys, INFORMATION_SCHEMA, sys* and spt_* objects are never readable or describable.
+        var verdict = SystemObjectRule.Check(schema, name);
+        if (verdict != SystemObjectVerdict.Allowed)
+        {
+            errors.Add(new RelationalManifestError(SystemObjectRule.CodeFor(verdict), path, verdict == SystemObjectVerdict.IdentifierInvalid
+                ? "An object schema and name must be printable ASCII without leading or trailing spaces."
+                : "System objects cannot be read or described; expose the data through a view."));
+            return (null, null);
+        }
+
+        return (schema, name);
     }
 
     /// <summary>Reads an identifier: 1 to 128 characters, no control or bidi or zero-width characters (R8, R18).</summary>

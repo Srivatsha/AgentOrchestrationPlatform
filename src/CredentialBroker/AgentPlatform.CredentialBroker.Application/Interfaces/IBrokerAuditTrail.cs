@@ -60,6 +60,9 @@ public sealed record BrokerAuditEntry
     /// <summary>Gets the connection test a probe event (or the revoke or reap of a probe lease) concerns. Recorded as the <c>connectionTestId</c> attribute; no foreign key.</summary>
     public Guid? ConnectionTestId { get; init; }
 
+    /// <summary>The relational job a probe lease belongs to (build-connection-wizard W31); recorded as the relationalJobId attribute.</summary>
+    public Guid? RelationalJobId { get; init; }
+
     /// <summary>Gets the scope.</summary>
     public CredentialScope? Scope { get; init; }
 

@@ -13,6 +13,8 @@ using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentToolkit.Application.Manifests;
+using AgentPlatform.RelationalEngine.Application.Discovery;
+using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
@@ -33,11 +35,13 @@ public sealed class ConnectionWizardService : IConnectionWizardService
     private readonly IConnectionWizardStore _store;
     private readonly IConnectionStore _connections;
     private readonly IRegisteredEngineSource _engines;
-    private readonly ConnectorManifestValidator _validator;
+    private readonly EngineManifestValidator _validator;
     private readonly ConnectionTypeCatalog _types;
     private readonly ConnectionContentChecker _checker;
     private readonly CatalogCallerGuard _guard;
     private readonly ILogger<ConnectionWizardService> _logger;
+    private readonly RelationalDetailsChecker? _relationalChecker;
+    private readonly IRelationalJobStore? _relationalJobs;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">The transactional save.</param>
@@ -48,10 +52,15 @@ public sealed class ConnectionWizardService : IConnectionWizardService
     /// <param name="baseUrlPolicy">The platform's base URL policy (C21).</param>
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
+    /// <param name="relationalChecker">The relational details rules (SQL Server); null on a host that composes no relational support (a SQL Server save is then refused).</param>
+    /// <param name="relationalJobs">Reads the proposal of a completed Discover job (SQL Server); null refuses a save that names one.</param>
     public ConnectionWizardService(
-        IConnectionWizardStore store, IConnectionStore connections, IRegisteredEngineSource engines, ConnectorManifestValidator validator, ConnectionTypeCatalog types,
-        BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionWizardService> logger)
+        IConnectionWizardStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, ConnectionTypeCatalog types,
+        BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionWizardService> logger,
+        RelationalDetailsChecker? relationalChecker = null, IRelationalJobStore? relationalJobs = null)
     {
+        _relationalChecker = relationalChecker;
+        _relationalJobs = relationalJobs;
         _store = store;
         _connections = connections;
         _engines = engines;
@@ -63,11 +72,22 @@ public sealed class ConnectionWizardService : IConnectionWizardService
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Steps: agents.view; list the cards; a type whose registration RequiresRegisteredEngine (SQL Server) is "comingSoon" until its engine and provider are in the platform's registered engines.
+    /// </remarks>
     public async Task<IReadOnlyList<ConnectionTypeCard>> ListTypesAsync(CancellationToken cancellationToken)
     {
         await _guard.RequireAsync(CatalogCallerGuard.AgentsView).ConfigureAwait(false);
-        return _types.List();
+        var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
+        return _types.List().Select(card =>
+            card.Status == "available" && _types.Find(card.TypeKey) is { RequiresRegisteredEngine: true } && !EngineRegistered(registered, card.Engine, card.Provider)
+                ? new ConnectionTypeCard(card.TypeKey, card.DisplayName, card.Group, card.IconKey, "comingSoon", null, null, null, null, Array.Empty<ConnectionDiscoverOption>())
+                : card).ToList();
     }
+
+    /// <summary>Gets whether the engine and provider are in the platform's registered engines.</summary>
+    private static bool EngineRegistered(RegisteredEngines registered, string? engine, string? provider) =>
+        engine is not null && provider is not null && registered.ProvidersByEngine.TryGetValue(engine, out var providers) && providers.Contains(provider);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -87,27 +107,58 @@ public sealed class ConnectionWizardService : IConnectionWizardService
         var registration = _types.Find(request.TypeKey)
             ?? throw new AgentCatalogValidationException("CONNECTION_TYPE_NOT_AVAILABLE", "That connection type is not available yet; choose one that is not marked 'coming soon'.");
         var descriptor = registration.Descriptor;
+        var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
+        var relational = string.Equals(descriptor.Engine, RelationalConstants.EngineType, StringComparison.Ordinal);
+        if (registration.RequiresRegisteredEngine && !EngineRegistered(registered, descriptor.Engine, descriptor.Provider))
+        {
+            throw new AgentCatalogValidationException("CONNECTION_TYPE_NOT_AVAILABLE", "That connection type is not available yet; choose one that is not marked 'coming soon'.");
+        }
+
+        RelationalDetailsRecord? relationalDetails = null;
+        string? proposal = null;
+        IReadOnlyList<string>? selected = null;
+        if (relational)
+        {
+            // build-connection-wizard part B (W38, W39): the details are typed and policy-checked here (the Platform API never connects); a Discover tick generates the manifest from that job's proposal.
+            if (_relationalChecker is null)
+            {
+                throw new AgentCatalogValidationException("CONNECTION_TYPE_NOT_AVAILABLE", "That connection type is not available yet; choose one that is not marked 'coming soon'.");
+            }
+
+            var (checkedDetails, detailProblems) = _relationalChecker.Check(request.Relational);
+            if (checkedDetails is null)
+            {
+                throw new AgentCatalogValidationException("CONNECTION_INVALID", detailProblems);
+            }
+
+            relationalDetails = checkedDetails;
+            if (request.DiscoverySelection is { } selection)
+            {
+                proposal = await ReadProposalAsync(tenantId, request.ConnectionId, selection, cancellationToken).ConfigureAwait(false);
+                selected = selection.Keys;
+            }
+        }
 
         var manifest = string.IsNullOrWhiteSpace(request.ManifestJson)
-            ? registration.BuildManifest(new ConnectionManifestInput(request.Name.Trim(), request.Description, request.Auth, request.Operations ?? Array.Empty<WizardOperation>()))
+            ? registration.BuildManifest(new ConnectionManifestInput(request.Name.Trim(), request.Description, request.Auth, request.Operations ?? Array.Empty<WizardOperation>(), proposal, selected))
             : request.ManifestJson;
-        var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
         var result = _validator.Validate(manifest, registered, descriptor.Engine, descriptor.Provider);
         if (!result.IsValid)
         {
             throw new AgentCatalogValidationException("MANIFEST_INVALID", result.Errors.Take(100).Select(e => new ValidationDetail(e.Code, e.Path, e.Message)).ToList());
         }
 
-        var target = string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : (string.IsNullOrWhiteSpace(request.CredentialTargetType) ? CredentialPointerRule.HttpApiTargetType : request.CredentialTargetType.Trim());
+        var defaultTarget = relational ? RelationalConstants.EngineType : CredentialPointerRule.HttpApiTargetType;
+        var target = string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : (string.IsNullOrWhiteSpace(request.CredentialTargetType) ? defaultTarget : request.CredentialTargetType.Trim());
         var content = new ConnectionRevisionContent(
-            (request.BaseUrl ?? string.Empty).Trim(),
-            string.IsNullOrWhiteSpace(request.ParametersJson) ? "{}" : request.ParametersJson,
+            relational ? "relational:details" : (request.BaseUrl ?? string.Empty).Trim(),
+            relational || string.IsNullOrWhiteSpace(request.ParametersJson) ? "{}" : request.ParametersJson,
             target,
             string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : request.CredentialScopeName.Trim(),
             request.MaxRecordsPerCall ?? ConnectorLimits.MaxRecordsPerCall);
         var scopeAllowed = content.CredentialScopeName is null || content.CredentialTargetType is null
             || await _connections.IsScopeAllowedAsync(content.CredentialTargetType, content.CredentialScopeName, cancellationToken).ConfigureAwait(false);
-        var problems = _checker.Check(manifest, content, scopeAllowed);
+        var problems = _checker.Check(manifest, content, scopeAllowed, descriptor.Engine);
         if (problems.Count > 0)
         {
             throw new AgentCatalogValidationException("CONNECTION_INVALID", problems);
@@ -118,11 +169,29 @@ public sealed class ConnectionWizardService : IConnectionWizardService
             ? new NewDefinition(DefinitionKey(name), descriptor.Engine, descriptor.Provider, name, request.Description ?? string.Empty, "http")
             : null;
         var saved = await _store.SaveDraftAsync(
-            tenantId, userId, new WizardSaveCommand(request.ConnectionId, name, request.Description ?? string.Empty, newDefinition, descriptor.Engine, descriptor.Provider, manifest, content), cancellationToken).ConfigureAwait(false);
+            tenantId, userId, new WizardSaveCommand(request.ConnectionId, name, request.Description ?? string.Empty, newDefinition, descriptor.Engine, descriptor.Provider, manifest, content, relationalDetails), cancellationToken).ConfigureAwait(false);
         _logger.LogInformation(
             "Connection wizard: {Action} connection {ConnectionId} (revision {RevisionId}, definition {DefinitionId}) by {UserId} in tenant {TenantId}.",
             saved.Created ? "created" : "saved", saved.ConnectionId, saved.RevisionId, saved.DefinitionId, userId, tenantId);
         return saved;
+    }
+
+    /// <summary>Reads the proposal of the Discover job a save names: it must be a Completed introspection of THIS connection in the caller's tenant (the same refusal as a missing job otherwise).</summary>
+    /// <remarks>Steps: a save that names a job needs an existing connection; read the job by tenant, connection and id; the kind must be Introspection and the status Completed; at least one key must be ticked.</remarks>
+    private async Task<string> ReadProposalAsync(Guid tenantId, Guid? connectionId, RelationalDiscoverySelection selection, CancellationToken cancellationToken)
+    {
+        if (_relationalJobs is null || connectionId is null || selection.Keys.Count == 0)
+        {
+            throw new AgentCatalogValidationException("DISCOVERY_SELECTION_INVALID", "Choose at least one table or view from a finished Discover.");
+        }
+
+        var row = await _relationalJobs.ReadAsync(tenantId, connectionId.Value, selection.JobId, cancellationToken).ConfigureAwait(false);
+        if (row is null || row.Kind != RelationalJobKinds.Introspection || row.Status != "Completed" || row.ProposalJson is null)
+        {
+            throw new AgentCatalogValidationException("DISCOVERY_SELECTION_INVALID", "Choose at least one table or view from a finished Discover.");
+        }
+
+        return row.ProposalJson;
     }
 
     /// <summary>The generated definition key: wiz-, a slug of the name and eight random hex characters (unique per tenant by construction; it matches ^[a-z][a-z0-9_.-]{1,63}$).</summary>
