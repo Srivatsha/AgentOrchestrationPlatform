@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.RelationalEngine.Tests</RootNamespace>
+    <!-- The engine tests that touch SQL Server (the platform test database named by AGENTPLATFORM_TEST_DATABASE) need Microsoft.Data.SqlClient to open a
+         connection; ASP.NET's InvariantGlobalization default breaks it (build-walking-skeleton Tier 0 finding). -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\RelationalEngine\AgentPlatform.RelationalEngine.Domain\AgentPlatform.RelationalEngine.Domain.csproj" />
+    <ProjectReference Include="..\..\src\RelationalEngine\AgentPlatform.RelationalEngine.Application\AgentPlatform.RelationalEngine.Application.csproj" />
+    <ProjectReference Include="..\..\src\RelationalEngine\AgentPlatform.RelationalEngine.Infrastructure\AgentPlatform.RelationalEngine.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\RelationalEngine\AgentPlatform.RelationalEngine.SqlServer\AgentPlatform.RelationalEngine.SqlServer.csproj" />
+    <!-- The Runner dispatch (PinnedToolBinding, DefinitionToolRuntime), the shared rule and the embedded catalog manifest are exercised for real. -->
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Domain\AgentPlatform.AgentCatalog.Domain.csproj" />
+    <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentToolkit\AgentPlatform.AgentToolkit.Infrastructure\AgentPlatform.AgentToolkit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentHarness\AgentPlatform.AgentHarness.Application\AgentPlatform.AgentHarness.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+  </ItemGroup>
+
+</Project>
