@@ -8,7 +8,7 @@
      agent-contracts.md. -->
 
 - **Reviewed:** uncommitted working tree of `C:\wt\starters` (branch `feat/starter-agents`) on 2026-11-19. Phase 1 only: templates mechanism and four usable templates; "Generate tools", the wizard and example workflows are phase 2 and not reviewed.
-- **Verdict:** **Needs revision.** Blocking: S1. See section 9.
+- **Verdict:** **Needs revision.** Blocking: S1. See section 9. **Superseded 2026-11-19 by the re-review in section 10: Approved.**
 
 ## 1. Assets
 
@@ -88,3 +88,26 @@ Record (actor, tenant, project, ids, never content): template used (template id 
 ## 9. Sign-off
 
 **Needs revision.** Blocking: S1 (tool reuse crosses the project boundary). S2 and S3 should go into the same revision because they touch the same method. S4, S6 to S9 can follow as hardening. After S1 is fixed with its test, this review signs off as Approved.
+
+## 10. Re-review of S1, S2, S3 (2026-11-19)
+
+- **Reviewed:** commit `19c51886` on `feat/starter-agents` (`C:\wt\starters`): `AgentTemplateService.ResolveToolAsync`, `FreeName`, the single retry and `TryArchiveAsync`; the tests in `AgentTemplateServiceTests.cs`; `templateErrors.ts`. Read alongside `SqlToolCatalogStore.ListAsync`/`InsertToolAsync`, `ToolCatalogWriter.CreateToolAsync`, `AgentCatalogWriter.ArchiveAgentAsync`, `AgentTemplatesController.Use` and `CatalogControllerBase`.
+
+**S1, closed.** `visible` keeps only `ProjectId is null || ProjectId == projectId` before ordering, before `GetToolAsync`, and before anything goes into the result (`AgentTemplateService.cs:284-286`). The filter applies to the summary list, so the tool's status doesn't matter: a Published or Draft tool in another project is never read, pinned or named. Archived tools are excluded because the reuse list uses the default `includeArchived: false` (`SqlToolCatalogStore.cs:76`). A project the caller *can* reach that is not the agent's project is also excluded: the filter compares with the agent's `projectId`, not with membership. For a tenant-wide copy (`projectId == null`) only tenant-wide tools pass. The agent's own project is checked for reach by `CallerProjectAccess.CanAccessAsync` before the service runs (`AgentTemplatesController.cs:73`), and `GetToolAsync` stays tenant-filtered. Test `Use_TenantWideCopy_NeverReusesAToolOfAnotherProject_ButReusesOneOfItsOwnProject` uses the real stores. Without the filter, the published project tool would be pinned, the store would refuse it, and the test would fail. It also proves the same tool is reused for a copy into its own project.
+
+**S2, closed.** `taken` comes from `ListAsync(tenantId, null, includeArchived: true)`, which matches `UQ_Tools_Tenant_Name`. It is compared case-insensitively (the database collation is case-insensitive too), and only the chosen name is ever returned. A unique-key conflict on `CreateToolAsync` (the only conflict `InsertToolAsync` raises, `SqlToolCatalogStore.cs:186-188`) is retried once with the next suffix. On a second conflict, the `AgentCatalogConflictException` passes the inner `catch` (which catches only authorization), reaches the `UseAsync` catch, archives the new agent, and is rethrown as a 409 with the fixed title "A tool with this name already exists." That title names no tool and no id. The Console shows "<server message> No agent was added to your list." (`templateErrors.ts:41`), which is true once the agent is archived. Tests `Use_NameHeldByAnArchivedTool_GetsTheNextSuffix` (real archive through the real writer; it would also fail if archived tools were reused) and `Use_LosingTheToolNameRace_RetriesOnceWithTheNextSuffix` (wraps the real writer, so the real unique index raises the conflict; it fails without the retry) are real.
+
+**S3, closed.** `TryArchiveAsync(agentId, CancellationToken.None)` (`AgentTemplateService.cs:200`). Archiving needs only `agents.manage`, which the caller already holds, so the cleanup cannot be refused for lack of permission. A failed archive is logged, not thrown. The orphaned tenant-level draft tool is documented in the code comment and accepted (A1).
+
+**Hardening, not blocking (can be follow-ups):**
+- **R1, test gap.** The archived-name and other-project-name tests would also pass with the retry alone, because one conflict and one retry give `_2` either way. So nothing proves the wider `taken` set on its own. Add this test: create and archive `read_document` and `read_document_2` (two copies, archive both tools), then a third copy must create `read_document_3`. With the retry alone it would hit two conflicts and fail.
+- **R2, test gap.** The second-conflict path is untested. Add this test: a wrapping writer whose `CreateToolAsync` always throws `AgentCatalogConflictException`. Assert that `UseAsync` throws `AgentCatalogConflictException`, that the agent row it created has `ArchivedAt IS NOT NULL`, and that no non-archived agent is left in the tenant.
+- **R3, test gap.** S1 is pinned only with a Published project tool. Add the Draft variant: a draft `read_document` in another project, then a tenant-wide copy must neither return its `toolId` nor say "Publish the tool 'read_document'" for it. The code path is the same filter, so this is a regression guard only.
+- **R4, accepted (A4).** A suffixed name (`read_document_2`) tells the caller that some tool with the template's fixed name exists somewhere in the tenant (archived, or in another project). It is one bit about a name the platform chose, not the caller. No id, project or content is revealed.
+- **R5, info.** The `taken` read loads every tool summary in the tenant. Later, replace it with a name-prefix existence query if catalogs grow large.
+- **R6, info.** If the cleanup archive itself fails (logged), "No agent was added to your list" is not true. A 400 raised after the agent was created can also leave the orphaned draft tool behind while the Console says "Nothing was created". Both are rare. Revisit the wording if `build-platform-audit` surfaces them.
+
+- **Runs** (database `AgentPlatformStarters`, `MSBUILDDISABLENODEREUSE=1`): `dotnet test tests/AgentPlatform.AgentCatalog.Tests --filter "FullyQualifiedName~AgentTemplate"`: 42 passed, 0 failed, 0 skipped.
+- **Not verified:** the Console Vitest suite and the WebApiGateway HTTP tests were not run in this re-review. The Console wording was checked by reading, together with the existing assertion in `Templates.test.tsx:179`.
+
+**Sign-off (Security Engineer, 2026-11-19): Approved.** S1, S2 and S3 are fixed with real-database tests. R1 to R3 are recommended follow-up tests, and R4 to R6 are accepted or informational. No spec-level gap.
