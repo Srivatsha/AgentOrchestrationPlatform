@@ -4,12 +4,15 @@
 // is still editing. It fetches each distinct agent once per change of the set of agents (not on every
 // keystroke), and a failed read leaves that agent "unknown" so no pin is guessed at: the server's
 // promotion gate remains the authority.
+// Updated 2026-11-18 (build-agent-contracts): the same read also yields each pinned version's input and output schemas
+// (`computeAgentContracts`, `useAgentVersionInfo`), which drive the typed binding picker, the typed input editor and the
+// type-mismatch warning. No extra request: the version already carries `inputSchemaJson` and `outputSchemaJson`.
 
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '@/shared/api/errors';
 import type { AgentCatalogDetail, IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
 import { AGENT_ID_KEY, AGENT_INVOKE_TYPE_ID, AGENT_VERSION_ID_KEY } from '../domain/nodeTypes/agentInvokeNodeType';
-import type { AgentPinStatus } from '../domain/nodeTypes/INodeTypeDefinition';
+import type { AgentContract, AgentPinStatus } from '../domain/nodeTypes/INodeTypeDefinition';
 import type { WorkflowGraph } from '../domain/types';
 
 /**
@@ -38,17 +41,45 @@ export function computeAgentVersionPins(graph: WorkflowGraph, loaded: ReadonlyMa
 }
 
 /**
- * React hook: the catalog's answer for each version the graph pins.
+ * Computes the schemas of every pinned version a graph names, from what has been loaded.
+ * @param graph The graph being edited.
+ * @param loaded Per lower-case agent id: its detail, or null when the agent does not exist.
+ * @returns Lower-case agentVersionId to its input and output schema text (null for none), only for versions that were found.
+ * @remarks Steps: for each agent.invoke node with both ids whose agent is loaded and lists the version, record that version's two schemas; a missing agent or version is simply absent (unknown).
+ */
+export function computeAgentContracts(graph: WorkflowGraph, loaded: ReadonlyMap<string, AgentCatalogDetail | null>): ReadonlyMap<string, AgentContract> {
+  const contracts = new Map<string, AgentContract>();
+  for (const node of graph.nodes) {
+    if (node.nodeType !== AGENT_INVOKE_TYPE_ID) continue;
+    const agentId = (node.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase();
+    const versionId = (node.properties[AGENT_VERSION_ID_KEY] ?? '').trim().toLowerCase();
+    if (agentId === '' || versionId === '') continue;
+    const version = loaded.get(agentId)?.versions.find((v) => v.agentVersionId.toLowerCase() === versionId);
+    if (version) contracts.set(versionId, { inputSchemaJson: version.inputSchemaJson ?? null, outputSchemaJson: version.outputSchemaJson ?? null });
+  }
+  return contracts;
+}
+
+/** What the catalog says about the versions an open graph pins. */
+export interface AgentVersionInfo {
+  /** Published, draft or not found, per lower-case version id. */
+  readonly pins: ReadonlyMap<string, AgentPinStatus>;
+  /** The input and output schemas, per lower-case version id. */
+  readonly contracts: ReadonlyMap<string, AgentContract>;
+}
+
+/**
+ * React hook: the catalog's answer for each version the graph pins, with its schemas.
  * @param graph The graph being edited.
  * @param client The agent catalog client, or undefined to skip the lookup.
- * @returns The pin statuses for `NodeValidationContext.agentVersionPins`.
+ * @returns The pin statuses (for `NodeValidationContext.agentVersionPins`) and the contracts (for `agentContracts`).
  * @remarks
  * Steps:
  * 1. Collect the distinct agent ids of agent.invoke nodes into one stable key.
  * 2. When the key changes, read each agent not yet loaded: a 404 records "does not exist", any other failure records nothing.
- * 3. Recompute the pin statuses from the loaded details and the current graph.
+ * 3. Recompute the pin statuses and the contracts from the loaded details and the current graph.
  */
-export function useAgentVersionPins(graph: WorkflowGraph, client: IAgentCatalogClient | undefined): ReadonlyMap<string, AgentPinStatus> {
+export function useAgentVersionInfo(graph: WorkflowGraph, client: IAgentCatalogClient | undefined): AgentVersionInfo {
   const [loaded, setLoaded] = useState<ReadonlyMap<string, AgentCatalogDetail | null>>(new Map());
   const agentKey = useMemo(() => {
     const ids = graph.nodes.filter((n) => n.nodeType === AGENT_INVOKE_TYPE_ID).map((n) => (n.properties[AGENT_ID_KEY] ?? '').trim().toLowerCase()).filter((id) => id !== '');
@@ -73,5 +104,17 @@ export function useAgentVersionPins(graph: WorkflowGraph, client: IAgentCatalogC
     };
   }, [client, agentKey]);
 
-  return useMemo(() => computeAgentVersionPins(graph, loaded), [graph, loaded]);
+  const pins = useMemo(() => computeAgentVersionPins(graph, loaded), [graph, loaded]);
+  const contracts = useMemo(() => computeAgentContracts(graph, loaded), [graph, loaded]);
+  return useMemo(() => ({ pins, contracts }), [pins, contracts]);
+}
+
+/**
+ * React hook: the catalog's answer for each version the graph pins (pin status only).
+ * @param graph The graph being edited.
+ * @param client The agent catalog client, or undefined to skip the lookup.
+ * @returns The pin statuses for `NodeValidationContext.agentVersionPins`.
+ */
+export function useAgentVersionPins(graph: WorkflowGraph, client: IAgentCatalogClient | undefined): ReadonlyMap<string, AgentPinStatus> {
+  return useAgentVersionInfo(graph, client).pins;
 }

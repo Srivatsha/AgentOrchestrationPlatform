@@ -18,7 +18,9 @@ import { canReach, outgoingEdges } from '../nodeTypes/graphQueries';
 import type { NodeTypeRegistry } from '../nodeTypes/registry';
 import { TERMINAL_TYPE_ID } from '../nodeTypes/terminalNodeType';
 import type { GraphNode, WorkflowGraph } from '../types';
+import { listOutputPaths, type AgentContracts } from './agentContracts';
 import type { BindingReference } from './bindingSyntax';
+import type { SchemaPath } from './schemaPaths';
 
 /** One output field a node type documents. */
 export interface OutputField {
@@ -35,6 +37,11 @@ export interface OutputSource {
   readonly label: string;
   /** Documented fields; empty means "shape unknown" (the whole output can still be referenced). */
   readonly fields: readonly OutputField[];
+  /**
+   * Typed paths below `output.` when the output's schema is known (an agent step with a loaded pinned version, or a Map Data
+   * node with an output schema): `status`, `result.total`, `artifacts[0].ref` ... Undefined means "use `fields`".
+   */
+  readonly paths?: readonly SchemaPath[];
 }
 
 /** Everything a node may reference. */
@@ -62,8 +69,8 @@ export function isInsideForEachBody(graph: WorkflowGraph, nodeId: string): boole
     });
 }
 
-/** Computes what `nodeId` may reference: upstream outputs (reachability) and whether item/index/count exist. */
-export function computeAvailableBindings(graph: WorkflowGraph, nodeId: string, registry: NodeTypeRegistry): AvailableBindings {
+/** Computes what `nodeId` may reference: upstream outputs (reachability, with typed paths where the schema is known) and whether item/index/count exist. */
+export function computeAvailableBindings(graph: WorkflowGraph, nodeId: string, registry: NodeTypeRegistry, contracts?: AgentContracts): AvailableBindings {
   const nodes: OutputSource[] = graph.nodes
     .filter((n) => n.nodeId !== nodeId && n.nodeType !== TERMINAL_TYPE_ID && canReach(graph, n.nodeId, nodeId))
     .map((n) => {
@@ -73,6 +80,7 @@ export function computeAvailableBindings(graph: WorkflowGraph, nodeId: string, r
         nodeType: n.nodeType,
         label: n.displayName?.trim() ? `${n.displayName} (${n.nodeId})` : n.nodeId,
         fields: outputFieldsOf(n, definition),
+        paths: listOutputPaths(n, contracts),
       };
     });
   return { nodes, inLoop: isInsideForEachBody(graph, nodeId) };

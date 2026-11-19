@@ -49,7 +49,7 @@ import { useProjectScope } from '@/features/projects/useProjectScope';
 import { IconPlus } from '@/shared/ui/icons';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
 import { useWorkflowAutosave } from '../state/useWorkflowAutosave';
-import { useAgentVersionPins } from '../state/useAgentVersionPins';
+import { useAgentVersionInfo } from '../state/useAgentVersionPins';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ATLAS_SAMPLE_GRAPH } from '../domain/__fixtures__/atlasSampleGraph';
 import type { EdgeConditionType, WorkflowGraph } from '../domain/types';
@@ -247,10 +247,11 @@ export function WorkflowStudioPage() {
   // than only at runtime (where the Agent Runner also refuses it).
   // agentVersionPins is the catalog's answer for each pinned agent version, so an unpublished pin is flagged while editing.
   const { agentCatalogClient } = useClients();
-  const agentVersionPins = useAgentVersionPins(store.graph, agentCatalogClient);
+  // agentContracts adds each pinned version's input and output schema: typed bindings, type-mismatch and needs_review warnings.
+  const { pins: agentVersionPins, contracts: agentContracts } = useAgentVersionInfo(store.graph, agentCatalogClient);
   const validator = useMemo(
-    () => (nodeTypes ? new GraphValidator(nodeTypes, { currentWorkflowId: workflowId || undefined, agentVersionPins }) : null),
-    [nodeTypes, workflowId, agentVersionPins],
+    () => (nodeTypes ? new GraphValidator(nodeTypes, { currentWorkflowId: workflowId || undefined, agentVersionPins, agentContracts }) : null),
+    [nodeTypes, workflowId, agentVersionPins, agentContracts],
   );
   const simulator = useMemo(() => (nodeTypes ? new GraphSimulator(nodeTypes) : null), [nodeTypes]);
 
@@ -887,6 +888,7 @@ export function WorkflowStudioPage() {
                   definition={nodeTypes?.get(selectedNode.nodeType)}
                   graph={store.graph}
                   registry={nodeTypes}
+                  agentContracts={agentContracts}
                   isStart={selectedNode.nodeId === store.graph.startNodeId}
                   onPropertyChange={(key, value) =>
                     store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: { [key]: value } })

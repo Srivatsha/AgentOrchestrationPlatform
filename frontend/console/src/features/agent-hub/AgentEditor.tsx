@@ -11,9 +11,16 @@
  * The tenant tool-call maximum is read ONLY for a tenant administrator (the route is admin-only); other callers
  * never trigger the request, so there is no 403 noise. Inputs are disabled without `agents.manage`, and Publish and
  * Archive are hidden without `agents.publish` and `agents.manage`; the server re-checks all of it.
+ * Updated 2026-11-18 (build-agent-contracts): the working copy also edits the optional Input schema and Output schema (a
+ * property-list form plus a JSON editor, `SchemaEditor`), checked for JSON syntax before save; a server AGENT_SCHEMA_INVALID
+ * is shown with each problem's path under its schema. A "Version contract" block shows any version's schemas read-only, and
+ * the comparison adds line diffs of both schemas.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { SchemaEditor, type SchemaProblem } from '@/shared/schema/SchemaEditor';
+import { schemaTextProblem } from '@/shared/schema/schemaForm';
 import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionDefinition } from '@/shared/api/IAgentCatalogClient';
 import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
 import { Alert, Button, ReadOnlyNote } from '@/shared/ui';
@@ -22,7 +29,8 @@ import { IconArchive } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts';
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
-import { agentFieldChanges, diffLines } from './versionDiff';
+import { EXTRACTOR_INPUT, EXTRACTOR_OUTPUT, VALIDATOR_INPUT, VALIDATOR_OUTPUT } from './schemaExamples';
+import { agentFieldChanges, diffLines, schemaDiff } from './versionDiff';
 import { describeCatalogFailure, publishWarningText, type CatalogFailure } from './publishErrors';
 import { useAgentHubAccess } from './useAgentHubAccess';
 import { useHubLoad } from './useHubLoad';
@@ -36,10 +44,14 @@ interface AgentForm {
   perResponse: string;
   perNode: string;
   toolVersionIds: string[];
+  /** The input schema as JSON text; empty means none (the agent takes plain text). */
+  inputSchema: string;
+  /** The output (result) schema as JSON text; empty means none (the agent answers plain text). */
+  outputSchema: string;
 }
 
 /** Starting values for an agent with no version yet (inside the server's limits). */
-const DEFAULT_FORM: AgentForm = { instructions: '', modelAlias: '', maxIterations: '10', maxContextTokens: '8000', perResponse: '8', perNode: '32', toolVersionIds: [] };
+const DEFAULT_FORM: AgentForm = { instructions: '', modelAlias: '', maxIterations: '10', maxContextTokens: '8000', perResponse: '8', perNode: '32', toolVersionIds: [], inputSchema: '', outputSchema: '' };
 
 /**
  * Builds the form from a version.
@@ -56,6 +68,8 @@ function formFrom(v: AgentVersionDefinition | undefined): AgentForm {
     perResponse: String(v.maxToolCallsPerResponse),
     perNode: String(v.maxToolCallsPerNode),
     toolVersionIds: [...v.toolVersionIds],
+    inputSchema: v.inputSchemaJson ?? '',
+    outputSchema: v.outputSchemaJson ?? '',
   };
 }
 
@@ -75,6 +89,10 @@ function validateForm(f: AgentForm): string[] {
   if (!(r >= 1 && r <= 64)) problems.push('Tool calls per response must be a whole number from 1 to 64.');
   if (!(n >= 1 && n <= 1000)) problems.push('Tool calls per run step must be a whole number from 1 to 1000.');
   else if (r > n) problems.push('Tool calls per run step must be at least the per-response value.');
+  const inputProblem = schemaTextProblem(f.inputSchema, true);
+  if (inputProblem) problems.push(`Input schema: ${inputProblem}`);
+  const outputProblem = schemaTextProblem(f.outputSchema, false);
+  if (outputProblem) problems.push(`Output schema: ${outputProblem}`);
   return problems;
 }
 
@@ -92,7 +110,24 @@ function toDraft(f: AgentForm): AgentDraftInput {
     toolVersionIds: f.toolVersionIds,
     maxToolCallsPerResponse: Number(f.perResponse),
     maxToolCallsPerNode: Number(f.perNode),
+    inputSchemaJson: f.inputSchema.trim() === '' ? null : f.inputSchema,
+    outputSchemaJson: f.outputSchema.trim() === '' ? null : f.outputSchema,
   };
+}
+
+/**
+ * Splits the server's AGENT_SCHEMA_INVALID problems by the schema they name.
+ * @param errors The problems of an ApiError (path starts with InputSchemaJson or OutputSchemaJson).
+ * @returns The input problems, the output problems, and any others (for the general alert). Paths are shown without that prefix, as `$` or `$.properties.x`.
+ */
+export function splitSchemaErrors(errors: readonly { code: string; path: string; message: string }[]): { input: SchemaProblem[]; output: SchemaProblem[]; other: SchemaProblem[] } {
+  const out = { input: [] as SchemaProblem[], output: [] as SchemaProblem[], other: [] as SchemaProblem[] };
+  for (const e of errors) {
+    if (e.path.startsWith('InputSchemaJson')) out.input.push({ ...e, path: `$${e.path.slice('InputSchemaJson'.length)}` });
+    else if (e.path.startsWith('OutputSchemaJson')) out.output.push({ ...e, path: `$${e.path.slice('OutputSchemaJson'.length)}` });
+    else out.other.push(e);
+  }
+  return out;
 }
 
 /**
@@ -197,7 +232,10 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
   const [pickable, setPickable] = useState<{ toolId: string; name: string; versionId: string; versionNumber: number }[]>([]);
   const [tenantMax, setTenantMax] = useState<AgentToolCallSettings | null>(null);
   const [showProblems, setShowProblems] = useState(false);
+  const [schemaErrors, setSchemaErrors] = useState<{ input: SchemaProblem[]; output: SchemaProblem[] }>({ input: [], output: [] });
+  const [detailVersionId, setDetailVersionId] = useState<string | null>(null);
 
+  const detailVersion = versions.find((v) => v.agentVersionId === detailVersionId) ?? versions[0];
   const readOnly = !access.canEditAgent || agent.isArchived;
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const problems = validateForm(form);
@@ -259,11 +297,23 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
     setShowProblems(true);
     if (problems.length > 0) return;
     setBusy(true);
+    setSchemaErrors({ input: [], output: [] });
     try {
       await agentAuthoringClient.saveAgentDraft(agent.agentId, toDraft(form));
       onChanged('Draft saved.');
     } catch (e) {
-      onFailure(describeCatalogFailure(e, 'save this draft'));
+      if (e instanceof ApiError && e.code === 'AGENT_SCHEMA_INVALID') {
+        // The server lists each schema problem with its path: show them under the schema they belong to.
+        const split = splitSchemaErrors(e.errors);
+        setSchemaErrors({ input: split.input, output: split.output });
+        onFailure({
+          kind: 'validation',
+          message: `A schema was not accepted, so nothing was saved. See the problems under the schema editors.${split.other.length > 0 ? ` ${split.other.map((o) => o.message).join(' ')}` : ''}`,
+          reload: false,
+        });
+      } else {
+        onFailure(describeCatalogFailure(e, 'save this draft'));
+      }
     } finally {
       setBusy(false);
     }
@@ -448,6 +498,44 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
           )}
         </fieldset>
 
+        <section aria-label="Contract" className="flex flex-col gap-4">
+          <h4 className="font-display text-base font-semibold text-ink">Contract (optional)</h4>
+          <p className="text-xs text-ink-muted">
+            Without schemas an agent takes plain text and answers plain text. With them, workflows pass it named, typed fields and read named, typed fields back, and Studio checks the wiring. Schemas are frozen when this version is published.
+          </p>
+          <SchemaEditor
+            idPrefix="input-schema"
+            label="Input schema"
+            value={form.inputSchema}
+            disabled={readOnly}
+            requireObjectRoot
+            serverErrors={schemaErrors.input}
+            onChange={(text) => {
+              setSchemaErrors((s) => ({ ...s, input: [] }));
+              set('inputSchema', text);
+            }}
+            hint="The fields a workflow step supplies to this agent, as a JSON Schema object. Leave empty for a plain-text agent."
+            templates={[EXTRACTOR_INPUT, VALIDATOR_INPUT]}
+          />
+          <SchemaEditor
+            idPrefix="output-schema"
+            label="Output schema"
+            value={form.outputSchema}
+            disabled={readOnly}
+            serverErrors={schemaErrors.output}
+            onChange={(text) => {
+              setSchemaErrors((s) => ({ ...s, output: [] }));
+              set('outputSchema', text);
+            }}
+            hint={
+              <>
+                The shape of the agent&apos;s <span className="font-mono">result</span>. The agent hands it in through a built-in <span className="font-mono">submit_result</span> tool, and a result that does not match gets one repair attempt, then the step fails. <strong className="text-ink">The submit_result call counts toward this agent&apos;s tool-call limits</strong>, so leave room for it above.
+              </>
+            }
+            templates={[EXTRACTOR_OUTPUT, VALIDATOR_OUTPUT]}
+          />
+        </section>
+
         {showProblems && problems.length > 0 && (
           <Alert tone="warning" title="Fix these first">
             <ul className="list-disc pl-5">
@@ -524,6 +612,10 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
               <div className="flex flex-col gap-3">
                 <h4 className="text-sm font-medium text-ink">Instructions</h4>
                 <DiffText label={`Instructions, version ${from.versionNumber} to version ${to.versionNumber}`} lines={diffLines(from.systemInstructions, to.systemInstructions)} />
+                <h4 className="text-sm font-medium text-ink">Input schema</h4>
+                <DiffText label={`Input schema, version ${from.versionNumber} to version ${to.versionNumber}`} lines={schemaDiff(from.inputSchemaJson, to.inputSchemaJson)} />
+                <h4 className="text-sm font-medium text-ink">Output schema</h4>
+                <DiffText label={`Output schema, version ${from.versionNumber} to version ${to.versionNumber}`} lines={schemaDiff(from.outputSchemaJson, to.outputSchemaJson)} />
                 <h4 className="text-sm font-medium text-ink">Other fields</h4>
                 <FieldChangeList changes={agentFieldChanges(from, to, toolLabel)} />
               </div>
@@ -531,6 +623,25 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
           }}
         </VersionCompare>
       </section>
+
+      {versions.length > 0 && (
+        <section aria-label="Version contract" className="flex flex-col gap-3">
+          <h3 className="font-display text-lg font-semibold text-ink">Version contract</h3>
+          <div>
+            <label className="field-label" htmlFor="agent-detail-version">
+              Show the schemas of
+            </label>
+            <select id="agent-detail-version" className="field-input" value={detailVersion.agentVersionId} onChange={(e) => setDetailVersionId(e.target.value)}>
+              {versions.map((v) => (
+                <option key={v.agentVersionId} value={v.agentVersionId}>{`v${v.versionNumber} (${v.status})`}</option>
+              ))}
+            </select>
+          </div>
+          {detailVersion.status === 'Published' && <ReadOnlyNote>Version {detailVersion.versionNumber} is Published, so its schemas can no longer be changed.</ReadOnlyNote>}
+          <SchemaEditor key={`in-${detailVersion.agentVersionId}`} idPrefix="detail-input-schema" label="Input schema of this version" value={detailVersion.inputSchemaJson ?? ''} disabled onChange={() => undefined} />
+          <SchemaEditor key={`out-${detailVersion.agentVersionId}`} idPrefix="detail-output-schema" label="Output schema of this version" value={detailVersion.outputSchemaJson ?? ''} disabled onChange={() => undefined} />
+        </section>
+      )}
 
       <section aria-label="Where used" className="flex flex-col gap-3">
         <h3 className="font-display text-lg font-semibold text-ink">Where used</h3>

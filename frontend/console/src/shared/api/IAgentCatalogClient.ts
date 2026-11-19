@@ -36,6 +36,10 @@ export interface AgentCatalogVersion {
   maxToolCallsPerResponse?: number;
   /** Most tool calls one agent.invoke step may make in total (1-1000). Absent on data from before the caps existed. */
   maxToolCallsPerNode?: number;
+  /** JSON Schema of the agent's input as JSON text (build-agent-contracts); null or absent for a schema-less agent. Frozen once Published. */
+  inputSchemaJson?: string | null;
+  /** JSON Schema of the output envelope's `result` as JSON text; null or absent for a schema-less agent ({ text }). Frozen once Published. */
+  outputSchemaJson?: string | null;
 }
 
 /** The tenant-wide tool-call maximum (`GET /api/v1/agents/settings`); only tenant administrators may read it. */
@@ -122,6 +126,10 @@ export interface AgentDraftInput {
   toolVersionIds: string[];
   maxToolCallsPerResponse: number | null;
   maxToolCallsPerNode: number | null;
+  /** The input schema as JSON text, or null for none. The server answers 400 AGENT_SCHEMA_INVALID (with a path per problem) for a schema it cannot enforce. */
+  inputSchemaJson?: string | null;
+  /** The output (result) schema as JSON text, or null for none. */
+  outputSchemaJson?: string | null;
 }
 
 /** One workflow version that pins a version of an agent (a row of `GET /agents/{id}/usage`). */

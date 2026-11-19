@@ -13,6 +13,7 @@
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema, NodeValidationContext } from './INodeTypeDefinition';
+import { parseSchemaText } from '../dataMapping/schemaPaths';
 import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 
 /** Must match the Agent Runner's agent.invoke executor node type. */
@@ -42,6 +43,7 @@ const schema: JsonSchema = {
     bindable: true,
     multiline: true,
     format: 'json',
+    picker: 'agentInput',
     description:
       'For an agent version that declares an input schema: a JSON object of its input fields, each a binding or a literal, for example {"vendor": "{{nodes.extract.output.result.vendorName}}", "currency": "USD"}. A value that is exactly one binding keeps its type. Wrap a value as {"$optional": "{{...}}"} to leave the field out when the path is missing.',
   },
@@ -90,8 +92,24 @@ export const agentInvokeNodeType: INodeTypeDefinition = {
   subLabel: 'Runs a pinned agent version',
   /** Exposes TaskInput, AgentId and AgentVersionId to the property editor. */
   getPropertySchema: () => schema,
-  /** Documents the agent's final answer as this node's output. */
+  /** Documents the agent's final answer and the result envelope as this node's output. */
   getOutputSchema: () => outputSchema,
+  /**
+   * Decides whether TaskInput or the typed InputBindings applies to this node.
+   *
+   * Steps:
+   * 1. Every property other than those two always applies.
+   * 2. When the pinned version's input schema is known (non-blank and a JSON object), InputBindings applies and TaskInput does not (the agent takes named fields, not free text).
+   * 3. Otherwise TaskInput applies, and InputBindings only when it already holds a value (so it is never hidden while it matters).
+   */
+  isPropertyApplicable(node: GraphNode, key: string, context?: Pick<NodeValidationContext, 'agentContracts'>): boolean {
+    if (key !== INPUT_BINDINGS_KEY && key !== 'TaskInput') return true;
+    const versionId = (node.properties[AGENT_VERSION_ID_KEY] ?? '').trim().toLowerCase();
+    const inputSchema = versionId === '' ? null : context?.agentContracts?.get(versionId)?.inputSchemaJson ?? null;
+    const typed = parseSchemaText(inputSchema).ok && (inputSchema ?? '').trim() !== '';
+    if (key === 'TaskInput') return !typed;
+    return typed || (node.properties[INPUT_BINDINGS_KEY] ?? '').trim() !== '';
+  },
   /**
    * Validates an agent.invoke node.
    *
