@@ -306,7 +306,15 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         // Allowed hosts (W12): decided on the FINAL URL's host BEFORE any lease. No policy is a refusal (ListUnavailable), never an allow.
         var uri = new Uri(finalUrl);
         var host = CredentialHostNormalizer.FromUrl(uri).Value;
-        var decision = host is null
+        // WA-F10: every known kind is mapped explicitly; an unknown kind is refused (no credential), never treated as a reachability test.
+        CredentialHostPurpose? purpose = claim.Kind switch
+        {
+            "Reachability" => CredentialHostPurpose.ConnectionTest,
+            "SampleRequest" => CredentialHostPurpose.SampleRequest,
+            "TestRequest" => CredentialHostPurpose.TestRequest,
+            _ => null,
+        };
+        var decision = host is null || purpose is null
             ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
             : _hostPolicy is null
                 ? CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable)
@@ -315,12 +323,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
                         claim.TenantId, revision.CredentialTargetType, revision.CredentialScopeName, host,
                         string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft,
                         // WA-F02: SampleRequest and TestRequest never get a credential from an unbound scope, even on an Active revision; only Reachability keeps the legacy no-list behaviour.
-                        claim.Kind switch
-                        {
-                            "SampleRequest" => CredentialHostPurpose.SampleRequest,
-                            "TestRequest" => CredentialHostPurpose.TestRequest,
-                            _ => CredentialHostPurpose.ConnectionTest,
-                        }),
+                        purpose!.Value),
                     cancellationToken).ConfigureAwait(false);
         if (!decision.MayDeliver)
         {

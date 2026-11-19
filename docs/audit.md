@@ -244,6 +244,15 @@ FK-bound Run history reports use it; it is the cheap, safe choice. It is **the l
 retires it. The two differ on purpose: the legacy table cannot hold a RunNotFound denial (its `RunId` is a foreign key) and has no caller
 fields. A compatibility view was not built because the legacy table is *written*, not just read, by the Broker.
 
+### Reading a Granted record that is followed by a Denied or Error record (WA-F12)
+
+Some actions write their **Granted** record BEFORE they take a lock or change anything (a required write: if it cannot be written, nothing is applied). When the action then loses a race or is
+refused under the lock, a second record follows with the SAME id attributes (for example the same `submissionId`, `testId`, `jobId` or `entryId`): **Denied** (a refusal such as
+`SUBMISSION_STALE`, `MAKER_CHECKER`, `TEST_RATE_LIMITED`, `JOB_ALREADY_OPEN`) or **Error** (a failure). **A Granted record followed by a Denied or Error record under the same id means the
+action was NOT applied.** The Granted record then states only that the request was accepted for processing and recorded first. To decide whether an action took effect, read the LAST record for
+the id: Granted with no later Denied or Error is applied; anything else is not. This applies to `connectors.connection.approved`, `connectors.test.requested`, `connectors.discovery.requested`
+(import by URL, sample request, relational Test and Discover jobs) and the `credentials.allowed-host.*` events.
+
 ## 7. Retention and purge
 
 `Audit:RetentionDays` (default **400**, minimum **30**: below 30 the host refuses to start, and the procedure refuses a cutoff

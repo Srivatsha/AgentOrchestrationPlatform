@@ -246,13 +246,20 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         var host = Uri.TryCreate(test.RevisionBaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value : null;
         // WA-F02: SampleRequest and TestRequest are new capabilities: a scope with no allowed-hosts list never delivers for them, even on an Active revision (decision table row 4).
         // Only the Reachability probe keeps the legacy no-list behaviour for an Active revision.
-        var purpose = test.Kind switch
+        // WA-F10: every known kind is mapped explicitly; an unknown kind never reaches here (refused above) and would be refused again here rather than defaulting to a reachability test.
+        CredentialHostPurpose? purpose = test.Kind switch
         {
+            "Reachability" => CredentialHostPurpose.ConnectionTest,
             "SampleRequest" => CredentialHostPurpose.SampleRequest,
             "TestRequest" => CredentialHostPurpose.TestRequest,
-            _ => CredentialHostPurpose.ConnectionTest,
+            _ => null,
         };
-        return new ProbeSubject(scope, revisionState, host, purpose, testId, null);
+        if (purpose is null)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, scope, revisionState, "TestNotPermitted").ConfigureAwait(false);
+        }
+
+        return new ProbeSubject(scope, revisionState, host, purpose.Value, testId, null);
     }
 
     /// <summary>Resolves a claimed relational job (W31).</summary>

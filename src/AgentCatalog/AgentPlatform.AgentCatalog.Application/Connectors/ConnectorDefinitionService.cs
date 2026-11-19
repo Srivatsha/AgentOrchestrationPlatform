@@ -82,6 +82,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     private readonly IConnectorDefinitionStore _store;
     private readonly IRegisteredEngineSource _engines;
     private readonly EngineManifestValidator _validator;
+    private readonly ImportRateLimiter? _importLimiter;
     private readonly IConnectorImporter _importer;
     private readonly CatalogCallerGuard _guard;
     private readonly ILogger<ConnectorDefinitionService> _logger;
@@ -93,10 +94,12 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     /// <param name="importer">The offline OpenAPI and Postman parsers.</param>
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
+    /// <param name="importLimiter">The per-user limit on file imports (WA-F11); null applies none (tests and hosts that do not compose it).</param>
     public ConnectorDefinitionService(
         IConnectorDefinitionStore store, IRegisteredEngineSource engines, EngineManifestValidator validator, IConnectorImporter importer,
-        CatalogCallerGuard guard, ILogger<ConnectorDefinitionService> logger)
+        CatalogCallerGuard guard, ILogger<ConnectorDefinitionService> logger, ImportRateLimiter? importLimiter = null)
     {
+        _importLimiter = importLimiter;
         _store = store;
         _engines = engines;
         _validator = validator;
@@ -260,14 +263,15 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Require connectors.manage; the format is openapi, postman or manifest (400 IMPORT_FORMAT_INVALID); refuse content above 2 MiB of text (400 IMPORT_TOO_LARGE).
+    /// 1. Require connectors.manage; count the import against the caller's file-import limit (429 IMPORT_RATE_LIMITED, WA-F11); the format is openapi, postman or manifest (400 IMPORT_FORMAT_INVALID); refuse content above 2 MiB of text (400 IMPORT_TOO_LARGE).
     /// 2. Convert with the same offline parser an import uses (refusals become 400 with the parser's code).
     /// 3. Validate the converted manifest with the shared validator as a NEW definition would be (a failing proposal is refused with its masked errors).
     /// 4. Return the manifest, the connection hint, the skipped operations and the warnings. Nothing is written: no definition, no version, no job.
     /// </remarks>
     public async Task<ConnectorImportPreview> PreviewImportAsync(string format, string content, CancellationToken cancellationToken)
     {
-        await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        var (previewTenant, previewUser) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        _importLimiter?.Hit(previewTenant, previewUser);
         Func<string, ImportConversion> convert = (format ?? string.Empty).Trim().ToLowerInvariant() switch
         {
             "openapi" => _importer.FromOpenApi,
@@ -298,7 +302,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     /// <summary>Runs one import end to end: parse offline, validate, then save a Draft whose author is the importer.</summary>
     /// <remarks>
     /// Steps:
-    /// 1. Require connectors.manage; refuse content above 2 MiB of text.
+    /// 1. Require connectors.manage; count the import against the caller's file-import limit (429 IMPORT_RATE_LIMITED, WA-F11); refuse content above 2 MiB of text.
     /// 2. A target definition is looked up and a definition the wizard OWNS is refused before anything is parsed (409 USE_CONNECTION_WIZARD, WA-F01).
     /// 3. Convert with the offline parser (refusals become 400 with the parser's code); validate the converted manifest with the shared validator; a failing draft is not saved and its errors are returned.
     /// 4. Save into the existing definition (engine and provider must match) or create a new one (key required); the importer becomes the author.
@@ -306,6 +310,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     private async Task<ConnectorImportResult> ImportAsync(string content, ImportTarget target, Func<string, ImportConversion> convert, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        _importLimiter?.Hit(tenantId, userId);
         if (string.IsNullOrWhiteSpace(content) || content.Length > IConnectorImporter.MaxContentCharacters)
         {
             throw new AgentCatalogValidationException("IMPORT_TOO_LARGE", "The import content must be present and at most 2 MiB.");

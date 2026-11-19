@@ -70,6 +70,8 @@ public static class AgentCatalogServiceCollectionExtensions
         // build-connection-wizard part B (W38): the manifest validator picks the relational validators for a Relational definition. Pure: no SqlServer adapter, no SQL driver, the Platform API never connects (R40).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator>(sp => new AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator(sp.GetRequiredService<ConnectorManifestValidator>()));
         services.AddSingleton(BuildBaseUrlPolicy(configuration));
+        // WA-F11: one in-memory per-user window for every file import route (10 per 10 minutes, like import by URL).
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.ImportRateLimiter>();
         services.AddScoped<IConnectorDefinitionService, ConnectorDefinitionService>();
         services.AddScoped<IConnectionService, ConnectionService>();
 

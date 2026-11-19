@@ -477,8 +477,21 @@ public sealed class ConnectionService : IConnectionService
         }
 
         var state = string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
+        // WA-F10: every known kind is mapped explicitly and an unknown kind is refused (Unknown mode), never silently treated as a reachability test.
+        CredentialHostPurpose? purpose = kind switch
+        {
+            "Reachability" => CredentialHostPurpose.ConnectionTest,
+            "SampleRequest" => CredentialHostPurpose.SampleRequest,
+            "TestRequest" => CredentialHostPurpose.TestRequest,
+            _ => null,
+        };
+        if (purpose is null)
+        {
+            return (revision.Status, "Unknown");
+        }
+
         var decision = await _hostPolicy.EvaluateAsync(
-            new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, state, kind switch { "SampleRequest" => CredentialHostPurpose.SampleRequest, "TestRequest" => CredentialHostPurpose.TestRequest, _ => CredentialHostPurpose.ConnectionTest }), cancellationToken).ConfigureAwait(false);
+            new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, state, purpose.Value), cancellationToken).ConfigureAwait(false);
         return (revision.Status, decision.MayDeliver ? "Used" : decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts" : "HostNotAllowed");
     }
 
