@@ -122,6 +122,15 @@ public class PaymentsSinkTests
             Assert.NotEqual(0, await ErrorOf(w, "DROP TABLE ap.ApprovedPayments"));
             Assert.Equal(2, (int)(await new SqlCommand("SELECT COUNT(*) FROM ap.ApprovedPayments", w).ExecuteScalarAsync())!); // nothing changed
 
+            // Denied: another table in schema ap is not writable or readable (the grant is on the payments table only).
+            await using (var adminConn = new SqlConnection(admin))
+            {
+                await adminConn.OpenAsync();
+                await new SqlCommand("CREATE TABLE ap.OtherTable (Id INT NOT NULL)", adminConn).ExecuteNonQueryAsync();
+            }
+            Assert.Equal(229, await ErrorOf(w, "INSERT INTO ap.OtherTable (Id) VALUES (1)"));
+            Assert.Equal(229, await ErrorOf(w, "SELECT COUNT(*) FROM ap.OtherTable"));
+
             // Denied: no access of any kind to the ERP tables.
             Assert.Equal(229, await ErrorOf(w, "SELECT COUNT(*) FROM erp.Vendors"));
             Assert.Equal(229, await ErrorOf(w, "SELECT TOP 1 * FROM erp.PurchaseOrders"));

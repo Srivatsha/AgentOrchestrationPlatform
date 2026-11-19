@@ -160,7 +160,7 @@ public static class InvoiceFactory
                     var lines = po.Lines.Where(l => l.Received > 0 || l == target).Select(l => l == target
                         ? Line(l.ItemCode, l.Description, l.Received + Math.Max(1, Math.Round(l.Received * 0.3m)), l.UnitPrice, l.Uom, l.TaxRate)
                         : Line(l.ItemCode, l.Description, l.Received, l.UnitPrice, l.Uom, l.TaxRate)).ToList();
-                    result.Add(Build(kind, v, po.PoNumber, po.Currency, lines, Date(po, rnd), seq, batch, rnd, "exception", "QTY_EXCEEDS_RECEIPT"));
+                    result.Add(Build(kind, v, po.PoNumber, po.Currency, lines, Date(po, rnd), seq, batch, rnd, "exception", "QTY_EXCEEDS_RECEIVED"));
                     break;
                 }
                 case "missing_po":

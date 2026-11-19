@@ -361,7 +361,7 @@ public class LabCaseTests
         Assert.Equal(InvoiceFactory.ParseMix(InvoiceFactory.DefaultMix), counts);
         var expected = new Dictionary<string, (string Outcome, string? Reason)>
         {
-            ["clean"] = ("auto_approve", null), ["price_mismatch"] = ("exception", "PRICE_MISMATCH"), ["quantity_mismatch"] = ("exception", "QTY_EXCEEDS_RECEIPT"),
+            ["clean"] = ("auto_approve", null), ["price_mismatch"] = ("exception", "PRICE_MISMATCH"), ["quantity_mismatch"] = ("exception", "QTY_EXCEEDS_RECEIVED"),
             ["missing_po"] = ("exception", "PO_NOT_FOUND"), ["duplicate"] = ("exception", "DUPLICATE_INVOICE"), ["unknown_vendor"] = ("exception", "VENDOR_NOT_FOUND"),
             ["tax_error"] = ("exception", "TAX_MISMATCH"), ["rounding"] = ("auto_approve", null), ["credit_note"] = ("exception", "CREDIT_NOTE"),
             ["foreign_currency"] = ("exception", "CURRENCY_MISMATCH"), ["multi_page"] = ("auto_approve", null), ["scanned"] = ("exception", "NEEDS_OCR"),

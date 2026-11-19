@@ -139,7 +139,7 @@ public class GeneratorTests
                         if (m.CaseType == "quantity_mismatch")
                         {
                             Assert.Single(diffs, d => d.Billed.Qty > d.Po.Received);
-                            Assert.Equal(new[] { "QTY_EXCEEDS_RECEIPT" }, m.ExpectedReasons);
+                            Assert.Equal(new[] { "QTY_EXCEEDS_RECEIVED" }, m.ExpectedReasons);
                         }
                         break;
                     case "missing_po":

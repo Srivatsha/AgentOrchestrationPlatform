@@ -135,7 +135,7 @@ the phase 2a fields `variant` (the template or sub-case used), `hasTextLayer` (f
 | --- | --- | --- | --- |
 | clean | nothing; matches the PO and the goods receipt | auto_approve | none |
 | price_mismatch | a unit price differs from the PO | exception | PRICE_MISMATCH |
-| quantity_mismatch | billed quantity exceeds the quantity received | exception | QTY_EXCEEDS_RECEIPT |
+| quantity_mismatch | billed quantity exceeds the quantity received | exception | QTY_EXCEEDS_RECEIVED |
 | missing_po | the PO number is not in the ERP | exception | PO_NOT_FOUND |
 | duplicate | the vendor and invoice number are already in the ERP invoice register | exception | DUPLICATE_INVOICE |
 | unknown_vendor | the vendor is not in the ERP | exception | VENDOR_NOT_FOUND |
@@ -147,7 +147,7 @@ the phase 2a fields `variant` (the template or sub-case used), `hasTextLayer` (f
 | multi_page | a clean invoice with 18 lines over two pages | auto_approve | none |
 | scanned | image-only PDF, no text layer (`hasTextLayer: false`) | exception | NEEDS_OCR |
 
-Note the two spellings: `quantity_mismatch` uses `QTY_EXCEEDS_RECEIPT` (phase 1, kept so existing expectations still hold) and `partial_delivery` uses `QTY_EXCEEDS_RECEIVED`.
+Both `quantity_mismatch` and the over-received `partial_delivery` variant use one reason code, `QTY_EXCEEDS_RECEIVED` (owner, 2026-11-18; phase 1 spelled it `QTY_EXCEEDS_RECEIPT`, so manifests generated before this change carry the old spelling).
 A scored workflow must map both. The scanned case has no text to extract: the right result is NEEDS_OCR (the Documents connector's `read_document` returns that status),
 and the scorer leaves such invoices out of extraction scoring.
 
