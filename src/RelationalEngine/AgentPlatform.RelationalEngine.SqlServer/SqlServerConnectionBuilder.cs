@@ -32,6 +32,7 @@ internal static class SqlServerConnectionBuilder
     /// <param name="details">The details of the connection revision (already accepted by the target policy).</param>
     /// <param name="address">The validated address to connect to.</param>
     /// <param name="integratedSecurity">True for a Windows integrated login (Development only, decided by the caller).</param>
+    /// <param name="sharedMemory">True for a Development-only LOCAL named instance (every resolved address is loopback): the data source is lpc:host\instance, the machine's shared-memory transport, which never leaves the machine (no network, no SQL Browser, no rebinding window). The caller decides; it is never true outside Development.</param>
     /// <returns>The connection string.</returns>
     /// <remarks>
     /// Steps:
@@ -39,13 +40,16 @@ internal static class SqlServerConnectionBuilder
     /// 2. Set the database, encrypt mode, trust flag and the certificate host name (the configured name, so the pinned IP is still name-checked).
     /// 3. Set every fixed safe keyword explicitly and the read intent; set integrated security or leave credentials to SqlCredential.
     /// </remarks>
-    public static string BuildConnectionString(ConnectionDetails details, IPAddress address, bool integratedSecurity)
+    public static string BuildConnectionString(ConnectionDetails details, IPAddress address, bool integratedSecurity, bool sharedMemory = false)
     {
         ArgumentNullException.ThrowIfNull(details);
         ArgumentNullException.ThrowIfNull(address);
         var backslash = details.Server.IndexOf('\\');
         var host = backslash >= 0 ? details.Server[..backslash] : details.Server;
-        var dataSource = backslash >= 0 ? $"tcp:{address}\\{details.Server[(backslash + 1)..]}" : $"tcp:{address},{details.Port}";
+        var instance = backslash >= 0 ? details.Server[(backslash + 1)..] : string.Empty;
+        var dataSource = backslash >= 0
+            ? (sharedMemory ? $"lpc:{host}\\{instance}" : $"tcp:{address}\\{instance}")
+            : $"tcp:{address},{details.Port}";
         var builder = new SqlConnectionStringBuilder
         {
             DataSource = dataSource,
@@ -108,11 +112,12 @@ internal static class SqlServerConnectionBuilder
     /// <param name="details">The validated details.</param>
     /// <param name="address">The validated address.</param>
     /// <param name="login">The login (integrated or SQL).</param>
+    /// <param name="sharedMemory">True for the Development-only local shared-memory transport (see <see cref="BuildConnectionString"/>).</param>
     /// <returns>The connection string, credential and secure string.</returns>
-    public static SqlServerConnectionSettings Build(ConnectionDetails details, IPAddress address, DatabaseLogin login)
+    public static SqlServerConnectionSettings Build(ConnectionDetails details, IPAddress address, DatabaseLogin login, bool sharedMemory = false)
     {
         var integrated = login.Kind == DatabaseLoginKind.IntegratedSecurity;
         var (credential, secret) = BuildCredential(login);
-        return new SqlServerConnectionSettings(BuildConnectionString(details, address, integrated), credential, secret);
+        return new SqlServerConnectionSettings(BuildConnectionString(details, address, integrated, sharedMemory), credential, secret);
     }
 }

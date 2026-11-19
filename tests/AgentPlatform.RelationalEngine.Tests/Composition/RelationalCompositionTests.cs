@@ -96,34 +96,30 @@ public sealed class RelationalCompositionTests
     public void RequiresTheToolkitRegistryFirst() =>
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddRelationalEngine(new ConfigurationBuilder().Build()));
 
-    /// <summary>The SqlServer provider is registered as the stub: not operational, so no provider counts as registered and a tool refuses ENGINE_NOT_AVAILABLE (C7).</summary>
+    /// <summary>The SqlServer provider is registered and operational: it counts as a registered provider, so the catalog reports Relational Available and a tool no longer refuses ENGINE_NOT_AVAILABLE for want of a provider (C7).</summary>
     [Fact]
-    public async Task StubProviderIsRegisteredButNotOperational()
+    public void SqlServerProviderIsRegisteredAndOperational()
     {
         using var provider = Build();
 
         var registered = Assert.Single(provider.GetServices<IRelationalProvider>());
 
         Assert.IsType<SqlServerRelationalProvider>(registered);
-        Assert.False(registered.IsOperational);
-        Assert.Empty(provider.GetRequiredService<IRelationalProviderRegistry>().OperationalProviderNames);
-        var rig = new EngineRig();
-        var outcome = await provider.GetRequiredService<IRelationalToolRuntime>().RunAsync(rig.Call(), default);
-        Assert.Equal(RelationalErrorCodes.EngineNotAvailable, outcome.ErrorCode);
-        Assert.True(outcome.Refused);
+        Assert.True(registered.IsOperational);
+        Assert.Equal(new[] { RelationalConstants.SqlServerProvider }, provider.GetRequiredService<IRelationalProviderRegistry>().OperationalProviderNames.ToArray());
     }
 
-    /// <summary>The stub's methods all refuse with PROVIDER_NOT_IMPLEMENTED (nothing is opened).</summary>
+    /// <summary>The adapter refuses a null request rather than treating it as a call (it never opens anything for it).</summary>
     [Fact]
-    public async Task StubMethodsRefuse()
+    public async Task ProviderRefusesNullRequests()
     {
-        var stub = new SqlServerRelationalProvider();
+        var adapter = new SqlServerRelationalProvider();
 
-        Assert.Equal(RelationalErrorCodes.ProviderNotImplemented, (await stub.ExecuteReadAsync(null!, default)).ErrorCode);
-        Assert.Equal(RelationalErrorCodes.ProviderNotImplemented, (await stub.DescribeSchemaAsync(null!, default)).ErrorCode);
-        Assert.Equal(RelationalErrorCodes.ProviderNotImplemented, (await stub.IntrospectAsync(null!, default)).ErrorCode);
-        Assert.Equal(RelationalErrorCodes.ProviderNotImplemented, (await stub.ProbeWriteRightsAsync(null!, default)).ErrorCode);
-        Assert.Equal(RelationalErrorCodes.ProviderNotImplemented, (await stub.TestConnectionAsync(null!, default)).ResultCode);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => adapter.ExecuteReadAsync(null!, default));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => adapter.DescribeSchemaAsync(null!, default));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => adapter.IntrospectAsync(null!, default));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => adapter.ProbeWriteRightsAsync(null!, default));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => adapter.TestConnectionAsync(null!, default));
     }
 
     /// <summary>The wizard descriptor and registry are composed, and the default details reader knows no connection (CONNECTION_NOT_FOUND until the SQL reader is registered).</summary>

@@ -46,6 +46,10 @@ internal static class SqlServerRowStreamer
         try
         {
             reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess | System.Data.CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+            // Rows are read SYNCHRONOUSLY on purpose: ReadAsync buffers a whole large (max) value even under SequentialAccess (measured: a 5 MB cell allocated 10 MB), the
+            // sync reader streams it in packets. A sync read cannot observe a token, so the token is wired to SqlCommand.Cancel(), which ends the server-side request and makes
+            // a blocked read throw; the provider then maps that to DB_TIMEOUT (deadline) or rethrows cancellation (caller).
+            using var cancelRegistration = cancellationToken.Register(static state => TryCancel((SqlCommand)state!), command);
             var shapeCode = CheckShape(reader, columns);
             if (shapeCode is not null)
             {
@@ -61,7 +65,8 @@ internal static class SqlServerRowStreamer
             var buffer = new ArrayBufferWriter<byte>(1024);
             while (true)
             {
-                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!reader.Read())
                 {
                     finished = true;
                     break;
@@ -80,7 +85,7 @@ internal static class SqlServerRowStreamer
                 bool rowCellTruncated;
                 using (var writer = new Utf8JsonWriter(buffer))
                 {
-                    (rowBytes, rowCellTruncated) = await WriteRowAsync(reader, columns, types, writer, limits.MaxCellCharacters, cancellationToken).ConfigureAwait(false);
+                    (rowBytes, rowCellTruncated) = WriteRow(reader, columns, types, writer, limits.MaxCellCharacters);
                 }
 
                 if (bytes + rowBytes > limits.MaxBytes)
@@ -186,8 +191,8 @@ internal static class SqlServerRowStreamer
     private static bool SameType(string actual, string declared) => string.Equals(actual, NormalizeType(declared), StringComparison.Ordinal);
 
     /// <summary>Writes one row as a JSON object and returns its UTF-8 cell byte count.</summary>
-    private static async Task<(long Bytes, bool CellTruncated)> WriteRowAsync(
-        SqlDataReader reader, IReadOnlyList<RelationalColumnDeclaration> columns, string[] types, Utf8JsonWriter writer, int maxCellCharacters, CancellationToken cancellationToken)
+    private static (long Bytes, bool CellTruncated) WriteRow(
+        SqlDataReader reader, IReadOnlyList<RelationalColumnDeclaration> columns, string[] types, Utf8JsonWriter writer, int maxCellCharacters)
     {
         long bytes = 0;
         var cellTruncated = false;
@@ -203,7 +208,8 @@ internal static class SqlServerRowStreamer
                 continue;
             }
 
-            if (await reader.IsDBNullAsync(i, cancellationToken).ConfigureAwait(false))
+            // Synchronous on purpose: IsDBNullAsync buffers a whole large value under SequentialAccess, IsDBNull reads only the column header.
+            if (reader.IsDBNull(i))
             {
                 writer.WriteNullValue();
                 bytes += 4;

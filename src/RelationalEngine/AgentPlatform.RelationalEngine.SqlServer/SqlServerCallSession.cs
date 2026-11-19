@@ -127,7 +127,9 @@ internal sealed class SqlServerCallSession : IAsyncDisposable
 
             // Resolve once, connect by IP: prefer an IPv4 answer, otherwise the first (every address already passed the policy).
             var address = addresses.OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1).First();
-            var settings = SqlServerConnectionBuilder.Build(details, address, context.Login);
+            // Development only: a named instance on this machine (every address is loopback) is reached over shared memory, which never leaves the machine.
+            var local = context.Policy.IsDevelopment && backslash >= 0 && addresses.All(IPAddress.IsLoopback);
+            var settings = SqlServerConnectionBuilder.Build(details, address, context.Login, local);
             secret = settings.Secret;
             connection = settings.Credential is null ? new SqlConnection(settings.ConnectionString) : new SqlConnection(settings.ConnectionString, settings.Credential);
             await connection.OpenAsync(deadline.Token).ConfigureAwait(false);

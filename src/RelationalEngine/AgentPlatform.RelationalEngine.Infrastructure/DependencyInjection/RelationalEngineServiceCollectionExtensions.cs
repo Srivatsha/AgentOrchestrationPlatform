@@ -28,6 +28,7 @@ using AgentPlatform.RelationalEngine.Infrastructure.Login;
 using AgentPlatform.RelationalEngine.Infrastructure.Runtime;
 using AgentPlatform.RelationalEngine.Infrastructure.Usage;
 using AgentPlatform.RelationalEngine.SqlServer;
+using AgentPlatform.RelationalEngine.SqlServer.Platform;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -69,7 +70,19 @@ public static class RelationalEngineServiceCollectionExtensions
         services.AddSingleton<IRelationalProvider, SqlServerRelationalProvider>();
         services.AddSingleton<IRelationalProviderRegistry, RelationalProviderRegistry>();
         services.TryAddSingleton<IReadOnlyStatementValidator, AllowListStatementValidator>();
-        services.TryAddSingleton<IRelationalConnectionDetailsReader, NotConfiguredConnectionDetailsReader>();
+        // The SQL details reader and job result store need the platform database; without a connection string (a host that composes the engine for tests) the
+        // not-configured reader answers every connection with the same not-found (R27).
+        var platformConnectionString = configuration.GetConnectionString("AgentRunner");
+        if (string.IsNullOrWhiteSpace(platformConnectionString))
+        {
+            services.TryAddSingleton<IRelationalConnectionDetailsReader, NotConfiguredConnectionDetailsReader>();
+        }
+        else
+        {
+            services.TryAddSingleton<IRelationalConnectionDetailsReader>(_ => new SqlRelationalConnectionDetailsReader(platformConnectionString));
+            services.TryAddSingleton<IRelationalJobResultStore>(_ => new SqlRelationalJobResultStore(platformConnectionString));
+        }
+
         services.TryAddSingleton<IDatabaseLoginSource, IntegratedSecurityLoginSource>();
         services.TryAddSingleton<IRelationalUsageRecorder, LoggingRelationalUsageRecorder>();
 
