@@ -67,7 +67,7 @@ public sealed class ConnectorManifestParserTests
     public void EmbeddedDocumentsManifest_ParsesIntoTheExpectedDefinition()
     {
         var all = new EmbeddedConnectorDefinitionSource().GetDefinitions();
-        Assert.Equal(new[] { "Documents", "HttpApi" }, all.Select(d => d.ConnectorType).OrderBy(t => t, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "Documents", "HttpApi", "Relational" }, all.Select(d => d.ConnectorType).OrderBy(t => t, StringComparer.Ordinal).ToArray()); // build-data-engine-relational added Relational.
 
         var definition = Assert.Single(all, d => d.ConnectorType == "Documents");
         var operation = Assert.Single(definition.Operations);

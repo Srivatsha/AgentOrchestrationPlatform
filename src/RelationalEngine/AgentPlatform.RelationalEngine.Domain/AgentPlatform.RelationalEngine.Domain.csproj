@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Domain: zero ProjectReference and no PackageReference (CLAUDE.md layout rule). Pure rules, limits, codes and the connection-details model. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.RelationalEngine.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

@@ -309,6 +309,30 @@ Everything in this section exists only on the branch (ADR 0002). Phase 1 is the 
   - The alias picker lists aliases only for tenant Admins; other users type the alias.
   - Audit actions are not wired (they wait for `build-platform-audit`; see the implementation log follow-ups).
 
+### Relational engine (NOT YET MERGED; branch `feat/data-relational`, chunk `build-data-engine-relational`)
+Everything in this section exists only on the branch. Until merge, master has no Relational engine.
+- **What works (on the branch):**
+  - Engine id exactly `Relational`: a read-only SQL Server engine for approved queries, read-table, describe schema and introspection, dispatched by the Runner (`DefinitionToolRuntime`, `PinnedToolBinding`).
+  - A strict allow-list validator accepts one SELECT only (no writes, execution, comments, `SELECT *`, system catalogs, other databases, linked servers; delimited names must be ASCII with no leading or trailing space). Every call also runs in an always-rolled-back transaction.
+  - Bound, typed parameters; a 1,000-record cap with `truncated`; byte, cell, time and concurrency caps; large results go to the artifact store; sensitive columns are redacted; every database error maps to a fixed code with no database text.
+  - Test connection warns when the login can write. Introspection reads metadata only and stores a proposal for review (never published automatically).
+  - Usage records are written as structured log events (ids, counts and codes only).
+  - Help page `Connect a database / approved queries`.
+- **Tables:** `connectors.RelationalConnectionDetails` and `connectors.RelationalIntrospectionJobs` (plus reference tables `ref.RelationalEncryptModeCodes` and `ref.RelationalJobStatusCodes`), migration `0052_Connectors_RelationalConnectionDetails.sql`.
+- **Tests (branch):** RelationalEngine 656, AgentToolkit 313, AgentCatalog 446. The live tests and the demo-lab proof (throwaway `DemoLabErpTest_Rel`) run on `.\SRI`; `AGENTPLATFORM_REQUIRE_LIVE=1` turns their skips into failures.
+- **Known limits:**
+  - SQL Server only.
+  - Integrated security is Development-only; Broker-delivered logins come with `build-connector-credentials`.
+  - The TCP/TLS live path is unverified (the Development instance has TCP disabled; the local path is shared memory).
+  - No connection wizard in the Console.
+  - No Platform API save or publish path for Relational manifests yet (definitions are authored by import).
+  - No API to author connection details.
+  - R45 (search `dt.History` for the login) is deferred to `build-connector-credentials`: integrated security has no secret.
+  - R46 is covered by an Activity test only (the engine starts no span of its own and SqlClient 5.2 emits none); a test with the real OpenTelemetry exporter is not built because the test project may not reference OpenTelemetry.
+  - R48 is half done: the manifest `sensitive` flag is carried on `RelationalParameterDeclaration`, but no step-details masker uses it yet (the engine never logs parameter values).
+  - R22 (query cost guard) is not built.
+  - The catalog lists the `Relational` operations as Available although no Console path can create a connection yet.
+
 ### Projects, Queues, Assets, Identity and Access
 - **Status:** built (tier 4) with services and Gateway controllers.
 - **Open revision items** (`build-console-orchestrator-modules`, Needs Revision): no project-switcher scoping and missing tests (the Assets bugs and the queue gaps are fixed). These are split into `build-console-module-fixes`, `build-queue-operations`, `build-project-scoping` and `build-console-module-tests`.

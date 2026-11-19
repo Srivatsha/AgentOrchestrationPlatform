@@ -131,7 +131,7 @@ public sealed class PinnedToolBinding : IToolBinding
             return await InvokeReadDocumentAsync(request, definition, ct).ConfigureAwait(false);
         }
 
-        if (definition.IsDefinitionBacked || ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey))
+        if (definition.IsDefinitionBacked || ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey) || ConnectorOperationRule.IsRelational(definition.ConnectorType, definition.EffectiveOperationKey))
         {
             // C25: a definition tool never takes the legacy request path; the three pin columns choose the definition path and nothing else does.
             if (_definition is null)
@@ -139,7 +139,7 @@ public sealed class PinnedToolBinding : IToolBinding
                 return Refused(request, ConnectorOperationRule.DefinitionRuntimeUnavailableCode, "This tool runs a connector definition, which this runner cannot execute yet, so nothing was run.");
             }
 
-            if (definition.Pin is null || !ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey))
+            if (definition.Pin is null || !(ConnectorOperationRule.IsDefinition(definition.ConnectorType, definition.EffectiveOperationKey) || ConnectorOperationRule.IsRelational(definition.ConnectorType, definition.EffectiveOperationKey)))
             {
                 // A 'definition' key without its three columns, or columns without the 'definition' key: never run as anything else.
                 return Refused(request, DefinitionToolRuntime.DefinitionInvalidCode, "This tool's definition pin is incomplete, so nothing was run.");

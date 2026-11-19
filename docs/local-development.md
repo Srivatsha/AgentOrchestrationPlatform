@@ -295,6 +295,9 @@ dotnet test tests/AgentPlatform.<Component>.Tests
 
 Re-run the migration command after pulling new migrations, the same as for `AgentPlatformDev`.
 
+To make sure no live test is silently skipped, set `AGENTPLATFORM_REQUIRE_LIVE=1`. The Relational engine live tests and the demo-lab proof normally skip, with a reason, when SQL Server `.\SRI` or sysadmin rights are missing; with the switch a missing server fails them instead.
+
+
 ## Isolated databases for build chunks and agents
 
 Build agents never use `AgentPlatformDev` or the default ports. Each chunk creates its own

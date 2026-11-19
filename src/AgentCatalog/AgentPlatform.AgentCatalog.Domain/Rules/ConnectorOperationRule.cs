@@ -70,7 +70,15 @@ public static class ConnectorOperationRule
     /// "Request" or " request ". Those must not run or promote, so this comparison is deliberately ordinal and untrimmed.
     /// </remarks>
     public static bool HasRuntime(string? connectorType, string? effectiveOperationKey) =>
-        IsLegacyRequest(connectorType, effectiveOperationKey) || IsDefinition(connectorType, effectiveOperationKey) || IsReadDocument(connectorType, effectiveOperationKey);
+        IsLegacyRequest(connectorType, effectiveOperationKey) || IsDefinition(connectorType, effectiveOperationKey) || IsReadDocument(connectorType, effectiveOperationKey)
+        || IsRelational(connectorType, effectiveOperationKey);
+
+    /// <summary>True only for the exact, ordinal pairs Relational + query, read_table or describe_schema (build-data-engine-relational: the Runner's relational engine, which needs a pinned definition and connection).</summary>
+    /// <param name="connectorType">The connector type exactly as stored.</param>
+    /// <param name="effectiveOperationKey">The effective key, not trimmed or case-folded.</param>
+    /// <returns>True for the three Relational operations.</returns>
+    public static bool IsRelational(string? connectorType, string? effectiveOperationKey) =>
+        string.Equals(connectorType, "Relational", StringComparison.Ordinal) && effectiveOperationKey is "query" or "read_table" or "describe_schema";
 
     /// <summary>The connector type of the built-in document reader (build-pdf-document-reading).</summary>
     public const string DocumentsConnectorType = "Documents";

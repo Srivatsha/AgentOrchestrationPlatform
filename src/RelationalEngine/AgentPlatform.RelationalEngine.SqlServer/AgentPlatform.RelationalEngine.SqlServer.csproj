@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SqlServer adapter: the ONLY project under src/RelationalEngine that references Microsoft.Data.SqlClient (threat model R40, owner scope).
+       It implements the Application seams (IRelationalProvider, the read-only validator) and is composed by AgentPlatform.RelationalEngine.Infrastructure. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.RelationalEngine.SqlServer</RootNamespace>
+    <!-- ASP.NET Core's InvariantGlobalization default breaks Microsoft.Data.SqlClient at connection-open time (build-walking-skeleton Tier 0 finding). -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.RelationalEngine.Application\AgentPlatform.RelationalEngine.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.RelationalEngine.Domain\AgentPlatform.RelationalEngine.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <!-- A06: the same System.Text.Json pin the other projects that resolve SqlClient use. -->
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.RelationalEngine.Tests" />
+  </ItemGroup>
+
+</Project>
