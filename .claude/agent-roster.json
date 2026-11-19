@@ -2689,7 +2689,7 @@
       "type": "middleware-api-agent",
       "chunk": "build-browser-engine",
       "presence": "build-connection-wizard",
-      "status": "Offline",
+      "status": "Online",
       "startedAt": "2026-11-19T13:46:37.251Z"
     },
     {
@@ -2713,7 +2713,7 @@
       "type": "qa-test-engineer-agent",
       "chunk": "build-browser-engine",
       "presence": "build-connection-wizard",
-      "status": "Online",
+      "status": "Offline",
       "startedAt": "2026-11-19T17:24:18.120Z"
     }
   ]
