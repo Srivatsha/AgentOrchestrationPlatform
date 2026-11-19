@@ -67,8 +67,9 @@ public sealed class RelationalConnectionResolver
     /// <param name="revisionId">The revision.</param>
     /// <param name="purpose">Why the login is needed.</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="scopeName">The pinned tool version's credential scope name for a run call (passed to the login source); null for jobs.</param>
     /// <returns>The resolved connection, or the stage and code where it stopped.</returns>
-    public async Task<ResolvedConnection> ResolveAsync(Guid tenantId, Guid connectionId, Guid revisionId, DatabaseLoginPurpose purpose, CancellationToken cancellationToken)
+    public async Task<ResolvedConnection> ResolveAsync(Guid tenantId, Guid connectionId, Guid revisionId, DatabaseLoginPurpose purpose, CancellationToken cancellationToken, string? scopeName = null)
     {
         var details = await _details.FindAsync(tenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
         if (details is null)
@@ -82,7 +83,7 @@ public sealed class RelationalConnectionResolver
             return new ResolvedConnection(ResolutionStage.TargetRefused, null, null, targetProblem);
         }
 
-        var login = await _logins.ResolveAsync(new DatabaseLoginRequest(tenantId, connectionId, revisionId, purpose), cancellationToken).ConfigureAwait(false);
+        var login = await _logins.ResolveAsync(new DatabaseLoginRequest(tenantId, connectionId, revisionId, purpose, scopeName), cancellationToken).ConfigureAwait(false);
         return login.IsOk
             ? new ResolvedConnection(ResolutionStage.Resolved, details, login.Login, null)
             : new ResolvedConnection(ResolutionStage.LoginRefused, null, null, login.RefusalCode ?? RelationalErrorCodes.LoginRefused);

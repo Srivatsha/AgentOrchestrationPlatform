@@ -192,7 +192,7 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
             return await RefuseAsync(call, kind, version.DefinitionVersionId, revision.RevisionId, RelationalErrorCodes.ConnectionBusy, watch, cancellationToken, operationKey: spec.Key).ConfigureAwait(false);
         }
 
-        var resolved = await _resolver.ResolveAsync(call.TenantId, call.ConnectionId, revision.RevisionId, new DatabaseLoginPurpose.RunCall(call.RunId, call.NodeId, call.ToolVersionId), cancellationToken).ConfigureAwait(false);
+        var resolved = await _resolver.ResolveAsync(call.TenantId, call.ConnectionId, revision.RevisionId, new DatabaseLoginPurpose.RunCall(call.RunId, call.NodeId, call.ToolVersionId), cancellationToken, call.ToolCredentialScopeName).ConfigureAwait(false);
         if (!resolved.IsResolved)
         {
             var action = resolved.Stage switch

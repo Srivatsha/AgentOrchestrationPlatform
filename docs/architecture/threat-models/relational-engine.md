@@ -449,11 +449,15 @@ when the login can write.
 
 **Tenancy and context**
 
-- **R24. Sensitive result columns.** A declared column with `sensitive: true` is masked (`"[redacted]"`) in step details, logs and usage
-  records; it is present in the model result and the encrypted artifact (the author chose to expose it to the tool; omitting a column is
-  the way to withhold it). Step details never hold more than the shaped sample (C34/C36).
-  *Test [LAB]* `SensitiveColumnTests.MaskedInStepDetailsAndLogs` (marker in a sensitive column; captured NLog and step output lack it;
-  model result has it).
+- **R24. Sensitive result columns (chosen control, Data Dev build, supersedes the earlier "masked in step details only" wording).** A declared
+  column (approved query result column or read-table column) with `sensitive: true` is ALWAYS replaced by the fixed text `"[redacted]"` INSIDE the
+  SqlServer adapter: its value is never read from the reader (the adapter does not call `GetValue`/`GetChars` for it), so it reaches no model
+  result, step detail, log, usage record, span, DTF history or artifact. There is no `exposeToModel` option in this release (a manifest that wants the
+  value in the result must declare the column non-sensitive; omitting a column is the other way to withhold it). Sensitive PARAMETERS keep the R48
+  rule: the engine never records a parameter value anywhere (R47, E7).
+  *Test [LAB]* `SensitiveColumnTests.SensitiveColumnIsRedactedInProviderOutput` (marker in a sensitive column; the provider result, the artifact
+  sink input and captured NLog lack it; the column holds `"[redacted]"`) and `.SensitiveParameterNeverAppearsAnywhere` (a real run with a marker
+  value in a sensitive parameter; NLog/ILogger capture, usage record and exception text lack it).
 - **R25. Untrusted marker.** Every relational tool result carries `"untrusted": true` (as `ReadDocumentRuntime` does), and describe
   output likewise.
   *Test* `RelationalResultShapeTests.UntrustedMarkerPresent`.
@@ -612,7 +616,7 @@ when the login can write.
   only; the help page says so and test connection warns on broader rights it can detect.
 - The validator is conservative: legitimate SQL (PIVOT, APPLY, JSON functions, comments) is refused. Extensions go through review.
 - Prompt injection through returned row values is not eliminated (C45, R25 mitigate).
-- Sensitive result columns reach the model and the encrypted artifact by design (R24).
+- Sensitive result columns never leave the adapter (R24, always redacted); an author who needs the value must declare the column non-sensitive.
 - In Development, integrated security authenticates as the developer's own Windows identity, usually sysadmin; the read-only property
   is then not true and the write warning fires (E3).
 - The server allow-list is platform-wide: any tenant may target any operator-listed server (E2).
@@ -632,6 +636,11 @@ This chunk ships the interface and the Development integrated source only. The B
    `Introspection { JobId }`. The result is a `DatabaseLogin` (R36) or a refusal code: `LOGIN_NOT_CONFIGURED`,
    `LOGIN_SOURCE_UNAVAILABLE`, `LOGIN_REFUSED`. All values come from the run context, the job row and the pinned tool version, never
    from model arguments (R26). A foreign-tenant connection yields the same refusal as a missing one (R27).
+   *Scope name (added with the Data Dev build).* `DatabaseLoginRequest` carries an additional optional `ScopeName` (`string?`, default null). For a
+   `RunCall` the runtime fills it with the PINNED tool version's credential scope name (`RelationalToolCall.ToolCredentialScopeName`, never a model
+   argument), so a Broker-backed source can resolve (tenant, connection, scope) to a login per step; for `ConnectionTest` and `Introspection` it is null and
+   the source reads the scope from the revision. `DatabaseLogin` is `IDisposable`: the runtime disposes it when the call ends (a `using`), and that
+   disposal is the release the source hooks to end the lease. This chunk adds the field and threads it through; it implements no Broker delivery.
 2. **Resolution by tenant and connection.** The source resolves the connection's credential scope as (tenant, scope name) (their E1);
    the scope comes from the TOOL VERSION's copied credential target and scope for `RunCall` (C19 semantics: a revision whose scope
    differs is `CONNECTION_CHANGED` before any lease), and from the revision for `ConnectionTest`/`Introspection`. Target type
