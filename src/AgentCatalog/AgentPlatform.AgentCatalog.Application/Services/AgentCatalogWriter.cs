@@ -98,6 +98,10 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
             MaxToolCallsPerNode = draft.MaxToolCallsPerNode ?? Math.Max(defaults.MaxToolCallsPerNode, draft.MaxToolCallsPerResponse ?? 0),
         };
         _validation.ValidateAgentDraft(normalized, tenantMaximum);
+
+        // Contract-schema validation seam: the shared JSON Schema and secret-content validator for
+        // normalized.InputSchemaJson and normalized.OutputSchemaJson is inserted HERE (ADR 0002), before the
+        // store call. Until then the schemas pass through as opaque text; null (schema-less) always saves.
         return await _store.SaveDraftAsync(tenantId, agentId, userId, normalized, cancellationToken).ConfigureAwait(false);
     }
 
@@ -127,7 +131,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
             {
                 _validation.ValidateAgentDraft(new AgentDraft(
                     version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds,
-                    version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode), tenantMaximum);
+                    version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode,
+                    version.InputSchemaJson, version.OutputSchemaJson), tenantMaximum);
 
                 if (tools.Any(t => t.IsArchived))
                 {

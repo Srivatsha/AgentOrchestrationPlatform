@@ -22,6 +22,8 @@ public sealed record CreateAgentHttpRequest(Guid? ProjectId, string? Name, strin
 /// <param name="ToolVersionIds">Pinned tool versions (the allow-list); null means none.</param>
 /// <param name="MaxToolCallsPerResponse">Most tool calls the model may make in one response (1 to 64, at most the tenant maximum); null means the platform default (lowered to the tenant maximum).</param>
 /// <param name="MaxToolCallsPerNode">Most tool calls one agent.invoke node may make in total (1 to 1000, at least the per-response cap, at most the tenant maximum); null means the platform default (lowered to the tenant maximum).</param>
+/// <param name="InputSchemaJson">Optional JSON Schema of the agent's input, as JSON text; null means a schema-less agent ({ text }). Passed through opaquely (ADR 0002).</param>
+/// <param name="OutputSchemaJson">Optional JSON Schema of the output envelope's result, as JSON text; null means a schema-less agent ({ text }). Passed through opaquely (ADR 0002).</param>
 public sealed record SaveAgentDraftHttpRequest(
     string? SystemInstructions,
     string? ModelAlias,
@@ -29,7 +31,9 @@ public sealed record SaveAgentDraftHttpRequest(
     int MaxContextTokens,
     IReadOnlyList<Guid>? ToolVersionIds,
     int? MaxToolCallsPerResponse = null,
-    int? MaxToolCallsPerNode = null);
+    int? MaxToolCallsPerNode = null,
+    string? InputSchemaJson = null,
+    string? OutputSchemaJson = null);
 
 /// <summary>Body of PUT /api/v1/agents/settings: the tenant-wide maximum for agent tool calls.</summary>
 /// <param name="MaxToolCallsPerResponse">The most tool calls any agent version may allow per model response (1 to 64).</param>
