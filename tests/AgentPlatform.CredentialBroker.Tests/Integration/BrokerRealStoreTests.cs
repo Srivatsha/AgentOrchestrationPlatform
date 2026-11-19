@@ -27,6 +27,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 /// <summary>Failure, clean-up and reaper tests over the real store, audit log and readers.</summary>
+[Collection(ReaperSweepCollection.Name)]
 public sealed class BrokerRealStoreTests
 {
     private static readonly CredentialScope Scope = new("http-api", "reaper-test");
@@ -141,24 +142,27 @@ public sealed class BrokerRealStoreTests
         var store = new EfLeaseStore(db);
         var tenant = new TenantId(run.TenantId);
 
-        // Dated in 2000 so these are the oldest expiries in the table whatever else other tests left behind, and a batch reaches them.
+        // Deterministic under parallel test classes: the records expire in ten minutes (no real-time sweep of another test or of a host's background reaper
+        // touches them), the reaper under test runs at +11 minutes and sees ONLY the expired record (OnlyThisLease), so no other lease of the shared table is closed.
+        var now = DateTimeOffset.UtcNow;
+        var sweepAt = now.AddMinutes(11);
         LeaseRecord Record(string backendId, DateTimeOffset expires, DateTimeOffset? revoked) =>
             new(Guid.NewGuid(), new RunId(run.RunId), tenant, Scope, backendId, "agent-runner", expires.AddHours(-1), expires, revoked);
 
-        var expired = Record("expired-backend-lease", new DateTimeOffset(2000, 1, 1, 12, 0, 0, TimeSpan.Zero), null);
-        var alreadyRevoked = Record("revoked-backend-lease", new DateTimeOffset(2000, 1, 1, 13, 0, 0, TimeSpan.Zero), new DateTimeOffset(2000, 1, 1, 12, 30, 0, TimeSpan.Zero));
-        var stillValid = Record("valid-backend-lease", DateTimeOffset.UtcNow.AddHours(2), null);
+        var expired = Record("expired-backend-lease", now.AddMinutes(10), null);
+        var alreadyRevoked = Record("revoked-backend-lease", now.AddMinutes(10), now.AddMinutes(5));
+        var stillValid = Record("valid-backend-lease", now.AddHours(2), null);
         foreach (var record in new[] { expired, alreadyRevoked, stillValid })
         {
             await store.AddAsync(record);
         }
 
         var backend = new FakeSecretBackend();
-        var reaper = new LeaseReaperService(store, backend, new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), TimeProvider.System, NullLogger<LeaseReaperService>.Instance);
+        var reaper = new LeaseReaperService(new OnlyThisLease(store, expired.LeaseId), backend, new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), new ManualTimeProvider(sweepAt), NullLogger<LeaseReaperService>.Instance);
 
         var closed = await reaper.ReapExpiredAsync(5_000);
 
-        Assert.True(closed >= 1);
+        Assert.Equal(1, closed);
         Assert.NotNull((await BrokerTestData.ReadLeaseAsync(expired.LeaseId))!.RevokedAt);
         Assert.Contains(backend.Revoked, l => l.LeaseId == expired.LeaseId && l.BackendLeaseId == "expired-backend-lease" && l.TenantId == tenant);
         Assert.DoesNotContain(backend.Revoked, l => l.LeaseId == stillValid.LeaseId || l.LeaseId == alreadyRevoked.LeaseId);
@@ -173,14 +177,17 @@ public sealed class BrokerRealStoreTests
         var run = await BrokerTestData.SeedRunAsync(500, "Running", Scope);
         await using var db = Context();
         var store = new EfLeaseStore(db);
-        var expires = new DateTimeOffset(2000, 1, 2, 12, 0, 0, TimeSpan.Zero);
-        var record = new LeaseRecord(Guid.NewGuid(), new RunId(run.RunId), new TenantId(run.TenantId), Scope, "backend-down", "agent-runner", expires.AddHours(-1), expires, null);
+        // Expires in ten minutes and is swept at +11 by a reaper that sees only this record, so no other test's or host's sweep can close it first.
+        var issued = DateTimeOffset.UtcNow;
+        var expires = issued.AddMinutes(10);
+        var record = new LeaseRecord(Guid.NewGuid(), new RunId(run.RunId), new TenantId(run.TenantId), Scope, "backend-down", "agent-runner", issued, expires, null);
         await store.AddAsync(record);
         var backend = new FakeSecretBackend { RevokeFailure = new InvalidOperationException("vault down") };
-        var reaper = new LeaseReaperService(store, backend, new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), TimeProvider.System, NullLogger<LeaseReaperService>.Instance);
+        var reaper = new LeaseReaperService(new OnlyThisLease(store, record.LeaseId), backend, new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), new ManualTimeProvider(expires.AddMinutes(1)), NullLogger<LeaseReaperService>.Instance);
 
         await reaper.ReapExpiredAsync(5_000);
 
+        Assert.Equal(1, backend.RevokeCallCount);
         Assert.Null((await BrokerTestData.ReadLeaseAsync(record.LeaseId))!.RevokedAt);
     }
 

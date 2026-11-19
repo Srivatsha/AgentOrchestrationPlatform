@@ -149,7 +149,33 @@ public sealed class ConnectorCredentialLabEndToEndTests
         await RunScenarioAsync(key, origin.TrimEnd('/'));
     }
 
-    /// <summary>Another tenant with the SAME scope name gets no credential: the secret is bound to the first tenant, so the second tenant's step sends nothing.</summary>
+    /// <summary>
+    /// The upstream answers HTTP 500: the step fails, but the lease is still closed (RevokedAt set in security.CredentialLeases) and the Broker's
+    /// broker.lease.revoked audit row exists for it (real Broker process, real SQL): a failing upstream never leaves a lease outstanding.
+    /// </summary>
+    [Fact]
+    public async Task UpstreamServerError_StillRevokesTheLease_AndAuditsTheRevoke()
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = LabKey }));
+        await using var rig = await RigForAsync(
+            world,
+            (context, _) => LoopbackServer.WriteAsync(context, 500, "application/problem+json", "{\"title\":\"Internal Server Error\",\"status\":500}"),
+            broker);
+
+        var outcome = await rig.CallAsync();
+
+        Assert.False(outcome.IsOk);
+        var leases = await TableTextAsync("SELECT LeaseId, RevokedAt FROM security.CredentialLeases WHERE RunId = @r", rig.RunId);
+        var leaseRows = leases.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.NotEmpty(leaseRows);
+        Assert.All(leaseRows, row => Assert.False(row.EndsWith("null|", StringComparison.Ordinal), "a lease stayed outstanding after the upstream failed: " + row));
+        var audit = await TableTextAsync("SELECT EventType, Outcome, LeaseId FROM audit.AuditEvents WHERE RunId = @r ORDER BY Sequence", rig.RunId);
+        Assert.Contains("broker.lease.revoked|", audit, StringComparison.Ordinal);
+        Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(LabKey, StringComparison.Ordinal));
+    }
+
+    /// <summary>Another tenant with the SAME scope name gets no credential:the secret is bound to the first tenant, so the second tenant's step sends nothing.</summary>
     [Fact]
     public async Task AnotherTenant_WithTheSameScopeName_GetsNoCredential()
     {

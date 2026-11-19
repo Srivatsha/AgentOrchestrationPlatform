@@ -78,6 +78,7 @@ public sealed class BrokerThrottleFixture : IAsyncLifetime
 }
 
 /// <summary>Flood, throttle, listener, audience and contract tests of the Broker host.</summary>
+[Collection(ReaperSweepCollection.Name)]
 public sealed class BrokerFloodAndGuardTests : IClassFixture<BrokerThrottleFixture>, IClassFixture<BrokerAuditFixture>
 {
     private readonly BrokerThrottleFixture _t;
@@ -224,13 +225,28 @@ public sealed class BrokerFloodAndGuardTests : IClassFixture<BrokerThrottleFixtu
 
         // Let the background queue drain, then write the summaries.
         var coalescer = _a.Factory.Services.GetRequiredService<IAuditCoalescingWriter>();
-        await Task.Delay(1500);
-        await coalescer.FlushAsync();
-        await Task.Delay(500);
-        var rows = await CountAuthFailureRowsAsync(before);
+        // Poll (up to 20 s) for the drained summaries instead of sleeping a fixed time: the queue's pace depends on how busy the machine is.
+        var rows = 0;
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            await coalescer.FlushAsync();
+            rows = await CountAuthFailureRowsAsync(before);
+            if (rows >= 1)
+            {
+                break;
+            }
+
+            await Task.Delay(200);
+        }
+
         Assert.InRange(rows, 1, 1500);
+
+        // Verify only the sequence range this test appended to (and nothing after it): other classes append to the same chain while this one runs.
+        await Task.Delay(500);
+        var last = await MaxSequenceAsync();
         var verifier = _a.Factory.Services.GetRequiredService<IAuditVerifier>();
-        Assert.True((await verifier.VerifyAsync(new AuditVerifyRange())).Ok);
+        Assert.True((await verifier.VerifyAsync(new AuditVerifyRange(before + 1, last))).Ok);
     }
 
     // ---- CC-F09 ----

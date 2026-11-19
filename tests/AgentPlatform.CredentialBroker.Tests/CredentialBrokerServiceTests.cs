@@ -48,6 +48,27 @@ public sealed class CredentialBrokerServiceTests
         new(evaluator, backend, leases ?? new FakeLeaseStore(), audit, trail ?? new FakeBrokerAuditTrail(), options ?? new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
 
     /// <summary>
+    /// A platform audit trail that fails ONLY a required write (the grant row) and accepts every best-effort one: the lease is not issued, the backend lease is
+    /// revoked and the caller gets the safe failure. Kills the mutation that writes the grant row as required:false (a failed grant write would then be swallowed
+    /// and the lease issued without its platform audit row).
+    /// </summary>
+    [Fact]
+    public async Task RequestAsync_GrantAuditWriteFailsOnlyWhenRequired_IssuesNothing_AndRevokesTheBackendLease()
+    {
+        var backend = new FakeSecretBackend();
+        var trail = new FakeBrokerAuditTrail { FailRequired = true };
+        var broker = Build(new AllowPolicyEvaluator(), backend, new FakeAuditLogger(), trail: trail);
+
+        var ex = await Assert.ThrowsAsync<CredentialIssuanceFailedException>(() => broker.RequestAsync(Request()));
+
+        Assert.Equal(CredentialIssuanceFailedException.SafeMessage, ex.Message);
+        Assert.Equal(1, backend.IssueCallCount);
+        Assert.Single(backend.Revoked);
+        Assert.Equal(backend.Issued.Single().LeaseId, backend.Revoked.Single().LeaseId);
+        Assert.DoesNotContain(trail.Entries, e => e.Entry.Kind == Application.Interfaces.BrokerAuditKind.LeaseGranted && e.Required);
+    }
+
+    /// <summary>
     /// The retry-storm scenario: many concurrent RequestAsync calls against a policy evaluator
     /// that always denies must all be refused, and the backend must never be asked to issue -
     /// not once, regardless of how many times the caller "retries."

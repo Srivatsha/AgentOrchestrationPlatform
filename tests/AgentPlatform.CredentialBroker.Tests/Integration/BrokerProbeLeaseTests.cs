@@ -475,6 +475,7 @@ public sealed class BrokerProbeLeaseTests : IClassFixture<BrokerProbeFixture>
 }
 
 /// <summary>Service-level tests (fakes for the backend, store and trail) of the bounds a host test cannot reach cheaply, plus the real store, reaper and table rules.</summary>
+[Collection(ReaperSweepCollection.Name)]
 public sealed class BrokerProbeServiceTests
 {
     private sealed class FakeTestReader : IProbeTestReader
@@ -583,34 +584,6 @@ public sealed class BrokerProbeServiceTests
 
     private static CredentialBrokerDbContext Context() =>
         new(new DbContextOptionsBuilder<CredentialBrokerDbContext>().UseSqlServer(TestDatabase.ConnectionString()).Options);
-
-    /// <summary>A lease store whose expiry listing returns one lease only; everything else is the real store.</summary>
-    private sealed class OnlyThisLease : ILeaseStore
-    {
-        private readonly ILeaseStore _inner;
-        private readonly Guid _leaseId;
-
-        public OnlyThisLease(ILeaseStore inner, Guid leaseId)
-        {
-            _inner = inner;
-            _leaseId = leaseId;
-        }
-
-        public Task AddAsync(LeaseRecord record) => _inner.AddAsync(record);
-
-        public Task<LeaseRecord?> FindAsync(Guid leaseId) => _inner.FindAsync(leaseId);
-
-        public Task MarkRevokedAsync(Guid leaseId, DateTimeOffset revokedAt) => _inner.MarkRevokedAsync(leaseId, revokedAt);
-
-        public async Task<IReadOnlyList<LeaseRecord>> ListExpiredUnrevokedAsync(DateTimeOffset expiredBefore, int batchSize) =>
-            (await _inner.ListExpiredUnrevokedAsync(expiredBefore, 100_000).ConfigureAwait(false)).Where(r => r.LeaseId == _leaseId).ToList();
-
-        public Task RecordReapFailureAsync(Guid leaseId, DateTimeOffset nextAttemptAt) => _inner.RecordReapFailureAsync(leaseId, nextAttemptAt);
-
-        public Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId) => _inner.HasOutstandingProbeLeaseAsync(connectionTestId);
-
-        public Task<int> CountProbeLeasesAsync(TenantId tenantId, DateTimeOffset windowStart) => _inner.CountProbeLeasesAsync(tenantId, windowStart);
-    }
 
     /// <summary>The reaper closes an expired, never-revoked run-less record (no run id anywhere, no legacy audit row) and reports it in the platform audit with the test id.</summary>
     [Fact]

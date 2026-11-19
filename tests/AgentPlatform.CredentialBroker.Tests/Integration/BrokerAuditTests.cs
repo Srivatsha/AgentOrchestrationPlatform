@@ -227,6 +227,7 @@ public sealed class BrokerAuditFixture : IAsyncLifetime
 }
 
 /// <summary>Platform-audit tests of the Credential Broker host.</summary>
+[Collection(ReaperSweepCollection.Name)]
 public sealed class BrokerAuditTests : IClassFixture<BrokerAuditFixture>
 {
     private readonly BrokerAuditFixture _f;
@@ -451,12 +452,19 @@ public sealed class BrokerAuditTests : IClassFixture<BrokerAuditFixture>
     {
         var token = Token(_f.TenantB.TenantId);
         var lease = (await (await LeaseAsync(token, _f.TenantB.RunId, ttl: 1)).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("leaseId").GetGuid();
-        await Task.Delay(1500);
 
-        using var scope = _f.Factory.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<ILeaseReaper>().ReapExpiredAsync(5_000);
+        // Poll (up to 20 s) until the one-second lease has expired and a sweep has audited its closing, instead of a fixed sleep.
+        var reaped = new List<Dictionary<string, object?>>();
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (reaped.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(250);
+            using var scope = _f.Factory.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<ILeaseReaper>().ReapExpiredAsync(5_000);
+            reaped = await RowsAsync("LeaseId = @l AND EventType = 'broker.lease.reaped'", ("@l", lease));
+        }
 
-        var row = Assert.Single(await RowsAsync("LeaseId = @l AND EventType = 'broker.lease.reaped'", ("@l", lease)));
+        var row = Assert.Single(reaped);
         Assert.Equal("Granted", row["Outcome"]);
         Assert.Equal("Expired", row["ReasonCode"]);
         Assert.Equal("Service", row["PrincipalType"]);
