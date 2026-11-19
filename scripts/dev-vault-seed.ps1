@@ -93,11 +93,13 @@ function New-RsaPair {
 }
 
 Write-Host "==> Seeding dev secrets into $VaultAddr (mount $Mount, prefix $PathPrefix)" -ForegroundColor Cyan
-try {
-    Invoke-RestMethod -Uri "$VaultAddr/v1/sys/health?standbyok=true" -Headers $headers -Method Get | Out-Null
-} catch {
-    throw "Cannot reach the dev vault at $VaultAddr. Start it: docker compose --profile vault up -d vault-seam"
+# Wait up to 30 seconds for the vault to answer: a container started a moment ago is not ready yet.
+$ready = $false
+for ($i = 0; $i -lt 30 -and -not $ready; $i++) {
+    try { Invoke-RestMethod -Uri "$VaultAddr/v1/sys/health?standbyok=true" -Headers $headers -Method Get -TimeoutSec 3 | Out-Null; $ready = $true }
+    catch { Start-Sleep -Seconds 1 }
 }
+if (-not $ready) { throw "Cannot reach the dev vault at $VaultAddr after 30 seconds. Start it: docker compose --profile vault up -d vault-seam" }
 
 foreach ($name in @("artifacts/kek-ring", "llm/provider-kek-ring")) {
     if (-not $Force -and (Test-Secret $name)) {

@@ -59,6 +59,11 @@ keyset_json() {
 new_ring() { keyset_json "$(openssl rand -base64 32)" "$(openssl rand -base64 32)"; }
 
 echo "==> Seeding dev secrets into $VAULT_ADDR (mount $MOUNT, prefix $PREFIX)"
+# Wait up to 30 seconds for the vault to answer: a container started a moment ago is not ready yet.
+for _ in $(seq 1 30); do
+  curl -fsS -o /dev/null -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/sys/health?standbyok=true" && break
+  sleep 1
+done
 if ! curl -fsS -o /dev/null -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/sys/health?standbyok=true"; then
     echo "Cannot reach the dev vault at $VAULT_ADDR. Start it: docker compose --profile vault up -d vault-seam" >&2
     exit 1
