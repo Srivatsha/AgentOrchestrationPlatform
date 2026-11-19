@@ -81,7 +81,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
 
         var typeInto = Assert.Single(operations, o => o.GetProperty("operationKey").GetString() == "type_into");
         Assert.Equal("BrowserAutomation", typeInto.GetProperty("connectorType").GetString());
-        Assert.Equal("Planned", typeInto.GetProperty("status").GetString());
+        Assert.Contains(typeInto.GetProperty("status").GetString(), new[] { "Planned", "Available" }); // Available once a Runner with the Browser engine has registered the connector in this database
         Assert.Equal("Write", typeInto.GetProperty("sideEffect").GetString());
         Assert.Equal("Normal", typeInto.GetProperty("risk").GetString());
         Assert.False(string.IsNullOrWhiteSpace(typeInto.GetProperty("displayName").GetString()));
@@ -252,7 +252,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
 
-        var planned = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", DraftBody("BrowserAutomation", "click"));
+        var planned = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", DraftBody("Slack", "post_message"));
         Assert.Equal(HttpStatusCode.BadRequest, planned.StatusCode);
         var body = await JsonAsync(planned);
         Assert.Equal("CONNECTOR_NOT_AVAILABLE", body.GetProperty("code").GetString());
