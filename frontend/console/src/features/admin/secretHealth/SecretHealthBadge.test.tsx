@@ -30,7 +30,7 @@ const ok = { name: 'artifacts/kek-ring', state: 'Ok', reason: 'None' } as const;
 describe('SecretHealthBadge', () => {
   it('shows Rotation needed for an Admin and lists names with reasons', async () => {
     setup(ADMIN, [{ name: 'artifacts/kek-ring', state: 'RotationNeeded', reason: 'SingleKeyOnly' }]);
-    await userEvent.click(await screen.findByRole('button', { name: 'Rotation needed' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Key rotation needed (1)' }));
     expect(screen.getByText('artifacts/kek-ring')).toBeInTheDocument();
     expect(screen.getByText('Only one key is left; add a second.')).toBeInTheDocument();
   });
@@ -40,8 +40,8 @@ describe('SecretHealthBadge', () => {
       { name: 'a', state: 'RotationNeeded', reason: 'KeyTooOld' },
       { name: 'b', state: 'RefusedRefresh', reason: 'DroppedKeyInUse' },
     ]);
-    expect(await screen.findByRole('button', { name: 'Key refresh refused' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Rotation needed' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Key refresh refused (2)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Key rotation needed/ })).not.toBeInTheDocument();
   });
 
   it('is hidden when everything is Ok', async () => {

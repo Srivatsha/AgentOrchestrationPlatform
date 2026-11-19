@@ -6,8 +6,9 @@
  * session/me call itself is tested in AuthContext.test.tsx.
  */
 import { PERMISSIONS } from '@/features/auth/permissions';
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import type { ISecretHealthClient, SecretHealthItem } from '@/shared/api/ISecretHealthClient';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppShell, currentProjectScope, scopedNavTarget } from './AppShell';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
@@ -124,5 +125,53 @@ describe('AppShell nav and the project scope', () => {
     expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/projects/p1');
     expect(screen.getByRole('link', { name: 'Personas' })).toHaveAttribute('href', '/personas');
     expect(screen.getByRole('link', { name: 'Approvals' })).toHaveAttribute('href', '/approvals');
+  });
+
+  /** Renders the shell for an Admin who sees Models, with a faked secret-health client. */
+  function renderWithSecretHealth(items: SecretHealthItem[], codes: readonly string[] = [PERMISSIONS.personasManage, PERMISSIONS.llmSettingsManage]) {
+    const getSecretHealth = vi.fn(() => Promise.resolve(items));
+    const client: ISecretHealthClient = { getSecretHealth };
+    render(
+      <AuthContextTestHarness session={SESSION} permissions={codes}>
+        <ClientProvider clients={{ secretHealthClient: client }}>
+          <TenantProvider>
+            <MemoryRouter initialEntries={['/dashboard']}>
+              <Routes>
+                <Route path="/" element={<AppShell />}>
+                  <Route path="dashboard" element={<div>Dashboard content</div>} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TenantProvider>
+        </ClientProvider>
+      </AuthContextTestHarness>,
+    );
+    return getSecretHealth;
+  }
+
+  it('marks Configure > Models for an Admin when a key needs rotating, from any page', async () => {
+    renderWithSecretHealth([{ name: 'llm/provider-kek-ring', state: 'RotationNeeded', reason: 'SingleKeyOnly' }]);
+    expect(await screen.findByRole('link', { name: /^Models\s*\(key rotation needed\)$/ })).toBeInTheDocument();
+  });
+
+  it('says refused on the Models link when a key refresh was refused', async () => {
+    renderWithSecretHealth([
+      { name: 'a', state: 'RotationNeeded', reason: 'KeyTooOld' },
+      { name: 'b', state: 'RefusedRefresh', reason: 'UnlistedActivation' },
+    ]);
+    expect(await screen.findByRole('link', { name: /^Models\s*\(key refresh refused\)$/ })).toBeInTheDocument();
+  });
+
+  it('leaves the Models link plain when every secret is Ok', async () => {
+    const fn = renderWithSecretHealth([{ name: 'llm/provider-kek-ring', state: 'Ok', reason: 'None' }]);
+    await waitFor(() => expect(fn).toHaveBeenCalled());
+    expect(screen.getByRole('link', { name: 'Models' })).toBeInTheDocument();
+  });
+
+  it('makes no secret-health request for someone who is not an Admin', async () => {
+    const fn = renderWithSecretHealth([{ name: 'a', state: 'RotationNeeded', reason: 'KeyTooOld' }], [PERMISSIONS.llmSettingsManage]);
+    await new Promise<void>((r) => setTimeout(r, 20));
+    expect(fn).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: 'Models' })).toBeInTheDocument();
   });
 });

@@ -16,6 +16,9 @@
  * project, so moving between pages from the menu keeps the scope instead of resetting to "All projects".
  * Updated 2026-11-08 (build-user-docs): the header, nav and footer carry `print:hidden` and the scroll
  * containers become `print:overflow-visible`, so a guide page prints as its content alone.
+ * Updated 2026-11-18 (owner: make the rotation badge stand out): Admins see an amber dot (red when a key refresh was
+ * refused) on Configure > Models whenever secret health needs attention, from the same useSecretHealth read as the badge,
+ * so it is noticed from any page, including with the sidebar collapsed.
  */
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
@@ -27,6 +30,7 @@ import { NAV_GROUPS } from './navConfig';
 import { PROJECT_SCOPE_PARAM } from '@/features/projects/useProjectScope';
 import { visibleNavGroups } from './navVisibility';
 import { IconChevronsLeft } from '@/shared/ui/icons';
+import { useSecretHealth } from '@/features/admin/secretHealth/useSecretHealth';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
 
@@ -90,8 +94,14 @@ export function scopedNavTarget(to: string, scoped: boolean | undefined, project
   return `${to}?${PROJECT_SCOPE_PARAM}=${encodeURIComponent(projectId)}`;
 }
 
-/** One left-nav link, active-state-aware, with an icon and (when expanded) a label. */
-function NavItem({ to, label, icon, collapsed }: { to: string; label: string; icon: ReactNode; collapsed: boolean }) {
+/** Something on a nav target needs the viewer's attention: the dot's tone and its screen-reader text. */
+interface NavAttention {
+  readonly tone: 'warning' | 'danger';
+  readonly label: string;
+}
+
+/** One left-nav link, active-state-aware, with an icon, (when expanded) a label, and an optional attention dot. */
+function NavItem({ to, label, icon, collapsed, attention }: { to: string; label: string; icon: ReactNode; collapsed: boolean; attention?: NavAttention }) {
   return (
     <NavLink
       to={to}
@@ -104,8 +114,17 @@ function NavItem({ to, label, icon, collapsed }: { to: string; label: string; ic
         }`
       }
     >
-      <span className="flex-none">{icon}</span>
+      <span className="relative flex-none">
+        {icon}
+        {attention && collapsed && (
+          <span aria-hidden="true" className={`absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-surface ${attention.tone === 'danger' ? 'bg-danger' : 'bg-warning'}`} />
+        )}
+      </span>
       {!collapsed && <span className="truncate">{label}</span>}
+      {attention && !collapsed && (
+        <span aria-hidden="true" className={`ml-auto h-2.5 w-2.5 flex-none rounded-full ${attention.tone === 'danger' ? 'bg-danger' : 'bg-warning'}`} />
+      )}
+      {attention && <span className="sr-only">{` (${attention.label})`}</span>}
     </NavLink>
   );
 }
@@ -131,6 +150,13 @@ export function AppShell() {
   const scope = currentProjectScope(location.pathname, location.search);
   const tenantId = useTenantId();
   const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
+  // Admin-only: secret health that needs attention marks Configure > Models (empty for everyone else).
+  const secretHealth = useSecretHealth();
+  const modelsAttention: NavAttention | undefined = secretHealth.affected.length === 0
+    ? undefined
+    : secretHealth.refused
+      ? { tone: 'danger', label: 'key refresh refused' }
+      : { tone: 'warning', label: 'key rotation needed' };
 
   /**
    * Flips the sidebar between collapsed and expanded and remembers the choice.
@@ -185,7 +211,7 @@ export function AppShell() {
             {visibleNavGroups(NAV_GROUPS, permissions.status === 'ready' ? permissions.codes : undefined).map((group) => (
               <NavGroup key={group.key} label={group.label} collapsed={collapsed}>
                 {group.items.map((item) => (
-                  <NavItem key={item.to} to={scopedNavTarget(item.to, item.scoped, scope)} label={item.label} icon={item.icon(18)} collapsed={collapsed} />
+                  <NavItem key={item.to} to={scopedNavTarget(item.to, item.scoped, scope)} label={item.label} icon={item.icon(18)} collapsed={collapsed} attention={item.to === '/models' ? modelsAttention : undefined} />
                 ))}
               </NavGroup>
             ))}

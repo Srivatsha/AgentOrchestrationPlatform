@@ -204,6 +204,18 @@ export function IconX(props: IconProps) {
   );
 }
 
+/** Key: a secret or encryption key (the secret-health rotation badge). */
+export function IconKey(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="8" cy="15" r="4" />
+      <path d="M10.85 12.15 19 4" />
+      <path d="M18 5l2 2" />
+      <path d="M15 8l2 2" />
+    </svg>
+  );
+}
+
 /** Padlock: a locked or permission-restricted item. */
 export function IconLock(props: IconProps) {
   return (

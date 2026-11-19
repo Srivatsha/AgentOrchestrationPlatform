@@ -1,16 +1,18 @@
 /**
  * File: SecretHealthBadge.tsx
- * Added 2026-11-18 (build-vault-secrets). A small Admin-only badge in the Models page header: "Rotation needed"
- * (warning) when a secret key ring needs rotating, "Key refresh refused" (danger, takes precedence) when a refreshed
+ * Added 2026-11-18 (build-vault-secrets). An Admin-only badge in the Models page header: "Key rotation needed (n)"
+ * (warning) when a secret key ring needs rotating, "Key refresh refused (n)" (danger, takes precedence) when a refreshed
  * key set was refused. Selecting it lists the affected secret names with a plain reason. Nothing renders when all is
  * Ok. Non-Admins (no `personas.manage`) never make the request; an error or 403 hides the badge silently.
  * The rotation procedure is in docs/secrets.md.
+ * Updated 2026-11-18 (owner: "make it stand out more"): a solid fill (dark text on amber or red in dark mode, light text
+ * on dark amber or red in light mode, from the theme tokens), a key icon, a count and slightly larger text; the data
+ * now comes from the shared useSecretHealth hook, which also drives the left-nav dot on Configure > Models.
  */
-import { useEffect, useState } from 'react';
-import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
-import { useClients } from '@/shared/api/ClientProvider';
-import type { SecretHealthItem, SecretHealthReason } from '@/shared/api/ISecretHealthClient';
-import { TONE_CLASSES } from '@/shared/ui/StatusBadgeRegistry';
+import { useState } from 'react';
+import type { SecretHealthReason } from '@/shared/api/ISecretHealthClient';
+import { IconKey } from '@/shared/ui/icons';
+import { useSecretHealth } from './useSecretHealth';
 
 /** Plain sentence for each reason. */
 export const SECRET_REASON_TEXT: Record<SecretHealthReason, string> = {
@@ -28,38 +30,25 @@ export const SECRET_REASON_TEXT: Record<SecretHealthReason, string> = {
   GenerationOutOfRange: 'A refreshed key set was refused; the host kept the last good keys (the generation number jumped too far).',
 };
 
+/** Solid fills from the theme tokens: `text-surface` is the page surface colour, so it contrasts in both themes. */
+const SOLID = {
+  warning: 'bg-warning text-surface hover:opacity-90',
+  danger: 'bg-danger text-surface hover:opacity-90',
+} as const;
+
 /**
  * The badge.
  * @remarks
  * Steps:
- * 1. Admin check; skip the request entirely for anyone else.
- * 2. Fetch once; on any failure keep nothing to show.
- * 3. Refused beats rotation-needed; render nothing if every item is Ok.
- * 4. A toggle button reveals the affected names and reasons.
+ * 1. Read the shared Admin-only summary (empty for non-Admins and on error).
+ * 2. Render nothing when nothing is affected; refused beats rotation-needed.
+ * 3. A toggle button with a key icon and count reveals the affected names and reasons.
  */
 export function SecretHealthBadge() {
-  const isAdmin = useHasPermission(PERMISSIONS.personasManage);
-  const { secretHealthClient } = useClients();
-  const [items, setItems] = useState<SecretHealthItem[]>([]);
+  const { affected, refused } = useSecretHealth();
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    if (!isAdmin) return;
-    let live = true;
-    secretHealthClient
-      .getSecretHealth()
-      .then((r) => live && setItems(r))
-      .catch(() => live && setItems([]));
-    return () => {
-      live = false;
-    };
-  }, [isAdmin, secretHealthClient]);
-
-  if (!isAdmin) return null;
-  const affected = items.filter((i) => i.state !== 'Ok');
   if (affected.length === 0) return null;
-  const refused = affected.some((i) => i.state === 'RefusedRefresh');
-  const tone = refused ? 'danger' : 'warning';
+  const label = `${refused ? 'Key refresh refused' : 'Key rotation needed'} (${affected.length})`;
 
   return (
     <div className="relative">
@@ -68,10 +57,12 @@ export function SecretHealthBadge() {
         aria-expanded={open}
         aria-controls="secret-health-list"
         onClick={() => setOpen((o) => !o)}
-        className={`inline-flex items-center gap-1.5 rounded-sm px-2 py-0.5 text-xs font-medium focus-visible:outline focus-visible:outline-2 ${TONE_CLASSES[tone]}`}
+        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm font-semibold shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
+          SOLID[refused ? 'danger' : 'warning']
+        }`}
       >
-        <span aria-hidden="true">{refused ? '×' : '!'}</span>
-        {refused ? 'Key refresh refused' : 'Rotation needed'}
+        <IconKey size={16} aria-hidden="true" />
+        {label}
       </button>
       {open && (
         <ul
