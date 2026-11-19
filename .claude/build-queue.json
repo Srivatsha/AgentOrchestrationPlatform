@@ -28,7 +28,7 @@
       "chunks": [
         "build-platform-audit"
       ],
-      "note": "Owner: apply audit platform-wide. Moves every security-sensitive action onto the shared audit component (merged 03c9da80). Tenant Admins see caller identity, IP and user agent, not our machine, process or endpoints (CC-F08, owner 2026-11-19). Can run alongside the connection wizard."
+      "note": "HELD (owner, 2026-11-19): starts when the connection wizard or the browser engine finishes. Moves every security-sensitive action onto the shared audit component (merged 03c9da80). Tenant Admins see caller identity, IP and user agent, not our machine, process or endpoints (CC-F08, owner 2026-11-19)."
     },
     {
       "step": 3,
@@ -60,7 +60,7 @@
       "chunks": [
         "build-browser-engine"
       ],
-      "note": "AP milestone: supplier portal downloads (owner: keep). Dependencies are merged; can run in parallel with the wizard. Secure text (credentials typed into pages) follows the scope allowed-hosts rule once the wizard lands it."
+      "note": "Starting now in parallel with the connection wizard (owner, 2026-11-19). AP milestone: supplier portal downloads. Secure text is typed only on hosts on the credential scope's allowed list once the wizard lands it; until then only the connection's own start host."
     },
     {
       "step": 7,

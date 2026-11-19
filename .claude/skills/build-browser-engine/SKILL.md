@@ -12,7 +12,7 @@ description: Tier 10 — the Browser engine (ADR 0001) on Playwright for .NET, r
   - `build-connector-operations-catalog`, for the browser operations as Planned data;
   - `build-connector-framework`, for definitions, connections and the artifact store;
   - `build-credential-broker`.
-- Runs after the data engines and `build-mcp-connector`, and before `build-nl-data-query`.
+- Order (owner, 2026-11-19): runs **now, in parallel with `build-connection-wizard`** (all dependencies above are merged, including `build-connector-credentials` at 03c9da80); before `build-nl-data-query`. Expect small merge conflicts with the wizard in the Runner tool runtime and connector registration; merge master in before review.
 - Run by the **Backend Architect**. Builders: **Backend Dev** (engine and operations), **DevOps Dev** (browser install, container image, CI), **UI Dev** (Studio and Agent Hub bits). **Security Architect** (threat model and sign-off), **Security Engineer**, **QA Engineer**.
 
 ## Source of truth
@@ -54,6 +54,7 @@ description: Tier 10 — the Browser engine (ADR 0001) on Playwright for .NET, r
    - the browser runs with a fresh profile and no access to the host file system beyond its temp folder.
 6. **Credentials and login:**
    - logins use secure text from credential scopes;
+   - **allowed hosts** (owner decision, 2026-11-19, built in `build-connection-wizard`): a secure value is typed only into a page whose top-level origin host is on the credential scope's allowed-hosts list, checked at the moment of typing (after navigation and redirects), never into a frame from another origin. Until the wizard's list exists on master, refuse secure text on any host other than the connection's own configured start host; when it lands, switch to the scope list (merge master and adopt it before the final review). Every secure-text use and refusal is audited through `IAuditWriter` (never the value).
    - an optional per-connection "saved login state" (cookies and storage) is stored encrypted in the artifact store, scoped to the connection, and re-used only by that connection, with expiry;
    - MFA and CAPTCHA are out of scope; the step fails with a clear message.
 7. **Recording and evidence:**
