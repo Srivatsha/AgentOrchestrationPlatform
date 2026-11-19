@@ -196,7 +196,7 @@ public sealed class StoreBackedBackendTenantTests
         var leases = new FakeLeaseStore();
         var options = new CredentialBrokerPolicyOptions { DefaultTtl = TimeSpan.FromMinutes(5), MaxTtl = TimeSpan.FromMinutes(10) };
         var broker = new CredentialBrokerService(
-            new AllowAll(), Backend(vault, dynamicPath), leases, new FakeAuditLogger(), options, TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
+            new AllowAll(), Backend(vault, dynamicPath), leases, new FakeAuditLogger(), new FakeBrokerAuditTrail(), options, TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
         var request = new CredentialRequest(new RunId(Guid.NewGuid()), Scope, new BrokerCaller("agent-runner", TenantA), TimeSpan.FromDays(1));
 
         var lease = await broker.RequestAsync(request);

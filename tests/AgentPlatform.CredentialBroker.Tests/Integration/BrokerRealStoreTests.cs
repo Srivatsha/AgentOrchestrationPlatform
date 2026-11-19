@@ -66,7 +66,7 @@ public sealed class BrokerRealStoreTests
         await using var brokenLeaseDb = Context($"NoSuchBrokerDb_{Guid.NewGuid():N}");
         var backend = new FakeSecretBackend();
         var broker = new CredentialBrokerService(
-            Evaluator(db), backend, new EfLeaseStore(brokenLeaseDb), new EfCredentialAuditLogger(db), new CredentialBrokerPolicyOptions(), TimeProvider.System,
+            Evaluator(db), backend, new EfLeaseStore(brokenLeaseDb), new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), new CredentialBrokerPolicyOptions(), TimeProvider.System,
             NullLogger<CredentialBrokerService>.Instance);
 
         var ex = await Assert.ThrowsAsync<CredentialIssuanceFailedException>(
@@ -90,7 +90,7 @@ public sealed class BrokerRealStoreTests
         var backend = new FakeSecretBackend();
         var audit = new SelectivelyFailingAudit(new EfCredentialAuditLogger(db), e => e.Decision == "Allow" && e.IssuedAt is not null);
         var broker = new CredentialBrokerService(
-            Evaluator(db), backend, new EfLeaseStore(db), audit, new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
+            Evaluator(db), backend, new EfLeaseStore(db), audit, new FakeBrokerAuditTrail(), new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
 
         await Assert.ThrowsAsync<CredentialIssuanceFailedException>(
             () => broker.RequestAsync(new CredentialRequest(new RunId(run.RunId), Scope, new BrokerCaller("agent-runner", new TenantId(run.TenantId)))));
@@ -110,7 +110,7 @@ public sealed class BrokerRealStoreTests
         await using var db = Context();
         var backend = new FakeSecretBackend();
         var broker = new CredentialBrokerService(
-            Evaluator(db), backend, new EfLeaseStore(db), new EfCredentialAuditLogger(db), new CredentialBrokerPolicyOptions(), TimeProvider.System,
+            Evaluator(db), backend, new EfLeaseStore(db), new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), new CredentialBrokerPolicyOptions(), TimeProvider.System,
             NullLogger<CredentialBrokerService>.Instance);
         var caller = new BrokerCaller("agent-runner", new TenantId(run.TenantId));
 
@@ -154,7 +154,7 @@ public sealed class BrokerRealStoreTests
         }
 
         var backend = new FakeSecretBackend();
-        var reaper = new LeaseReaperService(store, backend, new EfCredentialAuditLogger(db), TimeProvider.System, NullLogger<LeaseReaperService>.Instance);
+        var reaper = new LeaseReaperService(store, backend, new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), TimeProvider.System, NullLogger<LeaseReaperService>.Instance);
 
         var closed = await reaper.ReapExpiredAsync(5_000);
 
@@ -177,7 +177,7 @@ public sealed class BrokerRealStoreTests
         var record = new LeaseRecord(Guid.NewGuid(), new RunId(run.RunId), new TenantId(run.TenantId), Scope, "backend-down", "agent-runner", expires.AddHours(-1), expires, null);
         await store.AddAsync(record);
         var backend = new FakeSecretBackend { RevokeFailure = new InvalidOperationException("vault down") };
-        var reaper = new LeaseReaperService(store, backend, new EfCredentialAuditLogger(db), TimeProvider.System, NullLogger<LeaseReaperService>.Instance);
+        var reaper = new LeaseReaperService(store, backend, new EfCredentialAuditLogger(db), new FakeBrokerAuditTrail(), TimeProvider.System, NullLogger<LeaseReaperService>.Instance);
 
         await reaper.ReapExpiredAsync(5_000);
 

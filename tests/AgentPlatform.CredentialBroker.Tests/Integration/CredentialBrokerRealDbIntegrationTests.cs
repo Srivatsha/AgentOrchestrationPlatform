@@ -42,6 +42,7 @@ using AgentPlatform.CredentialBroker.Application.Services;
 using AgentPlatform.CredentialBroker.Domain.Enums;
 using AgentPlatform.CredentialBroker.Domain.Exceptions;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
+using AgentPlatform.CredentialBroker.Tests.Fakes;
 using AgentPlatform.CredentialBroker.Infrastructure.ExternalServices;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence.Readers;
@@ -241,7 +242,7 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
 
         var evaluator = new PolicyEvaluatorService(runReader, scopeReader, quotaReader, TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
         backend = new InMemorySecretBackend(TimeProvider.System);
-        return new CredentialBrokerService(evaluator, backend, leaseStore, auditLogger, new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
+        return new CredentialBrokerService(evaluator, backend, leaseStore, auditLogger, new FakeBrokerAuditTrail(), new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
     }
 
     /// <summary>The full Allow path against real schema: real run, real declared scope, real quota headroom, real audit row.</summary>

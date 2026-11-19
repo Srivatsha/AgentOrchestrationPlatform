@@ -25,17 +25,20 @@ public sealed class LeaseReaperService : ILeaseReaper
     private readonly ILeaseStore _leaseStore;
     private readonly ISecretBackend _secretBackend;
     private readonly IAuditLogger _auditLogger;
+    private readonly IBrokerAuditTrail _auditTrail;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LeaseReaperService> _logger;
 
     /// <summary>Creates the reaper.</summary>
     /// <param name="leaseStore">Lists outstanding expired records and marks them revoked.</param>
     /// <param name="secretBackend">Revokes the lease at the vault.</param>
-    /// <param name="auditLogger">Records each revocation.</param>
+    /// <param name="auditLogger">Records each revocation (legacy narrow view).</param>
+    /// <param name="auditTrail">Records each reap in the platform audit (the system principal; best effort).</param>
     /// <param name="timeProvider">The clock (injected so tests control expiry).</param>
     /// <param name="logger">Logs failures (ids and types only).</param>
-    public LeaseReaperService(ILeaseStore leaseStore, ISecretBackend secretBackend, IAuditLogger auditLogger, TimeProvider timeProvider, ILogger<LeaseReaperService> logger)
+    public LeaseReaperService(ILeaseStore leaseStore, ISecretBackend secretBackend, IAuditLogger auditLogger, IBrokerAuditTrail auditTrail, TimeProvider timeProvider, ILogger<LeaseReaperService> logger)
     {
+        _auditTrail = auditTrail;
         _leaseStore = leaseStore;
         _secretBackend = secretBackend;
         _auditLogger = auditLogger;
@@ -65,6 +68,10 @@ public sealed class LeaseReaperService : ILeaseReaper
                 await _secretBackend.RevokeAsync(CredentialBrokerService.RebuildLease(record)).ConfigureAwait(false);
                 await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(record.RunId, record.Scope, now, "Reaped after expiry: backend revocation succeeded.")).ConfigureAwait(false);
                 await _leaseStore.MarkRevokedAsync(record.LeaseId, now).ConfigureAwait(false);
+                await _auditTrail.RecordAsync(
+                    new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseReaped, TenantId = record.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "Expired" },
+                    required: false,
+                    cancellationToken).ConfigureAwait(false);
                 closed++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

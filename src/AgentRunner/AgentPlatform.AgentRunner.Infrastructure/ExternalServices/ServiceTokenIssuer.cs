@@ -75,6 +75,12 @@ public sealed class ServiceTokenIssuer
     /// <summary>The service token's client id claim.</summary>
     public const string ClientIdClaim = "client_id";
 
+    /// <summary>
+    /// The signed claim carrying the machine name of the Runner that minted the token. It is OPTIONAL on validation and never trusted: the Broker and the Platform
+    /// API record it as "reported host" in the audit trail (the signer asserted it; nothing verified it) and never base a decision on it.
+    /// </summary>
+    public const string HostClaim = "host";
+
     /// <summary>The longest a service token may live, whatever <see cref="ServiceAuthOptions.Lifetime"/> says.</summary>
     public static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(5);
 
@@ -175,6 +181,7 @@ public sealed class ServiceTokenIssuer
                 new Claim("tenant_id", tenantId.ToString()),
                 new Claim(TokenUseClaim, ServiceTokenUse),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+                new Claim(HostClaim, Environment.MachineName),
             },
             notBefore: now,
             expires: now.Add(lifetime),

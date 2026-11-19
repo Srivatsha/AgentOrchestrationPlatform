@@ -16,6 +16,9 @@
 // under SQL leases. No business logic belongs here.
 
 using AgentPlatform.ApprovalsHitl.Api.Auth;
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.Audit.Infrastructure;
+using AgentPlatform.Audit.SecretsAdapter;
 using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
 using AgentPlatform.Artifacts.Infrastructure;
@@ -62,6 +65,12 @@ VaultConfigOverlay.Overlay(builder.Configuration, builder.Configuration, builder
 // Telemetry (build-opentelemetry): the ONE adapter call. OTLP export only when Observability:Exporter=Otlp and an endpoint is set.
 builder.Services.AddPlatformTelemetry(builder.Configuration);
 
+// Platform audit (build-connector-credentials part 1b): the shared audit component writes audit.AuditEvents through the host's primary connection
+// (ConnectionStrings:Gateway, resolved lazily after the vault overlay). The ASP.NET part makes the ambient caller context follow the request; the secrets
+// adapter reports first reads, version changes and key-set refresh outcomes by secret NAME. The Admin read API is GET /api/v1/audit/events (audit.read).
+builder.Services.AddPlatformAuditing(builder.Configuration, "Gateway", "platform-api");
+builder.Services.AddAuditAspNetCore();
+builder.Services.AddSecretsAuditing();
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 
 // --- One database by default. The merged host reads ConnectionStrings:Gateway (required, validated by AddWebApiGatewayCore)
@@ -150,7 +159,9 @@ builder.Services.AddScoped<AgentPlatform.WorkflowRegistry.Application.Interfaces
 builder.Services.AddWorkflowRegistryBackgroundServices(builder.Configuration);
 builder.Services.AddApprovalsHitlBackgroundServices(builder.Configuration);
 
-builder.Services.AddControllers().AddApplicationPart(typeof(RunsController).Assembly);
+builder.Services.AddControllers()
+    .AddApplicationPart(typeof(RunsController).Assembly)
+    .AddApplicationPart(typeof(AgentPlatform.Audit.Api.AuditEventsController).Assembly);
 
 // --- OpenAPI published from day one; SERVING it anonymously is gated to Development or an explicit opt-in (see below).
 builder.Services.AddEndpointsApiExplorer();

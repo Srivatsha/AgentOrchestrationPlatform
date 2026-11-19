@@ -10,9 +10,11 @@
 
 namespace AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
 
+using AgentPlatform.Audit.Domain;
 using AgentPlatform.CredentialBroker.Application.Interfaces;
 using AgentPlatform.CredentialBroker.Application.Options;
 using AgentPlatform.CredentialBroker.Application.Services;
+using AgentPlatform.CredentialBroker.Infrastructure.Audit;
 using AgentPlatform.CredentialBroker.Infrastructure.ExternalServices;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence.Readers;
@@ -70,6 +72,13 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddScoped<IAuditLogger, EfCredentialAuditLogger>();
         services.AddScoped<ILeaseStore, EfLeaseStore>();
         services.AddScoped<IServicePrincipalReader, EfServicePrincipalReader>();
+
+        // Platform audit (build-connector-credentials part 1b): the Broker's event types are registered here, in its own composition; the host must also
+        // call AddPlatformAuditing (shared audit component) so IAuditWriter and the catalog exist.
+        services.AddSingleton<IAuditEventTypeProvider, BrokerAuditEventTypes>();
+        var vaultProviderName = services.Any(d => d.ServiceType == typeof(ISecretStore)) ? (configuration["Secrets:Provider"] is { Length: > 0 } p ? p : "Development") : "InMemory";
+        services.AddSingleton(new BrokerAuditOptions(vaultProviderName));
+        services.AddSingleton<IBrokerAuditTrail, BrokerAuditTrail>();
 
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IPolicyEvaluator, PolicyEvaluatorService>();

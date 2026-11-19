@@ -18,6 +18,10 @@
 //   - No credential without a record: the lease record is persisted BEFORE the lease is returned. If that write fails, or the audit write
 //     after it fails, the backend lease is revoked (best effort), the record is marked revoked where it exists, and the caller gets a generic
 //     CredentialIssuanceFailedException and no credential. This closes VS-11 item (d), the orphaned lease after an audit-write failure.
+//   - Platform audit (build-connector-credentials part 1b): next to the legacy security.CredentialAuditLog row, every decision also writes the rich record
+//     to audit.AuditEvents through IBrokerAuditTrail. A GRANT's write is REQUIRED (it joins the lease record and the legacy audit write in the fail-closed
+//     contract: a failure revokes the backend lease and issues nothing); a DENIAL's, a failure's and a revoke's write is best effort (the denial is still
+//     returned, the failure is logged and counted). A RunNotFound denial, which the legacy table cannot hold, IS recorded in the new table (no foreign key).
 //   - The secret value never leaves this class except inside the returned CredentialLease. It is not logged, audited or persisted here;
 //     log lines carry ids, scope names, exception TYPE names and outcomes only.
 //   - Revoke is by LeaseId only: the scope, backend lease id and times come from the Broker's own persisted record, never from the caller.
@@ -43,6 +47,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
     private readonly ISecretBackend _secretBackend;
     private readonly ILeaseStore _leaseStore;
     private readonly IAuditLogger _auditLogger;
+    private readonly IBrokerAuditTrail _auditTrail;
     private readonly CredentialBrokerPolicyOptions _policyOptions;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CredentialBrokerService> _logger;
@@ -54,6 +59,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
     /// <param name="secretBackend">Issues/revokes the actual secret.</param>
     /// <param name="leaseStore">Persists the lease record before a lease is returned and answers revoke lookups.</param>
     /// <param name="auditLogger">Writes the immutable audit trail, before every response.</param>
+    /// <param name="auditTrail">Writes the rich platform audit record (required for a grant, best effort otherwise).</param>
     /// <param name="policyOptions">The configured default/maximum TTL.</param>
     /// <param name="timeProvider">The clock used for RevokedAt timestamps - injected so tests control it.</param>
     /// <param name="logger">Logs failures and refusals (ids and types only, never values).</param>
@@ -62,6 +68,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
         ISecretBackend secretBackend,
         ILeaseStore leaseStore,
         IAuditLogger auditLogger,
+        IBrokerAuditTrail auditTrail,
         CredentialBrokerPolicyOptions policyOptions,
         TimeProvider timeProvider,
         ILogger<CredentialBrokerService> logger)
@@ -70,6 +77,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
         _secretBackend = secretBackend;
         _leaseStore = leaseStore;
         _auditLogger = auditLogger;
+        _auditTrail = auditTrail;
         _policyOptions = policyOptions;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -88,11 +96,14 @@ public sealed class CredentialBrokerService : ICredentialBroker
     ///    makes the persisted ExpiresAt hold even for a backend that over-grants - the vault lease then lives on until the reaper or an explicit
     ///    revoke ends it at that time).
     /// 4. Persist the lease record. On failure: revoke the backend lease (best effort), audit if possible, issue nothing.
-    /// 5. Write the immutable issuance audit entry. On failure: revoke the backend lease, mark the record revoked, issue nothing.
+    /// 5. Write the immutable issuance audit entry, then the REQUIRED platform audit record (audit.AuditEvents, who called and from where). On either
+    ///    failure: revoke the backend lease, mark the record revoked, record the failure best effort, issue nothing.
     /// 6. Return the lease (carrying the secret once).
+    /// Every denial and failure above also writes a best-effort platform audit record (a failed audit write never changes the denial).
     /// </remarks>
     public async Task<CredentialLease> RequestAsync(CredentialRequest request)
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var decision = await _policyEvaluator.EvaluateAsync(request).ConfigureAwait(false);
 
         if (decision.Result == PolicyDecisionResult.Deny)
@@ -115,6 +126,8 @@ public sealed class CredentialBrokerService : ICredentialBroker
                 await _auditLogger.RecordAsync(CredentialAuditEntry.ForDenial(request.RunId, request.Scope, decision.ReasonText)).ConfigureAwait(false);
             }
 
+            // The platform audit record has no foreign key, so it holds EVERY deny reason, RunNotFound included.
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseDenied, request, started, decision.DenyReason.ToString())).ConfigureAwait(false);
             throw new CredentialDeniedException(decision.DenyReason, decision.ReasonText);
         }
 
@@ -145,6 +158,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
             }
 
             await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, request.Scope, "Issuance failed: the secret backend did not issue a credential.")).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "BackendFailed")).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
@@ -165,6 +179,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
             _logger.LogError(ex, "The lease record for {LeaseId} (run {RunId}) could not be written ({FailureType}); revoking the backend lease and issuing nothing.", lease.LeaseId, request.RunId, ex.GetType().Name);
             await RevokeBackendQuietlyAsync(lease).ConfigureAwait(false);
             await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, request.Scope, "Issuance failed: the lease record could not be written.")).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "RecordWriteFailed", lease)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
@@ -172,6 +187,9 @@ public sealed class CredentialBrokerService : ICredentialBroker
         try
         {
             await _auditLogger.RecordAsync(CredentialAuditEntry.ForIssuance(request.RunId, request.Scope, decision.ReasonText, lease.IssuedAt, lease.ExpiresAt)).ConfigureAwait(false);
+
+            // The platform audit record joins the fail-closed contract: required, so a failed write falls into the catch below and issues nothing.
+            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.LeaseGranted, request, started, null, lease), required: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -183,6 +201,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
                 await MarkRevokedQuietlyAsync(lease.LeaseId).ConfigureAwait(false);
             }
 
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "AuditWriteFailed", lease)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
@@ -203,10 +222,12 @@ public sealed class CredentialBrokerService : ICredentialBroker
     /// </remarks>
     public async Task<RevokeOutcome> RevokeAsync(RevokeRequest request)
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var record = await _leaseStore.FindAsync(request.LeaseId).ConfigureAwait(false);
         if (record is null)
         {
             _logger.LogInformation("Revoke refused for lease {LeaseId}: no such lease.", request.LeaseId);
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, LeaseId = request.LeaseId, ReasonCode = "LeaseNotFound", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.NotFound;
         }
 
@@ -214,11 +235,13 @@ public sealed class CredentialBrokerService : ICredentialBroker
         {
             _logger.LogWarning("Revoke refused for lease {LeaseId}: the lease belongs to another tenant or client.", request.LeaseId);
             await TryAuditAsync(CredentialAuditEntry.ForDenial(record.RunId, record.Scope, "Revoke refused: the lease is not the caller's.")).ConfigureAwait(false);
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "LeaseNotOwned", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.NotFound;
         }
 
         if (record.RevokedAt is not null)
         {
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "AlreadyRevoked", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.Revoked;
         }
 
@@ -244,6 +267,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
         // Audit-before-response: this write completes before RevokeAsync returns, in both the success and failure branches above. A failure here
         // propagates, leaving the record outstanding so a retry repeats the (idempotent) revoke and writes the row.
         await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(record.RunId, record.Scope, revokedAt, outcomeText)).ConfigureAwait(false);
+        await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = backendRevoked ? "Revoked" : "BackendRevokeFailed", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
 
         if (backendRevoked)
         {
@@ -310,6 +334,40 @@ public sealed class CredentialBrokerService : ICredentialBroker
         catch (Exception ex)
         {
             _logger.LogError(ex, "Marking lease {LeaseId} revoked failed ({FailureType}); the reaper will reconcile it.", leaseId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Builds the platform audit entry of a lease request.</summary>
+    /// <param name="kind">What happened.</param>
+    /// <param name="request">The request (tenant, run, scope, requested TTL).</param>
+    /// <param name="started">The Stopwatch timestamp taken when the call began.</param>
+    /// <param name="reason">The reason code, or null.</param>
+    /// <param name="lease">The issued lease when there is one (lease id and granted TTL).</param>
+    /// <returns>The entry.</returns>
+    private static BrokerAuditEntry Entry(BrokerAuditKind kind, CredentialRequest request, long started, string? reason, CredentialLease? lease = null) => new()
+    {
+        Kind = kind,
+        TenantId = request.Caller.TenantId,
+        RunId = request.RunId,
+        Scope = request.Scope,
+        LeaseId = lease?.LeaseId,
+        ReasonCode = reason,
+        RequestedTtl = request.RequestedTtl,
+        GrantedTtl = lease is null ? null : lease.ExpiresAt - lease.IssuedAt,
+        Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started),
+    };
+
+    /// <summary>Writes a platform audit entry best effort (denials, failures, revokes): a failure is logged by the trail, never thrown.</summary>
+    /// <param name="entry">The entry.</param>
+    private async Task TryTrailAsync(BrokerAuditEntry entry)
+    {
+        try
+        {
+            await _auditTrail.RecordAsync(entry, required: false).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "A platform audit entry ({Kind}) could not be written ({FailureType}).", entry.Kind, ex.GetType().Name);
         }
     }
 

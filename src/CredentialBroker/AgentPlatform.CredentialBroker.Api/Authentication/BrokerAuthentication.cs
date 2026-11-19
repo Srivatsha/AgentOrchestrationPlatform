@@ -29,6 +29,7 @@ namespace AgentPlatform.CredentialBroker.Api.Authentication;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.CredentialBroker.Application.Interfaces;
 using AgentPlatform.CredentialBroker.Application.Models;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
@@ -68,12 +69,28 @@ public sealed class ServicePermissionHandler : AuthorizationHandler<ServicePermi
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: take the client id from the validated token; succeed only when an ACTIVE service account with that client id holds the required code. Anything else leaves the requirement unmet (403).</remarks>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the client id from the validated token.
+    /// 2. Succeed only when an ACTIVE service account with that client id holds the required code; anything else leaves the requirement unmet (403).
+    /// 3. On success hand the account id to the audit caller context (HttpContext.Items) so every audit record of this request names the service account.
+    /// </remarks>
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, ServicePermissionRequirement requirement)
     {
         var clientId = context.User.FindFirst(BrokerClaims.ClientId)?.Value;
-        if (!string.IsNullOrWhiteSpace(clientId) && await _reader.HoldsPermissionAsync(clientId, requirement.PermissionCode).ConfigureAwait(false))
+        if (string.IsNullOrWhiteSpace(clientId))
         {
+            return;
+        }
+
+        var standing = await _reader.GetStandingAsync(clientId, requirement.PermissionCode).ConfigureAwait(false);
+        if (standing.Status == ServiceAccountStatus.Granted)
+        {
+            if (context.Resource is HttpContext http && standing.ServiceAccountId is { } accountId)
+            {
+                http.Items[AuditHttpItems.ServiceAccountId] = accountId;
+            }
+
             context.Succeed(requirement);
         }
     }
@@ -257,27 +274,115 @@ public static class BrokerAuthenticationExtensions
 
                 return Task.CompletedTask;
             },
-            OnAuthenticationFailed = context =>
+            OnAuthenticationFailed = async context =>
             {
                 Logger(context.HttpContext).LogWarning(
                     "Service token rejected for {Method} {Path} from {RemoteIp}: {Reason}.",
                     context.Request.Method, context.Request.Path, context.HttpContext.Connection.RemoteIpAddress, context.Exception.GetType().Name);
-                return Task.CompletedTask;
+                context.HttpContext.Items[AuditedKey] = true;
+                await AuditFailureAsync(context.HttpContext, ClassifyFailure(context.Request, context.Exception, options)).ConfigureAwait(false);
             },
-            OnChallenge = context =>
+            OnChallenge = async context =>
             {
                 Logger(context.HttpContext).LogWarning(
                     "Unauthenticated request challenged for {Method} {Path} from {RemoteIp}.",
                     context.Request.Method, context.Request.Path, context.HttpContext.Connection.RemoteIpAddress);
-                return Task.CompletedTask;
+
+                // A challenge that follows a failed token was audited by OnAuthenticationFailed already; this one is a request that sent no usable token.
+                if (!context.HttpContext.Items.ContainsKey(AuditedKey))
+                {
+                    context.HttpContext.Items[AuditedKey] = true;
+                    await AuditFailureAsync(context.HttpContext, BrokerAuthFailureReason.TokenMissing).ConfigureAwait(false);
+                }
             },
-            OnForbidden = context =>
+            OnForbidden = async context =>
             {
+                var clientId = context.HttpContext.User.FindFirst(BrokerClaims.ClientId)?.Value;
                 Logger(context.HttpContext).LogWarning(
                     "Authorization denied for {Method} {Path}: service client {ClientId} does not hold the required permission.",
-                    context.Request.Method, context.Request.Path, context.HttpContext.User.FindFirst(BrokerClaims.ClientId)?.Value ?? "(unknown)");
-                return Task.CompletedTask;
+                    context.Request.Method, context.Request.Path, clientId ?? "(unknown)");
+                context.HttpContext.Items[AuditedKey] = true;
+                await AuditFailureAsync(context.HttpContext, await ClassifyForbiddenAsync(context.HttpContext, clientId).ConfigureAwait(false)).ConfigureAwait(false);
             },
+        };
+    }
+
+    /// <summary>The HttpContext.Items key that marks a request whose authentication failure was already audited (so a challenge does not write a second row).</summary>
+    private const string AuditedKey = "broker.auth.audited";
+
+    /// <summary>Writes the authentication-failure audit event; never throws (a denial is always returned).</summary>
+    /// <param name="http">The request.</param>
+    /// <param name="reason">The classified reason.</param>
+    private static async Task AuditFailureAsync(HttpContext http, BrokerAuthFailureReason reason)
+    {
+        try
+        {
+            var trail = http.RequestServices.GetRequiredService<IBrokerAuditTrail>();
+            await trail.RecordAuthFailureAsync(reason, http.Request.Method, http.Request.Path.Value ?? string.Empty, http.RequestAborted).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger(http).LogError("A broker authentication failure could not be audited ({FailureType}).", ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Gives a failed token its audit reason code.</summary>
+    /// <param name="request">The request (its bearer token is peeked at, never logged).</param>
+    /// <param name="failure">The validation failure.</param>
+    /// <param name="options">The settings (the expected issuer).</param>
+    /// <returns>UserToken for a token that is not a service token, TokenExpired, WrongAudience, otherwise TokenInvalid.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the bearer token's UNVERIFIED payload (classification only; nothing is trusted from it): a readable token whose token_use is not "service" is a UserToken.
+    /// 2. Otherwise the validation exception decides: expired lifetime, wrong audience, or anything else (TokenInvalid).
+    /// </remarks>
+    private static BrokerAuthFailureReason ClassifyFailure(HttpRequest request, Exception failure, BrokerServiceAuthOptions options)
+    {
+        _ = options;
+        var header = request.Headers.Authorization.ToString();
+        if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var peeked = new JsonWebTokenHandler().ReadJsonWebToken(header["Bearer ".Length..].Trim());
+                if (!peeked.TryGetPayloadValue<string>(BrokerClaims.TokenUse, out var use) || !string.Equals(use, BrokerClaims.ServiceTokenUse, StringComparison.Ordinal))
+                {
+                    return BrokerAuthFailureReason.UserToken;
+                }
+            }
+            catch (Exception)
+            {
+                return BrokerAuthFailureReason.TokenInvalid;
+            }
+        }
+
+        return failure switch
+        {
+            SecurityTokenExpiredException => BrokerAuthFailureReason.TokenExpired,
+            SecurityTokenInvalidAudienceException => BrokerAuthFailureReason.WrongAudience,
+            _ => BrokerAuthFailureReason.TokenInvalid,
+        };
+    }
+
+    /// <summary>Gives a 403 its audit reason code from the service account's standing for the route's permission.</summary>
+    /// <param name="http">The request.</param>
+    /// <param name="clientId">The validated client id.</param>
+    /// <returns>AccountUnknown, AccountInactive or PermissionMissing.</returns>
+    private static async Task<BrokerAuthFailureReason> ClassifyForbiddenAsync(HttpContext http, string? clientId)
+    {
+        var policy = http.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>()?.Policy;
+        var permission = policy == BrokerPolicies.Revoke ? BrokerPermissions.Revoke : BrokerPermissions.Lease;
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            return BrokerAuthFailureReason.AccountUnknown;
+        }
+
+        var standing = await http.RequestServices.GetRequiredService<IServicePrincipalReader>().GetStandingAsync(clientId, permission, http.RequestAborted).ConfigureAwait(false);
+        return standing.Status switch
+        {
+            ServiceAccountStatus.Unknown => BrokerAuthFailureReason.AccountUnknown,
+            ServiceAccountStatus.Inactive => BrokerAuthFailureReason.AccountInactive,
+            _ => BrokerAuthFailureReason.PermissionMissing,
         };
     }
 
@@ -344,15 +449,19 @@ public sealed class BrokerKeySetRefresher : BackgroundService
     private readonly BrokerServiceAuthOptions _options;
     private readonly ISecretStore? _store;
     private readonly ILogger<BrokerKeySetRefresher> _logger;
+    private readonly ISecretAuditSink? _audit;
     private SecretPemKeySet? _last;
+    private string? _lastRefusedVersion;
 
     /// <summary>Creates the refresher.</summary>
     /// <param name="keys">The live public key set.</param>
     /// <param name="options">The settings (refresh interval).</param>
     /// <param name="logger">The logger (outcomes and exception type names only).</param>
     /// <param name="store">The Broker's secret store, when it has one.</param>
-    public BrokerKeySetRefresher(ServicePublicKeySet keys, BrokerServiceAuthOptions options, ILogger<BrokerKeySetRefresher> logger, ISecretStore? store = null)
+    /// <param name="audit">The optional audit sink: an accepted new key set and a refused one are reported by secret NAME and fixed reason (a refusal once per version).</param>
+    public BrokerKeySetRefresher(ServicePublicKeySet keys, BrokerServiceAuthOptions options, ILogger<BrokerKeySetRefresher> logger, ISecretStore? store = null, ISecretAuditSink? audit = null)
     {
+        _audit = audit;
         _keys = keys;
         _options = options;
         _logger = logger;
@@ -390,6 +499,35 @@ public sealed class BrokerKeySetRefresher : BackgroundService
         }
     }
 
+    /// <summary>Reports a refusal to the audit sink once per refused version (the refresh repeats on an interval).</summary>
+    /// <param name="version">The refused version label (compared only; never reported).</param>
+    /// <param name="reasonCode">The fixed reason code.</param>
+    private void ReportRefusal(string version, string reasonCode)
+    {
+        if (_lastRefusedVersion == version)
+        {
+            return;
+        }
+
+        _lastRefusedVersion = version;
+        Report(SecretAuditKind.RefreshRefused, reasonCode);
+    }
+
+    /// <summary>Reports one event for the Runner public key by its logical name; a sink failure is swallowed.</summary>
+    /// <param name="kind">What happened.</param>
+    /// <param name="reasonCode">The reason code for a refusal.</param>
+    private void Report(SecretAuditKind kind, string? reasonCode)
+    {
+        try
+        {
+            _audit?.Record(new SecretAuditEvent(kind, SecretNames.RunnerPublicKey.Value, reasonCode));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("The secret audit sink failed ({Failure}).", ex.GetType().Name);
+        }
+    }
+
     /// <summary>Reads the public key set from the store and applies it when acceptable.</summary>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <remarks>
@@ -412,6 +550,7 @@ public sealed class BrokerKeySetRefresher : BackgroundService
             if (!ServicePublicKeySet.CanLoad(set))
             {
                 _logger.LogWarning("The service public key set in the secret store cannot be loaded; the previous keys stay in use.");
+                ReportRefusal(set.Version, "CannotLoad");
                 return;
             }
 
@@ -419,11 +558,18 @@ public sealed class BrokerKeySetRefresher : BackgroundService
             if (refusal != KeySetRefusal.None)
             {
                 _logger.LogWarning("A refreshed service public key set was refused ({Refusal}); the previous keys stay in use.", refusal);
+                ReportRefusal(set.Version, refusal.ToString());
                 return;
             }
 
             _keys.Apply(set);
+            var changed = _last is null || _last.Version != set.Version;
             _last = set;
+            _lastRefusedVersion = null;
+            if (changed)
+            {
+                Report(SecretAuditKind.RefreshAccepted, null);
+            }
         }
         catch (SecretNotFoundException)
         {

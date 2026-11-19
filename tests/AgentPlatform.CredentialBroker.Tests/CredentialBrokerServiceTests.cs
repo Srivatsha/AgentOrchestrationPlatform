@@ -43,8 +43,9 @@ public sealed class CredentialBrokerServiceTests
         FakeSecretBackend backend,
         FakeAuditLogger audit,
         FakeLeaseStore? leases = null,
-        CredentialBrokerPolicyOptions? options = null) =>
-        new(evaluator, backend, leases ?? new FakeLeaseStore(), audit, options ?? new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
+        CredentialBrokerPolicyOptions? options = null,
+        FakeBrokerAuditTrail? trail = null) =>
+        new(evaluator, backend, leases ?? new FakeLeaseStore(), audit, trail ?? new FakeBrokerAuditTrail(), options ?? new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
 
     /// <summary>
     /// The retry-storm scenario: many concurrent RequestAsync calls against a policy evaluator

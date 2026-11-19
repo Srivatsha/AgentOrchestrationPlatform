@@ -47,6 +47,9 @@ public sealed record TokenSpec(Guid TenantId)
 
     /// <summary>When true the token is signed with a freshly generated RSA key the Broker does not trust.</summary>
     public bool ForeignKey { get; init; }
+
+    /// <summary>The signed host claim (the signer's asserted machine name); null omits the claim.</summary>
+    public string? Host { get; init; }
 }
 
 /// <summary>A stand-in for the Runner's key pair, with helpers to configure a Broker host and mint tokens.</summary>
@@ -79,6 +82,10 @@ public static class ServiceTokens
             new("token_use", spec.TokenUse),
             new("jti", Guid.NewGuid().ToString()),
         };
+        if (spec.Host is not null)
+        {
+            claims.Add(new Claim("host", spec.Host));
+        }
 
         if (spec.Algorithm == "none")
         {
