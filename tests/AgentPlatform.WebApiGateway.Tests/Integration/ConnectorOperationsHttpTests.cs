@@ -61,8 +61,8 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Equal(0, http.GetProperty("plannedOperations").GetInt32());
         var browser = Find("BrowserAutomation");
         Assert.Equal(34, browser.GetProperty("totalOperations").GetInt32());
-        Assert.Equal(0, browser.GetProperty("availableOperations").GetInt32());
-        Assert.Equal(34, browser.GetProperty("plannedOperations").GetInt32());
+        Assert.Contains(browser.GetProperty("availableOperations").GetInt32(), new[] { 0, 24 }); // 24 once a Runner with the Browser engine registered
+        Assert.Equal(34 - browser.GetProperty("availableOperations").GetInt32(), browser.GetProperty("plannedOperations").GetInt32());
         Assert.Contains(browser.GetProperty("platformFeatures").EnumerateArray().Select(f => f.GetString()), f => f == "Screenshot");
         Assert.Equal(2, Find("Slack").GetProperty("totalOperations").GetInt32());
         Assert.Equal(("HttpApi", "Builtin"), (http.GetProperty("engineType").GetString(), http.GetProperty("source").GetString()));
@@ -130,9 +130,9 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
 
         Assert.Equal(3, (await OperationsAsync(client, "BrowserAutomation", "?category=High%20risk")).GetArrayLength());
         Assert.Equal(3, (await OperationsAsync(client, "BrowserAutomation", "?category=high%20RISK")).GetArrayLength());
-        Assert.Equal(34, (await OperationsAsync(client, "BrowserAutomation", "?status=Planned")).GetArrayLength());
-        Assert.Equal(34, (await OperationsAsync(client, "BrowserAutomation", "?status=planned")).GetArrayLength());
-        Assert.Equal(0, (await OperationsAsync(client, "BrowserAutomation", "?status=Available")).GetArrayLength());
+        var planned = (await OperationsAsync(client, "BrowserAutomation", "?status=Planned")).GetArrayLength(); Assert.Contains(planned, new[] { 34, 10 });
+        Assert.Equal(planned, (await OperationsAsync(client, "BrowserAutomation", "?status=planned")).GetArrayLength());
+        Assert.Equal(34 - planned, (await OperationsAsync(client, "BrowserAutomation", "?status=Available")).GetArrayLength());
         Assert.Equal(1, (await OperationsAsync(client, "HttpApi", "?status=Available")).GetArrayLength());
         Assert.DoesNotContain((await OperationsAsync(client, "HttpApi", "?search=definition")).EnumerateArray(), o => o.GetProperty("operationKey").GetString() == "definition"); // an internal entry is not found by search either
         Assert.Equal(0, (await OperationsAsync(client, "HttpApi", "?status=Planned")).GetArrayLength());
