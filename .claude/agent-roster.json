@@ -2682,8 +2682,8 @@
       "name": "DevOps Dev (browser)",
       "type": "devops-agent",
       "chunk": "build-browser-engine",
-      "presence": "Online",
-      "status": "Needs Revision (cycle 1)",
+      "presence": "Offline",
+      "status": "Revision 1 done (re-review pending)",
       "startedAt": "2026-11-19T17:22:59.761Z"
     },
     {
@@ -2698,8 +2698,8 @@
       "name": "Security Engineer (browser)",
       "type": "security-agent",
       "chunk": "build-browser-engine",
-      "presence": "Offline",
-      "status": "Review done (2 blocking, 5 should-fix); re-review pending",
+      "presence": "Online",
+      "status": "In Progress (re-review)",
       "startedAt": "2026-11-19T18:04:21.125Z"
     },
     {
