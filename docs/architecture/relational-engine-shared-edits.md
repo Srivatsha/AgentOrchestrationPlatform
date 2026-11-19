@@ -37,3 +37,15 @@
 
 - `ConnectorManifestValidator` and the HTTP manifest models are untouched. A Relational definition is parsed by `RelationalManifestParser` (in `AgentPlatform.RelationalEngine.Application`). The Platform API's save, import and publish paths for definitions still validate with the HTTP validator and therefore cannot accept a Relational manifest yet: wiring the parser into those paths (a branch on `engine`) is a follow-up for the chunk that exposes Relational definitions in the Console, and it needs no connection.
 - No Platform API route, no migration (the Data Dev owns `Connectors_RelationalConnectionDetails` and the introspection-proposal place, E5), no status docs.
+
+## Data Dev (relational) additions
+
+Recorded by Data Dev (relational) on branch feat/data-relational. Nothing outside the engine's own projects, its test project and one migration was touched.
+
+| # | File | Edit |
+|---|---|---|
+| 15 | `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema/0049_Connectors_RelationalConnectionDetails.sql` | New migration, PROVISIONAL number (the file name is the only carrier, so taking the next free number at merge time is a rename; the script is idempotent). Adds `ref.RelationalEncryptModeCodes`, `ref.RelationalJobStatusCodes`, `connectors.RelationalConnectionDetails` (keyed tenant + connection + revision, frozen with the revision by triggers, no secret column) and `connectors.RelationalIntrospectionJobs` (E5: the place for the introspection proposal result). It reads `connectors.Connections` and `connectors.ConnectionRevisions` (0045) through their existing unique keys and alters neither. THROW numbers 50470-50473. Applied to `AgentPlatformRel` only. |
+| 16 | `src/RelationalEngine/AgentPlatform.RelationalEngine.Infrastructure/DependencyInjection/RelationalEngineServiceCollectionExtensions.cs` (own file) | The fail-closed validator default is now `AllowListStatementValidator`; the details reader is `SqlRelationalConnectionDetailsReader` (and `SqlRelationalJobResultStore` is registered) when `ConnectionStrings:AgentRunner` exists, else the not-configured reader stays. All with `TryAdd`, so a host can still replace them. No host composition file changed. |
+| 17 | `tests/AgentPlatform.RelationalEngine.Tests/Composition/RelationalCompositionTests.cs` (own test project) | The two stub-provider tests became "the SqlServer provider is registered and operational" and "the adapter refuses null requests" (the stub no longer exists). |
+
+Placement note (R40, owner scope): the SQL details reader and the job result store live in `AgentPlatform.RelationalEngine.SqlServer` (namespace `...SqlServer.Platform`), not in `AgentPlatform.RelationalEngine.Infrastructure`, because the architecture test `OnlySqlServerAdapterReferencesSqlClient` (and the brief) allow only the adapter project to reference the SQL driver. The Platform API still reaches no engine project.
