@@ -29,6 +29,14 @@
     },
     {
       "step": 3,
+      "label": "Platform-wide audit",
+      "chunks": [
+        "build-platform-audit"
+      ],
+      "note": "Owner: apply audit platform-wide. Moves every security-sensitive action onto the shared audit component from connector credentials. Can run alongside the connection wizard if no files are shared."
+    },
+    {
+      "step": 4,
       "label": "Connection wizard",
       "chunks": [
         "build-connection-wizard"
@@ -36,7 +44,7 @@
       "note": "One Add connection flow with product icons; REST and database first (owner: keep)."
     },
     {
-      "step": 4,
+      "step": 5,
       "label": "Relational engine (SQL Server first)",
       "chunks": [
         "build-data-engine-relational"
@@ -44,7 +52,7 @@
       "note": "AP milestone: SQL Server first, then PostgreSQL and Oracle."
     },
     {
-      "step": 5,
+      "step": 6,
       "label": "Email intake",
       "chunks": [
         "build-email-intake"
@@ -52,7 +60,7 @@
       "note": "PDF reading merged bb3d7c58. Email intake follows after the relational engine. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "Browser engine",
       "chunks": [
         "build-browser-engine"
@@ -60,7 +68,7 @@
       "note": "AP milestone: supplier portal downloads (owner: keep)."
     },
     {
-      "step": 7,
+      "step": 8,
       "label": "Agent contracts + starter agents (narrowed)",
       "chunks": [
         "build-agent-contracts",
@@ -69,7 +77,7 @@
       "note": "AP milestone: typed outputs; starter agents narrowed to Document Extractor, Validator, Summarizer first."
     },
     {
-      "step": 8,
+      "step": 9,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -77,7 +85,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 9,
+      "step": 10,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -87,7 +95,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 10,
+      "step": 11,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
