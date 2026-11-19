@@ -6,9 +6,9 @@ description: Tier 10 — one "Add connection" wizard for every connector type (T
 # Build: Connection Wizard
 
 ## Tier & order
-- Tier 10. **Order:** after `build-connector-credentials` (Test and Discover need real credentials), before the data engines, which plug into it.
-- Security depth: **threat note** (the sample-request probe and import by URL make outbound calls: Runner only, outbound rules, no redirects; one approval still requires a second person).
-- Run by the **Frontend Architect**. Builders: **UI Dev**, **Backend Dev**. **Security Engineer** and **QA Engineer**. At most two revision cycles.
+- Tier 10. **Order:** after `build-connector-credentials` (Test and Discover need real credentials). The relational engine (`build-data-engine-relational`, SQL Server) merged first, so this chunk also plugs it in (deliverable 8); the document, file and MCP engines plug in later.
+- Security depth: **threat model** (raised from a threat note on 2026-11-19: credentialed tests on Draft connections, the sample-request probe and import by URL make outbound calls with or near secrets: Runner only, outbound rules, no redirects; one approval still requires a second person).
+- Run by the **Frontend Architect**, with the **Security Architect** consulted on deliverables 7 and 8. Builders: **UI Dev**, **Backend Dev**, **Data Dev** (relational wiring). **Security Engineer** and **QA Engineer**. At most two revision cycles. The Architect may split the work into part A (wizard, REST, deliverable 7) and part B (deliverable 8) on the same branch.
 
 ## Source of truth: owner decision, 2026-11-18
 - The Definitions-then-Connections flow (create, version and publish a definition, then create and activate a connection) "feels too complicated". The owner approved the wizard wireframes shown in conversation.
@@ -33,6 +33,19 @@ description: Tier 10 — one "Add connection" wizard for every connector type (T
    - **Brand guidelines:** check each logo against its vendor's guidelines when it's added. Where use isn't permitted or is unclear, use a neutral icon (database cylinder, bucket, plug, node) with the product name.
    - **Accessibility:** icons are decorative (`aria-hidden`), with the name always shown as text; they work in light and dark themes.
    - **Report:** list each logo's source and the guideline checked.
+7. **Credentialed tests on Draft connections** (owner decision, 2026-11-19: "user should have the convenience to test if the connection works also before publishing"). Today a Draft revision is probed without its credential (`ConnectionTestWorker`, CC-F02). Change it so a Draft can be tested with its real credential, safely:
+   - **Allowed hosts per credential scope.** A credential scope gains a list of hosts (host and port, no wildcards beyond an explicit leading `*.` subdomain rule if the Security Architect allows it) that its secret may be sent to. Only a user with the credential-management permission (Admin) sets or changes the list; changing it is audited. Stored in the platform database, never in the vault path or the definition.
+   - **Draft test with credential** only when the Draft revision's target host (after URL normalisation and DNS resolution checks by the outbound rules at connect time) is on that scope's list. Otherwise the test runs **without** the credential, as today, and says in plain words: "This host is not allowed for credential <scope>; ask an Admin to allow it."
+   - **Guards:** Runner only, through the outbound allow-list; a read-only request (GET or HEAD; the operation the wizard marks as the test request); no redirects to another host; rate-limited per user and connection; the result shows status, timing and a short redacted preview, never the full payload or any secret; the caller must be allowed to use the scope in that project; every attempt writes an audit record through `IAuditWriter`, allowed and refused alike (reason codes, never the secret, token, vault path or key id).
+   - **Run time too:** at run time a credential is delivered only to a host on its scope's list (defence in depth for Active revisions). Existing scopes with no list keep today's behaviour for Active revisions only, until an Admin sets a list (show a "no allowed hosts set" warning on the scope); Drafts never get a credential for a scope without a list.
+   - Write-method calls still need an Active (approved) connection.
+   - Update `docs/architecture/threat-model-connector-credentials.md` (CC-F02 now superseded by host binding) and the Agent Hub help.
+8. **Relational (SQL Server) wiring**, the gaps left by `build-data-engine-relational` (see `docs/architecture/threat-models/relational-engine.md` §9 and its open conditions, and `docs/platform-status.md`):
+   - **Vault-delivered SQL login** behind `IDatabaseLoginSource`: the Runner leases the login from the Credential Broker (`database-login` placement, tenant-bound scope, audited delivery, revoke at step end), so integrated security stays Development only. Include a **run-less lease** for Test and introspection jobs, as the probe lease does for HTTP.
+   - **Authoring:** Relational connector definitions can be saved and published through the API and the wizard (today save and publish use the HTTP validator only); a **connection-details API** for server, database, port and encryption mode.
+   - **Wizard plug-in:** SQL Server Details form, Test (from the execution zone) and Discover (introspection proposing read operations), as deliverable 4 describes.
+   - **Security conditions before any non-Development host:** S1, the guard that keeps the engine off the platform's own database must compare the resolved server identity, not host text only; S2, `read_table` refuses `sys` and `INFORMATION_SCHEMA` objects directly; S3, the optional query cost guard (R22), built and on by default.
+   - Run the RelationalEngine suite as well as the touched suites.
 
 ## Definition of done
 - Tests:
@@ -43,11 +56,14 @@ description: Tier 10 — one "Add connection" wizard for every connector type (T
   - one transaction creates definition, version and revision;
   - one approval by a second person activates both, and the author is refused;
   - the Advanced tab shows the generated definition;
-  - existing definition-based connections and tools keep working.
+  - existing definition-based connections and tools keep working;
+  - a Draft test sends the credential only to a host on the scope's list, otherwise tests without it with the plain message; redirects and other hosts refused; only Admins change the list; every attempt audited;
+  - at run time no credential reaches a host off its scope's list;
+  - a SQL Server connection created in the wizard tests and discovers with a vault-delivered login, and a run reads through it; S1 to S3 have tests.
 - Full AgentRunner suite (merge rule) and touched suites; Console vitest; `npm run build`. Security Engineer threat note; QA review.
 
 ## Do not
-- Do not build database, file or MCP engines here (their own chunks plug in).
+- Do not build new database, file or MCP engines here (their own chunks plug in); wiring the existing relational engine is in scope.
 - Do not add a third-party UI library.
 
 ## Isolation

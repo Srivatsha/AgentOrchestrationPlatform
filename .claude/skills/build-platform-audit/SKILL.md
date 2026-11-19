@@ -29,6 +29,7 @@ description: Tier 10 — moves every security-sensitive action in the platform o
    - every 401/403 on user and service routes (rate-limited aggregation is allowed, per the threat note).
 2. **Existing tables:** bridge or migrate `CredentialAuditLog`, `ArtifactAccessLog` and `PromotionHistory` without breaking readers; document the choice.
 3. **Read access:** the Admin audit API filters by category, action, principal, project, outcome and time; CSV export for Admins (audited itself).
+   - **Field visibility (owner decision CC-F08, 2026-11-19):** tenant Admins see caller identity, caller IP and user agent (and the reported caller host for service callers), but **not** our own machine name, process, service version or internal endpoint details. Those stay in the store for platform operators only (a separate operator-level read, not a tenant persona). The API, the CSV export and any audit viewer screen apply this; a test proves a tenant Admin's response and export never contain them.
 4. **Architecture test:** every controller action or service method marked security-sensitive calls `IAuditWriter` (for example by an attribute plus a test that scans for it), so a new action cannot skip the audit.
 
 ## Definition of done
