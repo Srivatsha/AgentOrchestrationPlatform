@@ -153,6 +153,14 @@ public interface ICredentialHostListStore
     /// <returns>True when a row was deleted.</returns>
     Task<bool> DeleteAsync(Guid tenantId, Guid entryId, string? expectedRowVersion, CancellationToken cancellationToken);
 
+    /// <summary>Deletes an entry only while it is STILL Pending and was added before the cutoff (WA-F04): an entry approved after it was found as expired is left alone.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="entryId">The entry.</param>
+    /// <param name="cutoffUtc">The cutoff (UTC): only a row added before it is deleted.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when a row was deleted.</returns>
+    Task<bool> DeleteExpiredPendingAsync(Guid tenantId, Guid entryId, DateTime cutoffUtc, CancellationToken cancellationToken);
+
     /// <summary>Finds Pending entries added before <paramref name="cutoffUtc"/> (at most <paramref name="take"/>).</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cutoffUtc">The cutoff (UTC).</param>

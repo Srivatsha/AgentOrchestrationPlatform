@@ -256,11 +256,13 @@ public sealed class ConnectionService : IConnectionService
     /// 1. Require connectors.manage; tenant and requester come from the caller (never the body, C1).
     /// 2. The kind is reachability, testRequest or sampleRequest (else 400 TEST_KIND_INVALID); the method is GET (the default) or HEAD, else 400 TEST_METHOD_NOT_ALLOWED.
     ///    A sampleRequest names a pasted URL that must be under the Draft revision's base URL (400 SAMPLE_URL_NOT_UNDER_BASE_URL); only the path below it is kept, validated like a test path.
-    /// 3. For testRequest the path is required and must pass <see cref="TestRequestPathRule"/> including the manifest's credential parameter name (400 TEST_PATH_INVALID, no echo).
-    /// 4. The store inserts the Pending row under the connection lock and the tenant applock: one open test per connection (409), 10 per tenant per minute (429), plus 10 per
-    ///    requesting user per rolling 10 minutes and 20 per connection per rolling hour (429 TEST_RATE_LIMITED).
-    /// 5. Work out, for the audit only, whether the credential WILL be used (advisory host decision), then write the REQUIRED Granted audit record. If it cannot be written the Pending
-    ///    row is deleted and the call fails: nothing is applied. Every refusal above is audited Denied with its code (best effort) and thrown.
+    /// 3. For testRequest the path is required and must pass <see cref="TestRequestPathRule"/> including the manifest's credential parameter name (400 TEST_PATH_INVALID, no echo);
+    ///    when the connection's definition version cannot be read the path is refused too (WA-F05, fail closed). Every refusal is audited Denied with its code (best effort); a refused
+    ///    sample request also writes connectors.discovery.requested Denied, host only (WA-F06).
+    /// 4. Work out, for the audit only, whether the credential WILL be used (advisory host decision for the kind's purpose), then write the REQUIRED Granted audit record under a
+    ///    pre-generated test id BEFORE the row exists (WA-F09): if it cannot be written nothing is inserted.
+    /// 5. The store inserts the Pending row under the connection lock and the tenant applock: one open test per connection (409), 10 per tenant per minute (429), plus 10 per
+    ///    requesting user per rolling 10 minutes and 20 per connection per rolling hour (429 TEST_RATE_LIMITED); those refusals follow the Granted record with a Denied record.
     /// </remarks>
     public async Task<ConnectionTestRecord> RequestConnectionTestAsync(Guid connectionId, ConnectionTestRequest request, CancellationToken cancellationToken)
     {
@@ -275,7 +277,8 @@ public sealed class ConnectionService : IConnectionService
         string? method = null;
         string? path = null;
         string? refusal = null;
-        var revisionToTest = request.RevisionId;
+        string? sampleHost = null;
+        ConnectionDetail? detail = null;
         if (kind is null)
         {
             refusal = "TEST_KIND_INVALID";
@@ -284,53 +287,59 @@ public sealed class ConnectionService : IConnectionService
         {
             refusal = "TEST_METHOD_NOT_ALLOWED";
         }
-        else if (kind == "TestRequest")
+        else
         {
-            method = string.IsNullOrEmpty(request.Method) ? "GET" : request.Method.ToUpperInvariant();
-            var detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false);
-            var schema = detail is null ? null : await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
-            path = request.Path;
-            if (detail is not null && schema is not null && TestRequestPathRule.Check(path, CredentialParameterName(schema.ManifestJson)) is not null)
+            // One read serves every kind: the revision to test is resolved here (as the store resolves it) so the REQUIRED audit record can be written BEFORE any row is inserted (WA-F09).
+            detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+            if (kind == "TestRequest")
             {
-                refusal = TestRequestPathRule.InvalidCode;
-            }
-        }
-        else if (kind == "SampleRequest")
-        {
-            // build-connection-wizard W15: the pasted URL must be under the Draft revision's base URL; only the validated path and query below it is stored (never the URL).
-            method = string.IsNullOrEmpty(request.Method) ? "GET" : request.Method.ToUpperInvariant();
-            var detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
-            var revision = request.RevisionId is { } named
-                ? detail.Revisions.FirstOrDefault(r => r.RevisionId == named)
-                : detail.Revisions.FirstOrDefault(r => r.Status == "Draft") ?? detail.Revisions.FirstOrDefault(r => r.Status == "Active");
-            if (revision is null || revision.Status is not ("Draft" or "Active"))
-            {
-                throw new AgentCatalogNotFoundException();
-            }
-
-            revisionToTest = revision.RevisionId;
-            path = SampleUrlRule.Split(request.Url, revision.BaseUrl);
-            if (path is null)
-            {
-                refusal = SampleUrlRule.NotUnderBaseUrlCode;
-            }
-            else
-            {
+                method = string.IsNullOrEmpty(request.Method) ? "GET" : request.Method.ToUpperInvariant();
+                path = request.Path;
                 var schema = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
+                // WA-F05: with no readable definition version the path cannot be checked against the credential parameter name, so it is refused (fail closed).
                 if (schema is null || TestRequestPathRule.Check(path, CredentialParameterName(schema.ManifestJson)) is not null)
                 {
                     refusal = TestRequestPathRule.InvalidCode;
                 }
             }
-        }
-        else
-        {
-            method = string.IsNullOrEmpty(request.Method) ? null : request.Method.ToUpperInvariant();
+            else if (kind == "SampleRequest")
+            {
+                // build-connection-wizard W15: the pasted URL must be under the Draft revision's base URL; only the validated path and query below it is stored (never the URL).
+                method = string.IsNullOrEmpty(request.Method) ? "GET" : request.Method.ToUpperInvariant();
+                var sampleRevision = request.RevisionId is { } named
+                    ? detail.Revisions.FirstOrDefault(r => r.RevisionId == named)
+                    : detail.Revisions.FirstOrDefault(r => r.Status == "Draft") ?? detail.Revisions.FirstOrDefault(r => r.Status == "Active");
+                if (sampleRevision is null || sampleRevision.Status is not ("Draft" or "Active"))
+                {
+                    throw new AgentCatalogNotFoundException();
+                }
+
+                request = request with { RevisionId = sampleRevision.RevisionId };
+                sampleHost = HostOf(sampleRevision);
+                path = SampleUrlRule.Split(request.Url, sampleRevision.BaseUrl);
+                if (path is null)
+                {
+                    refusal = SampleUrlRule.NotUnderBaseUrlCode;
+                }
+                else
+                {
+                    var schema = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
+                    if (schema is null || TestRequestPathRule.Check(path, CredentialParameterName(schema.ManifestJson)) is not null)
+                    {
+                        refusal = TestRequestPathRule.InvalidCode;
+                    }
+                }
+            }
+            else
+            {
+                method = string.IsNullOrEmpty(request.Method) ? null : request.Method.ToUpperInvariant();
+            }
         }
 
         if (refusal is not null)
         {
             await AuditTestAsync(new ConnectorTestAuditEvent(false, refusal, tenantId, connectionId, request.RevisionId, null, request.Kind ?? string.Empty, null, null), required: false, cancellationToken).ConfigureAwait(false);
+            await DiscoveryDeniedAsync(kind, refusal, tenantId, connectionId, request.RevisionId, sampleHost, cancellationToken).ConfigureAwait(false);
             throw refusal == "TEST_METHOD_NOT_ALLOWED"
                 ? new AgentCatalogValidationException(refusal, "A test uses GET (the default) or HEAD only.")
                 : refusal == SampleUrlRule.NotUnderBaseUrlCode
@@ -342,40 +351,34 @@ public sealed class ConnectionService : IConnectionService
                         : new AgentCatalogValidationException(refusal, "The test kind must be reachability, testRequest or sampleRequest.");
         }
 
+        var revision = ResolveRevision(detail!, request.RevisionId);
+        var testId = Guid.NewGuid();
+        var (revisionState, expected) = await AdvisoryCredentialModeAsync(tenantId, revision, kind!, path, cancellationToken).ConfigureAwait(false);
+        // WA-F09: the REQUIRED Granted record is written BEFORE the row exists. If it cannot be written nothing is inserted; a crash after it can over-record, never under-record.
+        await AuditTestAsync(new ConnectorTestAuditEvent(true, null, tenantId, connectionId, revision.RevisionId, testId, kind!, revisionState, expected), required: true, cancellationToken).ConfigureAwait(false);
+        if (kind == "SampleRequest" && _discoveryAudit is not null)
+        {
+            // The sample request is also a DISCOVERY request: record it (kind, connection, test id, host and port only; never the path or query).
+            await _discoveryAudit.RecordAsync(
+                new WizardAuditEvent(WizardAuditAction.DiscoveryRequested, WizardAuditOutcome.Granted, null, tenantId, connectionId, revision.RevisionId, JobId: testId, Kind: "SampleRequest", Host: HostOf(revision)),
+                required: true, cancellationToken).ConfigureAwait(false);
+        }
+
         ConnectionTestRecord test;
         try
         {
-            test = await _store.InsertTestAsync(tenantId, userId, connectionId, revisionToTest, new ConnectionTestSpec(kind!, method, path), cancellationToken).ConfigureAwait(false);
+            test = await _store.InsertTestAsync(tenantId, userId, connectionId, revision.RevisionId, new ConnectionTestSpec(kind!, method, path, testId), cancellationToken).ConfigureAwait(false);
         }
         catch (ConnectorRateLimitedException ex)
         {
-            await AuditTestAsync(new ConnectorTestAuditEvent(false, ex.Code ?? "TEST_RATE_LIMITED", tenantId, connectionId, request.RevisionId, null, kind!, null, null), required: false, cancellationToken).ConfigureAwait(false);
+            await AuditTestAsync(new ConnectorTestAuditEvent(false, ex.Code ?? "TEST_RATE_LIMITED", tenantId, connectionId, revision.RevisionId, testId, kind!, null, null), required: false, cancellationToken).ConfigureAwait(false);
+            await DiscoveryDeniedAsync(kind, ex.Code ?? "TEST_RATE_LIMITED", tenantId, connectionId, revision.RevisionId, HostOf(revision), cancellationToken).ConfigureAwait(false);
             throw;
         }
         catch (AgentCatalogConflictException)
         {
-            await AuditTestAsync(new ConnectorTestAuditEvent(false, "TEST_ALREADY_OPEN", tenantId, connectionId, request.RevisionId, null, kind!, null, null), required: false, cancellationToken).ConfigureAwait(false);
-            throw;
-        }
-
-        var (revisionState, expected) = await AdvisoryCredentialModeAsync(tenantId, test, path, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await AuditTestAsync(new ConnectorTestAuditEvent(true, null, tenantId, connectionId, test.RevisionId, test.TestId, kind!, revisionState, expected), required: true, cancellationToken).ConfigureAwait(false);
-            if (kind == "SampleRequest" && _discoveryAudit is not null)
-            {
-                // The sample request is also a DISCOVERY request: record it (kind, connection, test id, host and port only; never the path or query).
-                var sampleRevision = await _store.FindRevisionAsync(tenantId, test.RevisionId, cancellationToken).ConfigureAwait(false);
-                var sampleHost = sampleRevision is not null && Uri.TryCreate(sampleRevision.BaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value?.Display : null;
-                await _discoveryAudit.RecordAsync(
-                    new WizardAuditEvent(WizardAuditAction.DiscoveryRequested, WizardAuditOutcome.Granted, null, tenantId, connectionId, test.RevisionId, JobId: test.TestId, Kind: "SampleRequest", Host: sampleHost),
-                    required: true, cancellationToken).ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The required record could not be written: nothing is applied, so the Pending row is removed (best effort) and the call fails.
-            await _store.DeletePendingTestAsync(tenantId, test.TestId, CancellationToken.None).ConfigureAwait(false);
+            await AuditTestAsync(new ConnectorTestAuditEvent(false, "TEST_ALREADY_OPEN", tenantId, connectionId, revision.RevisionId, testId, kind!, null, null), required: false, cancellationToken).ConfigureAwait(false);
+            await DiscoveryDeniedAsync(kind, "TEST_ALREADY_OPEN", tenantId, connectionId, revision.RevisionId, HostOf(revision), cancellationToken).ConfigureAwait(false);
             throw;
         }
 
@@ -383,7 +386,60 @@ public sealed class ConnectionService : IConnectionService
         return test;
     }
 
+    /// <summary>Picks the revision a test targets exactly as the store does: the one named (it must be Draft or Active), else the Active one, else the Draft.</summary>
+    /// <param name="detail">The connection with its revisions.</param>
+    /// <param name="named">The revision the caller named, or null.</param>
+    /// <returns>The revision to test.</returns>
+    /// <remarks>Steps: a named revision of another connection or one that does not exist is a not-found; one that is neither Draft nor Active is 400 REVISION_NOT_TESTABLE; with none named the Active revision wins over the Draft; with neither it is a not-found.</remarks>
+    private static ConnectionRevisionRecord ResolveRevision(ConnectionDetail detail, Guid? named)
+    {
+        if (named is { } id)
+        {
+            var found = detail.Revisions.FirstOrDefault(r => r.RevisionId == id) ?? throw new AgentCatalogNotFoundException();
+            return found.Status is "Draft" or "Active" ? found : throw new AgentCatalogValidationException("REVISION_NOT_TESTABLE", "Only a Draft or Active revision can be tested.");
+        }
+
+        return detail.Revisions.FirstOrDefault(r => r.Status == "Active") ?? detail.Revisions.FirstOrDefault(r => r.Status == "Draft") ?? throw new AgentCatalogNotFoundException();
+    }
+
+    /// <summary>The host and port of a revision's base URL as audit text, or null when it is not a URL.</summary>
+    /// <param name="revision">The revision.</param>
+    /// <returns>The normalised host and port, or null.</returns>
+    private static string? HostOf(ConnectionRevisionRecord revision) =>
+        Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value?.Display : null;
+
+    /// <summary>Writes connectors.discovery.requested Denied for a refused sample request (WA-F06): host only, never the path, query or URL.</summary>
+    /// <param name="kind">The test kind; nothing is written unless it is SampleRequest.</param>
+    /// <param name="code">The refusal code.</param>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="revisionId">The revision, when known.</param>
+    /// <param name="host">The host and port, when known.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task that completes when the best-effort record was attempted.</returns>
+    private async Task DiscoveryDeniedAsync(string? kind, string code, Guid tenantId, Guid connectionId, Guid? revisionId, string? host, CancellationToken cancellationToken)
+    {
+        if (kind != "SampleRequest" || _discoveryAudit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _discoveryAudit.RecordAsync(
+                new WizardAuditEvent(WizardAuditAction.DiscoveryRequested, WizardAuditOutcome.Denied, code, tenantId, connectionId, revisionId, Kind: "SampleRequest", Host: host), required: false, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("Connectors: a discovery audit record could not be written ({FailureType}); the refusal stands.", ex.GetType().Name);
+        }
+    }
+
     /// <summary>Writes the test-request audit record; a null audit seam refuses a REQUIRED write (a test request is never accepted unaudited) and ignores a best-effort one.</summary>
+    /// <param name="auditEvent">The facts.</param>
+    /// <param name="required">True: a failed write throws.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task that completes when the record is written.</returns>
     private async Task AuditTestAsync(ConnectorTestAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
     {
         if (_testAudit is null)
@@ -407,14 +463,8 @@ public sealed class ConnectionService : IConnectionService
     }
 
     /// <summary>The revision state and the credential mode the Runner is expected to use, for the audit record only (the Runner decides for real, and the Broker again).</summary>
-    private async Task<(string? RevisionState, string? Expected)> AdvisoryCredentialModeAsync(Guid tenantId, ConnectionTestRecord test, string? path, CancellationToken cancellationToken)
+    private async Task<(string? RevisionState, string? Expected)> AdvisoryCredentialModeAsync(Guid tenantId, ConnectionRevisionRecord revision, string kind, string? path, CancellationToken cancellationToken)
     {
-        var revision = await _store.FindRevisionAsync(tenantId, test.RevisionId, cancellationToken).ConfigureAwait(false);
-        if (revision is null)
-        {
-            return (null, null);
-        }
-
         if (revision.CredentialTargetType is null || revision.CredentialScopeName is null)
         {
             return (revision.Status, "NoScope");
@@ -428,8 +478,8 @@ public sealed class ConnectionService : IConnectionService
 
         var state = string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
         var decision = await _hostPolicy.EvaluateAsync(
-            new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, state, CredentialHostPurpose.ConnectionTest), cancellationToken).ConfigureAwait(false);
-        return (revision.Status, decision.MayDeliver ? "Used" : decision.Refusal == CredentialHostRefusal.NoListDraft ? "NoAllowedHosts" : "HostNotAllowed");
+            new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, state, kind switch { "SampleRequest" => CredentialHostPurpose.SampleRequest, "TestRequest" => CredentialHostPurpose.TestRequest, _ => CredentialHostPurpose.ConnectionTest }), cancellationToken).ConfigureAwait(false);
+        return (revision.Status, decision.MayDeliver ? "Used" : decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts" : "HostNotAllowed");
     }
 
     /// <summary>The name of the query parameter the manifest's credential occupies (apiKey in query placement), or null.</summary>

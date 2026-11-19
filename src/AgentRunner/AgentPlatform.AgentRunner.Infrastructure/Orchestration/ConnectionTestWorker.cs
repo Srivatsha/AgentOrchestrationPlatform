@@ -273,6 +273,12 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         }
 
         var auth = validation.Manifest.Auth;
+        // WA-F05: the Runner repeats the Platform API's path rule INCLUDING the credential parameter name (an apiKey in the query), before any credential can be leased.
+        if (readPreview && TestRequestPathRule.Check(claim.Path, string.Equals(auth.PlacementIn, "query", StringComparison.Ordinal) ? auth.PlacementName : null) is not null)
+        {
+            return new TestOutcome(CredentialPathFailed(), "NotNeeded");
+        }
+
         if (string.Equals(auth.Type, "none", StringComparison.Ordinal))
         {
             return await SendAsync(claim, revision, finalUrl, method, null, readPreview, "NotNeeded", cancellationToken).ConfigureAwait(false);
@@ -308,11 +314,17 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
                     new CredentialHostQuery(
                         claim.TenantId, revision.CredentialTargetType, revision.CredentialScopeName, host,
                         string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft,
-                        string.Equals(claim.Kind, "SampleRequest", StringComparison.Ordinal) ? CredentialHostPurpose.SampleRequest : CredentialHostPurpose.ConnectionTest),
+                        // WA-F02: SampleRequest and TestRequest never get a credential from an unbound scope, even on an Active revision; only Reachability keeps the legacy no-list behaviour.
+                        claim.Kind switch
+                        {
+                            "SampleRequest" => CredentialHostPurpose.SampleRequest,
+                            "TestRequest" => CredentialHostPurpose.TestRequest,
+                            _ => CredentialHostPurpose.ConnectionTest,
+                        }),
                     cancellationToken).ConfigureAwait(false);
         if (!decision.MayDeliver)
         {
-            var mode = decision.Refusal == CredentialHostRefusal.NoListDraft ? "NoAllowedHosts" : "HostNotAllowed";
+            var mode = decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts" : "HostNotAllowed";
             try
             {
                 await RecordDeliveryAsync(claim, detail, revision, null, false, decision.ReasonCode ?? "HostNotListed", placement, required: true, "Refused", host?.Display, cancellationToken).ConfigureAwait(false);

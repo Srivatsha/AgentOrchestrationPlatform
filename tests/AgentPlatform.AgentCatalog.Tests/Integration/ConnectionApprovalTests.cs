@@ -289,4 +289,87 @@ public sealed class ConnectionApprovalTests
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => otherMaker.Approvals.WithdrawAsync(submission.SubmissionId, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => otherMaker.Approvals.SubmitAsync(saved.ConnectionId, default));
     }
+
+    /// <summary>A live connection (approved by someone else), so the owned definition has a Published version and no Draft version or revision.</summary>
+    private static async Task<(Guid TenantId, WizardActor Maker, WizardSaveResult Saved, string Name)> LiveAsync()
+    {
+        var (tenant, maker, checker) = await NewTenantAsync();
+        var saved = await maker.Wizard.SaveDraftAsync(Save(), default);
+        var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+        var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
+        await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, EchoOf(view), default);
+        return (tenant, maker, saved, (await maker.Connections.GetAsync(saved.ConnectionId, default)).Connection.Name);
+    }
+
+    /// <summary>The published manifest of the live connection with its one operation moved to another path (new content for a Draft version).</summary>
+    private static async Task<string> ChangedManifestAsync(WizardActor actor, WizardSaveResult saved, string path) =>
+        (await actor.Definitions.GetVersionAsync(saved.DefinitionVersionId!.Value, default)).ManifestJson.Replace("\"/vendors\"", "\"" + path + "\"", StringComparison.Ordinal);
+
+    /// <summary>WA-F01: the person who INSERTED the owned Draft version through a path that bypasses the wizard (here the store, as the legacy draft save did) is a contributor: they cannot approve, in the service or in SQL, even though the connection had no Draft revision when they wrote it.</summary>
+    [Fact]
+    public async Task InsertedDraftVersionAuthor_Refused()
+    {
+        var (tenant, a, saved, name) = await LiveAsync();
+        var b = await AnotherAsync(a, CheckerCodes);
+        var store = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectorDefinitionStore(ConnectionString);
+        var insertedVersion = await store.SaveDraftAsync(tenant, saved.DefinitionId, b.UserId, await ChangedManifestAsync(a, saved, "/vendors-b"), default);
+        await a.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: name, operations: new[] { Operation("list_vendors", "/vendors-b") }), default);
+        var submission = await a.Approvals.SubmitAsync(saved.ConnectionId, default);
+        var (view, token) = await LoadAsync(b, submission.SubmissionId);
+        Assert.Equal(insertedVersion, submission.DefinitionVersionId);
+        Assert.Contains(b.UserId, view.Contributors);
+
+        await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => b.Approvals.ApproveAsync(submission.SubmissionId, token, EchoOf(view), default));
+
+        Assert.Contains(b.Audit.Events, e => e.Action == WizardAuditAction.Approved && e.Outcome == WizardAuditOutcome.Denied && e.ReasonCode == "MAKER_CHECKER" && e.SubmissionId == submission.SubmissionId);
+        var decide = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
+            "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;", ("@U", b.UserId), ("@S", submission.SubmissionId)));
+        Assert.Equal(50494, decide.Number);
+        await ExecAsync("UPDATE connectors.ConnectionRevisions SET Status = N'Superseded' WHERE ConnectionId = @C AND Status = N'Active';", ("@C", saved.ConnectionId)); // free the one-Active slot so the activation reaches the trigger
+        var activation = await Assert.ThrowsAsync<SqlException>(() => ConnectorFrameworkSupport.ActivateRevisionAsync(view.Submission.RevisionId, b.UserId));
+        Assert.Equal(50495, activation.Number);
+        Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", view.Submission.RevisionId)));
+        var outsider = await AnotherAsync(a, CheckerCodes);
+        await outsider.Approvals.ApproveAsync(submission.SubmissionId, token, EchoOf(view), default);
+        Assert.Equal("Published", await TextAsync("SELECT Status FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V;", ("@V", insertedVersion)));
+    }
+
+    /// <summary>WA-F01: every INSERT and UPDATE of an owned Draft version is recorded against the VERSION whether or not the connection has a Draft revision: two different writers, two rows, and none on the connection's revision contributors.</summary>
+    [Fact]
+    public async Task DraftVersionEditWithoutDraftRevision_Recorded()
+    {
+        var (tenant, a, saved, _) = await LiveAsync();
+        var b = await AnotherAsync(a, CheckerCodes);
+        var c = await AnotherAsync(a, CheckerCodes);
+        var store = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectorDefinitionStore(ConnectionString);
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionRevisions WHERE ConnectionId = @C AND Status = N'Draft';", ("@C", saved.ConnectionId)));
+
+        var inserted = await store.SaveDraftAsync(tenant, saved.DefinitionId, b.UserId, await ChangedManifestAsync(a, saved, "/vendors-b"), default);
+        var updated = await store.SaveDraftAsync(tenant, saved.DefinitionId, c.UserId, await ChangedManifestAsync(a, saved, "/vendors-c"), default);
+
+        Assert.Equal(inserted, updated);
+        Assert.Equal(2, await ScalarAsync("SELECT COUNT(*) FROM connectors.DefinitionDraftContributors WHERE DefinitionVersionId = @V AND UserId IN (@B, @C);", ("@V", inserted), ("@B", b.UserId), ("@C", c.UserId)));
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionDraftContributors WHERE ConnectionId = @C AND UserId IN (@B, @X);", ("@C", saved.ConnectionId), ("@B", b.UserId), ("@X", c.UserId)));
+        var manifestD = await ChangedManifestAsync(a, saved, "/vendors-d");
+        var again = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => a.Definitions.SaveDraftAsync(saved.DefinitionId, manifestD, default));
+        Assert.Equal("USE_CONNECTION_WIZARD", again.Code);
+    }
+
+    /// <summary>WA-F01: the version contributor check also holds in SQL when the DefinitionVersionId contributor row is the only link (direct UPDATE of the submission by a version contributor).</summary>
+    [Fact]
+    public async Task VersionContributorRow_BlocksTheSqlBackstopToo()
+    {
+        var (tenant, a, saved, name) = await LiveAsync();
+        var b = await AnotherAsync(a, CheckerCodes);
+        var store = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectorDefinitionStore(ConnectionString);
+        await store.SaveDraftAsync(tenant, saved.DefinitionId, b.UserId, await ChangedManifestAsync(a, saved, "/vendors-b"), default);
+        await a.Wizard.SaveDraftAsync(Save(connectionId: saved.ConnectionId, name: name, operations: new[] { Operation("list_vendors", "/vendors-b") }), default);
+        var submission = await a.Approvals.SubmitAsync(saved.ConnectionId, default);
+        await ExecAsync("DELETE FROM connectors.ConnectionDraftContributors WHERE RevisionId = @R AND UserId = @U;", ("@R", submission.RevisionId), ("@U", b.UserId));
+
+        var decide = await Assert.ThrowsAsync<SqlException>(() => ExecAsync(
+            "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;", ("@U", b.UserId), ("@S", submission.SubmissionId)));
+
+        Assert.Equal(50494, decide.Number);
+    }
 }

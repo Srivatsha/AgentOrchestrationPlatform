@@ -35,6 +35,12 @@ public sealed record SaveConnectorDraftHttpRequest(JsonElement? Manifest);
 public sealed record ConnectorImportHttpRequest(
     string? Content, JsonElement? Manifest, Guid? DefinitionId, string? Key, string? DisplayName, string? Description, string? IconKey);
 
+/// <summary>A preview-only file import (build-connection-wizard): the format and the file text; nothing is stored.</summary>
+/// <param name="Format">openapi, postman or manifest.</param>
+/// <param name="Content">The file text (at most 2 MiB).</param>
+/// <param name="Manifest">For a manifest preview only: the manifest as a JSON object instead of Content.</param>
+public sealed record ConnectorImportPreviewHttpRequest(string? Format, string? Content, JsonElement? Manifest);
+
 /// <summary>Create a connection with its first Draft revision.</summary>
 /// <param name="DefinitionId">The definition to bind.</param>
 /// <param name="Name">Tenant-unique name.</param>

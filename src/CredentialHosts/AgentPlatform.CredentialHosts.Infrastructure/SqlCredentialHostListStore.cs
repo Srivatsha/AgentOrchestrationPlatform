@@ -233,6 +233,19 @@ WHERE EntryId = @EntryId AND TenantId = @TenantId AND Status = N'Pending';";
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: one DELETE restricted to the caller's tenant, to Status Pending and to AddedAt before the cutoff, so a row approved or re-added in between is never removed (WA-F04); the row count says whether it went.</remarks>
+    public async Task<bool> DeleteExpiredPendingAsync(Guid tenantId, Guid entryId, DateTime cutoffUtc, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM security.CredentialScopeAllowedHosts WHERE EntryId = @EntryId AND TenantId = @TenantId AND Status = N'Pending' AND AddedAt < @Cutoff;";
+        command.Parameters.Add(new SqlParameter("@EntryId", SqlDbType.UniqueIdentifier) { Value = entryId });
+        command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
+        command.Parameters.Add(new SqlParameter("@Cutoff", SqlDbType.DateTime2) { Value = cutoffUtc });
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<CredentialHostEntryRecord>> FindExpiredPendingAsync(Guid tenantId, DateTime cutoffUtc, int take, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);

@@ -172,6 +172,18 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
         Ok(await _service.ImportManifestAsync(request.Content ?? ManifestText(request.Manifest) ?? string.Empty, Target(request), cancellationToken).ConfigureAwait(false)));
 
     /// <summary>
+    /// Previews a file import WITHOUT storing anything (the wizard's file import): the same importer and limits as the import routes above, then the proposal (manifest, connection hint, skipped
+    /// operations, warnings). No definition, version or job is created. Audited as a discovery request (kind ImportFile). 400 IMPORT_FORMAT_INVALID, IMPORT_TOO_LARGE, a parser code or MANIFEST_INVALID.
+    /// </summary>
+    /// <param name="request">The format (openapi, postman or manifest) and the file text.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("import/preview")]
+    [ImportBodyLimit]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> PreviewImport([FromBody] ConnectorImportPreviewHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
+        Ok(await _imports.PreviewFileAsync(request.Format ?? string.Empty, request.Content ?? ManifestText(request.Manifest) ?? string.Empty, cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>
     /// Queues an import of a spec BY URL for the Runner (this host never fetches). 202 with the Pending job. 400 IMPORT_URL_INVALID, IMPORT_URL_SIGNED (a signed or credentialed link) or IMPORT_FORMAT_INVALID;
     /// 409 IMPORT_ALREADY_OPEN; 429 IMPORT_RATE_LIMITED. Every request and refusal is audited (host only).
     /// </summary>

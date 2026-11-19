@@ -308,8 +308,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
         return new SubmissionView(
             submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision),
-            await CredentialLineAsync(tenantId, bundle.Revision, cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion);
+            await CredentialLineAsync(tenantId, bundle.Revision, cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
+            NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList());
     }
+
+    /// <summary>The display name of a person in a bundle, or "Unknown user" when the person is not a member of the tenant.</summary>
+    private static string NameOf(SubmissionBundle bundle, Guid userId) =>
+        bundle.PersonNames is not null && bundle.PersonNames.TryGetValue(userId, out var name) ? name : "Unknown user";
 
     /// <summary>The credential line: which host the credential would go to once the revision is Active, and whether the scope's allowed-hosts list permits it.</summary>
     private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, CancellationToken cancellationToken)

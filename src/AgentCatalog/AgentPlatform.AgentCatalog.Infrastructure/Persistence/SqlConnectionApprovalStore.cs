@@ -244,7 +244,7 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
     /// Steps:
     /// 1. The connection summary (with whether its definition is owned) and the revision; the Active revision when there is one.
     /// 2. The definition version: the one the submission names, or (a new submission) the definition's current Draft; the newest Published version for the diff.
-    /// 3. The contributors of the revision. With <paramref name="lock"/> the version rows are read WITH (UPDLOCK, HOLDLOCK).
+    /// 3. The contributors of the revision AND of the submitted definition version (WA-F01: whoever inserted or edited the version counts, with or without a Draft revision). With <paramref name="lock"/> the version rows are read WITH (UPDLOCK, HOLDLOCK).
     /// </remarks>
     private static async Task<SubmissionBundle?> LoadBundleAsync(
         SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid connectionId, Guid revisionId, SubmissionRecord? submission, bool @lock, CancellationToken cancellationToken)
@@ -308,7 +308,11 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
 
         var contributors = new List<Guid>();
         await using (var list = SqlCatalogSupport.Command(
-            connection, transaction, "SELECT UserId FROM connectors.ConnectionDraftContributors WHERE RevisionId = @R AND TenantId = @T;", ("@R", revisionId), ("@T", tenantId)))
+            connection, transaction,
+            @"SELECT UserId FROM connectors.ConnectionDraftContributors WHERE RevisionId = @R AND TenantId = @T
+              UNION
+              SELECT UserId FROM connectors.DefinitionDraftContributors WHERE DefinitionVersionId = @V AND TenantId = @T;",
+            ("@R", revisionId), ("@T", tenantId), ("@V", draftVersionId)))
         await using (var reader = await list.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -317,7 +321,26 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
             }
         }
 
-        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned);
+        // Display names (never e-mail) of the submitter and contributors, only for users who belong to this tenant.
+        var ids = contributors.ToList();
+        if (submission is not null)
+        {
+            ids.Add(submission.SubmittedBy);
+        }
+
+        var names = new Dictionary<Guid, string>();
+        foreach (var id in ids.Distinct())
+        {
+            await using var nameCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT u.DisplayName FROM tenancy.Users u INNER JOIN tenancy.TenantUsers tu ON tu.UserId = u.UserId WHERE u.UserId = @U AND tu.TenantId = @T;", ("@U", id), ("@T", tenantId));
+            if (await nameCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string display)
+            {
+                names[id] = display;
+            }
+        }
+
+        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names);
     }
 
     /// <summary>Reads one submission of the tenant.</summary>

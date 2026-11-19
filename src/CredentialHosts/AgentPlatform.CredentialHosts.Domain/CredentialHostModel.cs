@@ -27,10 +27,10 @@ public enum CredentialRevisionState
 /// <summary>Why the credential is wanted (audit and the unbound-scope rule differ by purpose).</summary>
 public enum CredentialHostPurpose
 {
-    /// <summary>A "Test connection" probe by the Runner.</summary>
+    /// <summary>A "Test connection" reachability probe by the Runner (kind Reachability). A scope with no list keeps today's behaviour for an Active revision (legacy allow).</summary>
     ConnectionTest = 0,
 
-    /// <summary>The wizard's sample request.</summary>
+    /// <summary>The wizard's sample request. A scope with no list NEVER delivers for this purpose (WA-F02: a new capability, nothing to stay compatible with).</summary>
     SampleRequest = 1,
 
     /// <summary>A database introspection job.</summary>
@@ -41,6 +41,9 @@ public enum CredentialHostPurpose
 
     /// <summary>The browser engine typing a secret into a page. A scope with no list NEVER delivers for this purpose.</summary>
     BrowserSecureText = 4,
+
+    /// <summary>The wizard's credentialed test request (kind TestRequest: a GET or HEAD of a path under the base URL). A scope with no list NEVER delivers for this purpose (WA-F02).</summary>
+    TestRequest = 5,
 }
 
 /// <summary>The outcome class of a host decision.</summary>

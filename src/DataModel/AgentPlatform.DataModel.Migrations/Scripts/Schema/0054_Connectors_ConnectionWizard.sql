@@ -7,6 +7,8 @@
 --                                          behaviour: its own publish route, its own activation route). Set once (NULL to a connection of the same definition and tenant), never changed.
 --   connectors.ConnectionDraftContributors every user who saved any part of a Draft revision (the revision row itself, the wizard save, the owned definition's Draft version). The
 --                                          approver of a connection must not appear here (5.5 point 3). Filled by triggers, so a legacy-route save is recorded too.
+--   connectors.DefinitionDraftContributors every user who INSERTED or UPDATED a Draft version of an OWNED definition, whether or not the connection has a Draft revision (WA-F01). The approval
+--                                          refuses anyone listed for the submitted definition version as well as anyone listed for the submitted revision. Filled by an AFTER INSERT, UPDATE trigger.
 --   connectors.ConnectionSubmissions       one approval request per connection: the Draft revision, the owned definition's Draft version (NULL when the definition did not change),
 --                                          the SHA-256 of the manifest and of the revision content as submitted, the submitter and the decision. At most one Pending per connection.
 --                                          Any later save of the Draft revision or of the owned Draft version marks a Pending submission Superseded (trigger).
@@ -20,8 +22,8 @@
 -- (Status, DecidedBy, DecidedAt) on submissions. runner_restrictions: DENY INSERT and DELETE on SpecImportJobs, DENY INSERT, UPDATE, DELETE on submissions and contributors (the Runner
 -- reads at most). platform_api_restrictions: DENY UPDATE on the Runner-owned result columns of SpecImportJobs (the Platform API never writes a proposal: it reads one).
 --
--- THROW numbers 50490-50497 are used here. Idempotent: OBJECT_ID and name guards, CREATE OR ALTER TRIGGER.
--- REVERSE: DROP TABLE connectors.SpecImportJobs; DROP TABLE connectors.ConnectionSubmissions; DROP TABLE connectors.ConnectionDraftContributors;
+-- THROW numbers 50490-50497 are used here. (WA-F01 revision: the table DefinitionDraftContributors and the wider triggers 50494/50495 were added in place; this script is unmerged and idempotent.) Idempotent: OBJECT_ID and name guards, CREATE OR ALTER TRIGGER.
+-- REVERSE: DROP TABLE connectors.DefinitionDraftContributors; DROP TABLE connectors.SpecImportJobs; DROP TABLE connectors.ConnectionSubmissions; DROP TABLE connectors.ConnectionDraftContributors;
 --          DROP TRIGGER connectors.TR_ConnectionRevisions_Wizard; DROP TRIGGER connectors.TR_ConnectorDefinitionVersions_Wizard; DROP TRIGGER connectors.TR_ConnectorDefinitions_OwnerGuard;
 --          ALTER TABLE connectors.ConnectorDefinitions DROP COLUMN OwnerConnectionId (after dropping its index and foreign key).
 
@@ -41,6 +43,22 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_ConnectorDefinitions_
     EXEC (N'CREATE UNIQUE INDEX UX_ConnectorDefinitions_OwnerConnection ON connectors.ConnectorDefinitions (OwnerConnectionId) WHERE OwnerConnectionId IS NOT NULL');
 GO
 
+-- ===================================================================================================================
+-- connectors.DefinitionDraftContributors (WA-F01)
+-- ===================================================================================================================
+IF OBJECT_ID(N'connectors.DefinitionDraftContributors', N'U') IS NULL
+BEGIN
+    CREATE TABLE connectors.DefinitionDraftContributors (
+        TenantId            UNIQUEIDENTIFIER NOT NULL,
+        DefinitionId        UNIQUEIDENTIFIER NOT NULL,
+        DefinitionVersionId UNIQUEIDENTIFIER NOT NULL CONSTRAINT FK_DefinitionDraftContributors_Version REFERENCES connectors.ConnectorDefinitionVersions (DefinitionVersionId) ON DELETE CASCADE,
+        UserId              UNIQUEIDENTIFIER NOT NULL CONSTRAINT FK_DefinitionDraftContributors_User REFERENCES tenancy.Users (UserId),
+        FirstSavedAt        DATETIME2        NOT NULL CONSTRAINT DF_DefinitionDraftContributors_At DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT PK_DefinitionDraftContributors PRIMARY KEY (DefinitionVersionId, UserId)
+    );
+END
+GO
+
 -- The owner is set once, from NULL, to a connection of the same tenant whose definition is THIS definition; it never changes or clears.
 CREATE OR ALTER TRIGGER connectors.TR_ConnectorDefinitions_OwnerGuard
 ON connectors.ConnectorDefinitions
@@ -57,6 +75,16 @@ BEGIN
                WHERE i.OwnerConnectionId IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM connectors.Connections c WHERE c.ConnectionId = i.OwnerConnectionId AND c.TenantId = i.TenantId AND c.DefinitionId = i.DefinitionId))
         THROW 50491, 'connectors.ConnectorDefinitions: the owner connection must be a connection of this tenant that binds this definition.', 1;
+
+    -- WA-F01: when a definition BECOMES owned (owner NULL to set), whoever authored its current Draft version is recorded as a contributor to that version (it was written before the owner was set).
+    -- Only the rows whose owner changed are read, so ordinary definition inserts and updates do not scan the versions table.
+    INSERT INTO connectors.DefinitionDraftContributors (TenantId, DefinitionId, DefinitionVersionId, UserId)
+    SELECT v.TenantId, v.DefinitionId, v.DefinitionVersionId, v.AuthoredBy
+    FROM inserted i
+    INNER JOIN deleted d ON d.DefinitionId = i.DefinitionId AND d.OwnerConnectionId IS NULL
+    INNER JOIN connectors.ConnectorDefinitionVersions v ON v.DefinitionId = i.DefinitionId AND v.Status = N'Draft'
+    WHERE i.OwnerConnectionId IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM connectors.DefinitionDraftContributors c WHERE c.DefinitionVersionId = v.DefinitionVersionId AND c.UserId = v.AuthoredBy);
 END;
 GO
 
@@ -141,7 +169,8 @@ BEGIN
 
     IF EXISTS (SELECT 1 FROM inserted i
                WHERE i.Status = N'Approved'
-                 AND EXISTS (SELECT 1 FROM connectors.ConnectionDraftContributors c WHERE c.RevisionId = i.RevisionId AND c.UserId = i.DecidedBy))
+                 AND (EXISTS (SELECT 1 FROM connectors.ConnectionDraftContributors c WHERE c.RevisionId = i.RevisionId AND c.UserId = i.DecidedBy)
+                      OR EXISTS (SELECT 1 FROM connectors.DefinitionDraftContributors v WHERE v.DefinitionVersionId = i.DefinitionVersionId AND v.UserId = i.DecidedBy)))
         THROW 50494, 'connectors.ConnectionSubmissions: a contributor to the connection cannot approve it.', 1;
 END;
 GO
@@ -174,33 +203,51 @@ BEGIN
     -- Backstop of the one-approval rule: the activator of a revision cannot be one of its contributors.
     IF EXISTS (SELECT 1 FROM inserted i INNER JOIN deleted d ON d.RevisionId = i.RevisionId
                WHERE i.Status = N'Active' AND d.Status = N'Draft' AND i.ActivatedBy IS NOT NULL
-                 AND EXISTS (SELECT 1 FROM connectors.ConnectionDraftContributors c WHERE c.RevisionId = i.RevisionId AND c.UserId = i.ActivatedBy))
-        THROW 50495, 'connectors.ConnectionRevisions: a contributor to the revision cannot activate it.', 1;
+                 AND (EXISTS (SELECT 1 FROM connectors.ConnectionDraftContributors c WHERE c.RevisionId = i.RevisionId AND c.UserId = i.ActivatedBy)
+                      OR EXISTS (SELECT 1 FROM connectors.ConnectionSubmissions s
+                                 INNER JOIN connectors.DefinitionDraftContributors v ON v.DefinitionVersionId = s.DefinitionVersionId
+                                 WHERE s.RevisionId = i.RevisionId AND s.Status = N'Pending' AND v.UserId = i.ActivatedBy)))
+        THROW 50495, 'connectors.ConnectionRevisions: a contributor to the revision or to its submitted definition version cannot activate it.', 1;
 END;
 GO
 
 CREATE OR ALTER TRIGGER connectors.TR_ConnectorDefinitionVersions_Wizard
 ON connectors.ConnectorDefinitionVersions
-AFTER UPDATE
+AFTER INSERT, UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
 
-    -- A save of the Draft of an OWNED definition counts as a contribution to the owner connection's Draft revision, and supersedes a Pending submission that names this version.
-    INSERT INTO connectors.ConnectionDraftContributors (TenantId, ConnectionId, RevisionId, UserId)
-    SELECT DISTINCT i.TenantId, d.OwnerConnectionId, r.RevisionId, i.AuthoredBy
-    FROM inserted i
-    INNER JOIN deleted o ON o.DefinitionVersionId = i.DefinitionVersionId
-    INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = i.DefinitionId AND d.OwnerConnectionId IS NOT NULL
-    INNER JOIN connectors.ConnectionRevisions r ON r.ConnectionId = d.OwnerConnectionId AND r.Status = N'Draft'
-    WHERE i.Status = N'Draft' AND o.Status = N'Draft'
-      AND NOT EXISTS (SELECT 1 FROM connectors.ConnectionDraftContributors c WHERE c.RevisionId = r.RevisionId AND c.UserId = i.AuthoredBy);
+    -- Cheap exit for the common case: no Draft of an OWNED definition is written (the legacy and test paths insert and update versions of unowned definitions all the time).
+    IF EXISTS (SELECT 1 FROM inserted i
+               INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = i.DefinitionId
+               WHERE i.Status = N'Draft' AND d.OwnerConnectionId IS NOT NULL)
+    BEGIN
+        -- WA-F01: EVERY insert or update of a Draft version of an OWNED definition records its author against the version, whether or not the connection has a Draft revision.
+        INSERT INTO connectors.DefinitionDraftContributors (TenantId, DefinitionId, DefinitionVersionId, UserId)
+        SELECT DISTINCT i.TenantId, i.DefinitionId, i.DefinitionVersionId, i.AuthoredBy
+        FROM inserted i
+        INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = i.DefinitionId AND d.OwnerConnectionId IS NOT NULL
+        WHERE i.Status = N'Draft'
+          AND NOT EXISTS (SELECT 1 FROM connectors.DefinitionDraftContributors c WHERE c.DefinitionVersionId = i.DefinitionVersionId AND c.UserId = i.AuthoredBy);
 
-    UPDATE s SET Status = N'Superseded', DecidedBy = s.SubmittedBy, DecidedAt = SYSUTCDATETIME()
-    FROM connectors.ConnectionSubmissions s
-    INNER JOIN inserted i ON i.DefinitionVersionId = s.DefinitionVersionId
-    INNER JOIN deleted o ON o.DefinitionVersionId = i.DefinitionVersionId
-    WHERE s.Status = N'Pending' AND i.Status = N'Draft' AND o.Status = N'Draft';
+        -- It also counts as a contribution to the owner connection's Draft revision when there is one.
+        INSERT INTO connectors.ConnectionDraftContributors (TenantId, ConnectionId, RevisionId, UserId)
+        SELECT DISTINCT i.TenantId, d.OwnerConnectionId, r.RevisionId, i.AuthoredBy
+        FROM inserted i
+        INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = i.DefinitionId AND d.OwnerConnectionId IS NOT NULL
+        INNER JOIN connectors.ConnectionRevisions r ON r.ConnectionId = d.OwnerConnectionId AND r.Status = N'Draft'
+        WHERE i.Status = N'Draft'
+          AND NOT EXISTS (SELECT 1 FROM connectors.ConnectionDraftContributors c WHERE c.RevisionId = r.RevisionId AND c.UserId = i.AuthoredBy);
+    END
+
+    -- A save of the Draft (Draft stays Draft) supersedes a Pending submission that names this version (updates only; nothing names a version that was just inserted).
+    IF EXISTS (SELECT 1 FROM deleted)
+        UPDATE s SET Status = N'Superseded', DecidedBy = s.SubmittedBy, DecidedAt = SYSUTCDATETIME()
+        FROM connectors.ConnectionSubmissions s
+        INNER JOIN inserted i ON i.DefinitionVersionId = s.DefinitionVersionId
+        INNER JOIN deleted o ON o.DefinitionVersionId = i.DefinitionVersionId
+        WHERE s.Status = N'Pending' AND i.Status = N'Draft' AND o.Status = N'Draft';
 END;
 GO
 
@@ -264,6 +311,7 @@ GO
 IF DATABASE_PRINCIPAL_ID(N'app_role') IS NOT NULL
 BEGIN
     GRANT SELECT, INSERT ON connectors.ConnectionDraftContributors TO app_role;
+    GRANT SELECT, INSERT ON connectors.DefinitionDraftContributors TO app_role;
     GRANT SELECT, INSERT ON connectors.ConnectionSubmissions TO app_role;
     GRANT UPDATE ON connectors.ConnectionSubmissions (Status, DecidedBy, DecidedAt) TO app_role;
     GRANT SELECT, INSERT, DELETE ON connectors.SpecImportJobs TO app_role;
@@ -276,6 +324,7 @@ IF DATABASE_PRINCIPAL_ID(N'runner_restrictions') IS NOT NULL
 BEGIN
     DENY INSERT, UPDATE, DELETE ON connectors.ConnectionSubmissions TO runner_restrictions;
     DENY INSERT, UPDATE, DELETE ON connectors.ConnectionDraftContributors TO runner_restrictions;
+    DENY INSERT, UPDATE, DELETE ON connectors.DefinitionDraftContributors TO runner_restrictions;
     DENY INSERT, DELETE ON connectors.SpecImportJobs TO runner_restrictions;
 END
 GO

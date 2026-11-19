@@ -246,3 +246,38 @@ public sealed class ConnectionTypeCatalog
     private static ConnectionTypeCard Available(ConnectionTypeDescriptor d) =>
         new(d.TypeKey, d.DisplayName, d.Group, d.IconKey, "available", d.Engine, d.Provider, d.FormSchema, d.Test, d.Discover);
 }
+
+/// <summary>Display helpers of the connection list: the type key of a connection and the "target" text (never a secret, path, query or user name).</summary>
+public static class ConnectionTypeKeys
+{
+    /// <summary>The type key for a definition's engine and provider.</summary>
+    /// <param name="engine">The engine type (HttpApi, Relational).</param>
+    /// <param name="provider">The provider (generic, SqlServer).</param>
+    /// <returns>rest-api for HttpApi, sql-server for Relational with SqlServer, otherwise the engine name in lower case.</returns>
+    public static string For(string engine, string provider) =>
+        string.Equals(engine, "HttpApi", StringComparison.Ordinal) ? "rest-api"
+        : string.Equals(engine, "Relational", StringComparison.Ordinal) && string.Equals(provider, "SqlServer", StringComparison.Ordinal) ? "sql-server"
+        : engine.ToLowerInvariant();
+
+    /// <summary>The host of a base URL for display: the lower-case host, with the port only when it is not the scheme's default.</summary>
+    /// <param name="baseUrl">The base URL, or null.</param>
+    /// <returns>The host text, or null when the text is not an absolute URL.</returns>
+    /// <remarks>Steps: parse as an absolute URI; take the host (IPv6 in brackets) and add ":port" only when the URI's port is not the scheme default. The path, query and any user info are never read.</remarks>
+    public static string? HostTarget(string? baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+        {
+            return null;
+        }
+
+        var host = uri.HostNameType == UriHostNameType.IPv6 ? "[" + uri.Host.Trim('[', ']') + "]" : uri.Host;
+        return uri.IsDefaultPort ? host : host + ":" + uri.Port;
+    }
+
+    /// <summary>The display text of a database target: server[:port]/database (1433 is the SQL Server default and is omitted).</summary>
+    /// <param name="server">The server name.</param>
+    /// <param name="port">The port.</param>
+    /// <param name="database">The database name.</param>
+    /// <returns>The display text.</returns>
+    public static string DatabaseTarget(string server, int port, string database) => (port == 1433 ? server : server + ":" + port) + "/" + database;
+}

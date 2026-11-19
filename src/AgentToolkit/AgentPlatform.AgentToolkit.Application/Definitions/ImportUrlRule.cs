@@ -108,9 +108,22 @@ public static class ImportUrlRule
             ? (uri.IsDefaultPort ? uri.IdnHost : uri.IdnHost + ":" + uri.Port)
             : null;
 
-    /// <summary>True when the query carries a signature or token marker, a secret-like name, or a secret-shaped value.</summary>
+    /// <summary>True when the query carries a signature or token marker, a secret-like name, or a secret-shaped value, or when a PATH segment is secret-shaped (WA-F07: pre-signed path styles).</summary>
+    /// <param name="uri">The parsed URL.</param>
+    /// <returns>True when the link looks signed or credentialed.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Every path segment is URL-decoded and scanned with the platform's secret-like content rule as a value (JWTs, cloud access keys, connection-string passwords and the like).
+    /// 2. The query names are checked against the signature markers and the secret-like name rule; the query values are scanned as values.
+    /// </remarks>
     private static bool IsSigned(Uri uri)
     {
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Unescape).ToList();
+        if (segments.Count > 0 && SecretLikeContent.FindPaths(JsonSerializer.Serialize(segments)).Count > 0)
+        {
+            return true;
+        }
+
         var query = uri.Query.TrimStart('?');
         if (query.Length == 0)
         {
@@ -139,6 +152,9 @@ public static class ImportUrlRule
         return SecretLikeContent.FindPaths(new StringBuilder().Append(JsonSerializer.Serialize(values)).ToString()).Count > 0;
     }
 
+    /// <summary>URL-decodes a segment or query part; text that is not valid percent-encoding is returned unchanged.</summary>
+    /// <param name="text">The raw part.</param>
+    /// <returns>The decoded text.</returns>
     private static string Unescape(string text)
     {
         try

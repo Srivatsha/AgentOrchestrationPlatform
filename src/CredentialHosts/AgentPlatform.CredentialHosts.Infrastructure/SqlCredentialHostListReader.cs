@@ -30,7 +30,8 @@ public sealed class SqlCredentialHostListReader : ICredentialHostListReader
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. One batch, two result sets: the binding row (exists or not) and the scope's Active entries (never Pending).
+    /// 1. One batch, two result sets: the binding row (exists or not) and the scope's Active entries (never Pending). Target type and scope name are compared with an EXPLICIT
+    ///    case-insensitive collation (WA-F03), like the Broker's vault path that lower-cases both, so a different deployment collation can never read a case variant of a bound pair as unbound.
     /// 2. No binding row is an UNBOUND scope (null). Otherwise normalise every stored entry with the target type's rules; an entry that fails is dropped (never matched).
     /// </remarks>
     public async Task<CredentialHostList?> ReadAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
@@ -39,9 +40,10 @@ public sealed class SqlCredentialHostListReader : ICredentialHostListReader
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = @"
-SELECT 1 FROM security.CredentialScopeHostBindings WHERE TenantId = @TenantId AND TargetType = @TargetType AND ScopeName = @ScopeName;
+SELECT 1 FROM security.CredentialScopeHostBindings
+WHERE TenantId = @TenantId AND TargetType COLLATE Latin1_General_CI_AS = @TargetType AND ScopeName COLLATE Latin1_General_CI_AS = @ScopeName;
 SELECT EntryId, HostPattern, Port FROM security.CredentialScopeAllowedHosts
-WHERE TenantId = @TenantId AND TargetType = @TargetType AND ScopeName = @ScopeName AND Status = N'Active';";
+WHERE TenantId = @TenantId AND TargetType COLLATE Latin1_General_CI_AS = @TargetType AND ScopeName COLLATE Latin1_General_CI_AS = @ScopeName AND Status = N'Active';";
         command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
         command.Parameters.Add(new SqlParameter("@TargetType", SqlDbType.NVarChar, 50) { Value = targetType });
         command.Parameters.Add(new SqlParameter("@ScopeName", SqlDbType.NVarChar, 100) { Value = scopeName });

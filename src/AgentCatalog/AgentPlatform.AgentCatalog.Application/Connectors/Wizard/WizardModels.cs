@@ -85,9 +85,16 @@ public sealed record SubmissionRecord(
 /// <param name="PublishedVersion">The owned definition's newest Published version, or null.</param>
 /// <param name="Contributors">Every user who saved any part of the Draft revision.</param>
 /// <param name="DefinitionOwned">True when the connection's definition is owned by this connection.</param>
+/// <param name="PersonNames">Display names (never e-mail addresses) of the submitter and the contributors who belong to the caller's tenant, by user id; null when not read.</param>
 public sealed record SubmissionBundle(
     SubmissionRecord? Submission, ConnectionSummary Connection, ConnectionRevisionRecord Revision, ConnectionRevisionRecord? ActiveRevision,
-    DefinitionVersionRecord? DraftVersion, DefinitionVersionRecord? PublishedVersion, IReadOnlyList<Guid> Contributors, bool DefinitionOwned);
+    DefinitionVersionRecord? DraftVersion, DefinitionVersionRecord? PublishedVersion, IReadOnlyList<Guid> Contributors, bool DefinitionOwned,
+    IReadOnlyDictionary<Guid, string>? PersonNames = null);
+
+/// <summary>A person in the approver's view: the user id and the display name.</summary>
+/// <param name="UserId">The user id.</param>
+/// <param name="DisplayName">The display name; "Unknown user" when the person is no longer in the tenant.</param>
+public sealed record PersonRef(Guid UserId, string DisplayName);
 
 /// <summary>The hashes of a bundle's content.</summary>
 /// <param name="ManifestSha256">Of the manifest in force after approval.</param>
@@ -161,9 +168,12 @@ public sealed record CredentialLine(string? Scope, string? Host, string HostStat
 /// <param name="ManifestSha256">The manifest hash the approver must echo.</param>
 /// <param name="RevisionSha256">The revision hash the approver must echo.</param>
 /// <param name="RevisionRowVersion">The Draft revision's token (the If-Match of the approval).</param>
+/// <param name="SubmitterName">The submitter's display name.</param>
+/// <param name="ContributorNames">The same people as <paramref name="Contributors"/>, in the same order, with display names.</param>
 public sealed record SubmissionView(
     SubmissionRecord Submission, bool ChangedSinceSubmitted, DefinitionDiff Definition, IReadOnlyList<RevisionChange> Revision, CredentialLine Credential,
-    IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion);
+    IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion,
+    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null);
 
 /// <summary>What the approver sends back: the two hashes of what they were shown.</summary>
 /// <param name="ManifestSha256">The manifest hash.</param>
@@ -257,8 +267,8 @@ public sealed record SpecImportJobView(
 /// <summary>Persistence of import jobs (the Platform API inserts and reads; the Runner claims and completes).</summary>
 public interface ISpecImportStore
 {
-    /// <summary>Inserts a Pending job after the limits: one open job per user (conflict), 10 per user per 10 minutes and 30 per tenant per hour (rate limited). Also deletes rows older than 24 hours and stale open rows.</summary>
-    Task<Guid> InsertAsync(Guid tenantId, Guid userId, SpecImportRequest request, CancellationToken cancellationToken);
+    /// <summary>Inserts a Pending job under the id the service already audited (WA-F09: the required audit record is written before the row exists) after the limits: one open job per user (conflict), 10 per user per 10 minutes and 30 per tenant per hour (rate limited). Also deletes rows older than 24 hours and stale open rows.</summary>
+    Task<Guid> InsertAsync(Guid tenantId, Guid userId, SpecImportRequest request, Guid jobId, CancellationToken cancellationToken);
 
     /// <summary>Reads a job of the tenant AND requester (a job of another user is the same not-found), or null.</summary>
     Task<SpecImportJobView?> FindAsync(Guid tenantId, Guid userId, Guid jobId, CancellationToken cancellationToken);

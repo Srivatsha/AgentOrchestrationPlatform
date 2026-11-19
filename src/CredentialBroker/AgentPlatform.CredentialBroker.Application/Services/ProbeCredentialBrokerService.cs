@@ -113,7 +113,14 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         }
 
         var host = Uri.TryCreate(test.RevisionBaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value : null;
-        var purpose = test.Kind == "SampleRequest" ? CredentialHostPurpose.SampleRequest : CredentialHostPurpose.ConnectionTest;
+        // WA-F02: SampleRequest and TestRequest are new capabilities: a scope with no allowed-hosts list never delivers for them, even on an Active revision (decision table row 4).
+        // Only the Reachability probe keeps the legacy no-list behaviour for an Active revision.
+        var purpose = test.Kind switch
+        {
+            "SampleRequest" => CredentialHostPurpose.SampleRequest,
+            "TestRequest" => CredentialHostPurpose.TestRequest,
+            _ => CredentialHostPurpose.ConnectionTest,
+        };
         var decision = host is null
             ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
             : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenant.Value, scope.TargetType, scope.ScopeName, host, revisionState, purpose), CancellationToken.None).ConfigureAwait(false);

@@ -253,7 +253,12 @@ public sealed class CredentialHostListService : ICredentialHostListService
             foreach (var expired in await _store.FindExpiredPendingAsync(tenantId, cutoff, 50, cancellationToken).ConfigureAwait(false))
             {
                 await _audit.RecordAsync(Event(CredentialHostAuditAction.Removed, CredentialHostAuditOutcome.Granted, "EXPIRED", tenantId, expired.TargetType, expired.ScopeName, expired.EntryId, expired.Pattern), required: true, cancellationToken).ConfigureAwait(false);
-                await _store.DeleteAsync(tenantId, expired.EntryId, null, cancellationToken).ConfigureAwait(false);
+                // WA-F04: delete only while the row is still Pending and older than the cutoff. An entry approved in between stays; the record just written is then followed by an Error record
+                // so the trail never claims a removal that did not happen.
+                if (!await _store.DeleteExpiredPendingAsync(tenantId, expired.EntryId, cutoff, cancellationToken).ConfigureAwait(false))
+                {
+                    await ErrorAsync(CredentialHostAuditAction.Removed, "NOT_EXPIRED", tenantId, expired.TargetType, expired.ScopeName, expired.EntryId, expired.Pattern).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

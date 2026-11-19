@@ -7,6 +7,7 @@
 // The test request only inserts a Pending row of ids: this store never reaches a data source (C27). Parameterized SQL only.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using Microsoft.Data.SqlClient;
 
@@ -352,7 +353,7 @@ public sealed class SqlConnectionStore : IConnectionStore
                 }
             }
 
-            var testId = Guid.NewGuid();
+            var testId = spec.TestId ?? Guid.NewGuid();
             await using (var insert = SqlCatalogSupport.Command(
                 connection, transaction,
                 "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Kind, RequestMethod, RequestPath) VALUES (@I, @T, @C, @R, @U, @K, @M, @P);",
@@ -455,26 +456,50 @@ public sealed class SqlConnectionStore : IConnectionStore
     }
 
     /// <summary>Reads connection summaries matching a constant WHERE fragment (the tenant filter is always applied).</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="extraWhere">A constant SQL fragment starting with AND (never caller text).</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="parameters">The parameters of the statement.</param>
+    /// <returns>The summaries ordered by name.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. One statement joins the definition (engine, provider, owner), picks the connection's newest Active-else-Draft revision, its relational details when present, and counts the
+    ///    non-archived tools whose versions are pinned to the connection (tenant filtered on the tool).
+    /// 2. In code: the type key comes from engine and provider; the target is the base URL's host (port only when not the scheme default) or server[:port]/database. Nothing else of the URL or details is shown.
+    /// </remarks>
     private static async Task<IReadOnlyList<ConnectionSummary>> ReadSummariesAsync(
         SqlConnection connection, string extraWhere, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
         await using var command = SqlCatalogSupport.Command(
             connection, null,
             @"SELECT c.ConnectionId, c.DefinitionId, d.[Key], c.Name, c.Description, c.ActiveRevisionId, c.CreatedAt, c.ArchivedAt, c.[RowVersion],
-                     CASE WHEN d.OwnerConnectionId = c.ConnectionId THEN 1 ELSE 0 END
+                     CASE WHEN d.OwnerConnectionId = c.ConnectionId THEN 1 ELSE 0 END,
+                     d.EngineType, d.Provider, rv.BaseUrl, rd.ServerName, rd.Port, rd.DatabaseName,
+                     (SELECT COUNT(DISTINCT t.ToolId) FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
+                      WHERE tv.ConnectionId = c.ConnectionId AND t.TenantId = c.TenantId AND t.ArchivedAt IS NULL)
               FROM connectors.Connections c
               INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = c.DefinitionId AND d.TenantId = c.TenantId
+              OUTER APPLY (SELECT TOP 1 r.RevisionId, r.BaseUrl FROM connectors.ConnectionRevisions r
+                           WHERE r.ConnectionId = c.ConnectionId AND r.TenantId = c.TenantId AND r.Status IN (N'Active', N'Draft')
+                           ORDER BY CASE r.Status WHEN N'Active' THEN 0 ELSE 1 END, r.RevisionNumber DESC) rv
+              LEFT JOIN connectors.RelationalConnectionDetails rd ON rd.RevisionId = rv.RevisionId AND rd.ConnectionId = c.ConnectionId AND rd.TenantId = c.TenantId
               WHERE c.TenantId = @T" + extraWhere + " ORDER BY c.Name;",
             parameters);
         var list = new List<ConnectionSummary>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            var engine = reader.GetString(10);
+            var target = reader.IsDBNull(13)
+                ? ConnectionTypeKeys.HostTarget(reader.IsDBNull(12) ? null : reader.GetString(12))
+                : ConnectionTypeKeys.DatabaseTarget(reader.GetString(13), reader.GetInt32(14), reader.GetString(15));
             list.Add(new ConnectionSummary(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetGuid(5),
-                reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8), reader.GetInt32(9) == 1));
+                reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8), reader.GetInt32(9) == 1,
+                ConnectionTypeKeys.For(engine, reader.GetString(11)), target, reader.GetInt32(16)));
         }
 
         return list;
     }
 }
+

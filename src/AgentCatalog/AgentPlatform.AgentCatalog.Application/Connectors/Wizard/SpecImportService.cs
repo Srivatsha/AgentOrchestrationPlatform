@@ -24,6 +24,9 @@ public interface ISpecImportService
 
     /// <summary>Turns a Completed job's proposal into a Draft definition version as the requester, then removes the job. Needs connectors.manage.</summary>
     Task<ConnectorImportResult> AcceptAsync(Guid jobId, ImportTarget target, CancellationToken cancellationToken);
+
+    /// <summary>Parses an OpenAPI, Postman or manifest file and returns the proposal, storing nothing (the wizard's file import). Audited as a discovery request. Needs connectors.manage.</summary>
+    Task<ConnectorImportPreview> PreviewFileAsync(string format, string content, CancellationToken cancellationToken);
 }
 
 /// <summary>Implements <see cref="ISpecImportService"/>.</summary>
@@ -64,8 +67,8 @@ public sealed class SpecImportService : ISpecImportService
     /// 1. Require connectors.manage; the format is openapi or postman (400 IMPORT_FORMAT_INVALID).
     /// 2. The URL rule: https, no userinfo or fragment, the platform's allowed port and host, and NO signed or credentialed link (400 IMPORT_URL_INVALID or IMPORT_URL_SIGNED). Each refusal is audited Denied with its code and the host only.
     /// 3. A named connection must be in the caller's tenant (same not-found).
-    /// 4. The store inserts the Pending row under the limits (one open per user 409, 10 per user per 10 minutes and 30 per tenant per hour 429).
-    /// 5. Write the REQUIRED audit record (kind ImportByUrl, host only); if it cannot be written the row is deleted and the call fails.
+    /// 4. Write the REQUIRED Granted audit record (kind ImportByUrl, host only) under a pre-generated job id BEFORE any row exists (WA-F09); if it cannot be written nothing is inserted.
+    /// 5. The store inserts the Pending row under that id and the limits (one open per user 409, 10 per user per 10 minutes and 30 per tenant per hour 429); a limit refusal follows the Granted record with a Denied record.
     /// </remarks>
     public async Task<SpecImportJobView> RequestAsync(SpecImportRequest request, CancellationToken cancellationToken)
     {
@@ -95,24 +98,16 @@ public sealed class SpecImportService : ISpecImportService
             throw new AgentCatalogNotFoundException();
         }
 
-        Guid jobId;
+        // WA-F09: the REQUIRED Granted record is written BEFORE the row exists, under the id the row will carry. If it cannot be written nothing is inserted; a crash after it can over-record, never leave an unaudited row.
+        var jobId = Guid.NewGuid();
+        await AuditAsync(Event(true, null, tenantId, request.ConnectionId, jobId, host), required: true, cancellationToken).ConfigureAwait(false);
         try
         {
-            jobId = await _store.InsertAsync(tenantId, userId, request, cancellationToken).ConfigureAwait(false);
+            await _store.InsertAsync(tenantId, userId, request, jobId, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ConnectorRateLimitedException or AgentCatalogConflictException)
         {
-            await AuditAsync(Event(false, ex is ConnectorRateLimitedException ? "IMPORT_RATE_LIMITED" : "IMPORT_ALREADY_OPEN", tenantId, request.ConnectionId, null, host), required: false, cancellationToken).ConfigureAwait(false);
-            throw;
-        }
-
-        try
-        {
-            await AuditAsync(Event(true, null, tenantId, request.ConnectionId, jobId, host), required: true, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            await _store.DeleteAsync(tenantId, userId, jobId, CancellationToken.None).ConfigureAwait(false);
+            await AuditAsync(Event(false, ex is ConnectorRateLimitedException ? "IMPORT_RATE_LIMITED" : "IMPORT_ALREADY_OPEN", tenantId, request.ConnectionId, jobId, host), required: false, cancellationToken).ConfigureAwait(false);
             throw;
         }
 
@@ -151,6 +146,33 @@ public sealed class SpecImportService : ISpecImportService
             Skipped = job.Skipped,
             Warnings = job.Warnings,
         };
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require connectors.manage. Write the REQUIRED Granted discovery record (kind ImportFile; no host, no content) before anything is parsed; if it cannot be written nothing happens.
+    /// 2. Run the same importer and limits as a file import through the definition service, WITHOUT saving: nothing is persisted.
+    /// 3. A refusal (format, size, parser or validator) is followed by a best-effort Denied discovery record with its code and then thrown.
+    /// </remarks>
+    public async Task<ConnectorImportPreview> PreviewFileAsync(string format, string content, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        var previewId = Guid.NewGuid();
+        await AuditAsync(
+            new WizardAuditEvent(WizardAuditAction.DiscoveryRequested, WizardAuditOutcome.Granted, null, tenantId, JobId: previewId, Kind: "ImportFile"), required: true, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var preview = await _definitions.PreviewImportAsync(format, content, cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Connection wizard: file import preview {PreviewId} for {UserId} in tenant {TenantId} ({Skipped} operations skipped).", previewId, userId, tenantId, preview.Skipped.Count);
+            return preview;
+        }
+        catch (AgentCatalogValidationException ex)
+        {
+            await AuditAsync(
+                new WizardAuditEvent(WizardAuditAction.DiscoveryRequested, WizardAuditOutcome.Denied, ex.Code ?? "IMPORT_INVALID", tenantId, JobId: previewId, Kind: "ImportFile"), required: false, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static WizardAuditEvent Event(bool granted, string? code, Guid tenantId, Guid? connectionId, Guid? jobId, string? host) =>

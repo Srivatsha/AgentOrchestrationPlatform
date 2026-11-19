@@ -59,6 +59,12 @@ public interface IConnectorDefinitionService
 
     /// <summary>Imports a platform manifest (JSON) as a Draft; ids, tenant, status and authors in the file are ignored. Needs connectors.manage.</summary>
     Task<ConnectorImportResult> ImportManifestAsync(string content, ImportTarget target, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// build-connection-wizard: parses and validates an OpenAPI, Postman or manifest file with the same importer and limits as the imports above and returns the proposal, storing NOTHING
+    /// (no definition, no version). Needs connectors.manage.
+    /// </summary>
+    Task<ConnectorImportPreview> PreviewImportAsync(string format, string content, CancellationToken cancellationToken);
 }
 
 /// <summary>Implements <see cref="IConnectorDefinitionService"/> over the store, the shared validator and the importers.</summary>
@@ -155,6 +161,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var detail = await _store.FindAsync(tenantId, definitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        RefuseOwned(detail.Definition);
         await ValidateOrThrowAsync(manifestJson, detail.Definition.Engine, detail.Definition.Provider, cancellationToken).ConfigureAwait(false);
         var versionId = await _store.SaveDraftAsync(tenantId, definitionId, userId, manifestJson, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Connectors: draft {DefinitionVersionId} of definition {DefinitionId} saved by {UserId} in tenant {TenantId}.", versionId, definitionId, userId, tenantId);
@@ -250,17 +257,24 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     public Task<ConnectorImportResult> ImportManifestAsync(string content, ImportTarget target, CancellationToken cancellationToken) =>
         ImportAsync(content, target, FromManifestFile, cancellationToken);
 
-    /// <summary>Runs one import end to end: parse offline, validate, then save a Draft whose author is the importer.</summary>
+    /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Require connectors.manage; refuse content above 2 MiB of text.
-    /// 2. Convert with the offline parser (refusals become 400 with the parser's code).
-    /// 3. Validate the converted manifest with the shared validator; a failing draft is not saved and its errors are returned.
-    /// 4. Save into the existing definition (engine and provider must match) or create a new one (key required); the importer becomes the author.
+    /// 1. Require connectors.manage; the format is openapi, postman or manifest (400 IMPORT_FORMAT_INVALID); refuse content above 2 MiB of text (400 IMPORT_TOO_LARGE).
+    /// 2. Convert with the same offline parser an import uses (refusals become 400 with the parser's code).
+    /// 3. Validate the converted manifest with the shared validator as a NEW definition would be (a failing proposal is refused with its masked errors).
+    /// 4. Return the manifest, the connection hint, the skipped operations and the warnings. Nothing is written: no definition, no version, no job.
     /// </remarks>
-    private async Task<ConnectorImportResult> ImportAsync(string content, ImportTarget target, Func<string, ImportConversion> convert, CancellationToken cancellationToken)
+    public async Task<ConnectorImportPreview> PreviewImportAsync(string format, string content, CancellationToken cancellationToken)
     {
-        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        Func<string, ImportConversion> convert = (format ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "openapi" => _importer.FromOpenApi,
+            "postman" => _importer.FromPostman,
+            "manifest" => FromManifestFile,
+            _ => throw new AgentCatalogValidationException("IMPORT_FORMAT_INVALID", "The format must be openapi, postman or manifest."),
+        };
         if (string.IsNullOrWhiteSpace(content) || content.Length > IConnectorImporter.MaxContentCharacters)
         {
             throw new AgentCatalogValidationException("IMPORT_TOO_LARGE", "The import content must be present and at most 2 MiB.");
@@ -276,10 +290,42 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
             throw new AgentCatalogValidationException(ex.Code, ex.Message);
         }
 
+        await ValidateOrThrowAsync(conversion.ManifestJson, null, null, cancellationToken).ConfigureAwait(false);
+        return new ConnectorImportPreview(
+            conversion.ManifestJson, new ConnectionHint(conversion.ServerUrl, conversion.AuthType), conversion.Skipped.Select(s => new ImportSkipped(s.Name, s.Reason)).ToList(), conversion.Warnings);
+    }
+
+    /// <summary>Runs one import end to end: parse offline, validate, then save a Draft whose author is the importer.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require connectors.manage; refuse content above 2 MiB of text.
+    /// 2. A target definition is looked up and a definition the wizard OWNS is refused before anything is parsed (409 USE_CONNECTION_WIZARD, WA-F01).
+    /// 3. Convert with the offline parser (refusals become 400 with the parser's code); validate the converted manifest with the shared validator; a failing draft is not saved and its errors are returned.
+    /// 4. Save into the existing definition (engine and provider must match) or create a new one (key required); the importer becomes the author.
+    /// </remarks>
+    private async Task<ConnectorImportResult> ImportAsync(string content, ImportTarget target, Func<string, ImportConversion> convert, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(content) || content.Length > IConnectorImporter.MaxContentCharacters)
+        {
+            throw new AgentCatalogValidationException("IMPORT_TOO_LARGE", "The import content must be present and at most 2 MiB.");
+        }
+
         DefinitionSummary? existing = null;
         if (target.DefinitionId is { } definitionId)
         {
             existing = (await _store.FindAsync(tenantId, definitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException()).Definition;
+            RefuseOwned(existing);
+        }
+
+        ImportConversion conversion;
+        try
+        {
+            conversion = convert(content);
+        }
+        catch (ImportRefusedException ex)
+        {
+            throw new AgentCatalogValidationException(ex.Code, ex.Message);
         }
 
         await ValidateOrThrowAsync(conversion.ManifestJson, existing?.Engine, existing?.Provider, cancellationToken).ConfigureAwait(false);
@@ -315,6 +361,22 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
         return new ConnectorImportResult(
             resultDefinitionId, versionId, version.RowVersion, new ConnectionHint(conversion.ServerUrl, conversion.AuthType),
             conversion.Skipped.Select(s => new ImportSkipped(s.Name, s.Reason)).ToList(), conversion.Warnings);
+    }
+
+    /// <summary>Refuses a legacy draft write into a definition the connection wizard owns (WA-F01): the wizard save is the only writer of an owned definition's Draft.</summary>
+    /// <param name="definition">The definition the legacy route targets.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. A definition with an owner connection is generated by the wizard and approved together with its connection, so a legacy save, file import or import-by-URL accept into it would
+    ///    let an author later approve their own content.
+    /// 2. Throw 409 USE_CONNECTION_WIZARD with fixed text; nothing is written.
+    /// </remarks>
+    private static void RefuseOwned(DefinitionSummary definition)
+    {
+        if (definition.OwnerConnectionId is not null)
+        {
+            throw new AgentCatalogConflictException("USE_CONNECTION_WIZARD", "This definition belongs to a connection: change it in the connection wizard, not through the definition routes.");
+        }
     }
 
     /// <summary>Reads a platform manifest file for import: JSON only, identity and lifecycle properties dropped (C1, D12).</summary>

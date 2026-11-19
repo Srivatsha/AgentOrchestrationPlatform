@@ -29,9 +29,9 @@ public sealed class SqlSpecImportStore : ISpecImportStore
     /// 1. Take the tenant's applock (held to commit) so the counts below and the insert are one step per tenant.
     /// 2. Delete rows older than 24 hours and open rows older than 5 minutes (the Runner would have expired them).
     /// 3. An open job of this user is a conflict; 10 per user in 10 minutes or 30 per tenant in an hour is rate limited (429, code IMPORT_RATE_LIMITED).
-    /// 4. Insert the Pending row: tenant, requester, format, optional connection and the URL (the Runner clears the URL when the job finishes).
+    /// 4. Insert the Pending row under the pre-generated job id (already audited, WA-F09): tenant, requester, format, optional connection and the URL (the Runner clears the URL when the job finishes).
     /// </remarks>
-    public Task<Guid> InsertAsync(Guid tenantId, Guid userId, SpecImportRequest request, CancellationToken cancellationToken) =>
+    public Task<Guid> InsertAsync(Guid tenantId, Guid userId, SpecImportRequest request, Guid jobId, CancellationToken cancellationToken) =>
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             await using (var applock = SqlCatalogSupport.Command(
@@ -61,7 +61,6 @@ public sealed class SqlSpecImportStore : ISpecImportStore
                 throw new ConnectorRateLimitedException("IMPORT_RATE_LIMITED");
             }
 
-            var jobId = Guid.NewGuid();
             await using var insert = SqlCatalogSupport.Command(
                 connection, transaction,
                 "INSERT INTO connectors.SpecImportJobs (JobId, TenantId, ConnectionId, RequestedBy, Format, SourceUrl) VALUES (@J, @T, @C, @U, @F, @S);",
