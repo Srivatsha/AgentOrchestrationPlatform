@@ -1,6 +1,6 @@
 # Connector definitions
 
-A **connector definition** describes an HTTP API once: its base settings, how it signs in, and the **operations** an agent tool may call. You find definitions in **Build > Agent Hub > Connectors > Definitions**. Definitions only describe an API; the address and the credential live in a [connection](/help/connections).
+A **connector definition** describes an HTTP API once: its base settings, how it signs in, and the **operations** an agent tool may call. You find definitions in **Build > Agent Hub > Connectors > Definitions**. Definitions only describe an API; the address and the credential live in a [connection](/help/connections). A definition can also use the **Browser** engine, which has no operations of its own: see [Browser automation](/help/browser-automation).
 
 You need permission to view agents to look. Creating and editing needs permission to manage connectors; publishing needs permission to publish connectors. Anything you cannot do is hidden, and the server checks again.
 

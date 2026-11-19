@@ -23,6 +23,7 @@ import glossary from './content/glossary.md?raw';
 import extending from './content/extending-node-types-and-connectors.md?raw';
 import connectorDefs from './content/connectors.md?raw';
 import connections from './content/connections.md?raw';
+import browserAutomation from './content/browser-automation.md?raw';
 import importConnector from './content/import-connector.md?raw';
 import connectorResults from './content/connector-results.md?raw';
 import connectDatabase from './content/connect-a-database.md?raw';
@@ -60,6 +61,7 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'agent-hub', group: 'Build', markdown: agentHub },
   { slug: 'connectors', group: 'Build', markdown: connectorDefs },
   { slug: 'connections', group: 'Build', markdown: connections },
+  { slug: 'browser-automation', group: 'Build', markdown: browserAutomation },
   { slug: 'import-connector', group: 'Build', markdown: importConnector },
   { slug: 'connector-results', group: 'Build', markdown: connectorResults },
   { slug: 'connect-a-database', group: 'Build', markdown: connectDatabase },

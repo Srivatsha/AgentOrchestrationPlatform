@@ -5,6 +5,8 @@
  * target and scope given as NAMES together or not at all, the 1 to 1,000 record cap) and the conversion to the request
  * body. The credential is never a value here: there is no field that could hold one. The server re-checks everything
  * (base URL allow-list, secret-like content); these checks only save a round trip. No React and no I/O.
+ * Updated 2026-11-19 (build-browser-engine): a parameter declared as an array of text (a Browser connection's outbound
+ * hosts) is typed as a comma or space separated list and sent as an array.
  */
 import type { ConnectionRevisionInput, ConnectionRevisionRecord } from '@/shared/api/IConnectorFrameworkClient';
 
@@ -59,7 +61,7 @@ export function formFromRevision(r: ConnectionRevisionRecord | undefined): Revis
   try {
     const parsed: unknown = JSON.parse(r.parametersJson || '{}');
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      params = Object.fromEntries(Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+      params = Object.fromEntries(Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' ? v : Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.join(', ') : JSON.stringify(v)]));
     }
   } catch {
     params = {};
@@ -127,7 +129,7 @@ export function toRevisionInput(v: RevisionFormValues, fields: readonly Paramete
   for (const f of fields) {
     const raw = (v.params[f.name] ?? '').trim();
     if (raw === '') continue;
-    parameters[f.name] = f.type === 'integer' || f.type === 'number' ? Number(raw) : f.type === 'boolean' ? raw === 'true' : raw;
+    parameters[f.name] = f.type === 'integer' || f.type === 'number' ? Number(raw) : f.type === 'boolean' ? raw === 'true' : f.type === 'array' ? raw.split(/[\s,]+/).filter((h) => h !== '') : raw;
   }
   return {
     baseUrl: v.baseUrl.trim(),
