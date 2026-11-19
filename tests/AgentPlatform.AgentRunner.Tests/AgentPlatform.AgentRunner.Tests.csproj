@@ -94,6 +94,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\BrokerTestAuth.cs" Link="TestSupport\BrokerTestAuth.cs" />
     <Compile Include="..\Shared\LoopbackServer.cs" Link="TestSupport\LoopbackServer.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\SentinelCapture.cs" Link="TestSupport\SentinelCapture.cs" />

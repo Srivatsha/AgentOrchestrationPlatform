@@ -31,5 +31,11 @@ public enum CredentialDenyReason
     ScopeNotAuthorized,
 
     /// <summary>The tenant has reached (or exceeded) its MaxCredentialLeasesPerHour quota.</summary>
-    QuotaExceeded
+    QuotaExceeded,
+
+    /// <summary>
+    /// The run exists but belongs to a different tenant than the one the caller's validated service token names. A real run row exists, so this
+    /// denial IS audited (unlike <see cref="RunNotFound"/>); the caller-facing text is identical to RunNotFound so it is no oracle for run existence.
+    /// </summary>
+    TenantMismatch
 }

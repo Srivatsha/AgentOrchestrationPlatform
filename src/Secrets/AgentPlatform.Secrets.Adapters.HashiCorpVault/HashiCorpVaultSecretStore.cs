@@ -141,7 +141,9 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore
     /// <remarks>
     /// Steps:
     /// 1. POST v1/&lt;LeaseMount&gt;/creds/&lt;role&gt; (the role is URL-escaped).
-    /// 2. Read lease_id and lease_duration; the generated credential in the body is not read here.
+    /// 2. Read lease_id and lease_duration, and the generated credential from the response's data object (string, number and boolean members become
+    ///    string fields; a nested value, an empty object or a missing object leaves the fields null). The fields travel in a redacted SecretFields,
+    ///    never in a log or exception.
     /// </remarks>
     public async Task<SecretLeaseGrant> IssueLeaseAsync(string target, string role, CancellationToken ct)
     {
@@ -156,7 +158,35 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore
             throw new SecretProviderUnavailableException("The secret vault returned an unusable response.");
         }
 
-        return new SecretLeaseGrant(id.GetString()!, TimeSpan.FromSeconds(seconds));
+        // The grant is returned even when the data object is missing or has a shape this platform cannot deliver (fields stay null): the lease already
+        // exists in the vault, so the caller (the Broker backend) needs its id to revoke it instead of orphaning it.
+        SecretFields? fields = null;
+        if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            var deliverable = true;
+            foreach (var member in data.EnumerateObject())
+            {
+                switch (member.Value.ValueKind)
+                {
+                    case JsonValueKind.String:
+                        map[member.Name] = member.Value.GetString() ?? string.Empty;
+                        break;
+                    case JsonValueKind.Number:
+                    case JsonValueKind.True:
+                    case JsonValueKind.False:
+                        map[member.Name] = member.Value.GetRawText();
+                        break;
+                    default:
+                        deliverable = false;
+                        break;
+                }
+            }
+
+            fields = deliverable && map.Count > 0 ? new SecretFields(map) : null;
+        }
+
+        return new SecretLeaseGrant(id.GetString()!, TimeSpan.FromSeconds(seconds), fields);
     }
 
     /// <inheritdoc/>

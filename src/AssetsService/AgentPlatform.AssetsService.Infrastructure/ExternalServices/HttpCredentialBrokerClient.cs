@@ -11,6 +11,14 @@
 // almost exactly - this chunk never calls POST /credentials/revoke (see
 // ICredentialBrokerClient.cs's header for why no revoke path exists on this chunk's own port).
 //
+// AUTHENTICATION (build-connector-credentials). The Credential Broker now authenticates every caller with a Runner-style service token (RS256, the Broker's
+// own audience, a tenant claim, an account holding svc.credentials.lease). This class does not mint or hold a token and never will: it only RESOLVES a
+// lease (there is no revoke here), and the one host that composes it with the Broker reachable today is none: the Platform API composes the Assets service
+// with credentialBrokerReachable: false (UnreachableCredentialBrokerClient) and the Runner reads asset values through its own SqlAssetValueSource. A host
+// that ever composes this adapter must put a DelegatingHandler on the registered HttpClient that adds the Broker-audience token (the integration test
+// does this with a test handler). The Broker's response also carries the issued secret in "secret"; this adapter deliberately does not declare it, so the
+// value is never read, held or logged here (the lease model has no field for it).
+//
 // RESILIENCE. The HttpClient this class is constructed with is registered (see
 // AssetsServiceCollectionExtensions.cs) with Polly retry and circuit-breaker policies plus a
 // request timeout, per team-member.md's explicit call-out: "a degraded downstream dependency must

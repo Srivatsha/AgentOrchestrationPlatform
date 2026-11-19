@@ -47,7 +47,11 @@ public interface ISecretStore
 /// <summary>A dynamic credential issued by a backend.</summary>
 /// <param name="LeaseId">The backend's lease id (used to revoke).</param>
 /// <param name="Lifetime">The lifetime the backend granted.</param>
-public sealed record SecretLeaseGrant(string LeaseId, TimeSpan Lifetime);
+/// <param name="Fields">
+/// The generated credential (for example username and password) exactly as the backend returned it, for the Broker to hand to its caller once.
+/// Null when the adapter did not read it. <see cref="SecretFields"/> prints as a redacted marker, so this record's own ToString never shows a value.
+/// </param>
+public sealed record SecretLeaseGrant(string LeaseId, TimeSpan Lifetime, SecretFields? Fields = null);
 
 /// <summary>Optional capability of a store that can issue and revoke dynamic leases (HashiCorp database/cloud secret engines).</summary>
 public interface ISecretLeaseStore
@@ -56,7 +60,7 @@ public interface ISecretLeaseStore
     /// <param name="target">The target type (selects the backend engine mount).</param>
     /// <param name="role">The role or scope name.</param>
     /// <param name="ct">Cancellation.</param>
-    /// <returns>The lease id and lifetime. The credential itself is never returned to a log.</returns>
+    /// <returns>The lease id, lifetime and the generated credential fields (never logged; <see cref="SecretFields"/> is redacted when printed).</returns>
     Task<SecretLeaseGrant> IssueLeaseAsync(string target, string role, CancellationToken ct);
 
     /// <summary>Revokes a lease immediately, only when the lease id belongs to the given role's lease path.</summary>

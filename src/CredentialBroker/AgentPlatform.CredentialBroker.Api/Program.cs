@@ -16,6 +16,7 @@
 // comment - and the Kestrel binding in appsettings.json - documents the intended boundary so a
 // future deploy of this Api project is never accidentally placed on the Web API's ingress path.
 
+using AgentPlatform.CredentialBroker.Api.Authentication;
 using AgentPlatform.CredentialBroker.Api.Endpoints;
 using AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
 using AgentPlatform.Observability.OpenTelemetry;
@@ -53,13 +54,34 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddBrokerSecretStore(builder.Configuration, builder.Environment);
 builder.Services.AddCredentialBroker(builder.Configuration, builder.Environment);
 
+// build-connector-credentials: the Broker authenticates every caller (a Runner service token with the Broker's own audience, mapped to an active
+// tenancy.ServiceAccounts row holding svc.credentials.lease or svc.credentials.revoke). Registered after the secret store so the Runner's public key
+// can be read from it. The fallback policy denies every endpoint that declares nothing.
+builder.Services.AddBrokerServiceAuthentication(builder.Configuration);
+
 var app = builder.Build();
 
+// A lease response carries the credential value once: no response of this host may be cached by anything between it and its caller.
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+        return Task.CompletedTask;
+    });
+    await next().ConfigureAwait(false);
+});
+
+// Development only, and it serves the API schema only (never a credential); the credential routes below stay behind authentication.
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapCredentialEndpoints();
 

@@ -1,0 +1,108 @@
+// File: EfLeaseStore.cs
+// The real ILeaseStore over security.CredentialLeases (migration 0048). Every method is one parameterised EF Core statement; revocation is a single
+// UPDATE of RevokedAt only (the database denies the application role UPDATE on every other column of this table), written with ExecuteUpdate so no
+// tracked entity is involved. A failed insert clears the change tracker: the shared per-request DbContext must not keep the failed row and retry it
+// inside the next SaveChanges of the audit logger.
+
+namespace AgentPlatform.CredentialBroker.Infrastructure.Persistence.Readers;
+
+using AgentPlatform.CredentialBroker.Application.Interfaces;
+using AgentPlatform.CredentialBroker.Application.Models;
+using AgentPlatform.CredentialBroker.Domain.ValueObjects;
+using AgentPlatform.CredentialBroker.Infrastructure.Persistence.Entities;
+
+using Microsoft.EntityFrameworkCore;
+
+/// <summary>Persists and reads the Broker's lease records in <c>security.CredentialLeases</c>.</summary>
+public sealed class EfLeaseStore : ILeaseStore
+{
+    private readonly CredentialBrokerDbContext _db;
+
+    /// <summary>Creates the store over the given context.</summary>
+    /// <param name="db">The Broker's narrow DbContext.</param>
+    public EfLeaseStore(CredentialBrokerDbContext db)
+    {
+        _db = db;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Map the record to the EF shape (times as UTC; no secret value exists in the shape).
+    /// 2. Add and SaveChanges: one INSERT, awaited before the Broker returns the lease.
+    /// 3. On any failure clear the change tracker (so the failed row is not retried by a later SaveChanges on this context) and rethrow.
+    /// </remarks>
+    public async Task AddAsync(LeaseRecord record)
+    {
+        _db.CredentialLeases.Add(new CredentialLeaseRecord
+        {
+            LeaseId = record.LeaseId,
+            RunId = record.RunId.Value,
+            TenantId = record.TenantId.Value,
+            TargetType = record.Scope.TargetType,
+            ScopeName = record.Scope.ScopeName,
+            BackendLeaseId = record.BackendLeaseId,
+            IssuedToClientId = record.IssuedToClientId,
+            IssuedAt = record.IssuedAt.UtcDateTime,
+            ExpiresAt = record.ExpiresAt.UtcDateTime,
+            RevokedAt = record.RevokedAt?.UtcDateTime,
+        });
+
+        try
+        {
+            await _db.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            _db.ChangeTracker.Clear();
+            throw;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: read the row by primary key without tracking; map it to the Application record, or return null.</remarks>
+    public async Task<LeaseRecord?> FindAsync(Guid leaseId)
+    {
+        var row = await _db.CredentialLeases.AsNoTracking().FirstOrDefaultAsync(r => r.LeaseId == leaseId).ConfigureAwait(false);
+        return row is null ? null : Map(row);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: UPDATE RevokedAt where the lease id matches and RevokedAt is still null, so the earliest revocation time is kept.</remarks>
+    public async Task MarkRevokedAsync(Guid leaseId, DateTimeOffset revokedAt)
+    {
+        var at = revokedAt.UtcDateTime;
+        await _db.CredentialLeases
+            .Where(r => r.LeaseId == leaseId && r.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, at))
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: select unrevoked rows with ExpiresAt at or before the cut-off, oldest expiry first, at most the batch size; map each.</remarks>
+    public async Task<IReadOnlyList<LeaseRecord>> ListExpiredUnrevokedAsync(DateTimeOffset expiredBefore, int batchSize)
+    {
+        var cutoff = expiredBefore.UtcDateTime;
+        var rows = await _db.CredentialLeases.AsNoTracking()
+            .Where(r => r.RevokedAt == null && r.ExpiresAt <= cutoff)
+            .OrderBy(r => r.ExpiresAt)
+            .Take(batchSize)
+            .ToListAsync()
+            .ConfigureAwait(false);
+        return rows.Select(Map).ToList();
+    }
+
+    /// <summary>Maps an EF row to the Application record (DATETIME2 values come back Unspecified; they are UTC by construction).</summary>
+    /// <param name="row">The row.</param>
+    /// <returns>The record.</returns>
+    private static LeaseRecord Map(CredentialLeaseRecord row) => new(
+        row.LeaseId,
+        new RunId(row.RunId),
+        new TenantId(row.TenantId),
+        new CredentialScope(row.TargetType, row.ScopeName),
+        row.BackendLeaseId,
+        row.IssuedToClientId,
+        new DateTimeOffset(DateTime.SpecifyKind(row.IssuedAt, DateTimeKind.Utc)),
+        new DateTimeOffset(DateTime.SpecifyKind(row.ExpiresAt, DateTimeKind.Utc)),
+        row.RevokedAt is { } revoked ? new DateTimeOffset(DateTime.SpecifyKind(revoked, DateTimeKind.Utc)) : null);
+}

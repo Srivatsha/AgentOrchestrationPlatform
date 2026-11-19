@@ -1,46 +1,69 @@
 // File: CredentialEndpoints.cs
 // The Api's only HTTP surface. IMPORTANT for the "no network-location shortcut" checklist
 // item in component-technical-specification.md §11: every request that reaches these two
-// endpoints calls straight into ICredentialBroker - there is no middleware, header check, or
-// "trusted caller" branch anywhere in this file (or anywhere else in this project) that skips
+// endpoints has been authenticated as a registered, active SERVICE account holding the route's svc.* permission (BrokerAuthentication.cs;
+// user tokens are refused, and the fallback policy denies anything undeclared), and then calls straight into ICredentialBroker - there is no
+// middleware, header check, or "trusted caller" branch anywhere in this file (or anywhere else in this project) that skips
 // or short-circuits policy evaluation. Network isolation (this service only being reachable
 // from the execution-plane segment at all) is enforced at the deployment layer
 // (infra/k8s/base/execution/credential-broker-deployment.yaml,
 // infra/terraform/network-policy.tf) - a defense-in-depth perimeter around this service, never
-// a substitute for the authorization decision IPolicyEvaluator makes on every single call.
+// a substitute for the authentication and the authorization decision made on every single call.
+//
+// The tenant is NEVER read from a request body: it comes from the validated token (BrokerCallerResolver) and the policy evaluator confirms it is
+// the run's own tenant. Failure bodies are fixed text: a refusal never carries a token, a vault name or an inner exception message.
 
 namespace AgentPlatform.CredentialBroker.Api.Endpoints;
 
+using System.Security.Claims;
+
+using AgentPlatform.CredentialBroker.Api.Authentication;
 using AgentPlatform.CredentialBroker.Api.Contracts;
 using AgentPlatform.CredentialBroker.Application.Interfaces;
 using AgentPlatform.CredentialBroker.Application.Models;
 using AgentPlatform.CredentialBroker.Domain.Entities;
+using AgentPlatform.CredentialBroker.Domain.Enums;
 using AgentPlatform.CredentialBroker.Domain.Exceptions;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 
 /// <summary>Maps the Credential Broker's two HTTP endpoints.</summary>
 public static class CredentialEndpoints
 {
+    /// <summary>The longest TargetType the audit and lease tables hold.</summary>
+    private const int MaxTargetTypeLength = 50;
+
+    /// <summary>The longest ScopeName the audit and lease tables hold.</summary>
+    private const int MaxScopeNameLength = 100;
+
+    /// <summary>The fixed 403 detail for a run that is unknown OR belongs to another tenant (one text for both: no oracle for run existence).</summary>
+    private const string RunNotAvailableDetail = "No such run for the authenticated tenant.";
+
     /// <summary>
     /// Registers <c>POST /credentials</c> (request a lease) and <c>POST /credentials/revoke</c>
-    /// (close one out).
+    /// (close one out), each behind its own service-permission policy.
     /// </summary>
     /// <param name="app">The endpoint route builder from <c>Program.cs</c>.</param>
     /// <remarks>
     /// Steps:
-    /// 1. POST /credentials maps the wire contract to CredentialRequest, calls
-    ///    ICredentialBroker.RequestAsync unconditionally, and maps CredentialDeniedException to
-    ///    403 Forbidden (never issuing a lease on that path, regardless of who's calling).
-    /// 2. POST /credentials/revoke reconstructs the exact CredentialLease the earlier response
-    ///    described, associates its RunId, and calls ICredentialBroker.RevokeAsync.
+    /// 1. POST /credentials (svc.credentials.lease) validates the body, takes the caller and tenant from the validated token, calls
+    ///    ICredentialBroker.RequestAsync unconditionally, maps CredentialDeniedException to 403 and CredentialIssuanceFailedException to a generic 503
+    ///    (never issuing a lease on either path), and returns the lease with its secret.
+    /// 2. POST /credentials/revoke (svc.credentials.revoke) takes only the lease id; the Broker loads its own record. 204 on success (repeat
+    ///    revokes too); 404 with one fixed body for an unknown or foreign lease.
     /// </remarks>
     public static void MapCredentialEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/credentials", async (CredentialRequestContract body, ICredentialBroker broker) =>
+        app.MapPost("/credentials", async (CredentialRequestContract body, ClaimsPrincipal user, ICredentialBroker broker) =>
         {
+            if (Validate(body) is { } invalid)
+            {
+                return invalid;
+            }
+
             var request = new CredentialRequest(
                 new RunId(body.RunId),
                 new CredentialScope(body.TargetType, body.ScopeName),
+                BrokerCallerResolver.From(user),
                 body.RequestedTtlSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null);
 
             try
@@ -50,27 +73,66 @@ public static class CredentialEndpoints
             }
             catch (CredentialDeniedException ex)
             {
-                return Results.Problem(title: "Credential request denied", detail: ex.Message, statusCode: StatusCodes.Status403Forbidden);
+                var detail = ex.Reason is CredentialDenyReason.RunNotFound or CredentialDenyReason.TenantMismatch ? RunNotAvailableDetail : ex.Message;
+                return Results.Problem(title: "Credential request denied", detail: detail, statusCode: StatusCodes.Status403Forbidden);
             }
-        });
+            catch (CredentialIssuanceFailedException)
+            {
+                return Results.Problem(title: "Credential could not be issued", statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        }).RequireAuthorization(BrokerPolicies.Lease);
 
-        app.MapPost("/credentials/revoke", async (RevokeRequestContract body, ICredentialBroker broker) =>
+        app.MapPost("/credentials/revoke", async (RevokeRequestContract body, ClaimsPrincipal user, ICredentialBroker broker) =>
         {
-            var lease = new CredentialLease(
-                leaseId: body.LeaseId,
-                scope: new CredentialScope(body.TargetType, body.ScopeName),
-                backendLeaseId: body.BackendLeaseId,
-                issuedAt: body.IssuedAt,
-                expiresAt: body.ExpiresAt);
-            lease.AssociateRun(new RunId(body.RunId));
+            var outcome = body.LeaseId == Guid.Empty
+                ? RevokeOutcome.NotFound
+                : await broker.RevokeAsync(new RevokeRequest(body.LeaseId, BrokerCallerResolver.From(user))).ConfigureAwait(false);
 
-            await broker.RevokeAsync(lease).ConfigureAwait(false);
-            return Results.NoContent();
-        });
+            return outcome == RevokeOutcome.Revoked
+                ? Results.NoContent()
+                : Results.Problem(title: "Lease not found", statusCode: StatusCodes.Status404NotFound);
+        }).RequireAuthorization(BrokerPolicies.Revoke);
     }
 
-    /// <summary>Maps a <see cref="CredentialLease"/> to its wire contract.</summary>
+    /// <summary>Checks the request body's own limits (not policy).</summary>
+    /// <param name="body">The request body.</param>
+    /// <returns>A 400 validation problem, or null when the body is acceptable.</returns>
+    private static IResult? Validate(CredentialRequestContract body)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (body.RunId == Guid.Empty)
+        {
+            errors["runId"] = new[] { "A run id is required." };
+        }
+
+        if (string.IsNullOrWhiteSpace(body.TargetType) || body.TargetType.Length > MaxTargetTypeLength)
+        {
+            errors["targetType"] = new[] { $"A target type of 1 to {MaxTargetTypeLength} characters is required." };
+        }
+
+        if (string.IsNullOrWhiteSpace(body.ScopeName) || body.ScopeName.Length > MaxScopeNameLength)
+        {
+            errors["scopeName"] = new[] { $"A scope name of 1 to {MaxScopeNameLength} characters is required." };
+        }
+
+        if (body.RequestedTtlSeconds is <= 0)
+        {
+            errors["requestedTtlSeconds"] = new[] { "A requested TTL must be positive." };
+        }
+
+        return errors.Count == 0 ? null : Results.ValidationProblem(errors);
+    }
+
+    /// <summary>Maps a <see cref="CredentialLease"/> to its wire contract, including the one-time secret.</summary>
     /// <param name="lease">The lease to map - must already have <see cref="CredentialLease.RunId"/> associated (always true for a lease this endpoint itself just issued).</param>
     private static CredentialLeaseContract ToContract(CredentialLease lease) =>
-        new(lease.LeaseId, lease.RunId!.Value.Value, lease.Scope.TargetType, lease.Scope.ScopeName, lease.BackendLeaseId, lease.IssuedAt, lease.ExpiresAt);
+        new(
+            lease.LeaseId,
+            lease.RunId!.Value.Value,
+            lease.Scope.TargetType,
+            lease.Scope.ScopeName,
+            lease.BackendLeaseId,
+            lease.IssuedAt,
+            lease.ExpiresAt,
+            lease.Secret?.Reveal() ?? new Dictionary<string, string>());
 }

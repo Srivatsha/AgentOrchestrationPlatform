@@ -203,40 +203,7 @@ public static class PlatformAuthenticationExtensions
     /// <param name="pem">The public key PEM.</param>
     /// <returns>The key and algorithm (RS256 for RSA, ES256 for P-256).</returns>
     /// <exception cref="InvalidOperationException">The PEM is not a usable RSA (2048 bits or more) or P-256 public key.</exception>
-    public static (SecurityKey Key, string Algorithm) LoadPublicKey(string pem)
-    {
-        try
-        {
-            var rsa = RSA.Create();
-            rsa.ImportFromPem(pem);
-            if (rsa.KeySize < 2048)
-            {
-                throw new InvalidOperationException("The service RSA public key must be at least 2048 bits.");
-            }
-
-            return (new RsaSecurityKey(rsa), SecurityAlgorithms.RsaSha256);
-        }
-        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
-        {
-            // Not an RSA key; try EC below.
-        }
-
-        try
-        {
-            var ec = ECDsa.Create();
-            ec.ImportFromPem(pem);
-            if (ec.KeySize != 256)
-            {
-                throw new InvalidOperationException("The service EC public key must be on curve P-256 (ES256).");
-            }
-
-            return (new ECDsaSecurityKey(ec), SecurityAlgorithms.EcdsaSha256);
-        }
-        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
-        {
-            throw new InvalidOperationException("ServiceAuth public key is not a valid RSA or P-256 public key PEM.", ex);
-        }
-    }
+    public static (SecurityKey Key, string Algorithm) LoadPublicKey(string pem) => AgentPlatform.ServiceAuth.ServicePublicKeyLoader.LoadPublicKey(pem);
 
     private static string ChooseScheme(HttpContext context, ServiceTokenOptions service)
     {

@@ -26,4 +26,13 @@ public sealed class CredentialBrokerPolicyOptions
     /// its <c>ComputeEffectiveTtl</c> method.
     /// </summary>
     public TimeSpan MaxTtl { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// How often the lease reaper sweeps for leases past their expiry that were never revoked. Defaults to 1 minute. A value of zero or less
+    /// disables the hosted sweep (a deployment that runs the sweep elsewhere); the explicit revoke path is unaffected.
+    /// </summary>
+    public TimeSpan ReaperInterval { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>The most expired leases one sweep revokes (a sweep repeats on its own interval, so a backlog drains over several sweeps). Defaults to 100.</summary>
+    public int ReaperBatchSize { get; set; } = 100;
 }

@@ -27,9 +27,9 @@ using AgentPlatform.AgentRuntime.Infrastructure.SessionManagement;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
-if (args.Length != 4)
+if (args.Length is not (4 or 5))
 {
-    Console.Error.WriteLine("Usage: ChaosHarness <brokerBaseAddress> <runId> <tcpPort> <leaseTtlSeconds>");
+    Console.Error.WriteLine("Usage: ChaosHarness <brokerBaseAddress> <runId> <tcpPort> <leaseTtlSeconds> [bearerToken]");
     return 1;
 }
 
@@ -39,6 +39,14 @@ var tcpPort = int.Parse(args[2]);
 var leaseTtlSeconds = int.Parse(args[3]);
 
 var httpClient = new HttpClient { BaseAddress = new Uri(brokerBaseAddress) };
+
+// build-connector-credentials: the Broker authenticates every caller. The outer test mints a short-lived Broker-audience service token for the run's
+// tenant and hands it over as the optional fifth argument (this harness never holds a signing key).
+if (args.Length == 5)
+{
+    httpClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", args[4]);
+}
+
 var brokerClient = new HttpCredentialBrokerClient(httpClient, NullLogger<HttpCredentialBrokerClient>.Instance);
 var governor = new SemaphoreSessionCapacityGovernor(new SessionCapacityOptions());
 var recorder = new NoOpSessionRecorder();

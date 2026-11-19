@@ -69,7 +69,8 @@ public class TcpLoopbackSessionProviderTests : IAsyncLifetime
         // Generous timeout: the real Broker's own SQL-backed policy evaluation can be slow while
         // this shared local SQL Server instance is under heavy concurrent load from sibling
         // Tier 2 chunks' own integration test runs during this build wave.
-        var httpClient = new HttpClient { BaseAddress = new Uri(_brokerFixture.BaseAddress), Timeout = TimeSpan.FromMinutes(3) };
+        // build-connector-credentials: the Broker authenticates every caller; the test handler adds a Broker-audience service token for the run's tenant.
+        var httpClient = new HttpClient(new BrokerTestTokenHandler()) { BaseAddress = new Uri(_brokerFixture.BaseAddress), Timeout = TimeSpan.FromMinutes(3) };
         var brokerClient = new HttpCredentialBrokerClient(httpClient, NullLogger<HttpCredentialBrokerClient>.Instance);
         var capacityOptions = new SessionCapacityOptions { MaxConcurrentSessionsByTargetType = { [TcpLoopbackSessionProvider.TargetTypeName] = maxConcurrentSessions } };
         var governor = new SemaphoreSessionCapacityGovernor(capacityOptions);

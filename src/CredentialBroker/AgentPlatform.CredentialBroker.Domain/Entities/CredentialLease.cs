@@ -40,7 +40,20 @@ public sealed class CredentialLease
     /// When the backend will auto-expire the secret regardless of whether anyone calls
     /// <c>RevokeAsync</c> - the defense-in-depth backstop this component's checklist requires.
     /// </summary>
-    public DateTimeOffset ExpiresAt { get; }
+    public DateTimeOffset ExpiresAt { get; private set; }
+
+    /// <summary>
+    /// The credential value the backend issued, carried to the caller ONCE in the lease response (build-connector-credentials). Set only on a lease
+    /// a backend has just issued; a lease rebuilt from the persisted record for revocation or reaping has none (the value is never stored).
+    /// <see cref="LeaseSecret"/> prints as a redacted marker.
+    /// </summary>
+    public LeaseSecret? Secret { get; }
+
+    /// <summary>
+    /// The tenant the lease was issued for. Set exactly once by the backend that issued it (it needs the tenant to rebuild the tenant-bound vault
+    /// role or secret name when the lease is revoked later) or by the code that rebuilds a lease from its persisted record.
+    /// </summary>
+    public TenantId? TenantId { get; private set; }
 
     /// <summary>When this lease was explicitly revoked, or <see langword="null"/> if it hasn't been (yet).</summary>
     public DateTimeOffset? RevokedAt { get; private set; }
@@ -66,6 +79,7 @@ public sealed class CredentialLease
     /// <paramref name="issuedAt"/> - a lease that is already expired the moment it's issued
     /// would defeat the TTL backstop's entire purpose.
     /// </param>
+    /// <param name="secret">The issued credential value, when the backend has one to deliver (null for a lease rebuilt from its persisted record).</param>
     /// <exception cref="ArgumentException">Thrown when <paramref name="backendLeaseId"/> is
     /// empty, or when <paramref name="expiresAt"/> does not fall strictly after
     /// <paramref name="issuedAt"/>.</exception>
@@ -74,7 +88,8 @@ public sealed class CredentialLease
         CredentialScope scope,
         string backendLeaseId,
         DateTimeOffset issuedAt,
-        DateTimeOffset expiresAt)
+        DateTimeOffset expiresAt,
+        LeaseSecret? secret = null)
     {
         if (string.IsNullOrWhiteSpace(backendLeaseId))
         {
@@ -91,6 +106,40 @@ public sealed class CredentialLease
         BackendLeaseId = backendLeaseId;
         IssuedAt = issuedAt;
         ExpiresAt = expiresAt;
+        Secret = secret;
+    }
+
+    /// <summary>
+    /// Brings the expiry forward to <paramref name="latest"/> when the backend granted a longer life than the Broker allows (the Broker's hard
+    /// maximum or the caller's requested TTL). Never extends: a later <paramref name="latest"/> changes nothing. The backend lease itself still
+    /// lives to its own end, so the persisted ExpiresAt (this value) is when the Broker's reaper revokes it.
+    /// </summary>
+    /// <param name="latest">The latest expiry the Broker accepts.</param>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="latest"/> is not after the issue time (nothing could be left of the lease).</exception>
+    public void ClampExpiry(DateTimeOffset latest)
+    {
+        if (latest <= IssuedAt)
+        {
+            throw new ArgumentException("The clamped expiry must be after the issue time.", nameof(latest));
+        }
+
+        if (latest < ExpiresAt)
+        {
+            ExpiresAt = latest;
+        }
+    }
+
+    /// <summary>Associates the tenant the lease belongs to, once. Re-associating the same tenant is a no-op; a different tenant is refused.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <exception cref="InvalidOperationException">The lease already belongs to a different tenant.</exception>
+    public void AssociateTenant(TenantId tenantId)
+    {
+        if (TenantId is { } existing && existing != tenantId)
+        {
+            throw new InvalidOperationException($"CredentialLease {LeaseId} already belongs to a different tenant.");
+        }
+
+        TenantId = tenantId;
     }
 
     /// <summary>

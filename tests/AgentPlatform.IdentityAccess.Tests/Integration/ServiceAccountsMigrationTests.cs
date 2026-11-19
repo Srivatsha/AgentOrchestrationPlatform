@@ -62,6 +62,9 @@ public sealed class ServiceAccountsMigrationTests
         {
             "agent-runner|svc.approval-tasks.cancel-for-run",
             "agent-runner|svc.approval-tasks.create",
+            // build-connector-credentials (migration 0048): the Runner leases and revokes connector credentials at the Credential Broker.
+            "agent-runner|svc.credentials.lease",
+            "agent-runner|svc.credentials.revoke",
             "trigger-scheduler|svc.runs.start-for-trigger",
         }, rows);
     }

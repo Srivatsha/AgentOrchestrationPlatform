@@ -87,21 +87,16 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. POST the lease's fields back to the Broker as its own RevokeRequestContract wire shape.
+    /// 1. POST the lease id back to the Broker as its own RevokeRequestContract wire shape (the lease id alone).
     /// 2. Log (do not throw past this method) on any failure - the Broker's own backend TTL is
     ///    the documented backstop, and ISessionProvider.CloseAsync's own cleanup (connection
     ///    close, capacity release) must still complete even if this call fails.
     /// </remarks>
     public async Task RevokeAsync(CredentialLease lease, CancellationToken ct)
     {
-        var wireRequest = new RevokeRequestWire(
-            lease.LeaseId,
-            lease.RunId.Value,
-            lease.Scope.TargetType,
-            lease.Scope.ScopeName,
-            lease.BackendLeaseId,
-            lease.IssuedAt,
-            lease.ExpiresAt);
+        // build-connector-credentials: a revoke names ONLY the lease id; the Broker loads its own record (scope, backend lease id, times) and checks the
+        // caller owns it, so nothing else is sent (the old body's extra fields were forgeable and are now ignored by the Broker).
+        var wireRequest = new RevokeRequestWire(lease.LeaseId);
 
         try
         {
@@ -119,9 +114,11 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>
     private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
+    // The Broker's response also carries "secret" (the credential value, delivered once). This component does not use the value (its session provider
+    // only needs the lease), so the member is deliberately not declared: the deserializer ignores it and it is never held, logged or stored here.
 
     /// <summary>Wire shape matching the Broker's own <c>RevokeRequestContract</c> exactly.</summary>
-    private sealed record RevokeRequestWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, string BackendLeaseId, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
+    private sealed record RevokeRequestWire(Guid LeaseId);
 
     /// <summary>Minimal shape of an ASP.NET Core ProblemDetails response body, for reading the Broker's 403 denial reason.</summary>
     private sealed record ProblemDetailsWire(string? Title, string? Detail, int? Status);

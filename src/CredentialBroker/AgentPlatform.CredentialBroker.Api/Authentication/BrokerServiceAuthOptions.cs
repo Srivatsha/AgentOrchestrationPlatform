@@ -1,0 +1,79 @@
+// File: BrokerServiceAuthOptions.cs
+// Settings and constants of the Credential Broker's app-to-app authentication (configuration section ServiceAuth, the same section name the Platform
+// API uses, with the Broker's OWN audience). Public key material only: the Broker can validate a Runner service token but can never mint one.
+
+namespace AgentPlatform.CredentialBroker.Api.Authentication;
+
+/// <summary>Names of the Broker's one authentication scheme.</summary>
+public static class BrokerAuthSchemes
+{
+    /// <summary>Validates the Runner's asymmetric (RS256/ES256) service token.</summary>
+    public const string Service = "BrokerServiceBearer";
+}
+
+/// <summary>The policies the two routes require; each demands one <c>svc.*</c> permission held by an active service account.</summary>
+public static class BrokerPolicies
+{
+    /// <summary>POST /credentials requires <see cref="BrokerPermissions.Lease"/>.</summary>
+    public const string Lease = "BrokerLease";
+
+    /// <summary>POST /credentials/revoke requires <see cref="BrokerPermissions.Revoke"/>.</summary>
+    public const string Revoke = "BrokerRevoke";
+}
+
+/// <summary>The service permission codes (rows of tenancy.ServicePermissions, seeded by migration 0048).</summary>
+public static class BrokerPermissions
+{
+    /// <summary>Lease a credential.</summary>
+    public const string Lease = "svc.credentials.lease";
+
+    /// <summary>Revoke a lease the caller was issued.</summary>
+    public const string Revoke = "svc.credentials.revoke";
+}
+
+/// <summary>The token claim names the Broker reads (claims stay as issued; inbound claim mapping is off).</summary>
+public static class BrokerClaims
+{
+    /// <summary>The registered service client id.</summary>
+    public const string ClientId = "client_id";
+
+    /// <summary>The single tenant the token is scoped to.</summary>
+    public const string TenantId = "tenant_id";
+
+    /// <summary>Marks a service token.</summary>
+    public const string TokenUse = "token_use";
+
+    /// <summary>The value of <see cref="TokenUse"/> for a service token.</summary>
+    public const string ServiceTokenUse = "service";
+
+    /// <summary>The subject; must equal the client id.</summary>
+    public const string Subject = "sub";
+}
+
+/// <summary>Service token validation settings (configuration section <c>ServiceAuth</c>).</summary>
+public sealed class BrokerServiceAuthOptions
+{
+    /// <summary>The configuration section name.</summary>
+    public const string SectionName = "ServiceAuth";
+
+    /// <summary>The audience the Platform API uses for the same Runner; the Broker refuses to be configured with it, so a token minted for the Platform API is never valid here.</summary>
+    public const string PlatformApiAudience = "agentplatform-platform-api-internal";
+
+    /// <summary>Gets or sets the expected issuer; must equal the Runner's ServiceAuth:Issuer.</summary>
+    public string Issuer { get; set; } = "agentplatform-agent-runner";
+
+    /// <summary>Gets or sets the expected audience: the Broker's own, distinct from the Platform API's.</summary>
+    public string Audience { get; set; } = "agentplatform-credential-broker";
+
+    /// <summary>Gets or sets the public key as PEM text (SubjectPublicKeyInfo) or the PEM key-set JSON. Wins over <see cref="PublicKeyPath"/> when both are set.</summary>
+    public string PublicKeyPem { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the path of a PEM file holding the public key.</summary>
+    public string PublicKeyPath { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the longest a token may live (not-before to expiry), in seconds. Defaults to 300 (the Runner caps its tokens at five minutes).</summary>
+    public int MaxTokenLifetimeSeconds { get; set; } = 300;
+
+    /// <summary>Gets or sets how often the public key set is re-read from the Broker's secret store, in seconds. Defaults to 60. Zero or less disables the refresh after start.</summary>
+    public int KeyRefreshSeconds { get; set; } = 60;
+}

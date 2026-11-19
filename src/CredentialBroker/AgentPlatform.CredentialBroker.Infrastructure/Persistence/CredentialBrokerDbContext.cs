@@ -39,8 +39,17 @@ public sealed class CredentialBrokerDbContext : DbContext
     /// <summary>Insert-only view of this component's own <c>security.CredentialAuditLog</c>.</summary>
     public DbSet<CredentialAuditLogRecord> CredentialAuditLog => Set<CredentialAuditLogRecord>();
 
+    /// <summary>This component's own <c>security.CredentialLeases</c> (migration 0048): the record of every issued credential.</summary>
+    public DbSet<CredentialLeaseRecord> CredentialLeases => Set<CredentialLeaseRecord>();
+
+    /// <summary>Read-only view of <c>tenancy.ServiceAccounts</c> (migration 0040).</summary>
+    public DbSet<ServiceAccountRecord> ServiceAccounts => Set<ServiceAccountRecord>();
+
+    /// <summary>Read-only view of <c>tenancy.ServiceAccountPermissions</c> (migration 0040).</summary>
+    public DbSet<ServiceAccountPermissionRecord> ServiceAccountPermissions => Set<ServiceAccountPermissionRecord>();
+
     /// <summary>
-    /// Maps all four entities onto their real, already-migrated tables.
+    /// Maps all entities onto their real, already-migrated tables (the four original ones, plus the lease record and the two service-principal tables).
     /// </summary>
     /// <param name="modelBuilder">The EF Core model builder.</param>
     /// <remarks>
@@ -95,6 +104,30 @@ public sealed class CredentialBrokerDbContext : DbContext
             entity.Property(r => r.ScopeName).HasMaxLength(100);
             entity.Property(r => r.Decision).HasMaxLength(10);
             entity.Property(r => r.Reason).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<CredentialLeaseRecord>(entity =>
+        {
+            entity.ToTable("CredentialLeases", schema: "security");
+            entity.HasKey(r => r.LeaseId);
+            entity.Property(r => r.LeaseId).ValueGeneratedNever();
+            entity.Property(r => r.TargetType).HasMaxLength(50);
+            entity.Property(r => r.ScopeName).HasMaxLength(100);
+            entity.Property(r => r.BackendLeaseId).HasMaxLength(400);
+            entity.Property(r => r.IssuedToClientId).HasMaxLength(128);
+        });
+
+        modelBuilder.Entity<ServiceAccountRecord>(entity =>
+        {
+            entity.ToTable("ServiceAccounts", schema: "tenancy");
+            entity.HasKey(r => r.ServiceAccountId);
+            entity.Property(r => r.ServiceAccountId).ValueGeneratedNever();
+        });
+
+        modelBuilder.Entity<ServiceAccountPermissionRecord>(entity =>
+        {
+            entity.ToTable("ServiceAccountPermissions", schema: "tenancy");
+            entity.HasKey(r => new { r.ServiceAccountId, r.PermissionCode });
         });
     }
 }
