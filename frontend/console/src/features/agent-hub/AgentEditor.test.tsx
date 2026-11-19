@@ -99,6 +99,8 @@ describe('AgentEditor: save and validate', () => {
       toolVersionIds: [TOOL_V1],
       maxToolCallsPerResponse: 8,
       maxToolCallsPerNode: 32,
+      inputSchemaJson: null,
+      outputSchemaJson: null,
     });
     expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
   });
@@ -244,6 +246,124 @@ describe('AgentEditor: tenant maximum for the caps', () => {
     await screen.findByRole('heading', { name: 'Triage agent' });
     expect(screen.queryByTestId('tenant-max-response')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('AgentEditor: contract schemas', () => {
+  const OUT = '{"type":"object","properties":{"total":{"type":"number"}},"required":["total"]}';
+  const IN = '{"type":"object","properties":{"document":{"type":"string"}},"required":["document"]}';
+
+  it('shows both schema editors with the working copy\'s schemas, the submit_result hint and the example buttons', async () => {
+    const base = fakeAgentClient();
+    const detail = await base.getAgentDetail(AGENT_ID);
+    const draft = { ...detail.versions[1], inputSchemaJson: IN, outputSchemaJson: OUT };
+    mount(AUTHOR, fakeAgentClient({ getAgentDetail: vi.fn().mockResolvedValue({ ...detail, versions: [detail.versions[0], draft] }) }));
+    const input = await screen.findByTestId('input-schema-editor');
+    const output = screen.getByTestId('output-schema-editor');
+    expect((within(input).getByLabelText('Name') as HTMLInputElement).value).toBe('document');
+    expect((within(output).getByLabelText('Name') as HTMLInputElement).value).toBe('total');
+    expect(output).toHaveTextContent('submit_result');
+    expect(output).toHaveTextContent('counts toward this agent');
+    expect(within(output).getByRole('button', { name: 'Load example: Document Extractor' })).toBeInTheDocument();
+    expect(within(output).getByRole('button', { name: 'Load example: Validator' })).toBeInTheDocument();
+    expect(within(input).getByRole('button', { name: 'Load example: Document Extractor' })).toBeInTheDocument();
+  });
+
+  it('saves schemas built from the form (and an empty schema as null)', async () => {
+    const { agentClient } = mount(AUTHOR);
+    const output = await screen.findByTestId('output-schema-editor');
+    fireEvent.click(within(output).getByRole('button', { name: 'Load example: Document Extractor' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalledTimes(1));
+    const sent = agentClient.saveAgentDraft.mock.calls[0][1];
+    expect(sent.inputSchemaJson).toBeNull();
+    const schema = JSON.parse(sent.outputSchemaJson as string);
+    expect(Object.keys(schema.properties)).toEqual(['vendor', 'invoiceNumber', 'poNumber', 'currency', 'lines', 'subtotal', 'tax', 'total']);
+    expect(schema.properties.lines.items.properties.amount).toEqual({ type: 'number' });
+  });
+
+  it('loads the Validator example into the output editor; its enum is edited as JSON, with an explanation', async () => {
+    mount(AUTHOR);
+    const output = await screen.findByTestId('output-schema-editor');
+    fireEvent.click(within(output).getByRole('button', { name: 'Load example: Validator' }));
+    expect(within(output).getByTestId('output-schema-unsupported')).toHaveTextContent('enum');
+    expect((within(output).getByLabelText('Output schema as JSON') as HTMLTextAreaElement).value).toContain('"verdict"');
+  });
+
+  it('checks JSON syntax in the browser and sends nothing for a broken schema', async () => {
+    const { agentClient } = mount(AUTHOR);
+    const input = await screen.findByTestId('input-schema-editor');
+    fireEvent.click(within(input).getByRole('button', { name: 'JSON' }));
+    fireEvent.change(within(input).getByLabelText('Input schema as JSON'), { target: { value: '{"type":"object",' } });
+    expect(within(input).getByTestId('input-schema-syntax')).toHaveTextContent(/Not valid JSON/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText(/Input schema: Not valid JSON/)).toBeInTheDocument();
+    expect(agentClient.saveAgentDraft).not.toHaveBeenCalled();
+  });
+
+  it('shows the server\'s AGENT_SCHEMA_INVALID problems under the schema they belong to, with their paths', async () => {
+    const failure = new ApiError('Invalid', 400, 'validation', 'AGENT_SCHEMA_INVALID');
+    failure.errors = [
+      { code: 'SCHEMA_INVALID', path: 'OutputSchemaJson.properties.total.type', message: 'Unknown type "numbr".' },
+      { code: 'SCHEMA_ROOT_NOT_OBJECT', path: 'InputSchemaJson', message: 'A schema must be a JSON object.' },
+    ];
+    const { agentClient } = mount(AUTHOR, fakeAgentClient({ saveAgentDraft: vi.fn().mockRejectedValue(failure) }));
+    const output = await screen.findByTestId('output-schema-editor');
+    fireEvent.click(within(output).getByRole('button', { name: 'Load example: Validator' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalled());
+    const outErrors = await screen.findByTestId('output-schema-server-errors');
+    expect(outErrors).toHaveTextContent('$.properties.total.type');
+    expect(outErrors).toHaveTextContent('Unknown type "numbr".');
+    expect(outErrors).toHaveTextContent('SCHEMA_INVALID');
+    expect(screen.getByTestId('input-schema-server-errors')).toHaveTextContent('SCHEMA_ROOT_NOT_OBJECT');
+    expect(screen.getByText(/A schema was not accepted, so nothing was saved/)).toBeInTheDocument();
+  });
+
+  it('clears a schema\'s server problems as soon as that schema is edited', async () => {
+    const failure = new ApiError('Invalid', 400, 'validation', 'AGENT_SCHEMA_INVALID');
+    failure.errors = [{ code: 'SCHEMA_INVALID', path: 'OutputSchemaJson.type', message: 'Bad.' }];
+    mount(AUTHOR, fakeAgentClient({ saveAgentDraft: vi.fn().mockRejectedValue(failure) }));
+    const output = await screen.findByTestId('output-schema-editor');
+    fireEvent.click(within(output).getByRole('button', { name: 'Load example: Document Extractor' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await screen.findByTestId('output-schema-server-errors');
+    fireEvent.click(within(output).getByRole('button', { name: 'Clear schema' }));
+    expect(screen.queryByTestId('output-schema-server-errors')).toBeNull();
+  });
+
+  it('shows a Published version\'s schemas read-only under Version contract, and the working copy editors are disabled without agents.manage', async () => {
+    const base = fakeAgentClient();
+    const detail = await base.getAgentDetail(AGENT_ID);
+    const published = { ...detail.versions[0], inputSchemaJson: IN, outputSchemaJson: OUT };
+    mount([VIEW], fakeAgentClient({ getAgentDetail: vi.fn().mockResolvedValue({ ...detail, versions: [published, detail.versions[1]] }) }));
+    const contract = await screen.findByRole('region', { name: 'Version contract' });
+    fireEvent.change(within(contract).getByLabelText('Show the schemas of'), { target: { value: published.agentVersionId } });
+    expect(within(contract).getByText(/Version 1 is Published, so its schemas can no longer be changed/)).toBeInTheDocument();
+    const detailInput = within(contract).getByTestId('detail-input-schema-editor');
+    expect((within(detailInput).getByLabelText('Name') as HTMLInputElement).value).toBe('document');
+    expect(within(detailInput).getByLabelText('Name')).toBeDisabled();
+    expect(within(detailInput).queryByRole('button', { name: 'Add a field' })).toBeNull();
+    expect(within(contract).queryByRole('button', { name: /Load example/ })).toBeNull();
+    const working = screen.getByTestId('input-schema-editor');
+    expect(within(working).queryByRole('button', { name: 'Add a field' })).toBeNull();
+  });
+
+  it('adds both schemas to the version comparison as line diffs', async () => {
+    const base = fakeAgentClient();
+    const detail = await base.getAgentDetail(AGENT_ID);
+    const v1 = { ...detail.versions[0], outputSchemaJson: '{"type":"object","properties":{"total":{"type":"number"}}}' };
+    const v2 = { ...detail.versions[1], inputSchemaJson: IN, outputSchemaJson: '{"type":"object","properties":{"total":{"type":"string"}}}' };
+    mount([VIEW], fakeAgentClient({ getAgentDetail: vi.fn().mockResolvedValue({ ...detail, versions: [v1, v2] }) }));
+    const out = await screen.findByLabelText('Output schema, version 1 to version 2');
+    expect(within(out).getByText((t) => t.startsWith('-') && t.includes('"type": "number"'))).toBeInTheDocument();
+    expect(within(out).getByText((t) => t.startsWith('+') && t.includes('"type": "string"'))).toBeInTheDocument();
+    const inp = screen.getByLabelText('Input schema, version 1 to version 2');
+    expect(inp).toHaveTextContent('(no schema)');
+    expect(inp.querySelector('[data-diff="add"]')).not.toBeNull();
+    const fields = screen.getByRole('table', { name: 'Changed fields' });
+    expect(within(fields).getByText('Input schema')).toBeInTheDocument();
+    expect(within(fields).getByText('Output schema')).toBeInTheDocument();
   });
 });
 

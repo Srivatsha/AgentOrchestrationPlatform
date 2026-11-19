@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { agentVersion, toolVersion } from '@/shared/test/agentHubFixtures';
 import { describeCatalogFailure } from './publishErrors';
-import { agentFieldChanges, diffLines, toolFieldChanges } from './versionDiff';
+import { agentFieldChanges, diffLines, normaliseSchema, schemaDiff, toolFieldChanges } from './versionDiff';
 
 describe('diffLines', () => {
   it('marks unchanged, added and removed lines in reading order', () => {
@@ -35,6 +35,39 @@ describe('agentFieldChanges', () => {
     expect(changes[0]).toMatchObject({ from: 'standard', to: '(default)' });
     expect(changes[2]).toMatchObject({ from: 'removed tool T1', to: 'added tool T3' });
     expect(agentFieldChanges(from, from, (id) => id)).toEqual([]);
+  });
+});
+
+describe('schema diffs (build-agent-contracts)', () => {
+  it('normalises a schema so formatting alone is never a change, and names a missing one', () => {
+    expect(normaliseSchema(null)).toBe('(no schema)');
+    expect(normaliseSchema('  ')).toBe('(no schema)');
+    expect(normaliseSchema('{"a":1}')).toBe('{\n  "a": 1\n}');
+    expect(normaliseSchema('not json')).toBe('not json');
+    expect(schemaDiff('{"a":1}', '{ "a" : 1 }').every((l) => l.kind === 'same')).toBe(true);
+  });
+
+  it('diffs two schemas line by line, including adding one to an agent that had none', () => {
+    const lines = schemaDiff('{"type":"object","properties":{"a":{"type":"string"}}}', '{"type":"object","properties":{"a":{"type":"number"}}}');
+    expect(lines.filter((l) => l.kind === 'del').map((l) => l.text.trim())).toEqual(['"type": "string"']);
+    expect(lines.filter((l) => l.kind === 'add').map((l) => l.text.trim())).toEqual(['"type": "number"']);
+    expect(schemaDiff(null, '{"a":1}').some((l) => l.kind === 'add')).toBe(true);
+    expect(schemaDiff(null, '{"a":1}').some((l) => l.kind === 'del' && l.text === '(no schema)')).toBe(true);
+  });
+
+  it('puts both schemas into the field changes as a one-word summary', () => {
+    const none = agentVersion();
+    const declared = agentVersion({ inputSchemaJson: '{"type":"object"}', outputSchemaJson: '{"type":"object"}' });
+    const changed = agentVersion({ inputSchemaJson: '{"type":"object","required":[]}', outputSchemaJson: null });
+    expect(agentFieldChanges(none, declared, (id) => id)).toEqual([
+      { label: 'Input schema', from: 'none', to: 'declared' },
+      { label: 'Output schema', from: 'none', to: 'declared' },
+    ]);
+    expect(agentFieldChanges(declared, changed, (id) => id)).toEqual([
+      { label: 'Input schema', from: 'declared', to: 'changed' },
+      { label: 'Output schema', from: 'declared', to: 'removed' },
+    ]);
+    expect(agentFieldChanges(declared, declared, (id) => id)).toEqual([]);
   });
 });
 

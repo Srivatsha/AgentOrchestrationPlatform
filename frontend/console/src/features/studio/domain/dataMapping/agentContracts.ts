@@ -42,7 +42,7 @@ export function envelopeSchema(resultSchema: SchemaNode | null): SchemaNode {
     turnText: { type: 'string' },
   };
   if (resultSchema === null) properties['text'] = { type: 'string' };
-  return { type: 'object', properties };
+  return { type: 'object', required: ['status', 'result'], properties };
 }
 
 /**

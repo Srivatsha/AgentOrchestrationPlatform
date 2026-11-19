@@ -190,6 +190,24 @@ describe('PromotionPanel', () => {
     expect((screen.getByText('Promote v2 to Dev') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('shows the step and field of an AGENT_INPUT_MISMATCH blocker, and just the step when the server names no field', async () => {
+    setup({}, 'user-9', undefined, {
+      credentialScopes: [],
+      issues: [
+        { code: 'AGENT_INPUT_MISMATCH', message: 'Agent step "validate" does not supply required input "vendor".', nodeId: 'validate', field: 'vendor' },
+        { code: 'AGENT_INPUT_MISMATCH', message: 'Agent step "other" binds a value of the wrong type.', nodeId: 'other' },
+        { code: 'CYCLE_NO_EXIT', message: 'No way out.', nodeId: null },
+      ],
+    });
+    const blockers = await screen.findByTestId('promotion-blockers');
+    const where = within(blockers).getAllByTestId('promotion-issue-where');
+    expect(where).toHaveLength(2);
+    expect(where[0]).toHaveTextContent('(step validate, field vendor)');
+    expect(where[1]).toHaveTextContent('(step other)');
+    expect(blockers.querySelector('[data-issue-code="AGENT_INPUT_MISMATCH"]')).not.toBeNull();
+    expect(blockers.textContent).toContain('does not supply required input "vendor"');
+  });
+
   it('says plainly when a version needs no credentials, and shows no blockers when there are none', async () => {
     setup({});
     expect((await screen.findByTestId('promotion-check')).textContent).toContain('granted: none');
