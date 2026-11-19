@@ -68,12 +68,13 @@ internal sealed class SqlServerCallSession : IAsyncDisposable
     /// <param name="resolver">The DNS seam; called at most once.</param>
     /// <param name="logger">The logger (ids and codes only).</param>
     /// <param name="cancellationToken">The caller's token.</param>
+    /// <param name="expectedDatabaseOverride">TEST SEAM (internal, visible to the test project only): the name DB_NAME() must equal instead of the configured database, to prove DATABASE_MISMATCH on a server where the Initial Catalog always wins. Null in production.</param>
     /// <returns>The open session, or a stable code.</returns>
     /// <remarks>
     /// Steps: see the file header (policy, one DNS lookup and CheckResolved, typed connection string, open, fixed SET batch, DB_NAME check, BEGIN TRANSACTION).
     /// A caller cancellation propagates as OperationCanceledException; the deadline maps to DB_TIMEOUT; no driver message ever leaves this method.
     /// </remarks>
-    public static async Task<SqlServerSessionOpenResult> OpenAsync(RelationalCallContext context, IHostAddressResolver resolver, ILogger logger, CancellationToken cancellationToken)
+    public static async Task<SqlServerSessionOpenResult> OpenAsync(RelationalCallContext context, IHostAddressResolver resolver, ILogger logger, CancellationToken cancellationToken, string? expectedDatabaseOverride = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         var details = context.Details;
@@ -147,7 +148,7 @@ internal sealed class SqlServerCallSession : IAsyncDisposable
                 name.CommandText = "SELECT DB_NAME();";
                 name.CommandTimeout = (int)timeout.TotalSeconds;
                 var actual = await name.ExecuteScalarAsync(deadline.Token).ConfigureAwait(false) as string;
-                if (!string.Equals(actual, details.Database, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(actual, expectedDatabaseOverride ?? details.Database, StringComparison.OrdinalIgnoreCase))
                 {
                     logger.LogWarning("Relational connection {ConnectionId} reached a different database than configured; nothing was run.", context.ConnectionId);
                     await CloseAsync(connection, secret).ConfigureAwait(false);

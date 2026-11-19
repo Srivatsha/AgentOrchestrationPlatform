@@ -4,7 +4,7 @@
 // into a result, a log line or a span. The log helper writes Number, Class and State only. TLS failures surface from SqlClient as a SqlException whose
 // inner exception is an authentication exception (or with a Windows security-package error number); only the TYPE of the inner exception is looked at.
 //   DB_LOGIN_FAILED       18456, 18452, and 4060/4062/4064 at open (the login cannot open the configured database; reported as a login failure)
-//   DB_UNREACHABLE        network-level errors: -1, 2, 53, 64, 233, 10053, 10054, 10060, 10061, 11001
+//   DB_UNREACHABLE        network-level errors: -1, 2, 40, 53, 64, 233, 10053, 10054, 10060, 10061, 11001
 //   DB_TLS_FAILED         -2146893019 and -2146893048 (certificate chain / security package), or an authentication exception inside
 //   DB_TIMEOUT            -2 (client timeout), 258 (wait timed out), 1222 (lock timeout)
 //   DB_PERMISSION_DENIED  229, 230, 262, 297, 300, 916
@@ -34,10 +34,18 @@ internal static class SqlServerErrorMapper
             return RelationalErrorCodes.DbTlsFailed;
         }
 
-        return exception.Number switch
+        return MapNumber(exception.Number);
+    }
+
+    /// <summary>Maps a SQL Server error number to a stable code (the whole of the number table).</summary>
+    /// <param name="number">The error number.</param>
+    /// <returns>A code from <see cref="RelationalErrorCodes"/>.</returns>
+    public static string MapNumber(int number)
+    {
+        return number switch
         {
             18456 or 18452 or 4060 or 4062 or 4064 => RelationalErrorCodes.DbLoginFailed,
-            -1 or 2 or 53 or 64 or 233 or 10053 or 10054 or 10060 or 10061 or 11001 => RelationalErrorCodes.DbUnreachable,
+            -1 or 2 or 40 or 53 or 64 or 233 or 10053 or 10054 or 10060 or 10061 or 11001 => RelationalErrorCodes.DbUnreachable,
             -2146893019 or -2146893048 => RelationalErrorCodes.DbTlsFailed,
             -2 or 258 or 1222 => RelationalErrorCodes.DbTimeout,
             229 or 230 or 262 or 297 or 300 or 916 => RelationalErrorCodes.DbPermissionDenied,

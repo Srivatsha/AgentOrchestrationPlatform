@@ -47,6 +47,9 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
         _resolver = resolver;
     }
 
+    /// <summary>TEST SEAM (internal, visible to the test project only): the database name DB_NAME() must equal instead of the configured one. Null in production.</summary>
+    internal string? ExpectedDatabaseOverrideForTests { get; init; }
+
     /// <inheritdoc/>
     public string ProviderName => RelationalConstants.SqlServerProvider;
 
@@ -116,7 +119,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
                 return RelationalReadResult.Fail(RelationalErrorCodes.InvalidArguments);
         }
 
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return RelationalReadResult.Fail(open.ErrorCode!);
@@ -165,7 +168,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
             return DescribeSchemaResult.Fail(RelationalErrorCodes.InvalidArguments);
         }
 
-        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return DescribeSchemaResult.Fail(open.ErrorCode!);
@@ -200,7 +203,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     {
         ArgumentNullException.ThrowIfNull(request);
         var bounds = request.Bounds;
-        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(request.Context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return IntrospectionResult.Fail(open.ErrorCode!);
@@ -351,7 +354,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     public async Task<WriteRightsResult> ProbeWriteRightsAsync(RelationalCallContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
         if (open.Session is null)
         {
             return new WriteRightsResult(Array.Empty<string>(), open.ErrorCode);
@@ -416,7 +419,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     {
         ArgumentNullException.ThrowIfNull(context);
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken).ConfigureAwait(false);
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests).ConfigureAwait(false);
         if (open.Session is not null)
         {
             await open.Session.DisposeAsync().ConfigureAwait(false);
@@ -495,6 +498,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
 
         if (session.DeadlineExpired(callerToken))
         {
+            _logger.LogWarning("Relational call for connection {ConnectionId} reached its wall-clock deadline; mapped to {Code}.", connectionId, RelationalErrorCodes.DbTimeout);
             return RelationalErrorCodes.DbTimeout;
         }
 
