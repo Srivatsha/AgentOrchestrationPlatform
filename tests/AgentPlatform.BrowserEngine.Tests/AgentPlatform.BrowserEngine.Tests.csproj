@@ -31,6 +31,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The containment test starts and kills this host (BE-C41); it is built with the tests but not referenced as an assembly. -->
+    <ProjectReference Include="..\AgentPlatform.BrowserEngine.ContainmentProbe\AgentPlatform.BrowserEngine.ContainmentProbe.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
     <PackageReference Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />

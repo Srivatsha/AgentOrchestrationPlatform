@@ -62,12 +62,12 @@ public sealed class ConnectorManifestParserTests
         Assert.Equal("integer", output.RootElement.GetProperty("properties").GetProperty("statusCode").GetProperty("type").GetString());
     }
 
-    /// <summary>The shipped Documents manifest: one Available, Read, Normal read_document operation, no credential hint, a closed input schema that requires artifactId, and exactly the two connectors the platform ships.</summary>
+    /// <summary>The shipped Documents manifest: one Available, Read, Normal read_document operation, no credential hint, a closed input schema that requires artifactId, and exactly the connectors the platform ships.</summary>
     [Fact]
     public void EmbeddedDocumentsManifest_ParsesIntoTheExpectedDefinition()
     {
         var all = new EmbeddedConnectorDefinitionSource().GetDefinitions();
-        Assert.Equal(new[] { "Documents", "HttpApi", "Relational" }, all.Select(d => d.ConnectorType).OrderBy(t => t, StringComparer.Ordinal).ToArray()); // build-data-engine-relational added Relational.
+        Assert.Equal(new[] { "BrowserAutomation", "Documents", "HttpApi", "Relational" }, all.Select(d => d.ConnectorType).OrderBy(t => t, StringComparer.Ordinal).ToArray()); // build-data-engine-relational added Relational; build-browser-engine added BrowserAutomation.
 
         var definition = Assert.Single(all, d => d.ConnectorType == "Documents");
         var operation = Assert.Single(definition.Operations);

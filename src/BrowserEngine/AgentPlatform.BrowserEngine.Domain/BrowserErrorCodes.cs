@@ -112,7 +112,8 @@ public static class BrowserErrorCodes
         UploadNotAvailable => "File upload is not available in this release, so nothing was sent.",
         ScreenshotFailed => "The screenshot could not be taken.",
         AuditFailed => "The browser session could not be recorded in the audit trail, so nothing was run.",
-        _ => "The browser action failed.",
+        ActionFailed => "The browser action failed.",
+        _ => "The browser action failed for an unknown reason.",
     };
 
     /// <summary>Tells whether a retry of the same call can help. Only BROWSER_BUSY, which is returned before any browser was launched.</summary>

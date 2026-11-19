@@ -37,7 +37,8 @@ public sealed class ConnectorOperationsCatalogTests
     /// <summary>The two connector types migration 0044 seeds; other test projects create throwaway connectors (some with Source 'Migration'), so seeded-row queries name the types too. (Existing databases may still hold an old Mainframe3270 row: the migration never deletes it, so it is deliberately not named here.)</summary>
     private const string SeededTypes = "('BrowserAutomation', 'Slack')";
 
-    private const string SeededOps = "FROM connectors.ConnectorOperations WHERE Source = 'Migration' AND ConnectorType IN " + SeededTypes;
+    // build-browser-engine (migration 0053): the BrowserAutomation rows are owned by their runtime (Source 'Builtin'); Slack stays migration-owned.
+    private const string SeededOps = "FROM connectors.ConnectorOperations WHERE ((Source = 'Migration' AND ConnectorType IN " + SeededTypes + ") OR (Source = 'Builtin' AND ConnectorType = 'BrowserAutomation'))";
 
     /// <summary>Reads rows as pipe-joined text so a test can compare whole result sets.</summary>
     /// <param name="sql">The query.</param>
@@ -74,7 +75,10 @@ public sealed class ConnectorOperationsCatalogTests
     public async Task Seed_HasPlannedConnectorsOnly()
     {
         var rows = await RowsAsync($"SELECT ConnectorType, Status, COUNT(*) {SeededOps} GROUP BY ConnectorType, Status ORDER BY 1, 2;");
-        Assert.Equal(new[] { "BrowserAutomation|Planned|34", "Slack|Planned|2" }, rows);
+        // Fresh database: all 34 browser operations Planned. After a Runner whose Browser engine is registered has started: exactly the 24 of threat model 7.6 Available, 10 Planned.
+        var fresh = new[] { "BrowserAutomation|Planned|34", "Slack|Planned|2" };
+        var registered = new[] { "BrowserAutomation|Available|24", "BrowserAutomation|Planned|10", "Slack|Planned|2" };
+        Assert.True(rows.SequenceEqual(fresh) || rows.SequenceEqual(registered), string.Join(";", rows));
         Assert.Equal(36, await ScalarAsync($"SELECT COUNT(*) {SeededOps};"));
         Assert.Empty(await RowsAsync("SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = 'HttpApi' AND Source = 'Migration';"));
     }
@@ -83,7 +87,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task Seed_BrowserOperations_AreGroupedByCategory()
     {
-        var rows = await RowsAsync("SELECT Category, COUNT(*) FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' AND Source = 'Migration' GROUP BY Category ORDER BY 1;");
+        var rows = await RowsAsync("SELECT Category, COUNT(*) FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' GROUP BY Category ORDER BY 1;");
         Assert.Equal(new[] { "Browser session|11", "Element interaction|10", "High risk|3", "Reading and extraction|7", "Synchronization|3" }, rows);
     }
 
@@ -91,7 +95,10 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task MigrationSeed_HasNoAvailableOperation()
     {
-        Assert.Empty(await RowsAsync($"SELECT ConnectorType + '.' + OperationKey {SeededOps} AND Status <> 'Planned';"));
+        // Migration-owned rows (Slack) are never Available; the runtime-owned browser rows are Available only for the 24 operations that have a runtime (threat model 7.6).
+        Assert.Empty(await RowsAsync($"SELECT ConnectorType + '.' + OperationKey {SeededOps} AND Status <> 'Planned' AND ConnectorType <> 'BrowserAutomation';"));
+        var available = await RowsAsync("SELECT OperationKey FROM connectors.ConnectorOperations WHERE ConnectorType = 'BrowserAutomation' AND Status = 'Available' ORDER BY 1;");
+        Assert.True(available.Count == 0 || available.ToHashSet(StringComparer.Ordinal).SetEquals(new[] { "click", "close_tab", "element_exists", "extract_table", "get_attribute", "get_page_url", "get_text", "go_back", "go_forward", "handle_dialog", "hover", "navigate_to_url", "open_browser", "refresh_page", "scroll", "select_item", "send_hotkey", "set_checked", "set_text", "take_screenshot", "type_into", "upload_file", "wait_for_element", "wait_for_page_load" }), string.Join(",", available));
     }
 
     /// <summary>Risk is High for exactly the three flagged browser operations, all in the High risk category and all Planned.</summary>
@@ -125,7 +132,7 @@ public sealed class ConnectorOperationsCatalogTests
     [Fact]
     public async Task SchemaVersion_DefaultsToOne_AndSourceIsMigrationForTheSeed()
     {
-        Assert.Equal(new[] { "1|Migration|36" }, await RowsAsync($"SELECT SchemaVersion, Source, COUNT(*) {SeededOps} GROUP BY SchemaVersion, Source;"));
+        Assert.Equal(new[] { "1|Builtin|34", "1|Migration|2" }, await RowsAsync($"SELECT SchemaVersion, Source, COUNT(*) {SeededOps} GROUP BY SchemaVersion, Source ORDER BY 2;"));
         // A throwaway connector (not Slack): a transient extra Slack row would disturb other test projects counting Slack operations.
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var type = "VerTest" + suffix;
@@ -230,7 +237,8 @@ public sealed class ConnectorOperationsCatalogTests
             await using (var drift = connection.CreateCommand())
             {
                 drift.Transaction = transaction;
-                drift.CommandText = "UPDATE connectors.ConnectorOperations SET SideEffect = CASE SideEffect WHEN 'Read' THEN 'Write' ELSE 'Read' END WHERE ConnectorType = 'BrowserAutomation' AND OperationKey IN ('navigate_to_url', 'click');";
+                // Before migration 0053 the browser rows belonged to the migration; put these two back in that state so the 0044 re-run converges them.
+                drift.CommandText = "UPDATE connectors.ConnectorOperations SET Source = 'Migration', SideEffect = CASE SideEffect WHEN 'Read' THEN 'Write' ELSE 'Read' END WHERE ConnectorType = 'BrowserAutomation' AND OperationKey IN ('navigate_to_url', 'click');";
                 Assert.Equal(2, await drift.ExecuteNonQueryAsync());
             }
 
@@ -244,7 +252,7 @@ public sealed class ConnectorOperationsCatalogTests
     public async Task PlannedConnectors_HaveEngineSourceAndCapabilities_FromTheMigration()
     {
         var registry = await RowsAsync("SELECT ConnectorType, EngineType, Source, ISNULL(CONVERT(NVARCHAR(40), TenantId), 'null') FROM connectors.ConnectorRegistry WHERE ConnectorType IN ('BrowserAutomation','Slack') ORDER BY 1;");
-        Assert.Equal(new[] { "BrowserAutomation|Browser|Migration|null", "Slack|Slack|Migration|null" }, registry);
+        Assert.Equal(new[] { "BrowserAutomation|Browser|Builtin|null", "Slack|Slack|Migration|null" }, registry); // BrowserAutomation is runtime-owned since migration 0053
         var caps = await RowsAsync("SELECT r.ConnectorType, c.Capability FROM connectors.ConnectorCapabilities c JOIN connectors.ConnectorRegistry r ON r.ConnectorId = c.ConnectorId WHERE r.ConnectorType IN ('BrowserAutomation','Slack') ORDER BY 1, 2;");
         Assert.Equal(new[] { "BrowserAutomation|FileUpload", "BrowserAutomation|ScreenRecording", "BrowserAutomation|Screenshot", "Slack|FileUpload" }, caps);
     }

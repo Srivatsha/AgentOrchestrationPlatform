@@ -184,6 +184,10 @@ open.onsuccess = () => { const tx = open.result.transaction('s', 'readwrite'); t
             return Html($"<span id=\"v\">{Guid.NewGuid():N}</span>", "Cached");
         });
 
+        app.MapGet("/marker", (string m) => Html(
+            "<span id=\"s\">marker page</span><script>const m = " + JsonSerializer.Serialize(m) + ";" +
+            "console.log(m); console.error(m); setTimeout(() => { throw new Error(m); }, 0); fetch('http://blocked.test:7801/?q=' + encodeURIComponent(m)).catch(() => { });" +
+            "document.title = m;</script>", "Marker"));
         app.MapGet("/rtc", () => Html(@"<span id=""r"">pending</span>
 <script>
 (async () => {
