@@ -14,8 +14,8 @@ public sealed class RelationalEngineOptions
     /// <summary>Exact host names (case-insensitive) or CIDR ranges the engine may connect to. Empty means none (deny by default).</summary>
     public List<string> AllowedServers { get; set; } = new();
 
-    /// <summary>Ports the engine may connect to. Default 1433 only.</summary>
-    public List<int> AllowedPorts { get; set; } = new() { 1433 };
+    /// <summary>Ports the engine may connect to. Empty means 1433 only (the list has no built-in entry, so configuration binding never appends to a default).</summary>
+    public List<int> AllowedPorts { get; set; } = new();
 
     /// <summary>Host and port pairs ("host:port" or "host") of the platform's own databases; refused whatever the allow-list says (R30).</summary>
     public List<string> PlatformEndpoints { get; set; } = new();

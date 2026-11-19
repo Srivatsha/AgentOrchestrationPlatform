@@ -11,7 +11,7 @@ namespace AgentPlatform.RelationalEngine.Application.Execution;
 /// <param name="RunId">The run.</param>
 /// <param name="NodeId">The graph node id.</param>
 /// <param name="ToolVersionId">The pinned tool version.</param>
-/// <param name="ToolOperationKey">The tool's connector operation key: query, read_table or describe_schema.</param>
+/// <param name="ToolOperationKey">The tool's connector operation key (query, read_table or describe_schema) when the tool names the Relational connector directly, else null for a definition-backed tool whose pinned version is Relational (the manifest operation then decides the kind).</param>
 /// <param name="DefinitionVersionId">The pinned connector definition version.</param>
 /// <param name="ConnectionId">The pinned connection.</param>
 /// <param name="DefinitionOperationKey">The pinned operation key inside the definition manifest.</param>
@@ -20,7 +20,7 @@ namespace AgentPlatform.RelationalEngine.Application.Execution;
 /// <param name="ToolMaxRecordsPerCall">The tool's own record cap, or null.</param>
 /// <param name="ArgumentsJson">The model's arguments; bound only against the published declaration.</param>
 public sealed record RelationalToolCall(
-    Guid TenantId, Guid RunId, string NodeId, Guid ToolVersionId, string ToolOperationKey, Guid DefinitionVersionId, Guid ConnectionId, string DefinitionOperationKey,
+    Guid TenantId, Guid RunId, string NodeId, Guid ToolVersionId, string? ToolOperationKey, Guid DefinitionVersionId, Guid ConnectionId, string DefinitionOperationKey,
     string? ToolCredentialTargetType, string? ToolCredentialScopeName, int? ToolMaxRecordsPerCall, string ArgumentsJson);
 
 /// <summary>The outcome of one relational tool call.</summary>

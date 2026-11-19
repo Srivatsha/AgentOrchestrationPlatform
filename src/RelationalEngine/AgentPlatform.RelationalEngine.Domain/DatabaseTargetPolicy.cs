@@ -46,7 +46,7 @@ public sealed class DatabaseTargetPolicy
             }
         }
 
-        _allowedPorts = options.AllowedPorts.ToHashSet();
+        _allowedPorts = options.AllowedPorts.Count == 0 ? new HashSet<int> { 1433 } : options.AllowedPorts.ToHashSet();
         foreach (var endpoint in options.PlatformEndpoints.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()))
         {
             var colon = endpoint.LastIndexOf(':');
