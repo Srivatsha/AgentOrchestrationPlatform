@@ -92,6 +92,13 @@ validating against old code:
 ./scripts/dev-services-up.sh
 ```
 
+Before starting anything, the script prints the branch and commit it runs (and warns when the
+main checkout is not on `master`). After the build it applies pending migrations and the
+idempotent dev seed to the services' database (`AgentPlatformDev`, or `-ConnectionString`), and
+lists the scripts it applied, or says "Up to date". Skip that with `-SkipMigrations`
+(Bash: `SKIP_MIGRATIONS=true`). With `-Vault` it refuses to start against a dev vault that
+restarted empty, and names the seed and import scripts to run first.
+
 To run a worktree beside the owner's services, use the optional side-port parameters
 (defaults stay 5000, 8443 and 5173-5180 on `AgentPlatformDev` when omitted):
 `-ApiPort`, `-CredentialBrokerPort`, `-ConsolePort <n>` (starts Vite with
