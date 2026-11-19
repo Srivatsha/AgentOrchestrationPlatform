@@ -2698,9 +2698,17 @@
       "name": "Security Engineer (browser)",
       "type": "security-agent",
       "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Review done (2 blocking, 5 should-fix); re-review pending",
+      "startedAt": "2026-11-19T18:04:21.125Z"
+    },
+    {
+      "name": "QA Engineer (browser)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-engine",
       "presence": "Online",
       "status": "In Progress (review)",
-      "startedAt": "2026-11-19T18:04:21.125Z"
+      "startedAt": "2026-11-19T18:14:05.892Z"
     }
   ]
 }
