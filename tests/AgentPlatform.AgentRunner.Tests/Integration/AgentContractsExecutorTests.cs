@@ -217,6 +217,19 @@ public sealed class AgentContractsExecutorTests
         Assert.DoesNotContain(errors, e => e.Contains("594", StringComparison.Ordinal));
     }
 
+    /// <summary>Security review probe: a submitted result with a DUPLICATE key must not crash the executor (an unhandled exception here would fail the activity and could be retried and billed again).</summary>
+    [Fact]
+    public async Task DuplicateKeyInResult_DoesNotCrashTheExecutor()
+    {
+        var withDuplicate = "{\"total\":1," + ApContractFixtures.ExtractorResultValid.Substring(1);
+        await using var rig = await BuildAsync(new ScriptedContractProvider(Submit(ApContractFixtures.Envelope(withDuplicate))));
+        var (agentId, versionId, runId) = await ExtractorAsync(rig);
+
+        var result = await rig.Executor.ExecuteAsync(Node(runId, rig.World.TenantId, agentId, versionId, ("InputBindingsResolved", Input)), default);
+
+        Assert.True(result.Status is NodeExecutionStatus.Succeeded or NodeExecutionStatus.Failed);
+    }
+
     /// <summary>Plain text instead of submit_result uses the same single repair attempt, and a second text answer fails Validation.</summary>
     [Fact]
     public async Task TextInsteadOfSubmit_IsRepairedOnce_ThenFails()
