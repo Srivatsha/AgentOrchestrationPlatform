@@ -34,7 +34,7 @@ const REST_FIELDS = REST_CARD.formSchema!.fields;
 describe('wizardModel', () => {
   it('starts the form from the schema defaults', () => {
     expect(initialValues(REST_FIELDS)).toMatchObject({ name: '', maxRecords: '1000' });
-    expect(initialValues(SQL_CARD.formSchema!.fields).encryption).toBe('Required');
+    expect(initialValues(SQL_CARD.formSchema!.fields).encryptMode).toBe('Mandatory');
   });
 
   it('checks required, address, integer and select fields', () => {
@@ -43,7 +43,7 @@ describe('wizardModel', () => {
     expect(validateDetails(REST_FIELDS, { name: 'x', baseUrl: 'ftp://a.example.com' }).baseUrl).toMatch(/https/);
     expect(validateDetails(REST_FIELDS, { name: 'x', baseUrl: 'https://a.example.com', maxRecords: '5000' }).maxRecords).toMatch(/1,000 or less/);
     expect(validateDetails(REST_FIELDS, { name: 'x', baseUrl: 'https://a.example.com', maxRecords: '1.5' }).maxRecords).toMatch(/whole number/);
-    expect(validateDetails(SQL_CARD.formSchema!.fields, { name: 'x', baseUrl: 's', database: 'd', encryption: 'Nope' }).encryption).toMatch(/one of the listed/);
+    expect(validateDetails(SQL_CARD.formSchema!.fields, { name: 'x', server: 's', port: '1433', database: 'd', encryptMode: 'Nope' }, SQL_CARD).encryptMode).toMatch(/one of the listed/);
   });
 
   it('builds the save body: names only, auth with a credential, operations not manifest', () => {
@@ -72,10 +72,34 @@ describe('wizardModel', () => {
     expect(open.operations).toBeUndefined();
   });
 
-  it('puts the fields it has no special rule for into parameters, typed', () => {
-    const body = toSaveInput(SQL_CARD, { name: 'Lab', baseUrl: 'db.example.com', database: 'orders', encryption: 'Required' }, DEFAULT_AUTH, [], null);
-    expect(body.parameters).toEqual({ database: 'orders', encryption: 'Required' });
-    expect(body.auth).toBeUndefined();
+  it('maps a SQL Server form through its adapter: details only on the first save, no HTTP members', () => {
+    const values = { ...initialValues(SQL_CARD.formSchema!.fields), name: ' Lab ', description: 'Orders', server: ' db.example.com ', database: 'orders', scope: 'orders-sql' };
+    const body = toSaveInput(SQL_CARD, values, DEFAULT_AUTH, [], null);
+    expect(body).toEqual({
+      typeKey: 'sql-server',
+      name: 'Lab',
+      description: 'Orders',
+      credentialTargetType: 'Relational',
+      credentialScopeName: 'orders-sql',
+      relational: { server: 'db.example.com', port: 1433, database: 'orders', encryptMode: 'Mandatory', trustServerCertificate: false, readIntent: true, costGuardMode: 'Default', costGuardLimit: null },
+    });
+    for (const k of ['baseUrl', 'parameters', 'operations', 'manifest', 'discovery', 'auth']) expect(body).not.toHaveProperty(k);
+  });
+
+  it('adds the discovery (job and ticked keys) to the save after Discover, and only when something is ticked', () => {
+    const values = { ...initialValues(SQL_CARD.formSchema!.fields), name: 'Lab', server: 'db', database: 'orders' };
+    expect(toSaveInput(SQL_CARD, values, DEFAULT_AUTH, [], null, { jobId: 'rj-2', keys: ['read_orders', 'read_v_open'] }).discovery).toEqual({ jobId: 'rj-2', keys: ['read_orders', 'read_v_open'] });
+    expect(toSaveInput(SQL_CARD, values, DEFAULT_AUTH, [], null, { jobId: 'rj-2', keys: [] })).not.toHaveProperty('discovery');
+  });
+
+  it('sends the cost limit only for Custom, and checks it', () => {
+    const base = { ...initialValues(SQL_CARD.formSchema!.fields), name: 'Lab', server: 'db', database: 'orders' };
+    expect(toSaveInput(SQL_CARD, { ...base, costGuardMode: 'Off', costGuardLimit: '50' }, DEFAULT_AUTH, [], null).relational?.costGuardLimit).toBeNull();
+    expect(toSaveInput(SQL_CARD, { ...base, costGuardMode: 'Custom', costGuardLimit: '50' }, DEFAULT_AUTH, [], null).relational).toMatchObject({ costGuardMode: 'Custom', costGuardLimit: 50 });
+    expect(validateDetails(SQL_CARD.formSchema!.fields, { ...base, costGuardMode: 'Custom', costGuardLimit: '' }, SQL_CARD).costGuardLimit).toMatch(/1 to 10,000/);
+    expect(validateDetails(SQL_CARD.formSchema!.fields, { ...base, costGuardMode: 'Custom', costGuardLimit: '10001' }, SQL_CARD).costGuardLimit).toMatch(/1 to 10,000/);
+    expect(validateDetails(SQL_CARD.formSchema!.fields, { ...base, costGuardMode: 'Default', costGuardLimit: 'abc' }, SQL_CARD)).toEqual({});
+    expect(validateDetails(SQL_CARD.formSchema!.fields, { ...base, port: '70000' }, SQL_CARD).port).toMatch(/65535/);
   });
 
   it('chooses a test request when the form has a test path, else reachability', () => {
@@ -120,7 +144,9 @@ describe('wizardModel', () => {
 
   it('reads and filters the operations of an imported manifest', () => {
     const text = JSON.stringify({ manifestVersion: 1, operations: [{ key: 'a', displayName: 'A', http: { method: 'GET', path: '/a' } }, { key: 'b', http: { method: 'HEAD', path: '/b' } }] });
-    expect(manifestOperationRows(text)).toEqual([{ key: 'a', displayName: 'A', method: 'GET', path: '/a' }, { key: 'b', displayName: 'b', method: 'HEAD', path: '/b' }]);
+    expect(manifestOperationRows(text)).toEqual([{ key: 'a', displayName: 'A', method: 'GET', path: '/a', kind: '', object: '' }, { key: 'b', displayName: 'b', method: 'HEAD', path: '/b', kind: '', object: '' }]);
+    const sql = JSON.stringify({ manifestVersion: 1, operations: [{ key: 'read_orders', displayName: 'Read orders', kind: 'readTable', object: { schema: 'dbo', name: 'orders' } }] });
+    expect(manifestOperationRows(sql)[0]).toMatchObject({ key: 'read_orders', kind: 'readTable', object: 'dbo.orders' });
     expect(JSON.parse(keepManifestOperations(text, new Set(['b']))).operations).toHaveLength(1);
     expect(manifestOperationRows('nope')).toEqual([]);
   });

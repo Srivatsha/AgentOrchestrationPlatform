@@ -7,6 +7,9 @@
  * need (they run against that Draft); and Review saves the final choices and optionally submits for the one approval.
  * Tools are NOT generated here: a draft tool needs an approved connection, so the Review step explains that they are
  * offered on the Tools tab afterwards. The step list is an ordered list; a visited step can be reopened.
+ * Part B (SQL Server): the type's adapter (`typeAdapters.ts`) maps the Details values to the save body (`relational`), the first save
+ * carries the details only (a Draft with a placeholder that cannot be submitted), and the save after Discover also carries
+ * `discovery` (the job and the ticked keys). Editing Details after a discovery clears it, since its ticks belonged to the old details.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -17,6 +20,7 @@ import { useHubLoad } from '../../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from '../connectorDisplay';
 import { DetailsStep } from './DetailsStep';
 import { DiscoverStep, type ImportedState } from './DiscoverStep';
+import type { RelationalDiscoverState } from './RelationalTablesPanel';
 import { ReviewStep } from './ReviewStep';
 import { TestStep } from './TestStep';
 import { TypeStep } from './TypeStep';
@@ -52,13 +56,14 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
   const [saved, setSaved] = useState<Saved | null>(null);
   const [operations, setOperations] = useState<ChosenOperation[]>([]);
   const [imported, setImported] = useState<ImportedState | null>(null);
+  const [tables, setTables] = useState<RelationalDiscoverState | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const [outcome, setOutcome] = useState<'saved' | 'submitted' | null>(null);
 
   const index = WIZARD_STEPS.findIndex((s) => s.id === step);
   const fields = card?.formSchema?.fields ?? [];
-  const problems = useMemo(() => (card ? validateDetails(fields, values) : {}), [card, fields, values]);
+  const problems = useMemo(() => (card ? validateDetails(fields, values, card) : {}), [card, fields, values]);
 
   // Keep the focus heading's step announced: move reached forward whenever the user advances.
   useEffect(() => {
@@ -70,6 +75,13 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
     setCard(c);
     setValues(initialValues(c.formSchema?.fields ?? []));
     setAuth(DEFAULT_AUTH);
+    setTables(null);
+  }
+
+  /** Takes edited Details values; a discovery made for the old details no longer applies, so it is cleared. */
+  function changeValues(next: DetailsValues) {
+    setValues(next);
+    if (tables) setTables(null);
   }
 
   /** Saves the Draft with the current choices. */
@@ -78,7 +90,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
     setBusy(true);
     setFailure(null);
     try {
-      const body = toSaveInput(card, values, auth, operations, imported ? keepManifestOperations(imported.manifestJson, imported.keep) : null);
+      const body = toSaveInput(card, values, auth, operations, imported ? keepManifestOperations(imported.manifestJson, imported.keep) : null, tables && tables.keys.length > 0 ? { jobId: tables.jobId, keys: tables.keys } : null);
       const result = saved ? await connectionWizardClient.update(saved.connectionId, body) : await connectionWizardClient.create(body);
       const next = { connectionId: result.connectionId, revisionId: result.revisionId };
       setSaved(next);
@@ -169,10 +181,10 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
       {types.state.status === 'ready' && (
         <div className="rounded-md border border-line bg-surface p-4">
           {step === 'type' && <TypeStep cards={types.state.data} chosen={card?.typeKey ?? null} locked={saved !== null} onChoose={choose} />}
-          {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={setValues} onAuth={setAuth} />}
+          {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={changeValues} onAuth={setAuth} />}
           {step === 'test' && card && saved && <TestStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} pollMs={pollMs} />}
           {step === 'discover' && card && saved && (
-            <DiscoverStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} operations={operations} imported={imported} onOperations={setOperations} onImported={setImported} pollMs={pollMs} />
+            <DiscoverStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} operations={operations} imported={imported} onOperations={setOperations} onImported={setImported} tables={tables} onTables={setTables} pollMs={pollMs} />
           )}
           {step === 'review' && card && (
             <ReviewStep
@@ -181,6 +193,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
               auth={auth}
               operations={operations}
               imported={imported}
+              tables={tables}
               busy={busy}
               outcome={outcome}
               onSave={() => void finish(false)}

@@ -4,12 +4,14 @@
  * plain-language result. The test is one read-only request (or a reachability check) sent from the execution zone, never
  * from this page. The result says what happened in words, says exactly when the credential was NOT sent because the
  * host is not on the credential's allowed list, shows a short redacted preview, and has its own sentence for the rate
- * limit. Testing is optional: the user can go on without it.
+ * limit. Testing is optional: the user can go on without it. A SQL Server type (test kind `relationalTest`) shows the relational
+ * test panel instead: a Runner job with the vault login, worded per outcome code with the login's warnings (part B).
  */
 import { Button } from '@/shared/ui';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { FailureAlert } from '../connectorDisplay';
 import { DraftTestResult } from './DraftTestResult';
+import { RelationalTestPanel } from './RelationalTestPanel';
 import { testRequestFor, type DetailsValues } from './wizardModel';
 import { useTestJob } from './useTestJob';
 
@@ -21,6 +23,14 @@ import { useTestJob } from './useTestJob';
  */
 export function TestStep({ card, values, connectionId, revisionId, pollMs }: { card: ConnectionTypeCard; values: DetailsValues; connectionId: string; revisionId: string; pollMs?: number }) {
   const job = useTestJob(pollMs);
+  if (card.test?.kind === 'relationalTest') {
+    return (
+      <div className="flex flex-col gap-3" data-testid="test-step">
+        <RelationalTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} />
+        <p className="text-xs text-ink-muted">Nothing is changed in the database. You can skip this step and test later from the connection's Test tab.</p>
+      </div>
+    );
+  }
   const scope = (values.scope ?? '').trim() || null;
   const path = (values.testPath ?? '').trim();
   return (

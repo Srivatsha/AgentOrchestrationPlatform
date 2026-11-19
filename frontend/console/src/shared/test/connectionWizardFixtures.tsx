@@ -12,6 +12,8 @@ import type {
   CredentialScope,
   IConnectionWizardClient,
   ICredentialScopesClient,
+  RelationalDetails,
+  RelationalJob,
   SubmissionView,
 } from '@/shared/api/IConnectionWizardClient';
 import { CONN_ID, REV_2, connectionTest, registerWizardFakes } from './connectorFrameworkFixtures';
@@ -47,7 +49,7 @@ export const REST_CARD: ConnectionTypeCard = {
   ],
 };
 
-/** A SQL Server card that plugs in through the same contract (a field the wizard has no code for). */
+/** The SQL Server card as the server returns it once the Runner reported the Relational engine (part B). */
 export const SQL_CARD: ConnectionTypeCard = {
   typeKey: 'sql-server',
   displayName: 'SQL Server',
@@ -55,19 +57,51 @@ export const SQL_CARD: ConnectionTypeCard = {
   iconKey: 'sql-server',
   status: 'available',
   engine: 'Relational',
-  provider: 'sqlserver',
+  provider: 'SqlServer',
   formSchema: {
     fields: [
-      { name: 'name', label: 'Name', type: 'text', required: true, defaultValue: null, options: null, helpText: null },
-      { name: 'baseUrl', label: 'Server', type: 'text', required: true, defaultValue: null, options: null, helpText: null },
-      { name: 'database', label: 'Database', type: 'text', required: true, defaultValue: null, options: null, helpText: null },
-      { name: 'encryption', label: 'Encryption mode', type: 'select', required: true, defaultValue: 'Required', options: ['Required', 'Optional'], helpText: null },
+      { name: 'name', label: 'Name', type: 'text', required: true, defaultValue: null, options: null, helpText: 'A short name for this connection, unique in your tenant.' },
+      { name: 'description', label: 'Description', type: 'text', required: false, defaultValue: null, options: null, helpText: 'What this connection is for. It is read-only: tools can read, never write.' },
+      { name: 'server', label: 'Server', type: 'text', required: true, defaultValue: null, options: null, helpText: "Host name or IP address of the database server. It must be on the platform's allowed server list." },
+      { name: 'port', label: 'Port', type: 'integer', required: true, defaultValue: '1433', options: null, helpText: 'TCP port.' },
+      { name: 'database', label: 'Database', type: 'text', required: true, defaultValue: null, options: null, helpText: 'The database to connect to.' },
+      { name: 'encryptMode', label: 'Encryption', type: 'select', required: true, defaultValue: 'Mandatory', options: ['Mandatory', 'Strict', 'Optional'], helpText: 'Optional is only allowed in Development.' },
+      { name: 'trustServerCertificate', label: 'Trust the server certificate', type: 'boolean', required: false, defaultValue: 'false', options: null, helpText: 'Skips certificate checks. Only allowed in Development.' },
+      { name: 'readIntent', label: 'Read intent', type: 'boolean', required: false, defaultValue: 'true', options: null, helpText: 'Asks for a read-only replica where the server offers one.' },
+      { name: 'costGuardMode', label: 'Query cost limit', type: 'select', required: false, defaultValue: 'Default', options: ['Default', 'Custom', 'Off'], helpText: 'Custom or Off is approved with the connection.' },
+      { name: 'costGuardLimit', label: 'Custom cost limit', type: 'integer', required: false, defaultValue: null, options: null, helpText: 'Only with Custom: from 1 to 10,000.' },
+      { name: 'scope', label: 'Database login', type: 'credential-scope', required: false, defaultValue: null, options: null, helpText: 'Pick a login by name.' },
     ],
     jsonSchema: '{}',
   },
-  test: { kind: 'reachability', description: 'The Runner connects and runs a trivial check.' },
-  discover: [{ key: 'tables', label: 'Tables and views', description: 'List what can be read.' }],
+  test: { kind: 'relationalTest', description: 'The Runner connects once with the vault-held login.' },
+  discover: [{ key: 'tables', label: 'Tables and views', description: 'The Runner lists the tables and views the login can read.' }],
 };
+
+/** SQL Server details of a revision. */
+export const SQL_DETAILS: RelationalDetails = { server: 'db.example.com', port: 1433, database: 'orders', encryptMode: 'Mandatory', trustServerCertificate: false, readIntent: true, costGuardMode: 'Default', costGuardLimit: null };
+
+/** A finished relational Test job (OK) unless overridden. */
+export function relationalJob(over: Partial<RelationalJob> = {}): RelationalJob {
+  return { jobId: 'rj-1', connectionId: CONN_ID, revisionId: REV_2, kind: 'Test', status: 'Completed', outcomeCode: 'OK', message: null, warningCodes: [], elapsedMs: 42, objectCount: null, columnCount: null, truncated: null, items: null, ...over };
+}
+
+/** A finished Discover job with three tables and views. */
+export function discoverJob(over: Partial<RelationalJob> = {}): RelationalJob {
+  return relationalJob({
+    jobId: 'rj-2',
+    kind: 'Introspection',
+    objectCount: 3,
+    columnCount: 11,
+    truncated: false,
+    items: [
+      { key: 'read_orders', displayName: 'Read orders', schema: 'dbo', object: 'orders', columnCount: 5, description: 'Reads rows from dbo.orders.' },
+      { key: 'read_customers', displayName: 'Read customers', schema: 'dbo', object: 'customers', columnCount: 4, description: 'Reads rows from dbo.customers.' },
+      { key: 'read_v_open', displayName: 'Read v_open', schema: 'sales', object: 'v_open', columnCount: 2, description: 'Reads rows from sales.v_open.' },
+    ],
+    ...over,
+  });
+}
 
 /** The cards of the Type step: REST available, the rest coming soon. */
 export const TYPE_CARDS: ConnectionTypeCard[] = [
@@ -153,6 +187,10 @@ export function fakeWizardClient(over: Partial<IConnectionWizardClient> = {}): I
     getSubmission: vi.fn().mockResolvedValue(submissionView()),
     approve: vi.fn().mockResolvedValue(undefined),
     withdraw: vi.fn().mockResolvedValue(undefined),
+    getRelationalDetails: vi.fn().mockResolvedValue(SQL_DETAILS),
+    putRelationalDetails: vi.fn().mockImplementation((_id: string, d: RelationalDetails) => Promise.resolve(d)),
+    requestRelationalJob: vi.fn().mockResolvedValue(relationalJob({ status: 'Pending', outcomeCode: null, elapsedMs: null })),
+    getRelationalJob: vi.fn().mockResolvedValue(relationalJob()),
     generateDraftTools: vi.fn().mockResolvedValue([{ toolId: 't1', toolVersionId: 'tv1', name: 'orders_list_orders', operationKey: 'list_orders' }]),
     ...over,
   } as IConnectionWizardClient & { [K in keyof IConnectionWizardClient]: Mock };

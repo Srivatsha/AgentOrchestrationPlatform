@@ -89,8 +89,9 @@ describe('Details step', () => {
     fireEvent.click(await screen.findByTestId('type-card-sql-server'));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByLabelText('Database')).toBeInTheDocument();
-    expect(screen.getByLabelText('Encryption mode')).toHaveValue('Required');
+    expect(screen.getByLabelText('Encryption')).toHaveValue('Mandatory');
     expect(screen.getByLabelText('Server')).toBeInTheDocument();
+    expect(screen.getByLabelText('Port')).toHaveValue(1433);
   });
 
   it('refuses a missing name and a bad address before saving', async () => {
@@ -334,12 +335,12 @@ describe('Discover and Review steps', () => {
   });
 
   it('says a type whose discovery has no panel yet shows it when its engine is enabled', async () => {
-    mount(fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([SQL_CARD]) }));
-    fireEvent.click(await screen.findByTestId('type-card-sql-server'));
+    const unknown = { ...REST_CARD, typeKey: 'future', discover: [{ key: 'folders', label: 'Folders', description: 'List folders.' }] };
+    mount(fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([unknown]) }));
+    fireEvent.click(await screen.findByTestId('type-card-future'));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Lab' } });
-    fireEvent.change(screen.getByLabelText('Server'), { target: { value: 'db.example.com' } });
-    fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'orders' } });
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://a.example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     await screen.findByTestId('test-step');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));

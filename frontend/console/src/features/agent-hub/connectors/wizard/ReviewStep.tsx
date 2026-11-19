@@ -5,11 +5,14 @@
  * AFTER approval (a draft tool needs an approved connection, so the choice is offered on the connection's Tools tab),
  * and the two ways out: Save draft (keep working later) and Submit for approval (a second person with publish rights
  * approves the connection, which publishes its generated definition in the same step). After a submit it says who
- * decides next and what happens, and links to the connection.
+ * decides next and what happens, and links to the connection. Part B: a data engine's adapter supplies the summary rows (SQL Server:
+ * server and port, database, encryption, cost guard) and the tables ticked in Discover are listed as what will be read.
  */
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button } from '@/shared/ui';
 import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
+import type { RelationalDiscoverState } from './RelationalTablesPanel';
+import { adapterFor } from './typeAdapters';
 import { manifestOperationRows, type AuthChoice, type ChosenOperation, type DetailsValues } from './wizardModel';
 
 /**
@@ -24,6 +27,7 @@ export function ReviewStep({
   auth,
   operations,
   imported,
+  tables = null,
   busy,
   outcome,
   onSave,
@@ -35,6 +39,7 @@ export function ReviewStep({
   auth: AuthChoice;
   operations: readonly ChosenOperation[];
   imported: { manifestJson: string; keep: ReadonlySet<string> } | null;
+  tables?: RelationalDiscoverState | null;
   busy: boolean;
   outcome: 'saved' | 'submitted' | null;
   onSave(): void;
@@ -42,11 +47,13 @@ export function ReviewStep({
   onOpen(): void;
 }) {
   const scope = (values.scope ?? '').trim();
-  const reads = imported ? manifestOperationRows(imported.manifestJson).filter((r) => imported.keep.has(r.key)).map((r) => `${r.method} ${r.path}  ${r.displayName}`) : operations.map((o) => `${o.method} ${o.path}  ${o.displayName}`);
+  const adapter = adapterFor(card);
+  const ticked = tables ? tables.items.filter((i) => tables.keys.includes(i.key)).map((i) => `${i.schema}.${i.object}`) : [];
+  const reads = adapter ? ticked : imported ? manifestOperationRows(imported.manifestJson).filter((r) => imported.keep.has(r.key)).map((r) => `${r.method} ${r.path}  ${r.displayName}`) : operations.map((o) => `${o.method} ${o.path}  ${o.displayName}`);
   const rows: [string, string][] = [
     ['Name', (values.name ?? '').trim()],
-    ['Address', (values.baseUrl ?? '').trim()],
-    ['Credential', scope === '' ? 'None (an open API)' : `${scope} (${card.engine === 'HttpApi' ? (auth.type === 'apiKey' ? `API key in the ${auth.headerName} header` : auth.type === 'basic' ? 'basic' : 'bearer token') : 'database login'}). The secret stays in the vault.`],
+    ...(adapter ? adapter.reviewRows(values) : ([['Address', (values.baseUrl ?? '').trim()]] as [string, string][])),
+    ['Credential', scope === '' ? (adapter ? 'None chosen yet' : 'None (an open API)') : `${scope} (${card.engine === 'HttpApi' ? (auth.type === 'apiKey' ? `API key in the ${auth.headerName} header` : auth.type === 'basic' ? 'basic' : 'bearer token') : 'database login'}). The secret stays in the vault.`],
   ];
   return (
     <div className="flex flex-col gap-4" data-testid="review-step">
@@ -64,7 +71,7 @@ export function ReviewStep({
         <dt className="text-ink-soft">Will read</dt>
         <dd className="text-ink">
           {reads.length === 0 ? (
-            <span>Just the base URL (one default read). You can add more later.</span>
+            <span>{adapter ? 'Nothing chosen yet. Go back to Discover and tick at least one table or view: a connection cannot be submitted without one.' : 'Just the base URL (one default read). You can add more later.'}</span>
           ) : (
             <ul className="list-disc pl-5 font-mono text-xs">
               {reads.map((r) => (

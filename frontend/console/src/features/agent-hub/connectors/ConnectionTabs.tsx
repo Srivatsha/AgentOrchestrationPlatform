@@ -7,7 +7,8 @@
  *    "Generate draft tools" with a tick box per item;
  *  - Advanced: the generated definition for developers (its JSON, its versions, a comparison and an export). Legacy
  *    connections (a definition shared by several connections) keep their own definition screen, reachable from here.
- * Everything shown is plain text.
+ * Everything shown is plain text. Part B: a SQL Server connection's items are tables and views, so the table lists schema.object and what
+ * the item does instead of a method and path.
  */
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -23,6 +24,9 @@ import { FailureAlert, FrameworkStatusChip, describeFrameworkFailure, formatWhen
 import { ManifestDiff, ManifestViewer } from './DefinitionDetail';
 import { saveJsonText } from './saveFile';
 import { manifestOperationRows } from './wizard/wizardModel';
+
+/** Plain words for a data engine's operation kind. */
+const KIND_WORDS: Record<string, string> = { readTable: 'Read rows', describeSchema: 'Describe columns', approvedQuery: 'Approved query' };
 
 /**
  * Loads the operations of a connection's definition (its newest version, Draft or Published).
@@ -48,6 +52,7 @@ export function ReadableItemsTab({ connection }: { connection: ConnectionSummary
   const items = useDefinitionItems(connection.definitionId);
   if (items.state.status !== 'ready') return <HubLoadNotice loading={items.state.status === 'loading'} error={items.state.status === 'error' ? items.state.error : null} noun="the readable items" onRetry={items.reload} />;
   const { version, rows } = items.state.data;
+  const relational = rows.some((r) => r.object !== '' || r.kind !== '');
   return (
     <section aria-label="Readable items" className="flex flex-col gap-3">
       <p className="text-sm text-ink-soft">
@@ -62,8 +67,8 @@ export function ReadableItemsTab({ connection }: { connection: ConnectionSummary
             <thead>
               <tr>
                 <th scope="col">Name</th>
-                <th scope="col">Method</th>
-                <th scope="col">Path</th>
+                <th scope="col">{relational ? 'Reads' : 'Method'}</th>
+                <th scope="col">{relational ? 'Table or view' : 'Path'}</th>
                 <th scope="col">Key</th>
               </tr>
             </thead>
@@ -71,8 +76,8 @@ export function ReadableItemsTab({ connection }: { connection: ConnectionSummary
               {rows.map((r) => (
                 <tr key={r.key}>
                   <td>{r.displayName}</td>
-                  <td className="font-mono text-xs">{r.method}</td>
-                  <td className="font-mono text-xs">{r.path}</td>
+                  <td className="font-mono text-xs">{relational ? KIND_WORDS[r.kind] ?? (r.kind || 'Read') : r.method}</td>
+                  <td className="font-mono text-xs">{relational ? r.object : r.path}</td>
                   <td className="font-mono text-xs">{r.key}</td>
                 </tr>
               ))}

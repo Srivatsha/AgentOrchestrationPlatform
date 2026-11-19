@@ -3,7 +3,7 @@
  * Added 2026-11-19 (build-connection-wizard). The Console's contracts for the connection wizard: the type cards
  * (`GET /api/v1/connection-types`), the one-transaction save, the one approval per connection, draft tool generation,
  * the test with its kinds (reachability, test request, sample request), import by URL, and the allowed hosts of a
- * credential scope (`/api/v1/credential-scopes`). The shapes mirror the Gateway's camelCase JSON (ConnectionTypes.cs,
+ * credential scope (`/api/v1/credential-scopes`). Part B adds the SQL Server details, Test and Discover jobs. The shapes mirror the Gateway's camelCase JSON (ConnectionTypes.cs,
  * WizardModels.cs, ConnectorFrameworkContracts.cs). No type here can hold a secret: a credential is a scope NAME, a
  * proposal holds names and types only, and a preview holds a type skeleton, never a value. Every method rejects with
  * an `ApiError` (a maker-checker refusal is a 403 with code `MAKER_CHECKER`).
@@ -65,7 +65,8 @@ export interface WizardSaveInput {
   typeKey: string;
   name: string;
   description?: string;
-  baseUrl: string;
+  /** HTTP types only; a data-engine type (SQL Server) sends its own details block instead. */
+  baseUrl?: string;
   credentialTargetType?: string | null;
   credentialScopeName?: string | null;
   maxRecordsPerCall?: number | null;
@@ -75,6 +76,57 @@ export interface WizardSaveInput {
   operations?: WizardOperationInput[];
   /** An explicit manifest (an import result), used INSTEAD of generating one from `operations`. */
   manifest?: unknown;
+  /** SQL Server: the connection details (no user or password member exists). */
+  relational?: RelationalDetails;
+  /** SQL Server: the finished Discover job and the operation keys ticked; sent only on the save after Discover. */
+  discovery?: { jobId: string; keys: string[] };
+}
+
+/** The typed details of a SQL Server connection revision (RelationalDetailsInput / RelationalDetailsRecord). */
+export interface RelationalDetails {
+  server: string;
+  port: number;
+  database: string;
+  /** Mandatory, Strict or Optional (Development only). */
+  encryptMode: string;
+  trustServerCertificate: boolean;
+  readIntent: boolean;
+  /** Default, Custom or Off. */
+  costGuardMode: string;
+  /** 1 to 10,000 with Custom; null otherwise. */
+  costGuardLimit: number | null;
+}
+
+/** The write-right warning codes of a finished relational Test. */
+export type RelationalWarningCode = 'LOGIN_CAN_WRITE' | 'LOGIN_CAN_ALTER' | 'LOGIN_CAN_EXECUTE' | 'LOGIN_IS_SYSADMIN' | 'LOGIN_CAN_REACH_OTHER_DATABASES';
+
+/** One table or view a Discover job proposes. */
+export interface RelationalProposedItem {
+  /** The operation key a tick generates. */
+  key: string;
+  displayName: string;
+  schema: string;
+  object: string;
+  columnCount: number;
+  description: string;
+}
+
+/** A relational Test or Discover job as the wizard reads it (RelationalJobView). */
+export interface RelationalJob {
+  jobId: string;
+  connectionId: string;
+  revisionId: string;
+  kind: 'Test' | 'Introspection' | string;
+  status: 'Pending' | 'Running' | 'Completed' | 'Failed' | 'Expired' | string;
+  /** OK or a stable code, once finished. */
+  outcomeCode: string | null;
+  message: string | null;
+  warningCodes: string[];
+  elapsedMs: number | null;
+  objectCount: number | null;
+  columnCount: number | null;
+  truncated: boolean | null;
+  items: RelationalProposedItem[] | null;
 }
 
 /** What a wizard save returns. */
@@ -231,6 +283,14 @@ export interface IConnectionWizardClient {
   approve(submissionId: string, echo: { rowVersion: string; manifestSha256: string; revisionSha256: string }): Promise<void>;
   /** Withdraws a Pending submission. */
   withdraw(submissionId: string): Promise<void>;
+  /** SQL Server: reads the details of a revision (404 when it has none). */
+  getRelationalDetails(connectionId: string, revisionId: string): Promise<RelationalDetails>;
+  /** SQL Server: saves the Draft revision's details (409 NO_DRAFT_REVISION, NOT_RELATIONAL or DETAILS_FROZEN). */
+  putRelationalDetails(connectionId: string, details: RelationalDetails): Promise<RelationalDetails>;
+  /** SQL Server: requests a Test or Discover job (202). 409 while one is open, 429 `TEST_RATE_LIMITED`. */
+  requestRelationalJob(connectionId: string, kind: 'test' | 'discover'): Promise<RelationalJob>;
+  /** SQL Server: reads a job. */
+  getRelationalJob(connectionId: string, jobId: string): Promise<RelationalJob>;
   /** Generates draft tools for the chosen operations of an APPROVED connection (409 CONNECTION_NOT_APPROVED before). */
   generateDraftTools(connectionId: string, input: { projectId?: string; operationKeys?: string[] }): Promise<DraftToolResult[]>;
 }

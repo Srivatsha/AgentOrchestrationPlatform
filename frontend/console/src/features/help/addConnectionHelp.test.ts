@@ -23,7 +23,10 @@ describe('Add a connection help', () => {
     expect(text).toContain('This host is not allowed for credential orders-read; ask an Admin to allow it.');
     expect(text).toContain('Another person with publish rights must approve it.');
     expect(text).toContain('Tools come after approval');
-    expect(text).toContain('Available when the SQL Server engine is enabled');
+    expect(text).toContain('Choose at least one table or view in Discover before submitting.');
+    expect(text).toContain('This login can write data. Use a read-only login.');
+    expect(text).toContain('Development only');
+    expect(text).toContain('Query cost limit');
   });
 
   it('says test and sample requests need an allowed-hosts list, and that a chosen file saves nothing', () => {

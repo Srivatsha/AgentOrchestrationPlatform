@@ -15,6 +15,8 @@ import type {
   CredentialScope,
   DraftToolResult,
   ImportPreview,
+  RelationalDetails,
+  RelationalJob,
   IConnectionWizardClient,
   ICredentialScopesClient,
   SpecImportJob,
@@ -160,6 +162,46 @@ export class HttpConnectionWizardClient implements IConnectionWizardClient {
    */
   async withdraw(submissionId: string): Promise<void> {
     await apiFetch<void>(`${CONNS}/submissions/${seg(submissionId)}/withdraw`, { method: 'POST' });
+  }
+
+  /**
+   * Reads the SQL Server details of a revision.
+   * @param connectionId The connection.
+   * @param revisionId The revision.
+   * @returns The details (no secret member exists).
+   */
+  getRelationalDetails(connectionId: string, revisionId: string): Promise<RelationalDetails> {
+    return apiFetch<RelationalDetails>(`${CONNS}/${seg(connectionId)}/revisions/${seg(revisionId)}/relational-details`);
+  }
+
+  /**
+   * Saves the Draft revision's SQL Server details.
+   * @param connectionId The connection.
+   * @param details The details.
+   * @returns The normalised details.
+   */
+  putRelationalDetails(connectionId: string, details: RelationalDetails): Promise<RelationalDetails> {
+    return apiFetch<RelationalDetails>(`${CONNS}/${seg(connectionId)}/draft/relational-details`, { method: 'PUT', body: details });
+  }
+
+  /**
+   * Requests a relational Test or Discover job.
+   * @param connectionId The connection.
+   * @param kind test or discover.
+   * @returns The Pending job (202).
+   */
+  requestRelationalJob(connectionId: string, kind: 'test' | 'discover'): Promise<RelationalJob> {
+    return apiFetch<RelationalJob>(`${CONNS}/${seg(connectionId)}/relational-jobs`, { method: 'POST', body: { kind } });
+  }
+
+  /**
+   * Reads a relational job.
+   * @param connectionId The connection.
+   * @param jobId The job.
+   * @returns Its state, result, warnings and the Discover items.
+   */
+  getRelationalJob(connectionId: string, jobId: string): Promise<RelationalJob> {
+    return apiFetch<RelationalJob>(`${CONNS}/${seg(connectionId)}/relational-jobs/${seg(jobId)}`);
   }
 
   /**

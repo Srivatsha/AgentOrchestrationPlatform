@@ -53,7 +53,32 @@ Use this for any web API that answers JSON.
 
 ## SQL Server
 
-Available when the SQL Server engine is enabled for your platform; until then its card shows **Coming soon**. When it is enabled the same wizard asks for the server, port, database and encryption mode, signs in with a read-only login held in the vault, and lists the tables and views it can read. See [Connect a database](/help/connect-a-database) for what the engine allows.
+The **SQL Server** card is available once your platform's test runner offers the SQL Server engine; until then it shows **Coming soon**. It reads tables and views through tools an owner approves. See [Connect a database](/help/connect-a-database) for what the engine allows.
+
+**Before you start**
+- Ask for a **read-only login** for the database and have an Admin store it in the vault. In the wizard you pick it **by name** under **Database login**; its user name and password are never typed or shown in the Console.
+- The server must be on the platform's allowed server list, and on the **allowed hosts** of the login you pick (see below).
+
+**Details**
+- **Name** and **Description**. A connection only reads data; it can never write.
+- **Server**, **Port** (1433 by default) and **Database**.
+- **Encryption:** **Mandatory** (the default) or **Strict**. **Optional** is allowed in Development only.
+- **Trust the server certificate** is for **Development only**: it skips certificate checks. Leave it off anywhere else.
+- **Read intent** (on by default) asks for a read-only replica where the server offers one.
+- **Query cost limit:** **Default** refuses queries the server estimates as very expensive. **Custom** lets you enter your own limit from 1 to 10,000 (the limit box appears only then). **Off** removes the limit. Custom and Off are part of what the approver sees, so a second person confirms them.
+- **Database login:** the vault login, picked by name.
+
+Leaving Details saves a **draft**. The draft cannot be submitted yet: it has no tables chosen.
+
+**Allowed hosts for the server.** The login is sent only to a server on its allowed hosts list, which an Admin keeps under **Connectors > Allowed hosts** (add the server and port, and a different Admin approves it). If the server is not listed, Test says the platform did not hand over the login and points an Admin to that screen.
+
+**Test.** The test runner connects once from the execution zone with the vault login and tells you in plain words what happened (the server could not be found, the login was refused, the database name does not match, and so on). It also checks the login's rights and **warns when it can do more than read**, for example: *This login can write data. Use a read-only login.* It can also warn that the login can change the database structure, run stored procedures, is a server administrator, or can reach other databases. Fix the login, then test again. Testing is optional; it is rate limited like other tests.
+
+**Discover.** Choose **Discover tables and views**. The test runner lists the tables and views the login can read, with the number of columns of each. Tick the ones to offer, or use **Select all** and **Select none**. If the database is very large the list is cut and says so. At least one table or view must be ticked: submitting without one says **Choose at least one table or view in Discover before submitting.** If you change the server or database afterwards, the earlier list no longer applies and you discover again.
+
+**One approval.** Submit sends the connection, its details (server, port, database, encryption and the cost limit) and the tables you ticked to a second person with publish rights. They see every detail, and a cost limit turned **Off** (or set to Custom) is highlighted as a notable change. Approving makes the connection active and publishes its generated definition in one step.
+
+**After the wizard.** On the connection's **Details** tab you can change the server, database, encryption and cost limit of a **draft**; once a revision is submitted or approved its details are **frozen** and shown read-only. **Readable items** lists the tables and views (schema and name, and what each does). The **Test** tab runs the same test as the wizard.
 
 ## Other types
 
@@ -66,3 +91,5 @@ PostgreSQL, Oracle, MongoDB, Amazon S3, Azure Blob, Upload file and MCP server a
 - **Host not allowed:** ask an Admin to add the host under Allowed hosts, or check the base URL.
 - **Redirect:** redirects are never followed. Use the final address.
 - **Too many tests:** wait a while and try again.
+- **SQL Server: the login was not handed to the test runner:** the server is not on the allowed hosts of the login you picked. Ask an Admin to add it under Allowed hosts.
+- **SQL Server: cannot submit:** tick at least one table or view in Discover.

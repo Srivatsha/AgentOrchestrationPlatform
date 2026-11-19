@@ -5,7 +5,9 @@
  * code MAKER_CHECKER and the page says another person with publish rights must activate), Discard draft and Archive
  * (both confirmed), a rename of the name and description, and the Test connection panel. Security-relevant fields (base
  * URL, parameters, credential scope, record cap) change only through a revision, never through the rename. The credential
- * is shown and entered as a NAME only. Display text is plain text (C16).
+ * is shown and entered as a NAME only. Display text is plain text (C16). Part B: a SQL Server connection (type key `sql-server`)
+ * shows its server, database and cost-limit details (editable on a Draft, frozen otherwise) in place of the base URL form, and its
+ * Test tab runs the relational test job.
  */
 import { useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -16,6 +18,8 @@ import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { ConnectionAdvancedTab, ConnectionToolsTab, ReadableItemsTab } from './ConnectionTabs';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
+import { RelationalDetailsSection } from './RelationalDetailsSection';
+import { RelationalTestPanel } from './wizard/RelationalTestPanel';
 import { ConnectionTypeLabel, deriveType } from './connectionType';
 import { ApprovalPanel } from './wizard/ApprovalPanel';
 import { FailureAlert, FrameworkStatusChip, MAKER_CHECKER_REVISION_MESSAGE, describeFrameworkFailure, formatWhen, type FrameworkFailure } from './connectorDisplay';
@@ -104,6 +108,7 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
   const [showProblems, setShowProblems] = useState(false);
   const [busy, setBusy] = useState(false);
   const readOnly = !access.canManage || connection.isArchived;
+  const relational = connection.typeKey === 'sql-server';
 
   const schema = useHubLoad(async () => {
     const def = await connectorDefinitionsClient.getDefinition(connection.definitionId);
@@ -192,7 +197,13 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
           <div className="mt-4 flex flex-col gap-6">
             {tab === 'items' && <ReadableItemsTab connection={connection} />}
             {tab === 'tools' && <ConnectionToolsTab connection={connection} />}
-            {tab === 'test' && !connection.isArchived && <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} />}
+            {tab === 'test' && !connection.isArchived && relational && (
+              <section aria-label="Test connection" className="flex flex-col gap-3">
+                <h3 className="font-display text-lg font-semibold text-ink">Test connection</h3>
+                <RelationalTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} intro="The Runner connects once with the vault-held login, checks the database and reports in plain words whether the login can write. It tests the draft, else the active revision." />
+              </section>
+            )}
+            {tab === 'test' && !connection.isArchived && !relational && <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} />}
             {tab === 'test' && connection.isArchived && <ReadOnlyNote>An archived connection cannot be tested.</ReadOnlyNote>}
             {tab === 'advanced' && <ConnectionAdvancedTab connection={connection} />}
             {tab === 'details' && (
@@ -228,8 +239,12 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
         <h3 className="font-display text-lg font-semibold text-ink">{draft ? `Draft revision ${draft.revisionNumber}` : working ? `Next draft (copy of revision ${working.revisionNumber})` : 'First draft'}</h3>
         {!draft && working && !readOnly && <p className="text-sm text-ink-soft">{`Revision ${working.revisionNumber} is ${working.status}. Saving starts a new draft from these values.`}</p>}
         <HubLoadNotice loading={schema.state.status === 'loading'} error={schema.state.status === 'error' ? schema.state.error : null} noun="the definition's parameters" onRetry={schema.reload} />
-        <RevisionFields values={values} schemaFields={fields} onChange={setValues} disabled={readOnly} />
-        {showProblems && problems.length > 0 && (
+        {relational ? (
+          <RelationalDetailsSection connectionId={connection.connectionId} revision={working} canManage={access.canManage && !connection.isArchived} />
+        ) : (
+          <RevisionFields values={values} schemaFields={fields} onChange={setValues} disabled={readOnly} />
+        )}
+        {!relational && showProblems && problems.length > 0 && (
           <Alert tone="warning" title="Fix these first">
             <ul className="list-disc pl-5">
               {problems.map((p) => (
@@ -240,7 +255,7 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
         )}
         {(!readOnly || (access.canPublish && !connection.isArchived)) && (
           <div className="flex flex-wrap items-center gap-2">
-            {!readOnly && (
+            {!readOnly && !relational && (
               <Button variant="primary" disabled={busy || !dirty} onClick={() => void saveDraft()}>
                 Save draft revision
               </Button>

@@ -10,6 +10,9 @@
  * only to holders of `connectors.publish` and only for a Pending submission that has not changed since it was submitted.
  * Updated 2026-11-19 (revision 1): contributors are shown by display name (from `contributorNames`), with the short user id
  * beside a name that is "Unknown user" or shared by two people; an older server without names falls back to the short id.
+ * Updated 2026-11-19 (part B): a SQL Server connection's details (server, port, database, encryption, read intent, cost limit) appear in
+ * the settings table in plain words, and a notable change (the cost limit set to Off or Custom, the server certificate trusted
+ * without checks) is highlighted with a word as well as a tint and explained above the table.
  */
 import { contributorLabels } from './wizardModel';
 import { useState } from 'react';
@@ -33,7 +36,40 @@ const CHANGE_LABEL: Record<string, string> = { added: '+ added', removed: '- rem
 const CHANGE_CLASS: Record<string, string> = { added: 'bg-success-tint', removed: 'bg-danger-tint', changed: 'bg-warning-tint', unchanged: '' };
 
 /** Plain wording of a revision field name. */
-const FIELD_LABEL: Record<string, string> = { baseUrl: 'Base URL', credentialScope: 'Credential scope', parameters: 'Parameters', maxRecordsPerCall: 'Records per call' };
+const FIELD_LABEL: Record<string, string> = {
+  baseUrl: 'Base URL',
+  credentialScope: 'Credential scope',
+  parameters: 'Parameters',
+  maxRecordsPerCall: 'Records per call',
+  server: 'Server',
+  port: 'Port',
+  database: 'Database',
+  encryptMode: 'Encryption',
+  trustServerCertificate: 'Trust the server certificate (Development only)',
+  readIntent: 'Read from a read-only replica',
+  costGuardMode: 'Query cost limit',
+  costGuardLimit: 'Custom cost limit',
+};
+
+/** Words a stored value of a relational detail (the server sends booleans as True or False). */
+function plainValue(field: string, value: string | null): string | null {
+  if (value === null) return null;
+  if (field === 'trustServerCertificate' || field === 'readIntent') return /^true$/i.test(value) ? 'Yes' : 'No';
+  if (field === 'costGuardMode') return value === 'Off' ? 'Off (no limit)' : value === 'Custom' ? 'Custom' : 'Default';
+  return value;
+}
+
+/**
+ * Says whether a changed setting is one the approver should look at twice.
+ * @param c The changed field.
+ * @returns A sentence when the cost limit becomes Off or Custom, or the server certificate becomes trusted; otherwise null.
+ */
+function notableChange(c: { field: string; after: string | null }): string | null {
+  if (c.field === 'costGuardMode' && c.after === 'Off') return 'The query cost limit is turned Off: the platform will no longer refuse very expensive queries on this connection.';
+  if (c.field === 'costGuardMode' && c.after === 'Custom') return 'The query cost limit is set to a custom value instead of the platform default.';
+  if (c.field === 'trustServerCertificate' && c.after !== null && /^true$/i.test(c.after)) return 'The server certificate is trusted without checks.';
+  return null;
+}
 
 /**
  * One operation row of the diff.
@@ -161,6 +197,18 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
 
       <div className="flex flex-col gap-1" data-testid="revision-diff">
         <h4 className="text-sm font-semibold text-ink">Connection settings</h4>
+        {view.revision.some((c) => notableChange(c) !== null) && (
+          <div data-testid="notable-changes">
+            <Alert tone="warning" title="Notable change to check before approving">
+              <ul className="list-disc pl-5">
+                {view.revision.flatMap((c) => {
+                  const text = notableChange(c);
+                  return text ? [<li key={c.field}>{text}</li>] : [];
+                })}
+              </ul>
+            </Alert>
+          </div>
+        )}
         {view.revision.length === 0 ? (
           <p className="text-sm text-ink-soft">No setting differs from the Active revision.</p>
         ) : (
@@ -175,10 +223,13 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
             </thead>
             <tbody>
               {view.revision.map((c) => (
-                <tr key={c.field}>
-                  <td>{FIELD_LABEL[c.field] ?? c.field}</td>
-                  <td className="break-all font-mono text-xs">{c.before ?? <span className="font-sans text-ink-muted">None</span>}</td>
-                  <td className="break-all font-mono text-xs">{c.after ?? <span className="font-sans text-ink-muted">None</span>}</td>
+                <tr key={c.field} className={notableChange(c) ? 'bg-warning-tint' : ''} data-notable={notableChange(c) ? 'true' : undefined}>
+                  <td>
+                    {FIELD_LABEL[c.field] ?? c.field}
+                    {notableChange(c) && <span className="ml-1 text-xs font-semibold text-ink">(notable)</span>}
+                  </td>
+                  <td className="break-all font-mono text-xs">{plainValue(c.field, c.before) ?? <span className="font-sans text-ink-muted">None</span>}</td>
+                  <td className="break-all font-mono text-xs">{plainValue(c.field, c.after) ?? <span className="font-sans text-ink-muted">None</span>}</td>
                 </tr>
               ))}
             </tbody>

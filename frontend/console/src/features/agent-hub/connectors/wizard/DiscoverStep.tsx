@@ -5,13 +5,15 @@
  * spec" (a file, or a link fetched by the Runner) and "Add manually"; each feeds the same list of chosen operations with
  * tick boxes. An imported spec replaces hand-added operations (the server takes one or the other), with a clear way to
  * drop it. For a type whose discovery has no Console panel yet (a database, storage or MCP engine that is not enabled)
- * the step says so in words instead of showing a broken control.
+ * the step says so in words instead of showing a broken control. A database type (option `tables`, part B) shows the "Tables and
+ * views" panel instead: a discovery job in the Runner and a tick box per table or view.
  */
 import { useState } from 'react';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button } from '@/shared/ui';
 import { ImportSpecPanel, type ImportedSpec } from './ImportSpecPanel';
 import { ManualPanel } from './ManualPanel';
+import { RelationalTablesPanel, type RelationalDiscoverState } from './RelationalTablesPanel';
 import { SampleRequestPanel } from './SampleRequestPanel';
 import { manifestOperationRows, type ChosenOperation, type DetailsValues } from './wizardModel';
 
@@ -46,6 +48,8 @@ export function DiscoverStep({
   imported,
   onOperations,
   onImported,
+  tables = null,
+  onTables,
   pollMs,
 }: {
   card: ConnectionTypeCard;
@@ -56,12 +60,16 @@ export function DiscoverStep({
   imported: ImportedState | null;
   onOperations(ops: ChosenOperation[]): void;
   onImported(state: ImportedState | null): void;
+  /** A database type's discovery state (the finished job, its items and the ticks). */
+  tables?: RelationalDiscoverState | null;
+  onTables?(state: RelationalDiscoverState | null): void;
   pollMs?: number;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const baseUrl = (values.baseUrl ?? '').trim();
   const scope = (values.scope ?? '').trim() || null;
-  const options = card.discover;
+  const hasTables = card.discover.some((o) => o.key === 'tables');
+  const options = card.discover.filter((o) => o.key !== 'tables');
   const unsupported = options.filter((o) => !KNOWN_PANELS.has(o.key));
 
   /** Adds or replaces one operation. */
@@ -73,6 +81,15 @@ export function DiscoverStep({
   function received(spec: ImportedSpec) {
     onImported({ manifestJson: spec.manifestJson, keep: new Set(manifestOperationRows(spec.manifestJson).map((r) => r.key)), warnings: spec.warnings, skipped: spec.skipped });
     setOpen(null);
+  }
+
+  if (hasTables && onTables) {
+    return (
+      <div className="flex flex-col gap-4" data-testid="discover-step">
+        <p className="text-sm text-ink-soft">Choose what this connection can read. You can come back and change it later; the choice is approved together with the connection.</p>
+        <RelationalTablesPanel connectionId={connectionId} state={tables} onState={onTables} pollMs={pollMs} />
+      </div>
+    );
   }
 
   const rows = imported ? manifestOperationRows(imported.manifestJson) : [];

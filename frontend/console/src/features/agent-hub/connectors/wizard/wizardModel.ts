@@ -17,6 +17,7 @@ import type {
 } from '@/shared/api/IConnectionWizardClient';
 import type { ConnectionTest } from '@/shared/api/IConnectorFrameworkClient';
 import { parseManifestObject, stringifyManifest } from '../manifestForm';
+import { adapterFor, type DiscoverySelection } from './typeAdapters';
 
 /** The five wizard steps, in order. */
 export const WIZARD_STEPS = [
@@ -59,12 +60,15 @@ export function initialValues(fields: readonly ConnectionFormField[]): DetailsVa
  * Checks the Details form against its schema.
  * @param fields The type's schema fields.
  * @param values The current values.
+ * @param card The chosen type card; when its engine has an adapter, hidden fields are skipped and the adapter's extra checks are added.
  * @returns A problem sentence per field that is wrong (empty when the form is fine), keyed by field name.
  * @remarks Steps: a required field must have text; a url field must be an absolute http(s) address with no user name or password in it; an integer field must be a whole number (and 1 to 1,000 for the record cap); a select value must be one of its options.
  */
-export function validateDetails(fields: readonly ConnectionFormField[], values: DetailsValues): Record<string, string> {
+export function validateDetails(fields: readonly ConnectionFormField[], values: DetailsValues, card?: Pick<ConnectionTypeCard, 'engine'> | null): Record<string, string> {
   const problems: Record<string, string> = {};
+  const adapter = adapterFor(card);
   for (const f of fields) {
+    if (adapter && !adapter.isFieldVisible(f.name, values)) continue;
     const v = (values[f.name] ?? '').trim();
     if (v === '') {
       if (f.required) problems[f.name] = `${f.label} is required.`;
@@ -86,7 +90,7 @@ export function validateDetails(fields: readonly ConnectionFormField[], values: 
       problems[f.name] = `${f.label} must be one of the listed choices.`;
     }
   }
-  return problems;
+  return adapter ? { ...problems, ...adapter.validate(values) } : problems;
 }
 
 /** The Operation rows the user has chosen so far (typed, ticked from a proposal or ticked from an import). */
@@ -102,6 +106,7 @@ export interface ChosenOperation extends WizardOperationInput {
  * @param auth How a picked credential is sent (used only when a scope is picked and the type is an HTTP type).
  * @param operations The chosen operations (empty while still on Details).
  * @param manifest An imported manifest text used INSTEAD of generated operations, or null.
+ * @param discovery A data engine's finished Discover job and ticked keys, or null (used only by a type with an adapter).
  * @returns The save body.
  * @remarks
  * Steps:
@@ -109,8 +114,21 @@ export interface ChosenOperation extends WizardOperationInput {
  * 2. Every other schema field (a database's server, port, database name) is sent in `parameters` as text, with integers as numbers.
  * 3. The auth block is sent only when a credential is picked.
  * 4. Operations are sent as the generator's input; an imported manifest is sent as `manifest` and no operations.
+ * 5. A data engine with an adapter (SQL Server) sends name, description, the credential scope and the adapter's own members (`relational`, then `discovery` after Discover) and no baseUrl, parameters, operations or manifest.
  */
-export function toSaveInput(card: ConnectionTypeCard, values: DetailsValues, auth: AuthChoice, operations: readonly ChosenOperation[], manifest: string | null): WizardSaveInput {
+export function toSaveInput(card: ConnectionTypeCard, values: DetailsValues, auth: AuthChoice, operations: readonly ChosenOperation[], manifest: string | null, discovery: DiscoverySelection | null = null): WizardSaveInput {
+  const adapter = adapterFor(card);
+  if (adapter) {
+    const picked = (values.scope ?? '').trim();
+    return {
+      typeKey: card.typeKey,
+      name: (values.name ?? '').trim(),
+      description: (values.description ?? '').trim(),
+      credentialTargetType: picked ? adapter.scopeTargetType : null,
+      credentialScopeName: picked || null,
+      ...adapter.toSaveBody(values, discovery),
+    };
+  }
   const fields = card.formSchema?.fields ?? [];
   const known = new Set(['name', 'description', 'baseUrl', 'scope', 'maxRecords', 'testPath']);
   const parameters: Record<string, unknown> = {};
@@ -267,6 +285,10 @@ export interface ManifestOperationRow {
   displayName: string;
   method: string;
   path: string;
+  /** A data engine's operation kind (readTable, describeSchema), or empty for an HTTP operation. */
+  kind: string;
+  /** A data engine's table or view as `schema.name`, or empty. */
+  object: string;
 }
 
 /**
@@ -281,7 +303,15 @@ export function manifestOperationRows(manifestJson: string): ManifestOperationRo
     .filter((o): o is Record<string, unknown> => typeof o === 'object' && o !== null)
     .map((o) => {
       const http = typeof o.http === 'object' && o.http !== null ? (o.http as Record<string, unknown>) : {};
-      return { key: String(o.key ?? ''), displayName: String(o.displayName ?? o.key ?? ''), method: String(http.method ?? 'GET'), path: String(http.path ?? '') };
+      const obj = typeof o.object === 'object' && o.object !== null ? (o.object as Record<string, unknown>) : null;
+      return {
+        key: String(o.key ?? ''),
+        displayName: String(o.displayName ?? o.key ?? ''),
+        method: String(http.method ?? 'GET'),
+        path: String(http.path ?? ''),
+        kind: typeof o.kind === 'string' ? o.kind : '',
+        object: obj ? `${String(obj.schema ?? 'dbo')}.${String(obj.name ?? '')}` : '',
+      };
     });
 }
 
