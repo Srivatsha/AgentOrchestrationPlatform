@@ -20,7 +20,7 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
     private const string VersionSelect = @"
         SELECT v.DefinitionVersionId, v.DefinitionId, d.[Key], d.EngineType, d.Provider, v.VersionNumber, v.Status, v.ManifestJson, v.ManifestSha256,
                v.AuthoredBy, v.AuthoredAt, v.PublishedBy, v.PublishedAt, v.StatusChangedBy, v.StatusChangedAt, v.[RowVersion],
-               CASE WHEN d.ArchivedAt IS NULL THEN 0 ELSE 1 END
+               CASE WHEN d.ArchivedAt IS NULL THEN 0 ELSE 1 END, d.OwnerConnectionId
         FROM connectors.ConnectorDefinitionVersions v
         INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = v.DefinitionId AND d.TenantId = v.TenantId ";
 
@@ -263,7 +263,7 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
     }
 
     /// <summary>Reads one version in the tenant, optionally taking UPDLOCK and HOLDLOCK on the version row.</summary>
-    private static async Task<DefinitionVersionRecord?> ReadVersionAsync(
+    internal static async Task<DefinitionVersionRecord?> ReadVersionAsync(
         SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid definitionVersionId, CancellationToken cancellationToken, bool lockRow = false)
     {
         var sql = lockRow
@@ -281,7 +281,7 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
         reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8).Trim(), reader.GetGuid(9), reader.GetDateTime(10),
         reader.IsDBNull(11) ? null : reader.GetGuid(11), reader.IsDBNull(12) ? null : reader.GetDateTime(12),
         reader.IsDBNull(13) ? null : reader.GetGuid(13), reader.IsDBNull(14) ? null : reader.GetDateTime(14),
-        SqlConnectorSupport.Token(reader, 15), reader.GetInt32(16) == 1);
+        SqlConnectorSupport.Token(reader, 15), reader.GetInt32(16) == 1, reader.IsDBNull(17) ? null : reader.GetGuid(17));
 
     /// <summary>The select used by <see cref="ConnectorVersionSelect"/> consumers (the connection store reads the newest version's schema).</summary>
     internal static string ConnectorVersionSelect => VersionSelect;
@@ -296,7 +296,8 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
                      (SELECT MAX(v.VersionNumber) FROM connectors.ConnectorDefinitionVersions v WHERE v.DefinitionId = d.DefinitionId),
                      (SELECT TOP 1 v.DefinitionVersionId FROM connectors.ConnectorDefinitionVersions v WHERE v.DefinitionId = d.DefinitionId AND v.Status = N'Draft'),
                      (SELECT TOP 1 v.DefinitionVersionId FROM connectors.ConnectorDefinitionVersions v WHERE v.DefinitionId = d.DefinitionId AND v.Status = N'Published' ORDER BY v.VersionNumber DESC),
-                     (SELECT MAX(v.VersionNumber) FROM connectors.ConnectorDefinitionVersions v WHERE v.DefinitionId = d.DefinitionId AND v.Status = N'Published')
+                     (SELECT MAX(v.VersionNumber) FROM connectors.ConnectorDefinitionVersions v WHERE v.DefinitionId = d.DefinitionId AND v.Status = N'Published'),
+                     d.OwnerConnectionId
               FROM connectors.ConnectorDefinitions d WHERE d.TenantId = @T" + extraWhere + " ORDER BY d.DisplayName, d.[Key];",
             parameters);
         var list = new List<DefinitionSummary>();
@@ -306,7 +307,7 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
             list.Add(new DefinitionSummary(
                 reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetString(6),
                 reader.GetDateTime(7), !reader.IsDBNull(8), reader.IsDBNull(9) ? null : reader.GetInt32(9), reader.IsDBNull(10) ? null : reader.GetGuid(10),
-                reader.IsDBNull(11) ? null : reader.GetGuid(11), reader.IsDBNull(12) ? null : reader.GetInt32(12)));
+                reader.IsDBNull(11) ? null : reader.GetGuid(11), reader.IsDBNull(12) ? null : reader.GetInt32(12), reader.IsDBNull(13) ? null : reader.GetGuid(13)));
         }
 
         return list;

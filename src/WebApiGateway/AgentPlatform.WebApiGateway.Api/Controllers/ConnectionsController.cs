@@ -130,7 +130,7 @@ public sealed class ConnectionsController : CatalogControllerBase
 
     /// <summary>
     /// Requests a reachability test or a credentialed test request (GET or HEAD of a validated path); the Runner claims it. 202 with the Pending test. 409 while a test is open, 429 above
-    /// 10 per tenant per minute, 10 per user per 10 minutes or 20 per connection per hour (TEST_RATE_LIMITED). 400 for TEST_METHOD_NOT_ALLOWED, TEST_PATH_INVALID or TEST_KIND_INVALID.
+    /// 10 per tenant per minute, 10 per user per 10 minutes or 20 per connection per hour (TEST_RATE_LIMITED). 400 for TEST_METHOD_NOT_ALLOWED, TEST_PATH_INVALID, TEST_KIND_INVALID or SAMPLE_URL_NOT_UNDER_BASE_URL.
     /// Every request and refusal is audited.
     /// </summary>
     /// <param name="connectionId">The connection id.</param>
@@ -141,7 +141,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     public Task<IActionResult> RequestTest(Guid connectionId, [FromBody] RequestConnectionTestHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         var test = await _service.RequestConnectionTestAsync(
-            connectionId, new ConnectionTestRequest(request?.RevisionId, request?.Kind ?? "reachability", request?.Method, request?.Path), cancellationToken).ConfigureAwait(false);
+            connectionId, new ConnectionTestRequest(request?.RevisionId, request?.Kind ?? "reachability", request?.Method, request?.Path, request?.Url), cancellationToken).ConfigureAwait(false);
         return Accepted($"/api/v1/connections/{connectionId}/tests/{test.TestId}", test);
     });
 

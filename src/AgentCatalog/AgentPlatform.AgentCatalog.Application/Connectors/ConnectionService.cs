@@ -7,6 +7,7 @@
 // operator-curated registry.AllowedCredentialScopes list (C23); no API adds one.
 
 using System.Text.Json;
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
@@ -64,11 +65,12 @@ public interface IConnectionService
 public sealed class ConnectionService : IConnectionService
 {
     private readonly IConnectionStore _store;
-    private readonly BaseUrlPolicy _baseUrlPolicy;
+    private readonly ConnectionContentChecker _checker;
     private readonly CatalogCallerGuard _guard;
     private readonly ILogger<ConnectionService> _logger;
     private readonly IConnectorTestAudit? _testAudit;
     private readonly ICredentialHostPolicy? _hostPolicy;
+    private readonly IConnectionWizardAudit? _discoveryAudit;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence.</param>
@@ -77,12 +79,14 @@ public sealed class ConnectionService : IConnectionService
     /// <param name="logger">Audit log (ids only, C17).</param>
     /// <param name="testAudit">Writes the platform audit record of every test request and refusal (build-connection-wizard W14). Null (hosts that do not compose the platform audit) refuses a test request that needs one: see <see cref="RequestConnectionTestAsync"/>.</param>
     /// <param name="hostPolicy">The allowed-hosts policy, used only for the advisory "will the credential be used" answer recorded in the audit. Null records "Unknown".</param>
+    /// <param name="discoveryAudit">Writes connectors.discovery.requested for a sample request (kind SampleRequest, host only). Null skips it.</param>
     public ConnectionService(
         IConnectionStore store, BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionService> logger,
-        IConnectorTestAudit? testAudit = null, ICredentialHostPolicy? hostPolicy = null)
+        IConnectorTestAudit? testAudit = null, ICredentialHostPolicy? hostPolicy = null, IConnectionWizardAudit? discoveryAudit = null)
     {
+        _discoveryAudit = discoveryAudit;
         _store = store;
-        _baseUrlPolicy = baseUrlPolicy;
+        _checker = new ConnectionContentChecker(baseUrlPolicy);
         _guard = guard;
         _logger = logger;
         _testAudit = testAudit;
@@ -170,6 +174,12 @@ public sealed class ConnectionService : IConnectionService
         var revision = await _store.FindRevisionAsync(tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var detail = await _store.FindAsync(tenantId, revision.ConnectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var schemaVersion = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        // build-connection-wizard (5.5 point 7): a connection whose definition the wizard generated is activated ONLY by the approval of its submission.
+        if (schemaVersion.OwnerConnectionId == revision.ConnectionId)
+        {
+            throw new AgentCatalogConflictException("USE_CONNECTION_APPROVAL", "This connection is approved as a whole: a second person approves its submission, which publishes its definition and activates this revision.");
+        }
+
         var scopeAllowed = revision.CredentialScopeName is null
             || await _store.IsScopeAllowedAsync(revision.CredentialTargetType!, revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         try
@@ -178,7 +188,7 @@ public sealed class ConnectionService : IConnectionService
             {
                 // The archived check is NOT repeated here on the connection read before the lock (that copy can be stale): the store locks the connection row
                 // (UPDLOCK, HOLDLOCK) and refuses an archived connection inside that same lock, before this callback runs (S15).
-                var details = CheckContent(
+                var details = _checker.Check(
                     schemaVersion.ManifestJson,
                     new ConnectionRevisionContent(locked.BaseUrl, locked.ParametersJson, locked.CredentialTargetType, locked.CredentialScopeName, locked.MaxRecordsPerCall),
                     scopeAllowed);
@@ -244,7 +254,8 @@ public sealed class ConnectionService : IConnectionService
     /// <remarks>
     /// Steps (connection-wizard.md section 5.3, controls W11 and W14):
     /// 1. Require connectors.manage; tenant and requester come from the caller (never the body, C1).
-    /// 2. The kind is reachability or testRequest (sampleRequest is not built yet: 400 TEST_KIND_INVALID); the method is GET (the default) or HEAD, else 400 TEST_METHOD_NOT_ALLOWED.
+    /// 2. The kind is reachability, testRequest or sampleRequest (else 400 TEST_KIND_INVALID); the method is GET (the default) or HEAD, else 400 TEST_METHOD_NOT_ALLOWED.
+    ///    A sampleRequest names a pasted URL that must be under the Draft revision's base URL (400 SAMPLE_URL_NOT_UNDER_BASE_URL); only the path below it is kept, validated like a test path.
     /// 3. For testRequest the path is required and must pass <see cref="TestRequestPathRule"/> including the manifest's credential parameter name (400 TEST_PATH_INVALID, no echo).
     /// 4. The store inserts the Pending row under the connection lock and the tenant applock: one open test per connection (409), 10 per tenant per minute (429), plus 10 per
     ///    requesting user per rolling 10 minutes and 20 per connection per rolling hour (429 TEST_RATE_LIMITED).
@@ -258,11 +269,13 @@ public sealed class ConnectionService : IConnectionService
         {
             "reachability" => "Reachability",
             "testrequest" => "TestRequest",
+            "samplerequest" => "SampleRequest",
             _ => null,
         };
         string? method = null;
         string? path = null;
         string? refusal = null;
+        var revisionToTest = request.RevisionId;
         if (kind is null)
         {
             refusal = "TEST_KIND_INVALID";
@@ -282,6 +295,34 @@ public sealed class ConnectionService : IConnectionService
                 refusal = TestRequestPathRule.InvalidCode;
             }
         }
+        else if (kind == "SampleRequest")
+        {
+            // build-connection-wizard W15: the pasted URL must be under the Draft revision's base URL; only the validated path and query below it is stored (never the URL).
+            method = string.IsNullOrEmpty(request.Method) ? "GET" : request.Method.ToUpperInvariant();
+            var detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+            var revision = request.RevisionId is { } named
+                ? detail.Revisions.FirstOrDefault(r => r.RevisionId == named)
+                : detail.Revisions.FirstOrDefault(r => r.Status == "Draft") ?? detail.Revisions.FirstOrDefault(r => r.Status == "Active");
+            if (revision is null || revision.Status is not ("Draft" or "Active"))
+            {
+                throw new AgentCatalogNotFoundException();
+            }
+
+            revisionToTest = revision.RevisionId;
+            path = SampleUrlRule.Split(request.Url, revision.BaseUrl);
+            if (path is null)
+            {
+                refusal = SampleUrlRule.NotUnderBaseUrlCode;
+            }
+            else
+            {
+                var schema = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
+                if (schema is null || TestRequestPathRule.Check(path, CredentialParameterName(schema.ManifestJson)) is not null)
+                {
+                    refusal = TestRequestPathRule.InvalidCode;
+                }
+            }
+        }
         else
         {
             method = string.IsNullOrEmpty(request.Method) ? null : request.Method.ToUpperInvariant();
@@ -292,15 +333,19 @@ public sealed class ConnectionService : IConnectionService
             await AuditTestAsync(new ConnectorTestAuditEvent(false, refusal, tenantId, connectionId, request.RevisionId, null, request.Kind ?? string.Empty, null, null), required: false, cancellationToken).ConfigureAwait(false);
             throw refusal == "TEST_METHOD_NOT_ALLOWED"
                 ? new AgentCatalogValidationException(refusal, "A test uses GET (the default) or HEAD only.")
-                : refusal == TestRequestPathRule.InvalidCode
-                    ? new AgentCatalogValidationException(refusal, "The test request path is not acceptable: use a plain path under the base URL, no credentials in it.")
-                    : new AgentCatalogValidationException(refusal, "The test kind must be reachability or testRequest.");
+                : refusal == SampleUrlRule.NotUnderBaseUrlCode
+                    ? new AgentCatalogValidationException(refusal, "The sample URL must be a link under the connection's base URL.")
+                    : refusal == TestRequestPathRule.InvalidCode
+                        ? new AgentCatalogValidationException(refusal, kind == "SampleRequest"
+                            ? "Remove credentials from the URL and pick a credential instead; use a plain URL under the base URL."
+                            : "The test request path is not acceptable: use a plain path under the base URL, no credentials in it.")
+                        : new AgentCatalogValidationException(refusal, "The test kind must be reachability, testRequest or sampleRequest.");
         }
 
         ConnectionTestRecord test;
         try
         {
-            test = await _store.InsertTestAsync(tenantId, userId, connectionId, request.RevisionId, new ConnectionTestSpec(kind!, method, path), cancellationToken).ConfigureAwait(false);
+            test = await _store.InsertTestAsync(tenantId, userId, connectionId, revisionToTest, new ConnectionTestSpec(kind!, method, path), cancellationToken).ConfigureAwait(false);
         }
         catch (ConnectorRateLimitedException ex)
         {
@@ -317,6 +362,15 @@ public sealed class ConnectionService : IConnectionService
         try
         {
             await AuditTestAsync(new ConnectorTestAuditEvent(true, null, tenantId, connectionId, test.RevisionId, test.TestId, kind!, revisionState, expected), required: true, cancellationToken).ConfigureAwait(false);
+            if (kind == "SampleRequest" && _discoveryAudit is not null)
+            {
+                // The sample request is also a DISCOVERY request: record it (kind, connection, test id, host and port only; never the path or query).
+                var sampleRevision = await _store.FindRevisionAsync(tenantId, test.RevisionId, cancellationToken).ConfigureAwait(false);
+                var sampleHost = sampleRevision is not null && Uri.TryCreate(sampleRevision.BaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value?.Display : null;
+                await _discoveryAudit.RecordAsync(
+                    new WizardAuditEvent(WizardAuditAction.DiscoveryRequested, WizardAuditOutcome.Granted, null, tenantId, connectionId, test.RevisionId, JobId: test.TestId, Kind: "SampleRequest", Host: sampleHost),
+                    required: true, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -419,7 +473,7 @@ public sealed class ConnectionService : IConnectionService
     {
         var scopeAllowed = content.CredentialScopeName is null || content.CredentialTargetType is null
             || await _store.IsScopeAllowedAsync(content.CredentialTargetType, content.CredentialScopeName, cancellationToken).ConfigureAwait(false);
-        var details = CheckContent(manifestJson, content, scopeAllowed);
+        var details = _checker.Check(manifestJson, content, scopeAllowed);
         if (details.Count > 0)
         {
             throw new AgentCatalogValidationException("CONNECTION_INVALID", details);
@@ -433,70 +487,6 @@ public sealed class ConnectionService : IConnectionService
             CredentialTargetType = string.IsNullOrWhiteSpace(content.CredentialTargetType) ? null : content.CredentialTargetType.Trim(),
             CredentialScopeName = string.IsNullOrWhiteSpace(content.CredentialScopeName) ? null : content.CredentialScopeName.Trim(),
         };
-    }
-
-    /// <summary>Checks revision content against the rules C21, C22, C23 and C34 without any I/O.</summary>
-    /// <param name="manifestJson">The definition version whose connection-parameters schema applies.</param>
-    /// <param name="content">The content.</param>
-    /// <param name="scopeAllowed">Whether the credential pair is on the platform list (read by the caller).</param>
-    /// <returns>The problems, empty when valid.</returns>
-    private List<ValidationDetail> CheckContent(string manifestJson, ConnectionRevisionContent content, bool scopeAllowed)
-    {
-        var details = new List<ValidationDetail>();
-        if (BaseUrlRule.Check(content.BaseUrl ?? string.Empty, _baseUrlPolicy) is { } urlProblem)
-        {
-            details.Add(new ValidationDetail(urlProblem.Code, "$.baseUrl", urlProblem.Message));
-        }
-
-        var parameters = string.IsNullOrWhiteSpace(content.ParametersJson) ? "{}" : content.ParametersJson;
-        if (parameters.Length > 100_000)
-        {
-            details.Add(new ValidationDetail("PARAMETERS_TOO_LARGE", "$.parameters", "The parameters must be at most 100 K characters."));
-        }
-        else
-        {
-            var schema = ReadParametersSchema(manifestJson);
-            details.AddRange(ConnectionParameterEvaluator.Validate(schema, parameters).Select(e => new ValidationDetail(e.Code, "$.parameters" + e.Path[1..], e.Message)));
-        }
-
-        var hasTarget = !string.IsNullOrWhiteSpace(content.CredentialTargetType);
-        var hasScope = !string.IsNullOrWhiteSpace(content.CredentialScopeName);
-        if (hasTarget != hasScope)
-        {
-            details.Add(new ValidationDetail("CREDENTIAL_PAIR", "$.credentialScopeName", "The credential target type and scope name must both be set or both be omitted."));
-        }
-        else if (hasTarget)
-        {
-            if (!string.Equals(content.CredentialTargetType!.Trim(), CredentialPointerRule.HttpApiTargetType, StringComparison.Ordinal))
-            {
-                details.Add(new ValidationDetail("CREDENTIAL_TARGET_INVALID", "$.credentialTargetType", "The credential target type must be the one of the definition's engine (HttpApi)."));
-            }
-
-            if (!CredentialPointerRule.IsValidScopeName(content.CredentialScopeName!.Trim()))
-            {
-                details.Add(new ValidationDetail("CREDENTIAL_SCOPE_INVALID", "$.credentialScopeName", AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.Description));
-            }
-            else if (!scopeAllowed)
-            {
-                details.Add(new ValidationDetail("CREDENTIAL_SCOPE_NOT_ALLOWED", "$.credentialScopeName", "That credential scope is not on this platform's allowed list."));
-            }
-        }
-
-        if (content.MaxRecordsPerCall is { } cap && cap is < 1 or > ConnectorLimits.MaxRecordsPerCall)
-        {
-            details.Add(new ValidationDetail("MAX_RECORDS_INVALID", "$.maxRecordsPerCall", "maxRecordsPerCall must be from 1 to 1,000."));
-        }
-
-        return details;
-    }
-
-    /// <summary>Reads the connection-parameters schema out of a stored manifest (a closed empty object when it declares none).</summary>
-    private static string ReadParametersSchema(string manifestJson)
-    {
-        using var document = JsonDocument.Parse(manifestJson);
-        return document.RootElement.TryGetProperty("connectionParameters", out var schema) && schema.ValueKind == JsonValueKind.Object
-            ? schema.GetRawText()
-            : "{\"type\":\"object\",\"additionalProperties\":false}";
     }
 
     /// <summary>Checks a connection's name and description.</summary>

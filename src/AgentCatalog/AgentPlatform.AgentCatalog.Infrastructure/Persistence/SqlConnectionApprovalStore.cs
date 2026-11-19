@@ -1,0 +1,334 @@
+// File: SqlConnectionApprovalStore.cs
+// SQL Server persistence of the ONE APPROVAL per connection (build-connection-wizard, connection-wizard.md section 5.5 points 4 to 6, controls W18 and W19): connectors.ConnectionSubmissions
+// and the atomic approval. The approval is ONE transaction that locks, in the migrations' order, the connection (UPDLOCK, HOLDLOCK), then the owned definition version, then the revision,
+// compares the revision's row version, hands the LOCKED rows to the service's validation callback (hashes, maker-checker, validators), and only then publishes the version, supersedes
+// the old Active revision, activates the new one, moves the pointer and marks the submission Approved. The SQL triggers repeat the author and contributor rules, so a path that skips the
+// service still cannot let a contributor approve. Every statement filters by the caller's tenant (same not-found for a foreign id, C2). Parameterized SQL only.
+
+using System.Security.Cryptography;
+using System.Text;
+using AgentPlatform.AgentCatalog.Application.Connectors;
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using Microsoft.Data.SqlClient;
+
+namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
+
+/// <summary>Submissions and the atomic approval over SQL Server.</summary>
+public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
+{
+    private const string SubmissionSelect = @"
+        SELECT SubmissionId, ConnectionId, RevisionId, DefinitionVersionId, ManifestSha256, RevisionSha256, SubmittedBy, SubmittedAt, Status, DecidedBy, DecidedAt
+        FROM connectors.ConnectionSubmissions ";
+
+    private readonly string _connectionString;
+
+    /// <summary>Creates the store.</summary>
+    /// <param name="connectionString">The platform database.</param>
+    public SqlConnectionApprovalStore(string connectionString) => _connectionString = connectionString;
+
+    /// <inheritdoc/>
+    public async Task<SubmissionBundle?> ReadDraftBundleAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        return await LoadDraftBundleAsync(connection, null, tenantId, connectionId, @lock: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<SubmissionBundle?> ReadSubmissionBundleAsync(Guid tenantId, Guid submissionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        var submission = await ReadSubmissionAsync(connection, null, tenantId, submissionId, cancellationToken).ConfigureAwait(false);
+        return submission is null ? null : await LoadSubmissionBundleAsync(connection, null, tenantId, submission, @lock: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<Guid?> FindLatestSubmissionIdAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null, "SELECT TOP 1 SubmissionId FROM connectors.ConnectionSubmissions WHERE ConnectionId = @C AND TenantId = @T ORDER BY SubmittedAt DESC;", ("@C", connectionId), ("@T", tenantId));
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Lock the connection (UPDLOCK, HOLDLOCK) in the caller's tenant; an archived one is a conflict. Re-read the Draft bundle under the lock (no Draft is a not-found).
+    /// 2. The definition must be owned (409 DEFINITION_NOT_OWNED) and no submission may be Pending (409 SUBMISSION_ALREADY_PENDING).
+    /// 3. The caller's verify callback must still accept the locked rows (the hashes it audited): otherwise 409 SUBMISSION_STALE.
+    /// 4. Insert the Pending submission with the hashes the callback computes from the locked rows.
+    /// </remarks>
+    public Task<SubmissionRecord> InsertSubmissionAsync(
+        Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash, CancellationToken cancellationToken) =>
+        SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            await LockConnectionAsync(connection, transaction, tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+            var bundle = await LoadDraftBundleAsync(connection, transaction, tenantId, connectionId, @lock: true, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+            if (!bundle.DefinitionOwned)
+            {
+                throw new AgentCatalogConflictException("DEFINITION_NOT_OWNED", "This connection uses a shared definition: submit it through the definition and connection routes, not the wizard.");
+            }
+
+            await using (var pending = SqlCatalogSupport.Command(
+                connection, transaction, "SELECT CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectionSubmissions WHERE ConnectionId = @C AND Status = N'Pending') THEN 1 ELSE 0 END;", ("@C", connectionId)))
+            {
+                if (Convert.ToInt32(await pending.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1)
+                {
+                    throw new AgentCatalogConflictException("SUBMISSION_ALREADY_PENDING", "This connection is already waiting for approval: withdraw that submission before submitting again.");
+                }
+            }
+
+            if (!verify(bundle))
+            {
+                throw new AgentCatalogConflictException("SUBMISSION_STALE", "The connection changed while it was being submitted: review it and submit again.");
+            }
+
+            var hashes = hash(bundle);
+            await using (var insert = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"INSERT INTO connectors.ConnectionSubmissions (SubmissionId, TenantId, ConnectionId, RevisionId, DefinitionVersionId, ManifestSha256, RevisionSha256, SubmittedBy)
+                  VALUES (@S, @T, @C, @R, @V, @M, @H, @U);",
+                ("@S", submissionId), ("@T", tenantId), ("@C", connectionId), ("@R", bundle.Revision.RevisionId), ("@V", bundle.DraftVersion?.DefinitionVersionId),
+                ("@M", hashes.ManifestSha256), ("@H", hashes.RevisionSha256), ("@U", userId)))
+            {
+                await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        }, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Find the submission (tenant filtered) to learn its connection; lock the connection, then the definition version it names, then re-read the submission and the revision.
+    /// 2. The revision must be the submitted Draft and its row version must equal the If-Match token (stale conflict).
+    /// 3. Run the service's validation over the locked bundle (status, maker-checker, recomputed hashes versus the echo, validators). It throws on any refusal and nothing has changed.
+    /// 4. Publish the version (publisher = approver, the manifest hash computed here), supersede the old Active revision, activate the revision, move ActiveRevisionId and mark the
+    ///    submission Approved by the approver. The triggers refuse an approver who is a contributor or the author, and roll everything back.
+    /// </remarks>
+    public Task ApproveAsync(Guid tenantId, Guid approverId, Guid submissionId, byte[] expectedRowVersion, Action<SubmissionBundle> validate, CancellationToken cancellationToken) =>
+        SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            var first = await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+            var activeRevisionId = await LockConnectionAsync(connection, transaction, tenantId, first.ConnectionId, cancellationToken).ConfigureAwait(false);
+            var submission = await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+            var bundle = await LoadSubmissionBundleAsync(connection, transaction, tenantId, submission, @lock: true, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+
+            if (string.Equals(submission.Status, "Pending", StringComparison.Ordinal)
+                && !SqlCatalogSupport.RowVersionMatches(bundle.Revision.RowVersion, expectedRowVersion))
+            {
+                throw new AgentCatalogConflictException(SqlCatalogSupport.StaleVersionMessage);
+            }
+
+            validate(bundle);
+
+            if (!string.Equals(bundle.Revision.Status, "Draft", StringComparison.Ordinal))
+            {
+                throw new AgentCatalogConflictException("SUBMISSION_STALE", "The revision is no longer a draft.");
+            }
+
+            if (bundle.DraftVersion is { } version)
+            {
+                if (!string.Equals(version.Status, "Draft", StringComparison.Ordinal))
+                {
+                    throw new AgentCatalogConflictException("SUBMISSION_STALE", "The definition version is no longer a draft.");
+                }
+
+                var sha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(version.ManifestJson))).ToLowerInvariant();
+                await using var publish = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"UPDATE connectors.ConnectorDefinitionVersions
+                      SET Status = N'Published', PublishedBy = @U, PublishedAt = SYSUTCDATETIME(), ManifestSha256 = @H, StatusChangedBy = @U, StatusChangedAt = SYSUTCDATETIME()
+                      WHERE DefinitionVersionId = @V AND Status = N'Draft';",
+                    ("@U", approverId), ("@H", sha), ("@V", version.DefinitionVersionId));
+                if (await publish.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+                {
+                    throw new AgentCatalogConflictException("SUBMISSION_STALE", "The definition version is no longer a draft.");
+                }
+            }
+
+            if (activeRevisionId is { } previous)
+            {
+                await using var supersede = SqlCatalogSupport.Command(
+                    connection, transaction, "UPDATE connectors.ConnectionRevisions SET Status = N'Superseded' WHERE RevisionId = @P AND Status = N'Active';", ("@P", previous));
+                await supersede.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await using (var activate = SqlCatalogSupport.Command(
+                connection, transaction,
+                "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @U, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R AND Status = N'Draft';",
+                ("@U", approverId), ("@R", bundle.Revision.RevisionId)))
+            {
+                if (await activate.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+                {
+                    throw new AgentCatalogConflictException("SUBMISSION_STALE", "The revision is no longer a draft.");
+                }
+            }
+
+            await using (var pointer = SqlCatalogSupport.Command(
+                connection, transaction, "UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;", ("@R", bundle.Revision.RevisionId), ("@C", bundle.Connection.ConnectionId)))
+            {
+                await pointer.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await using var decide = SqlCatalogSupport.Command(
+                connection, transaction,
+                "UPDATE connectors.ConnectionSubmissions SET Status = N'Approved', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S AND Status = N'Pending';",
+                ("@U", approverId), ("@S", submissionId));
+            if (await decide.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            {
+                throw new AgentCatalogConflictException("SUBMISSION_NOT_PENDING", "This submission is no longer waiting for approval.");
+            }
+
+            return true;
+        }, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task WithdrawAsync(Guid tenantId, Guid userId, Guid submissionId, CancellationToken cancellationToken) =>
+        SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            var submission = await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+            await LockConnectionAsync(connection, transaction, tenantId, submission.ConnectionId, cancellationToken).ConfigureAwait(false);
+            await using var withdraw = SqlCatalogSupport.Command(
+                connection, transaction,
+                "UPDATE connectors.ConnectionSubmissions SET Status = N'Withdrawn', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S AND TenantId = @T AND Status = N'Pending';",
+                ("@U", userId), ("@S", submissionId), ("@T", tenantId));
+            if (await withdraw.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            {
+                throw new AgentCatalogConflictException("SUBMISSION_NOT_PENDING", "Only a submission that is waiting for approval can be withdrawn.");
+            }
+
+            return true;
+        }, cancellationToken);
+
+    /// <summary>Locks the connection row in the tenant and returns its ActiveRevisionId; not-found when absent, conflict when archived.</summary>
+    private static async Task<Guid?> LockConnectionAsync(SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT ActiveRevisionId, CASE WHEN ArchivedAt IS NULL THEN 0 ELSE 1 END FROM connectors.Connections WITH (UPDLOCK, HOLDLOCK) WHERE ConnectionId = @C AND TenantId = @T;",
+            ("@C", connectionId), ("@T", tenantId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            throw new AgentCatalogNotFoundException();
+        }
+
+        var active = reader.IsDBNull(0) ? (Guid?)null : reader.GetGuid(0);
+        if (reader.GetInt32(1) == 1)
+        {
+            throw new AgentCatalogConflictException("The connection is archived.");
+        }
+
+        return active;
+    }
+
+    /// <summary>Loads the bundle of a connection's current Draft revision.</summary>
+    private static async Task<SubmissionBundle?> LoadDraftBundleAsync(
+        SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid connectionId, bool @lock, CancellationToken cancellationToken)
+    {
+        await using var find = SqlCatalogSupport.Command(
+            connection, transaction, "SELECT RevisionId FROM connectors.ConnectionRevisions WHERE ConnectionId = @C AND TenantId = @T AND Status = N'Draft';", ("@C", connectionId), ("@T", tenantId));
+        var revisionId = await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?;
+        return revisionId is null ? null : await LoadBundleAsync(connection, transaction, tenantId, connectionId, revisionId.Value, null, @lock, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Loads the bundle a submission names.</summary>
+    private static Task<SubmissionBundle?> LoadSubmissionBundleAsync(
+        SqlConnection connection, SqlTransaction? transaction, Guid tenantId, SubmissionRecord submission, bool @lock, CancellationToken cancellationToken) =>
+        LoadBundleAsync(connection, transaction, tenantId, submission.ConnectionId, submission.RevisionId, submission, @lock, cancellationToken);
+
+    /// <summary>Reads the rows a submission or an approval is computed from.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. The connection summary (with whether its definition is owned) and the revision; the Active revision when there is one.
+    /// 2. The definition version: the one the submission names, or (a new submission) the definition's current Draft; the newest Published version for the diff.
+    /// 3. The contributors of the revision. With <paramref name="lock"/> the version rows are read WITH (UPDLOCK, HOLDLOCK).
+    /// </remarks>
+    private static async Task<SubmissionBundle?> LoadBundleAsync(
+        SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid connectionId, Guid revisionId, SubmissionRecord? submission, bool @lock, CancellationToken cancellationToken)
+    {
+        ConnectionSummary summary;
+        await using (var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT c.ConnectionId, c.DefinitionId, d.[Key], c.Name, c.Description, c.ActiveRevisionId, c.CreatedAt, c.ArchivedAt, c.[RowVersion],
+                     CASE WHEN d.OwnerConnectionId = c.ConnectionId THEN 1 ELSE 0 END
+              FROM connectors.Connections c
+              INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = c.DefinitionId AND d.TenantId = c.TenantId
+              WHERE c.ConnectionId = @C AND c.TenantId = @T;",
+            ("@C", connectionId), ("@T", tenantId)))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            summary = new ConnectionSummary(
+                reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetGuid(5),
+                reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8), reader.GetInt32(9) == 1);
+        }
+
+        var revision = await SqlConnectionStore.ReadRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
+        if (revision is null || revision.ConnectionId != connectionId)
+        {
+            return null;
+        }
+
+        var active = summary.ActiveRevisionId is { } activeId && activeId != revisionId
+            ? await SqlConnectionStore.ReadRevisionAsync(connection, transaction, tenantId, activeId, cancellationToken).ConfigureAwait(false)
+            : null;
+
+        Guid? draftVersionId = submission is not null ? submission.DefinitionVersionId : null;
+        if (submission is null && summary.DefinitionOwned)
+        {
+            await using var findDraft = SqlCatalogSupport.Command(
+                connection, transaction, "SELECT DefinitionVersionId FROM connectors.ConnectorDefinitionVersions WHERE DefinitionId = @D AND TenantId = @T AND Status = N'Draft';", ("@D", summary.DefinitionId), ("@T", tenantId));
+            draftVersionId = await findDraft.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?;
+        }
+
+        var draftVersion = draftVersionId is { } dv
+            ? await SqlConnectorDefinitionStore.ReadVersionAsync(connection, transaction, tenantId, dv, cancellationToken, lockRow: @lock && transaction is not null).ConfigureAwait(false)
+            : null;
+
+        DefinitionVersionRecord? published = null;
+        if (summary.DefinitionOwned)
+        {
+            await using var findPublished = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"SELECT TOP 1 DefinitionVersionId FROM connectors.ConnectorDefinitionVersions
+                  WHERE DefinitionId = @D AND TenantId = @T AND Status = N'Published' AND DefinitionVersionId <> ISNULL(@Skip, '00000000-0000-0000-0000-000000000000') ORDER BY VersionNumber DESC;",
+                ("@D", summary.DefinitionId), ("@T", tenantId), ("@Skip", draftVersionId));
+            var publishedId = await findPublished.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid?;
+            published = publishedId is { } pv
+                ? await SqlConnectorDefinitionStore.ReadVersionAsync(connection, transaction, tenantId, pv, cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+
+        var contributors = new List<Guid>();
+        await using (var list = SqlCatalogSupport.Command(
+            connection, transaction, "SELECT UserId FROM connectors.ConnectionDraftContributors WHERE RevisionId = @R AND TenantId = @T;", ("@R", revisionId), ("@T", tenantId)))
+        await using (var reader = await list.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                contributors.Add(reader.GetGuid(0));
+            }
+        }
+
+        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned);
+    }
+
+    /// <summary>Reads one submission of the tenant.</summary>
+    private static async Task<SubmissionRecord?> ReadSubmissionAsync(SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid submissionId, CancellationToken cancellationToken)
+    {
+        await using var command = SqlCatalogSupport.Command(connection, transaction, SubmissionSelect + "WHERE SubmissionId = @S AND TenantId = @T;", ("@S", submissionId), ("@T", tenantId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new SubmissionRecord(
+                reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.IsDBNull(3) ? null : reader.GetGuid(3), reader.GetString(4).Trim(), reader.GetString(5).Trim(), reader.GetGuid(6),
+                reader.GetDateTime(7), reader.GetString(8), reader.IsDBNull(9) ? null : reader.GetGuid(9), reader.IsDBNull(10) ? null : reader.GetDateTime(10))
+            : null;
+    }
+}

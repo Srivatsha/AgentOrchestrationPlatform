@@ -166,7 +166,7 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
     /// Steps:
     /// 1. Require connectors.publish; parse If-Match (missing 428, malformed 400).
     /// 2. The store locks the version (UPDLOCK), compares the token (stale 409, nothing changed) and calls back with the locked row.
-    /// 3. In the callback: re-run the full validator on the locked content, then refuse the author (maker-checker, 403 MAKER_CHECKER).
+    /// 3. In the callback: refuse an owned definition (409 USE_CONNECTION_APPROVAL), re-run the full validator on the locked content, then refuse the author (maker-checker, 403 MAKER_CHECKER).
     /// 4. The store sets Published, PublishedBy, PublishedAt and the SHA-256 of the manifest; the SQL trigger repeats the author rule.
     /// </remarks>
     public async Task PublishAsync(Guid definitionVersionId, string? expectedRowVersion, CancellationToken cancellationToken)
@@ -181,6 +181,12 @@ public sealed class ConnectorDefinitionService : IConnectorDefinitionService
                 if (version.DefinitionArchived)
                 {
                     throw new AgentCatalogConflictException("The definition is archived.");
+                }
+
+                // build-connection-wizard (5.5 point 7): the version of a definition the wizard generated is published ONLY by the approval of its connection.
+                if (version.OwnerConnectionId is not null)
+                {
+                    throw new AgentCatalogConflictException("USE_CONNECTION_APPROVAL", "This definition belongs to a connection: its version is published when a second person approves the connection.");
                 }
 
                 var result = _validator.Validate(version.ManifestJson, engines, version.Engine, version.Provider);

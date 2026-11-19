@@ -143,6 +143,7 @@ builder.Services.AddCredentialHostListManagement(
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.ConnectionWizardAuditEventTypes>();
 builder.Services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialHostAudit, AgentPlatform.PlatformApi.CredentialHostAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.IConnectorTestAudit, AgentPlatform.PlatformApi.ConnectorTestAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardAudit, AgentPlatform.PlatformApi.ConnectionWizardAuditAdapter>();
 
 // The artifact store, READ-ONLY (build-connector-framework C49): a read-only backend reader, the metadata reader, the content reader, the audit log and
 // the retention setting. No writer, deleter or purge exists in this host's provider. A configured backend with a missing or invalid active key stops

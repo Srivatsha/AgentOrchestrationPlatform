@@ -70,6 +70,18 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddSingleton(BuildBaseUrlPolicy(configuration));
         services.AddScoped<IConnectorDefinitionService, ConnectorDefinitionService>();
         services.AddScoped<IConnectionService, ConnectionService>();
+
+        // build-connection-wizard part A2: the engine plug-in registry (REST registers here; data engines add their own IConnectionTypeRegistration), the one-transaction save, the one
+        // approval, import by URL (job rows only: the Runner fetches) and draft tool generation. The audit seam (IConnectionWizardAudit) is composed by the host.
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.RestConnectionTypeRegistration>();
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionTypeCatalog>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardStore>(_ => new SqlConnectionWizardStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionApprovalStore>(_ => new SqlConnectionApprovalStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ISpecImportStore>(_ => new SqlSpecImportStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionWizardService>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionApprovalService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionApprovalService>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ISpecImportService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SpecImportService>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionDraftToolService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionDraftToolService>();
         return services;
     }
 

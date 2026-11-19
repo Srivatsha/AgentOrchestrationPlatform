@@ -63,10 +63,11 @@ public sealed record SaveConnectionRevisionHttpRequest(
 
 /// <summary>Request a connection test. Ids, a kind and a read-only request path: the revision to test (Draft or Active; omit for the Active one) and, for a test request, GET or HEAD of a path under the base URL.</summary>
 /// <param name="RevisionId">The revision to test.</param>
-/// <param name="Kind">reachability (the default: the base URL itself) or testRequest (base URL plus <paramref name="Path"/>).</param>
+/// <param name="Kind">reachability (the default: the base URL itself), testRequest (base URL plus <paramref name="Path"/>) or sampleRequest (a pasted <paramref name="Url"/> under the base URL; the Runner proposes an operation).</param>
 /// <param name="Method">GET (the default) or HEAD; anything else is refused (TEST_METHOD_NOT_ALLOWED).</param>
 /// <param name="Path">For testRequest: the path (and optional query) under the base URL. Never a secret: a secret-like query name or value is refused (TEST_PATH_INVALID).</param>
-public sealed record RequestConnectionTestHttpRequest(Guid? RevisionId, string? Kind = null, string? Method = null, string? Path = null);
+/// <param name="Url">For sampleRequest: the pasted URL, which must be under the Draft revision's base URL (SAMPLE_URL_NOT_UNDER_BASE_URL); a secret in it is refused (TEST_PATH_INVALID).</param>
+public sealed record RequestConnectionTestHttpRequest(Guid? RevisionId, string? Kind = null, string? Method = null, string? Path = null, string? Url = null);
 
 /// <summary>Add an allowed host to a credential scope. The tenant and the requester come from the token, never this body.</summary>
 /// <param name="Host">The host text: a name, an IP literal, <c>host:port</c> or (HttpApi and Browser only) <c>*.suffix</c>.</param>

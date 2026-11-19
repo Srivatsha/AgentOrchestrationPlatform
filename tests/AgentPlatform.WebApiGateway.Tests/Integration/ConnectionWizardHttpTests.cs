@@ -1,0 +1,441 @@
+// File: ConnectionWizardHttpTests.cs
+// The connection wizard's authoring routes (build-connection-wizard part A2) over HTTP against the REAL Platform API host: real JWT validation, database personas, the real wizard,
+// approval, import and draft tool services over the real SQL stores and triggers, and the shared audit component writing audit.AuditEvents. Proven here (the service-level proofs are
+// in the AgentCatalog and AgentRunner suites):
+//   * GET api/v1/connection-types: the REST contract the Console builds on (cards, groups, icon keys, available versus comingSoon, form schema, test, discover);
+//   * the wizard save routes (201 with ids and the revision token; 400 CONNECTION_TYPE_NOT_AVAILABLE; 409 DEFINITION_NOT_OWNED for a legacy connection);
+//   * the ONE approval over HTTP: submit 201, review view, approve 403 MAKER_CHECKER for the submitter and for a co-editor, 428 without If-Match, 409 SUBMISSION_STALE for the wrong
+//     hashes, 204 for a second person; the legacy publish and activate routes answer 409 USE_CONNECTION_APPROVAL for owned objects; every decision is audited with the hashes;
+//   * the credential line of the review reflects the scope's allowed hosts (the real host policy);
+//   * the sample request and import by URL routes: 202 and the coded 400s (SAMPLE_URL_NOT_UNDER_BASE_URL, TEST_PATH_INVALID, IMPORT_URL_SIGNED, IMPORT_URL_INVALID), the job private to its
+//     requester, accept 409 before the Runner finished, and the audit records carry the host only;
+//   * draft tools from the Review step (409 CONNECTION_NOT_APPROVED before approval, 201 after, 404 for a project the caller cannot reach);
+//   * W16 PlatformApiNeverFetches: the Platform API host holds no HTTP client for the engine and none of the new services depends on one.
+
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using AgentPlatform.WebApiGateway.Api.Contracts;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace AgentPlatform.WebApiGateway.Tests.Integration;
+
+/// <summary>The wizard's authoring routes over HTTP.</summary>
+public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpTests.PlatformFactory>, IAsyncLifetime
+{
+    private const string Base = "https://api.example.test/v1";
+
+    private readonly WebApplicationFactory<Program> _factory;
+    private PersonaTenant _tenant = null!;
+
+    /// <summary>Creates the class over a host whose allow-list names the reserved test host.</summary>
+    /// <param name="fixture">The real Platform API host.</param>
+    public ConnectionWizardHttpTests(PrincipalKindHttpTests.PlatformFactory fixture) =>
+        _factory = fixture.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
+            ["Connectors:AllowedPorts:0"] = "443",
+        })));
+
+    /// <summary>Seeds the tenant with one user per persona.</summary>
+    public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
+
+    /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private async Task<HttpClient> ClientForAsync(Guid userId)
+    {
+        var client = _factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, _tenant.TenantId));
+        response.EnsureSuccessStatusCode();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken);
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        return client;
+    }
+
+    private async Task<(HttpClient Maker, HttpClient Checker, Guid CheckerId)> AdminsAsync()
+    {
+        var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
+        return (await ClientForAsync(_tenant.Users["Admin"]), await ClientForAsync(second), second);
+    }
+
+    private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
+
+    private static string Code(JsonElement problem) => problem.TryGetProperty("code", out var code) ? code.GetString()! : string.Empty;
+
+    private static HttpRequestMessage WithIfMatch(HttpMethod method, string url, string? etag, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (etag is not null)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", etag);
+        }
+
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+
+        return request;
+    }
+
+    private static object[] Operations(params (string Key, string Path)[] ops) =>
+        ops.Select(o => (object)new
+        {
+            key = o.Key, displayName = "Op " + o.Key, category = "Vendors", description = "Reads " + o.Key, method = "GET", path = o.Path, recordsPath = "",
+            parameters = o.Path.Contains("{id}", StringComparison.Ordinal) ? new[] { new { name = "id", @in = "path", type = "string", required = true } } : null,
+        }).ToArray();
+
+    private async Task<(Guid ConnectionId, Guid RevisionId, Guid? VersionId, Guid DefinitionId)> CreateAsync(HttpClient client, string? scope = null, params (string Key, string Path)[] ops)
+    {
+        var response = await client.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "rest-api", name = "w-" + Guid.NewGuid().ToString("N")[..10], description = "Wizard test", baseUrl = Base, credentialScopeName = scope,
+            operations = Operations(ops.Length == 0 ? new[] { ("list_vendors", "/vendors") } : ops),
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await JsonAsync(response);
+        return (body.GetProperty("connectionId").GetGuid(), body.GetProperty("revisionId").GetGuid(), body.GetProperty("definitionVersionId").GetGuid(), body.GetProperty("definitionId").GetGuid());
+    }
+
+    private static async Task<long> ScalarAsync(string sql, params (string Name, object Value)[] parameters) => await PersonaTenant.ScalarAsync(sql, parameters);
+
+    private static async Task<List<(string EventType, string Outcome, string? Reason, string Attributes)>> AuditAsync(Guid tenantId, string like)
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT EventType, Outcome, ReasonCode, Attributes FROM audit.AuditEvents WHERE TenantId = @T AND EventType LIKE @L ORDER BY Sequence;";
+        command.Parameters.AddWithValue("@T", tenantId);
+        command.Parameters.AddWithValue("@L", like);
+        var rows = new List<(string, string, string?, string)>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add((reader.GetString(0), reader.GetValue(1).ToString()!, reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3)));
+        }
+
+        return rows;
+    }
+
+    private async Task<string> NewScopeAsync()
+    {
+        var scope = "w" + Guid.NewGuid().ToString("N")[..12];
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'HttpApi', @S);";
+        command.Parameters.AddWithValue("@S", scope);
+        await command.ExecuteNonQueryAsync();
+        return scope;
+    }
+
+    /// <summary>The REST contract of the Type step: nine cards in three groups with icon keys; only REST is available and carries a form schema (no secret field), a test behaviour and discover options; the others are comingSoon. Everyone who can see agents may read it; no token is 401.</summary>
+    [Fact]
+    public async Task ConnectionTypes_Contract()
+    {
+        using var viewer = await ClientForAsync(_tenant.Users["Viewer"]);
+        using var anonymous = _factory.CreateClient();
+
+        var cards = (await JsonAsync(await viewer.GetAsync("/api/v1/connection-types"))).EnumerateArray().ToList();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/connection-types")).StatusCode);
+        Assert.Equal(new[] { "sql-server", "postgresql", "oracle", "mongodb", "amazon-s3", "azure-blob", "upload-file", "rest-api", "mcp" }, cards.Select(c => c.GetProperty("typeKey").GetString()).ToArray());
+        Assert.All(cards, c => Assert.False(string.IsNullOrEmpty(c.GetProperty("iconKey").GetString())));
+        var rest = cards.Single(c => c.GetProperty("typeKey").GetString() == "rest-api");
+        Assert.Equal("available", rest.GetProperty("status").GetString());
+        Assert.Equal("Services", rest.GetProperty("group").GetString());
+        var fields = rest.GetProperty("formSchema").GetProperty("fields").EnumerateArray().ToList();
+        Assert.Contains(fields, f => f.GetProperty("name").GetString() == "baseUrl" && f.GetProperty("type").GetString() == "url" && f.GetProperty("required").GetBoolean());
+        Assert.Contains(fields, f => f.GetProperty("type").GetString() == "credential-scope");
+        Assert.DoesNotContain(fields, f => f.GetProperty("name").GetString()!.Contains("password", StringComparison.OrdinalIgnoreCase) || f.GetProperty("name").GetString()!.Contains("secret", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(new[] { "sampleRequest", "importSpec", "manual" }, rest.GetProperty("discover").EnumerateArray().Select(d => d.GetProperty("key").GetString()).ToArray());
+        Assert.Equal("testRequest", rest.GetProperty("test").GetProperty("kind").GetString());
+        foreach (var soon in cards.Where(c => c.GetProperty("typeKey").GetString() != "rest-api"))
+        {
+            Assert.Equal("comingSoon", soon.GetProperty("status").GetString());
+            Assert.Equal(JsonValueKind.Null, soon.GetProperty("formSchema").ValueKind);
+        }
+    }
+
+    /// <summary>The wizard save over HTTP: 201 with ids and the revision token; update 200; a coming-soon type is 400 CONNECTION_TYPE_NOT_AVAILABLE; a bad base URL is 400 CONNECTION_INVALID; a viewer is 403; a legacy connection is 409 DEFINITION_NOT_OWNED.</summary>
+    [Fact]
+    public async Task WizardSave_Contract()
+    {
+        var (maker, checker, _) = await AdminsAsync();
+        using var viewer = await ClientForAsync(_tenant.Users["Viewer"]);
+        var created = await CreateAsync(maker, "invoke", ("list_vendors", "/vendors"), ("get_vendor", "/vendors/{id}"));
+
+        var update = await maker.PutAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/wizard", new
+        {
+            typeKey = "rest-api", name = "renamed-" + Guid.NewGuid().ToString("N")[..6], baseUrl = Base, credentialScopeName = "invoke", operations = Operations(("only_one", "/one")),
+        });
+        var soon = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "sql-server", name = "x", baseUrl = Base });
+        var bad = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = "bad-" + Guid.NewGuid().ToString("N")[..6], baseUrl = "https://evil.example/v1", operations = Operations(("a", "/a")) });
+        var denied = await viewer.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = "v", baseUrl = Base });
+
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        var body = await JsonAsync(update);
+        Assert.Equal((created.ConnectionId, created.RevisionId, false), (body.GetProperty("connectionId").GetGuid(), body.GetProperty("revisionId").GetGuid(), body.GetProperty("created").GetBoolean()));
+        Assert.Equal(16, body.GetProperty("revisionRowVersion").GetString()!.Length);
+        Assert.Equal(HttpStatusCode.BadRequest, soon.StatusCode);
+        Assert.Equal("CONNECTION_TYPE_NOT_AVAILABLE", Code(await JsonAsync(soon)));
+        Assert.Equal("CONNECTION_INVALID", Code(await JsonAsync(bad)));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        var definition = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = "lg" + Guid.NewGuid().ToString("N")[..12], engine = "HttpApi", provider = "generic", displayName = "Legacy", iconKey = "http" }));
+        var definitionId = definition.GetProperty("definitionId").GetGuid();
+        var versionId = definition.GetProperty("definitionVersionId").GetGuid();
+        var etag = (await checker.GetAsync($"/api/v1/connector-definitions/versions/{versionId}")).Headers.ETag!.Tag;
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connector-definitions/versions/{versionId}/publish", etag))).StatusCode);
+        var legacy = await JsonAsync(await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "lc-" + Guid.NewGuid().ToString("N")[..8], baseUrl = Base }));
+        var refused = await maker.PutAsJsonAsync($"/api/v1/connections/{legacy.GetProperty("connectionId").GetGuid()}/wizard", new { typeKey = "rest-api", name = "n", baseUrl = Base, operations = Operations(("a", "/a")) });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("DEFINITION_NOT_OWNED", Code(await JsonAsync(refused)));
+    }
+
+    /// <summary>W18 over HTTP, end to end: submit 201; the submitter is 403 MAKER_CHECKER; a missing If-Match is 428; wrong hashes are 409 SUBMISSION_STALE; a second person approves 204 and the connection is Active with its definition Published; the legacy routes then refuse the owned objects of the next edit (409 USE_CONNECTION_APPROVAL); every decision is audited with the hashes.</summary>
+    [Fact]
+    public async Task OneApproval_EndToEnd()
+    {
+        var (maker, checker, _) = await AdminsAsync();
+        var created = await CreateAsync(maker, "invoke", ("list_vendors", "/vendors"));
+        var submitted = await maker.PostAsync($"/api/v1/connections/{created.ConnectionId}/submit", null);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        var etag = viewResponse.Headers.ETag!.Tag;
+        var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+        Assert.Equal("new", view.GetProperty("definition").GetProperty("kind").GetString());
+        Assert.Equal("added", view.GetProperty("definition").GetProperty("operations")[0].GetProperty("change").GetString());
+        Assert.Contains(view.GetProperty("contributors").EnumerateArray(), c => c.GetGuid() == _tenant.Users["Admin"]);
+
+        var own = await maker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.Forbidden, own.StatusCode);
+        Assert.Equal("MAKER_CHECKER", Code(await JsonAsync(own)));
+        Assert.Equal(HttpStatusCode.PreconditionRequired, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", null, echo))).StatusCode);
+        var wrong = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, new { manifestSha256 = new string('a', 64), revisionSha256 = echo.revisionSha256 }));
+        Assert.Equal(HttpStatusCode.Conflict, wrong.StatusCode);
+        Assert.Equal("SUBMISSION_STALE", Code(await JsonAsync(wrong)));
+
+        var legacyActivate = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/revisions/{created.RevisionId}/activate", etag));
+        Assert.Equal(HttpStatusCode.Conflict, legacyActivate.StatusCode);
+        Assert.Equal("USE_CONNECTION_APPROVAL", Code(await JsonAsync(legacyActivate)));
+        var versionEtag = (await checker.GetAsync($"/api/v1/connector-definitions/versions/{created.VersionId}")).Headers.ETag!.Tag;
+        var legacyPublish = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connector-definitions/versions/{created.VersionId}/publish", versionEtag));
+        Assert.Equal(HttpStatusCode.Conflict, legacyPublish.StatusCode);
+        Assert.Equal("USE_CONNECTION_APPROVAL", Code(await JsonAsync(legacyPublish)));
+
+        var approved = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+        var detail = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{created.ConnectionId}"));
+        Assert.Equal(created.RevisionId, detail.GetProperty("connection").GetProperty("activeRevisionId").GetGuid());
+        Assert.True(detail.GetProperty("connection").GetProperty("definitionOwned").GetBoolean());
+        var published = await JsonAsync(await maker.GetAsync($"/api/v1/connector-definitions/versions/{created.VersionId}"));
+        Assert.Equal("Published", published.GetProperty("status").GetString());
+        Assert.Equal(echo.manifestSha256, published.GetProperty("manifestSha256").GetString());
+        var latest = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{created.ConnectionId}/submission"));
+        Assert.Equal("Approved", latest.GetProperty("submission").GetProperty("status").GetString());
+
+        var rows = await AuditAsync(_tenant.TenantId, "connectors.connection.%");
+        Assert.Contains(rows, r => r.EventType == "connectors.connection.submitted" && r.Outcome == "Granted" && r.Attributes.Contains(echo.manifestSha256!, StringComparison.Ordinal));
+        Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "MAKER_CHECKER");
+        Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "SUBMISSION_STALE");
+        Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Granted" && r.Attributes.Contains(echo.revisionSha256!, StringComparison.Ordinal));
+        Assert.DoesNotContain(rows, r => r.Attributes.Contains("https://", StringComparison.Ordinal));
+    }
+
+    /// <summary>W19 server side over HTTP: the credential line follows the scope's allowed hosts: before any list the scope is unbound ("no allowed hosts set (legacy)"), after a host is added by one Admin and approved by another it says "on the allowed list"; a withdrawn submission is 204 and then not approvable.</summary>
+    [Fact]
+    public async Task CredentialLine_FollowsTheAllowedHosts_AndWithdraw()
+    {
+        var (maker, checker, _) = await AdminsAsync();
+        var scope = await NewScopeAsync();
+        var created = await CreateAsync(maker, scope, ("list_vendors", "/vendors"));
+        var first = await JsonAsync(await maker.PostAsync($"/api/v1/connections/{created.ConnectionId}/submit", null));
+        var beforeView = await JsonAsync(await checker.GetAsync($"/api/v1/connections/submissions/{first.GetProperty("submissionId").GetGuid()}"));
+
+        Assert.Equal("noAllowedHosts", beforeView.GetProperty("credential").GetProperty("hostStatus").GetString());
+        Assert.Contains($"Credential {scope} will be sent to api.example.test:443", beforeView.GetProperty("credential").GetProperty("text").GetString());
+
+        var add = await maker.PostAsJsonAsync($"/api/v1/credential-scopes/HttpApi/{scope}/allowed-hosts", new { host = "api.example.test" });
+        Assert.Equal(HttpStatusCode.Created, add.StatusCode);
+        var entry = await JsonAsync(add);
+        Assert.Equal(HttpStatusCode.OK, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/credential-scopes/allowed-hosts/{entry.GetProperty("entryId").GetGuid()}/approve", add.Headers.ETag!.Tag))).StatusCode);
+
+        var afterView = await JsonAsync(await checker.GetAsync($"/api/v1/connections/submissions/{first.GetProperty("submissionId").GetGuid()}"));
+        Assert.Equal("listed", afterView.GetProperty("credential").GetProperty("hostStatus").GetString());
+        Assert.Contains("on the allowed list", afterView.GetProperty("credential").GetProperty("text").GetString());
+
+        var submissionId = first.GetProperty("submissionId").GetGuid();
+        Assert.Equal(HttpStatusCode.NoContent, (await maker.PostAsync($"/api/v1/connections/submissions/{submissionId}/withdraw", null)).StatusCode);
+        var gone = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", afterView.GetProperty("revisionRowVersion").GetString(),
+            new { manifestSha256 = afterView.GetProperty("manifestSha256").GetString(), revisionSha256 = afterView.GetProperty("revisionSha256").GetString() }));
+        Assert.Equal(HttpStatusCode.Conflict, gone.StatusCode);
+        Assert.Equal("SUBMISSION_NOT_PENDING", Code(await JsonAsync(gone)));
+        Assert.Contains((await AuditAsync(_tenant.TenantId, "connectors.connection.submission-withdrawn")), r => r.Outcome == "Granted");
+    }
+
+    /// <summary>W15 over HTTP: a sample request is 202 on the Draft revision; a URL elsewhere is 400 SAMPLE_URL_NOT_UNDER_BASE_URL; a secret in it is 400 TEST_PATH_INVALID with the plain message; the discovery audit carries the host only.</summary>
+    [Fact]
+    public async Task SampleRequest_OverHttp()
+    {
+        var (maker, _, _) = await AdminsAsync();
+        var created = await CreateAsync(maker);
+
+        var accepted = await maker.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/tests", new { kind = "sampleRequest", url = Base + "/vendors/12?page=2" });
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var test = await JsonAsync(accepted);
+        Assert.Equal(("SampleRequest", "Pending"), (test.GetProperty("kind").GetString(), test.GetProperty("status").GetString()));
+        var testId = test.GetProperty("testId").GetGuid();
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionTests WHERE TestId = @I AND RequestPath = N'/vendors/12?page=2' AND RevisionId = @R;", ("@I", testId), ("@R", created.RevisionId)));
+        Assert.Equal(HttpStatusCode.OK, (await maker.GetAsync($"/api/v1/connections/{created.ConnectionId}/tests/{testId}")).StatusCode);
+
+        await ExecAsync("UPDATE connectors.ConnectionTests SET Status = N'Expired', CompletedAt = SYSUTCDATETIME(), RequestPath = NULL WHERE TestId = @I;", ("@I", testId));
+        var elsewhere = await maker.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/tests", new { kind = "sampleRequest", url = "https://other.example.test/v1/vendors" });
+        var secret = await maker.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/tests", new { kind = "sampleRequest", url = Base + "/vendors?api_key=abc123" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.Equal("SAMPLE_URL_NOT_UNDER_BASE_URL", Code(await JsonAsync(elsewhere)));
+        var secretBody = await secret.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, secret.StatusCode);
+        Assert.Contains("TEST_PATH_INVALID", secretBody, StringComparison.Ordinal);
+        Assert.Contains("Remove credentials from the URL", secretBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123", secretBody, StringComparison.Ordinal);
+        var discovery = (await AuditAsync(_tenant.TenantId, "connectors.discovery.requested")).Single(r => r.Attributes.Contains(testId.ToString(), StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Granted", discovery.Outcome);
+        Assert.Contains("api.example.test:443", discovery.Attributes, StringComparison.Ordinal);
+        Assert.DoesNotContain("vendors", discovery.Attributes, StringComparison.Ordinal);
+    }
+
+    /// <summary>W16 over HTTP: a request is 202 with a Pending job; a signed link is 400 IMPORT_URL_SIGNED, a bad host 400 IMPORT_URL_INVALID; a second open job is 409; the job is private to its requester (another Admin gets 404); accept before the Runner finished is 409 IMPORT_NOT_READY; the audit carries the host only.</summary>
+    [Fact]
+    public async Task ImportByUrl_OverHttp()
+    {
+        var (maker, checker, _) = await AdminsAsync();
+        const string url = "https://api.example.test/specs/openapi.json";
+
+        var signed = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url = url + "?X-Amz-Signature=abc123" });
+        var offList = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url = "https://evil.example/o.json" });
+        var accepted = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url = url + "?version=2" });
+        var second = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url });
+
+        Assert.Equal("IMPORT_URL_SIGNED", Code(await JsonAsync(signed)));
+        Assert.Equal("IMPORT_URL_INVALID", Code(await JsonAsync(offList)));
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var job = await JsonAsync(accepted);
+        var jobId = job.GetProperty("jobId").GetGuid();
+        Assert.Equal("Pending", job.GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.Equal("IMPORT_ALREADY_OPEN", Code(await JsonAsync(second)));
+        Assert.Equal(HttpStatusCode.OK, (await maker.GetAsync($"/api/v1/connector-definitions/import/url/{jobId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await checker.GetAsync($"/api/v1/connector-definitions/import/url/{jobId}")).StatusCode);
+        var notReady = await maker.PostAsJsonAsync($"/api/v1/connector-definitions/import/url/{jobId}/accept", new { key = "k" + Guid.NewGuid().ToString("N")[..8] });
+        Assert.Equal("IMPORT_NOT_READY", Code(await JsonAsync(notReady)));
+
+        var rows = await AuditAsync(_tenant.TenantId, "connectors.discovery.requested");
+        Assert.Contains(rows, r => r.Outcome == "Denied" && r.Reason == "IMPORT_URL_SIGNED");
+        var granted = Assert.Single(rows, r => r.Outcome == "Granted" && r.Attributes.Contains(jobId.ToString(), StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("api.example.test", granted.Attributes, StringComparison.Ordinal);
+        Assert.DoesNotContain("specs", string.Join('\n', rows.Select(r => r.Attributes)), StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123", string.Join('\n', rows.Select(r => r.Attributes)), StringComparison.Ordinal);
+    }
+
+    /// <summary>Draft tools from the Review step: 409 CONNECTION_NOT_APPROVED before the approval; 201 with a draft per operation after it; a project the caller cannot reach (another tenant's) is 404; the tools are Drafts, never published.</summary>
+    [Fact]
+    public async Task DraftTools_OverHttp()
+    {
+        await ExecAsync(@"
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'definition')
+    INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source)
+    VALUES (N'HttpApi', N'definition', N'Definition operation', N'Definitions', N'Arranged row.', N'{}', N'{}', N'Read', NULL, N'Normal', N'Available', N'1.0.0', 20, 1, N'Builtin');");
+        var (maker, checker, _) = await AdminsAsync();
+        var foreign = await PersonaTenant.CreateAsync();
+        var foreignProject = await NewProjectAsync(foreign.TenantId, foreign.Users["Admin"]);
+        var created = await CreateAsync(maker, null, ("list_vendors", "/vendors"), ("get_vendor", "/vendors/{id}"));
+
+        var early = await maker.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/draft-tools", new { });
+        Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
+        Assert.Equal("CONNECTION_NOT_APPROVED", Code(await JsonAsync(early)));
+
+        var submissionId = (await JsonAsync(await maker.PostAsync($"/api/v1/connections/{created.ConnectionId}/submit", null))).GetProperty("submissionId").GetGuid();
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", viewResponse.Headers.ETag!.Tag,
+            new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() }))).StatusCode);
+
+        var generated = await maker.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/draft-tools", new { });
+        Assert.Equal(HttpStatusCode.Created, generated.StatusCode);
+        var tools = (await JsonAsync(generated)).EnumerateArray().ToList();
+        Assert.Equal(new[] { "get_vendor", "list_vendors" }, tools.Select(t => t.GetProperty("operationKey").GetString()).OrderBy(k => k).ToArray());
+        foreach (var tool in tools)
+        {
+            Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolVersionId = @V AND Status = N'Draft';", ("@V", tool.GetProperty("toolVersionId").GetGuid())));
+        }
+
+        var foreignProjectResponse = await maker.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/draft-tools", new { projectId = foreignProject });
+        Assert.Equal(HttpStatusCode.NotFound, foreignProjectResponse.StatusCode);
+        using var viewer = await ClientForAsync(_tenant.Users["Viewer"]);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"/api/v1/connections/{created.ConnectionId}/draft-tools", new { })).StatusCode);
+    }
+
+    /// <summary>W16: the Platform API never fetches: the engine's named HTTP clients are not configured in this host and none of the wizard, approval, import or draft tool services (nor the import store) takes an HTTP client, a Broker client or a network type.</summary>
+    [Fact]
+    public void PlatformApiNeverFetches()
+    {
+        var services = _factory.Services;
+        var clients = (Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.Extensions.Http.HttpClientFactoryOptions>?)services.GetService(typeof(Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.Extensions.Http.HttpClientFactoryOptions>));
+        foreach (var name in new[] { "AgentToolkit.HttpEngine", AgentPlatform.AgentToolkit.Infrastructure.ExternalServices.HttpApiConnector.HttpClientName })
+        {
+            var options = clients?.Get(name);
+            Assert.True(options is null || (options.HttpClientActions.Count == 0 && options.HttpMessageHandlerBuilderActions.Count == 0), $"named client {name} is configured in the Platform API");
+        }
+
+        using var scope = services.CreateScope();
+        foreach (var service in new object[]
+        {
+            scope.ServiceProvider.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardService>(),
+            scope.ServiceProvider.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionApprovalService>(),
+            scope.ServiceProvider.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ISpecImportService>(),
+            scope.ServiceProvider.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionDraftToolService>(),
+            scope.ServiceProvider.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ISpecImportStore>(),
+            scope.ServiceProvider.GetRequiredService<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionApprovalStore>(),
+        })
+        {
+            foreach (var constructor in service.GetType().GetConstructors())
+            {
+                Assert.DoesNotContain(constructor.GetParameters(), p => p.ParameterType.Name.Contains("Broker", StringComparison.OrdinalIgnoreCase)
+                    || p.ParameterType.Name.Contains("HttpClient", StringComparison.OrdinalIgnoreCase)
+                    || p.ParameterType.Namespace?.StartsWith("System.Net", StringComparison.Ordinal) == true);
+            }
+        }
+    }
+
+    private static async Task ExecAsync(string sql, params (string Name, object Value)[] parameters)
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<Guid> NewProjectAsync(Guid tenantId, Guid createdBy)
+    {
+        var id = Guid.NewGuid();
+        await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy, CreatedAt) VALUES (@P, @T, @N, 1, @U, SYSUTCDATETIME());", ("@P", id), ("@T", tenantId), ("@N", "wiz-" + id.ToString("N")), ("@U", createdBy));
+        return id;
+    }
+}

@@ -15,7 +15,7 @@ namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 /// <summary>Connection persistence over SQL Server.</summary>
 public sealed class SqlConnectionStore : IConnectionStore
 {
-    private const string RevisionSelect = @"
+    internal const string RevisionSelect = @"
         SELECT r.RevisionId, r.ConnectionId, r.RevisionNumber, r.Status, r.BaseUrl, r.ParametersJson, r.CredentialTargetType, r.CredentialScopeName,
                r.MaxRecordsPerCall, r.AuthoredBy, r.AuthoredAt, r.ActivatedBy, r.ActivatedAt, r.[RowVersion]
         FROM connectors.ConnectionRevisions r ";
@@ -424,7 +424,7 @@ public sealed class SqlConnectionStore : IConnectionStore
     }
 
     /// <summary>Reads one revision in the tenant.</summary>
-    private static async Task<ConnectionRevisionRecord?> ReadRevisionAsync(SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
+    internal static async Task<ConnectionRevisionRecord?> ReadRevisionAsync(SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
     {
         await using var command = SqlCatalogSupport.Command(connection, transaction, RevisionSelect + "WHERE r.RevisionId = @R AND r.TenantId = @T;", ("@R", revisionId), ("@T", tenantId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -432,7 +432,7 @@ public sealed class SqlConnectionStore : IConnectionStore
     }
 
     /// <summary>Maps one row of <see cref="RevisionSelect"/>.</summary>
-    private static ConnectionRevisionRecord MapRevision(SqlDataReader reader) => new(
+    internal static ConnectionRevisionRecord MapRevision(SqlDataReader reader) => new(
         reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2), reader.GetString(3), reader.GetString(4), reader.GetString(5),
         reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetInt32(8), reader.GetGuid(9), reader.GetDateTime(10),
         reader.IsDBNull(11) ? null : reader.GetGuid(11), reader.IsDBNull(12) ? null : reader.GetDateTime(12), SqlConnectorSupport.Token(reader, 13));
@@ -442,7 +442,7 @@ public sealed class SqlConnectionStore : IConnectionStore
     {
         await using var command = SqlCatalogSupport.Command(
             connection, transaction,
-            @"SELECT TestId, ConnectionId, RevisionId, Status, RequestedAt, CompletedAt, ResultCode, HttpStatus, ElapsedMs, Kind, CredentialMode, PreviewJson
+            @"SELECT TestId, ConnectionId, RevisionId, Status, RequestedAt, CompletedAt, ResultCode, HttpStatus, ElapsedMs, Kind, CredentialMode, PreviewJson, ProposalJson
               FROM connectors.ConnectionTests WHERE TestId = @I AND ConnectionId = @C AND TenantId = @T;",
             ("@I", testId), ("@C", connectionId), ("@T", tenantId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -450,7 +450,7 @@ public sealed class SqlConnectionStore : IConnectionStore
             ? new ConnectionTestRecord(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetDateTime(4), reader.IsDBNull(5) ? null : reader.GetDateTime(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.IsDBNull(8) ? null : reader.GetInt32(8),
-                reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11))
+                reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11), null, reader.IsDBNull(12) ? null : reader.GetString(12))
             : null;
     }
 
@@ -460,7 +460,8 @@ public sealed class SqlConnectionStore : IConnectionStore
     {
         await using var command = SqlCatalogSupport.Command(
             connection, null,
-            @"SELECT c.ConnectionId, c.DefinitionId, d.[Key], c.Name, c.Description, c.ActiveRevisionId, c.CreatedAt, c.ArchivedAt, c.[RowVersion]
+            @"SELECT c.ConnectionId, c.DefinitionId, d.[Key], c.Name, c.Description, c.ActiveRevisionId, c.CreatedAt, c.ArchivedAt, c.[RowVersion],
+                     CASE WHEN d.OwnerConnectionId = c.ConnectionId THEN 1 ELSE 0 END
               FROM connectors.Connections c
               INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = c.DefinitionId AND d.TenantId = c.TenantId
               WHERE c.TenantId = @T" + extraWhere + " ORDER BY c.Name;",
@@ -471,7 +472,7 @@ public sealed class SqlConnectionStore : IConnectionStore
         {
             list.Add(new ConnectionSummary(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetGuid(5),
-                reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8)));
+                reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8), reader.GetInt32(9) == 1));
         }
 
         return list;

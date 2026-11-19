@@ -117,7 +117,13 @@ public abstract class CatalogControllerBase : ControllerBase
         }
         catch (AgentCatalogConflictException ex)
         {
-            return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            var conflict = ProblemDetailsFactory.CreateProblemDetails(HttpContext, statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            if (ex.Code is not null)
+            {
+                conflict.Extensions["code"] = ex.Code;
+            }
+
+            return new ObjectResult(conflict) { StatusCode = StatusCodes.Status409Conflict };
         }
     }
 }

@@ -70,6 +70,14 @@ public sealed class AgentCatalogConflictException : Exception
     /// <summary>Creates the exception.</summary>
     /// <param name="message">What clashed.</param>
     public AgentCatalogConflictException(string message) : base(message) { }
+
+    /// <summary>Creates the exception with a stable machine-readable code (the problem body carries it as "code"), e.g. DEFINITION_NOT_OWNED, USE_CONNECTION_APPROVAL, SUBMISSION_STALE.</summary>
+    /// <param name="code">The stable code.</param>
+    /// <param name="message">What clashed (fixed text, never a submitted value).</param>
+    public AgentCatalogConflictException(string code, string message) : base(message) => Code = code;
+
+    /// <summary>The stable code, or null for an ordinary conflict.</summary>
+    public string? Code { get; }
 }
 
 /// <summary>The author tried to publish a version that needs an independent checker.</summary>

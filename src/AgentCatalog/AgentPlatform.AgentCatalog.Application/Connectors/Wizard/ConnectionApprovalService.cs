@@ -1,0 +1,496 @@
+// File: ConnectionApprovalService.cs
+// IConnectionApprovalService: the ONE approval per connection (build-connection-wizard deliverable 2, threat model connection-wizard.md section 5.5 points 3 to 8, controls W18 and
+// W19). A wizard connection is two things that must go live together: its generated definition VERSION (a manifest) and its connection REVISION (base URL, credential scope,
+// parameters). One SUBMISSION covers both; a SECOND person with connectors.publish approves it, and approval publishes the version and activates the revision in ONE transaction.
+//   * Submit (connectors.manage): records the SHA-256 of the manifest and of the canonical revision content. Any later save of the revision, its details or the owned Draft version
+//     supersedes the submission (a trigger, so a legacy-route save does too): the approver sees "changed since submitted" and the author must resubmit.
+//   * Approve (connectors.publish): the caller must be neither the SUBMITTER nor a CONTRIBUTOR (anyone who saved any part: A saves, B saves, A approves is refused), must send If-Match
+//     (the Draft revision's token) and ECHO both hashes of what was shown; under the lock the hashes are recomputed (409 SUBMISSION_STALE on any difference), the validators run
+//     again over the locked content, and only then are the version published and the revision activated, atomically. SQL triggers repeat the contributor and author rules.
+//   * Withdraw (connectors.manage): returns a Pending submission to Draft (it narrows; any manager may).
+//   * The read model shows the approver the generated definition (the whole manifest when new, else the diff with methods of added and removed operations), the revision diff, the
+//     credential line "Credential <scope> will be sent to <host:port>: on the allowed list / not on the list / no allowed hosts set (legacy)", the contributors and the two hashes.
+// Every decision is audited through IConnectionWizardAudit: the Granted record is written FIRST and required (on failure nothing is applied), a refusal is audited Denied with its code,
+// and a change that fails after its Granted record is followed by a best-effort Error record: a crash can over-record, never under-record.
+
+using AgentPlatform.AgentCatalog.Application.Services;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.AgentToolkit.Application.Manifests;
+using AgentPlatform.CredentialHosts.Domain;
+using Microsoft.Extensions.Logging;
+using System.Text.Json;
+
+namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
+
+/// <summary>Submit, approve, withdraw and read the one approval of a connection.</summary>
+public interface IConnectionApprovalService
+{
+    /// <summary>Submits the connection's Draft (revision plus owned definition Draft) for approval. Needs connectors.manage.</summary>
+    Task<SubmissionRecord> SubmitAsync(Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>Reads one submission with the generated definition diff, the revision diff, the credential line and the contributors. Needs agents.view.</summary>
+    Task<SubmissionView> GetAsync(Guid submissionId, CancellationToken cancellationToken);
+
+    /// <summary>Reads the connection's newest submission (any status) as <see cref="GetAsync"/> does. Needs agents.view. Not found when the connection never had one.</summary>
+    Task<SubmissionView> GetLatestAsync(Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>Approves a submission: connectors.publish, If-Match, both hashes echoed, a caller who is neither submitter nor contributor.</summary>
+    Task ApproveAsync(Guid submissionId, string? expectedRowVersion, ApprovalEcho echo, CancellationToken cancellationToken);
+
+    /// <summary>Withdraws a Pending submission. Needs connectors.manage.</summary>
+    Task WithdrawAsync(Guid submissionId, CancellationToken cancellationToken);
+}
+
+/// <summary>Implements <see cref="IConnectionApprovalService"/>.</summary>
+public sealed class ConnectionApprovalService : IConnectionApprovalService
+{
+    private readonly IConnectionApprovalStore _store;
+    private readonly IConnectionStore _connections;
+    private readonly IRegisteredEngineSource _engines;
+    private readonly ConnectorManifestValidator _validator;
+    private readonly ConnectionContentChecker _checker;
+    private readonly CatalogCallerGuard _guard;
+    private readonly IConnectionWizardAudit? _audit;
+    private readonly ICredentialHostPolicy? _hostPolicy;
+    private readonly ILogger<ConnectionApprovalService> _logger;
+
+    /// <summary>Creates the service.</summary>
+    /// <param name="store">Persistence and the atomic approval.</param>
+    /// <param name="connections">Reads the credential scope catalogue.</param>
+    /// <param name="engines">The registered engines (C7).</param>
+    /// <param name="validator">The shared manifest validator.</param>
+    /// <param name="baseUrlPolicy">The platform's base URL policy (C21).</param>
+    /// <param name="guard">Resolves the caller and checks permissions.</param>
+    /// <param name="logger">Audit log (ids only, C17).</param>
+    /// <param name="audit">The platform audit seam; null (a host without it) refuses every action that needs a required record.</param>
+    /// <param name="hostPolicy">The allowed-hosts policy for the credential line; null shows "unknown".</param>
+    public ConnectionApprovalService(
+        IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, ConnectorManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
+        CatalogCallerGuard guard, ILogger<ConnectionApprovalService> logger, IConnectionWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null)
+    {
+        _store = store;
+        _connections = connections;
+        _engines = engines;
+        _validator = validator;
+        _checker = new ConnectionContentChecker(baseUrlPolicy);
+        _guard = guard;
+        _logger = logger;
+        _audit = audit;
+        _hostPolicy = hostPolicy;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require connectors.manage. Read the connection's Draft bundle (tenant filtered; no Draft is a not-found); the definition must be owned (409 DEFINITION_NOT_OWNED).
+    /// 2. Validate the content that would be submitted (manifest and revision) so an invalid Draft cannot even be submitted (400).
+    /// 3. Compute both hashes, write the REQUIRED Granted audit record, then insert the Pending submission under the connection lock, which re-checks that the locked rows still hash
+    ///    the same (409 SUBMISSION_STALE otherwise) and that none is pending (409 SUBMISSION_ALREADY_PENDING). A failure after the audit record writes a best-effort Error record.
+    /// </remarks>
+    public async Task<SubmissionRecord> SubmitAsync(Guid connectionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        var bundle = await _store.ReadDraftBundleAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        if (!bundle.DefinitionOwned)
+        {
+            await DeniedAsync(WizardAuditAction.Submitted, "DEFINITION_NOT_OWNED", tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+            throw new AgentCatalogConflictException("DEFINITION_NOT_OWNED", "This connection uses a shared definition: submit it through the definition and connection routes, not the wizard.");
+        }
+
+        try
+        {
+            await ValidateBundleAsync(bundle, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AgentCatalogValidationException)
+        {
+            await DeniedAsync(WizardAuditAction.Submitted, "CONNECTION_INVALID", tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        var hashes = HashesOf(bundle);
+        var submissionId = Guid.NewGuid();
+        await AuditAsync(
+            new WizardAuditEvent(WizardAuditAction.Submitted, WizardAuditOutcome.Granted, null, tenantId, connectionId, bundle.Revision.RevisionId, bundle.DraftVersion?.DefinitionVersionId, submissionId,
+                ManifestSha256: hashes.ManifestSha256, RevisionSha256: hashes.RevisionSha256), required: true, cancellationToken).ConfigureAwait(false);
+        SubmissionRecord submission;
+        try
+        {
+            submission = await _store.InsertSubmissionAsync(
+                tenantId, userId, connectionId, submissionId, locked => HashesOf(locked) == hashes, HashesOf, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is AgentCatalogConflictException or AgentCatalogNotFoundException or AgentCatalogValidationException)
+        {
+            await AuditAsync(
+                new WizardAuditEvent(WizardAuditAction.Submitted, WizardAuditOutcome.Error, (ex as AgentCatalogConflictException)?.Code ?? "SUBMIT_FAILED", tenantId, connectionId, bundle.Revision.RevisionId,
+                    bundle.DraftVersion?.DefinitionVersionId, submissionId), required: false, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        _logger.LogInformation("Connection wizard: connection {ConnectionId} submitted as {SubmissionId} by {UserId} in tenant {TenantId}.", connectionId, submission.SubmissionId, userId, tenantId);
+        return submission;
+    }
+
+    /// <inheritdoc/>
+    public async Task<SubmissionView> GetAsync(Guid submissionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.AgentsView).ConfigureAwait(false);
+        var bundle = await _store.ReadSubmissionBundleAsync(tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        return await BuildViewAsync(tenantId, bundle, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<SubmissionView> GetLatestAsync(Guid connectionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.AgentsView).ConfigureAwait(false);
+        var id = await _store.FindLatestSubmissionIdAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        var bundle = await _store.ReadSubmissionBundleAsync(tenantId, id, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        return await BuildViewAsync(tenantId, bundle, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require connectors.publish (a caller without it is a 403 that the gateway audits with every other 403; this service knows no tenant for them); parse If-Match (missing 428, malformed 400); read the bundle (tenant filtered).
+    /// 2. Pre-check without the lock, so a refusal is cheap and audited with its code: the submission is Pending, the caller is neither the submitter nor a contributor
+    ///    (403 MAKER_CHECKER), and both echoed hashes equal what the submission recorded (409 SUBMISSION_STALE).
+    /// 3. Write the REQUIRED Granted audit record, then run the atomic approval: under the connection, version and revision locks the store compares the row version (stale 409),
+    ///    and this service re-checks status, maker-checker, the recomputed hashes against the echo and the validators over the LOCKED content; then the version is published, the
+    ///    old Active revision superseded, the new one activated and the submission marked Approved, in one transaction.
+    /// 4. A refusal inside the transaction writes a best-effort Error record with the same submission id.
+    /// </remarks>
+    public async Task ApproveAsync(Guid submissionId, string? expectedRowVersion, ApprovalEcho echo, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
+        var expected = RowVersionToken.Parse(expectedRowVersion);
+        var bundle = await _store.ReadSubmissionBundleAsync(tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        var connectionId = bundle.Connection.ConnectionId;
+        var scopeAllowed = bundle.Revision.CredentialScopeName is null
+            || await _connections.IsScopeAllowedAsync(bundle.Revision.CredentialTargetType!, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+        var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            Check(bundle, userId, echo, scopeAllowed, registered);
+        }
+        catch (Exception ex) when (ex is AgentCatalogConflictException or ConnectorMakerCheckerException or AgentCatalogValidationException)
+        {
+            await DeniedAsync(WizardAuditAction.Approved, CodeOf(ex), tenantId, connectionId, cancellationToken, submissionId, bundle.Revision.RevisionId, bundle.Submission?.DefinitionVersionId).ConfigureAwait(false);
+            throw;
+        }
+
+        var submission = bundle.Submission!;
+        await AuditAsync(
+            new WizardAuditEvent(WizardAuditAction.Approved, WizardAuditOutcome.Granted, null, tenantId, connectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId,
+                ManifestSha256: submission.ManifestSha256, RevisionSha256: submission.RevisionSha256), required: true, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _store.ApproveAsync(tenantId, userId, submissionId, expected, locked => Check(locked, userId, echo, scopeAllowed, registered), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is AgentCatalogConflictException or ConnectorMakerCheckerException or AgentCatalogValidationException or AgentCatalogNotFoundException)
+        {
+            _logger.LogWarning("Connection wizard: approval of submission {SubmissionId} by {UserId} in tenant {TenantId} refused ({Code}).", submissionId, userId, tenantId, CodeOf(ex));
+            await AuditAsync(
+                new WizardAuditEvent(WizardAuditAction.Approved, WizardAuditOutcome.Error, CodeOf(ex), tenantId, connectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId),
+                required: false, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        _logger.LogInformation("Connection wizard: submission {SubmissionId} of connection {ConnectionId} approved by {UserId} in tenant {TenantId}.", submissionId, connectionId, userId, tenantId);
+    }
+
+    /// <inheritdoc/>
+    public async Task WithdrawAsync(Guid submissionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        var bundle = await _store.ReadSubmissionBundleAsync(tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        var submission = bundle.Submission!;
+        await AuditAsync(
+            new WizardAuditEvent(WizardAuditAction.Withdrawn, WizardAuditOutcome.Granted, null, tenantId, bundle.Connection.ConnectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId),
+            required: true, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _store.WithdrawAsync(tenantId, userId, submissionId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is AgentCatalogConflictException or AgentCatalogNotFoundException)
+        {
+            await AuditAsync(
+                new WizardAuditEvent(WizardAuditAction.Withdrawn, WizardAuditOutcome.Error, CodeOf(ex), tenantId, bundle.Connection.ConnectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId),
+                required: false, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        _logger.LogInformation("Connection wizard: submission {SubmissionId} withdrawn by {UserId} in tenant {TenantId}.", submissionId, userId, tenantId);
+    }
+
+    /// <summary>The checks of an approval, run once before the lock (cheap refusal) and again over the LOCKED rows inside the transaction.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. The submission must be Pending (Superseded is SUBMISSION_STALE: it changed since it was submitted; anything else is SUBMISSION_NOT_PENDING).
+    /// 2. Maker-checker: the approver is neither the submitter nor a contributor (403 MAKER_CHECKER).
+    /// 3. The hashes recomputed from these rows must equal both the recorded ones and the approver's echo (409 SUBMISSION_STALE).
+    /// 4. The manifest (when a Draft version is submitted) and the revision content are validated again (400).
+    /// </remarks>
+    private void Check(SubmissionBundle bundle, Guid approverId, ApprovalEcho echo, bool scopeAllowed, RegisteredEngines registered)
+    {
+        var submission = bundle.Submission ?? throw new AgentCatalogNotFoundException();
+        if (!string.Equals(submission.Status, "Pending", StringComparison.Ordinal))
+        {
+            throw string.Equals(submission.Status, "Superseded", StringComparison.Ordinal)
+                ? new AgentCatalogConflictException("SUBMISSION_STALE", "The connection changed after it was submitted: it must be submitted again.")
+                : new AgentCatalogConflictException("SUBMISSION_NOT_PENDING", "This submission is no longer waiting for approval.");
+        }
+
+        if (approverId == submission.SubmittedBy || bundle.Contributors.Contains(approverId))
+        {
+            throw new ConnectorMakerCheckerException("Someone who submitted or edited this connection cannot approve it: a different person with connectors.publish must review and approve it.");
+        }
+
+        var current = HashesOf(bundle);
+        if (!string.Equals(current.ManifestSha256, submission.ManifestSha256, StringComparison.Ordinal)
+            || !string.Equals(current.RevisionSha256, submission.RevisionSha256, StringComparison.Ordinal)
+            || !string.Equals(echo.ManifestSha256, current.ManifestSha256, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(echo.RevisionSha256, current.RevisionSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AgentCatalogConflictException("SUBMISSION_STALE", "What you approved is not what is stored now: reload the submission and review it again.");
+        }
+
+        ValidateBundle(bundle, scopeAllowed, registered);
+    }
+
+    /// <summary>Validates a bundle's manifest and revision content (used at submit and again at approval).</summary>
+    private async Task ValidateBundleAsync(SubmissionBundle bundle, CancellationToken cancellationToken)
+    {
+        var scopeAllowed = bundle.Revision.CredentialScopeName is null || bundle.Revision.CredentialTargetType is null
+            || await _connections.IsScopeAllowedAsync(bundle.Revision.CredentialTargetType, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+        var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
+        ValidateBundle(bundle, scopeAllowed, registered);
+    }
+
+    private void ValidateBundle(SubmissionBundle bundle, bool scopeAllowed, RegisteredEngines registered)
+    {
+        var manifestVersion = bundle.DraftVersion ?? bundle.PublishedVersion ?? throw new AgentCatalogConflictException("DEFINITION_MISSING", "The connection has no definition version.");
+        var result = _validator.Validate(manifestVersion.ManifestJson, registered, manifestVersion.Engine, manifestVersion.Provider);
+        if (!result.IsValid)
+        {
+            throw new AgentCatalogValidationException("MANIFEST_INVALID", result.Errors.Take(100).Select(e => new ValidationDetail(e.Code, e.Path, e.Message)).ToList());
+        }
+
+        var problems = _checker.Check(manifestVersion.ManifestJson, ConnectionHashes.ContentOf(bundle.Revision), scopeAllowed);
+        if (problems.Count > 0)
+        {
+            throw new AgentCatalogValidationException("CONNECTION_INVALID", problems);
+        }
+    }
+
+    /// <summary>Both hashes of a bundle: the manifest that will be in force (Draft, else Published) and the canonical revision content.</summary>
+    private static SubmissionHashes HashesOf(SubmissionBundle bundle)
+    {
+        var version = bundle.DraftVersion ?? bundle.PublishedVersion;
+        return new SubmissionHashes(version is null ? new string('0', 64) : ConnectionHashes.Manifest(version.ManifestJson), ConnectionHashes.Revision(ConnectionHashes.ContentOf(bundle.Revision)));
+    }
+
+    /// <summary>Builds the approver's view from a bundle.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Hashes of the CURRENT rows; "changed since submitted" when they differ from the submission's or the submission is Superseded.
+    /// 2. The generated definition: the whole manifest when there is no Published version, else per-operation added, removed, changed or unchanged with their methods.
+    /// 3. The revision diff against the Active revision (every field when there is none).
+    /// 4. The credential line from the allowed-hosts policy, for what an Active revision would do after approval.
+    /// </remarks>
+    private async Task<SubmissionView> BuildViewAsync(Guid tenantId, SubmissionBundle bundle, CancellationToken cancellationToken)
+    {
+        var submission = bundle.Submission!;
+        var current = HashesOf(bundle);
+        var changed = string.Equals(submission.Status, "Superseded", StringComparison.Ordinal)
+            || (string.Equals(submission.Status, "Pending", StringComparison.Ordinal)
+                && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
+        var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
+        return new SubmissionView(
+            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision),
+            await CredentialLineAsync(tenantId, bundle.Revision, cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion);
+    }
+
+    /// <summary>The credential line: which host the credential would go to once the revision is Active, and whether the scope's allowed-hosts list permits it.</summary>
+    private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, CancellationToken cancellationToken)
+    {
+        if (revision.CredentialScopeName is null || revision.CredentialTargetType is null)
+        {
+            return new CredentialLine(null, null, "noCredential", "No credential is attached: calls are sent without one.");
+        }
+
+        var host = Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
+        if (host is null)
+        {
+            return new CredentialLine(revision.CredentialScopeName, null, "notListed", $"Credential {revision.CredentialScopeName} cannot be matched to a valid host.");
+        }
+
+        var decision = _hostPolicy is null
+            ? null
+            : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.RunCall), cancellationToken).ConfigureAwait(false);
+        var (status, phrase) = decision switch
+        {
+            null => ("notListed", "could not be checked against the allowed list"),
+            { Outcome: CredentialHostOutcome.Allow } => ("listed", "on the allowed list"),
+            { Outcome: CredentialHostOutcome.NoListLegacyAllow } => ("noAllowedHosts", "no allowed hosts set (legacy: an Active connection still receives it)"),
+            _ => ("notListed", "not on the allowed list"),
+        };
+        return new CredentialLine(revision.CredentialScopeName, host.Display, status, $"Credential {revision.CredentialScopeName} will be sent to {host.Display}: {phrase}.");
+    }
+
+    private async Task AuditAsync(WizardAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
+    {
+        if (_audit is null)
+        {
+            if (required)
+            {
+                throw new InvalidOperationException("No audit writer is composed for connection approvals.");
+            }
+
+            return;
+        }
+
+        try
+        {
+            await _audit.RecordAsync(auditEvent, required, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!required && ex is not OperationCanceledException)
+        {
+            _logger.LogError("Connection wizard: an audit record could not be written ({FailureType}); the decision stands.", ex.GetType().Name);
+        }
+    }
+
+    private Task DeniedAsync(
+        WizardAuditAction action, string code, Guid? tenantId, Guid? connectionId, CancellationToken cancellationToken, Guid? submissionId = null, Guid? revisionId = null, Guid? definitionVersionId = null) =>
+        tenantId is null
+            ? Task.CompletedTask
+            : AuditAsync(new WizardAuditEvent(action, WizardAuditOutcome.Denied, code, tenantId.Value, connectionId, revisionId, definitionVersionId, submissionId), required: false, cancellationToken);
+
+    /// <summary>The stable code of a refusal exception.</summary>
+    private static string CodeOf(Exception ex) => ex switch
+    {
+        ConnectorMakerCheckerException => "MAKER_CHECKER",
+        AgentCatalogConflictException { Code: { } code } => code,
+        AgentCatalogConflictException => "CONFLICT",
+        AgentCatalogValidationException { Code: { } code } => code,
+        AgentCatalogNotFoundException => "NOT_FOUND",
+        _ => "REFUSED",
+    };
+}
+
+/// <summary>Builds the generated-definition part of a submission view.</summary>
+public static class DefinitionDiffBuilder
+{
+    /// <summary>Compares the manifest that will be in force with the newest Published one.</summary>
+    /// <param name="bundle">The rows.</param>
+    /// <returns>The diff (kind new, changed, unchanged or none).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The "after" manifest is the Draft version's when there is one, else the Published one; with neither, kind none.
+    /// 2. With no Published version (or none different) every operation of the Draft is "added" (kind new); with one, compare operation by operation on method and path (kind changed
+    ///    when anything differs, unchanged otherwise) and list removed operations with their old method and path.
+    /// </remarks>
+    public static DefinitionDiff Build(SubmissionBundle bundle)
+    {
+        var after = bundle.DraftVersion ?? bundle.PublishedVersion;
+        if (after is null)
+        {
+            return new DefinitionDiff("none", null, null, Array.Empty<OperationDiff>(), "{}");
+        }
+
+        var afterOps = Operations(after.ManifestJson);
+        var afterAuth = AuthType(after.ManifestJson);
+        if (bundle.DraftVersion is null)
+        {
+            return new DefinitionDiff("none", afterAuth, afterAuth, afterOps.Select(o => new OperationDiff(o.Key, o.Method, o.Path, "unchanged")).ToList(), after.ManifestJson);
+        }
+
+        if (bundle.PublishedVersion is null)
+        {
+            return new DefinitionDiff("new", null, afterAuth, afterOps.Select(o => new OperationDiff(o.Key, o.Method, o.Path, "added")).ToList(), after.ManifestJson);
+        }
+
+        var before = Operations(bundle.PublishedVersion.ManifestJson).ToDictionary(o => o.Key, StringComparer.Ordinal);
+        var rows = new List<OperationDiff>();
+        foreach (var op in afterOps)
+        {
+            rows.Add(!before.TryGetValue(op.Key, out var old)
+                ? new OperationDiff(op.Key, op.Method, op.Path, "added")
+                : new OperationDiff(op.Key, op.Method, op.Path, old.Method == op.Method && old.Path == op.Path ? "unchanged" : "changed"));
+        }
+
+        foreach (var removed in before.Values.Where(o => afterOps.All(a => a.Key != o.Key)))
+        {
+            rows.Add(new OperationDiff(removed.Key, removed.Method, removed.Path, "removed"));
+        }
+
+        var beforeAuth = AuthType(bundle.PublishedVersion.ManifestJson);
+        var kind = rows.All(r => r.Change == "unchanged") && beforeAuth == afterAuth ? "unchanged" : "changed";
+        return new DefinitionDiff(kind, beforeAuth, afterAuth, rows, after.ManifestJson);
+    }
+
+    private static List<(string Key, string Method, string Path)> Operations(string manifestJson)
+    {
+        var list = new List<(string, string, string)>();
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            if (document.RootElement.TryGetProperty("operations", out var operations) && operations.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var operation in operations.EnumerateArray())
+                {
+                    var key = operation.TryGetProperty("key", out var k) ? k.GetString() ?? string.Empty : string.Empty;
+                    var http = operation.TryGetProperty("http", out var h) && h.ValueKind == JsonValueKind.Object ? h : default;
+                    var method = http.ValueKind == JsonValueKind.Object && http.TryGetProperty("method", out var m) ? m.GetString() ?? string.Empty : string.Empty;
+                    var path = http.ValueKind == JsonValueKind.Object && http.TryGetProperty("path", out var p) ? p.GetString() ?? string.Empty : string.Empty;
+                    list.Add((key, method, path));
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // An unreadable manifest shows no operations; the validators refuse it at approval.
+        }
+
+        return list;
+    }
+
+    private static string? AuthType(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("auth", out var auth) && auth.TryGetProperty("type", out var type) ? type.GetString() : "none";
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>Builds the revision-difference part of a submission view.</summary>
+public static class RevisionDiffBuilder
+{
+    /// <summary>Lists the fields that differ between the submitted revision and the Active one (every field when there is no Active revision).</summary>
+    /// <param name="revision">The submitted Draft revision.</param>
+    /// <param name="active">The Active revision, or null.</param>
+    /// <returns>The changes (baseUrl as host and port plus path, credentialScope, parameters, maxRecordsPerCall).</returns>
+    public static IReadOnlyList<RevisionChange> Build(ConnectionRevisionRecord revision, ConnectionRevisionRecord? active)
+    {
+        var changes = new List<RevisionChange>();
+        void Add(string field, string? before, string? after)
+        {
+            if (active is null || !string.Equals(before, after, StringComparison.Ordinal))
+            {
+                changes.Add(new RevisionChange(field, before, after));
+            }
+        }
+
+        Add("baseUrl", active?.BaseUrl, revision.BaseUrl);
+        Add("credentialScope", active?.CredentialScopeName, revision.CredentialScopeName);
+        Add("parameters", active?.ParametersJson, revision.ParametersJson);
+        Add("maxRecordsPerCall", active?.MaxRecordsPerCall.ToString(), revision.MaxRecordsPerCall.ToString());
+        return changes;
+    }
+}

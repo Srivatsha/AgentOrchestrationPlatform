@@ -51,6 +51,9 @@ internal static class SqlConnectorSupport
         50365 => new ConnectorMakerCheckerException("The author of this revision cannot activate it: a different person with connectors.publish must review and activate it."),
         50351 or 50352 or 50353 or 50355 or 50356 or 50357 or 50358 or 50361 or 50362 or 50363 or 50364 or 50366 or 50367 or 50368 or 50369 =>
             new AgentCatalogConflictException("A published or activated record cannot be changed."),
+        // build-connection-wizard (migration 0054): owner, submission and contributor rules.
+        50494 or 50495 => new ConnectorMakerCheckerException("Someone who edited this connection cannot approve or activate it: a different person with connectors.publish must review it."),
+        50490 or 50491 or 50492 or 50493 or 50496 => new AgentCatalogConflictException("A record of the connection wizard cannot be changed that way."),
         50371 or 50372 => new AgentCatalogValidationException("TOOL_PIN_INVALID", "The definition version, connection and operation must belong to your tenant and match each other."),
         50373 => new AgentCatalogValidationException("DEFINITION_VERSION_NOT_PUBLISHED", "A tool can only pin a Published definition version."),
         2601 or 2627 => new AgentCatalogConflictException("A record with the same key or name already exists, or a draft or open test already exists."),

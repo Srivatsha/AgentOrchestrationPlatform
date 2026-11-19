@@ -77,7 +77,7 @@ services.AddSingleton<IAuditEventTypeProvider, MyAuditEventTypes>();     // or s
 
 The catalog is assembled once from the built-in types (`audit.purged`, `audit.read`) plus every registered provider.
 Re-registering an identical definition is a no-op; a different shape under the same name is refused at start-up.
-Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`), and (connection wizard part A1, Platform API) `credentials.allowed-host.added|approved|removed` and `connectors.test.requested`.
+Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`), and (connection wizard part A1, Platform API) `credentials.allowed-host.added|approved|removed` and `connectors.test.requested`, and (part A2) `connectors.discovery.requested` (kind, connection, job, host only), `connectors.connection.submitted|approved|submission-withdrawn` (ids and the manifest and revision digests), `connectors.connection.tools-generated`, and from the Runner `runner.connector.fetch-completed` (kind, job, host only, bytes read, `credentialUsed`).
 
 ### The secret-shaped guard
 

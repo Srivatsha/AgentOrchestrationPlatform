@@ -233,7 +233,7 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
         Assert.Equal((HttpStatusCode.Accepted, null), await RequestAsync(maker, connectionId, new { kind = "testRequest", path = "/users?page=1" }));
     }
 
-    /// <summary>W11: an unknown kind is refused; sampleRequest is not accepted by this route yet.</summary>
+    /// <summary>W11: an unknown kind is refused (TEST_KIND_INVALID); sampleRequest is accepted by this route since part A2 and needs a URL under the base URL (SAMPLE_URL_NOT_UNDER_BASE_URL without one).</summary>
     [Fact]
     public async Task UnknownKind_Refused()
     {
@@ -241,7 +241,7 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
         using var _ = maker;
 
         Assert.Equal((HttpStatusCode.BadRequest, "TEST_KIND_INVALID"), await RequestAsync(maker, connectionId, new { kind = "exploit", path = "/x" }));
-        Assert.Equal((HttpStatusCode.BadRequest, "TEST_KIND_INVALID"), await RequestAsync(maker, connectionId, new { kind = "sampleRequest", path = "/x" }));
+        Assert.Equal((HttpStatusCode.BadRequest, "SAMPLE_URL_NOT_UNDER_BASE_URL"), await RequestAsync(maker, connectionId, new { kind = "sampleRequest", path = "/x" }));
     }
 
     /// <summary>W11: a user who already requested 10 tests in the last 10 minutes gets 429 with code TEST_RATE_LIMITED; another user is not affected.</summary>
