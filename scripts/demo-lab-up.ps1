@@ -19,7 +19,8 @@ param([switch]$UseContainerSql, [switch]$ShowSecrets)
 . (Join-Path $PSScriptRoot 'demo-lab-common.ps1')
 
 # Publishes one project to demo-lab/.local/publish/<name> when its output is missing or older than its sources.
-# Steps: find the newest source file time, compare with the main DLL time, run dotnet publish (Release) when stale.
+# Steps: find the newest source file time, compare with the main DLL time; when stale, stop that app if it is running from an
+# earlier start (its files are locked otherwise; the start step below starts it again), then run dotnet publish (Release).
 function Publish-LabProject {
     param([string]$Name)
     $proj = Join-Path $script:LabRoot "$Name\AgentPlatform.DemoLab.$(Get-ToolAssembly $Name).csproj"
@@ -29,6 +30,10 @@ function Publish-LabProject {
         Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' }) + @(Get-ChildItem (Join-Path $script:LabRoot 'shared') -Filter *.cs -File)
     $newest = ($sources | Measure-Object -Property LastWriteTime -Maximum).Maximum
     if ((Test-Path $dll) -and (Get-Item $dll).LastWriteTime -gt $newest) { Write-Step "publish ${Name}: up to date"; return }
+    if ($Name -in @('erp-api', 'supplier-portal') -and (Test-Path (Join-Path $script:RunDir "$Name.pid"))) {
+        Write-Step "$Name is running an older build; stopping it before publishing"
+        Stop-LabProcess -Name $Name
+    }
     Write-Step "publish $Name (Release)"
     & dotnet publish $proj -c Release -o $outDir --nologo -v:q -nodeReuse:false | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $Name (exit $LASTEXITCODE)." }
