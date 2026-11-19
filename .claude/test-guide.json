@@ -455,8 +455,8 @@
     {
       "id": "build-starter-agents",
       "area": "Build",
-      "status": "branch",
-      "since": "feat/starter-agents",
+      "status": "master",
+      "since": "8504d6ce",
       "title": "Starter agent templates (phase 1)",
       "where": "Agent Hub > Templates tab (/agent-hub?tab=templates), Console http://localhost:5190",
       "as": "Admin to use a template, Author to browse, Approver to publish",
@@ -476,8 +476,8 @@
     {
       "id": "build-connector-credentials",
       "area": "Connectors, Credential Broker, Audit",
-      "status": "branch",
-      "since": "feat/connector-credentials (not yet merged)",
+      "status": "master",
+      "since": "03c9da80",
       "title": "How to test connector credentials against AgentPlatformOwnerTest with the demo lab",
       "where": "Branch worktree on side ports (Platform API 8800, Broker 8844, Console http://localhost:5190) against AgentPlatformOwnerTest; Agent Hub > Connections; Execution > Runs",
       "as": "Admin (connectors.manage, connectors.publish, audit.read) plus a second user with connectors.publish for the maker-checker activation; Author or Project Owner to build and promote the workflow",
