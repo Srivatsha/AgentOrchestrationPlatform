@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Document Extractor input",
+  "type": "object",
+  "properties": {
+    "documentRef": { "type": "string", "pattern": "^(artifact://)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", "description": "Artifact reference of the document to read." },
+    "text": { "type": "string", "minLength": 1, "description": "The document text, when it is already text." }
+  },
+  "anyOf": [ { "required": ["documentRef"] }, { "required": ["text"] } ],
+  "additionalProperties": false
+}
