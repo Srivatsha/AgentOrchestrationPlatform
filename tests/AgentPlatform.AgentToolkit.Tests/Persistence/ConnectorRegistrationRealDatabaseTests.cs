@@ -383,7 +383,7 @@ public sealed class ConnectorRegistrationRealDatabaseTests
     [Fact]
     public async Task RealHttpApiDefinition_RegistersTheDefinitionOperationAsInternal()
     {
-        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions());
+        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions(), d => d.ConnectorType == "HttpApi");
 
         await RegisterAsync(definition, "HttpApi");
 
@@ -418,7 +418,7 @@ public sealed class ConnectorRegistrationRealDatabaseTests
     [Fact]
     public async Task RealHttpApiDefinition_Registers_ThenIsANoOp()
     {
-        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions());
+        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions(), d => d.ConnectorType == "HttpApi");
         var idBefore = await ScalarAsync("SELECT CAST(ConnectorId AS NVARCHAR(50)) FROM connectors.ConnectorRegistry WHERE ConnectorType = N'HttpApi';");
 
         var first = await RegisterAsync(definition, "HttpApi");

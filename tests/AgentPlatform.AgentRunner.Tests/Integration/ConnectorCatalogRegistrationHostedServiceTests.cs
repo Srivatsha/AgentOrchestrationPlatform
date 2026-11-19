@@ -76,6 +76,10 @@ public sealed class ConnectorCatalogRegistrationHostedServiceTests
             @"SELECT r.Source + '|' + r.EngineType + '|' + o.Status + '|' + CAST(CASE WHEN r.TenantId IS NULL THEN 1 ELSE 0 END AS NVARCHAR(5))
               FROM connectors.ConnectorRegistry r INNER JOIN connectors.ConnectorOperations o ON o.ConnectorType = r.ConnectorType
               WHERE r.ConnectorType = N'HttpApi' AND o.OperationKey = N'request';"));
+        Assert.Equal("Builtin|Documents|Available|1|Read", await ScalarAsync(
+            @"SELECT r.Source + '|' + r.EngineType + '|' + o.Status + '|' + CAST(CASE WHEN r.TenantId IS NULL THEN 1 ELSE 0 END AS NVARCHAR(5)) + '|' + o.SideEffect
+              FROM connectors.ConnectorRegistry r INNER JOIN connectors.ConnectorOperations o ON o.ConnectorType = r.ConnectorType
+              WHERE r.ConnectorType = N'Documents' AND o.OperationKey = N'read_document';"));
         var versionAfterFirst = await ScalarAsync("SELECT CAST(SchemaVersion AS NVARCHAR(10)) FROM connectors.ConnectorOperations WHERE ConnectorType = N'HttpApi' AND OperationKey = N'request';");
 
         await service.StartAsync(CancellationToken.None);
@@ -117,8 +121,13 @@ public sealed class ConnectorCatalogRegistrationHostedServiceTests
 
         Assert.Equal(ConnectorCatalogRegistrationState.Failed, service.State);
         Assert.Equal(2, log.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("HttpApi") && e.Message.Contains("retrying")));
-        var error = Assert.Single(log.Entries, e => e.Level == LogLevel.Error);
-        Assert.Contains("after 3 attempts", error.Message);
+        // One Error per shipped connector (HttpApi and Documents), each after its own bounded attempts.
+        Assert.Equal(2, log.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("Documents") && e.Message.Contains("retrying")));
+        var errors = log.Entries.Where(e => e.Level == LogLevel.Error).ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, error => Assert.Contains("after 3 attempts", error.Message));
+        Assert.Contains(errors, error => error.Message.Contains("HttpApi"));
+        Assert.Contains(errors, error => error.Message.Contains("Documents"));
         Assert.Empty(service.Results);
     }
 
@@ -135,8 +144,12 @@ public sealed class ConnectorCatalogRegistrationHostedServiceTests
 
         Assert.Equal(ConnectorCatalogRegistrationState.Failed, service.State);
         Assert.Empty(log.Entries.Where(e => e.Level == LogLevel.Warning));
-        var error = Assert.Single(log.Entries, e => e.Level == LogLevel.Error);
-        Assert.Contains("no runtime registration", error.Message);
+        // Both shipped manifests (HttpApi and Documents) name a type this registry cannot construct: one Error each, no retries.
+        var errors = log.Entries.Where(e => e.Level == LogLevel.Error).ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, error => Assert.Contains("no runtime registration", error.Message));
+        Assert.Contains(errors, error => error.Message.Contains("HttpApi"));
+        Assert.Contains(errors, error => error.Message.Contains("Documents"));
         Assert.Empty(service.Results);
     }
 
@@ -150,8 +163,11 @@ public sealed class ConnectorCatalogRegistrationHostedServiceTests
         await service.StartAsync(CancellationToken.None);
 
         Assert.Equal(ConnectorCatalogRegistrationState.Failed, service.State);
-        var error = Assert.Single(log.Entries, e => e.Level == LogLevel.Error);
-        Assert.Contains("HttpApi", error.Message);
-        Assert.Contains("has no manifest", error.Message);
+        // Both runtime connector types the Runner reports (HttpApi, and Documents from AddDocumentReading) have no manifest here: one Error each.
+        var errors = log.Entries.Where(e => e.Level == LogLevel.Error).ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, error => Assert.Contains("has no manifest", error.Message));
+        Assert.Contains(errors, error => error.Message.Contains("HttpApi"));
+        Assert.Contains(errors, error => error.Message.Contains("Documents"));
     }
 }

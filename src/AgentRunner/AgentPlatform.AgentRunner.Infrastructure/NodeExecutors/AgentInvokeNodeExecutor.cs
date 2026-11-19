@@ -25,6 +25,7 @@
 namespace AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 
 using System.Text.Json;
+using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentHarness.Application.Dtos;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Domain.ValueObjects;
@@ -57,6 +58,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     private readonly DefinitionToolRuntime? _definitionRuntime;
     private readonly AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader? _artifactReader;
     private readonly IRunAttributionReader? _runAttribution;
+    private readonly ReadDocumentRuntime? _documentRuntime;
 
     /// <summary>Creates the executor.</summary>
     /// <param name="loader">Loads the pinned agent version through the catalog read contracts.</param>
@@ -68,6 +70,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <param name="definitionRuntime">The definition path for definition-backed tools (null: such tools are refused with DEFINITION_RUNTIME_UNAVAILABLE).</param>
     /// <param name="artifactReader">Reads artifacts for read_artifact (null: read_artifact is never offered).</param>
     /// <param name="runAttribution">The run's own project, for read_artifact's same-project rule.</param>
+    /// <param name="documentRuntime">The built-in document reader (null: a Documents tool is refused with DOCUMENT_RUNTIME_UNAVAILABLE).</param>
     public AgentInvokeNodeExecutor(
         PinnedAgentLoader loader,
         IAgentHarness harness,
@@ -77,8 +80,10 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         ILogger<AgentInvokeNodeExecutor> logger,
         DefinitionToolRuntime? definitionRuntime = null,
         AgentPlatform.Artifacts.Application.Interfaces.IArtifactContentReader? artifactReader = null,
-        IRunAttributionReader? runAttribution = null)
+        IRunAttributionReader? runAttribution = null,
+        ReadDocumentRuntime? documentRuntime = null)
     {
+        _documentRuntime = documentRuntime;
         _definitionRuntime = definitionRuntime;
         _artifactReader = artifactReader;
         _runAttribution = runAttribution;
@@ -140,12 +145,13 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
         var budget = TokenBudget.Create(version.MaxContextTokens, reserved);
         var schemas = agent.Tools.Select(BuildSchema).ToList();
 
-        // build-connector-framework (D9): read_artifact is offered ONLY when the agent pins at least one definition-backed tool, with a budget that
+        // build-connector-framework (D9): read_artifact is offered ONLY when the agent pins at least one definition-backed tool (or, build-pdf-document-reading,
+        // a Documents read_document tool, whose large results are stored as artifacts too), with a budget that
         // lives for this node visit (one binding per execution). The tenant is the run's.
         DefinitionRunContext? definitionContext = null;
         if (_definitionRuntime is not null)
         {
-            var readArtifact = _artifactReader is not null && _runAttribution is not null && agent.Tools.Any(t => t.Definition.IsDefinitionBacked)
+            var readArtifact = _artifactReader is not null && _runAttribution is not null && agent.Tools.Any(t => t.Definition.IsDefinitionBacked || ConnectorOperationRule.IsReadDocument(t.Definition.ConnectorType, t.Definition.EffectiveOperationKey))
                 ? new ReadArtifactTool(_artifactReader, _runAttribution, _logger)
                 : null;
             definitionContext = new DefinitionRunContext(context.TenantId, _definitionRuntime, readArtifact);
@@ -160,7 +166,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             }
         }
 
-        var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext);
+        var documentContext = _documentRuntime is null ? null : new DocumentRunContext(context.TenantId, _documentRuntime);
+        var binding = new PinnedToolBinding(agent.Tools, context.NodeId, _connectorRegistry, _sessionProvider, _logger, definitionContext, documentContext);
         var taskInput = options.TaskInput ?? context.PreviousOutputPayloadJson ?? string.Empty;
         if (AgentPlatform.WorkflowRegistry.Application.Validation.ArtifactBindingRule.IsArtifactRef(taskInput))
         {

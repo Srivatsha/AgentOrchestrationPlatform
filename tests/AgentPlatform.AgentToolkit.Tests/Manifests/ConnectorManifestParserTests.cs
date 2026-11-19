@@ -27,7 +27,7 @@ public sealed class ConnectorManifestParserTests
     [Fact]
     public void EmbeddedHttpApiManifest_ParsesIntoTheExpectedDefinition()
     {
-        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions());
+        var definition = Assert.Single(new EmbeddedConnectorDefinitionSource().GetDefinitions(), d => d.ConnectorType == "HttpApi");
 
         Assert.Equal("HttpApi", definition.ConnectorType);
         Assert.Equal("Generic HTTP/REST API", definition.DisplayName);
@@ -60,6 +60,28 @@ public sealed class ConnectorManifestParserTests
         Assert.Equal(new[] { "method", "url" }, config.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToArray());
         using var output = JsonDocument.Parse(request.OutputSchemaJson);
         Assert.Equal("integer", output.RootElement.GetProperty("properties").GetProperty("statusCode").GetProperty("type").GetString());
+    }
+
+    /// <summary>The shipped Documents manifest: one Available, Read, Normal read_document operation, no credential hint, a closed input schema that requires artifactId, and exactly the two connectors the platform ships.</summary>
+    [Fact]
+    public void EmbeddedDocumentsManifest_ParsesIntoTheExpectedDefinition()
+    {
+        var all = new EmbeddedConnectorDefinitionSource().GetDefinitions();
+        Assert.Equal(new[] { "Documents", "HttpApi" }, all.Select(d => d.ConnectorType).OrderBy(t => t, StringComparer.Ordinal).ToArray());
+
+        var definition = Assert.Single(all, d => d.ConnectorType == "Documents");
+        var operation = Assert.Single(definition.Operations);
+
+        Assert.Equal("read_document", operation.OperationKey);
+        Assert.Equal(ConnectorOperationStatus.Available, operation.Status);
+        Assert.Equal(ConnectorOperationSideEffect.Read, operation.SideEffect);
+        Assert.Equal(ConnectorOperationRisk.Normal, operation.Risk);
+        Assert.False(operation.IsInternal);
+        Assert.True(string.IsNullOrWhiteSpace(operation.CredentialScopeHint));
+        using var input = JsonDocument.Parse(operation.InputSchemaJson);
+        Assert.Equal(JsonValueKind.False, input.RootElement.GetProperty("additionalProperties").ValueKind);
+        Assert.Equal(new[] { "artifactId" }, input.RootElement.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal(new[] { "artifactId", "includeTables", "maxPages" }, input.RootElement.GetProperty("properties").EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
     }
 
     /// <summary>The loader finds no definition in an assembly with no embedded manifests rather than failing.</summary>

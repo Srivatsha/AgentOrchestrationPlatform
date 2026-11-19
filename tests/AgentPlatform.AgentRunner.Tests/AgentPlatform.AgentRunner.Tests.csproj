@@ -22,6 +22,10 @@
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Domain\AgentPlatform.AgentRunner.Domain.csproj" />
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Infrastructure\AgentPlatform.AgentRunner.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Pdf.PdfPig\AgentPlatform.AgentRunner.Pdf.PdfPig.csproj" />
+    <!-- The real PDF worker executable (copied beside the tests) and the test-only stand-in worker for the contract-hygiene tests. -->
+    <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Pdf.Worker\AgentPlatform.AgentRunner.Pdf.Worker.csproj" />
+    <ProjectReference Include="..\AgentPlatform.AgentRunner.PdfFakeWorker\AgentPlatform.AgentRunner.PdfFakeWorker.csproj" />
     <ProjectReference Include="..\..\src\AgentRunner\AgentPlatform.AgentRunner.Worker\AgentPlatform.AgentRunner.Worker.csproj" />
     <ProjectReference Include="..\..\src\Observability\AgentPlatform.Observability.OpenTelemetry\AgentPlatform.Observability.OpenTelemetry.csproj" />
 
@@ -94,6 +98,9 @@
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\SentinelCapture.cs" Link="TestSupport\SentinelCapture.cs" />
     <Compile Include="..\Shared\NLogMemoryCapture.cs" Link="TestSupport\NLogMemoryCapture.cs" />
+    <!-- build-pdf-document-reading revision 2: the demo lab's real invoice templates and its dependency-free PDF writer (two self-contained source files, no ERP or SQL code) render the lab layouts for the table-detection tests. -->
+    <Compile Include="..\..\demo-lab\invoice-generator\InvoiceTemplates.cs" Link="TestSupport\DemoLab\InvoiceTemplates.cs" />
+    <Compile Include="..\..\demo-lab\invoice-generator\PdfWriter.cs" Link="TestSupport\DemoLab\PdfWriter.cs" />
   </ItemGroup>
 
 </Project>

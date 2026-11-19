@@ -54,4 +54,5 @@ if (AgentPlatform.AgentRunner.Infrastructure.Orchestration.ArtifactKeyMaintenanc
     return;
 }
 
+if (AgentPlatform.AgentRunner.Infrastructure.Orchestration.DevDocumentReadCommand.IsRequested(args)) { Environment.ExitCode = await AgentPlatform.AgentRunner.Infrastructure.Orchestration.DevDocumentReadCommand.RunAsync(host.Services, args); return; } // Development-only PDF try-out (build-pdf-document-reading).
 host.Run();
