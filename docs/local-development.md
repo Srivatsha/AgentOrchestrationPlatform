@@ -134,9 +134,11 @@ comes from user secrets, `appsettings` and the generated Runner key, as before t
 ```powershell
 docker compose --profile vault up -d vault-seam      # host port AGENTPLATFORM_VAULT_PORT, default 6200 (127.0.0.1 only)
 .\scripts\dev-vault-seed.ps1                         # writes the dev values; Bash: ./scripts/dev-vault-seed.sh
+.\scripts\dev-vault-import-user-secrets.ps1        # only if LLM provider keys are already saved under user secrets: moves that key into the vault
 .\scripts\dev-services-up.ps1 -Vault                 # Bash: VAULT=true ./scripts/dev-services-up.sh
 ```
 
+- **Moving an existing setup to the vault:** provider keys already saved in the database are encrypted with `LlmGateway:ProviderKeys:KeyEncryptionKey` from user secrets (key id `kek-1`). The seed writes a new random LLM ring, which cannot decrypt them. Run `dev-vault-import-user-secrets.ps1` after the seed: it writes `llm/provider-kek-ring` as a one-key ring holding the same key under `kek-1` (it checks that the Platform API, Runner and Gateway copies agree and prints only a fingerprint). Secret health then shows "Rotation needed" (single key) until you rotate per `docs/secrets.md`. Re-run the seed and the import after the vault container restarts, because it keeps everything in memory.
 - `vault-seam` is separate from the `vault` service (the Credential Broker's dev Vault on 8200, which starts by default). It is a Vault dev server: in memory, auto-unsealed,
   KV v2 already mounted at `secret/` (the adapter's default), fixed throwaway root token `devonly-seam-root-token`. It loses everything when stopped, so re-run the seed script after a restart.
 - The seed script writes, with random values generated at run time (nothing goes to disk or git): `artifacts/kek-ring` and `llm/provider-kek-ring` (key rings in the wire format of
