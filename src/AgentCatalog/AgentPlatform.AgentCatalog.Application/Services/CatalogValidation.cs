@@ -337,9 +337,9 @@ public sealed class CatalogValidation
                 errors.Add("CredentialTargetType must be at most 50 characters of letters, digits and . _ : / -.");
             }
 
-            if (draft.CredentialScopeName!.Length > 100 || !PointerPattern.IsMatch(draft.CredentialScopeName))
+            if (!AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.IsValid(draft.CredentialScopeName!.Trim()))
             {
-                errors.Add("CredentialScopeName must be at most 100 characters of letters, digits and . _ : / -.");
+                errors.Add("CredentialScopeName: " + AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.Description);
             }
         }
 

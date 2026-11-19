@@ -42,6 +42,7 @@ using AgentPlatform.CredentialBroker.Application.Services;
 using AgentPlatform.CredentialBroker.Domain.Enums;
 using AgentPlatform.CredentialBroker.Domain.Exceptions;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
+using AgentPlatform.CredentialBroker.Tests.Fakes;
 using AgentPlatform.CredentialBroker.Infrastructure.ExternalServices;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence;
 using AgentPlatform.CredentialBroker.Infrastructure.Persistence.Readers;
@@ -80,6 +81,12 @@ public sealed class CredentialBrokerIntegrationFixture : IAsyncLifetime
     /// <summary>A real, Running run against a separate, freshly seeded tenant whose quota is exactly 2 leases/hour - dedicated so the quota test's assertions don't depend on any other test's Allow count.</summary>
     public RunId QuotaRunId { get; private set; } = default!;
 
+    /// <summary>The authenticated caller for the primary tenant's runs (the Runner's client id, the primary tenant from the token).</summary>
+    public BrokerCaller PrimaryCaller { get; private set; } = default!;
+
+    /// <summary>The authenticated caller for the quota tenant's run.</summary>
+    public BrokerCaller QuotaCaller { get; private set; } = default!;
+
     /// <summary>The scope declared authorized for both seeded workflow versions.</summary>
     public static readonly CredentialScope AuthorizedScope = new("IntegrationTestSystem", "test.read");
 
@@ -100,6 +107,7 @@ public sealed class CredentialBrokerIntegrationFixture : IAsyncLifetime
         await connection.OpenAsync();
 
         var primaryTenantId = await SeedTenantAsync(connection, $"CredentialBroker IT Primary {runSuffix}", maxLeasesPerHour: 500);
+        PrimaryCaller = new BrokerCaller("agent-runner", new TenantId(primaryTenantId));
         PrimaryWorkflowVersionId = await SeedWorkflowVersionAsync(connection, primaryTenantId, $"CredentialBroker IT Workflow {runSuffix}");
         await SeedCredentialScopeDeclarationAsync(connection, PrimaryWorkflowVersionId, AuthorizedScope);
 
@@ -107,6 +115,7 @@ public sealed class CredentialBrokerIntegrationFixture : IAsyncLifetime
         CompletedRunId = new RunId(await SeedRunHistoryAsync(connection, primaryTenantId, PrimaryWorkflowVersionId, "Completed", $"credential-broker-it-completed-{runSuffix}"));
 
         var quotaTenantId = await SeedTenantAsync(connection, $"CredentialBroker IT QuotaTenant {runSuffix}", maxLeasesPerHour: 2);
+        QuotaCaller = new BrokerCaller("agent-runner", new TenantId(quotaTenantId));
         var quotaWorkflowVersionId = await SeedWorkflowVersionAsync(connection, quotaTenantId, $"CredentialBroker IT Quota Workflow {runSuffix}");
         await SeedCredentialScopeDeclarationAsync(connection, quotaWorkflowVersionId, AuthorizedScope);
         QuotaRunId = new RunId(await SeedRunHistoryAsync(connection, quotaTenantId, quotaWorkflowVersionId, "Running", $"credential-broker-it-quota-{runSuffix}"));
@@ -229,10 +238,11 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
         var scopeReader = new EfCredentialScopeAuthorizationReader(dbContext);
         var quotaReader = new EfTenantCredentialQuotaReader(dbContext);
         var auditLogger = new EfCredentialAuditLogger(dbContext);
+        var leaseStore = new EfLeaseStore(dbContext);
 
         var evaluator = new PolicyEvaluatorService(runReader, scopeReader, quotaReader, TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
         backend = new InMemorySecretBackend(TimeProvider.System);
-        return new CredentialBrokerService(evaluator, backend, auditLogger, new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
+        return new CredentialBrokerService(evaluator, backend, leaseStore, auditLogger, new FakeBrokerAuditTrail(), new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
     }
 
     /// <summary>The full Allow path against real schema: real run, real declared scope, real quota headroom, real audit row.</summary>
@@ -241,7 +251,7 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
     {
         var broker = BuildRealBroker(out _);
 
-        var lease = await broker.RequestAsync(new CredentialRequest(_fixture.RunningRunId, CredentialBrokerIntegrationFixture.AuthorizedScope));
+        var lease = await broker.RequestAsync(new CredentialRequest(_fixture.RunningRunId, CredentialBrokerIntegrationFixture.AuthorizedScope, _fixture.PrimaryCaller));
 
         Assert.NotNull(lease);
         Assert.Equal(_fixture.RunningRunId, lease.RunId!.Value);
@@ -270,7 +280,7 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
         var broker = BuildRealBroker(out var backend);
         var nonExistentRun = new RunId(Guid.NewGuid());
 
-        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(new CredentialRequest(nonExistentRun, CredentialBrokerIntegrationFixture.AuthorizedScope)));
+        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(new CredentialRequest(nonExistentRun, CredentialBrokerIntegrationFixture.AuthorizedScope, _fixture.PrimaryCaller)));
 
         Assert.Equal(CredentialDenyReason.RunNotFound, ex.Reason);
         Assert.Equal(0, backend.RevokeCallCount);
@@ -287,7 +297,7 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
     {
         var broker = BuildRealBroker(out _);
 
-        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(new CredentialRequest(_fixture.CompletedRunId, CredentialBrokerIntegrationFixture.AuthorizedScope)));
+        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(new CredentialRequest(_fixture.CompletedRunId, CredentialBrokerIntegrationFixture.AuthorizedScope, _fixture.PrimaryCaller)));
 
         Assert.Equal(CredentialDenyReason.RunNotActive, ex.Reason);
 
@@ -301,7 +311,7 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
     {
         var broker = BuildRealBroker(out _);
 
-        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(new CredentialRequest(_fixture.RunningRunId, CredentialBrokerIntegrationFixture.UndeclaredScope)));
+        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(new CredentialRequest(_fixture.RunningRunId, CredentialBrokerIntegrationFixture.UndeclaredScope, _fixture.PrimaryCaller)));
 
         Assert.Equal(CredentialDenyReason.ScopeNotAuthorized, ex.Reason);
     }
@@ -317,7 +327,7 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
     public async Task RequestAsync_ThirdRequestWithinHour_ExceedsRealTenantQuota_Denies()
     {
         var broker = BuildRealBroker(out _);
-        var request = new CredentialRequest(_fixture.QuotaRunId, CredentialBrokerIntegrationFixture.AuthorizedScope);
+        var request = new CredentialRequest(_fixture.QuotaRunId, CredentialBrokerIntegrationFixture.AuthorizedScope, _fixture.QuotaCaller);
 
         var firstLease = await broker.RequestAsync(request);
         var secondLease = await broker.RequestAsync(request);
@@ -334,9 +344,9 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
     public async Task RevokeAsync_RealLease_WritesSeparateRealAuditRow_NeverUpdatingTheIssuanceRow()
     {
         var broker = BuildRealBroker(out var backend);
-        var lease = await broker.RequestAsync(new CredentialRequest(_fixture.RunningRunId, CredentialBrokerIntegrationFixture.AuthorizedScope));
+        var lease = await broker.RequestAsync(new CredentialRequest(_fixture.RunningRunId, CredentialBrokerIntegrationFixture.AuthorizedScope, _fixture.PrimaryCaller));
 
-        await broker.RevokeAsync(lease);
+        Assert.Equal(RevokeOutcome.Revoked, await broker.RevokeAsync(new RevokeRequest(lease.LeaseId, _fixture.PrimaryCaller)));
 
         Assert.Equal(1, backend.RevokeCallCount);
         Assert.False(backend.IsLeaseActive(lease));

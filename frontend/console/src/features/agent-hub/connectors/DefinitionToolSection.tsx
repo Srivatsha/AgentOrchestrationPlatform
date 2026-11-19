@@ -17,7 +17,7 @@ import { Alert, Button } from '@/shared/ui';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { MAX_RECORDS_LIMIT } from './connectionForm';
-import { readOperationChoices, readOperationParameters, type OperationParameter } from './manifestForm';
+import { readCredentialParameterNames, readOperationChoices, readOperationParameters, type OperationParameter } from './manifestForm';
 
 /** The tool-form values this section owns. */
 export interface PinValues {
@@ -74,11 +74,17 @@ export function fixedRowsFromJson(json: string | null | undefined): FixedRow[] {
  * Checks the fixed rows against the declared parameters.
  * @param rows The rows.
  * @param declared The operation's declared parameters (empty when the manifest could not be read: only the shape is then checked).
+ * @param credentialNames Parameter names that carry the connector's credential (apiKey header or query name, Authorization for basic and bearer); a fixed parameter may never be one of them (case-insensitive), mirroring the server rule FIXED_PARAMETERS_INVALID.
  * @returns Plain-language problems; empty when valid.
  */
-export function validateFixed(rows: FixedRow[], declared: OperationParameter[]): string[] {
+export function validateFixed(rows: FixedRow[], declared: OperationParameter[], credentialNames: readonly string[] = []): string[] {
   const problems: string[] = [];
+  const carrier = new Set(credentialNames.map((n) => n.toLowerCase()));
   for (const r of rows) {
+    if (carrier.has(r.name.toLowerCase())) {
+      problems.push(`The fixed parameter "${r.name}" carries the connector's credential, so it cannot be fixed. The credential comes from the connection's credential scope in the vault. Remove it.`);
+      continue;
+    }
     const d = declared.find((p) => p.name === r.name);
     const type = d?.type ?? r.type;
     if (declared.length > 0 && !d) problems.push(`The operation does not declare a parameter named "${r.name}", so it cannot be fixed.`);
@@ -129,7 +135,10 @@ export function DefinitionToolSection({ values, onChange, readOnly }: { values: 
   const operations = version.state.status === 'ready' && version.state.data ? readOperationChoices(version.state.data.manifestJson) : [];
   const declared = version.state.status === 'ready' && version.state.data && values.operationKey !== '' ? readOperationParameters(version.state.data.manifestJson, values.operationKey) : [];
   const fixedNames = new Set(values.fixed.map((r) => r.name));
-  const offered = declared.filter((p) => !fixedNames.has(p.name));
+  const credentialNames = version.state.status === 'ready' && version.state.data ? readCredentialParameterNames(version.state.data.manifestJson) : [];
+  const credentialLower = new Set(credentialNames.map((n) => n.toLowerCase()));
+  const offered = declared.filter((p) => !fixedNames.has(p.name) && !credentialLower.has(p.name.toLowerCase()));
+  const fixedProblems = validateFixed(values.fixed, declared, credentialNames).filter((p) => p.includes('carries the connector'));
   const [toFix, setToFix] = useState('');
   const usable = connections.state.status === 'ready' ? connections.state.data.filter((c) => !c.isArchived && c.activeRevisionId) : [];
   const stored = connections.state.status === 'ready' ? connections.state.data.find((c) => c.connectionId === values.connectionId) : undefined;
@@ -218,6 +227,12 @@ export function DefinitionToolSection({ values, onChange, readOnly }: { values: 
         <fieldset className="flex flex-col gap-2" disabled={readOnly} data-testid="fixed-parameters">
           <legend className="field-label">Fixed parameters (optional)</legend>
           <p className="text-xs text-ink-muted">A fixed parameter always has the value you set here. It is not offered to the model, which cannot change it. Never enter a secret: the server refuses a value that looks like one.</p>
+          <p className="text-xs text-ink-muted">Fixed parameters are not secret storage. A fixed parameter can never be the one that carries the connector's credential (the API key header or query parameter, or Authorization). The credential comes from the connection's credential scope in the vault.</p>
+          {fixedProblems.map((p) => (
+            <Alert key={p} tone="danger" title="Fixed parameter not allowed">
+              {p}
+            </Alert>
+          ))}
           {values.fixed.map((row) => {
             const d = declared.find((p) => p.name === row.name);
             const type = d?.type ?? row.type;

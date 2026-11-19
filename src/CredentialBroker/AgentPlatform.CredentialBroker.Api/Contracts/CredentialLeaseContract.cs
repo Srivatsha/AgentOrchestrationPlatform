@@ -1,26 +1,38 @@
 // File: CredentialLeaseContract.cs
-// The wire-level shape of a successful credential-issuance response. Carries exactly what a
-// caller needs to later call POST /credentials/revoke (RunId, TargetType, ScopeName,
-// BackendLeaseId, IssuedAt, ExpiresAt, LeaseId) - never the underlying secret VALUE itself,
-// since this component's own ISecretBackend abstraction hands back a lease reference, not the
-// raw credential material (that distinction belongs to whichever component actually opens a
-// session with it - Agent Runtime - not this wire contract).
+// The wire-level shape of a successful credential-issuance response (build-connector-credentials, E2). It carries the lease's identity and times and,
+// for the FIRST AND ONLY time, the credential value in "secret": a JSON object of named string fields, for example {"apiKey": "..."} or
+// {"username": "...", "password": "..."}; a static vault secret that is plain text arrives as {"value": "..."}.
+// Rules: the response is served with Cache-Control: no-store; the value is never persisted by the Broker (not in the lease table, the audit log or a
+// log); and this record can not print it: PrintMembers is overridden, so ToString() (and so any logger or exception that formats the object) shows
+// the lease id and the field COUNT only, never a name or a value.
 
 namespace AgentPlatform.CredentialBroker.Api.Contracts;
 
+using System.Text;
+
 /// <summary>What the Api returns after a successful <c>POST /credentials</c> request.</summary>
-/// <param name="LeaseId">This broker's own identifier for the lease.</param>
+/// <param name="LeaseId">This broker's own identifier for the lease; the only thing the caller sends back to revoke it.</param>
 /// <param name="RunId">The run the lease was issued for.</param>
 /// <param name="TargetType">The scope's target type.</param>
 /// <param name="ScopeName">The scope's name.</param>
-/// <param name="BackendLeaseId">The backend's own lease identifier - required to revoke later.</param>
 /// <param name="IssuedAt">When the backend issued the secret.</param>
-/// <param name="ExpiresAt">When the backend will auto-expire the secret.</param>
+/// <param name="ExpiresAt">The effective expiry: min(vault grant, requested TTL, the Broker's maximum).</param>
+/// <param name="Secret">The credential: named string fields, delivered once and never stored.</param>
 public sealed record CredentialLeaseContract(
     Guid LeaseId,
     Guid RunId,
     string TargetType,
     string ScopeName,
-    string BackendLeaseId,
     DateTimeOffset IssuedAt,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    IReadOnlyDictionary<string, string> Secret)
+{
+    /// <summary>Prints the lease id and the field count only; the record's default would print every member including the secret dictionary.</summary>
+    /// <param name="builder">The builder the generated ToString supplies.</param>
+    /// <returns>True, as the generated pattern requires.</returns>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("LeaseId = ").Append(LeaseId).Append(", Secret = [redacted, ").Append(Secret.Count).Append(" field(s)]");
+        return true;
+    }
+}

@@ -119,6 +119,7 @@ export function describeFrameworkFailure(error: unknown, action: string, maker: 
   const none: readonly { path: string; message: string }[] = [];
   if (error instanceof ApiError) {
     if (error.code === 'MAKER_CHECKER') return { kind: 'maker-checker', message: maker, reload: false, problems: none };
+    if (error.code === 'SCOPE_NAME_INVALID') return { ...describeCatalogFailure(error, action), problems: none };
     if (error.code === 'IMPORT_TOO_COMPLEX') return { kind: 'validation', message: 'That file is too complex to import: it is nested too deeply or has too many items or references. Nothing was imported. Split it or remove what is not needed.', reload: false, problems: none };
     if (error.status === 413) return { kind: 'validation', message: 'That file is larger than 2 MiB, so nothing was imported. Split it or remove what is not needed.', reload: false, problems: none };
     if (error.status === 429) return { kind: 'unknown', message: 'Too many requests just now. Wait a minute and try again.', reload: false, problems: none };

@@ -31,5 +31,23 @@ public enum CredentialDenyReason
     ScopeNotAuthorized,
 
     /// <summary>The tenant has reached (or exceeded) its MaxCredentialLeasesPerHour quota.</summary>
-    QuotaExceeded
+    QuotaExceeded,
+
+    /// <summary>
+    /// The run exists but belongs to a different tenant than the one the caller's validated service token names. A real run row exists, so this
+    /// denial IS audited (unlike <see cref="RunNotFound"/>); the caller-facing text is identical to RunNotFound so it is no oracle for run existence.
+    /// </summary>
+    TenantMismatch,
+
+    /// <summary>
+    /// A probe lease request (build-connector-credentials part 3) named a connection test that is unknown, belongs to another tenant, is not in the claimed
+    /// (Running) state, is on a revision that is not Active, or has no credential scope. ONE reason for all of them, so the answer is no oracle.
+    /// </summary>
+    ProbeNotAvailable,
+
+    /// <summary>An unrevoked probe lease already exists for this connection test (a re-request is allowed only after the first was revoked).</summary>
+    ProbeLeaseOutstanding,
+
+    /// <summary>The tenant reached its small per-hour cap of probe leases.</summary>
+    ProbeCapExceeded,
 }

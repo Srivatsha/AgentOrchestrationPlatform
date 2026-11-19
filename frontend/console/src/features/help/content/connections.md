@@ -8,7 +8,7 @@ A **connection** binds a [connector definition](/help/connectors) to a real serv
 - the **definition** (only published definitions are offered),
 - the **base URL**,
 - the **parameters** the definition asks for (required ones are marked),
-- the **credential target type** and **credential scope name**: names of a credential held by the Credential Broker. The secret itself is never entered or shown. Fill in both or neither,
+- the **credential target type** and **credential scope name**: names of a credential held by the Credential Broker. The secret lives in the vault, never here, and scope names are bound to your tenant (letters, digits and inner hyphens, 1 to 40 characters). Fill in both or neither,
 - **Max records per call**, from 1 to 1,000. See [Results and artifacts](/help/connector-results).
 
 ## Revisions
@@ -28,8 +28,10 @@ If a connection has no Active revision, the page says so, and no tool can run ag
 - **OK**: the server answered.
 - **Host not allowed** or **private address**: the platform refuses that host. Check the base URL.
 - **Name not found**, **cannot connect**, **secure connection failed**, **timeout**: the network or the server is the problem.
-- **Error status**: the server is reachable but answered with an error.
+- **Error status**: the server is reachable but answered with an error. For an **Active** revision a 401 or 403 means the server rejected the credential: check the credential scope and that the secret in the vault is current. A **Draft** revision is tested without the credential, so a 401 or 403 is expected until it is published.
 - **Redirect**: redirects are not followed; use the final address.
 - **Expired**: no test runner finished in time. This is not a failure of your connection; try again.
+
+A **cannot connect** result can also mean a credential problem on the test runner; an Admin can see the reason in the audit.
 
 If a test is already open you are told so, and tests are rate limited; wait a moment.

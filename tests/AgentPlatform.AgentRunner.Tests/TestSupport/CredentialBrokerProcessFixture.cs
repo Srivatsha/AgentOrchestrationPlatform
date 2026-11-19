@@ -78,6 +78,10 @@ public sealed class CredentialBrokerProcessFixture : IAsyncLifetime
         startInfo.Environment["ConnectionStrings__CredentialBrokerDatabase"] = TestDatabase.ConnectionString();
         // build-vault-secrets: the in-memory backend of this test Broker is allowed only in Development; any other environment needs a vault provider.
         startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+        // build-connector-credentials: the Broker authenticates every caller; it trusts only the PUBLIC half of this run's Runner key pair (ServiceTestKeys),
+        // the same key the Runner client and the child Worker sign their Broker tokens with, so every test that uses this Broker exercises the Runner's real
+        // token path (BrokerTokenHandler), never a stand-in signer.
+        startInfo.Environment["ServiceAuth__PublicKeyPem"] = ServiceTestKeys.GeneratedPublicPem;
 
         _process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start the Credential Broker Api process.");
 

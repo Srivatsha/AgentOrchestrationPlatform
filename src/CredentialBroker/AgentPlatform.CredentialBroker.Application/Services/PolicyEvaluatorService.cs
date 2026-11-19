@@ -55,7 +55,8 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
     /// Steps (identical to the interface's own Steps text, restated at the implementation
     /// because this is where each one is actually enforced):
     /// 1. Look up the real execution.RunHistory row for the requested RunId (never trust the
-    ///    caller's own claim about run state) and deny if it's missing or not Running.
+    ///    caller's own claim about run state) and deny if it's missing, if it belongs to a tenant other than the caller's
+    ///    validated token tenant (TenantMismatch), or if it is not Running.
     /// 2. Look up whether the run's workflow version declared this exact scope at authoring
     ///    time and deny if it did not.
     /// 3. Compute the tenant's current-hour Allow count against its configured
@@ -73,6 +74,13 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
             // RunId at all, so CredentialBrokerService cannot write a real audit row against it
             // (the table's RunId column is a real FK to that row) - see CredentialDenyReason.cs.
             return Deny(CredentialDenyReason.RunNotFound, $"No run exists for RunId {request.RunId}.");
+        }
+
+        // Tenant binding (E1): the tenant comes from the caller's validated token, never from the request, and must be the run's own tenant. The
+        // check precedes every other one so a foreign run's status, declarations and quota are never evaluated (or revealed) for the wrong tenant.
+        if (runSnapshot.TenantId != request.Caller.TenantId)
+        {
+            return Deny(CredentialDenyReason.TenantMismatch, $"Run {request.RunId} does not belong to the authenticated tenant.");
         }
 
         if (!string.Equals(runSnapshot.Status, RunningStatus, StringComparison.Ordinal))

@@ -58,65 +58,28 @@ public sealed class UserSigningKeys
 /// <summary>The live set of public keys that validate service tokens.</summary>
 public sealed class ServiceVerificationKeys
 {
-    private volatile IReadOnlyList<SecurityKey> _keys;
+    // The key loading itself is the shared AgentPlatform.ServiceAuth code, so the Platform API and the Credential Broker verify service tokens
+    // with one implementation.
+    private readonly AgentPlatform.ServiceAuth.ServicePublicKeySet _inner;
 
     /// <summary>Creates the set from the configured value.</summary>
     /// <param name="configValue">One public PEM, or the PEM key-set JSON.</param>
     /// <exception cref="InvalidOperationException">A key is not a usable RSA (2048 bits or more) or P-256 public key, or the value holds private material.</exception>
     public ServiceVerificationKeys(string configValue)
     {
-        SecretPemKeySet set;
-        try
-        {
-            set = SecretPemKeySet.Parse(configValue, "config");
-        }
-        catch (SecretConfigurationException)
-        {
-            throw new InvalidOperationException("ServiceAuth public key is not a valid RSA or P-256 public key PEM (or key set).");
-        }
-
-        _keys = Build(set);
+        _inner = new AgentPlatform.ServiceAuth.ServicePublicKeySet(configValue);
     }
 
     /// <summary>Gets the public keys a service token may be signed with.</summary>
-    public IReadOnlyList<SecurityKey> Keys => _keys;
+    public IReadOnlyList<SecurityKey> Keys => _inner.Keys;
 
     /// <summary>Replaces the set with an accepted PEM key set.</summary>
     /// <param name="set">The set the secrets provider accepted.</param>
     /// <exception cref="InvalidOperationException">A key is unusable; the previous set stays in place.</exception>
-    public void Apply(SecretPemKeySet set) => _keys = Build(set);
+    public void Apply(SecretPemKeySet set) => _inner.Apply(set);
 
     /// <summary>Tells whether this host could load every key of a set (public RSA 2048+ or P-256 only, no private material).</summary>
     /// <param name="set">The candidate set.</param>
     /// <returns>True when <see cref="Apply"/> would succeed; used by the secrets provider to refuse a set before accepting it.</returns>
-    public static bool CanLoad(IVersionedKeySet set)
-    {
-        try
-        {
-            _ = Build((SecretPemKeySet)set);
-            return true;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or InvalidCastException)
-        {
-            return false;
-        }
-    }
-
-    private static IReadOnlyList<SecurityKey> Build(SecretPemKeySet set)
-    {
-        var keys = new List<SecurityKey>();
-        foreach (var (id, pem) in set.ToPemMap())
-        {
-            if (pem.Contains("PRIVATE KEY", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("The service key configuration contains private key material. Configure the PUBLIC keys only; the Platform API must be unable to mint service tokens.");
-            }
-
-            var (key, _) = PlatformAuthenticationExtensions.LoadPublicKey(pem);
-            key.KeyId = id;
-            keys.Add(key);
-        }
-
-        return keys;
-    }
+    public static bool CanLoad(IVersionedKeySet set) => AgentPlatform.ServiceAuth.ServicePublicKeySet.CanLoad(set);
 }

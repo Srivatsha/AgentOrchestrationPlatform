@@ -7,6 +7,7 @@
 // a sentinel that must not appear in any log. Nothing is exported anywhere.
 
 using Microsoft.AspNetCore.Mvc.Testing;
+using AgentPlatform.CredentialBroker.Tests.TestSupport;
 using Xunit;
 
 namespace AgentPlatform.CredentialBroker.Tests.Integration;
@@ -22,7 +23,7 @@ public sealed class VaultOtlpHeadersHostTests
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("ConnectionStrings:CredentialBrokerDatabase", TestDatabase.ConnectionString());
+            ServiceTokens.Configure(builder);
             builder.UseSetting("Secrets:Provider", "Development");
             if (vaultHeaders is not null)
             {

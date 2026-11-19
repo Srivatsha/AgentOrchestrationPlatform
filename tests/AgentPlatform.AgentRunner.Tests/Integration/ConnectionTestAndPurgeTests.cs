@@ -82,7 +82,11 @@ public sealed class ConnectionTestAndPurgeTests
         Assert.Empty(rig.Sessions.Opens);
         Assert.DoesNotContain("BANNER-MARKER", await ScalarAsync("SELECT CONCAT(ClaimedBy, ResultCode, Status) FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId)), StringComparison.Ordinal);
         var constructor = typeof(ConnectionTestWorker).GetConstructors().Single().GetParameters();
-        Assert.DoesNotContain(constructor, p => p.ParameterType.Name.Contains("Broker", StringComparison.OrdinalIgnoreCase) || p.ParameterType.Name.Contains("Session", StringComparison.OrdinalIgnoreCase));
+        // build-connector-credentials part 3: the worker may lease a run-less PROBE credential (its one Broker port); it still opens no run session, and an
+        // auth-none connection (this one) is probed with no lease at all.
+        Assert.DoesNotContain(constructor, p => p.ParameterType.Name.Contains("Session", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(new[] { "IProbeCredentialBrokerClient" }, constructor.Where(p => p.ParameterType.Name.Contains("Broker", StringComparison.OrdinalIgnoreCase)).Select(p => p.ParameterType.Name));
+        Assert.Equal("0", await ScalarAsync("SELECT COUNT(*) FROM security.CredentialLeases WHERE ConnectionTestId = @I", ("@I", testId)));
     }
 
     /// <summary>C28: a Draft revision can be tested before activation; a 404 is HTTP_STATUS with the number; a 302 to another host is REDIRECT_NOT_FOLLOWED and the second host saw nothing.</summary>

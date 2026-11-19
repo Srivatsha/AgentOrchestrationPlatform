@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shared platform audit (build-connector-credentials part 1b): the event model, the per-event-type allow-list catalog, the secret-shaped guard
+       and the hash-chain serialization. Pure rules and data; references nothing. See docs/audit.md. -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.Audit.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

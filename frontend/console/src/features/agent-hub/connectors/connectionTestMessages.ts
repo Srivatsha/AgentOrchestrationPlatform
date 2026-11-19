@@ -22,10 +22,11 @@ export interface TestOutcome {
 /**
  * Words a finished test.
  * @param t A Completed or Expired test.
+ * @param revisionStatus The tested revision's status when the caller knows it. A Draft is tested without the credential, so a 401 or 403 is expected there.
  * @returns The title and sentence.
  * @remarks Steps: Expired means no runner finished it in time; a Completed test is worded by its result code, with the HTTP status and elapsed time added where the server sent them; an unknown code gets a neutral sentence.
  */
-export function describeTestOutcome(t: ConnectionTest): TestOutcome {
+export function describeTestOutcome(t: ConnectionTest, revisionStatus?: string): TestOutcome {
   if (t.status === 'Expired') {
     return { tone: 'expired', title: 'The test expired', message: 'No test runner finished this test in time, so there is no result. Try again in a moment.' };
   }
@@ -36,12 +37,21 @@ export function describeTestOutcome(t: ConnectionTest): TestOutcome {
     HOST_NOT_ALLOWED: "This host is not on the platform's allowed list. Check the base URL, or ask an administrator to allow the host.",
     PRIVATE_ADDRESS: 'This address points to a private or internal network address, which connections cannot use. Use the public address of the service.',
     DNS_FAILED: 'The host name could not be found. Check the spelling of the base URL.',
-    CONNECT_FAILED: 'Could not connect to the server. It may be down, or the port may be wrong or blocked.',
+    CONNECT_FAILED: 'Could not connect to the server. It may be down, or the port may be wrong or blocked. It can also be a credential problem on the test runner; an Admin can see the reason in the audit.',
     TLS_FAILED: 'The secure connection failed. The server certificate may be invalid, expired or not trusted.',
     TIMEOUT: `The server did not answer in time${took}. It may be slow or unreachable.`,
     HTTP_STATUS: `The server is reachable but answered with an error status${status}. Check the base URL path, the parameters and the credential scope.`,
     REDIRECT_NOT_FOLLOWED: 'The server redirected the request. Redirects are not followed: use the final address as the base URL.',
   };
+  if (t.resultCode === 'HTTP_STATUS' && (t.httpStatus === 401 || t.httpStatus === 403)) {
+    const message =
+      revisionStatus === 'Draft'
+        ? `The server rejected the request${status}. A Draft revision is tested without the credential, so a 401 or 403 is expected until the connection is published.`
+        : revisionStatus === 'Active'
+          ? `The server rejected the credential${status}. Check the credential scope and that the secret in the vault is current.`
+          : `The server rejected the credential${status}. Check the credential scope and that the secret in the vault is current. A Draft revision is tested without the credential, so a 401 or 403 is expected there until the connection is published.`;
+    return { tone: 'failure', title: 'Connection test failed', message };
+  }
   const code = t.resultCode;
   if (code === 'OK') return { tone: 'success', title: 'Connection OK', message: messages.OK };
   if (code && code in messages) return { tone: 'failure', title: 'Connection test failed', message: messages[code] };

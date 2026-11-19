@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests of the shared platform audit component (build-connector-credentials part 1b): the allow-list catalog and secret guard, the trusted-proxy
+       and caller-context rules, and, against the real SQL Server test database, the hash chain, tamper detection, append-only permissions, the governed
+       purge, concurrent appends, coalescing and the buffered sink. Host-level tests (Broker, Platform API) live in those hosts' test projects. -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.Audit.Tests</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Audit\AgentPlatform.Audit.Domain\AgentPlatform.Audit.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Audit\AgentPlatform.Audit.Application\AgentPlatform.Audit.Application.csproj" />
+    <ProjectReference Include="..\..\src\Audit\AgentPlatform.Audit.Infrastructure\AgentPlatform.Audit.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Audit\AgentPlatform.Audit.AspNetCore\AgentPlatform.Audit.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\src\Audit\AgentPlatform.Audit.SecretsAdapter\AgentPlatform.Audit.SecretsAdapter.csproj" />
+    <ProjectReference Include="..\..\src\Secrets\AgentPlatform.Secrets.Domain\AgentPlatform.Secrets.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+  </ItemGroup>
+
+</Project>

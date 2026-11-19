@@ -27,15 +27,19 @@
       "description": "How the API authenticates. A type and a placement only: the credential itself comes from the connection's credential scope.",
       "required": [ "type" ],
       "properties": {
-        "type": { "enum": [ "none", "apiKey", "bearer", "basic", "oauth2ClientCredentials" ] },
+        "type": { "enum": [ "none", "apiKey", "bearer", "basic", "oauth2ClientCredentials", "databaseLogin" ] },
         "placement": {
           "type": "object",
           "additionalProperties": false,
-          "required": [ "in", "name" ],
+          "required": [ "in" ],
+          "description": "Where the leased credential goes. header and query (apiKey) need a name. database-login (type databaseLogin) carries the secret fields username and password to a relational engine and has no name; the HTTP engine refuses it with PLACEMENT_NOT_SUPPORTED.",
           "properties": {
-            "in": { "enum": [ "header", "query" ] },
+            "in": { "enum": [ "header", "query", "database-login" ] },
             "name": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$" }
-          }
+          },
+          "if": { "properties": { "in": { "const": "database-login" } } },
+          "then": { "not": { "required": [ "name" ] } },
+          "else": { "required": [ "name" ] }
         },
         "credentialScopeHint": { "type": "string", "maxLength": 200 }
       }

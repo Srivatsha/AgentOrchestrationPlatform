@@ -58,7 +58,7 @@ public static class SecretsServiceCollectionExtensions
         services.TryAddSingleton(clock);
         services.AddSingleton(_ => SecretStoreFactory.Create(configuration, options, isDevelopment, clock, Environment.GetEnvironmentVariable, broker: false, handler));
         services.AddSingleton(sp => new PlatformSecretProvider(
-            sp.GetRequiredService<ISecretStore>(), options, clock, sp.GetRequiredService<ILogger<PlatformSecretProvider>>()));
+            sp.GetRequiredService<ISecretStore>(), options, clock, sp.GetRequiredService<ILogger<PlatformSecretProvider>>(), sp.GetService<ISecretAuditSink>()));
         services.AddSingleton<IPlatformSecretProvider>(sp => sp.GetRequiredService<PlatformSecretProvider>());
         services.AddSingleton<ISecretHealth>(sp => sp.GetRequiredService<PlatformSecretProvider>());
         services.AddHostedService<SecretsHostedService>();

@@ -27,6 +27,7 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     private readonly SecretsOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<PlatformSecretProvider> _logger;
+    private readonly ISecretAuditSink? _audit;
     private readonly ConcurrentDictionary<SecretName, Entry> _cache = new();
     private readonly ConcurrentDictionary<SecretName, SemaphoreSlim> _locks = new();
     private readonly ConcurrentDictionary<SecretName, IVersionedKeySet> _accepted = new();
@@ -40,8 +41,10 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     /// <param name="options">The validated settings.</param>
     /// <param name="time">The clock.</param>
     /// <param name="logger">The logger (never given a value).</param>
-    public PlatformSecretProvider(ISecretStore store, SecretsOptions options, TimeProvider time, ILogger<PlatformSecretProvider> logger)
+    /// <param name="audit">The optional audit sink: first reads, version changes and key-set refresh outcomes by secret NAME only (never a cached read).</param>
+    public PlatformSecretProvider(ISecretStore store, SecretsOptions options, TimeProvider time, ILogger<PlatformSecretProvider> logger, ISecretAuditSink? audit = null)
     {
+        _audit = audit;
         options.Validate();
         _store = store;
         _options = options;
@@ -212,6 +215,7 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
 
             _accepted[name] = parsed;
             _refused.TryRemove(name, out _);
+            Report(SecretAuditKind.RefreshAccepted, name, null);
             return parsed;
         }
     }
@@ -243,6 +247,7 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     private IVersionedKeySet Refuse(SecretName name, string version, KeySetRefusal reason, IVersionedKeySet current)
     {
         _refused[name] = (version, reason);
+        Report(SecretAuditKind.RefreshRefused, name, reason.ToString());
         _logger.LogWarning("A refreshed key set was refused ({Reason}); the last good set stays in use.", reason);
         return current;
     }
@@ -330,6 +335,15 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
             }
 
             _cache[name] = new Entry(fresh, now, null);
+            if (existing is null)
+            {
+                Report(SecretAuditKind.FirstRead, name, null);
+            }
+            else if (existing.Value.Version != fresh.Version)
+            {
+                Report(SecretAuditKind.VersionChanged, name, null);
+            }
+
             if (_kinds.TryGetValue(name, out var kind))
             {
                 // Evaluate a key set at refresh time so a refusal is flagged even if no consumer re-reads it; an invalid first value is the caller's concern.
@@ -370,6 +384,27 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
 
         _logger.LogWarning("A secret refresh failed ({Failure}); serving the last good value.", failure?.GetType().Name ?? "backoff");
         return existing.Value;
+    }
+
+    /// <summary>Reports one event to the optional audit sink (name and fixed reason only); a sink failure never reaches the caller.</summary>
+    /// <param name="kind">What happened.</param>
+    /// <param name="name">The logical name.</param>
+    /// <param name="reason">The fixed refusal reason, or null.</param>
+    private void Report(SecretAuditKind kind, SecretName name, string? reason)
+    {
+        if (_audit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _audit.Record(new SecretAuditEvent(kind, name.Value, reason));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("The secret audit sink failed ({Failure}).", ex.GetType().Name);
+        }
     }
 
     /// <summary>Raises <see cref="Rotated"/>, isolating handler failures.</summary>

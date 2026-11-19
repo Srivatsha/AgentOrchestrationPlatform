@@ -16,10 +16,18 @@ using AgentPlatform.AgentCatalog.Domain.Rules;
 namespace AgentPlatform.AgentToolkit.Application.Manifests;
 
 /// <summary>The platform settings the base URL rule reads (Connectors:AllowInsecureHttp, Connectors:AllowedPorts, the host allow-list).</summary>
-/// <param name="AllowInsecureHttp">True to allow http (never in Production; default false).</param>
+/// <param name="AllowInsecureHttp">True to allow http (only in Development and Test; default false).</param>
 /// <param name="AllowedPorts">Allowed ports (default 443, plus 80 when http is allowed).</param>
 /// <param name="IsHostAllowed">True when the host is on the platform allow-list (AgentToolkit:AllowedHosts).</param>
-public sealed record BaseUrlPolicy(bool AllowInsecureHttp, IReadOnlySet<int> AllowedPorts, Func<string, bool> IsHostAllowed);
+public sealed record BaseUrlPolicy(bool AllowInsecureHttp, IReadOnlySet<int> AllowedPorts, Func<string, bool> IsHostAllowed)
+{
+    /// <summary>True only for Development and Test, the two environments where configuration may enable plain http (CC-F11: a staging or custom-named environment must not send a credential over http).</summary>
+    /// <param name="environmentName">The host environment name.</param>
+    /// <returns>True when plain http may be enabled by configuration.</returns>
+    public static bool IsHttpTolerated(string? environmentName) =>
+        string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(environmentName, "Test", StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>Validates a connection revision's base URL (C21). No DNS lookup and no network access: shape and allow-list only.</summary>
 public static class BaseUrlRule
@@ -122,15 +130,13 @@ public static class BaseUrlRule
 /// <summary>The credential pointer rule of C23: a target type and a scope name, never a secret.</summary>
 public static class CredentialPointerRule
 {
-    private static readonly Regex ScopeName = new("^[a-z0-9][a-z0-9._-]{0,99}$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-
     /// <summary>The credential target type of the HTTP engine (the Runner session provider's target type).</summary>
     public const string HttpApiTargetType = "HttpApi";
 
-    /// <summary>True when the scope name has the allowed shape.</summary>
+    /// <summary>True when the scope name has the allowed shape: the ONE shared rule (<see cref="AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule"/>), which is exactly what the Credential Broker accepts (CC-F10).</summary>
     /// <param name="scopeName">The scope name.</param>
     /// <returns>True when well-formed.</returns>
-    public static bool IsValidScopeName(string scopeName) => ScopeName.IsMatch(scopeName);
+    public static bool IsValidScopeName(string scopeName) => AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.IsValid(scopeName);
 }
 
 /// <summary>Checks connection parameter values against the definition's schema subset (C22). Offline: it never follows a reference.</summary>

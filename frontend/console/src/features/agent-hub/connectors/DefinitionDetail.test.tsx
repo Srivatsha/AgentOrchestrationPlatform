@@ -183,6 +183,19 @@ describe('DefinitionDetail: draft editor', () => {
     expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
   });
 
+  it('offers the databaseLogin auth type, sets its placement and notes the HTTP engine refuses it', async () => {
+    const client = mount();
+    const auth = (await screen.findByLabelText('Authentication type')) as HTMLSelectElement;
+    expect(Array.from(auth.options).map((o) => o.value)).toContain('databaseLogin');
+    expect(screen.queryByTestId('auth-database-login-note')).not.toBeInTheDocument();
+    fireEvent.change(auth, { target: { value: 'databaseLogin' } });
+    expect(screen.getByTestId('auth-database-login-note')).toHaveTextContent('The HTTP engine refuses this; it is for the relational engine.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(client.saveDraft).toHaveBeenCalled());
+    const manifest = client.saveDraft.mock.calls[0][1] as { auth: { type: string; placement: { in: string } } };
+    expect(manifest.auth).toMatchObject({ type: 'databaseLogin', placement: { in: 'database-login' } });
+  });
+
   it('shows the same manifest in the JSON view and blocks Save when the text is not a JSON object', async () => {
     mount();
     await screen.findByLabelText('Display name');

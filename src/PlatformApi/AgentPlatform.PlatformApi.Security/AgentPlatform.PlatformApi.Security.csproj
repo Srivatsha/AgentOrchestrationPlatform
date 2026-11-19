@@ -36,6 +36,8 @@
     <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <!-- VS-15: the verification key sets (user-token and service-token) are parsed with the Secrets key-set types; Application layer only. -->
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+    <!-- build-connector-credentials: the service public key loading is shared with the Credential Broker (one verification seam). -->
+    <ProjectReference Include="..\..\ServiceAuth\AgentPlatform.ServiceAuth\AgentPlatform.ServiceAuth.csproj" />
   </ItemGroup>
 
   <ItemGroup>
