@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Domain of email intake (build-email-intake): zero ProjectReference and no PackageReference (CLAUDE.md layout rule). Pure rules only:
+       text and filename sanitising, attachment sniffing and the XLSX central-directory inspector (BCL ZipArchive), intake settings rules,
+       filters, the payload shape, codes and limits. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.EmailIntake.Domain</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.EmailIntake.Tests" />
+  </ItemGroup>
+
+</Project>

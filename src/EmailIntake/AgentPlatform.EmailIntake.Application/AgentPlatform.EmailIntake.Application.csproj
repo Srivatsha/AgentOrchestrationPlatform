@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Application of email intake: references Domain only (CLAUDE.md layout rule). Holds the IMailboxClient and IMailParser ports, the intake cycle service
+       (Runner), the intake route service and the dispatcher service (Platform API), and their store, audit and credential ports. No mail library, no SQL, no HTTP. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.EmailIntake.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.EmailIntake.Domain\AgentPlatform.EmailIntake.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Interfaces-only package, the same DIP-permitted precedent as the other Application projects. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.EmailIntake.Tests" />
+  </ItemGroup>
+
+</Project>
