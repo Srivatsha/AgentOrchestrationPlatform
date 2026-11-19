@@ -108,6 +108,11 @@ public sealed class PlaywrightBrowserEngine : IBrowserEngine, IAsyncDisposable, 
             if (_playwright is null)
             {
                 BrowserProcessJob.EnsureStarted();
+                if (PlaywrightDriverEnvironment.StripFromProcess() is var stripped and > 0)
+                {
+                    _logger.LogWarning("{Count} driver debug variable(s) were removed from the environment before the Playwright driver started.", stripped); // BE-C27: names and values are never logged
+                }
+
                 Environment.SetEnvironmentVariable("PLAYWRIGHT_BROWSERS_PATH", ResolveBrowsersPath());
                 Environment.SetEnvironmentVariable("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1");
                 _playwright = await Microsoft.Playwright.Playwright.CreateAsync().ConfigureAwait(false);

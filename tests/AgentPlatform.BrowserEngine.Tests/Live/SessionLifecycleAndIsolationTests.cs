@@ -142,8 +142,8 @@ public sealed class SessionLifecycleAndIsolationTests
         await using var harness = _fixture.NewHarness();
         var run = Guid.NewGuid();
         var binding = new BrowserSessionBinding(Guid.NewGuid(), Guid.NewGuid(), run, Guid.NewGuid());
-        var perNode = await harness.Service.OpenAsync(binding, Guid.NewGuid(), "node-A", BrowserSessionMode.PerNode, BrowserKind.Chromium, TestPolicy.Create(), false, CancellationToken.None);
-        var perRun = await harness.Service.OpenAsync(binding with { ConnectionId = Guid.NewGuid() }, Guid.NewGuid(), "node-A", BrowserSessionMode.PerRun, BrowserKind.Chromium, TestPolicy.Create(), false, CancellationToken.None);
+        var perNode = await harness.Service.OpenAsync(binding, Guid.NewGuid(), "node-A", BrowserSessionMode.PerNode, BrowserKind.Chromium, TestPolicy.Create(), false, null, new BrowserAuditContext(binding.TenantId, binding.ProjectId, binding.RunId, "node-A", binding.ConnectionId, Guid.Empty), CancellationToken.None);
+        var perRun = await harness.Service.OpenAsync(binding with { ConnectionId = Guid.NewGuid() }, Guid.NewGuid(), "node-A", BrowserSessionMode.PerRun, BrowserKind.Chromium, TestPolicy.Create(), false, null, new BrowserAuditContext(binding.TenantId, binding.ProjectId, binding.RunId, "node-A", Guid.NewGuid(), Guid.Empty), CancellationToken.None);
         Assert.Equal(2, harness.Registry.CountForRun(run));
         await harness.Service.CloseNodeAsync(run, "node-A");
         Assert.Equal(1, harness.Registry.CountForRun(run));

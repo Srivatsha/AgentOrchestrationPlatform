@@ -142,7 +142,7 @@ public sealed class BrowserToolRuntimeTests
         Assert.Equal(BrowserErrorCodes.OutboundBlocked, (await Run(h, h.Call("open_browser", "{\"url\":\"http://127.0.0.1:7801/\"}"))).ErrorCode);
         Assert.Equal(BrowserErrorCodes.OutboundBlocked, (await Run(h, h.Call("open_browser", "{\"url\":\"http://u:p@allowed.test:7801/\"}"))).ErrorCode);
         Assert.Equal(BrowserErrorCodes.AttachNotSupported, (await Run(h, h.Call("open_browser", "{\"url\":\"http://allowed.test:7801/\",\"attachIfRunning\":true}"))).ErrorCode);
-        Assert.Equal(BrowserErrorCodes.SecureTextNotAvailable, (await Run(h, h.Call("type_into", "{\"target\":{\"strictSelector\":\"#a\"},\"secureTextRef\":{\"credentialScope\":\"x\"}}"))).ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, (await Run(h, h.Call("type_into", "{\"target\":{\"strictSelector\":\"#a\"},\"secureTextRef\":{\"credentialScope\":\"x\"}}"))).ErrorCode);
         Assert.Equal(0, h.Fake.Launches);
     }
 
@@ -241,7 +241,7 @@ public sealed class BrowserToolRuntimeTests
         Assert.Equal(1, h.Registry.Count);
         Assert.True(h.Fake.Sessions[0].Closed);
         Assert.False(h.Fake.Sessions[1].Closed);
-        Assert.Contains(h.Logs.Lines, l => l.Contains("closed (" + reason + ")", StringComparison.Ordinal));
+        Assert.Contains(h.Audit.Events, e => e.Event == "closed" && e.Detail.StartsWith(reason + "|", StringComparison.Ordinal));
         Assert.Equal(0, h.Registry.ForRun(runA).Count);
     }
 

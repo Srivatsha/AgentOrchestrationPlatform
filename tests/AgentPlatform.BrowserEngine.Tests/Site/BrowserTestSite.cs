@@ -126,6 +126,36 @@ document.getElementById('count').addEventListener('click', () => { fetch('/api/c
 document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 's') { document.getElementById('result').textContent = 'hotkey'; e.preventDefault(); } });
 </script>", "Form"));
 
+        // ---- secure text pages (BE-C19..BE-C24, BE-C31, BE-C33): every input event beacons the page's host, so a test can prove where a value landed (or that nothing was typed) ----
+        const string InputBeacon = "<script>document.addEventListener('input', () => navigator.sendBeacon('/api/input?h=' + encodeURIComponent(location.hostname)), true);</script>";
+        app.MapPost("/api/input", (string h) => { Hit("input-" + h); return Results.Text("ok"); });
+        app.MapGet("/login", () => Html(@"
+<form id=""lf"" onsubmit=""return false"">
+  <input id=""user"" name=""user"" type=""text"" autocomplete=""off"">
+  <input id=""pw"" name=""pw"" type=""password"" autocomplete=""off"">
+  <input id=""search"" name=""search"" type=""text"">
+  <input id=""off"" type=""text"" disabled>
+  <input id=""hid"" type=""hidden"">
+  <textarea id=""ta""></textarea>
+  <div id=""ce"" contenteditable=""true"" style=""min-height:20px;border:1px solid #888""></div>
+  <button id=""go"" type=""button"">Go</button>
+</form>
+<table id=""creds""><tr><th>who</th><th>secret</th></tr><tr><td>row</td><td><input id=""cellpw"" type=""password""></td></tr></table>" + InputBeacon, "Login"));
+        app.MapGet("/login-redirect", () => Results.Redirect("http://other.test:7801/login"));
+        app.MapGet("/login-inner", () => Html("<input id=\"pw\" name=\"pw\" type=\"password\"><input id=\"user\" type=\"text\">" + InputBeacon, "Inner"));
+        app.MapGet("/login-frame", () => Html("<iframe id=\"x\" src=\"http://frame.test:7801/login-inner\" width=\"300\" height=\"80\"></iframe><input id=\"top-pw\" type=\"password\">" + InputBeacon, "LoginFrame"));
+        app.MapGet("/login-same-frame", () => Html("<iframe id=\"x\" src=\"/login-inner\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSameFrame"));
+        app.MapGet("/login-sandbox", () => Html("<iframe id=\"x\" sandbox=\"allow-scripts\" src=\"/login-inner\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSandbox"));
+        app.MapGet("/login-srcdoc", () => Html("<iframe id=\"x\" srcdoc=\"&lt;input id=pw type=password&gt;\" width=\"300\" height=\"80\"></iframe>" + InputBeacon, "LoginSrcdoc"));
+        app.MapGet("/login-slow-nav", () => Html("<input id=\"pw\" type=\"password\"><script>setTimeout(() => { location.href = 'http://other.test:7801/login'; }, 50);</script>" + InputBeacon, "LoginNav"));
+
+        // ---- uploads and downloads (BE-C36, BE-C43) ----
+        app.MapGet("/upload", () => Html("<input id=\"file\" type=\"file\" multiple><button id=\"pick\" type=\"button\" onclick=\"document.getElementById('file').click()\">Pick</button><span id=\"names\"></span><script>document.getElementById('file').addEventListener('change', e => { document.getElementById('names').textContent = Array.from(e.target.files).map(f => f.name + ':' + f.size).join(','); });</script>", "Upload"));
+        app.MapGet("/download-small", () => Results.File(Encoding.UTF8.GetBytes("<html><script>alert(1)</script></html>"), "text/html", "evil name?.html"));
+        app.MapGet("/download-big", () => Results.File(new byte[17 * 1024 * 1024], "application/octet-stream", "big.bin"));
+        app.MapGet("/downloads", () => Html("<a id=\"small\" href=\"/download-small\" download>small</a><a id=\"big\" href=\"/download-big\" download>big</a><a id=\"blocked\" href=\"http://blocked.test:7801/download-small\" download>blocked</a>", "Downloads"));
+        app.MapGet("/memory-bomb", () => Html("<button id=\"bomb\" onclick=\"const a=[]; for(;;){ a.push(new Array(1000000).fill(Math.random())); }\">bomb</button>", "Bomb"));
+
         app.MapGet("/table", () => Html(TableWithClientPaging(), "Table"));
         app.MapGet("/bigtable", () => Html(BigTable(1200), "Big"));
         app.MapGet("/pagedtable", (int? page) => Html(PagedTable(page ?? 1), "Paged"));

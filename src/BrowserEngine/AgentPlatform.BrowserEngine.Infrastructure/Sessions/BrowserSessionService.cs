@@ -133,6 +133,13 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         {
             await _audit.OpenedAsync(new BrowserSessionOpened(binding.TenantId, binding.ProjectId, binding.RunId, nodeId, binding.ConnectionId, revisionId, label, mode), cancellationToken).ConfigureAwait(false);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // BE-C56: the open record is REQUIRED; without it the session is closed and the step fails with the fixed audit code (no exception text escapes).
+            _logger.LogError("The audit record of browser session {Session} could not be written ({FailureType}); the session was closed.", label, ex.GetType().Name);
+            await CloseEntryAsync(entry, "failure").ConfigureAwait(false);
+            throw new BrowserEngineException(BrowserErrorCodes.AuditFailed);
+        }
         catch
         {
             await CloseEntryAsync(entry, "failure").ConfigureAwait(false);

@@ -207,13 +207,17 @@ public sealed class FakeBrowserEngine : IBrowserEngine
 /// <summary>Records stored screenshots.</summary>
 public sealed class RecordingEvidenceStore : IBrowserEvidenceStore
 {
-    /// <summary>The screenshots stored (scope and size).</summary>
+    /// <summary>The artifacts stored (scope, size, jpeg flag for images).</summary>
     public List<(BrowserEvidenceScope Scope, int Bytes, bool Jpeg)> Stored { get; } = new();
 
+    /// <summary>Kind and bytes of everything stored, in order.</summary>
+    public List<(BrowserArtifactKind Kind, byte[] Content)> Artifacts { get; } = new();
+
     /// <inheritdoc/>
-    public Task<BrowserEvidenceResult> StoreScreenshotAsync(BrowserEvidenceScope scope, byte[] image, bool jpeg, CancellationToken cancellationToken)
+    public Task<BrowserEvidenceResult> StoreAsync(BrowserEvidenceScope scope, BrowserArtifactKind kind, byte[] image, CancellationToken cancellationToken)
     {
-        Stored.Add((scope, image.Length, jpeg));
+        Stored.Add((scope, image.Length, kind == BrowserArtifactKind.Jpeg));
+        Artifacts.Add((kind, image));
         return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
     }
 }
@@ -239,7 +243,7 @@ public sealed class RuntimeHarness
     /// <param name="configure">Changes the engine options, or null.</param>
     /// <param name="environment">The environment variables the registration check reads (null means none set).</param>
     /// <param name="engine">The engine to use, or null for a new fake one.</param>
-    public RuntimeHarness(Func<BrowserEngineOptions, BrowserEngineOptions>? configure = null, IReadOnlyDictionary<string, string>? environment = null, IBrowserEngine? engine = null)
+    public RuntimeHarness(Func<BrowserEngineOptions, BrowserEngineOptions>? configure = null, IReadOnlyDictionary<string, string>? environment = null, IBrowserEngine? engine = null, long freeMemoryMegabytes = long.MaxValue)
     {
         Options = new BrowserEngineOptions { Enabled = true, WorkRoot = Path.Combine(Path.GetTempPath(), "be-rt-" + Guid.NewGuid().ToString("N")), AllowedPorts = new[] { 7801 } };
         if (configure is not null)
@@ -253,15 +257,27 @@ public sealed class RuntimeHarness
         Registry = new BrowserSessionRegistry();
         Sessions = new BrowserSessionService(
             Engine, new TestHostResolver(), TestClassifier.Instance, Registry, new BrowserCapacityLimiter(Options, Registry), Options, new BrowserEnvironment("Test"),
-            new LoggingBrowserSessionAudit(factory.CreateLogger<LoggingBrowserSessionAudit>()), factory.CreateLogger<BrowserSessionService>());
+            Audit, factory.CreateLogger<BrowserSessionService>(), new FixedMemoryProbe(freeMemoryMegabytes));
         Registration = new BrowserEngineRegistration(Engine, Options, name => environment is not null && environment.TryGetValue(name, out var value) ? value : null, factory.CreateLogger<BrowserEngineRegistration>());
         Runtime = new BrowserToolRuntime(
             Catalog, Catalog, Attribution, Sessions, Registration, Evidence, Sink, Options, new BrowserEnvironment("Test"),
-            new BrowserOperatorHosts(new[] { "allowed.test", "other.test", ".sub.test" }), factory.CreateLogger<BrowserToolRuntime>());
+            new BrowserOperatorHosts(new[] { "allowed.test", "other.test", ".sub.test" }), Audit, factory.CreateLogger<BrowserToolRuntime>(), Leaser, DeliveryAudit, Uploads);
     }
 
     /// <summary>The options.</summary>
     public BrowserEngineOptions Options { get; }
+
+    /// <summary>The engine audit records.</summary>
+    public RecordingAudit Audit { get; } = new();
+
+    /// <summary>The credential delivery audit records.</summary>
+    public RecordingDeliveryAudit DeliveryAudit { get; } = new();
+
+    /// <summary>The Broker double.</summary>
+    public FakeLeaser Leaser { get; } = new();
+
+    /// <summary>The upload resolver double.</summary>
+    public FakeUploads Uploads { get; } = new();
 
     /// <summary>The engine.</summary>
     public IBrowserEngine Engine { get; }

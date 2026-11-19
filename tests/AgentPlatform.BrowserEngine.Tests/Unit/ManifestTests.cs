@@ -83,7 +83,7 @@ public sealed class ManifestTests
             var properties = JsonNode.Parse(operation.InputSchemaJson)!["properties"]!.AsObject();
             var acts = operation.Status == ConnectorOperationStatus.Available && operation.OperationKey != "open_browser";
             Assert.Equal(acts, properties.ContainsKey("sessionId"));
-            Assert.DoesNotContain("sessionId", JsonNode.Parse(operation.InputSchemaJson)!["required"]!.AsArray().Select(n => n!.GetValue<string>()));
+            Assert.DoesNotContain("sessionId", (JsonNode.Parse(operation.InputSchemaJson)!["required"] as JsonArray)?.Select(n => n!.GetValue<string>()) ?? Array.Empty<string>());
         }
 
         var typeInto = JsonNode.Parse(Browser().Operations.Single(o => o.OperationKey == "type_into").InputSchemaJson)!;

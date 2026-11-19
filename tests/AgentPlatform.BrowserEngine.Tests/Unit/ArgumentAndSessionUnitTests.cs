@@ -28,23 +28,30 @@ public sealed class ArgumentAndSessionUnitTests
 
     private static BoundBrowserCall Bind(string op, string json, string? fixedJson = null) => BrowserArgumentBinder.Bind(op, json, fixedJson, 30_000, 30_000);
 
-    /// <summary>BE-C18, BE-C28: a model argument carrying secureTextRef is refused by every operation; in this part type_into says SECURE_TEXT_NOT_AVAILABLE and the rest invalid_arguments.</summary>
+    /// <summary>BE-C18, BE-C28: a model argument carrying secureTextRef is refused by every operation, type_into included, as invalid_arguments, before anything is merged or leased.</summary>
     [Fact]
     public void ModelCannotSupplySecureTextRef()
     {
         var secure = "\"secureTextRef\":{\"credentialScope\":\"x\"}";
-        Assert.Equal(BrowserErrorCodes.SecureTextNotAvailable, Bind("type_into", "{\"target\":" + Target + "," + secure + "}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "," + secure + "}").ErrorCode);
         foreach (var op in new[] { "set_text", "click", "send_hotkey", "select_item", "handle_dialog", "navigate_to_url", "get_text" })
         {
             Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind(op, "{\"target\":" + Target + ",\"text\":\"x\",\"keys\":[\"a\"],\"action\":\"accept\",\"url\":\"https://a\"," + secure + "}").ErrorCode);
         }
     }
 
-    /// <summary>BE-C28: a tool-fixed secureTextRef is refused too (the fixed parameters are merged over the arguments, then the same rule applies).</summary>
+    /// <summary>BE-C18, BE-C28: a tool-fixed secureTextRef binds to a secure request on type_into only (scope and field, no literal text beside it); every other operation refuses it.</summary>
     [Fact]
-    public void FixedSecureTextRefIsRefusedInThisPart()
+    public void FixedSecureTextRefBindsOnlyOnTypeInto()
     {
-        Assert.Equal(BrowserErrorCodes.SecureTextNotAvailable, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").ErrorCode);
+        var bound = Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\",\"field\":\"username\"}}");
+        Assert.True(bound.IsOk);
+        Assert.Equal(("x", "username"), (bound.Secure!.CredentialScope, bound.Secure.Field));
+        Assert.Equal("password", Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").Secure!.Field);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + ",\"text\":\"plain\"}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\",\"extra\":1}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\",\"field\":\"token\"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("click", "{\"target\":" + Target + "}", "{\"sessionId\":\"bs_x\"}").ErrorCode); // a handle cannot be fixed by an author
         Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("set_text", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").ErrorCode);
     }
 
@@ -98,7 +105,8 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("set_text", "{\"target\":" + Target + "}").ErrorCode);
         Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("select_item", "{\"target\":" + Target + "}").ErrorCode);
         Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("get_attribute", "{\"target\":" + Target + ",\"attribute\":\"on click\"}").ErrorCode);
-        Assert.Equal(BrowserErrorCodes.UploadNotAvailable, Bind("upload_file", "{\"fileRefs\":[\"C:\\\\Windows\\\\win.ini\"]}").ErrorCode);
+        Assert.True(Bind("upload_file", "{\"fileRefs\":[\"x\"]}").Upload is not null); // binding keeps the text; the resolver refuses anything that is not an artifact id of the run
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("upload_file", "{\"fileRefs\":[]}").ErrorCode);
         Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("click", "{\"sessionId\":5,\"target\":" + Target + "}").ErrorCode);
         Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("click", "{\"target\":" + Target + ",\"pad\":\"" + new string('x', 70_000) + "\"}").ErrorCode);
         foreach (var planned in BrowserConstants.PlannedOperationKeys)

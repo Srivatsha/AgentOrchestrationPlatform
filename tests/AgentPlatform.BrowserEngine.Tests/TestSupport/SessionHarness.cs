@@ -97,8 +97,11 @@ public sealed class SessionHarness : IAsyncDisposable
         var factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs));
         Service = new BrowserSessionService(
             fixture.Engine!, Resolver, TestClassifier.Instance, Registry, new BrowserCapacityLimiter(Options, Registry), Options, new BrowserEnvironment("Test"),
-            new LoggingBrowserSessionAudit(factory.CreateLogger<LoggingBrowserSessionAudit>()), factory.CreateLogger<BrowserSessionService>());
+            Audit = new RecordingAudit(), factory.CreateLogger<BrowserSessionService>(), new FixedMemoryProbe(long.MaxValue));
     }
+
+    /// <summary>The audit records this harness collected.</summary>
+    public RecordingAudit Audit { get; }
 
     /// <summary>The work root of this harness.</summary>
     public string WorkRoot { get; }
@@ -131,10 +134,13 @@ public sealed class SessionHarness : IAsyncDisposable
     /// <param name="policy">The egress policy, or null for the default test policy.</param>
     /// <param name="skipFirstNavigation">True to open without loading a page.</param>
     /// <returns>The registered session entry.</returns>
-    public async Task<BrowserSessionEntry> OpenAsync(string startPath = "/blank", Guid? tenant = null, Guid? run = null, BrowserEgressPolicy? policy = null, bool skipFirstNavigation = false)
+    /// <param name="acceptDownloads">Whether downloads are on for this session.</param>
+    /// <param name="hooks">Evidence settings, store and download audit, or null.</param>
+    /// <param name="audit">The audit seam of this session (the harness default when null).</param>
+    public async Task<BrowserSessionEntry> OpenAsync(string startPath = "/blank", Guid? tenant = null, Guid? run = null, BrowserEgressPolicy? policy = null, bool skipFirstNavigation = false, bool acceptDownloads = false, BrowserSessionHooks? hooks = null)
     {
         var binding = new BrowserSessionBinding(tenant ?? Guid.NewGuid(), Guid.NewGuid(), run ?? Guid.NewGuid(), Guid.NewGuid());
-        var opened = await Service.OpenAsync(binding, Guid.NewGuid(), "node-1", BrowserSessionMode.PerRun, BrowserKind.Chromium, policy ?? TestPolicy.Create(), false, CancellationToken.None).ConfigureAwait(false)
+        var opened = await Service.OpenAsync(binding, Guid.NewGuid(), "node-1", BrowserSessionMode.PerRun, BrowserKind.Chromium, policy ?? TestPolicy.Create(), acceptDownloads, hooks, new BrowserAuditContext(binding.TenantId, binding.ProjectId, binding.RunId, "node-1", binding.ConnectionId, Guid.Empty), CancellationToken.None).ConfigureAwait(false)
             ?? throw new InvalidOperationException("capacity");
         _opened.Add(opened.Entry.Handle);
         if (!skipFirstNavigation)
