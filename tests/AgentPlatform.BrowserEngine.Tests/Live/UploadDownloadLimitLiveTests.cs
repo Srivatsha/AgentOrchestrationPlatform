@@ -25,6 +25,7 @@ public sealed class UploadDownloadLimitLiveTests
     /// <param name="fixture">The fixture (site, canaries, engine).</param>
     public UploadDownloadLimitLiveTests(BrowserLiveFixture fixture) => _fixture = fixture;
 
+    /// <summary>Builds session hooks that store artifacts into a list and audit downloads into the recording audit.</summary>
     private static BrowserSessionHooks Hooks(List<(BrowserArtifactKind Kind, byte[] Content)> stored, RecordingAudit audit, bool downloadAudit = true, long byteBudget = 0) => new()
     {
         Evidence = new BrowserEvidenceSettings(false, false, false),

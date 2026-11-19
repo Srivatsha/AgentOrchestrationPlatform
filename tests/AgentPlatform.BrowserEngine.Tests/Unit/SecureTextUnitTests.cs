@@ -23,9 +23,11 @@ namespace AgentPlatform.BrowserEngine.Tests.Unit;
 /// <summary>Pure secure text tests.</summary>
 public sealed class SecureTextUnitTests
 {
+    /// <summary>Builds page facts for the guard with sensible defaults (a password input on the allowed host).</summary>
     private static SecureTextPageFacts Facts(string url = "https://allowed.test/login", string origin = "https://allowed.test", string[]? frames = null, string? elementOrigin = null, string tag = "input", string type = "password", bool editable = false, bool disabled = false, bool hidden = false) =>
         new(url, frames ?? new[] { origin }, elementOrigin ?? origin, tag, type, editable, disabled, hidden);
 
+    /// <summary>Runs the pure guard decision with a gate that allows one host.</summary>
     private static string? Decide(SecureTextPageFacts facts, string field = "password", bool plainHttp = false, string allowed = "allowed.test") =>
         SecureTextGuard.Decide(facts, field, host => host == allowed, plainHttp, out _);
 
@@ -61,11 +63,11 @@ public sealed class SecureTextUnitTests
     {
         var gate = new ConnectionStartHostGate("allowed.test");
         var tenant = Guid.NewGuid();
-        Assert.True(gate.IsAllowed(tenant, Guid.NewGuid(), "scope", "allowed.test"));
-        Assert.False(gate.IsAllowed(tenant, Guid.NewGuid(), "scope", "sub.allowed.test"));
-        Assert.False(gate.IsAllowed(tenant, Guid.NewGuid(), "scope", "allowed.test.evil.test"));
-        Assert.False(gate.IsAllowed(tenant, Guid.NewGuid(), "scope", string.Empty));
-        Assert.False(new ConnectionStartHostGate(string.Empty).IsAllowed(tenant, Guid.NewGuid(), "scope", string.Empty));
+        Assert.True(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", "allowed.test", default).Result);
+        Assert.False(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", "sub.allowed.test", default).Result);
+        Assert.False(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", "allowed.test.evil.test", default).Result);
+        Assert.False(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", string.Empty, default).Result);
+        Assert.False(new ConnectionStartHostGate(string.Empty).IsAllowedAsync(tenant, Guid.NewGuid(), "scope", string.Empty, default).Result);
         Assert.True(BrowserConnectionSettings.TryParse("https://Allowed.Test./start", "{}", out var settings));
         Assert.Equal("allowed.test", settings.StartHost); // IDN-normalised, lower case, no trailing dot
     }
@@ -86,9 +88,11 @@ public sealed class SecureTextUnitTests
         Assert.Equal(string.Empty, secret.Reveal());
     }
 
+    /// <summary>A fixed CSS target for the holder tests.</summary>
     private static BrowserTarget SecureTarget() => new(Array.Empty<string>(), TargetKind.Css, "#pw", null);
 
-    private static SecureTextContext Context() => new() { HostAllowed = _ => false, BeforeTypingAsync = (_, _) => Task.CompletedTask, RefusedAsync = (_, _, _) => Task.CompletedTask };
+    /// <summary>A context whose callbacks do nothing, for the holder tests.</summary>
+    private static SecureTextContext Context() => new() { HostAllowedAsync = (_, _) => Task.FromResult(false), BeforeTypingAsync = (_, _) => Task.CompletedTask, RefusedAsync = (_, _, _) => Task.CompletedTask };
 
     /// <summary>BE-C22: no session, registry, outcome or context type has a field that can hold a typed value: the only strings are fixed labels, and the only secret holder is SecretText.</summary>
     [Fact]

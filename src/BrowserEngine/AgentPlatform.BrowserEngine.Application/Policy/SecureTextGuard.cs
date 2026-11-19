@@ -2,8 +2,9 @@
 // The pure decisions of secure text (build-browser-engine part 2; BE-C19, BE-C20, threat model 7.3 steps 3 and 4 and 7.4):
 //   * ISecureTextHostGate is the ONE seam that says which hosts a secure value may be typed into. The interim implementation is the connection's own start host (exactly one
 //     host, IDN-normalised, compared exactly). When build-connection-wizard's credential-scope host list (ICredentialHostPolicy / ICredentialHostListReader) lands on master, the
-//     adoption is ONE adapter implementing this interface over that policy (it receives the tenant, connection, scope and the host, and fails closed on an empty or unavailable
-//     list); nothing else in the engine changes, and the BE-C19 tests are re-run against it.
+//     adoption is ONE adapter implementing this interface over that policy: its ICredentialHostPolicy.EvaluateAsync(CredentialHostQuery) is asynchronous and takes tenant, target type
+//     ("Browser"), scope and host, and it fails closed on an empty or unavailable list, so this seam is asynchronous too and takes exactly those values; nothing else in the engine
+//     changes, and the BE-C19 tests are re-run against it.
 //   * SecureTextGuard.Decide turns the facts the browser adapter read at the moment of typing (top-level URL, frame origins, the element's own origin, the element kind) into
 //     either null (allowed) or a stable refusal code. No I/O.
 
@@ -19,8 +20,9 @@ public interface ISecureTextHostGate
     /// <param name="connectionId">The pinned connection.</param>
     /// <param name="scopeName">The credential scope the tool pins.</param>
     /// <param name="normalisedHost">The page's host, lower-case ASCII, trailing dot removed.</param>
-    /// <returns>True when allowed; false (and on any doubt) refuses.</returns>
-    bool IsAllowed(Guid tenantId, Guid connectionId, string scopeName, string normalisedHost);
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when allowed; false (and on any doubt, including an unavailable list) refuses.</returns>
+    Task<bool> IsAllowedAsync(Guid tenantId, Guid connectionId, string scopeName, string normalisedHost, CancellationToken cancellationToken);
 }
 
 /// <summary>The interim allowed-host source: exactly the connection revision's start host (threat model 7.4).</summary>
@@ -33,8 +35,8 @@ public sealed class ConnectionStartHostGate : ISecureTextHostGate
     public ConnectionStartHostGate(string startHost) => _startHost = startHost;
 
     /// <inheritdoc/>
-    public bool IsAllowed(Guid tenantId, Guid connectionId, string scopeName, string normalisedHost) =>
-        !string.IsNullOrEmpty(_startHost) && string.Equals(_startHost, normalisedHost, StringComparison.Ordinal);
+    public Task<bool> IsAllowedAsync(Guid tenantId, Guid connectionId, string scopeName, string normalisedHost, CancellationToken cancellationToken) =>
+        Task.FromResult(!string.IsNullOrEmpty(_startHost) && string.Equals(_startHost, normalisedHost, StringComparison.Ordinal));
 }
 
 /// <summary>What the adapter read from the page at the moment of typing.</summary>

@@ -27,6 +27,7 @@ public sealed class SecureTextRuntimeTests
     private const string FixedSecure = "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}";
     private const string Target = "{\"strictSelector\":\"#pw\"}";
 
+    /// <summary>Builds a runtime harness whose connection pins the Browser target type and the test scope, optionally with an engine handler and a free-memory figure.</summary>
     private static RuntimeHarness Harness(Func<BrowserCommand, BrowserCommandResult>? handler = null, long freeMemory = long.MaxValue)
     {
         var h = new RuntimeHarness(freeMemoryMegabytes: freeMemory);
@@ -40,6 +41,7 @@ public sealed class SecureTextRuntimeTests
         return h;
     }
 
+    /// <summary>Runs one call through the real runtime.</summary>
     private static Task<BrowserToolOutcome> RunAsync(RuntimeHarness h, BrowserToolCall call, CancellationToken ct = default) => h.Runtime.RunAsync(call, ct);
 
     /// <summary>A handler that behaves like the engine for a secure typing: it calls the required audit callback before it "types".</summary>

@@ -34,6 +34,9 @@ internal sealed partial class PlaywrightBrowserSession
 
     private static readonly BrowserSessionHooks NoHooks = new();
 
+    /// <summary>Test switch (internal): called when a mask is built; a test makes it throw a PlaywrightException to prove a screenshot is skipped, never taken unmasked (BE-C31).</summary>
+    internal static Action? BeforeMaskForTests { get; set; }
+
     /// <summary>Starts the trace when the revision enables it and a store exists (BE-C30).</summary>
     private async Task StartTraceAsync()
     {
@@ -105,6 +108,7 @@ internal sealed partial class PlaywrightBrowserSession
     /// </remarks>
     private async Task<List<ILocator>> BuildMasksAsync(IPage page)
     {
+        BeforeMaskForTests?.Invoke(); // test switch: lets a test make the mask fail so the "no unmasked fallback" rule can be proven
         IElementHandle[] handles;
         lock (_lock)
         {

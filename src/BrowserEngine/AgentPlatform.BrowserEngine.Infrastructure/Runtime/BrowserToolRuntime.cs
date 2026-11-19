@@ -376,7 +376,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
             var gate = _gates.For(settings);
             var context = new SecureTextContext
             {
-                HostAllowed = host => gate.IsAllowed(call.TenantId, audit.ConnectionId, scope, host),
+                HostAllowedAsync = (host, ct) => gate.IsAllowedAsync(call.TenantId, audit.ConnectionId, scope, host, ct),
                 AllowPlainHttp = _environment.AllowsPlainHttp,
                 BeforeTypingAsync = async (facts, ct) =>
                 {

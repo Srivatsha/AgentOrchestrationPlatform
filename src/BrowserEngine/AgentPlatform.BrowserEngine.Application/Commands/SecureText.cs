@@ -48,8 +48,8 @@ public sealed record SecureTextFacts(string TargetHost, string FieldKind, int Fr
 /// <summary>The callbacks of one secure typing step.</summary>
 public sealed class SecureTextContext
 {
-    /// <summary>Gets the decision of the allowed-host source for a normalised host (the seam ISecureTextHostGate behind it).</summary>
-    public required Func<string, bool> HostAllowed { get; init; }
+    /// <summary>Gets the decision of the allowed-host source for a normalised host (the seam ISecureTextHostGate behind it); asked once, at the moment of typing, with the page's current host.</summary>
+    public required Func<string, CancellationToken, Task<bool>> HostAllowedAsync { get; init; }
 
     /// <summary>Gets whether plain http is accepted (Development and Test only).</summary>
     public bool AllowPlainHttp { get; init; }

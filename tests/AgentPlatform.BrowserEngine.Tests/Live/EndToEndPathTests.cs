@@ -42,6 +42,7 @@ public sealed class EndToEndPathTests
     /// <param name="fixture">The fixture (site, canaries, engine).</param>
     public EndToEndPathTests(BrowserLiveFixture fixture) => _fixture = fixture;
 
+    /// <summary>Runs one SQL statement against the test database.</summary>
     private static async Task ExecAsync(string sql, params (string Name, object Value)[] parameters)
     {
         await using var connection = new SqlConnection(TestDatabase.ConnectionString());
@@ -84,9 +85,11 @@ public sealed class EndToEndPathTests
         public Task<bool> ProjectExistsAsync(Guid projectId) => Task.FromResult(true);
     }
 
+    /// <summary>Builds the real caller guard for a user holding the given permission codes.</summary>
     private static CatalogCallerGuard Guard(Guid tenant, Guid user, params string[] codes) =>
         new(new Tenant(tenant), new Caller(user), new Permissions(codes), NullLogger<CatalogCallerGuard>.Instance);
 
+    /// <summary>Inserts a throwaway user and returns its id.</summary>
     private static async Task<Guid> UserAsync()
     {
         var id = Guid.NewGuid();
@@ -190,6 +193,7 @@ public sealed class EndToEndPathTests
         Assert.Equal(BrowserErrorCodes.ConnectionNotFound, (await runtime.RunAsync(foreign, default)).ErrorCode);
     }
 
+    /// <summary>Polls a condition for up to three seconds.</summary>
     private static async Task<bool> WaitAsync(Func<bool> condition)
     {
         for (var i = 0; i < 30 && !condition(); i++)

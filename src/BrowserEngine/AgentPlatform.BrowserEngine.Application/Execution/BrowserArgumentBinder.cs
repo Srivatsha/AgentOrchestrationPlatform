@@ -443,7 +443,6 @@ public static class BrowserArgumentBinder
         public (string Scope, string Field)? SecureRef { get; init; }
 
         /// <summary>Wraps a secure text request as a success.</summary>
-
         public BoundBrowserCall OkSecure(SecureTextRequest request) => Error is null ? new BoundBrowserCall(null, null, null, null, request) : BoundBrowserCall.Refuse(Error);
 
         /// <summary>Wraps an upload request as a success.</summary>

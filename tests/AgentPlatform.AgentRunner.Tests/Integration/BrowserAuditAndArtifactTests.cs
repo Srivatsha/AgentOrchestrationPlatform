@@ -26,6 +26,7 @@ namespace AgentPlatform.AgentRunner.Tests.Integration;
 /// <summary>The Browser engine's audit events through the real Runner composition.</summary>
 public sealed class BrowserAuditTests
 {
+    /// <summary>Builds the Runner audit composition (AddPlatformAuditing and AddRunnerAuditing) over the test database.</summary>
     private static ServiceProvider Build()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
@@ -38,6 +39,7 @@ public sealed class BrowserAuditTests
         return services.BuildServiceProvider();
     }
 
+    /// <summary>Reads the browser audit rows of a run in sequence order.</summary>
     private static async Task<List<Dictionary<string, object?>>> RowsAsync(Guid runId)
     {
         await using var connection = new SqlConnection(TestDatabase.ConnectionString());

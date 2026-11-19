@@ -28,9 +28,11 @@ public sealed class BrowserToolValidationTests
 
     private sealed record World(Guid TenantId, ConnectorActor Maker, ConnectorActor Checker, Actor Author, Actor Approver, Guid DefinitionId, Guid DefinitionVersionId, Guid ConnectionId, Guid RevisionId);
 
+    /// <summary>Builds a Browser connection revision (start URL, parameters, optional Browser scope).</summary>
     private static ConnectionRevisionContent Content(string? scope = Scope, string parameters = "{\"outboundHosts\":[\"cdn.example.test\"],\"sessionMode\":\"perRun\",\"acceptDownloads\":false,\"screenshotOnFailure\":true,\"trace\":false}") =>
         new("https://" + AllowedHost + "/start", parameters, scope is null ? null : "Browser", scope, null);
 
+    /// <summary>Creates a tenant with a published Browser definition and an active Browser connection (maker-checker), plus an author and an approver.</summary>
     private static async Task<World> NewWorldAsync(string? scope = Scope)
     {
         await ConnectorCatalogTestSeed.EnsureBrowserOperationsAvailableAsync(ConnectionString);
@@ -45,15 +47,18 @@ public sealed class BrowserToolValidationTests
         return new World(tenant, maker, checker, author, approver, created.DefinitionId, created.DefinitionVersionId, connection.ConnectionId, connection.RevisionId);
     }
 
+    /// <summary>Builds a browser tool draft that pins the connection to an operation with optional fixed parameters.</summary>
     private static ToolDraft Browser(World w, string key, string? fixedJson = null) =>
         new("BrowserAutomation", "{}", "{}", ToolSideEffect.Write, null, null, key, new DefinitionPin(w.DefinitionVersionId, w.ConnectionId, key, null, fixedJson));
 
+    /// <summary>Creates a tool and saves the draft as the author.</summary>
     private static async Task<(Guid ToolId, Guid VersionId)> SaveAsync(World w, ToolDraft draft)
     {
         var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "A browser tool."), default);
         return (toolId, await w.Author.Tools.SaveDraftVersionAsync(toolId, draft, default));
     }
 
+    /// <summary>Reads one tool version through the real reader.</summary>
     private static async Task<ToolVersionDefinition> ReadAsync(World w, Guid versionId) =>
         (await w.Author.ToolReader.GetVersionsAsync(w.TenantId, new[] { versionId }, default)).Single();
 

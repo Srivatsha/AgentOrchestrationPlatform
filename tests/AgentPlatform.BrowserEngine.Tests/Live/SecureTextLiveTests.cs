@@ -35,6 +35,7 @@ public sealed class SecureTextLiveTests
 
     private static readonly BrowserAuditContext Context = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "node-1", Guid.NewGuid(), Guid.NewGuid());
 
+    /// <summary>Builds a secure typing command whose callbacks write to the recording audit; the host gate is the interim start-host source.</summary>
     private static SecureTypeCommand Secure(string selector, string value, string field, RecordingAudit audit, string startHost = "allowed.test", bool plainHttp = true, bool failAudit = false)
     {
         var gate = new ConnectionStartHostGate(startHost);
@@ -42,7 +43,7 @@ public sealed class SecureTextLiveTests
             SessionHarness.T(selector), new SecretText(value), field,
             new SecureTextContext
             {
-                HostAllowed = host => gate.IsAllowed(Context.TenantId, Context.ConnectionId, Scope, host),
+                HostAllowedAsync = (host, ct) => gate.IsAllowedAsync(Context.TenantId, Context.ConnectionId, Scope, host, ct),
                 AllowPlainHttp = plainHttp,
                 BeforeTypingAsync = (facts, ct) =>
                 {
@@ -58,6 +59,7 @@ public sealed class SecureTextLiveTests
             10_000, LoadWait.None);
     }
 
+    /// <summary>Waits (up to 3 s) until the test site counted at least the given number of hits of a counter, and returns the count.</summary>
     private static async Task<int> WaitForHitsAsync(BrowserTestSite site, string name, int atLeast)
     {
         for (var i = 0; i < 30 && site.Hits(name) < atLeast; i++)
@@ -68,6 +70,7 @@ public sealed class SecureTextLiveTests
         return site.Hits(name);
     }
 
+    /// <summary>Waits long enough for any beacon to have arrived, then returns the hit count of a counter as text.</summary>
     private static async Task<string> QuietHitsAsync(BrowserTestSite site, string name)
     {
         await Task.Delay(700); // beacons are asynchronous; a value that landed would have beaconed by now
@@ -321,6 +324,43 @@ public sealed class SecureTextLiveTests
             var none = await noEvidence.RunAsync(quiet, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
             Assert.False(none.IsOk);
             Assert.Null(none.Data?["evidence"]); // screenshotOnFailure off in the revision: nothing is recorded
+        }
+    }
+
+    /// <summary>BE-C31: when the mask cannot be built the failure screenshot is SKIPPED (screenshotSkipped, nothing stored) and an explicit take_screenshot fails; there is no unmasked fallback.</summary>
+    [LiveFact]
+    public async Task MaskFailureSkipsScreenshot()
+    {
+        await using var harness = _fixture.NewHarness();
+        var stored = new List<(BrowserArtifactKind Kind, byte[] Content)>();
+        var hooks = new BrowserSessionHooks
+        {
+            Evidence = new BrowserEvidenceSettings(),
+            StoreArtifact = (kind, bytes, ct) =>
+            {
+                stored.Add((kind, bytes));
+                return Task.FromResult(new BrowserEvidenceResult(Guid.NewGuid(), null));
+            },
+        };
+        var session = await harness.OpenAsync("/login", hooks: hooks);
+        Assert.True((await harness.RunAsync(session, Secure("#pw", "S3cr3t-MASKFAIL", "password", harness.Audit))).IsOk);
+        var sessionType = typeof(AgentPlatform.BrowserEngine.Playwright.PlaywrightBrowserEngine).Assembly.GetType("AgentPlatform.BrowserEngine.Playwright.PlaywrightBrowserSession")!;
+        var switchProperty = sessionType.GetProperty("BeforeMaskForTests", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        switchProperty.SetValue(null, (Action)(() => throw new Microsoft.Playwright.PlaywrightException("injected mask failure")));
+        try
+        {
+            var failed = await harness.RunAsync(session, new ClickCommand(SessionHarness.T("#does-not-exist"), false, "left", Array.Empty<string>(), 800, LoadWait.None));
+            var shot = await harness.RunAsync(session, new TakeScreenshotCommand(null, false, false, 5_000, LoadWait.None));
+
+            Assert.False(failed.IsOk);
+            Assert.True(failed.Data!["screenshotSkipped"]!.GetValue<bool>());
+            Assert.Null(failed.Data["evidence"]);
+            Assert.Empty(stored);
+            Assert.Equal(BrowserErrorCodes.ScreenshotFailed, shot.ErrorCode);
+        }
+        finally
+        {
+            switchProperty.SetValue(null, null);
         }
     }
 

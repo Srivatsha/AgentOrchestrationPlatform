@@ -2,7 +2,7 @@
 // The toolkit.http node and the harness tool path against the REAL operations catalog (SQL Server), through the REAL
 // SqlConnectorAvailabilityReader, the REAL ToolkitActionNodeExecutor / ToolkitInvokerAdapter and the REAL Workflow Registry
 // promotion gate (build-connector-operations-catalog, owner-found bug follow-on; closes Security finding N4):
-//   * run time: a node on a Planned connector (BrowserAutomation, Slack), on an unknown or Planned operation of a partly available
+//   * run time: a node on a Planned connector (Slack), on an unknown or Planned operation of a partly available
 //     connector, or on a connector with no default operation and no key is refused with the right code and NOTHING executes
 //     (no session opened, no connector created, no call made);
 //   * a legacy HttpApi node with no ConnectorOperationKey (and with the key "request") still reaches the connector;
@@ -59,7 +59,6 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
 
     /// <summary>A node on a Planned connector is refused with CONNECTOR_NOT_AVAILABLE and nothing executes.</summary>
     [Theory]
-    [InlineData("BrowserAutomation", "click")]
     [InlineData("Slack", "post_message")]
     public async Task NodeOnAPlannedConnector_IsRefusedAtRun_AndNothingExecutes(string connector, string operation)
     {
@@ -79,7 +78,7 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
     {
         var sut = Executor(out var registry, out var sessions);
 
-        var result = await sut.ExecuteAsync(Context(new() { ["ConnectorType"] = "BrowserAutomation" }), CancellationToken.None);
+        var result = await sut.ExecuteAsync(Context(new() { ["ConnectorType"] = "Slack" }), CancellationToken.None);
 
         Assert.Equal(NodeErrorCategory.Validation, result.ErrorCategory);
         Assert.StartsWith("CONNECTOR_NOT_AVAILABLE", result.ErrorMessage);
@@ -200,10 +199,10 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
         Assert.Null(legacy.ConnectorOperationKey);
         Assert.Equal("request", legacy.EffectiveOperationKey);
 
-        var other = ToolkitActionNodeOptions.FromProperties(new Dictionary<string, string> { ["ConnectorType"] = "BrowserAutomation" });
+        var other = ToolkitActionNodeOptions.FromProperties(new Dictionary<string, string> { ["ConnectorType"] = "Slack" });
         Assert.Null(other.EffectiveOperationKey);
 
-        var named = ToolkitActionNodeOptions.FromProperties(new Dictionary<string, string> { ["ConnectorType"] = "BrowserAutomation", ["ConnectorOperationKey"] = " click " });
+        var named = ToolkitActionNodeOptions.FromProperties(new Dictionary<string, string> { ["ConnectorType"] = "Slack", ["ConnectorOperationKey"] = " click " });
         Assert.Equal(" click ", named.EffectiveOperationKey);
 
         Assert.Throws<InvalidOperationException>(() => ToolkitActionNodeOptions.FromProperties(new Dictionary<string, string> { ["ConnectorOperationKey"] = "request" }));
@@ -232,7 +231,6 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
 
     /// <summary>The harness tool path refuses a Planned connector and a name that is no connector, with a Refused result and nothing executed.</summary>
     [Theory]
-    [InlineData("BrowserAutomation", "CONNECTOR_NOT_AVAILABLE")]
     [InlineData("Slack", "CONNECTOR_NOT_AVAILABLE")]
     [InlineData("NotAConnectorAtAll", "CONNECTOR_NOT_AVAILABLE")]
     public async Task ToolPath_RefusesUnavailableConnectors_AndNothingExecutes(string toolName, string code)
@@ -319,8 +317,8 @@ public sealed class ToolkitNodeCatalogCheckRealDatabaseTests
         await using var _ = kit;
         var (workflowId, versionId) = await kit.SaveToolkitWorkflowAsync(world.Author.UserId, new Dictionary<string, string>
         {
-            ["ConnectorType"] = "BrowserAutomation",
-            ["ConnectorOperationKey"] = "click"
+            ["ConnectorType"] = "Slack",
+            ["ConnectorOperationKey"] = "post_message"
         });
 
         var check = await kit.GetCheckAsync(workflowId, versionId);
