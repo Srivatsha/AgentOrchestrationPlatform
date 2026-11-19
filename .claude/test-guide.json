@@ -435,10 +435,10 @@
     {
       "id": "agent-contracts",
       "area": "Agent Hub",
-      "status": "branch",
-      "since": "feat/agent-contracts",
+      "status": "master",
+      "since": "1ff1d8ac",
       "title": "Agent contracts: input and output schemas, typed bindings, Map Data, promotion gate",
-      "where": "Branch worktree on side ports against AgentPlatformOwnerTest (Console http://localhost:5190): Agent Hub, Workflow Studio, Release > Environments",
+      "where": "Console http://localhost:5174 after migration 0048 and a rebuild",
       "as": "Dev User with agents.manage, then an Approver for publish; a Project Owner for Studio and promotion",
       "steps": [
         "Start the branch services on side ports against AgentPlatformOwnerTest as for the other branch tests (migration 0048 applies there; Broker on 8844), then open http://localhost:5190. A model alias with a real key is needed only for a live run; without one, only the editing, warnings and promotion checks below can be tested.",

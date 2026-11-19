@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0047` on master; `0049` on branch `feat/agent-contracts` (not yet merged; see Agent contracts below). Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0048` on master. Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -183,7 +183,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - Rows: the migration seeds the Planned connectors Browser Automation (34 operations: 22 Read, 12 Write) and Slack (2). Mainframe 3270 dropped (owner). HttpApi registers itself at Runner start from the embedded manifest `AgentToolkit.Infrastructure/Manifests/HttpApi.connector.json` (idempotent, never deletes). No API writes the catalog. Old Mainframe rows in existing dev databases are kept (owner).
   - Endpoints (user principal, `agents.view`, GET only): `GET /api/v1/connectors`, `GET /api/v1/connectors/{type}/operations?category=&status=&search=`, `GET /api/v1/node-types`.
   - Refusal: anything but an Available operation is refused with `CONNECTOR_NOT_AVAILABLE` / `OPERATION_NOT_AVAILABLE` at tool draft save and publish, agent save and publish, promotion and run. Today only HttpApi `request` has a runtime (`ConnectorOperationRule.HasRuntime`, used by the executor, the harness tool path, `PinnedToolBinding` and promotion).
-  - Studio: the Toolkit Action node is connector, then operation, then that operation's fields; Planned entries are disabled. Node type descriptors come from one server source (`AgentRunner.Application/NodeTypes/NodeTypeDescriptorCatalog.cs`, 13 types on master; 15 on branch `feat/agent-contracts` with `data.transform`, not yet merged), and Studio matches them exactly (parity test, no allow-list); fork, join, for-each and call-workflow are control nodes; new nodes save their required defaults.
+  - Studio: the Toolkit Action node is connector, then operation, then that operation's fields; Planned entries are disabled. Node type descriptors come from one server source (`AgentRunner.Application/NodeTypes/NodeTypeDescriptorCatalog.cs`, 15 types, including `tool.run` and `data.transform`), and Studio matches them exactly (parity test, no allow-list); fork, join, for-each and call-workflow are control nodes; new nodes save their required defaults.
   - Console: Agent Hub Connectors and Node types tabs are tables with category chips, search, status filter and a Schema or Details drawer; the same reference opens from the Studio palette. Side effect is not shown as a column: Write operations and tools show "Changes data", and publishing a writing tool explains the second-person rule.
   - Known limits: the shared `app_role` can still write the catalog (enforced by code; a dedicated Runner role is a deployment follow-up); undeclared Builtin operations are logged, not retired; the Tools list badge reads each tool (add the side effect to the list response).
 - **Telemetry (OpenTelemetry, since `348a2117`):** all three hosts export traces and metrics through one adapter, `AgentPlatform.Observability.OpenTelemetry` (`AddPlatformTelemetry` in each Program.cs). Component code uses only the platform seams (`ILlmSpanEmitter`, `ILlmCallTelemetryPublisher`) and System.Diagnostics; replacing the SDK means replacing the adapter (architecture test).
@@ -263,7 +263,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - `GET agents/versions/{id}` also returns drafts, so `build-agent-invoke` must refuse a Draft at run time.
   - The model-alias list and limits in Gateway `appsettings.json` are placeholders.
 
-### Agent contracts (branch `feat/agent-contracts`, NOT YET MERGED; chunk `build-agent-contracts`, ADR 0002)
+### Agent contracts (since `1ff1d8ac`; chunk `build-agent-contracts`, ADR 0002)
 Everything in this section exists only on the branch. Until merge, the statement above that agents have no schemas (text in, text out) is still true on master.
 - **What now works (on the branch):**
   - An agent version may declare an **input** and an **output** JSON Schema. Both are optional; no schema keeps the old `{ text }` behaviour. Schemas are validated at save and at publish and are immutable once published (the publish-time snapshot).

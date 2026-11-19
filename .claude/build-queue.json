@@ -15,7 +15,8 @@
         "build-console-pagination",
         "build-repo-restructure",
         "build-vault-secrets",
-        "build-pdf-document-reading"
+        "build-pdf-document-reading",
+        "build-agent-contracts"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
@@ -69,12 +70,11 @@
     },
     {
       "step": 8,
-      "label": "Agent contracts + starter agents (narrowed)",
+      "label": "Starter agents (narrowed)",
       "chunks": [
-        "build-agent-contracts",
         "build-starter-agents"
       ],
-      "note": "Agent contracts running now, alongside connector credentials (owner, 2026-11-18: not a real dependency on the engines). Starter agents follow after the engines. AP milestone: typed outputs; starter agents narrowed to Document Extractor, Validator, Summarizer first."
+      "note": "Agent contracts merged 1ff1d8ac. Starter agents (narrowed: Document Extractor, Validator, Summarizer) follow after the engines."
     },
     {
       "step": 9,
