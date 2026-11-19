@@ -459,6 +459,7 @@ the run's subject, as the delivery audit does today.
 - **R6.** Masking covers known secure elements and password inputs; text a page copies elsewhere is not masked.
 - **R7.** MFA and CAPTCHA are out of scope; a challenge page makes the next step time out. Because secure typing is never retried
   (BE-C17), the engine does not cause account lockout by itself.
+- **R8.** N5 (frame-origin race in the secure-text check: a sandboxed frame on an allowed host looping `history.pushState` can occasionally be matched as the allowed origin, 2 hits in about 11,400 reads; `PlaywrightBrowserSession.Secure.cs`) is **accepted by the owner as a tracked follow-up (2026-11-19)**. Fix: match frames by identity (a random marker on the target element, the frame chain built from the browser's own parent links), or refuse when any frame's real origin differs from its URL's origin; re-review by the Security Engineer who found it.
 
 ## 12. Decisions for the owner (escalations, through the Architect)
 

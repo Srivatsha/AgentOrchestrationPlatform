@@ -345,6 +345,7 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
 - **Endpoints and tables touched:** no new route. `GET /api/v1/artifacts/{id}/content` now serves binary evidence (Admin only for traces; screenshots and files by project access). Tables: `connectors.ConnectorOperations` and `connectors.ConnectorRegistry` (Source and Status written by the Runner at start), `agents.ToolVersions` (check shape), `artifacts.Artifacts` (`ContentType`), `audit.AuditEvents` (seven `browser.*` event types, written by `RunnerBrowserAudit`).
 - **Tests:** BrowserEngine suite (unit, runtime and live over a real Chromium and a local test site; `AGENTPLATFORM_REQUIRE_LIVE=1` turns a missing browser into a failure), AgentRunner dispatch, audit, sink, replay and catalog-registration tests, Artifacts content types and purge.
 - **Known limits:**
+  - Open security follow-up N5 (frame-origin race in the secure-text check: a sandboxed frame on an allowed host looping `history.pushState` can occasionally be matched as the allowed origin, 2 hits in about 11,400 reads; `PlaywrightBrowserSession.Secure.cs`), accepted by the owner on 2026-11-19; see threat model R8.
   - Saved login state (storage state, cookies reuse) is deferred.
   - The secure-text host gate is the interim one: only the connection revision's own start host. It becomes the credential scope's allowed-hosts list when `build-connection-wizard` lands (one adapter over `ISecureTextHostGate`).
   - Chromium only (no Edge, Firefox or attach to a running browser).
