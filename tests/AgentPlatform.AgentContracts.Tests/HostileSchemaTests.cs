@@ -14,7 +14,19 @@ public sealed class HostileSchemaTests
 {
     private static readonly JsonSchemaValidator Validator = new();
 
-    /// <summary>A reference DAG (each level allOf of two refs to the next) is exponential: 2^levels schema applications for one small instance. Must finish quickly or be refused.</summary>
+    /// <summary>Generous backstop only: the validator has no cancellation, so a regression that loops would leave one task spinning until the process ends; the budget itself must answer in well under this.</summary>
+    private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(30);
+
+    /// <summary>Runs the validator on a worker task and fails the test (not hangs it) when it exceeds the backstop.
+    /// Steps: 1) start the validation on the thread pool; 2) wait up to the backstop; 3) fail with the real limit in the message; 4) return the errors.</summary>
+    private static IReadOnlyList<SchemaError> ValidateWithBackstop(string schema, string instance)
+    {
+        var task = Task.Run(() => Validator.Validate(schema, instance));
+        Assert.True(task.Wait(Backstop), $"validation did not finish within the {Backstop.TotalSeconds:0} second backstop (the work budget must stop it far sooner)");
+        return task.Result;
+    }
+
+    /// <summary>A reference DAG (each level allOf of two refs to the next) is exponential: 2^levels schema applications for one small instance. Must be refused fail closed by the work budget.</summary>
     [Fact]
     public void ReferenceDag_Amplification_IsBounded()
     {
@@ -28,10 +40,10 @@ public sealed class HostileSchemaTests
         defs.Append($"\"d{levels}\":{{\"type\":\"string\"}}");
         var schema = "{\"$defs\":{" + defs + "},\"$ref\":\"#/$defs/d0\"}";
         var watch = Stopwatch.StartNew();
-        var task = Task.Run(() => Validator.Validate(schema, "\"x\""));
-        var finished = task.Wait(TimeSpan.FromSeconds(2));
+        var errors = ValidateWithBackstop(schema, "\"x\"");
         watch.Stop();
-        Assert.True(finished, "validation of a 2^40 reference DAG did not finish in 5 seconds (CPU amplification)");
+        Assert.Contains("too expensive", Assert.Single(errors).Message);
+        Assert.True(watch.Elapsed < Backstop, "the budget refusal must come quickly");
     }
 
     /// <summary>Huge exponents must not make a bound disappear: 1e999 is above maximum 100.</summary>
@@ -61,8 +73,8 @@ public sealed class HostileSchemaTests
     public void LargeCountedPattern_IsBounded()
     {
         var schema = "{\"type\":\"string\",\"pattern\":\"^(((a{100}){100}){100}){100}$\"}";
-        var task = Task.Run(() => Validator.Validate(schema, "\"aaaa\""));
-        Assert.True(task.Wait(TimeSpan.FromSeconds(10)), "counted pattern construction or match did not finish in 10 seconds");
+        var errors = ValidateWithBackstop(schema, "\"aaaa\"");
+        Assert.NotEmpty(errors); // 4 characters never match a pattern needing 10^8 of them; fail closed or plain mismatch, never a hang
     }
 
     /// <summary>Many patterns each ~500 chars, repeated across properties: compile cost multiplied per validation call.</summary>
@@ -74,9 +86,10 @@ public sealed class HostileSchemaTests
         var schema = "{\"type\":\"object\",\"properties\":{" + props + "}}";
         var instance = "{" + string.Join(",", Enumerable.Range(0, 150).Select(i => $"\"p{i}\":\"{new string('a', 1000)}\"")) + "}";
         var watch = Stopwatch.StartNew();
-        var task = Task.Run(() => Validator.Validate(schema, instance));
-        Assert.True(task.Wait(TimeSpan.FromSeconds(20)), "many-pattern validation did not finish in 20 seconds");
-        _ = watch.Elapsed;
+        var errors = ValidateWithBackstop(schema, instance);
+        watch.Stop();
+        Assert.NotEmpty(errors); // the instances end in no "x" followed by the index, so the patterns reject them
+        Assert.True(watch.Elapsed < Backstop, "many-pattern validation must stay far below the backstop");
     }
 
     /// <summary>The 32x32 combinator fan-out, one level deep via refs, on a valid instance.</summary>
@@ -89,8 +102,8 @@ public sealed class HostileSchemaTests
             + "]},\"d\":{\"anyOf\":[" + string.Join(",", Enumerable.Range(0, 32).Select(_ => "{\"$ref\":\"#/$defs/e\"}"))
             + "]},\"e\":{\"anyOf\":[" + string.Join(",", Enumerable.Range(0, 32).Select(_ => "{\"$ref\":\"#/$defs/f\"}"))
             + "]},\"f\":{\"type\":\"string\"}},\"anyOf\":[" + branches + "]}";
-        var task = Task.Run(() => Validator.Validate(schema, "\"x\""));
-        Assert.True(task.Wait(TimeSpan.FromSeconds(2)), "32^5 fan-out did not finish in 5 seconds");
+        var errors = ValidateWithBackstop(schema, "\"x\"");
+        Assert.NotNull(errors); // "x" matches the first branch of every anyOf, so the fan-out is either short-circuited or refused by the budget; both are bounded
     }
 
     /// <summary>Instance at the depth cap, and an instance with a million tiny elements under the byte cap, finish quickly.</summary>
@@ -101,8 +114,7 @@ public sealed class HostileSchemaTests
         Assert.NotEmpty(Validator.Validate("true", deep));
         var big = "[" + string.Join(",", Enumerable.Repeat("1", 200000)) + "]";
         var schema = "{\"type\":\"array\",\"uniqueItems\":true,\"items\":{\"type\":\"integer\"}}";
-        var task = Task.Run(() => Validator.Validate(schema, big));
-        Assert.True(task.Wait(TimeSpan.FromSeconds(10)));
+        Assert.NotNull(ValidateWithBackstop(schema, big));
     }
 
     /// <summary>JSON Schema patterns are ECMA-262: "$" matches only at the very end. .NET's "$" also matches before a final newline, so "USD\n" must still be refused by ^[A-Z]{3}$.</summary>

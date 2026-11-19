@@ -9,6 +9,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-18: Agent contracts (NOT YET MERGED, branch `feat/agent-contracts`)
+Chunk `build-agent-contracts` (ADR 0002), awaiting owner merge approval. Migration `0049_Agents_ContractSchemas.sql` (0048 is expected to be the connector-credentials chunk's; rename at merge is a file rename only).
+- **Achieved:** input and output JSON Schema on agent versions (validated at save and publish, immutable on publish); the result envelope; `submit_result` with one repair attempt; typed input through `InputBindings`; the `data.transform` Map Data node (node types 13 to 15 in the descriptor catalog); the `AGENT_INPUT_MISMATCH` promotion gate with a `field`; Studio typed pickers and warnings; Agent Hub schema editors and version diff; BCL-only validator in `src/AgentContracts/AgentPlatform.AgentContracts.Domain`.
+- **Security review:** threat note `docs/architecture/threat-models/agent-contracts.md`, findings S1 to S9. S1 (no validator work budget) and S2 (`$` accepting a trailing newline) were blocking and fixed in revision 1, with S3 (control characters in error paths), S4 (prototype-safe editors), S5 (authored `*Resolved` properties), S6 (fail-closed artifact check), S7 (transform schema secret scan) and S9 (reserved `submit_result` name). S8 (a schema-only change needs no second person to publish) is open as an owner policy question.
+- **Tests (as reported):** AgentContracts 161, AgentCatalog 446, AgentHarness 72, WorkflowRegistry 288, WebApiGateway 1024, LlmGateway 222, AgentRunner 724 (full suite), Console vitest 174 files and 1645 tests (reported before revision 1). Test hardening after QA review added exact assertions for the duplicate-key result and the hostile-schema probes.
+- **Follow-ups:** `build-platform-audit` actions (threat note section 6); `build-starter-agents` binding to the AP fixtures in `tests/Shared/ApContract/`; owner decision on S8; a sub-workflow allow-list for `data.transform`; a possible warning when `MaxToolCallsPerNode` is 1 with an output schema.
+
 
 ## 2026-11-18: PDF document reading
 `bb3d7c58` merges `feat/pdf-reading` (chunk `build-pdf-document-reading`; Backend Architect (pdf), Backend Dev, Security Engineer, QA Engineer; 2 revision cycles: a sandboxed worker process after hostile PDFs crashed the Runner, then line-table detection after owner testing found it on only 3 of 20 lab invoices). Master (vault-backed secrets) was merged into the branch first; the solution and Runner project conflicts kept both sides. No migration.

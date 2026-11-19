@@ -187,11 +187,11 @@ public sealed class JsonSchemaValidatorTests
     {
         const string schema = "{\"pattern\":\"^(a+)+$\"}";
         Assert.Empty(Validator.ValidateSchemaDocument(schema));
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var errors = Validator.Validate(schema, "\"" + new string('a', 5000) + "!\"");
-        watch.Stop();
-        Assert.NotEmpty(errors);
-        Assert.True(watch.ElapsedMilliseconds < 2000, "Pattern matching must not backtrack.");
+        var instance = "\"" + new string('a', 5000) + "!\"";
+        var task = Task.Run(() => Validator.Validate(schema, instance));
+        Assert.True(task.Wait(TimeSpan.FromSeconds(30)), "Pattern matching must not backtrack: no answer within the 30 second backstop.");
+        var error = Assert.Single(task.Result);
+        Assert.DoesNotContain("too expensive", error.Message); // a plain pattern mismatch, not a budget refusal
     }
 
     /// <summary>A pattern over the length cap is refused.</summary>

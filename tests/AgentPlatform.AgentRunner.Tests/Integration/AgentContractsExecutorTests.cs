@@ -229,7 +229,7 @@ public sealed class AgentContractsExecutorTests
 
         var result = await rig.Executor.ExecuteAsync(Node(runId, rig.World.TenantId, agentId, versionId, ("InputBindingsResolved", Input)), default);
 
-        Assert.True(result.Status is NodeExecutionStatus.Succeeded or NodeExecutionStatus.Failed);
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
     }
 
     /// <summary>Plain text instead of submit_result uses the same single repair attempt, and a second text answer fails Validation.</summary>
