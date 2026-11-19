@@ -196,7 +196,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         var deleted = 0;
         foreach (var folder in Directory.EnumerateDirectories(root, "p*"))
         {
-            if (DeleteProfile(folder))
+            if (DeleteProfile(folder, attempts: 1))
             {
                 deleted++;
             }
@@ -240,10 +240,11 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
 
     /// <summary>Deletes a profile folder, retrying briefly while the browser releases its files.</summary>
     /// <param name="path">The folder.</param>
+    /// <param name="attempts">How many times to try (200 ms apart); the start-up purge tries once so a folder that another live process still holds is skipped, not waited for.</param>
     /// <returns>True when the folder is gone.</returns>
-    private bool DeleteProfile(string path)
+    private bool DeleteProfile(string path, int attempts = 15)
     {
-        for (var attempt = 0; attempt < 15; attempt++)
+        for (var attempt = 0; attempt < attempts; attempt++)
         {
             try
             {

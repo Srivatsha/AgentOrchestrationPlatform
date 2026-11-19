@@ -65,6 +65,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Goes to a URL that already passed the policy pre-check.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Go to the pre-checked URL and wait for the requested load state.
+    /// 2. Apply the page-URL check; a page that ended anywhere unacceptable is closed and the step fails.
+    /// 3. Return the final URL and title (untrusted data, marked by the runtime).
+    /// </remarks>
     private async Task<BrowserCommandResult> NavigateAsync(NavigateCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -78,6 +84,11 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Back, forward or refresh.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Run back, forward or reload with the requested load state.
+    /// 2. Apply the page-URL check and return the final URL.
+    /// </remarks>
     private async Task<BrowserCommandResult> HistoryAsync(HistoryCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -103,6 +114,11 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Closes a tab; closing the last tab leaves a blank one so the session stays usable.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Find the tab by the id this session handed out, or take the current one.
+    /// 2. Close it, then make sure a page remains (a blank one when it was the last).
+    /// </remarks>
     private async Task<BrowserCommandResult> CloseTabAsync(CloseTabCommand command)
     {
         IPage? target;
@@ -129,6 +145,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Accepts or dismisses the open dialog, waiting for one to open until the time budget ends.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Wait, within the time budget, for a held dialog that nobody has claimed.
+    /// 2. No dialog in time: DIALOG_NOT_FOUND.
+    /// 3. Read its kind and message, release the slot, then accept (with the prompt text) or dismiss it.
+    /// </remarks>
     private async Task<BrowserCommandResult> HandleDialogAsync(HandleDialogCommand command, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(command.TimeoutMs);

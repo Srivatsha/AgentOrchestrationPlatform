@@ -34,14 +34,17 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
     private readonly IRunStatusRecorder _statusRecorder;
     private readonly ILogger<NodeExecutionActivity> _logger;
     private readonly RunSpanTracker _tracker;
+    private readonly AgentPlatform.BrowserEngine.Application.Execution.IBrowserRunLifecycle? _browser;
 
     /// <summary>Creates the activity with the registry it resolves the concrete executor from.</summary>
     /// <param name="executorRegistry">Resolves the <see cref="INodeExecutor"/> for a given node type.</param>
     /// <param name="statusRecorder">Records the Paused, Running and Retrying statuses this activity observes.</param>
     /// <param name="logger">Structured logger for this activity's invocations.</param>
     /// <param name="tracker">Creates the run and node spans; the shared instance when null.</param>
-    public NodeExecutionActivity(INodeExecutorRegistry executorRegistry, IRunStatusRecorder statusRecorder, ILogger<NodeExecutionActivity> logger, RunSpanTracker? tracker = null)
+    /// <param name="browser">Closes the browser sessions this node opened in per-node mode (build-browser-engine, BE-C42); null when the host composes no Browser engine.</param>
+    public NodeExecutionActivity(INodeExecutorRegistry executorRegistry, IRunStatusRecorder statusRecorder, ILogger<NodeExecutionActivity> logger, RunSpanTracker? tracker = null, AgentPlatform.BrowserEngine.Application.Execution.IBrowserRunLifecycle? browser = null)
     {
+        _browser = browser;
         _executorRegistry = executorRegistry;
         _statusRecorder = statusRecorder;
         _logger = logger;
@@ -82,6 +85,29 @@ public sealed class NodeExecutionActivity : AsyncTaskActivity<NodeContext, NodeR
         {
             span.SetException(ex);
             throw;
+        }
+        finally
+        {
+            await CloseNodeBrowserSessionsAsync(request).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Closes the browser sessions this node opened in per-node mode (or with closeOnFinish) when the node ends, on every path (BE-C42). It never throws and never changes the node's result.</summary>
+    /// <param name="request">The node input (run id and node id).</param>
+    private async Task CloseNodeBrowserSessionsAsync(NodeContext request)
+    {
+        if (_browser is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _browser.CloseNodeAsync(request.RunId, request.NodeId).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Closing the per-node browser sessions of node {NodeId} raised {FailureType}.", request.NodeId, ex.GetType().Name);
         }
     }
 

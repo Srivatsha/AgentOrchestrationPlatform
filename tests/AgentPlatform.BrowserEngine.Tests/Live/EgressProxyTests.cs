@@ -190,6 +190,19 @@ public sealed class EgressProxyTests
         Assert.Equal(0, session.Observer.RefusedTotal);
     }
 
+    /// <summary>BE-C14: a TLS certificate the browser cannot trust is never accepted: the navigation fails and the site never sees an HTTP request.</summary>
+    [LiveFact]
+    public async Task InvalidCertificateFails()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync();
+        var before = harness.Site.RequestedHosts.Count(h => h.EndsWith(":7803", StringComparison.Ordinal));
+        var result = await harness.RunAsync(session, new NavigateCommand("https://allowed.test:7803/", LoadWait.Complete, 10_000));
+        Assert.False(result.IsOk);
+        Assert.Equal(AgentPlatform.BrowserEngine.Domain.BrowserErrorCodes.NavigationFailed, result.ErrorCode);
+        Assert.Equal(before, harness.Site.RequestedHosts.Count(h => h.EndsWith(":7803", StringComparison.Ordinal)));
+    }
+
     /// <summary>BE-C10: WebRTC and WebTransport are removed from the page, and nothing reaches the UDP or TCP canaries.</summary>
     [LiveFact]
     public async Task WebRtcAndWebTransportSendNothing()

@@ -8,6 +8,8 @@
 
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -25,6 +27,9 @@ public sealed class BrowserTestSite : IAsyncDisposable
 {
     /// <summary>The port of the site (78xx range, owned by the browser chunk).</summary>
     public const int Port = 7801;
+
+    /// <summary>The port of the HTTPS listener whose certificate is self-signed and so can never be trusted (BE-C14).</summary>
+    public const int UntrustedTlsPort = 7803;
 
     private readonly WebApplication _app;
     private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
@@ -47,7 +52,18 @@ public sealed class BrowserTestSite : IAsyncDisposable
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, Port));
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=allowed.test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName("allowed.test");
+        request.CertificateExtensions.Add(names.Build());
+        using var selfSigned = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var certificate = new X509Certificate2(selfSigned.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.Exportable);
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.Listen(IPAddress.Loopback, Port);
+            options.Listen(IPAddress.Loopback, UntrustedTlsPort, listen => listen.UseHttps(certificate));
+        });
         var app = builder.Build();
         var site = new BrowserTestSite(app);
         site.Map(app);

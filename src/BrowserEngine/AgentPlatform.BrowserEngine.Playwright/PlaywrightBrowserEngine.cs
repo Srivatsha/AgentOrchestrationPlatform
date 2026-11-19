@@ -16,7 +16,7 @@ using Microsoft.Playwright;
 namespace AgentPlatform.BrowserEngine.Playwright;
 
 /// <summary>Launches Chromium sessions through Playwright.</summary>
-public sealed class PlaywrightBrowserEngine : IBrowserEngine, IAsyncDisposable
+public sealed class PlaywrightBrowserEngine : IBrowserEngine, IAsyncDisposable, IDisposable
 {
     private readonly BrowserEngineOptions _options;
     private readonly BrowserEnvironment _environment;
@@ -119,6 +119,13 @@ public sealed class PlaywrightBrowserEngine : IBrowserEngine, IAsyncDisposable
         {
             _driverGate.Release();
         }
+    }
+
+    /// <summary>Stops the driver synchronously (a container that is disposed with Dispose rather than DisposeAsync). Every session must already be closed.</summary>
+    public void Dispose()
+    {
+        _playwright?.Dispose();
+        _playwright = null;
     }
 
     /// <summary>Stops the driver (every session must already be closed).</summary>

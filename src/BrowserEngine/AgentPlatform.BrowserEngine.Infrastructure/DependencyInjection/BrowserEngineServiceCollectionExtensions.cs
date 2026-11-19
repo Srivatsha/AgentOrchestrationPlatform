@@ -51,6 +51,9 @@ public static class BrowserEngineServiceCollectionExtensions
         services.TryAddSingleton(sp => new BrowserEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production"));
         services.TryAddSingleton(_ => new BrowserOperatorHosts(configuration.GetSection("AgentToolkit:AllowedHosts").Get<string[]>() ?? Array.Empty<string>()));
 
+        // The Browser engine is optional per Runner (off by default): its manifest is skipped quietly, not failed, by the startup catalog registration of a Runner that does not run it.
+        services.AddSingleton(new OptionalConnectorType(BrowserConstants.ConnectorType));
+
         services.AddSingleton<PlaywrightBrowserEngine>();
         services.AddSingleton<IBrowserEngine>(sp => sp.GetRequiredService<PlaywrightBrowserEngine>());
         services.AddSingleton<BrowserSessionRegistry>();

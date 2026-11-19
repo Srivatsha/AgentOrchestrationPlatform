@@ -159,7 +159,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         OpenedBrowserSession? opened;
         try
         {
-            opened = await _sessions.OpenAsync(binding, revisionId, call.NodeId, settings.Mode, open.Kind, policy, settings.AcceptDownloads, cancellationToken).ConfigureAwait(false);
+            opened = await _sessions.OpenAsync(binding, revisionId, call.NodeId, open.CloseOnFinish ? BrowserSessionMode.PerNode : settings.Mode, open.Kind, policy, settings.AcceptDownloads, cancellationToken).ConfigureAwait(false);
         }
         catch (BrowserEngineException ex)
         {

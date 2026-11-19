@@ -241,7 +241,7 @@ public sealed class RuntimeHarness
     /// <param name="engine">The engine to use, or null for a new fake one.</param>
     public RuntimeHarness(Func<BrowserEngineOptions, BrowserEngineOptions>? configure = null, IReadOnlyDictionary<string, string>? environment = null, IBrowserEngine? engine = null)
     {
-        Options = new BrowserEngineOptions { WorkRoot = Path.Combine(Path.GetTempPath(), "be-rt-" + Guid.NewGuid().ToString("N")), AllowedPorts = new[] { 7801 } };
+        Options = new BrowserEngineOptions { Enabled = true, WorkRoot = Path.Combine(Path.GetTempPath(), "be-rt-" + Guid.NewGuid().ToString("N")), AllowedPorts = new[] { 7801 } };
         if (configure is not null)
         {
             Options = configure(Options);

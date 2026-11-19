@@ -11,6 +11,9 @@ public sealed class BrowserEngineOptions
     /// <summary>The configuration section name.</summary>
     public const string SectionName = "BrowserEngine";
 
+    /// <summary>Whether this Runner offers the Browser engine at all. Default FALSE (deny by default): a real browser on the network is a heavy, security-sensitive capability, so an operator turns it on in the Runner's configuration; a Runner that is not enabled never reports the connector type, so the catalog never marks a browser operation Available because of it.</summary>
+    public bool Enabled { get; init; }
+
     /// <summary>The folder the version-locked browsers were installed into (PLAYWRIGHT_BROWSERS_PATH); null means the process default. Browsers are never fetched at run time (BE-C46).</summary>
     public string? BrowsersPath { get; init; }
 

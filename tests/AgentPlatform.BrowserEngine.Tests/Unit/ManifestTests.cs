@@ -128,8 +128,8 @@ public sealed class ManifestTests
     public void RegistryReportsTheTypeOnlyWhenRegistered()
     {
         var engine = new FakeBrowserEngine();
-        var registered = new BrowserEngineRegistration(engine, new BrowserEngineOptions(), _ => null, NullLogger<BrowserEngineRegistration>.Instance);
-        var unregistered = new BrowserEngineRegistration(engine, new BrowserEngineOptions(), name => name == "PWDEBUG" ? "1" : null, NullLogger<BrowserEngineRegistration>.Instance);
+        var registered = new BrowserEngineRegistration(engine, new BrowserEngineOptions { Enabled = true }, _ => null, NullLogger<BrowserEngineRegistration>.Instance);
+        var unregistered = new BrowserEngineRegistration(engine, new BrowserEngineOptions { Enabled = true }, name => name == "PWDEBUG" ? "1" : null, NullLogger<BrowserEngineRegistration>.Instance);
         var with = new BrowserAwareConnectorRegistry(new InnerRegistry(), registered);
         var without = new BrowserAwareConnectorRegistry(new InnerRegistry(), unregistered);
         Assert.Contains("BrowserAutomation", with.GetRegisteredConnectorTypes());

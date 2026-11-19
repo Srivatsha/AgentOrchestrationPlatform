@@ -115,6 +115,11 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
     }
 
     /// <summary>Accepts connections until stopped; each is handled on its own task.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Accept a loopback connection until the proxy is stopped.
+    /// 2. Hand each connection to its own task and remember the task so a stop can wait for it.
+    /// </remarks>
     private async Task AcceptLoopAsync()
     {
         while (!_stop.IsCancellationRequested)
@@ -139,6 +144,15 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
     }
 
     /// <summary>Handles one proxy connection: head, credential, policy, resolve once, validate all, connect, relay.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the request head; require the session credential (anything else is 407 and nothing is forwarded).
+    /// 2. Parse a CONNECT target or an absolute-form http request (anything else is 400); count the attempt.
+    /// 3. Apply the egress policy (scheme, port, host on both lists); a refusal is counted and answered.
+    /// 4. Resolve the name ONCE; no answer, or any private or reserved answer, is a refusal.
+    /// 5. Connect only to a validated address; on CONNECT answer 200, else forward the origin-form head.
+    /// 6. Relay bytes both ways until one side closes or the proxy stops.
+    /// </remarks>
     private async Task HandleAsync(TcpClient client)
     {
         using (client)
@@ -230,6 +244,11 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
     }
 
     /// <summary>Connects to the first reachable validated address with a total timeout.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Prefer IPv4 addresses and try each validated address in turn.
+    /// 2. Give the whole connect phase one deadline; return null when none connects.
+    /// </remarks>
     private async Task<TcpClient?> ConnectAsync(IReadOnlyList<IPAddress> addresses, int port)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
@@ -284,6 +303,11 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
     }
 
     /// <summary>Reads the request head (up to the blank line), keeping any bytes read beyond it.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read into a 16 KiB buffer under a 15 s deadline.
+    /// 2. Stop when the blank line ends the head; return the bytes read (the head and any body prefix), or null on EOF, timeout or an oversized head.
+    /// </remarks>
     private async Task<byte[]?> ReadHeadAsync(NetworkStream stream)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
@@ -330,6 +354,11 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
     }
 
     /// <summary>Checks the Proxy-Authorization header against the session credential in constant time.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Find the Proxy-Authorization header line.
+    /// 2. Compare its value with the expected Basic credential of this session in constant time.
+    /// </remarks>
     private bool HasValidCredential(byte[] head)
     {
         var text = Encoding.ASCII.GetString(head, 0, Math.Max(0, IndexOfHeadEnd(head, head.Length)));
@@ -384,6 +413,12 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
         /// <summary>Parses a head; null when it is not a CONNECT or an absolute-form http request.</summary>
         /// <param name="head">The head bytes (and possibly a body prefix).</param>
         /// <returns>The parsed request, or null.</returns>
+        /// <remarks>
+        /// Steps:
+        /// 1. Split the head into lines; the first must be METHOD SP target SP HTTP/1.x.
+        /// 2. CONNECT: split the authority into host and port.
+        /// 3. Anything else must be an absolute http URL with no userinfo; keep its host, port and path.
+        /// </remarks>
         public static ParsedRequest? TryParse(byte[] head)
         {
             var end = IndexOfHeadEnd(head, head.Length);
@@ -423,6 +458,12 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
 
         /// <summary>Builds the origin-form request head to send upstream: no proxy headers, Connection: close.</summary>
         /// <returns>The head bytes.</returns>
+        /// <remarks>
+        /// Steps:
+        /// 1. Write the request line in origin form.
+        /// 2. Copy the headers except the proxy and connection headers.
+        /// 3. Add Host when missing and force Connection: close, so each request needs its own checked proxy connection.
+        /// </remarks>
         public byte[] BuildForwardedHead()
         {
             var builder = new StringBuilder();

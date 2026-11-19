@@ -23,6 +23,11 @@ internal sealed partial class PlaywrightBrowserSession
     /// <param name="page">The page.</param>
     /// <param name="target">The parsed target.</param>
     /// <returns>The locator (frames entered outermost first).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Enter each iframe of the chain, outermost first.
+    /// 2. Build the locator for the target kind (CSS, text, role with name, test id) on the page or the innermost frame.
+    /// </remarks>
     private static ILocator Locate(IPage page, BrowserTarget target)
     {
         IFrameLocator? frame = null;
@@ -48,6 +53,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Clicks an element (single or double, button, modifiers).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the strict locator and the button and modifiers.
+    /// 2. Start a single or double click and race it against a dialog opening.
+    /// 3. Otherwise settle the page and apply the page-URL check.
+    /// </remarks>
     private async Task<BrowserCommandResult> ClickAsync(ClickCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -71,6 +82,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Types literal text into an input.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Click first when asked.
+    /// 2. Fill the field when ClearField, else type the literal text key by key.
+    /// 3. Settle the page and apply the page-URL check.
+    /// </remarks>
     private async Task<BrowserCommandResult> TypeIntoAsync(TypeIntoCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -124,6 +141,11 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Selects an item of a select element by label or index.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Select by label, else by index.
+    /// 2. Return the selected values (cut to 500 characters each) after settling the page.
+    /// </remarks>
     private async Task<BrowserCommandResult> SelectItemAsync(SelectItemCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -139,6 +161,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Sends a keyboard chord, focusing a target first when one is given.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Focus the target when one is given.
+    /// 2. Press the chord and race it against a dialog opening.
+    /// 3. Settle the page and apply the page-URL check.
+    /// </remarks>
     private async Task<BrowserCommandResult> SendHotkeyAsync(SendHotkeyCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -157,6 +185,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Scrolls the page by wheel or an element by script.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Turn the direction into a wheel delta.
+    /// 2. Scroll the page by wheel, or an element with the constant scroll script.
+    /// 3. Settle the page.
+    /// </remarks>
     private async Task<BrowserCommandResult> ScrollAsync(ScrollCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -187,6 +221,12 @@ internal sealed partial class PlaywrightBrowserSession
 
     /// <summary>Waits for an action, or for a dialog to open first (which blocks the page until handled).</summary>
     /// <returns>True when a dialog opened before the action finished; the action then finishes in the background and its outcome is ignored.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Make a fresh dialog signal unless a dialog is already held.
+    /// 2. Wait for the action or the signal, whichever comes first.
+    /// 3. If the signal won, let the action finish in the background and observe its failure.
+    /// </remarks>
     private async Task<bool> RaceDialogAsync(Task action)
     {
         Task signal;

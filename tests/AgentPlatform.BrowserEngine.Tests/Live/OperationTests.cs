@@ -194,6 +194,18 @@ public sealed class OperationTests
         Assert.EndsWith("/popup", (await harness.RunAsync(session, new GetPageUrlCommand())).Data!["url"]!.GetValue<string>());
     }
 
+    /// <summary>BE-C13, BE-C44: a page that opens 25 popups is held at the page cap of 10; the session stays usable.</summary>
+    [LiveFact]
+    public async Task PopupBombStopsAtThePageCap()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/popup");
+        await harness.RunAsync(session, Click("#open-many"));
+        await Task.Delay(3000);
+        Assert.InRange(session.Session.PageCount, 1, 10);
+        Assert.True((await harness.RunAsync(session, new GetPageUrlCommand())).IsOk);
+    }
+
     /// <summary>Screenshot: a PNG with a valid header comes back as bytes for the runtime to store.</summary>
     [LiveFact]
     public async Task ScreenshotIsAPng()

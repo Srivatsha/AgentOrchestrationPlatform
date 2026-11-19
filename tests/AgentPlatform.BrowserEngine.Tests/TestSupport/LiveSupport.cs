@@ -66,6 +66,7 @@ public static class LiveSupport
     /// <returns>The options.</returns>
     public static BrowserEngineOptions Options(string workRoot) => new()
     {
+        Enabled = true,
         BrowsersPath = BrowsersPath,
         WorkRoot = workRoot,
         AllowedPorts = new[] { 7801, 7802, 7803 },

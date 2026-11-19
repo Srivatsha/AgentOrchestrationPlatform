@@ -156,6 +156,11 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     public async ValueTask DisposeAsync() => await CloseAsync().ConfigureAwait(false);
 
     /// <summary>Checks one request against the policy with no DNS (second layer, BE-C05).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Decide the request URL with the session's egress policy (no DNS).
+    /// 2. Allowed: continue it. Refused: count it by host and abort with blockedbyclient.
+    /// </remarks>
     private async Task RouteAsync(IRoute route)
     {
         var decision = _request.Policy.DecideUrl(route.Request.Url);
@@ -170,6 +175,11 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     }
 
     /// <summary>A popup or new window appeared.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Close a page that would exceed the page cap.
+    /// 2. Otherwise track it and make it the current page.
+    /// </remarks>
     private void OnNewPage(object? sender, IPage page)
     {
         lock (_lock)
@@ -186,6 +196,11 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     }
 
     /// <summary>Starts tracking a page: ids, dialog and navigation handlers, file chooser cancel.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Give the page a tab id and add it to the list (once).
+    /// 2. Attach the dialog, file chooser, close and navigation handlers; none reads page content.
+    /// </remarks>
     private void Register(IPage page)
     {
         lock (_lock)
@@ -221,6 +236,11 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     }
 
     /// <summary>A frame navigated: a main frame must stay on an acceptable URL (BE-C12).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Ignore sub-frames and the browser's own error page.
+    /// 2. A main frame on a URL that is not about:blank or an allowed http(s) URL is counted and its page is closed.
+    /// </remarks>
     private void OnFrameNavigated(object? sender, IFrame frame)
     {
         var page = frame.Page;
@@ -280,6 +300,12 @@ internal sealed partial class PlaywrightBrowserSession : IBrowserSession
     }
 
     /// <summary>Returns the current page, choosing the last open one or opening a blank page when none is left.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return the current page when it is open.
+    /// 2. Else take the last open page.
+    /// 3. Else open a blank page so the session stays usable.
+    /// </remarks>
     private async Task<IPage> CurrentPageAsync()
     {
         lock (_lock)

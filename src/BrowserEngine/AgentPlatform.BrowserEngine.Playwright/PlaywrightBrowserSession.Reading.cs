@@ -34,6 +34,11 @@ internal sealed partial class PlaywrightBrowserSession
         "return { ok: true, headers, rows: body.map(r => Array.from(r.cells).map(c => isSecret(c) ? '' : clean(c.innerText))) }; }";
 
     /// <summary>Reads an element's text (inner text when hidden text is ignored, else text content).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Settle the page; refuse a password input (READ_BACK_REFUSED).
+    /// 2. Read inner text or text content; cut at 32,768 characters with a truncated flag.
+    /// </remarks>
     private async Task<BrowserCommandResult> GetTextAsync(GetTextCommand command)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -53,6 +58,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Reads one attribute; the value of a password input is refused.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Settle the page.
+    /// 2. Refuse value and defaultValue of a password input (READ_BACK_REFUSED).
+    /// 3. Read the attribute; cut at 32,768 characters with a truncated flag.
+    /// </remarks>
     private async Task<BrowserCommandResult> GetAttributeAsync(GetAttributeCommand command)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -101,6 +112,13 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Reads a table into rows, following the next control for more pages.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Settle the page; read the table with the constant script, one page at a time.
+    /// 2. Add rows (header detection, column filter) until maxRows + 1 are collected.
+    /// 3. Follow the next control while it exists and is enabled, until the page cap, the time budget or no change in the first row.
+    /// 4. Apply the page-URL check; return the records and whether more were available.
+    /// </remarks>
     private async Task<BrowserCommandResult> ExtractTableAsync(ExtractTableCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
@@ -166,6 +184,12 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Adds the rows of one table page to the collection; returns a signature of the first row (for change detection).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Name the columns from the header cells (a fallback name for an empty one, a suffix for a duplicate).
+    /// 2. Choose the kept columns by heading or 1-based position.
+    /// 3. Append one object per row until the wanted count; return the first row's text as a change signature.
+    /// </remarks>
     private static string AddRows(System.Text.Json.JsonElement read, IReadOnlyList<string> columns, JsonArray records, int wanted, int columnFilterCount)
     {
         var headers = read.GetProperty("headers").EnumerateArray().Select(h => h.GetString() ?? string.Empty).ToList();
@@ -262,6 +286,11 @@ internal sealed partial class PlaywrightBrowserSession
     }
 
     /// <summary>Takes a screenshot of the page or an element and checks the image header.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Settle the page; capture the page or the target element as png or jpeg.
+    /// 2. Check the size cap and the file signature; return the bytes for the runtime to store.
+    /// </remarks>
     private async Task<BrowserCommandResult> TakeScreenshotAsync(TakeScreenshotCommand command)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);

@@ -102,6 +102,17 @@ public sealed class BrowserToolRuntimeTests
         Assert.Contains(h.Logs.Lines, l => l.Contains("|Error|", StringComparison.Ordinal) && l.Contains("not registered", StringComparison.Ordinal));
     }
 
+    /// <summary>Deny by default: the engine is off unless the operator sets BrowserEngine:Enabled, whatever the browsers and the environment say.</summary>
+    [Fact]
+    public async Task DisabledByDefault()
+    {
+        var h = new RuntimeHarness(configure: o => new BrowserEngineOptions { WorkRoot = o.WorkRoot });
+        Assert.False(h.Registration.IsRegistered);
+        Assert.Equal("DISABLED", h.Registration.Reason);
+        Assert.Equal(BrowserErrorCodes.EngineNotAvailable, (await Run(h, h.Call("open_browser", OpenArguments))).ErrorCode);
+        Assert.Equal(0, h.Fake.Launches);
+    }
+
     /// <summary>BE-C27: a DEBUG value that is not a Playwright namespace does not stop the engine.</summary>
     [Fact]
     public void UnrelatedDebugValueDoesNotPreventRegistration()
@@ -117,7 +128,7 @@ public sealed class BrowserToolRuntimeTests
         var missing = new RuntimeHarness(engine: new FakeBrowserEngine { Available = false });
         Assert.Equal("BROWSERS_MISSING", missing.Registration.Reason);
         Assert.Equal(BrowserErrorCodes.EngineNotAvailable, (await Run(missing, missing.Call("open_browser", OpenArguments))).ErrorCode);
-        var proxy = new RuntimeHarness(configure: o => new BrowserEngineOptions { WorkRoot = o.WorkRoot, UpstreamProxy = "http://corp:3128" });
+        var proxy = new RuntimeHarness(configure: o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, UpstreamProxy = "http://corp:3128" });
         Assert.Equal("UPSTREAM_PROXY", proxy.Registration.Reason);
     }
 
@@ -205,7 +216,7 @@ public sealed class BrowserToolRuntimeTests
     [Fact]
     public async Task BusyBeforeLaunchIsRetryable()
     {
-        var h = new RuntimeHarness(o => new BrowserEngineOptions { WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, MaxSessionsPerRun = 1, MaxSessionsPerTenant = 1, MaxSessionsPerRunner = 1 });
+        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, MaxSessionsPerRun = 1, MaxSessionsPerTenant = 1, MaxSessionsPerRunner = 1 });
         await h.OpenAsync();
         var second = await Run(h, h.Call("open_browser", OpenArguments));
         Assert.Equal(BrowserErrorCodes.Busy, second.ErrorCode);
@@ -263,7 +274,7 @@ public sealed class BrowserToolRuntimeTests
     [Fact]
     public async Task IdleAndLifetimeExpiry()
     {
-        var h = new RuntimeHarness(o => new BrowserEngineOptions { WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, IdleTimeoutSeconds = 5, MaxLifetimeSeconds = 60 });
+        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, IdleTimeoutSeconds = 5, MaxLifetimeSeconds = 60 });
         await h.OpenAsync();
         Assert.Equal(0, await h.Sessions.ReapExpiredAsync(DateTime.UtcNow));
         Assert.Equal(1, await h.Sessions.ReapExpiredAsync(DateTime.UtcNow.AddSeconds(30)));

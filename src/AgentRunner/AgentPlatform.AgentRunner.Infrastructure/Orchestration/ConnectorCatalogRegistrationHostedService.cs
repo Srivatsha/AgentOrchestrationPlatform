@@ -50,6 +50,7 @@ public sealed class ConnectorCatalogRegistrationHostedService : IHostedService
     private readonly ConnectorCatalogRegistrationOptions _options;
     private readonly ILogger<ConnectorCatalogRegistrationHostedService> _logger;
     private readonly Dictionary<string, ConnectorRegistrationResult> _results = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _optionalTypes;
 
     /// <summary>Creates the service.</summary>
     /// <param name="scopeFactory">Creates a scope per attempt (the registration service and its DbContext are scoped).</param>
@@ -57,13 +58,16 @@ public sealed class ConnectorCatalogRegistrationHostedService : IHostedService
     /// <param name="definitionSource">The shipped connector definitions (manifests).</param>
     /// <param name="options">Retry settings.</param>
     /// <param name="logger">Logger (NLog behind ILogger).</param>
+    /// <param name="optionalTypes">Connector types this Runner may legitimately not run (the Browser engine, which is off by default): a manifest of such a type that the registry does not report is skipped with an Information line instead of failing the registration.</param>
     public ConnectorCatalogRegistrationHostedService(
         IServiceScopeFactory scopeFactory,
         IConnectorRegistry connectorRegistry,
         IConnectorDefinitionSource definitionSource,
         IOptions<ConnectorCatalogRegistrationOptions> options,
-        ILogger<ConnectorCatalogRegistrationHostedService> logger)
+        ILogger<ConnectorCatalogRegistrationHostedService> logger,
+        IEnumerable<OptionalConnectorType>? optionalTypes = null)
     {
+        _optionalTypes = (optionalTypes ?? Array.Empty<OptionalConnectorType>()).Select(t => t.ConnectorType).ToHashSet(StringComparer.Ordinal);
         _scopeFactory = scopeFactory;
         _connectorRegistry = connectorRegistry;
         _definitionSource = definitionSource;
@@ -111,8 +115,16 @@ public sealed class ConnectorCatalogRegistrationHostedService : IHostedService
             failed = true;
         }
 
+        var registered = _connectorRegistry.GetRegisteredConnectorTypes();
         foreach (var definition in definitions)
         {
+            if (_optionalTypes.Contains(definition.ConnectorType) && !registered.Contains(definition.ConnectorType))
+            {
+                // An optional engine (the Browser engine) that this Runner does not run: its catalog rows stay exactly as they are.
+                _logger.LogInformation("Connector {ConnectorType} is not run by this Runner, so its catalog rows are left unchanged.", definition.ConnectorType);
+                continue;
+            }
+
             if (!await RegisterWithRetryAsync(definition, cancellationToken).ConfigureAwait(false))
             {
                 failed = true;
