@@ -234,6 +234,113 @@ public static class ErpDataGenerator
         return set;
     }
 
+    /// <summary>PO number prefix of the partial-delivery lab purchase orders (PO-300001 to PO-300008).</summary>
+    public const string PartialPoPrefix = "PO-3000";
+    /// <summary>PO number prefix of the foreign-currency lab purchase orders (PO-300101 to PO-300104).</summary>
+    public const string ForeignPoPrefix = "PO-3001";
+    /// <summary>PO number prefix of the long multi-page lab purchase orders (PO-300201 to PO-300204).</summary>
+    public const string MultiPagePoPrefix = "PO-3002";
+    /// <summary>PO number the seeder uses to decide whether the lab extras are already loaded.</summary>
+    public const string ExtrasMarkerPo = "PO-300001";
+
+    /// <summary>True for purchase orders that belong to the lab extras (the base data set only uses PO-1xxxxx numbers).</summary>
+    public static bool IsExtraPo(string poNumber) => poNumber.StartsWith("PO-3", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Generates the additional lab data (phase 2): purchase orders the new invoice case types need. Rows only ever ADD to the base
+    /// data set (new ids and numbers above every base value), so a database seeded before this existed can be topped up and the
+    /// base rows never change.
+    /// Steps: derive the vendors from Generate(seed) (same seed gives the same vendors as the base seed); use a second Random
+    /// (seed xor a constant) so the base stream is untouched; build 8 partially received POs with three lines and three goods
+    /// receipts each (about 70 percent of every line delivered in total); 4 closed POs in USD whose vendor's own currency is not
+    /// USD; and 4 closed POs of 18 lines (distinct items) that make a two-page invoice.
+    /// </summary>
+    public static ErpDataSet GenerateLabExtras(int seed = DefaultSeed)
+    {
+        var vendors = Generate(seed).Vendors.Where(v => v.Status == "Active").ToList();
+        var rnd = new Random(seed ^ 0x5EED1AB);
+        var set = new ErpDataSet();
+        var baseDate = new DateTime(2026, 8, 1);
+        int poId = 1000, lineId = 10000, receiptId = 1000, receiptLineId = 10000;
+
+        PoRow AddPo(string number, VendorRow v, string currency, string status)
+        {
+            var po = new PoRow(++poId, number, v.VendorId, baseDate.AddDays(rnd.Next(0, 60)), currency, status, Buyers[rnd.Next(Buyers.Length)]);
+            set.PurchaseOrders.Add(po);
+            return po;
+        }
+        PoLineRow AddLine(PoRow po, int lineNo, Item item, int qty, decimal price, decimal tax)
+        {
+            var l = new PoLineRow(++lineId, po.PoId, lineNo, item.Code, item.Desc, qty, price, item.Uom, tax);
+            set.PoLines.Add(l);
+            return l;
+        }
+        ReceiptRow AddReceipt(PoRow po, DateTime date)
+        {
+            var r = new ReceiptRow(++receiptId, $"GR-{300000 + receiptId}", po.PoId, date);
+            set.Receipts.Add(r);
+            return r;
+        }
+        decimal FxOf(VendorRow v) => Countries.First(c => c.Cc == v.Country).Fx;
+
+        // 1. Partial deliveries: three receipts per PO, each line delivered in 25 / 25 / 20 percent slices of the ordered quantity.
+        for (var i = 0; i < 8; i++)
+        {
+            var v = vendors[rnd.Next(vendors.Count)];
+            var po = AddPo($"{PartialPoPrefix}{i + 1:00}", v, v.Currency, "PartiallyReceived");
+            var pool = Catalogue.Where(c => c.Cat == (v.VendorId - 1) % 7 && c.MaxQty >= 10).ToList();
+            var lines = new List<PoLineRow>();
+            for (var l = 0; l < 3; l++)
+            {
+                var item = pool[rnd.Next(pool.Count)]; pool.Remove(item);
+                var qty = rnd.Next(Math.Max(item.MinQty, 12), Math.Max(item.MaxQty, 12) + 1);
+                lines.Add(AddLine(po, l + 1, item, qty, Money.R(item.Usd * FxOf(v)), v.DefaultTaxRate));
+            }
+            var date = po.PoDate.AddDays(rnd.Next(4, 12));
+            foreach (var slice in new[] { 0.25m, 0.25m, 0.20m })
+            {
+                var rc = AddReceipt(po, date);
+                foreach (var line in lines)
+                    set.ReceiptLines.Add(new ReceiptLineRow(++receiptLineId, rc.ReceiptId, line.PoLineId, Math.Floor(line.QtyOrdered * slice)));
+                date = date.AddDays(rnd.Next(5, 12));
+            }
+        }
+
+        // 2. Foreign currency: the PO is in USD, the vendor invoices in its own (non-USD) currency.
+        var foreign = vendors.Where(v => v.Currency != "USD").OrderBy(_ => rnd.Next()).ToList();
+        for (var i = 0; i < 4; i++)
+        {
+            var v = foreign[i];
+            var po = AddPo($"{ForeignPoPrefix}{i + 1:00}", v, "USD", "Closed");
+            var pool = Catalogue.Where(c => c.Cat == (v.VendorId - 1) % 7).ToList();
+            var rc = AddReceipt(po, po.PoDate.AddDays(rnd.Next(5, 15)));
+            for (var l = 0; l < 2; l++)
+            {
+                var item = pool[rnd.Next(pool.Count)]; pool.Remove(item);
+                var qty = rnd.Next(item.MinQty, item.MaxQty + 1);
+                var line = AddLine(po, l + 1, item, qty, Money.R(item.Usd), v.DefaultTaxRate);
+                set.ReceiptLines.Add(new ReceiptLineRow(++receiptLineId, rc.ReceiptId, line.PoLineId, qty));
+            }
+        }
+
+        // 3. Long purchase orders: 18 lines with distinct items, one full receipt; the invoice runs onto a second page.
+        for (var i = 0; i < 4; i++)
+        {
+            var v = vendors[rnd.Next(vendors.Count)];
+            var po = AddPo($"{MultiPagePoPrefix}{i + 1:00}", v, v.Currency, "Closed");
+            var rc = AddReceipt(po, po.PoDate.AddDays(rnd.Next(5, 15)));
+            var start = rnd.Next(Catalogue.Length);
+            for (var l = 0; l < 18; l++)
+            {
+                var item = Catalogue[(start + l) % Catalogue.Length];
+                var qty = rnd.Next(item.MinQty, Math.Min(item.MaxQty, item.MinQty + 10) + 1);
+                var line = AddLine(po, l + 1, item, qty, Money.R(item.Usd * FxOf(v)), v.DefaultTaxRate);
+                set.ReceiptLines.Add(new ReceiptLineRow(++receiptLineId, rc.ReceiptId, line.PoLineId, qty));
+            }
+        }
+        return set;
+    }
+
     /// <summary>
     /// Builds one fake vendor.
     /// Steps: industry by index mod 7, name from that industry's pool plus the country's legal suffix, fake tax id and

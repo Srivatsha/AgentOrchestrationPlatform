@@ -74,10 +74,10 @@ public class GeneratorTests
     {
         Assert.Throws<ArgumentException>(() => InvoiceFactory.ParseMix("clean=abc"));
         Assert.Throws<ArgumentException>(() => InvoiceFactory.ParseMix("nonsense=5"));
-        var plan = InvoiceFactory.Plan(20, InvoiceFactory.ParseMix(InvoiceFactory.DefaultMix), new Random(1));
+        var plan = InvoiceFactory.Plan(20, InvoiceFactory.ParseMix(InvoiceFactory.LegacyMix), new Random(1));
         Assert.Equal(20, plan.Count);
         Assert.Equal(10, plan.Count(p => p == "clean"));
-        Assert.All(InvoiceFactory.CaseTypes, c => Assert.Contains(c, plan));
+        Assert.All(InvoiceFactory.LegacyCaseTypes, c => Assert.Contains(c, plan));
         var custom = InvoiceFactory.Plan(7, InvoiceFactory.ParseMix("clean=1,duplicate=1"), new Random(1));
         Assert.Equal(7, custom.Count);
     }
@@ -91,12 +91,12 @@ public class GeneratorTests
         var dir = TempDir();
         try
         {
-            var entries = await GeneratorRun.WriteAsync(erp, 100, 11, InvoiceFactory.ParseMix(InvoiceFactory.DefaultMix), "T1", dir);
+            var entries = await GeneratorRun.WriteAsync(erp, 100, 11, InvoiceFactory.ParseMix(InvoiceFactory.LegacyMix), "T1", dir);
             var manifest = JsonSerializer.Deserialize<List<ManifestEntry>>(File.ReadAllText(Path.Combine(dir, "manifest.json")), GeneratorRun.ManifestJson)!;
             Assert.Equal(100, manifest.Count);
             Assert.Equal(entries.Select(e => e.File), manifest.Select(e => e.File));
 
-            // Mix: 50/12/10/10/10/8 of 100.
+            // Phase 1 mix (LegacyMix): 50/12/10/10/10/8 of 100.
             var counts = manifest.GroupBy(m => m.CaseType).ToDictionary(g => g.Key, g => g.Count());
             Assert.Equal(new Dictionary<string, int> { ["clean"] = 50, ["price_mismatch"] = 12, ["quantity_mismatch"] = 10, ["missing_po"] = 10, ["duplicate"] = 10, ["unknown_vendor"] = 8 },
                 counts);
@@ -139,7 +139,7 @@ public class GeneratorTests
                         if (m.CaseType == "quantity_mismatch")
                         {
                             Assert.Single(diffs, d => d.Billed.Qty > d.Po.Received);
-                            Assert.Equal(new[] { "QTY_EXCEEDS_RECEIPT" }, m.ExpectedReasons);
+                            Assert.Equal(new[] { "QTY_EXCEEDS_RECEIVED" }, m.ExpectedReasons);
                         }
                         break;
                     case "missing_po":

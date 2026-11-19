@@ -17,11 +17,42 @@ $script:RunDir     = Join-Path $script:LocalDir 'run'
 $script:PublishDir = Join-Path $script:LocalDir 'publish'
 $script:EnvFile    = Join-Path $script:LocalDir 'demolab.env'
 $script:Compose    = Join-Path $script:RepoRoot 'docker-compose.demo-lab.yml'
-$script:MailApi    = 'http://127.0.0.1:6627'
-$script:ErpUrl     = 'http://127.0.0.1:6610'
-$script:PortalUrl  = 'http://127.0.0.1:6620'
+# Side-by-side labs: every port, the compose project and the database can be overridden by environment variables so a second
+# lab (for example from a worktree, on 66xx side ports) runs next to the owner's. Defaults are the owner's lab.
+function Get-LabSetting {
+    param([string]$Name, [string]$Default)
+    $v = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($v)) { return $Default }
+    return $v
+}
+$script:ErpPort     = [int](Get-LabSetting 'DEMOLAB_ERP_PORT' '6610')
+$script:PortalPort  = [int](Get-LabSetting 'DEMOLAB_PORTAL_PORT' '6620')
+$script:SmtpPort    = [int](Get-LabSetting 'DEMOLAB_SMTP_PORT' '6625')
+$script:ImapPort    = [int](Get-LabSetting 'DEMOLAB_IMAP_PORT' '6626')
+$script:MailUiPort  = [int](Get-LabSetting 'DEMOLAB_MAIL_UI_PORT' '6627')
+$script:SqlPort     = [int](Get-LabSetting 'DEMOLAB_SQL_PORT' '6633')
+$script:ComposeProject = Get-LabSetting 'DEMOLAB_COMPOSE_PROJECT' 'demolab'
+# The compose file reads these (a shell value wins over the env file), so publish them to this process.
+$env:DEMOLAB_SMTP_PORT = "$script:SmtpPort"; $env:DEMOLAB_IMAP_PORT = "$script:ImapPort"; $env:DEMOLAB_MAIL_UI_PORT = "$script:MailUiPort"
+$env:DEMOLAB_SQL_PORT = "$script:SqlPort"; $env:DEMOLAB_COMPOSE_PROJECT = $script:ComposeProject
+$script:MailApi    = "http://127.0.0.1:$script:MailUiPort"
+$script:ErpUrl     = "http://127.0.0.1:$script:ErpPort"
+$script:PortalUrl  = "http://127.0.0.1:$script:PortalPort"
 $script:MailUser   = 'ap-invoices@demo.local'
-$script:DatabaseName = 'DemoLabErp'
+$script:NotifyUser = 'ap-notifications@demo.local'
+$script:DatabaseName = Get-LabSetting 'DEMOLAB_DATABASE' 'DemoLabErp'
+# SQL logins are server-wide, so a test database gets its own test-suffixed logins and never alters the real ones.
+$script:ReaderLogin = 'demolab_reader'
+$script:WriterLogin = 'demolab_payments_writer'
+if ($script:DatabaseName -ne 'DemoLabErp') {
+    $suffix = ($script:DatabaseName -replace '^DemoLabErpTest_', '' -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+    if ($suffix.Length -gt 12) { $suffix = $suffix.Substring(0, 12) }
+    if ($suffix.Length -eq 0) { $suffix = 'x' }
+    $script:ReaderLogin = "demolab_reader_test_$suffix"
+    $script:WriterLogin = "demolab_payments_writer_test_$suffix"
+}
+$env:DEMOLAB_READER_LOGIN = $script:ReaderLogin
+$env:DEMOLAB_PAYMENTS_WRITER_LOGIN = $script:WriterLogin
 $script:ForbiddenDatabases = @('AgentPlatformDev', 'AgentPlatformOwnerTest', 'master', 'model', 'msdb', 'tempdb')
 
 # Prints a progress line with a common prefix.
@@ -67,11 +98,13 @@ function Get-LabSecret {
     return $vals[$Name]
 }
 
-# Throws when the database name is not the lab database (guards against touching anything else).
+# Throws when the database name is not the lab database (guards against touching anything else). Only DemoLabErp and
+# throwaway DemoLabErpTest_<letters, digits, underscores> names pass (the DEMOLAB_DATABASE override cannot name any other database).
 function Assert-LabDatabase {
     param([string]$Name)
-    if ($Name -ne $script:DatabaseName -or $script:ForbiddenDatabases -contains $Name) {
-        throw "Refusing to touch database '$Name': the lab only uses $script:DatabaseName."
+    $allowed = ($Name -ceq 'DemoLabErp') -or ($Name -cmatch '^DemoLabErpTest_[A-Za-z0-9_]{1,40}$')
+    if (-not $allowed -or $Name -ne $script:DatabaseName -or $script:ForbiddenDatabases -contains $Name) {
+        throw "Refusing to touch database '$Name': the lab only uses DemoLabErp (or DemoLabErpTest_*), and this run is configured for $script:DatabaseName."
     }
 }
 
@@ -80,7 +113,7 @@ function Get-AdminConnection {
     param([switch]$UseContainerSql, [string]$Database = 'master')
     if ($UseContainerSql) {
         $pw = Get-LabSecret 'MSSQL_SA_PASSWORD'
-        return "Server=127.0.0.1,6633;Database=$Database;User Id=sa;Password=$pw;TrustServerCertificate=True;Encrypt=True;Connect Timeout=15"
+        return "Server=127.0.0.1,$script:SqlPort;Database=$Database;User Id=sa;Password=$pw;TrustServerCertificate=True;Encrypt=True;Connect Timeout=15"
     }
     return "Server=.\SRI;Database=$Database;Integrated Security=True;TrustServerCertificate=True;Encrypt=True;Connect Timeout=15"
 }
@@ -89,8 +122,8 @@ function Get-AdminConnection {
 function Get-ReaderConnection {
     param([switch]$UseContainerSql)
     $pw = Get-LabSecret 'DEMOLAB_READER_PASSWORD'
-    $server = if ($UseContainerSql) { '127.0.0.1,6633' } else { '.\SRI' }
-    return "Server=$server;Database=$script:DatabaseName;User Id=demolab_reader;Password=$pw;TrustServerCertificate=True;Encrypt=True;Connect Timeout=15"
+    $server = if ($UseContainerSql) { "127.0.0.1,$script:SqlPort" } else { '.\SRI' }
+    return "Server=$server;Database=$script:DatabaseName;User Id=$script:ReaderLogin;Password=$pw;TrustServerCertificate=True;Encrypt=True;Connect Timeout=15"
 }
 
 # Runs one SQL statement against a connection string and returns the scalar result.
@@ -210,26 +243,28 @@ function New-BatchToken {
     return 'B' + (Get-Date).ToString('MMddHHmmss')
 }
 
-# Gets the number of messages in the mail server's inbox through its REST API; returns -1 when unreachable.
+# Gets the number of messages in a mailbox (default ap-invoices) through the mail server's REST API; returns -1 when unreachable.
 function Get-MailCount {
+    param([string]$Mailbox = 'ap-invoices')
     try {
-        $r = Invoke-RestMethod -Uri "$script:MailApi/api/messages?mailboxName=ap-invoices&pageSize=1" -TimeoutSec 10
+        $r = Invoke-RestMethod -Uri "$script:MailApi/api/messages?mailboxName=$Mailbox&pageSize=1" -TimeoutSec 10
         return [int]$r.rowCount
     } catch { return -1 }
 }
 
-# Deletes every message in the mail server (smtp4dev "delete all" endpoint). Returns $true on success.
+# Deletes every message in a mailbox (default ap-invoices; smtp4dev "delete all" endpoint). Returns $true on success.
 function Clear-MailMessages {
+    param([string]$Mailbox = 'ap-invoices')
     try {
-        Invoke-RestMethod -Method Delete -Uri "$script:MailApi/api/messages/*?mailboxName=ap-invoices" -TimeoutSec 20 | Out-Null
-        return ((Get-MailCount) -eq 0)
+        Invoke-RestMethod -Method Delete -Uri "$script:MailApi/api/messages/*?mailboxName=$Mailbox" -TimeoutSec 20 | Out-Null
+        return ((Get-MailCount -Mailbox $Mailbox) -eq 0)
     } catch { return $false }
 }
 
 # Logs in over IMAP and returns the EXISTS count of INBOX (or throws). The password is sent but never printed.
 # Steps: open a TcpClient to 127.0.0.1:6626, read the greeting, send LOGIN, SELECT INBOX, parse "* N EXISTS", LOGOUT.
 function Get-ImapInboxCount {
-    param([string]$User, [string]$Password, [int]$Port = 6626)
+    param([string]$User, [string]$Password, [int]$Port = $script:ImapPort)
     $client = New-Object System.Net.Sockets.TcpClient
     $client.ReceiveTimeout = 10000
     $client.SendTimeout = 10000
@@ -287,6 +322,16 @@ function New-InvoiceBatch {
     return $Batch
 }
 
+# Pauses so item number $Index (0-based) is released no earlier than Index * 60 / PerMinute seconds after the stopwatch started.
+# Steps: compute the due time in milliseconds, sleep the shortfall (never negative). Pacing by schedule (not a fixed sleep per
+# item) keeps the average rate right even when sending itself takes time.
+function Wait-ForPace {
+    param([System.Diagnostics.Stopwatch]$Clock, [int]$Index, [int]$PerMinute)
+    $due = [long]([math]::Floor($Index * 60000.0 / $PerMinute))
+    $wait = $due - $Clock.ElapsedMilliseconds
+    if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]$wait) }
+}
+
 # Checks docker is installed and its engine answers; throws with advice otherwise.
 function Assert-Docker {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'docker is not installed or not on PATH.' }
@@ -300,7 +345,7 @@ function Assert-Docker {
 # ErrorActionPreference 'Stop' would turn that into a terminating NativeCommandError; then judge success by the exit code only.
 function Invoke-LabCompose {
     param([string[]]$Profiles, [string[]]$ComposeArgs)
-    $a = @('compose', '-f', $script:Compose)
+    $a = @('compose', '-p', $script:ComposeProject, '-f', $script:Compose)
     if (Test-Path $script:EnvFile) { $a += @('--env-file', $script:EnvFile) }
     foreach ($p in $Profiles) { $a += @('--profile', $p) }
     $a += $ComposeArgs

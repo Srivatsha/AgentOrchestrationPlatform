@@ -4,7 +4,7 @@
 .DESCRIPTION
     File: demo-lab-up.ps1. Idempotent: safe to run again. Steps: check docker; start the mail container and wait for it;
     generate local secrets; publish the four lab projects (only when stale); create the DemoLabErp database when missing;
-    seed it and create the read-only login; start the ERP API (6610) and supplier portal (6620) as background processes
+    seed it and create the read-only and payments-writer logins; start the ERP API (6610) and supplier portal (6620) as background processes
     with PID files and logs in demo-lab/.local/run; verify both respond; print a summary (no secrets).
 .PARAMETER UseContainerSql
     Use the optional SQL Server container (profile demo-lab-mssql, port 6633) instead of the local .\SRI instance.
@@ -56,18 +56,19 @@ foreach ($p in 'erp-db', 'erp-api', 'supplier-portal', 'invoice-generator') { Pu
 $env:DEMOLAB_ROOT = $script:LabRoot
 Invoke-LabTool 'erp-db' @('secrets')
 Ensure-LabSecret 'DEMOLAB_MAIL_PASSWORD'
+Ensure-LabSecret 'DEMOLAB_NOTIFICATIONS_PASSWORD'
 if ($UseContainerSql) { Ensure-LabSecret 'MSSQL_SA_PASSWORD' }
 
 $profiles = @('demo-lab')
 if ($UseContainerSql) { $profiles += 'demo-lab-mssql' }
 Write-Step "starting containers (profiles: $($profiles -join ', '))"
 Invoke-LabCompose -Profiles $profiles -ComposeArgs @('up', '-d')
-if (-not (Wait-Port -Port 6627 -TimeoutSec 60)) { throw 'Mail web UI (6627) did not open within 60 seconds. Check: docker compose logs.' }
+if (-not (Wait-Port -Port $script:MailUiPort -TimeoutSec 60)) { throw "Mail web UI ($script:MailUiPort) did not open within 60 seconds. Check: docker compose logs." }
 if (-not (Wait-Http -Url "$script:MailApi/api/version" -TimeoutSec 60)) { throw 'Mail server API did not answer within 60 seconds.' }
-if (-not (Wait-Port -Port 6626 -TimeoutSec 30)) { throw 'IMAP (6626) did not open.' }
-Write-Step 'mail server ready (SMTP 6625, IMAP 6626, UI 6627)'
+if (-not (Wait-Port -Port $script:ImapPort -TimeoutSec 30)) { throw "IMAP ($script:ImapPort) did not open." }
+Write-Step "mail server ready (SMTP $script:SmtpPort, IMAP $script:ImapPort, UI $script:MailUiPort)"
 if ($UseContainerSql) {
-    if (-not (Wait-Port -Port 6633 -TimeoutSec 90)) { throw 'SQL container (6633) did not open within 90 seconds.' }
+    if (-not (Wait-Port -Port $script:SqlPort -TimeoutSec 90)) { throw "SQL container ($script:SqlPort) did not open within 90 seconds." }
 }
 
 New-LabDatabase
@@ -76,13 +77,17 @@ Write-Step 'seeding ERP data (skipped when already seeded) and creating the read
 # The admin connection goes to the tool through the environment, not the command line (which other processes can read).
 $secrets = Read-LabEnv
 $prev = $env:DEMOLAB_READER_PASSWORD
+$prevWriter = $env:DEMOLAB_PAYMENTS_WRITER_PASSWORD
 $prevAdmin = $env:DEMOLAB_ERP_ADMIN_CONNECTION
 $env:DEMOLAB_ERP_ADMIN_CONNECTION = $admin
 try {
     Invoke-LabTool 'erp-db' @('seed')
     $env:DEMOLAB_READER_PASSWORD = $secrets['DEMOLAB_READER_PASSWORD']
     Invoke-LabTool 'erp-db' @('readonly-login')
-} finally { $env:DEMOLAB_READER_PASSWORD = $prev; $env:DEMOLAB_ERP_ADMIN_CONNECTION = $prevAdmin }
+    # The payments writer (INSERT and SELECT on ap.ApprovedPayments only) is the login the workflow's payments sink will use.
+    $env:DEMOLAB_PAYMENTS_WRITER_PASSWORD = $secrets['DEMOLAB_PAYMENTS_WRITER_PASSWORD']
+    Invoke-LabTool 'erp-db' @('payments-login')
+} finally { $env:DEMOLAB_READER_PASSWORD = $prev; $env:DEMOLAB_PAYMENTS_WRITER_PASSWORD = $prevWriter; $env:DEMOLAB_ERP_ADMIN_CONNECTION = $prevAdmin }
 
 $invoiceDir = Join-Path $script:LocalDir 'portal\invoices'
 New-Item -ItemType Directory -Force -Path $invoiceDir | Out-Null
@@ -107,13 +112,16 @@ Write-Host ''
 Write-Host '==== AP demo lab is up (development only) ===='
 Write-Host "ERP API       $script:ErpUrl   (health: /api/v1/health, OpenAPI: /openapi.json, header X-Api-Key)"
 Write-Host "Supplier portal $script:PortalUrl   (ap-clerk sees every vendor; supplier1..supplier4 see V1001..V1004)"
-Write-Host "Mail UI       $script:MailApi   (mailbox ap-invoices)"
-Write-Host "SMTP          127.0.0.1:6625   IMAP 127.0.0.1:6626   user $script:MailUser"
-Write-Host "SQL           $(if ($UseContainerSql) { '127.0.0.1,6633 (container)' } else { '.\SRI' }) database $script:DatabaseName, read-only login demolab_reader"
+Write-Host "Mail UI       $script:MailApi   (mailboxes ap-invoices and ap-notifications)"
+Write-Host "SMTP          127.0.0.1:$script:SmtpPort   IMAP 127.0.0.1:$script:ImapPort   users $script:MailUser, $script:NotifyUser"
+Write-Host "SQL           $(if ($UseContainerSql) { "127.0.0.1,$script:SqlPort (container)" } else { '.\SRI' }) database $script:DatabaseName, read-only login $script:ReaderLogin, payments writer login $script:WriterLogin"
 Write-Host "Secrets       $script:EnvFile (git-ignored)"
 if ($ShowSecrets) {
     Write-Host "ERP API key     $($secrets['DEMOLAB_ERP_API_KEY'])"
     Write-Host "Portal password $($secrets['DEMOLAB_PORTAL_PASSWORD'])"
-    Write-Host "Mail password   $((Read-LabEnv)['DEMOLAB_MAIL_PASSWORD'])"
+    $all = Read-LabEnv
+    Write-Host "Mail password   $($all['DEMOLAB_MAIL_PASSWORD'])"
+    Write-Host "Notifications mailbox password   $($all['DEMOLAB_NOTIFICATIONS_PASSWORD'])"
+    Write-Host "Payments writer password         $($all['DEMOLAB_PAYMENTS_WRITER_PASSWORD'])"
 }
 Write-Host "Logs / PIDs   $script:RunDir"

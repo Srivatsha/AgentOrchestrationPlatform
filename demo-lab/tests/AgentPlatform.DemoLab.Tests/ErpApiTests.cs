@@ -116,7 +116,7 @@ public class ErpApiTests
         await using var f = Factory(Key, _sql.ConnectionString);
         var c = AuthedClient(f);
         var (_, closed, _) = await GetJson(c, "/api/v1/purchase-orders?status=Closed&pageSize=100");
-        Assert.Equal(45, closed.GetProperty("total").GetInt32());
+        Assert.Equal(53, closed.GetProperty("total").GetInt32()); // 45 base plus 8 lab extras (foreign currency, multi-page)
         var poNumber = closed.GetProperty("items")[0].GetProperty("poNumber").GetString()!;
         Assert.Equal(HttpStatusCode.BadRequest, (await c.GetAsync("/api/v1/purchase-orders?status=Bogus")).StatusCode);
         var vendor = closed.GetProperty("items")[0].GetProperty("vendorCode").GetString()!;

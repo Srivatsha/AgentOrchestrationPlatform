@@ -1,5 +1,5 @@
 // File: LocalSecrets.cs. Generates and loads the demo lab's local secrets (reader password, ERP API key, portal
-// password) into the git-ignored folder demo-lab/.local/. Nothing here is ever committed. Development only.
+// password, payments writer password) into the git-ignored folder demo-lab/.local/. Nothing here is ever committed. Development only.
 using System.Security.Cryptography;
 
 namespace AgentPlatform.DemoLab.ErpDb;
@@ -8,7 +8,7 @@ namespace AgentPlatform.DemoLab.ErpDb;
 public static class LocalSecrets
 {
     /// <summary>Secret names the lab uses, in the order they are written.</summary>
-    public static readonly string[] Names = { "DEMOLAB_READER_PASSWORD", "DEMOLAB_ERP_API_KEY", "DEMOLAB_PORTAL_PASSWORD" };
+    public static readonly string[] Names = { "DEMOLAB_READER_PASSWORD", "DEMOLAB_ERP_API_KEY", "DEMOLAB_PORTAL_PASSWORD", "DEMOLAB_PAYMENTS_WRITER_PASSWORD" };
 
     /// <summary>
     /// Finds the demo-lab folder.
@@ -28,7 +28,8 @@ public static class LocalSecrets
     /// <summary>
     /// Ensures demo-lab/.local/demolab.env holds a value for every secret, generating missing ones, and returns its path.
     /// Steps: read existing KEY=VALUE lines; environment values win over the file; generate random alphanumeric values
-    /// for anything still missing; rewrite the file only when something was added.
+    /// for anything still missing; rewrite the file only when something was added, keeping any other keys already in it
+    /// (the scripts append the mail password and the SQL container password).
     /// </summary>
     public static string EnsureFile(string root)
     {
@@ -45,7 +46,7 @@ public static class LocalSecrets
             changed = true;
         }
         if (changed || !File.Exists(path))
-            File.WriteAllLines(path, Names.Select(n => $"{n}={values[n]}"));
+            File.WriteAllLines(path, Names.Select(n => $"{n}={values[n]}").Concat(values.Where(kv => !Names.Contains(kv.Key)).Select(kv => $"{kv.Key}={kv.Value}")));
         return path;
     }
 

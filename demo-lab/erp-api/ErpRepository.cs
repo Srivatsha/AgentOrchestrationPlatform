@@ -27,6 +27,9 @@ public sealed record Receipt(string ReceiptNo, string PoNumber, DateOnly Receipt
 /// <summary>An existing posted invoice.</summary>
 public sealed record InvoiceLookup(string VendorCode, string InvoiceNumber, string? PoNumber, DateOnly InvoiceDate, decimal Amount,
     string Currency, string Status);
+/// <summary>An approved payment record written by the AP workflow's governed tool into the ap.ApprovedPayments sink.</summary>
+public sealed record Payment(string InvoiceNumber, string VendorCode, string? PoNumber, decimal Amount, string Currency, string Decision,
+    string DecidedBy, DateTimeOffset DecidedAt, string RunId, string IdempotencyKey, DateTimeOffset RecordedAt);
 /// <summary>One page of results.</summary>
 public sealed record Page<T>(IReadOnlyList<T> Items, int PageNumber, int PageSize, int Total);
 
@@ -159,6 +162,32 @@ public sealed class ErpRepository
             r => new InvoiceLookup(r.GetString(0), r.GetString(1), N(r, 2), DateOnly.FromDateTime(r.GetDateTime(3)), r.GetDecimal(4),
                 r.GetString(5), r.GetString(6)),
             new SqlParameter("@v", vendorCode), new SqlParameter("@n", number))).FirstOrDefault();
+
+    private const string PaymentSelect = @"SELECT InvoiceNumber, VendorCode, PoNumber, Amount, Currency, Decision, DecidedBy, DecidedAtUtc,
+        RunId, IdempotencyKey, RecordedAtUtc FROM ap.ApprovedPayments";
+
+    /// <summary>Maps the current payment row (the stored UTC times become UTC offsets).</summary>
+    private static Payment MapPayment(SqlDataReader r) => new(r.GetString(0), r.GetString(1), N(r, 2), r.GetDecimal(3), r.GetString(4), r.GetString(5),
+        r.GetString(6), new DateTimeOffset(DateTime.SpecifyKind(r.GetDateTime(7), DateTimeKind.Utc)), r.GetString(8), r.GetString(9),
+        new DateTimeOffset(DateTime.SpecifyKind(r.GetDateTime(10), DateTimeKind.Utc)));
+
+    /// <summary>
+    /// Lists approved payments (read only; the API never writes them, a separate restricted login does).
+    /// Steps: optional vendor filter parameter, count, then a page ordered by payment id.
+    /// </summary>
+    public async Task<Page<Payment>> ListPaymentsAsync(string? vendor, int page, int pageSize)
+    {
+        const string where = " WHERE (@v IS NULL OR VendorCode = @v)";
+        SqlParameter V() => new("@v", string.IsNullOrWhiteSpace(vendor) ? DBNull.Value : vendor);
+        var total = await CountAsync("SELECT COUNT(*) FROM ap.ApprovedPayments" + where, V());
+        var items = await QueryAsync(PaymentSelect + where + " ORDER BY PaymentId OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY", MapPayment,
+            V(), new SqlParameter("@skip", (page - 1) * pageSize), new SqlParameter("@take", pageSize));
+        return new Page<Payment>(items, page, pageSize, total);
+    }
+
+    /// <summary>Gets one approved payment by its idempotency key, or null.</summary>
+    public async Task<Payment?> GetPaymentAsync(string idempotencyKey) =>
+        (await QueryAsync(PaymentSelect + " WHERE IdempotencyKey = @k", MapPayment, new SqlParameter("@k", idempotencyKey))).FirstOrDefault();
 
     /// <summary>Opens and closes a connection to prove the database is reachable (used by health).</summary>
     public async Task<bool> PingAsync()

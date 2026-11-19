@@ -21,5 +21,6 @@
     <ProjectReference Include="..\..\erp-api\AgentPlatform.DemoLab.ErpApi.csproj" />
     <ProjectReference Include="..\..\supplier-portal\AgentPlatform.DemoLab.SupplierPortal.csproj" />
     <ProjectReference Include="..\..\invoice-generator\AgentPlatform.DemoLab.InvoiceGenerator.csproj" />
+    <ProjectReference Include="..\..\scoring\AgentPlatform.DemoLab.Scoring.csproj" />
   </ItemGroup>
 </Project>

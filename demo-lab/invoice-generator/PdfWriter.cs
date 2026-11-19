@@ -1,6 +1,8 @@
 // File: PdfWriter.cs. A tiny dependency-free PDF 1.4 writer: A4 pages, text in the standard Helvetica, Helvetica-Bold and
-// Courier fonts (WinAnsi, not embedded), lines and rectangles. Enough for fake invoices; text stays extractable.
+// Courier fonts (WinAnsi, not embedded), lines and rectangles, plus full-page 1-bit images (used for the scanned, image-only
+// invoice). Enough for fake invoices; text stays extractable except on image pages, which carry no text operators at all.
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 
 namespace AgentPlatform.DemoLab.InvoiceGenerator;
@@ -80,6 +82,20 @@ public sealed class PdfPage
         return sb.ToString();
     }
 
+    /// <summary>The full-page image on this page (1 bit per pixel, 1 = white, rows padded to whole bytes), or null.</summary>
+    internal (int Width, int Height, byte[] Bits)? PageImage { get; private set; }
+
+    /// <summary>
+    /// Fills the whole page with a 1-bit grey image (a "scan"). The page then holds no text operators.
+    /// Steps: remember the bitmap (it is written as a Flate-compressed image XObject when the document is saved) and append a
+    /// graphics command that scales the unit image to the page size.
+    /// </summary>
+    public void Image(int widthPx, int heightPx, byte[] bits)
+    {
+        PageImage = (widthPx, heightPx, bits);
+        Content.Append("q ").Append(F(Width)).Append(" 0 0 ").Append(F(Height)).Append(" 0 0 cm /Im1 Do Q\n");
+    }
+
     /// <summary>Draws a straight line with the given width and grey level.</summary>
     public void Line(double x1, double y1, double x2, double y2, double width = 0.5, double gray = 0, bool dashed = false)
     {
@@ -124,8 +140,9 @@ public sealed class PdfDocument
 
     /// <summary>
     /// Serialises the document.
-    /// Steps: object 1 catalog, 2 page tree, 3-5 the fonts, then a page and content-stream object per page; record each
-    /// object's byte offset; write the cross-reference table and trailer. The file is pure ASCII, written as Latin-1.
+    /// Steps: object 1 catalog, 2 page tree, 3-5 the fonts, then a page and content-stream object per page, then one image
+    /// object per image page (numbered after all pages); record each object's byte offset; write the cross-reference table and
+    /// trailer. The file is written as Latin-1 (pure ASCII except the compressed image data).
     /// </summary>
     public byte[] Save()
     {
@@ -142,11 +159,22 @@ public sealed class PdfDocument
         Obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
         Obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
         Obj("<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>");
+        var nextImage = 6 + _pages.Count * 2;
+        var images = new List<(int Width, int Height, byte[] Bits)>();
         for (var i = 0; i < _pages.Count; i++)
         {
-            Obj($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {7 + i * 2} 0 R >>");
+            var xobject = "";
+            if (_pages[i].PageImage is { } img) { xobject = $" /XObject << /Im1 {nextImage + images.Count} 0 R >>"; images.Add(img); }
+            Obj($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>{xobject} >> /Contents {7 + i * 2} 0 R >>");
             var content = _pages[i].RenderContent();
             Obj($"<< /Length {latin1.GetByteCount(content)} >>\nstream\n{content}endstream");
+        }
+        foreach (var (w, h, bits) in images)
+        {
+            using var packed = new MemoryStream();
+            using (var z = new ZLibStream(packed, CompressionLevel.Optimal, leaveOpen: true)) z.Write(bits, 0, bits.Length);
+            var data = latin1.GetString(packed.ToArray());
+            Obj($"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode /Length {packed.Length} >>\nstream\n{data}\nendstream");
         }
         var xref = ms.Position;
         Write($"xref\n0 {offsets.Count + 1}\n0000000000 65535 f \n");

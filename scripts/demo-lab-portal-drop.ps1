@@ -9,11 +9,14 @@
     Number of invoices (1 to 1000; default 20).
 .PARAMETER Seed
     Generator seed (default: derived from the clock).
+.PARAMETER PerMinute
+    Paced drop: at most this many invoices per minute (positive). Default: unpaced. The PDFs are generated at once; only the
+    copy into the portal folders is paced, so the portal list grows over time.
 .PARAMETER UseContainerSql
     The lab uses the SQL container instead of .\SRI.
 #>
 [CmdletBinding()]
-param([ValidateRange(1, 1000)][int]$Count = 20, [int]$Seed = 0, [switch]$UseContainerSql)
+param([ValidateRange(1, 1000)][int]$Count = 20, [int]$Seed = 0, [ValidateRange(1, 1000000)][int]$PerMinute, [switch]$UseContainerSql)
 
 . (Join-Path $PSScriptRoot 'demo-lab-common.ps1')
 
@@ -26,13 +29,8 @@ New-Item -ItemType Directory -Force -Path $invoiceDir | Out-Null
 New-InvoiceBatch -Count $Count -Seed $Seed -OutDir $outDir -UseContainerSql:$UseContainerSql -Batch $batch | Out-Null
 $new = Read-Manifest (Join-Path $outDir 'manifest.json')
 
-foreach ($e in $new) {
-    $dest = Join-Path $invoiceDir $e.vendorCode
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    Copy-Item -Path (Join-Path $outDir $e.file) -Destination (Join-Path $dest $e.file) -Force
-}
-
-# Merge manifests: keep earlier entries whose PDFs still exist, replace same-named files, add the new ones.
+# Merge manifests first (so a paced drop is enriched as files arrive): keep earlier entries whose PDFs still exist,
+# replace same-named files, add the new ones.
 $rootManifest = Join-Path $invoiceDir 'manifest.json'
 $merged = @{}
 foreach ($old in (Read-Manifest $rootManifest)) {
@@ -40,6 +38,18 @@ foreach ($old in (Read-Manifest $rootManifest)) {
 }
 foreach ($e in $new) { $merged[$e.file] = $e }
 ConvertTo-Json -InputObject @($merged.Values) -Depth 8 | Set-Content -Path $rootManifest -Encoding utf8
+
+$paced = $PSBoundParameters.ContainsKey('PerMinute')
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+if ($paced) { Write-Step "paced drop: $PerMinute per minute (about $([math]::Ceiling($new.Count * 60.0 / $PerMinute)) s for $($new.Count))" }
+$i = 0
+foreach ($e in $new) {
+    if ($paced) { Wait-ForPace -Clock $clock -Index $i -PerMinute $PerMinute }
+    $dest = Join-Path $invoiceDir $e.vendorCode
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    Copy-Item -Path (Join-Path $outDir $e.file) -Destination (Join-Path $dest $e.file) -Force
+    $i++
+}
 
 Write-Step "dropped $($new.Count) invoices into $invoiceDir"
 Write-Host 'Per vendor (portal account):'

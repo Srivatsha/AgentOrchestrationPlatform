@@ -8,7 +8,11 @@
 # environment (the scripts generate them into the git-ignored demo-lab/.local/demolab.env).
 # The ERP API, the supplier portal and the tools run as local dotnet processes (see scripts/demo-lab-up.ps1), not here.
 
-name: demolab
+name: ${DEMOLAB_COMPOSE_PROJECT:-demolab}
+
+# Side-by-side labs (a worktree lab next to the owner's) override the host ports and the project name through the
+# environment: DEMOLAB_SMTP_PORT (6625), DEMOLAB_IMAP_PORT (6626), DEMOLAB_MAIL_UI_PORT (6627), DEMOLAB_SQL_PORT (6633),
+# DEMOLAB_COMPOSE_PROJECT (demolab). The scripts set them from their own variables of the same names.
 
 services:
   # Test mail server: SMTP in (6625), IMAP out (6626), web UI (6627). Messages live in memory, so a restart empties it.
@@ -18,13 +22,16 @@ services:
     profiles: ["demo-lab"]
     restart: "no"
     ports:
-      - "127.0.0.1:6625:25"
-      - "127.0.0.1:6626:143"
-      - "127.0.0.1:6627:80"
+      - "127.0.0.1:${DEMOLAB_SMTP_PORT:-6625}:25"
+      - "127.0.0.1:${DEMOLAB_IMAP_PORT:-6626}:143"
+      - "127.0.0.1:${DEMOLAB_MAIL_UI_PORT:-6627}:80"
     environment:
       ServerOptions__Port: "25"
       ServerOptions__ImapPort: "143"
       ServerOptions__Database: ""              # empty means in-memory: reset is a restart or the delete-all API
+      # Volume runs (500+ invoices): smtp4dev keeps only 100 messages and sessions by default and silently drops older ones.
+      ServerOptions__NumberOfMessagesToKeep: "2000"
+      ServerOptions__NumberOfSessionsToKeep: "2000"
       ServerOptions__AuthenticationRequired: "false"
       ServerOptions__SecureConnectionRequired: "false"
       ServerOptions__DisableMessageSanitisation: "true"
@@ -34,7 +41,13 @@ services:
       ServerOptions__Users__0__Username: "ap-invoices@demo.local"
       ServerOptions__Users__0__Password: "${DEMOLAB_MAIL_PASSWORD:-}"
       ServerOptions__Users__0__DefaultMailbox: "ap-invoices"
-    mem_limit: 256m
+      # Second mailbox for the workflow's outgoing notifications (phase 2): mail to ap-notifications@demo.local lands there.
+      ServerOptions__Mailboxes__1__Name: "ap-notifications"
+      ServerOptions__Mailboxes__1__Recipients: "ap-notifications@demo.local"
+      ServerOptions__Users__1__Username: "ap-notifications@demo.local"
+      ServerOptions__Users__1__Password: "${DEMOLAB_NOTIFICATIONS_PASSWORD:-}"
+      ServerOptions__Users__1__DefaultMailbox: "ap-notifications"
+    mem_limit: 512m
 
   # Optional SQL Server for the ERP database (use instead of the local .\SRI instance). Needs MSSQL_SA_PASSWORD.
   # Second profile on purpose: `--profile demo-lab` alone does not start it. Microsoft licence terms apply (Developer edition).
@@ -43,7 +56,7 @@ services:
     profiles: ["demo-lab-mssql"]
     restart: "no"
     ports:
-      - "127.0.0.1:6633:1433"
+      - "127.0.0.1:${DEMOLAB_SQL_PORT:-6633}:1433"
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"

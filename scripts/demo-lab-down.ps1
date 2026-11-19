@@ -7,7 +7,7 @@
 .PARAMETER RemoveData
     Also remove the container volumes (docker compose down -v).
 .PARAMETER DropDatabase
-    Drop the DemoLabErp database (and the demolab_reader login) on the local instance (or the container, if running).
+    Drop the lab database (DemoLabErp, or the DEMOLAB_DATABASE test database) and its demolab_reader and payments writer logins on the local instance (or the container, if running).
 .PARAMETER UseContainerSql
     With -DropDatabase: drop from the SQL container instead of .\SRI.
 #>
@@ -35,7 +35,10 @@ if ($DropDatabase) {
     $admin = Get-AdminConnection -UseContainerSql:$UseContainerSql
     Write-Step "dropping database $($script:DatabaseName)"
     Invoke-SqlScalar $admin "IF DB_ID(N'$($script:DatabaseName)') IS NOT NULL BEGIN ALTER DATABASE [$($script:DatabaseName)] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [$($script:DatabaseName)]; END" | Out-Null
-    Invoke-SqlScalar $admin "IF SUSER_ID(N'demolab_reader') IS NOT NULL DROP LOGIN [demolab_reader]" | Out-Null
+    # The login names are constants from demo-lab-common.ps1 (fixed names, or test-suffixed ones for DemoLabErpTest_* labs).
+    foreach ($login in @($script:ReaderLogin, $script:WriterLogin)) {
+        Invoke-SqlScalar $admin "IF SUSER_ID(N'$login') IS NOT NULL DROP LOGIN [$login]" | Out-Null
+    }
 } else {
     Write-Step "database $($script:DatabaseName) kept (use -DropDatabase to remove it)"
 }
