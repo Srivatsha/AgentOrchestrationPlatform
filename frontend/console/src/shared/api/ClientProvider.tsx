@@ -28,6 +28,8 @@ import { HttpConnectorOperationsClient } from './HttpConnectorOperationsClient';
 import type { IConnectorOperationsClient } from './IConnectorOperationsClient';
 import { HttpArtifactClient, HttpConnectionsClient, HttpConnectorDefinitionsClient } from './HttpConnectorFrameworkClients';
 import type { IArtifactClient, IConnectionsClient, IConnectorDefinitionsClient } from './IConnectorFrameworkClient';
+import { HttpConnectionWizardClient, HttpCredentialScopesClient } from './HttpConnectionWizardClients';
+import type { IConnectionWizardClient, ICredentialScopesClient } from './IConnectionWizardClient';
 import { HttpNodeTypeReferenceClient } from './HttpNodeTypeReferenceClient';
 import type { INodeTypeReferenceClient } from './INodeTypeReferenceClient';
 import { HttpRunStepDetailsClient } from './HttpRunStepDetailsClient';
@@ -84,6 +86,10 @@ export interface Clients {
   connectionsClient: IConnectionsClient;
   /** Artifact metadata, download and the retention setting (build-connector-framework). */
   artifactClient: IArtifactClient;
+  /** The connection wizard: type cards, one-transaction save, tests, import by URL, the one approval, draft tools (build-connection-wizard). */
+  connectionWizardClient: IConnectionWizardClient;
+  /** Allowed hosts per credential scope and the credential picker (build-connection-wizard). */
+  credentialScopesClient: ICredentialScopesClient;
   /** Agent Hub and Workflow Studio: the server's node type descriptors (`GET /api/v1/node-types`). */
   nodeTypeReferenceClient: INodeTypeReferenceClient;
   /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
@@ -137,6 +143,8 @@ function defaultClients(): Clients {
     connectorDefinitionsClient: new HttpConnectorDefinitionsClient(),
     connectionsClient: new HttpConnectionsClient(),
     artifactClient: new HttpArtifactClient(),
+    connectionWizardClient: new HttpConnectionWizardClient(),
+    credentialScopesClient: new HttpCredentialScopesClient(),
     nodeTypeReferenceClient: new HttpNodeTypeReferenceClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,

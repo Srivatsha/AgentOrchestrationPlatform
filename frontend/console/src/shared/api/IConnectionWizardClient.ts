@@ -1,0 +1,260 @@
+/**
+ * File: IConnectionWizardClient.ts
+ * Added 2026-11-19 (build-connection-wizard). The Console's contracts for the connection wizard: the type cards
+ * (`GET /api/v1/connection-types`), the one-transaction save, the one approval per connection, draft tool generation,
+ * the test with its kinds (reachability, test request, sample request), import by URL, and the allowed hosts of a
+ * credential scope (`/api/v1/credential-scopes`). The shapes mirror the Gateway's camelCase JSON (ConnectionTypes.cs,
+ * WizardModels.cs, ConnectorFrameworkContracts.cs). No type here can hold a secret: a credential is a scope NAME, a
+ * proposal holds names and types only, and a preview holds a type skeleton, never a value. Every method rejects with
+ * an `ApiError` (a maker-checker refusal is a 403 with code `MAKER_CHECKER`).
+ */
+import type { ConnectionTest } from './IConnectorFrameworkClient';
+
+/** The three groups of the Type step, in display order. */
+export type ConnectionTypeGroup = 'Databases' | 'Files and storage' | 'Services';
+
+/** One field of a type's Details form. The form is drawn from this, never from per-type code. */
+export interface ConnectionFormField {
+  name: string;
+  label: string;
+  /** text, url, integer, select, boolean or credential-scope (a picker over the scope catalogue; the value is a scope NAME). */
+  type: string;
+  required: boolean;
+  defaultValue: string | null;
+  options: string[] | null;
+  helpText: string | null;
+}
+
+/** One way to discover what a connection can read. */
+export interface ConnectionDiscoverOption {
+  /** sampleRequest, importSpec, importUrl and manual (REST), or an engine's own key. */
+  key: string;
+  label: string;
+  description: string;
+}
+
+/** One card of the Type step. A `comingSoon` card has no form, test or discover options and cannot be chosen. */
+export interface ConnectionTypeCard {
+  typeKey: string;
+  displayName: string;
+  group: ConnectionTypeGroup | string;
+  iconKey: string;
+  status: 'available' | 'comingSoon';
+  engine: string | null;
+  provider: string | null;
+  formSchema: { fields: ConnectionFormField[]; jsonSchema: string } | null;
+  test: { kind: string; description: string } | null;
+  discover: ConnectionDiscoverOption[];
+}
+
+/** One operation the user ticked or typed in Discover (WizardOperation). */
+export interface WizardOperationInput {
+  key: string;
+  displayName: string;
+  category?: string | null;
+  description?: string | null;
+  /** GET or HEAD. */
+  method: string;
+  path: string;
+  recordsPath?: string | null;
+  parameters?: { name: string; in: 'path' | 'query'; type: string; required: boolean }[];
+}
+
+/** The body of the wizard save (create and update). */
+export interface WizardSaveInput {
+  typeKey: string;
+  name: string;
+  description?: string;
+  baseUrl: string;
+  credentialTargetType?: string | null;
+  credentialScopeName?: string | null;
+  maxRecordsPerCall?: number | null;
+  parameters?: Record<string, unknown>;
+  /** The manifest auth block chosen in Details (type and placement), or omitted for none. */
+  auth?: Record<string, unknown>;
+  operations?: WizardOperationInput[];
+  /** An explicit manifest (an import result), used INSTEAD of generating one from `operations`. */
+  manifest?: unknown;
+}
+
+/** What a wizard save returns. */
+export interface WizardSaveResult {
+  connectionId: string;
+  revisionId: string;
+  definitionId: string;
+  definitionVersionId: string | null;
+  revisionRowVersion: string;
+  created: boolean;
+}
+
+/** A submission row. */
+export interface SubmissionRecord {
+  submissionId: string;
+  connectionId: string;
+  revisionId: string;
+  definitionVersionId: string | null;
+  manifestSha256: string;
+  revisionSha256: string;
+  submittedBy: string;
+  submittedAt: string;
+  status: 'Pending' | 'Approved' | 'Superseded' | 'Withdrawn' | string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+}
+
+/** One operation of the generated definition with its change. */
+export interface OperationDiff {
+  key: string;
+  method: string;
+  path: string;
+  change: 'added' | 'removed' | 'changed' | 'unchanged' | string;
+}
+
+/** The generated definition as the approver sees it. */
+export interface DefinitionDiff {
+  kind: 'new' | 'changed' | 'unchanged' | 'none' | string;
+  authBefore: string | null;
+  authAfter: string | null;
+  operations: OperationDiff[];
+  manifestJson: string;
+}
+
+/** One changed field of the revision. */
+export interface RevisionChange {
+  field: string;
+  before: string | null;
+  after: string | null;
+}
+
+/** The line about the credential the approver reads. */
+export interface CredentialLine {
+  scope: string | null;
+  host: string | null;
+  /** listed, notListed, noAllowedHosts (legacy) or noCredential. */
+  hostStatus: 'listed' | 'notListed' | 'noAllowedHosts' | 'noCredential' | string;
+  text: string;
+}
+
+/** The approver's view of one submission. */
+export interface SubmissionView {
+  submission: SubmissionRecord;
+  changedSinceSubmitted: boolean;
+  definition: DefinitionDiff;
+  revision: RevisionChange[];
+  credential: CredentialLine;
+  /** User ids of everyone who saved any part, plus the submitter. */
+  contributors: string[];
+  manifestSha256: string;
+  revisionSha256: string;
+  /** The token the approval sends as If-Match. */
+  revisionRowVersion: string;
+}
+
+/** One draft tool made from a connection operation. */
+export interface DraftToolResult {
+  toolId: string;
+  toolVersionId: string;
+  name: string;
+  operationKey: string;
+}
+
+/** The kinds of test the wizard requests. */
+export type WizardTestKind = 'reachability' | 'testRequest' | 'sampleRequest';
+
+/** A test request body. */
+export interface WizardTestRequest {
+  revisionId?: string;
+  kind: WizardTestKind;
+  /** GET (default) or HEAD. */
+  method?: 'GET' | 'HEAD';
+  /** For testRequest: a path under the base URL. */
+  path?: string;
+  /** For sampleRequest: a URL under the base URL. */
+  url?: string;
+}
+
+/** A test as the wizard reads it: the framework's test plus the wizard's extra fields. */
+export type WizardTest = ConnectionTest;
+
+/** The state of an import-by-URL job. */
+export interface SpecImportJob {
+  jobId: string;
+  status: 'Pending' | 'Running' | 'Completed' | 'Failed' | 'Expired' | string;
+  requestedAt: string;
+  completedAt: string | null;
+  outcomeCode: string | null;
+  manifestJson: string | null;
+  title: string | null;
+  serverUrl: string | null;
+  authType: string | null;
+  warnings: string[];
+  skipped: { name: string; reason: string }[];
+}
+
+/** The connection wizard's server calls. */
+export interface IConnectionWizardClient {
+  /** The ordered type cards. */
+  listTypes(): Promise<ConnectionTypeCard[]>;
+  /** Creates a connection with its owned definition and Draft revision in one transaction. */
+  create(input: WizardSaveInput): Promise<WizardSaveResult>;
+  /** Saves the same again. */
+  update(connectionId: string, input: WizardSaveInput): Promise<WizardSaveResult>;
+  /** Requests a test of the Draft (202). 409 while open, 429 `TEST_RATE_LIMITED`. */
+  requestTest(connectionId: string, body: WizardTestRequest): Promise<WizardTest>;
+  /** Reads a test. */
+  getTest(connectionId: string, testId: string): Promise<WizardTest>;
+  /** Queues an import of a spec by URL (202). */
+  importByUrl(input: { format: 'openapi' | 'postman'; url: string; connectionId?: string }): Promise<SpecImportJob>;
+  /** Reads an import job. */
+  getImportJob(jobId: string): Promise<SpecImportJob>;
+  /** Submits the Draft for the one approval. */
+  submit(connectionId: string): Promise<SubmissionRecord>;
+  /** The newest submission's review view, or null when the connection never had one. */
+  getLatestSubmission(connectionId: string): Promise<SubmissionView | null>;
+  /** Reads one submission's review view. */
+  getSubmission(submissionId: string): Promise<SubmissionView>;
+  /** Approves with If-Match (the view's `revisionRowVersion`) and the echoed hashes; the submitter and contributors are refused with code MAKER_CHECKER. */
+  approve(submissionId: string, echo: { rowVersion: string; manifestSha256: string; revisionSha256: string }): Promise<void>;
+  /** Withdraws a Pending submission. */
+  withdraw(submissionId: string): Promise<void>;
+  /** Generates draft tools for the chosen operations of an APPROVED connection (409 CONNECTION_NOT_APPROVED before). */
+  generateDraftTools(connectionId: string, input: { projectId?: string; operationKeys?: string[] }): Promise<DraftToolResult[]>;
+}
+
+/** One allowed-host entry of a credential scope. */
+export interface AllowedHostEntry {
+  entryId: string;
+  host: string;
+  port: number;
+  isWildcard: boolean;
+  status: 'Pending' | 'Active' | string;
+  addedBy: string;
+  addedAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  /** The token an approve or remove sends as If-Match. */
+  rowVersion: string;
+}
+
+/** One catalog credential scope with this tenant's allowed-hosts state. */
+export interface CredentialScope {
+  targetType: string;
+  scopeName: string;
+  /** False is the "no allowed hosts set" state. */
+  isBound: boolean;
+  warning: string | null;
+  activeConnectionCount: number;
+  allowedHosts: AllowedHostEntry[];
+}
+
+/** Allowed hosts per credential scope (the credential picker and the Admin screen). */
+export interface ICredentialScopesClient {
+  /** Lists the scopes (connectors.manage or credentials.hosts.manage). */
+  list(targetType?: string): Promise<CredentialScope[]>;
+  /** Adds a Pending entry (credentials.hosts.manage). */
+  addHost(targetType: string, scopeName: string, host: string, port?: number): Promise<AllowedHostEntry>;
+  /** Approves an entry; a different person than the adder (403 MAKER_CHECKER). */
+  approveHost(entryId: string, rowVersion: string): Promise<AllowedHostEntry>;
+  /** Removes an entry at once (204). */
+  removeHost(entryId: string, rowVersion: string): Promise<void>;
+}
