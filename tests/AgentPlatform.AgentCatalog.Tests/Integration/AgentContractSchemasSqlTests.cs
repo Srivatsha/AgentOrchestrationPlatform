@@ -1,5 +1,5 @@
 // File: AgentContractSchemasSqlTests.cs
-// Proves migration 0049 (agent contract schemas, ADR 0002) end to end against the real SQL Server:
+// Proves migration 0048 (agent contract schemas, ADR 0002) end to end against the real SQL Server:
 // the two columns exist and are nullable, the ISJSON and length CHECKs refuse bad text, a Draft's schemas
 // can change, a Published version's cannot (and a publish cannot alter them), and the catalog service
 // round-trips the schemas through draft save, re-save, publish and read while schema-less agents keep
@@ -12,7 +12,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
 
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
-/// <summary>Direct-SQL and service-level tests of the 0049 columns, constraints and trigger; see the file header.</summary>
+/// <summary>Direct-SQL and service-level tests of the 0048 columns, constraints and trigger; see the file header.</summary>
 public sealed class AgentContractSchemasSqlTests
 {
     private const string InputSchema = "{\"type\":\"object\",\"properties\":{\"invoiceId\":{\"type\":\"string\"}},\"required\":[\"invoiceId\"]}";

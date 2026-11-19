@@ -1,7 +1,7 @@
 # Threat note: agent contracts (`build-agent-contracts`)
 
 <!-- File: agent-contracts.md. Security review and threat note for the agent contracts chunk (ADR 0002): the BCL JSON Schema subset
-     validator, input and output schemas on agent versions (migration 0049), the submit_result tool and result envelope, the
+     validator, input and output schemas on agent versions (migration 0048), the submit_result tool and result envelope, the
      data.transform node and JSON mappings (InputBindings), promotion checks and the Studio schema editors. Written by the Security
      Engineer after build, as an adversarial review of the code on branch feat/agent-contracts. Every mitigation names the file and
      the test that proves it; findings are numbered S1..S9 and carry a severity. Concise by design; the style follows

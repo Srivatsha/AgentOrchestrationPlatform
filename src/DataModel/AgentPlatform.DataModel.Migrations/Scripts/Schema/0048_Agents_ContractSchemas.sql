@@ -1,4 +1,4 @@
--- File: 0049_Agents_ContractSchemas.sql
+-- File: 0048_Agents_ContractSchemas.sql
 -- build-agent-contracts (Tier 10), ADR 0002 (agent contracts and starter agents).
 -- An agent version may declare the JSON Schema of its input and of its output (the schema of the
 -- `result` member of the output envelope). Both are optional: NULL means a schema-less agent, which
