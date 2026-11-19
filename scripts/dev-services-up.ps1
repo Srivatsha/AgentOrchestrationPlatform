@@ -38,6 +38,10 @@
 #      so a real compile error is caught here, as a clear failure, instead of
 #      surfacing later as a confusing MSB3026/MSB3027 file-lock error from a
 #      `dotnet run --no-build` racing a half-finished build.
+#   4a. (Added 2026-11-19) Apply pending DbUp migrations and the idempotent dev seed to the services' database
+#      (AgentPlatformDev, or -ConnectionString), unless -SkipMigrations. Before this step the script also prints the branch
+#      and commit it is starting (warning when the main checkout is not on master), and with -Vault it refuses to start
+#      against a dev vault that restarted empty, naming the seed and import scripts to run.
 #   5. Start the Platform API, the Runner, the Credential Broker and the Console dev server, each in
 #      its own visible PowerShell window (not a hidden background job) so
 #      their real logs - including the Console dev server's actual chosen
@@ -87,6 +91,11 @@ param(
     # Skip the solution-wide `dotnet build` - use when you've already built
     # (or are about to let a subagent/IDE build) and just want a fast restart.
     [switch]$SkipBuild,
+
+    # Skip applying pending database migrations (and dev seed data) after the build. Added 2026-11-19 (owner: "update the start up
+    # script to restart the services on master"): by default a restart now brings the database up to the checkout's migrations first,
+    # so services started on a newer master never meet a database that is missing that master's tables.
+    [switch]$SkipMigrations,
 
     # Also start the local .NET Aspire telemetry dashboard (docker compose profile "telemetry", UI on 18888) and point the
     # three .NET hosts at it over OTLP (localhost:4317, gRPC). Needs Docker Desktop running. Without this switch the hosts
@@ -254,6 +263,23 @@ function Wait-ForConsole {
     return $null
 }
 
+Write-Step "Checking out what will run"
+# Shows the branch and commit these services are started from. The main checkout is meant to run master; a worktree runs its own branch.
+Push-Location $repoRoot
+try {
+    $branch = (git rev-parse --abbrev-ref HEAD 2>$null)
+    $commit = (git log -1 --format="%h %s" 2>$null)
+    $isWorktree = ((git rev-parse --git-dir 2>$null) -ne (git rev-parse --git-common-dir 2>$null))
+    Write-Host "    $branch at $commit"
+    if (-not $isWorktree -and $branch -ne 'master') {
+        Write-Warning "    The main checkout is on '$branch', not master. To run master: git checkout master (then re-run this script)."
+    }
+    $dirty = @(git status --porcelain --untracked-files=no 2>$null)
+    if ($dirty.Count -gt 0) { Write-Host "    Note: $($dirty.Count) uncommitted change(s) in tracked files will run too." -ForegroundColor Yellow }
+} finally {
+    Pop-Location
+}
+
 Write-Step "Checking SQL Server reachability ($SqlInstance)"
 if (Test-SqlInstanceReachable -Instance $SqlInstance) {
     Write-Host "    Reachable." -ForegroundColor Green
@@ -295,6 +321,38 @@ if (-not $SkipBuild) {
     Write-Host "    Skipped (-SkipBuild)." -ForegroundColor Yellow
 }
 
+# Pending migrations (and the idempotent dev seed) for the database these services use: -ConnectionString when given, otherwise
+# AgentPlatformDev on -SqlInstance. DbUp applies only scripts not yet in its journal, so a re-run with nothing new is a no-op.
+if (-not $SkipMigrations) {
+    $migrationConnection = if ($ConnectionString) { $ConnectionString } else { "Server=$SqlInstance;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;" }
+    $migrationDb = if ($migrationConnection -match 'Database=([^;]+)') { $Matches[1] } else { '(database from the connection string)' }
+    Write-Step "Applying pending migrations to $migrationDb"
+    Push-Location $repoRoot
+    try {
+        $migrationArgs = @('run', '--project', 'src/DataModel/AgentPlatform.DataModel.Migrations')
+        if (-not $SkipBuild) { $migrationArgs += '--no-build' }
+        $migrationArgs += @('--', '--seed', '--connection-string', $migrationConnection)
+        # PowerShell 5.1 turns a native tool's stderr lines into errors, which "Stop" would make fatal; judge by the exit code instead.
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $migrationOutput = & dotnet @migrationArgs 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $savedPreference }
+        if ($LASTEXITCODE -ne 0) {
+            $migrationOutput | Select-Object -Last 15 | ForEach-Object { Write-Host "    $_" }
+            throw "Migrations failed for $migrationDb - see the output above. Fix it, or re-run with -SkipMigrations to start the services anyway."
+        }
+        $applied = @($migrationOutput | Where-Object { $_ -match "Executing Database Server script '.*Scripts\.Schema\.([^']+)'" } | ForEach-Object { $Matches[1] })
+        if ($applied.Count -gt 0) {
+            Write-Host "    Applied: $($applied -join ', ')" -ForegroundColor Green
+        } else {
+            Write-Host "    Up to date." -ForegroundColor Green
+        }
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Host "    Migrations skipped (-SkipMigrations)." -ForegroundColor Yellow
+}
+
 # Optional local telemetry (-Telemetry): start the Aspire dashboard and hand each .NET host the OTLP settings through its
 # own window's environment, so nothing leaks into this shell and a plain re-run (without the switch) exports nothing.
 $telemetryEnv = ""
@@ -313,6 +371,12 @@ if ($Vault) {
         Invoke-WebRequest -Uri "$VaultAddress/v1/sys/health?standbyok=true" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop | Out-Null
     } catch {
         throw "-Vault needs the dev vault at $VaultAddress. Start it: docker compose --profile vault up -d vault-seam ; then scripts\dev-vault-seed.ps1"
+    }
+    # The dev vault keeps everything in memory: after the container restarts the key rings are gone and the hosts would refuse to start.
+    try {
+        Invoke-RestMethod -Uri "$VaultAddress/v1/secret/data/agentplatform/llm/provider-kek-ring" -Headers @{ 'X-Vault-Token' = $VaultToken } -TimeoutSec 5 -ErrorAction Stop | Out-Null
+    } catch {
+        throw "The dev vault at $VaultAddress has no platform secrets (it restarts empty). Run scripts\dev-vault-seed.ps1, then scripts\dev-vault-import-user-secrets.ps1, then re-run this script."
     }
     $telemetryEnv += "`$env:Secrets__Provider = 'HashiCorp'; `$env:Secrets__HashiCorp__Address = '$($VaultAddress.Replace("'", "''"))'; `$env:Secrets__HashiCorp__AuthMethod = 'Token'; `$env:Secrets__HashiCorp__Token = '$($VaultToken.Replace("'", "''"))'; "
 }
