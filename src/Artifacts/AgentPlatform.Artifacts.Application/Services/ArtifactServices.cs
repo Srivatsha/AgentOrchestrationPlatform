@@ -72,17 +72,25 @@ public sealed class ArtifactWriter : IArtifactWriter
         {
             var retention = await _metadata.GetRetentionDaysAsync(request.TenantId, cancellationToken).ConfigureAwait(false);
             var artifactId = Guid.NewGuid();
+            // build-email-intake Q1: an email attachment is owned by its intake message (RunId empty, stored as NULL), keyed under the message and bound to it in the AAD.
+            if (request.IntakeMessageId is not null && request.RunId != Guid.Empty)
+            {
+                return new ArtifactWriteResult(null, ArtifactErrorCodes.WriteFailed);
+            }
+
             var row = new NewArtifactRow(
                 artifactId, request.TenantId, request.ProjectId, request.RunId, request.NodeKey, request.ToolVersionId,
-                request.Plaintext.LongLength, request.RecordCount, _time.GetUtcNow().UtcDateTime.AddDays(retention));
+                request.Plaintext.LongLength, request.RecordCount, _time.GetUtcNow().UtcDateTime.AddDays(retention), request.IntakeMessageId, request.ContentType);
             var refused = await _metadata.InsertPendingWithinQuotaAsync(row, _limits.MaxArtifactsPerRun, _limits.MaxBytesPerRun, _limits.MaxBytesPerTenant, cancellationToken).ConfigureAwait(false);
             if (refused is not null)
             {
                 return new ArtifactWriteResult(null, refused);
             }
 
-            var key = ArtifactKey.From(request.TenantId, request.ProjectId, request.RunId, request.NodeKey, artifactId);
-            var sealedArtifact = EnvelopeCrypto.Encrypt(_ring, EnvelopeCrypto.Aad(request.TenantId, request.ProjectId, request.RunId, artifactId), request.Plaintext);
+            var key = request.IntakeMessageId is { } messageId
+                ? ArtifactKey.ForIntake(request.TenantId, request.ProjectId, messageId, artifactId)
+                : ArtifactKey.From(request.TenantId, request.ProjectId, request.RunId, request.NodeKey, artifactId);
+            var sealedArtifact = EnvelopeCrypto.Encrypt(_ring, EnvelopeCrypto.Aad(request.TenantId, request.ProjectId, request.IntakeMessageId ?? request.RunId, artifactId), request.Plaintext);
             var stored = await _store.PutAsync(key, sealedArtifact.Ciphertext, cancellationToken).ConfigureAwait(false);
             if (stored != sealedArtifact.Ciphertext.LongLength)
             {
@@ -153,7 +161,7 @@ public sealed class ArtifactContentReader : IArtifactContentReader
             throw new ArtifactException(ArtifactErrorCodes.NotFound);
         }
 
-        return EnvelopeCrypto.Decrypt(_ring, EnvelopeCrypto.Aad(metadata.TenantId, metadata.ProjectId, metadata.RunId, metadata.ArtifactId), metadata.Crypto!, stored);
+        return EnvelopeCrypto.Decrypt(_ring, EnvelopeCrypto.Aad(metadata.TenantId, metadata.ProjectId, metadata.OwnerId, metadata.ArtifactId), metadata.Crypto!, stored);
     }
 }
 
@@ -277,7 +285,7 @@ public sealed class ArtifactKeyRewrapService
                 cursor = row.ArtifactId;
                 try
                 {
-                    var rewrapped = EnvelopeCrypto.Rewrap(_ring, EnvelopeCrypto.Aad(row.TenantId, row.ProjectId, row.RunId, row.ArtifactId), row.Crypto!);
+                    var rewrapped = EnvelopeCrypto.Rewrap(_ring, EnvelopeCrypto.Aad(row.TenantId, row.ProjectId, row.OwnerId, row.ArtifactId), row.Crypto!);
                     if (await _metadata.UpdateWrapAsync(row.TenantId, row.ArtifactId, row.Crypto!.KekId, rewrapped, cancellationToken).ConfigureAwait(false))
                     {
                         changed++;

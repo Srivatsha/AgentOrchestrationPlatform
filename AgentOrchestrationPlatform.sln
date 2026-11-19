@@ -307,6 +307,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.EmailIntake.M
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.EmailIntake.Tests", "tests\AgentPlatform.EmailIntake.Tests\AgentPlatform.EmailIntake.Tests.csproj", "{896D08CE-F072-4453-A244-896F0657049D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.EmailIntake.Infrastructure", "src\EmailIntake\AgentPlatform.EmailIntake.Infrastructure\AgentPlatform.EmailIntake.Infrastructure.csproj", "{F856C270-B06E-4AC0-B2BD-51331F1240A1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -808,6 +810,10 @@ Global
 		{896D08CE-F072-4453-A244-896F0657049D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{896D08CE-F072-4453-A244-896F0657049D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{896D08CE-F072-4453-A244-896F0657049D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F856C270-B06E-4AC0-B2BD-51331F1240A1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F856C270-B06E-4AC0-B2BD-51331F1240A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F856C270-B06E-4AC0-B2BD-51331F1240A1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F856C270-B06E-4AC0-B2BD-51331F1240A1}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7221462B-3316-0759-4B16-26DCA46C912E} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
@@ -958,5 +964,6 @@ Global
 		{8114B433-B45F-4615-8934-F0508F73AC07} = {EFECE0C9-5B04-487E-901C-EDD684DD6804}
 		{896D08CE-F072-4453-A244-896F0657049D} = {1F13D22E-879A-445B-98F2-EA1CA71D6177}
 		{EFECE0C9-5B04-487E-901C-EDD684DD6804} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}
+		{F856C270-B06E-4AC0-B2BD-51331F1240A1} = {EFECE0C9-5B04-487E-901C-EDD684DD6804}
 	EndGlobalSection
 EndGlobal

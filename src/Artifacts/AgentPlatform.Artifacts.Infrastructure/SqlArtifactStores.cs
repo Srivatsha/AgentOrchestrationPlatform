@@ -20,7 +20,7 @@ public class SqlArtifactMetadataReader : IArtifactMetadataReader
     protected const string SelectColumns = @"
         a.ArtifactId, a.TenantId, a.ProjectId, a.RunId, a.NodeKey, a.ToolVersionId, a.State, a.SizeBytes, a.RecordCount, a.CreatedAt, a.ExpiresAt,
         CASE WHEN DATEADD(DAY, COALESCE(s.RetentionDays, 30), a.CreatedAt) < a.ExpiresAt THEN DATEADD(DAY, COALESCE(s.RetentionDays, 30), a.CreatedAt) ELSE a.ExpiresAt END AS EffectiveExpiresAt,
-        a.KekId, a.WrappedDek, a.DekNonce, a.ContentNonce, a.CiphertextSha256";
+        a.KekId, a.WrappedDek, a.DekNonce, a.ContentNonce, a.CiphertextSha256, a.IntakeMessageId, a.ContentType";
 
     /// <summary>The connection string of the platform database.</summary>
     protected readonly string ConnectionString;
@@ -53,9 +53,9 @@ public class SqlArtifactMetadataReader : IArtifactMetadataReader
             ? null
             : new ArtifactCrypto(r.GetString(12), (byte[])r[13], (byte[])r[14], (byte[])r[15], r.GetString(16).Trim());
         return new ArtifactMetadata(
-            r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.GetGuid(3), r.GetGuid(4), r.IsDBNull(5) ? null : r.GetGuid(5),
+            r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.IsDBNull(3) ? Guid.Empty : r.GetGuid(3), r.GetGuid(4), r.IsDBNull(5) ? null : r.GetGuid(5),
             r.GetString(6), r.GetInt64(7), r.GetInt32(8), DateTime.SpecifyKind(r.GetDateTime(9), DateTimeKind.Utc), DateTime.SpecifyKind(r.GetDateTime(10), DateTimeKind.Utc),
-            DateTime.SpecifyKind(r.GetDateTime(11), DateTimeKind.Utc), crypto);
+            DateTime.SpecifyKind(r.GetDateTime(11), DateTimeKind.Utc), crypto, r.IsDBNull(17) ? null : r.GetGuid(17), r.GetString(18));
     }
 }
 
@@ -136,8 +136,8 @@ public sealed class SqlArtifactMetadataStore : SqlArtifactMetadataReader, IArtif
             ELSE IF @TenantBytes + @S > @MaxTenantBytes SELECT N'ARTIFACT_TENANT_QUOTA';
             ELSE
             BEGIN
-                INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, NodeKey, ToolVersionId, State, SizeBytes, RecordCount, ExpiresAt)
-                VALUES (@A, @T, @P, @R, @N, @V, N'Pending', @S, @C, @E);
+                INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, IntakeMessageId, NodeKey, ToolVersionId, State, ContentType, SizeBytes, RecordCount, ExpiresAt)
+                VALUES (@A, @T, @P, @R, @M, @N, @V, N'Pending', @Ct, @S, @C, @E);
                 SELECT CAST(NULL AS nvarchar(40));
             END";
         command.Parameters.AddWithValue("@Lock", "artifact-quota:" + row.TenantId.ToString("D"));
@@ -147,7 +147,10 @@ public sealed class SqlArtifactMetadataStore : SqlArtifactMetadataReader, IArtif
         command.Parameters.AddWithValue("@A", row.ArtifactId);
         command.Parameters.AddWithValue("@T", row.TenantId);
         command.Parameters.AddWithValue("@P", (object?)row.ProjectId ?? DBNull.Value);
-        command.Parameters.AddWithValue("@R", row.RunId);
+        // build-email-intake Q1: an intake artifact has no run (RunId NULL, so the run quota counts nothing for it); the tenant quota still applies.
+        command.Parameters.Add(new SqlParameter("@R", System.Data.SqlDbType.UniqueIdentifier) { Value = row.IntakeMessageId is null ? row.RunId : DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@M", System.Data.SqlDbType.UniqueIdentifier) { Value = (object?)row.IntakeMessageId ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@Ct", System.Data.SqlDbType.NVarChar, 100) { Value = row.ContentType });
         command.Parameters.AddWithValue("@N", row.NodeKey);
         command.Parameters.AddWithValue("@V", (object?)row.ToolVersionId ?? DBNull.Value);
         command.Parameters.AddWithValue("@S", row.SizeBytes);

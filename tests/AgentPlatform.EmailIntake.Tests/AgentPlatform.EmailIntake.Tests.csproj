@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.Domain\AgentPlatform.EmailIntake.Domain.csproj" />
     <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.Application\AgentPlatform.EmailIntake.Application.csproj" />
     <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.MailKit\AgentPlatform.EmailIntake.MailKit.csproj" />
+    <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.Infrastructure\AgentPlatform.EmailIntake.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

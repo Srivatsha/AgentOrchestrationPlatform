@@ -75,7 +75,7 @@ public sealed record ArtifactCrypto(string KekId, byte[] WrappedDek, byte[] DekN
 /// <param name="ArtifactId">Id.</param>
 /// <param name="TenantId">Tenant.</param>
 /// <param name="ProjectId">Project, or null for a project-less run.</param>
-/// <param name="RunId">Run.</param>
+/// <param name="RunId">Run; <see cref="Guid.Empty"/> for an artifact owned by an intake message (build-email-intake Q1), so every same-run comparison fails for it.</param>
 /// <param name="NodeKey">Guid form of the node id.</param>
 /// <param name="ToolVersionId">The tool version that produced it, if any.</param>
 /// <param name="State">Pending, Committed or Deleted.</param>
@@ -85,10 +85,17 @@ public sealed record ArtifactCrypto(string KekId, byte[] WrappedDek, byte[] DekN
 /// <param name="ExpiresAt">Expiry stored at write time (UTC).</param>
 /// <param name="EffectiveExpiresAt">The earlier of ExpiresAt and CreatedAt plus the tenant's CURRENT retention (so lowering retention applies to old artifacts).</param>
 /// <param name="Crypto">Encryption parameters; null while Pending.</param>
+/// <param name="IntakeMessageId">The intake message that owns the artifact (an email attachment), or null for a run artifact.</param>
+/// <param name="ContentType">The stored content type (application/json for run artifacts; the canonical sniffed type for an email attachment).</param>
 public sealed record ArtifactMetadata(
     Guid ArtifactId, Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, string State, long SizeBytes, int RecordCount,
-    DateTime CreatedAt, DateTime ExpiresAt, DateTime EffectiveExpiresAt, ArtifactCrypto? Crypto)
+    DateTime CreatedAt, DateTime ExpiresAt, DateTime EffectiveExpiresAt, ArtifactCrypto? Crypto, Guid? IntakeMessageId = null, string ContentType = "application/json")
 {
-    /// <summary>The object key rebuilt from the row's own Guid columns (C37, C50): never from text.</summary>
-    public ArtifactKey Key => ArtifactKey.From(TenantId, ProjectId, RunId, NodeKey, ArtifactId);
+    /// <summary>The object key rebuilt from the row's own Guid columns (C37, C50): never from text. An intake artifact lives under its message, not a run.</summary>
+    public ArtifactKey Key => IntakeMessageId is { } messageId
+        ? ArtifactKey.ForIntake(TenantId, ProjectId, messageId, ArtifactId)
+        : ArtifactKey.From(TenantId, ProjectId, RunId, NodeKey, ArtifactId);
+
+    /// <summary>The owner Guid bound into the envelope's associated data: the run, or the intake message.</summary>
+    public Guid OwnerId => IntakeMessageId ?? RunId;
 }

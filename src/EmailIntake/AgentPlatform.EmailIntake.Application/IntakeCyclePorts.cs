@@ -256,12 +256,13 @@ public interface IIntakeMessageStore
     Task<IReadOnlyList<UnmarkedMessage>> ListUnmarkedAsync(Guid intakeId, long uidValidity, int take, CancellationToken cancellationToken);
 }
 
-/// <summary>The context of one cycle's credential request.</summary>
+/// <summary>The context of one cycle's (or one mailbox job's) credential request.</summary>
 /// <param name="TenantId">The tenant.</param>
-/// <param name="IntakeId">The intake.</param>
-/// <param name="CycleId">The cycle (the Broker reads it).</param>
-/// <param name="Connection">The Active connection view.</param>
-public sealed record IntakeCredentialRequest(Guid TenantId, Guid IntakeId, Guid CycleId, MailboxConnectionView Connection);
+/// <param name="IntakeId">The intake (Guid.Empty for a mailbox job).</param>
+/// <param name="CycleId">The cycle the Broker reads (Guid.Empty for a mailbox job).</param>
+/// <param name="Connection">The connection view (Active for a cycle; Draft or Active for a job).</param>
+/// <param name="MailboxJobId">The mailbox Test or Discover job the Broker reads instead of a cycle, or null.</param>
+public sealed record IntakeCredentialRequest(Guid TenantId, Guid IntakeId, Guid CycleId, MailboxConnectionView Connection, Guid? MailboxJobId = null);
 
 /// <summary>A delivered credential and its lease (revoke on dispose).</summary>
 public interface IIntakeCredentialLease : IAsyncDisposable
