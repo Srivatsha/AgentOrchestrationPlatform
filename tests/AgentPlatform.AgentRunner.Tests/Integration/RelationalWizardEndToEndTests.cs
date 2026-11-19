@@ -246,6 +246,13 @@ public sealed class RelationalWizardEndToEndTests
             Assert.IsType<AgentPlatform.AgentRunner.Infrastructure.ExternalServices.BrokerDatabaseLoginSource>(provider.GetRequiredService<IDatabaseLoginSource>());
             var worker = provider.GetRequiredService<RelationalJobWorker>();
 
+            // The Draft test needs the scope's allowed-hosts list (an Admin adds the server and a SECOND Admin approves it; here the database owner plays both, as the Broker host-binding tests do).
+            var entry = Guid.NewGuid();
+            await DefinitionRig.ExecAsync(
+                "INSERT INTO security.CredentialScopeAllowedHosts (EntryId, TenantId, TargetType, ScopeName, HostPattern, Port, IsWildcard, Status, AddedBy) VALUES (@E, @T, N'Relational', N'db-read', N'localhost', 1433, 0, N'Pending', @A);",
+                ("@E", entry), ("@T", world.TenantId), ("@A", world.Author.UserId));
+            await DefinitionRig.ExecAsync("UPDATE security.CredentialScopeAllowedHosts SET Status = N'Active', ApprovedBy = @B, ApprovedAt = SYSUTCDATETIME() WHERE EntryId = @E;", ("@E", entry), ("@B", world.Approver.UserId));
+
             // 1. Create the connection in the wizard (details only: the Draft is what Test needs).
             var details = new RelationalDetailsInput("localhost\\SRI", 1433, LabDatabase, "Optional", true, true, null, null);
             var saved = await maker.Wizard.SaveDraftAsync(

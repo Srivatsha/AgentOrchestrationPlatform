@@ -50,6 +50,12 @@ public sealed class ConnectionWizardRoutePermissionTests : IClassFixture<AuthAnd
         yield return new object[] { "POST", "/api/v1/connector-definitions/import/url", AdminOnly, NotAdmin };
         yield return new object[] { "GET", "/api/v1/connector-definitions/import/url/{RANDOM}", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connector-definitions/import/url/{RANDOM}/accept", AdminOnly, NotAdmin };
+
+        // build-connection-wizard part B (W39, W40): the relational details and the Test and Discover jobs.
+        yield return new object[] { "GET", "/api/v1/connections/{RANDOM}/revisions/{RANDOM}/relational-details", Everyone, NoneOnly };
+        yield return new object[] { "PUT", "/api/v1/connections/{RANDOM}/draft/relational-details", AdminOnly, NotAdmin };
+        yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/relational-jobs", AdminOnly, NotAdmin };
+        yield return new object[] { "GET", "/api/v1/connections/{RANDOM}/relational-jobs/{RANDOM}", Everyone, NoneOnly };
     }
 
     /// <summary>Replaces every {RANDOM} token of a path with a new GUID.</summary>
