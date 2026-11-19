@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-18",
+  "updated": "2026-11-19",
   "steps": [
     {
       "step": 1,
@@ -74,7 +74,7 @@
       "chunks": [
         "build-starter-agents"
       ],
-      "note": "Agent contracts merged 1ff1d8ac. Starter agents (narrowed: Document Extractor, Validator, Summarizer) follow after the engines."
+      "note": "Phase 1 running now (templates mechanism; Document Extractor, Validator, Classifier, Summarizer; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, example workflows) after credentials and the engines. Starter agents (narrowed: Document Extractor, Validator, Summarizer) follow after the engines."
     },
     {
       "step": 9,
