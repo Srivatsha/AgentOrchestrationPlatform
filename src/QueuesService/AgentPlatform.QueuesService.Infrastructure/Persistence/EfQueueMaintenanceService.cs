@@ -66,7 +66,7 @@ WHERE i.StatusId = @InProgressStatusId
   AND NOT EXISTS (
         SELECT 1
         FROM queues.QueueItemRuns l
-        JOIN execution.RunHistory r ON r.RunId = l.RunId
+        JOIN execution.RunHistory r ON r.RunId = l.RunId AND r.TenantId = q.TenantId AND r.TriggerId = l.TriggerId
         WHERE l.ItemId = i.ItemId AND l.ClaimedAt = i.StartedAt);";
 
     private readonly QueuesDbContext _db;

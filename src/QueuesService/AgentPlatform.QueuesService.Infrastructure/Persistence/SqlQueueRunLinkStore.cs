@@ -26,7 +26,7 @@ public sealed class SqlQueueRunLinkStore : IQueueRunLinkStore
     private const string ClaimJoin = @"
 JOIN queues.QueueItems i ON i.ItemId = l.ItemId AND i.StatusId = 2 AND i.ProcessedByConsumerId = l.TriggerId AND i.StartedAt = l.ClaimedAt
 JOIN queues.WorkQueues q ON q.QueueId = i.QueueId
-JOIN execution.RunHistory rh ON rh.RunId = l.RunId";
+JOIN execution.RunHistory rh ON rh.RunId = l.RunId AND rh.TenantId = q.TenantId AND rh.TriggerId = l.TriggerId";
 
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -177,7 +177,8 @@ ORDER BY l.StartedAt;";
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. In one transaction, set the run row Failed (CompletedAt filled in) only WHERE its status is still Queued or Dispatched.
+    /// 1. In one transaction, set the run row Failed (CompletedAt filled in) only WHERE its status is still Queued or Dispatched AND a link of the same trigger in the same tenant names it
+    ///    (a run id is never failed on the id alone).
     /// 2. When that changed the row and no output exists, insert one carrying only the category and the fixed detail.
     /// 3. Return whether the row changed.
     /// </remarks>
@@ -186,8 +187,11 @@ ORDER BY l.StartedAt;";
         const string sql = @"
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
-UPDATE execution.RunHistory SET Status = 'Failed', CompletedAt = COALESCE(CompletedAt, SYSUTCDATETIME())
-WHERE RunId = @RunId AND Status IN ('Queued', 'Dispatched');
+UPDATE rh SET Status = 'Failed', CompletedAt = COALESCE(rh.CompletedAt, SYSUTCDATETIME())
+FROM execution.RunHistory rh
+WHERE rh.RunId = @RunId AND rh.Status IN ('Queued', 'Dispatched')
+  AND EXISTS (SELECT 1 FROM queues.QueueItemRuns l JOIN queues.QueueItems i ON i.ItemId = l.ItemId JOIN queues.WorkQueues q ON q.QueueId = i.QueueId
+              WHERE l.RunId = rh.RunId AND l.TriggerId = rh.TriggerId AND q.TenantId = rh.TenantId);
 DECLARE @Changed INT = @@ROWCOUNT;
 IF @Changed = 1 AND NOT EXISTS (SELECT 1 FROM execution.RunOutputs WITH (UPDLOCK, HOLDLOCK) WHERE RunId = @RunId)
     INSERT INTO execution.RunOutputs (RunId, ErrorCategory, ErrorDetail) VALUES (@RunId, @Category, @Detail);

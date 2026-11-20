@@ -29,21 +29,29 @@ public sealed class EfTriggerCallerVerifier : ITriggerCallerVerifier
     /// 2. Join to its workflow and require the workflow's TenantId to equal the caller's tenant and
     ///    the workflow to be live (DeletedAt is null).
     /// 3. When a workflow id is given, also require the trigger's WorkflowId to equal it.
-    /// 4. Return whether a row exists; anything else is false (fail closed).
+    /// 4. When allowed trigger types are given, require the trigger's type to be one of them (parameterized, never concatenated); an empty list matches nothing.
+    /// 5. Return whether a row exists; anything else is false (fail closed).
     /// </remarks>
-    public async Task<bool> IsEnabledTriggerAsync(Guid tenantId, Guid subjectId, Guid? workflowId, CancellationToken ct)
+    public async Task<bool> IsEnabledTriggerAsync(Guid tenantId, Guid subjectId, Guid? workflowId, CancellationToken ct, IReadOnlyCollection<string>? allowedTriggerTypes = null)
     {
-        const string sql = @"
+        var typeNames = allowedTriggerTypes?.ToArray();
+        var typeFilter = typeNames is null ? string.Empty : typeNames.Length == 0 ? " AND 1 = 0" : $" AND t.TriggerType IN ({string.Join(", ", typeNames.Select((_, i) => "@Type" + i))})";
+        var sql = @"
             SELECT CASE WHEN EXISTS (
                 SELECT 1
                 FROM registry.Triggers t
                 JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId
                 WHERE t.TriggerId = @SubjectId AND t.IsEnabled = 1 AND t.DeletedAt IS NULL AND w.TenantId = @TenantId AND w.DeletedAt IS NULL
-                  AND (@WorkflowId IS NULL OR t.WorkflowId = @WorkflowId)) THEN 1 ELSE 0 END;";
+                  AND (@WorkflowId IS NULL OR t.WorkflowId = @WorkflowId)" + typeFilter + @") THEN 1 ELSE 0 END;";
 
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using var command = new SqlCommand(sql, connection);
+        for (var i = 0; typeNames is not null && i < typeNames.Length; i++)
+        {
+            command.Parameters.AddWithValue("@Type" + i, typeNames[i]);
+        }
+
         command.Parameters.AddWithValue("@SubjectId", subjectId);
         command.Parameters.AddWithValue("@TenantId", tenantId);
         command.Parameters.Add("@WorkflowId", System.Data.SqlDbType.UniqueIdentifier).Value = workflowId.HasValue ? workflowId.Value : DBNull.Value;

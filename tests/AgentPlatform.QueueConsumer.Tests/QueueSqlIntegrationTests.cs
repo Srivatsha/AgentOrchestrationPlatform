@@ -439,6 +439,53 @@ public sealed class QueueSqlIntegrationTests
         Assert.Contains("Total mismatch", shown.ExceptionMessage, StringComparison.Ordinal);
     }
 
+    /// <summary>A CANCELLED run (a rejected approval, say) at the retry limit ends the item Failed (4) with the run id in the error, and the run link stays readable.</summary>
+    [Fact]
+    public async Task Cycle_CancelledRun_AtTheRetryLimit_EndsFailed_WithTheRunId()
+    {
+        var w = await SeedWorldAsync(maxRetries: 1);
+        var itemId = await SeedClaimedItemAsync(w, DateTime.UtcNow.AddMinutes(-2));
+        var runId = Guid.NewGuid();
+        await Links().ReserveAttemptAsync(itemId, w.TriggerId, await ClaimTimeAsync(itemId), runId, default);
+        await SeedRunAsync(w, runId, "Cancelled");
+
+        var audit = new RecordingAudit();
+        await RealCycle(new Engine(_ => EngineRecoveryOutcome.StillActive), audit).RunCycleAsync(default);
+
+        var item = await ItemAsync(itemId);
+        Assert.Equal((byte)4, item.Status);
+        Assert.Contains(runId.ToString(), item.Error, StringComparison.Ordinal);
+        Assert.Contains(audit.Records, r => r.Event == QueueItemEvent.Failed && r.ItemId == itemId && r.WillRetry == false);
+
+        await using var db = Context(w.TenantId);
+        var management = new EfWorkQueueManagementService(db, new AllowAll(), new AlwaysThere(), new FixedTenant(w.TenantId), new Caller(), TimeProvider.System);
+        var shown = Assert.Single((await management.ListItemsPageAsync(w.QueueId, 0, 50)).Items);
+        Assert.Equal(runId, shown.LastRunId);
+    }
+
+    /// <summary>A link joins a run row only when the run is of the SAME tenant and the SAME trigger: a run row with the link's run id under another tenant and trigger is never reconciled, never asked
+    /// about, never failed by the undispatched repair, and does not protect the item from the stale-claim sweep.</summary>
+    [Fact]
+    public async Task LinkJoin_RequiresTheSameTenantAndTrigger_NeverJoinsAForeignRunRow()
+    {
+        var w = await SeedWorldAsync(maxRetries: 3);
+        var foreign = await SeedWorldAsync();
+        var itemId = await SeedClaimedItemAsync(w, DateTime.UtcNow.AddMinutes(-30));
+        var runId = Guid.NewGuid();
+        await Links().ReserveAttemptAsync(itemId, w.TriggerId, await ClaimTimeAsync(itemId), runId, default);
+        await ExecAsync("UPDATE queues.QueueItemRuns SET StartedAt = DATEADD(MINUTE, -20, SYSUTCDATETIME()) WHERE RunId = @R;", ("@R", runId));
+        await SeedRunAsync(foreign, runId, "Completed", "{\"Succeeded\":true}");
+
+        Assert.DoesNotContain(await Links().ListFinishedAsync(100000, default), f => f.RunId == runId);
+        Assert.DoesNotContain(await Links().ListActiveRunsToCheckAsync(DateTime.UtcNow, DateTime.UtcNow, 100000, default), r => r.RunId == runId);
+        Assert.False(await Links().FailUndispatchedRunAsync(runId, "Transient", "x", default));
+        Assert.Equal("Completed", await ScalarAsync<string>("SELECT Status FROM execution.RunHistory WHERE RunId = @R;", ("@R", runId)));
+
+        await using var db = Context(w.TenantId);
+        var recovered = (await new EfQueueMaintenanceService(db, TimeProvider.System).RecoverAsync(TimeSpan.FromMinutes(10))).Select(r => r.ItemId).ToHashSet();
+        Assert.Contains(itemId, recovered);
+    }
+
     private sealed class AlwaysThere : IProjectValidator
     {
         public Task<bool> ProjectExistsAsync(Guid projectId) => Task.FromResult(true);

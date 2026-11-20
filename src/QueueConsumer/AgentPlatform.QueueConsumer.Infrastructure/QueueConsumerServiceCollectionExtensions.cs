@@ -27,7 +27,7 @@ public static class QueueConsumerServiceCollectionExtensions
     /// <returns>The same collection, for chaining.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Bind the options (defaults when the section is absent).
+    /// 1. Bind the options (defaults when the section is absent) and validate them; an invalid value stops the host at startup.
     /// 2. Register the SQL trigger source, the tenant scope runner and the (scoped) cycle. TimeProvider is registered if the host has not.
     /// </remarks>
     public static IServiceCollection AddQueueConsumer(this IServiceCollection services, IConfiguration configuration)
@@ -37,6 +37,13 @@ public static class QueueConsumerServiceCollectionExtensions
 
         var options = new QueueConsumerOptions();
         configuration.GetSection("BackgroundServices:QueueConsumer").Bind(options);
+        var problems = options.Validate();
+        if (problems.Count > 0)
+        {
+            // Fail at startup, not at the first cycle: a zero bound or a tiny stale threshold must never run.
+            throw new InvalidOperationException("BackgroundServices:QueueConsumer is invalid: " + string.Join(" ", problems));
+        }
+
         services.AddSingleton(options);
 
         services.TryAddSingleton(TimeProvider.System);

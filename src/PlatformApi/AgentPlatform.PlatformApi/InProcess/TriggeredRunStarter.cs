@@ -70,7 +70,8 @@ public sealed class TriggeredRunStarter : ITriggeredRunStarter
     /// <remarks>
     /// Steps:
     /// 1. Build the service principal for (tenant, actor) and ask the permission checker for svc.runs.start-for-trigger; not granted throws and logs the denial.
-    /// 2. Confirm the trigger is enabled and belongs to this workflow in this tenant; otherwise throw (a trigger cannot start another workflow or another tenant's workflow).
+    /// 2. Confirm the trigger is enabled, belongs to this workflow in this tenant AND is of a type this account may start (queue-consumer: Queue only; trigger-scheduler: Cron and
+    ///    Webhook only; any other account: none); otherwise throw (a trigger cannot start another workflow or another tenant's workflow, and one account cannot act for another's triggers).
     /// 3. Inside the tenant scope and a fresh DI scope: reserve the occurrence's idempotency key. Already completed returns the earlier run id with AlreadyStarted;
     ///    in flight throws TriggeredRunInFlightException so the caller releases the occurrence for retry.
     /// 4. Call IWorkflowRunService.StartRunAsync with TriggerId set, no user, and the optional pre-assigned run id; complete the reservation with the run id,
@@ -89,7 +90,7 @@ public sealed class TriggeredRunStarter : ITriggeredRunStarter
             throw new UnauthorizedAccessException($"The {start.Actor.ClientId} service account does not hold {StartForTriggerPermission}.");
         }
 
-        if (!await _triggers.IsEnabledTriggerAsync(start.TenantId, start.TriggerId, start.WorkflowId, cancellationToken).ConfigureAwait(false))
+        if (!await _triggers.IsEnabledTriggerAsync(start.TenantId, start.TriggerId, start.WorkflowId, cancellationToken, TriggerTypesFor(start.Actor)).ConfigureAwait(false))
         {
             _logger.LogWarning(
                 "Service {Client} refused: trigger {TriggerId} is not an enabled trigger of workflow {WorkflowId} in tenant {TenantId}.",
@@ -143,6 +144,19 @@ public sealed class TriggeredRunStarter : ITriggeredRunStarter
         }
 
         return result;
+    }
+
+    /// <summary>The trigger types an acting service account may start, decided by its account id (never its self-reported client id). An unknown account gets none (fail closed).</summary>
+    /// <param name="actor">The acting service account.</param>
+    /// <returns>The allowed trigger type names.</returns>
+    public static IReadOnlyCollection<string> TriggerTypesFor(TriggeredRunActor actor)
+    {
+        if (actor.ServiceAccountId == AgentPlatform.QueueConsumer.Application.QueueConsumerAccount.Id)
+        {
+            return new[] { "Queue" };
+        }
+
+        return actor.ServiceAccountId == InProcessWorkflowRunTrigger.TriggerSchedulerAccountId ? new[] { "Cron", "Webhook" } : Array.Empty<string>();
     }
 
     /// <summary>Derives the stored idempotency key for one occurrence. Hashed because an occurrence key can be long and the store limits keys to 200 characters.</summary>

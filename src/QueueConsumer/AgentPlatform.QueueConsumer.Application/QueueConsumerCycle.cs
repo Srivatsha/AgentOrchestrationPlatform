@@ -309,7 +309,8 @@ public sealed class QueueConsumerCycle
     /// Steps:
     /// 1. Reserve the item-to-run link with a pre-assigned run id (zero means the claim was lost: skip). The attempt number comes back.
     /// 2. Build the run input from the item (payload as data; over-size is refused: the link is dropped and the item is failed with a fixed message).
-    /// 3. Start through the one seam with the deterministic key (item, attempt) and the reserved run id; audit RunStarted.
+    /// 3. Start through the one seam with the deterministic key (item, attempt) and the reserved run id; audit RunStarted with the LINK's reserved run id (a different id from the seam, as after an
+    ///    already-started answer, is logged, never audited as if it were the link's).
     /// 4. Quota full: drop the unstarted link, give the claim back without a retry, audit a deferral, block the tenant for this cycle. Not promoted or denied: same release, stop this trigger.
     /// 5. Any other failure: leave the claim and the link as they are; the stale-claim sweep (no run row) or the engine recovery (a run row) resolves it, so nothing is started twice.
     /// </remarks>
@@ -352,8 +353,14 @@ public sealed class QueueConsumerCycle
                     runId),
                 cancellationToken).ConfigureAwait(false);
 
+            if (result.RunId != runId)
+            {
+                // An earlier attempt of the same occurrence started a different run than the id reserved now: the link names the reserved id, so audit that one and say so.
+                _logger.LogWarning("Queue item {ItemId} attempt {Attempt}: the start seam answered run {SeamRunId} (already started: {AlreadyStarted}) but the link reserved {LinkRunId}; the link's run id is audited.", item.ItemId, attempt, result.RunId, result.AlreadyStarted, runId);
+            }
+
             await _audit.RecordAsync(
-                new QueueItemAuditRecord(QueueItemEvent.RunStarted, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, result.RunId, attempt, null, null, null),
+                new QueueItemAuditRecord(QueueItemEvent.RunStarted, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, runId, attempt, null, null, null),
                 cancellationToken).ConfigureAwait(false);
             return true;
         }

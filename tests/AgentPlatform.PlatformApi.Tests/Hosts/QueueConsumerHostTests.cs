@@ -7,7 +7,9 @@
 //   - end to end: one run per item with the item as input, attributed to the trigger and the queue-consumer account; the finished run completes the item; the next item starts;
 //   - the retry limit ends Failed with the error text and the run id readable through the queue management read; quota and promotion refusals never consume a retry;
 //   - a worker crash after the claim is recovered by the sweep; two cycles racing (and two hosts under the lease) never start two runs for one item;
-//   - revoking svc.queues.consume stops claiming.
+//   - revoking svc.queues.consume stops claiming;
+//   - the start seam ties each acting account to its own trigger type (queue-consumer: Queue only; trigger-scheduler: Cron and Webhook only) and replaying the same (item, attempt) key starts one run.
+// The Runner's real finalisation of a run (its guarded recorder) is REPLICATED BY HAND in FinishRunAsync below, so a change to the Runner's recorder would not be caught by these tests.
 // Tenants, projects, workflows and queues are created per test and removed at the end.
 
 using System.Data;
@@ -15,6 +17,7 @@ using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.QueueConsumer.Application;
 using AgentPlatform.QueueConsumer.Infrastructure;
 using AgentPlatform.QueuesService.Application.Interfaces;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.QueuesService.Domain.Enums;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Domain.Exceptions;
@@ -163,6 +166,24 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
     {
         using var scope = _host.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<QueueConsumerCycle>().RunCycleAsync(CancellationToken.None);
+    }
+
+    /// <summary>Runs <paramref name="count"/> cycles that start at the SAME moment: every cycle (and its scope) is built first on its own dedicated thread, then one gate releases them together.</summary>
+    private async Task RaceCyclesAsync(int count)
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var ready = new CountdownEvent(count);
+        var tasks = Enumerable.Range(0, count).Select(_ => Task.Factory.StartNew(async () =>
+        {
+            using var scope = _host.Services.CreateScope();
+            var cycle = scope.ServiceProvider.GetRequiredService<QueueConsumerCycle>();
+            ready.Signal();
+            gate.Wait();
+            await cycle.RunCycleAsync(CancellationToken.None);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()).ToArray();
+        Assert.True(ready.Wait(TimeSpan.FromSeconds(30)), "every racing cycle must be ready before the gate opens");
+        gate.Set();
+        await Task.WhenAll(tasks);
     }
 
     private static async Task<(byte Status, int Retries, string? Error)> ItemAsync(Guid itemId)
@@ -463,8 +484,8 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
 
         await CreateQueueTriggerAsync(w, queueId, 6);
 
-        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(CycleAsync)));
-        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(CycleAsync)));
+        await RaceCyclesAsync(4);
+        await RaceCyclesAsync(4);
 
         var inProgress = 0;
         var totalRuns = 0;
@@ -507,8 +528,23 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
             await Task.Delay(100);
         }
 
-        await Task.Delay(1500);
-        Assert.True(a.IsLeader ^ b.IsLeader, "exactly one host leads the queue worker");
+        // What matters first: every item has exactly one run, whichever host started it.
+        Assert.Equal(5, await _seed.RunCountAsync(w.WorkflowId));
+        foreach (var item in items)
+        {
+            Assert.Single(await RunsOfItemAsync(item));
+        }
+
+        // Leadership is asserted only once it is stable: exactly one leader on three consecutive samples (polled, never read after a fixed delay).
+        var stable = 0;
+        var leadershipDeadline = DateTime.UtcNow.AddSeconds(30);
+        while (stable < 3 && DateTime.UtcNow < leadershipDeadline)
+        {
+            stable = a.IsLeader ^ b.IsLeader ? stable + 1 : 0;
+            await Task.Delay(200);
+        }
+
+        Assert.True(stable >= 3, "exactly one host leads the queue worker");
         Assert.Equal(5, await _seed.RunCountAsync(w.WorkflowId));
         foreach (var item in items)
         {
@@ -544,7 +580,9 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
         Assert.Equal(1, await _seed.RunCountAsync(w.WorkflowId));
     }
 
-    /// <summary>A Queue trigger id cannot start a run through the anonymous webhook route: it answers the same 401 as any trigger that is not a webhook.</summary>
+    /// <summary>A Queue trigger id cannot start a run through the anonymous webhook route: it answers the same 401 as any trigger that is not a webhook.
+    /// A Queue trigger has NO shared secret (its configuration is only queueId and maxConcurrency), so there is no "correct secret" to present: a wrong secret is the only case the route can see.
+    /// The unit test QueueTriggerTests covers the correct-secret case at the trigger level (a secret hash planted in the configuration and supplied correctly still never fires).</summary>
     [Fact]
     public async Task QueueTrigger_CannotBeFiredThroughTheWebhookRoute()
     {
@@ -559,5 +597,76 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
 
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal(0, await _seed.RunCountAsync(w.WorkflowId));
+    }
+
+    // ---------------------------------------------------------------- the start seam: account and trigger type, replay
+
+    private async Task<TriggeredRunStartResult> StartThroughTheSeamAsync(World w, Guid triggerId, string key, Guid runId, TriggeredRunActor actor)
+    {
+        using var scope = _host.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ITriggeredRunStarter>().StartAsync(
+            new TriggeredRunStart(w.TenantId, w.WorkflowId, triggerId, "{}", key, actor, runId), CancellationToken.None);
+    }
+
+    /// <summary>QC13: replaying the same (item, attempt) key starts exactly ONE run: the second call answers already-started with the first run's id, even with another reserved run id.</summary>
+    [Fact]
+    public async Task ReplayingTheSameItemAndAttemptKey_StartsExactlyOneRun()
+    {
+        var w = await CreateWorldAsync();
+        var queueId = await CreateQueueAsync(w.TenantId, w.ProjectId);
+        var triggerId = await CreateQueueTriggerAsync(w, queueId);
+        var key = $"queue-item-{Guid.NewGuid():N}-1";
+        var consumer = new TriggeredRunActor(ConsumerAccountId, "queue-consumer");
+
+        var first = await StartThroughTheSeamAsync(w, triggerId, key, Guid.NewGuid(), consumer);
+        var replay = await StartThroughTheSeamAsync(w, triggerId, key, Guid.NewGuid(), consumer);
+        var again = await StartThroughTheSeamAsync(w, triggerId, key, first.RunId, consumer);
+
+        Assert.False(first.AlreadyStarted);
+        Assert.True(replay.AlreadyStarted);
+        Assert.True(again.AlreadyStarted);
+        Assert.Equal(first.RunId, replay.RunId);
+        Assert.Equal(first.RunId, again.RunId);
+        Assert.Equal(1, await _seed.RunCountAsync(w.WorkflowId));
+
+        // Another attempt of the same item is another key and starts its own run.
+        var next = await StartThroughTheSeamAsync(w, triggerId, key.Replace("-1", "-2", StringComparison.Ordinal), Guid.NewGuid(), consumer);
+        Assert.False(next.AlreadyStarted);
+        Assert.Equal(2, await _seed.RunCountAsync(w.WorkflowId));
+    }
+
+    /// <summary>The queue-consumer account may start only on Queue triggers: a Cron or Webhook trigger is refused, and nothing starts.</summary>
+    [Fact]
+    public async Task QueueConsumerAccount_CannotStartARunOnACronOrWebhookTrigger()
+    {
+        var w = await CreateWorldAsync();
+        var cron = (await InTenantAsync(w.TenantId, s => s.CreateCronAsync(new WorkflowId(w.WorkflowId), "0 3 * * *"))).Trigger.TriggerId;
+        var webhook = (await InTenantAsync(w.TenantId, s => s.CreateWebhookAsync(new WorkflowId(w.WorkflowId)))).Trigger.TriggerId;
+        var consumer = new TriggeredRunActor(ConsumerAccountId, "queue-consumer");
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, cron, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), consumer));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, webhook, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), consumer));
+        Assert.Equal(0, await _seed.RunCountAsync(w.WorkflowId));
+    }
+
+    /// <summary>The trigger-scheduler account may start only on Cron and Webhook triggers: a Queue trigger is refused, a Cron trigger starts; an unknown account is refused for every type.</summary>
+    [Fact]
+    public async Task TriggerSchedulerAccount_CannotStartARunOnAQueueTrigger_ButCan_OnCron()
+    {
+        var w = await CreateWorldAsync();
+        var queueId = await CreateQueueAsync(w.TenantId, w.ProjectId);
+        var queueTrigger = await CreateQueueTriggerAsync(w, queueId);
+        var cron = (await InTenantAsync(w.TenantId, s => s.CreateCronAsync(new WorkflowId(w.WorkflowId), "0 3 * * *"))).Trigger.TriggerId;
+        var scheduler = new TriggeredRunActor(TriggerSeed.TriggerSchedulerAccountId, "trigger-scheduler");
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, queueTrigger, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), scheduler));
+        Assert.Equal(0, await _seed.RunCountAsync(w.WorkflowId));
+
+        var started = await StartThroughTheSeamAsync(w, cron, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), scheduler);
+        Assert.False(started.AlreadyStarted);
+        Assert.Equal(1, await _seed.RunCountAsync(w.WorkflowId));
+
+        var unknown = new TriggeredRunActor(Guid.NewGuid(), "someone-else");
+        Assert.Empty(PlatformApi.InProcess.TriggeredRunStarter.TriggerTypesFor(unknown));
     }
 }

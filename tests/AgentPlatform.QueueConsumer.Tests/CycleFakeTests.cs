@@ -2,12 +2,14 @@
 // The queue worker cycle (QueueConsumerCycle) against fakes for every port, so each branch of the decision logic is proven without a host:
 //   one run per item with the item as input, a deterministic key per (item, attempt) and the reserved run id; the limit is the lower of the trigger's own and the tenant ceiling;
 //   an invalid target (queue in another project) claims nothing; a tenant quota refusal gives the claim back WITHOUT a retry and stops that tenant for the cycle; a promoted-version
-//   refusal does the same for its trigger only; an oversize payload fails the item without a run; a denied consumer stops the cycle; finished runs complete or fail their items.
+//   refusal does the same for its trigger only; an oversize payload fails the item without a run; a denied consumer stops the cycle; finished runs complete or fail their items;
+//   the per-cycle bounds (QC11) really bound a cycle (starts per trigger, outcomes, engine checks); an already-started answer audits the link's reserved run id.
 // The real-SQL behaviour of the same cycle is in QueueSqlIntegrationTests and in the Platform API host tests.
 
 using System.Text.Json;
 
 using AgentPlatform.QueueConsumer.Application;
+using AgentPlatform.QueueConsumer.Infrastructure;
 using AgentPlatform.QueuesService.Application.Interfaces;
 using AgentPlatform.QueuesService.Application.Models;
 using AgentPlatform.QueuesService.Domain.Enums;
@@ -17,6 +19,7 @@ using AgentPlatform.WebApiGateway.Domain.Exceptions;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Models;
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Xunit;
@@ -55,6 +58,12 @@ public sealed class CycleFakeTests
         public Exception? ClaimFault { get; set; }
 
         public List<FinishedItemRun> Finished { get; } = new();
+
+        public List<int> FinishedMaxima { get; } = new();
+
+        public List<int> EngineCheckMaxima { get; } = new();
+
+        public Func<TriggeredRunStart, TriggeredRunStartResult?> StartResult { get; set; } = _ => null;
 
         public QueueItemStatus StatusAfterFail { get; set; } = QueueItemStatus.New;
 
@@ -124,9 +133,17 @@ public sealed class CycleFakeTests
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<FinishedItemRun>> ListFinishedAsync(int max, CancellationToken ct) => Task.FromResult<IReadOnlyList<FinishedItemRun>>(r.Finished.ToList());
+        public Task<IReadOnlyList<FinishedItemRun>> ListFinishedAsync(int max, CancellationToken ct)
+        {
+            r.FinishedMaxima.Add(max);
+            return Task.FromResult<IReadOnlyList<FinishedItemRun>>(r.Finished.Take(max).ToList());
+        }
 
-        public Task<IReadOnlyList<ActiveItemRun>> ListActiveRunsToCheckAsync(DateTime a, DateTime b, int max, CancellationToken ct) => Task.FromResult<IReadOnlyList<ActiveItemRun>>(Array.Empty<ActiveItemRun>());
+        public Task<IReadOnlyList<ActiveItemRun>> ListActiveRunsToCheckAsync(DateTime a, DateTime b, int max, CancellationToken ct)
+        {
+            r.EngineCheckMaxima.Add(max);
+            return Task.FromResult<IReadOnlyList<ActiveItemRun>>(Array.Empty<ActiveItemRun>());
+        }
 
         public Task MarkCheckedAsync(Guid runId, DateTime at, CancellationToken ct) => Task.CompletedTask;
 
@@ -151,7 +168,7 @@ public sealed class CycleFakeTests
         {
             r.Starts.Add(start);
             var fault = r.StartFault(start);
-            return fault is null ? Task.FromResult(new TriggeredRunStartResult(start.ReservedRunId ?? Guid.NewGuid(), false)) : throw fault;
+            return fault is null ? Task.FromResult(r.StartResult(start) ?? new TriggeredRunStartResult(start.ReservedRunId ?? Guid.NewGuid(), false)) : throw fault;
         }
     }
 
@@ -333,8 +350,109 @@ public sealed class CycleFakeTests
 
         Assert.Equal((ok.ItemId, trigger), Assert.Single(rig.Completed));
         Assert.Equal(2, rig.Failed.Count);
+        Assert.Equal(new[] { bad.ItemId, cancelled.ItemId }.OrderBy(x => x), rig.Failed.Select(f => f.Item).OrderBy(x => x));
+        Assert.DoesNotContain(rig.Failed, f => f.Item == ok.ItemId);
         Assert.All(rig.Failed, f => Assert.Equal(trigger, f.Consumer));
         Assert.Contains(rig.Audit, a => a.Event == QueueItemEvent.Succeeded && a.RunId == ok.RunId);
         Assert.Contains(rig.Audit, a => a.Event == QueueItemEvent.Failed && a.RunId == bad.RunId && a.WillRetry == false);
+    }
+
+    /// <summary>QC11: MaxStartsPerTriggerPerCycle bounds one cycle (five waiting items, a bound of two: two starts, the rest wait for the next cycle).</summary>
+    [Fact]
+    public async Task PerCycleBound_Starts_StopsATriggerAtTheBound()
+    {
+        var (rig, _, queueId) = OneTrigger(5, 5);
+        var cycle = rig.Build(new QueueConsumerOptions { MaxStartsPerTriggerPerCycle = 2 });
+
+        await cycle.RunCycleAsync(CancellationToken.None);
+        Assert.Equal(2, rig.Starts.Count);
+        Assert.Equal(3, rig.Items[queueId].Count);
+
+        await cycle.RunCycleAsync(CancellationToken.None);
+        Assert.Equal(4, rig.Starts.Count);
+        Assert.Single(rig.Items[queueId]);
+    }
+
+    /// <summary>QC11: MaxOutcomesPerCycle is passed to the reader and bounds the outcomes written in one cycle; the engine-check bound is passed too.</summary>
+    [Fact]
+    public async Task PerCycleBound_OutcomesAndEngineChecks_AreAppliedToTheReaders()
+    {
+        var rig = new Rig();
+        var trigger = Guid.NewGuid();
+        for (var i = 0; i < 5; i++)
+        {
+            rig.Finished.Add(new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":true}", null, null));
+        }
+
+        await rig.Build(new QueueConsumerOptions { MaxOutcomesPerCycle = 2, MaxEngineChecksPerCycle = 3 }).RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(2, rig.Completed.Count);
+        Assert.Equal(new[] { 2 }, rig.FinishedMaxima);
+        Assert.Equal(new[] { 3 }, rig.EngineCheckMaxima);
+    }
+
+    /// <summary>The start seam answers "already started" with another run id than the one reserved: the audit row names the LINK's reserved run id, never the seam's.</summary>
+    [Fact]
+    public async Task AlreadyStarted_AuditsTheLinksReservedRunId()
+    {
+        var (rig, _, _) = OneTrigger(1, 1);
+        var earlier = Guid.NewGuid();
+        rig.StartResult = _ => new TriggeredRunStartResult(earlier, true);
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        var started = Assert.Single(rig.Audit, a => a.Event == QueueItemEvent.RunStarted);
+        Assert.Equal(rig.Starts[0].ReservedRunId, started.RunId);
+        Assert.NotEqual(earlier, started.RunId);
+    }
+
+    /// <summary>The options are validated at startup: a zero payload size, one above the run-input limit, a stale threshold under two minutes and a zero per-cycle maximum are each refused; the defaults are valid.</summary>
+    [Theory]
+    [InlineData("MaxPayloadBytes", 0)]
+    [InlineData("MaxPayloadBytes", QueueConsumerOptions.MaxPayloadBytesCeiling + 1)]
+    [InlineData("StaleClaimThreshold", 119)]
+    [InlineData("MaxStartsPerTriggerPerCycle", 0)]
+    [InlineData("MaxOutcomesPerCycle", 0)]
+    [InlineData("MaxEngineChecksPerCycle", -1)]
+    public void Options_AreValidated(string property, int value)
+    {
+        Assert.Empty(new QueueConsumerOptions().Validate());
+        var options = new QueueConsumerOptions();
+        if (property == "StaleClaimThreshold")
+        {
+            options.StaleClaimThreshold = TimeSpan.FromSeconds(value);
+        }
+        else
+        {
+            typeof(QueueConsumerOptions).GetProperty(property)!.SetValue(options, value);
+        }
+
+        Assert.NotEmpty(options.Validate());
+    }
+
+    /// <summary>The boundary values are accepted.</summary>
+    [Fact]
+    public void Options_BoundaryValuesAreAccepted()
+    {
+        Assert.Empty(new QueueConsumerOptions { MaxPayloadBytes = 1, StaleClaimThreshold = TimeSpan.FromMinutes(2), MaxStartsPerTriggerPerCycle = 1, MaxOutcomesPerCycle = 1, MaxEngineChecksPerCycle = 1 }.Validate());
+        Assert.Empty(new QueueConsumerOptions { MaxPayloadBytes = QueueConsumerOptions.MaxPayloadBytesCeiling }.Validate());
+    }
+
+    /// <summary>Registering the consumer with an invalid configured value fails at startup (not at the first cycle), naming the problem; a valid configuration registers.</summary>
+    [Fact]
+    public void AddQueueConsumer_RefusesInvalidOptionsAtStartup()
+    {
+        static Microsoft.Extensions.Configuration.IConfiguration Config(string key, string value) => new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Gateway"] = "Server=.;Database=x;Integrated Security=true",
+                [$"BackgroundServices:QueueConsumer:{key}"] = value,
+            }).Build();
+
+        var ex = Assert.Throws<InvalidOperationException>(() => new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddQueueConsumer(Config("StaleClaimThreshold", "00:00:30")));
+        Assert.Contains("StaleClaimThreshold", ex.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddQueueConsumer(Config("MaxStartsPerTriggerPerCycle", "0")));
+        Assert.Throws<InvalidOperationException>(() => new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddQueueConsumer(Config("MaxPayloadBytes", "99999999")));
+        new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddQueueConsumer(Config("MaxPayloadBytes", "1000"));
     }
 }
