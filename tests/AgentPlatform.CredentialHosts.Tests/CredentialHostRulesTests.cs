@@ -176,6 +176,24 @@ public sealed class CredentialHostRulesTests
         Assert.Equal(CredentialHostOutcome.Refuse, decision.Outcome);
     }
 
+    /// <summary>
+    /// WS-F01: the Relational rules apply whatever the spelling of the target type, so a caller sending "relational" or "RELATIONAL" cannot reach the HTTP legacy allow.
+    /// </summary>
+    /// <param name="targetType">The target type spelling.</param>
+    [Theory]
+    [InlineData("relational")]
+    [InlineData("RELATIONAL")]
+    [InlineData("rElAtIoNaL")]
+    public void UnboundRelationalScope_AnySpelling_IsRefused(string targetType)
+    {
+        var query = new CredentialHostQuery(Tenant, targetType, "db-read", CredentialHostNormalizer.FromServer("db1.example.test", 1433).Value!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall);
+
+        var decision = CredentialHostRules.Decide(query, null);
+
+        Assert.False(decision.MayDeliver);
+        Assert.Equal(CredentialHostRefusal.NoListNotPermitted, decision.Refusal);
+    }
+
     /// <summary>WB-F02: the "no allowed hosts" warning of an unbound Relational scope says nothing can use it (no legacy wording); an HTTP scope keeps its wording; a bound scope has none.</summary>
     [Fact]
     public void UnboundRelationalScope_WarningSaysNothingIsSentWithoutAList()

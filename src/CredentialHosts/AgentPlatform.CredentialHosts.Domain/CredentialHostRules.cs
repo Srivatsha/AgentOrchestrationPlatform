@@ -125,7 +125,7 @@ public static class CredentialHostRules
             return CredentialHostDecision.Refuse(CredentialHostRefusal.NoListDraft);
         }
 
-        return query.TargetType == CredentialHostNormalizer.RelationalTargetType || query.Purpose is CredentialHostPurpose.BrowserSecureText or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest
+        return string.Equals(query.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.OrdinalIgnoreCase) || query.Purpose is CredentialHostPurpose.BrowserSecureText or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest
             ? CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted)
             : CredentialHostDecision.LegacyAllow;
     }

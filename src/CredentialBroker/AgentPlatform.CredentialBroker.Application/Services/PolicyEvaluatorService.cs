@@ -153,7 +153,7 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
         var tenant = request.Caller.TenantId.Value;
         if (request.ConnectionId is not { } connectionId)
         {
-            if (string.Equals(request.Scope.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.Ordinal))
+            if (string.Equals(request.Scope.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.OrdinalIgnoreCase))
             {
                 return (Deny(CredentialDenyReason.HostBindingRequired, "A relational credential is only issued for a named connection.", "BindingRequired"), null, null);
             }
