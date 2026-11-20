@@ -16,5 +16,5 @@ public sealed class AllowAllOutboundUrlPolicy : IOutboundUrlAllowlistPolicy
     public Task ValidateUrlAsync(Uri targetUrl, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Always succeeds, returning a fixed placeholder address (never actually connected to in these tests, since the HTTP client's handler is a fake).</summary>
-    public Task<IPAddress> ResolveValidatedAddressAsync(string host, CancellationToken ct) => Task.FromResult(IPAddress.Loopback);
+    public Task<IPAddress> ResolveValidatedAddressAsync(string host, int port, CancellationToken ct) => Task.FromResult(IPAddress.Loopback);
 }

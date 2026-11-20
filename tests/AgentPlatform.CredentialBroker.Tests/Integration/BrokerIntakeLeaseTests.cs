@@ -79,8 +79,9 @@ VALUES (@I, @T, @P, @C, @N, @St, CASE WHEN @St = N'Paused' THEN N'TEST' END, N'I
     /// <param name="revisionStatus">Draft (default) or Active.</param>
     /// <param name="jobStatus">Running (default: claimed) or Pending.</param>
     /// <param name="archived">True to archive the connection.</param>
+    /// <param name="submitted">True (default) to put a Draft revision to a second person first (a Pending submission): a Draft is leased a credential only after submission.</param>
     /// <returns>The job id.</returns>
-    public static async Task<Guid> SeedJobAsync(Guid tenantId, string snapshotServer = "imap.example.test", string? detailsServer = null, string revisionStatus = "Draft", string jobStatus = "Running", bool archived = false)
+    public static async Task<Guid> SeedJobAsync(Guid tenantId, string snapshotServer = "imap.example.test", string? detailsServer = null, string revisionStatus = "Draft", string jobStatus = "Running", bool archived = false, bool submitted = true)
     {
         var definitionId = Guid.NewGuid();
         var connectionId = Guid.NewGuid();
@@ -100,6 +101,12 @@ VALUES (@I, @T, @P, @C, @N, @St, CASE WHEN @St = N'Paused' THEN N'TEST' END, N'I
         {
             await Exec(connection, "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @C, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R; UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @Conn;",
                 ("@R", revisionId), ("@C", CheckerUserId), ("@Conn", connectionId));
+        }
+
+        if (revisionStatus == "Draft" && submitted)
+        {
+            await Exec(connection, "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U);",
+                ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@U", DevUserId));
         }
 
         await Exec(connection, @"INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, Status, ClaimedAt, ClaimedBy, Protocol, ServerName, Port, SecurityMode)
@@ -167,7 +174,7 @@ VALUES (@J, @T, @C, @R, N'Test', @U, @St, CASE WHEN @St = N'Running' THEN SYSUTC
 /// <summary>Hosts the Broker with a Development vault holding a mailbox login for three tenants; the intake cycle TTL is configured at 30 minutes to prove the clamp.</summary>
 public sealed class IntakeLeaseFixture : IAsyncLifetime
 {
-    /// <summary>A tenant whose scope is bound with imap.example.test:993 listed.</summary>
+    /// <summary>A tenant (formerly the one with imap.example.test listed; no list exists any more).</summary>
     public SeededRun Listed { get; private set; } = default!;
 
     /// <summary>A tenant whose scope is NOT bound.</summary>
@@ -265,22 +272,26 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
         Assert.NotNull(Assert.Single(await IntakeLeaseData.LeasesAsync(cycle)).RevokedAt);
     }
 
-    /// <summary>EI-C05: an UNBOUND scope is refused even for an Active revision (no legacy allow for the new MailboxIntake purpose).</summary>
+    /// <summary>Owner decision 2026-11-20: there is no list to be on. A tenant with no list and no setting is granted for its Active revision's own destination, and the lease names exactly that destination.</summary>
     [Fact]
-    public async Task UnboundScope_Denied()
+    public async Task ActiveRevision_GrantedForItsOwnDestination_WithNoList()
     {
         var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Unbound.TenantId);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeAsync(_f.Unbound.TenantId, cycle)).StatusCode);
-        Assert.Empty(await IntakeLeaseData.LeasesAsync(cycle));
+        var response = await ProbeAsync(_f.Unbound.TenantId, cycle);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
     }
 
-    /// <summary>EI-C05: a server that the bound scope does not list is refused.</summary>
+    /// <summary>The destination is the Active revision's own details, whatever the server is: the lease names it, never anything from the request.</summary>
     [Fact]
-    public async Task UnlistedHost_Denied()
+    public async Task ApprovedDestination_IsTheRevisionsOwn()
     {
-        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId, server: "attacker.example.test");
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeAsync(_f.Listed.TenantId, cycle)).StatusCode);
-        Assert.Empty(await IntakeLeaseData.LeasesAsync(cycle));
+        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Unbound.TenantId, server: "mail.other.example.test");
+        var response = await ProbeAsync(_f.Unbound.TenantId, cycle);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("mail.other.example.test", body.RootElement.GetProperty("approvedServer").GetString());
     }
 
     /// <summary>EI-C05: unknown, foreign, stale (older than two minutes), finished, and stopped-intake cycles get ONE identical denial.</summary>
@@ -324,7 +335,7 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
         Assert.Equal(TimeSpan.FromMinutes(10), lease.ExpiresAt - lease.IssuedAt);
     }
 
-    /// <summary>EI-R01: a mailbox job whose snapshot server is listed is granted, and the lease's approved destination is the job's snapshot (server and port).</summary>
+    /// <summary>EI-R01: a submitted Draft mailbox job whose snapshot equals the revision's details is granted, and the lease's approved destination is the job's snapshot (server and port).</summary>
     [Fact]
     public async Task MailboxJob_Granted_ApprovedDestinationIsSnapshot()
     {
@@ -337,26 +348,22 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
         Assert.Single(await IntakeLeaseData.JobLeasesAsync(job));
     }
 
-    /// <summary>EI-R01 edit race (Broker side): the Draft details were changed after the job was requested. (a) Snapshot listed, details now an unlisted host: the Broker
-    /// decides on the snapshot and approves the SNAPSHOT server, never the edited one. (b) Snapshot unlisted, details now listed: refused, no lease.</summary>
+    /// <summary>EI-R01 edit race (Broker side): the Draft details were changed after the job was requested, so the job's snapshot is no longer the revision's destination. The binding rule decides
+    /// on the revision row: a snapshot that differs from the revision's current details is refused in BOTH directions (DestinationMismatch), and no lease is issued.</summary>
     [Fact]
-    public async Task MailboxJob_EditRace_BrokerDecidesOnSnapshot()
+    public async Task MailboxJob_EditRace_SnapshotDifferingFromTheRevisionIsRefused()
     {
-        var listedSnapshot = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "imap.example.test", detailsServer: "attacker.example.test");
-        var granted = await JobProbeAsync(_f.Listed.TenantId, listedSnapshot);
-        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
-        using (var body = JsonDocument.Parse(await granted.Content.ReadAsStringAsync()))
-        {
-            Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
-        }
+        var snapshotOld = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "imap.example.test", detailsServer: "attacker.example.test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Listed.TenantId, snapshotOld)).StatusCode);
+        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(snapshotOld));
 
-        var unlistedSnapshot = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "attacker.example.test", detailsServer: "imap.example.test");
-        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Listed.TenantId, unlistedSnapshot)).StatusCode);
-        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(unlistedSnapshot));
+        var snapshotAttacker = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "attacker.example.test", detailsServer: "imap.example.test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Listed.TenantId, snapshotAttacker)).StatusCode);
+        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(snapshotAttacker));
     }
 
     /// <summary>EI-R07: mailboxJobId refusals: another tenant's job, a job not Running (Pending), and a job of an archived connection get ONE identical denial; a Draft job
-    /// on a scope with no allowed-hosts list is refused too (Draft needs a listed host). None gets a lease.</summary>
+    /// that was not submitted for approval is refused too (D1). None gets a lease.</summary>
     [Fact]
     public async Task MailboxJob_Refusals()
     {
@@ -375,7 +382,7 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
 
         Assert.Single(texts.Distinct());
 
-        var draftNoList = await IntakeLeaseData.SeedJobAsync(_f.Unbound.TenantId);
+        var draftNoList = await IntakeLeaseData.SeedJobAsync(_f.Unbound.TenantId, submitted: false);
         Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Unbound.TenantId, draftNoList)).StatusCode);
         Assert.Empty(await IntakeLeaseData.JobLeasesAsync(draftNoList));
     }

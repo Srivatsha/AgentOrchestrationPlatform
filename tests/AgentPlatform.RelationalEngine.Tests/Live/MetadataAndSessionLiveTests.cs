@@ -375,7 +375,7 @@ public sealed class MetadataAndSessionLiveTests
     public async Task IntegratedLoginIsRefusedByTheAdapterOutsideDevelopment()
     {
         var resolver = new CountingResolver(_ => new[] { System.Net.IPAddress.Loopback });
-        var production = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "db.example.test" } }, "Production");
+        var production = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Production");
         using var integrated = DatabaseLogin.IntegratedSecurity();
         var details = new ConnectionDetails("db.example.test", 1433, "d", EncryptMode.Mandatory, false, true);
 

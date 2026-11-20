@@ -420,7 +420,7 @@ public sealed class RelationalJobTests
             "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J; UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Failed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'LOGIN_REFUSED' WHERE JobId = @J;",
             ("@J", job.JobId));
         var decision = decisionName == "Allowed"
-            ? AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Allowed(Guid.NewGuid())
+            ? AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Allowed
             : AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Refuse(Enum.Parse<AgentPlatform.CredentialHosts.Domain.CredentialHostRefusal>(decisionName));
         var policy = new ScriptedHostPolicy(decision);
         var guard = GuardFor(maker.TenantId, maker.UserId, ConnectionWizardSupport.MakerCodes);

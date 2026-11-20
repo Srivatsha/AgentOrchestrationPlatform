@@ -190,14 +190,14 @@ public sealed class DemoLabProofTests
                 new AgentPlatform.AgentCatalog.Application.Connectors.ConnectionDetail(
                     pinned.Connection with { ConnectionId = seed.ConnectionId, ActiveRevisionId = revision }, new[] { pinned.Revisions[0] with { ConnectionId = seed.ConnectionId, RevisionId = revision } });
             engine.Definitions.Versions[(seed.TenantId, engine.DefinitionVersionId)] = engine.Definitions.Versions[(engine.TenantA, engine.DefinitionVersionId)];
-            var policy = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost" } }, "Development");
+            var policy = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Development");
             var logins = new TestSqlLoginSource(() => DatabaseLogin.SqlPassword(LabReader, password, "lab-1"));
             var provider = new SqlServerRelationalProvider();
             var registry = new RelationalProviderRegistry(new IRelationalProvider[] { provider });
             var resolver = new RelationalConnectionResolver(realDetails, logins, policy);
             var runtime = new RelationalToolRuntime(
                 engine.Definitions, engine.Connections, registry, new AllowListStatementValidator(), resolver, engine.Sink, engine.Recorder, engine.Attribution,
-                new ConnectionConcurrencyLimiter(4, TimeSpan.FromSeconds(1)), Options.Create(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost" } }),
+                new ConnectionConcurrencyLimiter(4, TimeSpan.FromSeconds(1)), Options.Create(new RelationalEngineOptions()),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<RelationalToolRuntime>.Instance);
 
             var query = await runtime.RunAsync(engine.Call("po_lines_receipts", JsonSerializer.Serialize(new { po = poNumber }), tenant: seed.TenantId, connection: seed.ConnectionId), default);

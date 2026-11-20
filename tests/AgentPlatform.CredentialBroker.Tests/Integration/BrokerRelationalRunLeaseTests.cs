@@ -110,7 +110,7 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
         return rows;
     }
 
-    /// <summary>WB-F01(b): a listed server on an Active relational connection is leased; the response names the approved server and port, the lease row exists, and the grant is audited as Listed with no secret.</summary>
+    /// <summary>WB-F01(b): an Active relational connection is leased for its own server and port; the response names the approved server and port, the lease row exists, and the grant is audited as Bound with no secret.</summary>
     [Fact]
     public async Task ListedServer_Granted_ReturnsTheDecidedServer()
     {
@@ -125,12 +125,12 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
         Assert.Equal(1433, body.RootElement.GetProperty("approvedPort").GetInt32());
         Assert.Equal(1, await BrokerTestData.CountLeasesAsync(run));
         var audit = Assert.Single(await AuditAsync(run), a => a.EventType == "broker.lease.granted");
-        Assert.Equal("Listed", audit.HostPolicy);
+        Assert.Equal("Bound", audit.HostPolicy);
     }
 
     /// <summary>
-    /// QA-B03 + WB-F02: a foreign tenant's connection, an unknown connection, a connection whose Active revision is not Relational, and an UNBOUND scope are each denied with the SAME fixed body, nothing is
-    /// leased for any of them, and each denial is audited with its own reason (ConnectionScopeMismatch three times, HostNotAllowed with NoListNotPermitted for the unbound scope).
+    /// QA-B03 + WB-F02: a foreign tenant's connection, an unknown connection, and a connection whose Active revision is not Relational are each denied with the SAME fixed body, nothing is
+    /// leased for any of them, and each denial is audited as ConnectionScopeMismatch.
     /// </summary>
     [Fact]
     public async Task ForeignUnknownNonRelationalAndUnbound_DeniedIdentically_AndAudited()
@@ -138,22 +138,19 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
         var foreignConnection = await ActiveRelationalConnectionAsync(_f.Other.TenantId);
         var httpTest = await ProbeTestData.SeedTestAsync(_f.Listed.TenantId, revisionStatus: "Active");
         var nonRelational = await HostBindingData.ActivateConnectionAsync(httpTest);
-        var unboundConnection = await ActiveRelationalConnectionAsync(_f.Unbound.TenantId);
         var runs = new[]
         {
             await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running"),
             await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running"),
             await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running"),
-            await BrokerTestData.SeedAnotherRunAsync(_f.Unbound, "Running"),
         };
 
         var foreign = await LeaseAsync(_f.Listed, runs[0], foreignConnection);
         var unknown = await LeaseAsync(_f.Listed, runs[1], Guid.NewGuid());
         var http = await LeaseAsync(_f.Listed, runs[2], nonRelational);
-        var unbound = await LeaseAsync(_f.Unbound, runs[3], unboundConnection);
 
         var bodies = new List<string>();
-        foreach (var response in new[] { foreign, unknown, http, unbound })
+        foreach (var response in new[] { foreign, unknown, http })
         {
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
             using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -171,10 +168,9 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
             Assert.Contains(await AuditAsync(runs[i]), a => a is { EventType: "broker.lease.denied", Reason: "ConnectionScopeMismatch" });
         }
 
-        Assert.Contains(await AuditAsync(runs[3]), a => a is { EventType: "broker.lease.denied", Reason: "HostNotAllowed", HostPolicy: "NoListNotPermitted" });
     }
 
-    /// <summary>WB-F02: a Relational lease request that names no connection is refused HostBindingRequired, for a scope with a list and for a scope without one (a SQL login is only ever issued for a named connection).</summary>
+    /// <summary>WB-F02 kept by decision D2: a Relational lease request that names no connection is refused HostBindingRequired, whether or not a connection uses the scope (a SQL login is only ever issued for a named connection).</summary>
     [Fact]
     public async Task RelationalRequest_WithoutConnection_Refused()
     {
@@ -191,17 +187,18 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
         Assert.Contains(await AuditAsync(unboundRun), a => a is { EventType: "broker.lease.denied", Reason: "HostBindingRequired" });
     }
 
-    /// <summary>An Active relational connection whose server is NOT on the bound list is denied (HostNotAllowed, hostPolicy HostNotListed) and nothing is leased.</summary>
+    /// <summary>Whatever the server is (private, intranet or public), an Active relational connection is leased for its OWN server and port only: the lease names that server, and there is no list to be on.</summary>
     [Fact]
-    public async Task UnlistedServer_Denied()
+    public async Task AnyServer_IsLeasedForItsOwnDestination()
     {
         var run = await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running");
         var connection = await ActiveRelationalConnectionAsync(_f.Listed.TenantId, "other.example.test");
 
         var response = await LeaseAsync(_f.Listed, run, connection);
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Equal(0, await BrokerTestData.CountLeasesAsync(run));
-        Assert.Contains(await AuditAsync(run), a => a is { EventType: "broker.lease.denied", Reason: "HostNotAllowed", HostPolicy: "HostNotListed" });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("other.example.test", body.RootElement.GetProperty("approvedServer").GetString());
+        Assert.Equal(1, await BrokerTestData.CountLeasesAsync(run));
     }
 }

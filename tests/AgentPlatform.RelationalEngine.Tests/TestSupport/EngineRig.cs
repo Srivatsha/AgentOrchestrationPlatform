@@ -100,7 +100,7 @@ public sealed class EngineRig
     /// <param name="provider">Whether the provider registered with the engine is operational.</param>
     public EngineRig(string environment = "Production", string? manifest = null, Action<RelationalEngineOptions>? configure = null, bool provider = true)
     {
-        var options = new RelationalEngineOptions { AllowedServers = new List<string> { "dbhost" } };
+        var options = new RelationalEngineOptions();
         configure?.Invoke(options);
         Provider.IsOperational = provider;
         Policy = new DatabaseTargetPolicy(options, environment);

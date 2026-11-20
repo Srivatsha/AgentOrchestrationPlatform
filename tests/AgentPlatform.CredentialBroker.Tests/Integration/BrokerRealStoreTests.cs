@@ -42,7 +42,7 @@ public sealed class BrokerRealStoreTests
     private static PolicyEvaluatorService Evaluator(CredentialBrokerDbContext db)
     {
         var hosts = new AgentPlatform.CredentialHosts.Application.CredentialHostPolicy(
-            new AgentPlatform.CredentialHosts.Infrastructure.SqlCredentialHostListReader(() => TestDatabase.ConnectionString(), NullLogger<AgentPlatform.CredentialHosts.Infrastructure.SqlCredentialHostListReader>.Instance),
+            new AgentPlatform.CredentialHosts.Infrastructure.SqlRevisionBindingReader(() => TestDatabase.ConnectionString(), NullLogger<AgentPlatform.CredentialHosts.Infrastructure.SqlRevisionBindingReader>.Instance),
             NullLogger<AgentPlatform.CredentialHosts.Application.CredentialHostPolicy>.Instance);
         return new(new EfRunHistoryReader(db), new EfCredentialScopeAuthorizationReader(db), new EfTenantCredentialQuotaReader(db), hosts, hosts, new EfRunLeaseConnectionReader(db), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
     }

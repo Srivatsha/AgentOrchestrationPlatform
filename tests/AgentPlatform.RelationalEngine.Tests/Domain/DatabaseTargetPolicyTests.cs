@@ -1,6 +1,7 @@
 // File: DatabaseTargetPolicyTests.cs
-// The pure target and details rules (threat model R30, R31, R33, R34): operator allow-list deny by default, always-refused ranges, loopback only in
-// Development, TLS policy by environment, shape rules for server, port and database, and the single-resolution rule (every resolved address must pass).
+// The pure target and details rules (threat model R30, R31, R33, R34) after the owner decision of 2026-11-20 (no operator server or port lists): the always-refused ranges, loopback only
+// in Development, private and intranet servers allowed, the platform's own endpoints refused, TLS policy by environment, shape rules for server, port and database, and the
+// single-resolution rule (every resolved address must pass). There is no setting that changes any of these answers.
 
 using System.Net;
 using AgentPlatform.RelationalEngine.Domain;
@@ -11,24 +12,27 @@ namespace AgentPlatform.RelationalEngine.Tests.Domain;
 /// <summary>DatabaseTargetPolicy rules.</summary>
 public sealed class DatabaseTargetPolicyTests
 {
-    private static DatabaseTargetPolicy Policy(string environment = "Production", params string[] servers) =>
-        new(new RelationalEngineOptions { AllowedServers = servers.ToList(), PlatformEndpoints = new List<string> { "platformsql:1433" } }, environment);
+    private static DatabaseTargetPolicy Policy(string environment = "Production") =>
+        new(new RelationalEngineOptions { PlatformEndpoints = new List<string> { "platformsql:1433" } }, environment);
 
     private static ConnectionDetails Details(string server, int port = 1433, string database = "Erp", EncryptMode encrypt = EncryptMode.Mandatory, bool trust = false) =>
         new(server, port, database, encrypt, trust, true);
 
-    /// <summary>An empty allow-list means nothing is allowed (deny by default, E2).</summary>
-    [Fact]
-    public void EmptyAllowListRefusesEverything() =>
-        Assert.Equal(RelationalErrorCodes.ServerNotAllowed, Policy().CheckDetails(Details("dbhost")));
-
-    /// <summary>A listed host and the default port are accepted; names compare case-insensitively.</summary>
+    /// <summary>There is no list: an ordinary, private or intranet server and any valid port are accepted in every environment.</summary>
     [Theory]
-    [InlineData("dbhost")]
-    [InlineData("DBHOST")]
-    public void ListedHostIsAllowed(string host) => Assert.Null(Policy("Production", "dbhost").CheckDetails(Details(host)));
+    [InlineData("dbhost", 1433)]
+    [InlineData("DBHOST", 14330)]
+    [InlineData("erp-sql.corp.example.com", 1433)]
+    [InlineData("10.20.5.6", 1433)]
+    [InlineData("192.168.1.10", 6633)]
+    [InlineData("203.0.113.9", 1433)]
+    public void AnyOrdinaryServerIsAccepted(string host, int port)
+    {
+        Assert.Null(Policy("Production").CheckDetails(Details(host, port)));
+        Assert.Null(Policy("Development").CheckDetails(Details(host, port)));
+    }
 
-    /// <summary>Metadata and link-local addresses are refused even when listed (R30).</summary>
+    /// <summary>Metadata and link-local addresses are refused in every environment (R30).</summary>
     [Theory]
     [InlineData("169.254.169.254")]
     [InlineData("fe80::1")]
@@ -38,72 +42,74 @@ public sealed class DatabaseTargetPolicyTests
     [InlineData("::")]
     [InlineData("224.0.0.1")]
     [InlineData("255.255.255.255")]
-    public void AlwaysRefusedAddresses_AreRefusedEvenWhenListed(string address) =>
-        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("Production", address).CheckDetails(Details(address)));
+    public void AlwaysRefusedAddresses_AreRefusedInEveryEnvironment(string address)
+    {
+        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("Production").CheckDetails(Details(address)));
+        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("Development").CheckDetails(Details(address)));
+    }
 
-    /// <summary>A name that resolves to a metadata address is refused at connect even though the name is listed; one bad answer refuses the host (R30, R31).</summary>
+    /// <summary>A name that resolves to a metadata address is refused at connect; one bad answer refuses the host (R30, R31); private answers pass.</summary>
     [Fact]
     public void ResolvedAddressesAreAllChecked()
     {
-        var policy = Policy("Production", "dbhost");
+        var policy = Policy("Production");
         var details = Details("dbhost");
 
         Assert.Null(policy.CheckResolved(details, new[] { IPAddress.Parse("10.1.2.3") }));
         Assert.Equal(RelationalErrorCodes.AddressNotAllowed, policy.CheckResolved(details, new[] { IPAddress.Parse("10.1.2.3"), IPAddress.Parse("169.254.169.254") }));
         Assert.Equal(RelationalErrorCodes.AddressNotAllowed, policy.CheckResolved(details, new[] { IPAddress.Parse("::ffff:169.254.169.254") }));
+        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, policy.CheckResolved(details, new[] { IPAddress.Parse("10.1.2.3"), IPAddress.Parse("127.0.0.1") }));
         Assert.Equal(RelationalErrorCodes.DnsFailed, policy.CheckResolved(details, Array.Empty<IPAddress>()));
+        Assert.Null(Policy("Development").CheckResolved(details, new[] { IPAddress.Parse("127.0.0.1"), IPAddress.Parse("::1") }));
     }
 
-    /// <summary>A host allowed only by CIDR range needs every resolved address inside it.</summary>
-    [Fact]
-    public void RangeAllowedHostNeedsAllAddressesInRange()
-    {
-        var policy = Policy("Production", "10.20.0.0/16", "dbhost2");
-        var rangeHost = Details("10.20.5.6");
-
-        Assert.Null(policy.CheckDetails(rangeHost));
-        Assert.Equal(RelationalErrorCodes.ServerNotAllowed, policy.CheckDetails(Details("10.21.5.6")));
-        Assert.Null(policy.CheckResolved(rangeHost, new[] { IPAddress.Parse("10.20.5.6") }));
-        Assert.Equal(RelationalErrorCodes.ServerNotAllowed, policy.CheckResolved(Details("unlisted"), new[] { IPAddress.Parse("10.99.0.1") }));
-    }
-
-    /// <summary>Loopback is refused outside Development, even when listed, and allowed in Development when listed (R30).</summary>
+    /// <summary>Loopback is refused outside exactly Development and allowed in it (R30, D3): names and literals.</summary>
     [Theory]
     [InlineData("localhost")]
     [InlineData("127.0.0.1")]
     [InlineData("::1")]
     public void LoopbackOnlyInDevelopment(string host)
     {
-        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("Production", host).CheckDetails(Details(host)));
-        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("development", host).CheckDetails(Details(host)));
-        Assert.Null(Policy("Development", host).CheckDetails(Details(host, encrypt: EncryptMode.Mandatory)));
+        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("Production").CheckDetails(Details(host)));
+        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("Staging").CheckDetails(Details(host)));
+        Assert.Equal(RelationalErrorCodes.AddressNotAllowed, Policy("development").CheckDetails(Details(host)));
+        Assert.Null(Policy("Development").CheckDetails(Details(host, encrypt: EncryptMode.Mandatory)));
     }
 
-    /// <summary>Only the allow-listed ports are accepted; 1434 (SQL Browser) and anything unlisted is refused (R31).</summary>
+    /// <summary>The owner's path: a local SQL Server on localhost, port 1433, named instance, in Development, with no list and no setting.</summary>
+    [Fact]
+    public void LocalhostSriInstance_OnPort1433_InDevelopment() =>
+        Assert.Null(Policy("Development").CheckDetails(Details(@"localhost\SRI", 1433)));
+
+    /// <summary>Ports outside 1 to 65535 are refused by shape; every valid port is accepted (there is no port list).</summary>
+    /// <param name="port">The port.</param>
     [Theory]
-    [InlineData(1434)]
-    [InlineData(22)]
     [InlineData(0)]
     [InlineData(70000)]
-    public void PortsAreAllowListed(int port) => Assert.Equal(RelationalErrorCodes.ServerNotAllowed, Policy("Production", "dbhost").CheckDetails(Details("dbhost", port)));
+    [InlineData(-1)]
+    public void PortShape(int port) => Assert.Equal(RelationalErrorCodes.ServerNotAllowed, Policy("Production").CheckDetails(Details("dbhost", port)));
 
-    /// <summary>The platform's own database endpoint is refused whatever the list says (R30).</summary>
+    /// <summary>The platform's own database endpoint is refused (R30), by host and port; the same host on another port is not the platform's endpoint.</summary>
     [Fact]
-    public void PlatformOwnEndpointIsRefused() =>
-        Assert.Equal(RelationalErrorCodes.ServerNotAllowed, Policy("Production", "platformsql").CheckDetails(Details("platformsql")));
+    public void PlatformOwnEndpointIsRefused()
+    {
+        Assert.Equal(RelationalErrorCodes.ServerNotAllowed, Policy("Production").CheckDetails(Details("platformsql")));
+        Assert.Null(Policy("Production").CheckDetails(Details("platformsql", 14330)));
+    }
 
     /// <summary>Optional encryption and TrustServerCertificate are refused outside Development and allowed in it (R34).</summary>
     [Fact]
     public void TlsPolicyByEnvironment()
     {
-        Assert.Equal(RelationalErrorCodes.TlsNotAllowed, Policy("Production", "dbhost").CheckDetails(Details("dbhost", encrypt: EncryptMode.Optional)));
-        Assert.Equal(RelationalErrorCodes.TlsNotAllowed, Policy("Production", "dbhost").CheckDetails(Details("dbhost", trust: true)));
-        Assert.Null(Policy("Production", "dbhost").CheckDetails(Details("dbhost", encrypt: EncryptMode.Strict)));
-        Assert.Null(Policy("Development", "dbhost").CheckDetails(Details("dbhost", encrypt: EncryptMode.Optional, trust: true)));
-        Assert.Equal(RelationalErrorCodes.TlsNotAllowed, Policy("Development", "dbhost").CheckDetails(Details("dbhost", encrypt: (EncryptMode)9)));
+        Assert.Equal(RelationalErrorCodes.TlsNotAllowed, Policy("Production").CheckDetails(Details("dbhost", encrypt: EncryptMode.Optional)));
+        Assert.Equal(RelationalErrorCodes.TlsNotAllowed, Policy("Production").CheckDetails(Details("dbhost", trust: true)));
+        Assert.Null(Policy("Production").CheckDetails(Details("dbhost", encrypt: EncryptMode.Strict)));
+        Assert.Null(Policy("Development").CheckDetails(Details("dbhost", encrypt: EncryptMode.Optional, trust: true)));
+        Assert.Equal(RelationalErrorCodes.TlsNotAllowed, Policy("Development").CheckDetails(Details("dbhost", encrypt: (EncryptMode)9)));
     }
 
     /// <summary>Connection-string keyword injection through the server or database text is refused by shape (R33).</summary>
+    /// <param name="server">The hostile server text.</param>
     [Theory]
     [InlineData("h;Database=master")]
     [InlineData("h;Failover Partner=x")]
@@ -115,14 +121,10 @@ public sealed class DatabaseTargetPolicyTests
     [InlineData("tcp:h")]
     [InlineData("")]
     [InlineData("-h")]
-    public void ServerKeywordInjectionIsRefused(string server)
-    {
-        var all = Policy("Production", server, "h", "h;Database=master");
-
-        Assert.NotNull(all.CheckDetails(Details(server)));
-    }
+    public void ServerKeywordInjectionIsRefused(string server) => Assert.NotNull(Policy("Production").CheckDetails(Details(server)));
 
     /// <summary>Hostile database names are refused by shape (R33).</summary>
+    /// <param name="database">The hostile database name.</param>
     [Theory]
     [InlineData("a;b")]
     [InlineData("a]b")]
@@ -130,20 +132,20 @@ public sealed class DatabaseTargetPolicyTests
     [InlineData("a\"b")]
     [InlineData("a\u0000b")]
     [InlineData("")]
-    public void DatabaseNameShape(string database) => Assert.Equal(RelationalErrorCodes.ServerNotAllowed, Policy("Production", "dbhost").CheckDetails(Details("dbhost", database: database)));
+    public void DatabaseNameShape(string database) => Assert.Equal(RelationalErrorCodes.ServerNotAllowed, Policy("Production").CheckDetails(Details("dbhost", database: database)));
 
     /// <summary>A named instance (host\instance) is accepted only in Development (R31, R33).</summary>
     [Fact]
     public void NamedInstanceOnlyInDevelopment()
     {
-        Assert.NotNull(Policy("Production", "dbhost").CheckDetails(Details(@"dbhost\SRI")));
-        Assert.Null(Policy("Development", "dbhost").CheckDetails(Details(@"dbhost\SRI")));
+        Assert.NotNull(Policy("Production").CheckDetails(Details(@"dbhost\SRI")));
+        Assert.Null(Policy("Development").CheckDetails(Details(@"dbhost\SRI")));
     }
 
     /// <summary>A hostile instance suffix is refused even in Development.</summary>
     [Fact]
     public void InstanceSuffixInjectionIsRefusedInDevelopment() =>
-        Assert.NotNull(Policy("Development", "dbhost").CheckDetails(Details(@"dbhost\SRI;Database=master")));
+        Assert.NotNull(Policy("Development").CheckDetails(Details(@"dbhost\SRI;Database=master")));
 
     /// <summary>The configured ceilings can only be lowered (R19, R21, R23).</summary>
     [Fact]

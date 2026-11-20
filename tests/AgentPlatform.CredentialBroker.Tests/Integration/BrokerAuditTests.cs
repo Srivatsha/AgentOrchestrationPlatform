@@ -350,7 +350,7 @@ public sealed class BrokerAuditTests : IClassFixture<BrokerAuditFixture>
         Assert.Equal("http://127.0.0.1:8443/credentials", row["CalledEndpoint"]);
         Assert.False(string.IsNullOrWhiteSpace((string?)row["CorrelationId"]));
         // build-connection-wizard: a run lease with no connection on a scope with no list is audited with the host policy it was granted under.
-        Assert.Equal("{\"hostPolicy\":\"NoListLegacyAllow\"}", row["Attributes"]);
+        Assert.Equal("{\"hostPolicy\":\"Unbound\"}", row["Attributes"]);
         Assert.Equal(32, ((byte[])row["Hash"]!).Length);
 
         var sequence = (long)row["Sequence"]!;

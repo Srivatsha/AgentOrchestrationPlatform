@@ -179,7 +179,7 @@ public sealed class RelationalToolRuntimeTests
         var runtime = new AgentPlatform.RelationalEngine.Infrastructure.Runtime.RelationalToolRuntime(
             rig.Definitions, rig.Connections, new RelationalProviderRegistry(new[] { rig.Provider }), new AgentPlatform.RelationalEngine.Application.Validation.FailClosedStatementValidator(), closed, rig.Sink, rig.Recorder,
             rig.Attribution, new AgentPlatform.RelationalEngine.Application.Execution.ConnectionConcurrencyLimiter(4, TimeSpan.FromMilliseconds(100)),
-            Microsoft.Extensions.Options.Options.Create(new RelationalEngineOptions { AllowedServers = new List<string> { "dbhost" } }), Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentPlatform.RelationalEngine.Infrastructure.Runtime.RelationalToolRuntime>.Instance);
+            Microsoft.Extensions.Options.Options.Create(new RelationalEngineOptions()), Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentPlatform.RelationalEngine.Infrastructure.Runtime.RelationalToolRuntime>.Instance);
 
         var query = await runtime.RunAsync(rig.Call(), default);
         rig.Provider.OnRead = _ => EngineRig.Rows(1);
@@ -372,11 +372,11 @@ public sealed class RelationalToolRuntimeTests
         Assert.Empty(typeof(RelationalUsageRecord).GetProperties().Where(p => p.Name.Contains("Value", StringComparison.OrdinalIgnoreCase) || p.Name.Contains("Parameter", StringComparison.OrdinalIgnoreCase) || p.Name.Contains("Sql", StringComparison.OrdinalIgnoreCase)));
     }
 
-    /// <summary>A target the policy refuses (server not on the list) is refused before any login request and writes a target-refused record (R30).</summary>
+    /// <summary>A target the policy refuses (here: the platform's own database endpoint) is refused before any login request and writes a target-refused record (R30).</summary>
     [Fact]
     public async Task RefusedTarget_NeverRequestsALogin()
     {
-        var rig = new EngineRig(configure: o => o.AllowedServers = new List<string> { "someotherhost" });
+        var rig = new EngineRig(configure: o => o.PlatformEndpoints = new List<string> { "dbhost:1433" });
 
         var outcome = await rig.Runtime.RunAsync(rig.Call(), default);
 

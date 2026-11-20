@@ -51,7 +51,7 @@ internal sealed class RefusingPolicy : IOutboundUrlAllowlistPolicy
         throw new UnauthorizedTargetException(_host, "text that mentions private, DNS resolution failed and the allowlist all at once", _reason);
 
     /// <inheritdoc/>
-    public Task<IPAddress> ResolveValidatedAddressAsync(string host, CancellationToken cancellationToken) =>
+    public Task<IPAddress> ResolveValidatedAddressAsync(string host, int port, CancellationToken cancellationToken) =>
         throw new UnauthorizedTargetException(_host, "text that mentions private, DNS resolution failed and the allowlist all at once", _reason);
 }
 

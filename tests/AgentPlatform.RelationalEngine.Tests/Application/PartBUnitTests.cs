@@ -126,7 +126,7 @@ public sealed class PartBUnitTests
         Assert.Equal(100, RelationalLimits.ResolveQueryCostLimit(CostGuardMode.Default, null, 100));
         Assert.Equal(2500, RelationalLimits.ResolveQueryCostLimit(CostGuardMode.Custom, 2500, 100));
         Assert.Equal(0, RelationalLimits.ResolveQueryCostLimit(CostGuardMode.Off, null, 100));
-        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "db1" } }, "Production");
+        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Production");
         Assert.Equal(RelationalErrorCodes.ServerNotAllowed, policy.CheckDetails(new ConnectionDetails("db1", 1433, "d", EncryptMode.Mandatory, false, true, CostGuardMode.Custom, null)));
         Assert.Equal(RelationalErrorCodes.ServerNotAllowed, policy.CheckDetails(new ConnectionDetails("db1", 1433, "d", EncryptMode.Mandatory, false, true, CostGuardMode.Default, 5)));
         Assert.Null(policy.CheckDetails(new ConnectionDetails("db1", 1433, "d", EncryptMode.Mandatory, false, true, CostGuardMode.Custom, 5)));
@@ -155,7 +155,7 @@ public sealed class PartBUnitTests
     {
         var provider = new SqlServerRelationalProvider(NullLogger<SqlServerRelationalProvider>.Instance, new SystemHostAddressResolver(), StaticPlatformFingerprintSource.None);
         var details = new ConnectionDetails("db1.example.org", 1433, "d", EncryptMode.Mandatory, false, true);
-        var production = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "db1.example.org" } }, "Production");
+        var production = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Production");
         var probe = new ApprovedQueryOperation("SELECT 1 AS One", Array.Empty<RelationalParameter>(), new[] { new RelationalColumnDeclaration("One", "int", false) });
         var limits = new RelationalExecutionLimits(10, RelationalLimits.DefaultMaxBytes, 5);
 

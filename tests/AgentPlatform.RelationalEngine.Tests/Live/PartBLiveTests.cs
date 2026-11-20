@@ -88,7 +88,7 @@ public sealed class PlatformDatabaseGuardLiveTests
     private static SqlPlatformFingerprintSource Fingerprint() => new(new[] { PlatformSeed.ConnectionString }, NullLogger<SqlPlatformFingerprintSource>.Instance);
 
     private static DatabaseTargetPolicy Policy() =>
-        new(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost", "127.0.0.1", Environment.MachineName } }, "Development");
+        new(new RelationalEngineOptions(), "Development");
 
     private static ApprovedQueryOperation Probe() => new("SELECT 1 AS One", Array.Empty<RelationalParameter>(), new[] { new RelationalColumnDeclaration("One", "int", false) });
 

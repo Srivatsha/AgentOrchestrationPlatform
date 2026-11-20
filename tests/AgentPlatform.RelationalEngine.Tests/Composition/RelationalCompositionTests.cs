@@ -133,9 +133,9 @@ public sealed class RelationalCompositionTests
         Assert.Null(await reader.FindAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), default));
     }
 
-    /// <summary>The platform's own database endpoints (from ConnectionStrings) are refused even when the operator lists them (R30).</summary>
+    /// <summary>The platform's own database endpoints (from ConnectionStrings) are refused; the retired allow-list keys change nothing: another server is accepted with or without them (R30).</summary>
     [Fact]
-    public void PlatformEndpointsAreRefusedWhateverTheListSays()
+    public void PlatformEndpointsAreRefused_AndRetiredListKeysChangeNothing()
     {
         using var provider = Build(new Dictionary<string, string?>
         {
