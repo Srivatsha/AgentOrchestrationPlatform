@@ -390,7 +390,7 @@ SELECT STRING_AGG(r.Name, N',') FROM tenancy.RolePermissions rp JOIN tenancy.Rol
 
 /// <summary>EI-C27 (Q1): artifact read rule and grants.</summary>
 [Collection("Dispatcher")]
-public sealed class IntakeArtifactTests
+public sealed partial class IntakeArtifactTests
 {
     /// <summary>EI-C27: a run started for the message may read; another run of the same tenant may not until granted; a run of another project never.</summary>
     [Fact]

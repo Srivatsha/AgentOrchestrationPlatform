@@ -170,8 +170,9 @@ VALUES (@I, @T, @P, @C, N'AP intake', N'Running', N'INBOX', @Action, CASE WHEN @
     /// <summary>Builds a cycle service over the real stores and adapter.</summary>
     /// <param name="options">Options (defaults when null).</param>
     /// <param name="messages">A message store override (crash simulation), or null.</param>
+    /// <param name="artifacts">An artifact writer override (the REAL artifact store, RealArtifactStore), or null for the in-memory one.</param>
     /// <returns>The service.</returns>
-    public EmailIntakeCycleService Cycle(EmailIntakeOptions? options = null, IIntakeMessageStore? messages = null)
+    public EmailIntakeCycleService Cycle(EmailIntakeOptions? options = null, IIntakeMessageStore? messages = null, IIntakeArtifactWriter? artifacts = null)
     {
         options ??= Options();
         var factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs));
@@ -181,7 +182,7 @@ VALUES (@I, @T, @P, @C, N'AP intake', N'Running', N'INBOX', @Action, CASE WHEN @
             Credentials,
             new IMailboxClientFactory[] { new ImapMailboxClientFactory(Adapter.Policy(options)) },
             Parser,
-            Artifacts,
+            artifacts ?? Artifacts,
             RateLimiter,
             Audit,
             options,

@@ -445,10 +445,15 @@ public sealed class IntakeSinkTests
     {
         Mailbox.Reset(MailMessages.Mixed(Mailbox.MarkerSender, Mailbox.MarkerSubject, "body", new[] { (Mailbox.MarkerFile, "application/pdf", Mailbox.Pdf(9)) }));
         var harness = await IntakeHarness.SeedAsync();
-        await harness.RunAsync();
+        using var store = new RealArtifactStore();
+        await harness.RunAsync(cycle: harness.Cycle(artifacts: store.Writer));
         harness.Credentials.Password = GreenMailServer.MarkerPassword + "-wrong";
-        await harness.RunAsync();
+        await harness.RunAsync(cycle: harness.Cycle(artifacts: store.Writer));
         Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
+
+        // The stored message goes on to the queue (the dispatcher over its real store), so the queue item is a sink too.
+        await Dispatch.Service(store: new OneIntakeDispatchStore(harness.IntakeId)).PassAsync();
+        Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Delivered));
         var logs = string.Join("\n", harness.Logs.Lines);
         var audit = string.Join("\n", harness.Audit.Records.Select(r => r.EventType + " " + r.ReasonCode + " " + string.Join(",", r.Attributes.Select(a => a.Key + "=" + a.Value))));
         foreach (var marker in new[] { GreenMailServer.MarkerPassword, Mailbox.MarkerSender, Mailbox.MarkerSubject, Mailbox.MarkerFile, "INBOX" })
@@ -463,6 +468,23 @@ SELECT CONCAT((SELECT * FROM intake.Messages WHERE IntakeId = @I FOR JSON PATH),
               (SELECT a.* FROM intake.MessageAttachments a JOIN intake.Messages m ON m.MessageId = a.MessageId WHERE m.IntakeId = @I FOR JSON PATH))",
             c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
         Assert.DoesNotContain(GreenMailServer.MarkerPassword, rows, StringComparison.Ordinal);
+
+        // The other sinks (EI-C12 extended): the queue item content, the artifact rows, the stored artifact bytes and their decrypted content, the DTF history and payloads.
+        var queueAndArtifacts = await IntakeHarness.ScalarAsync<string>(@"
+SELECT CONCAT((SELECT q.* FROM queues.QueueItems q JOIN intake.Messages m ON m.QueueItemId = q.ItemId WHERE m.IntakeId = @I FOR JSON PATH),
+              (SELECT a.ArtifactId, a.TenantId, a.ProjectId, a.IntakeMessageId, a.ContentType, a.State FROM artifacts.Artifacts a JOIN intake.Messages m ON m.MessageId = a.IntakeMessageId WHERE m.IntakeId = @I FOR JSON PATH))",
+            c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
+        Assert.Contains("untrusted", queueAndArtifacts, StringComparison.Ordinal);
+        var artifactId = await IntakeHarness.ScalarAsync<Guid>(
+            "SELECT a.ArtifactId FROM artifacts.Artifacts a JOIN intake.Messages m ON m.MessageId = a.IntakeMessageId WHERE m.IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
+        var plaintext = System.Text.Encoding.Latin1.GetString(await store.Reader.ReadPlaintextAsync((await store.Reader.FindReadableAsync(harness.TenantId, artifactId, CancellationToken.None))!, CancellationToken.None));
+        var dtf = await IntakeHarness.ScalarAsync<string>(@"
+IF OBJECT_ID(N'dt.History') IS NULL SELECT N'' ELSE
+SELECT CONCAT((SELECT TOP (5000) * FROM dt.History ORDER BY 1 DESC FOR JSON PATH), (SELECT TOP (5000) * FROM dt.Payloads ORDER BY 1 DESC FOR JSON PATH));");
+        foreach (var sink in new[] { queueAndArtifacts, store.StoredBytesText(), plaintext, dtf ?? string.Empty })
+        {
+            Assert.DoesNotContain(GreenMailServer.MarkerPassword, sink, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>EI-C43: every intake audit record carries only attributes the catalog allows for its event type (no address, subject, filename attribute exists).</summary>

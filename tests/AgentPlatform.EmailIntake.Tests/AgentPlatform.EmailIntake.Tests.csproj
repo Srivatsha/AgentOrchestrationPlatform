@@ -17,10 +17,13 @@
     <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.Application\AgentPlatform.EmailIntake.Application.csproj" />
     <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.MailKit\AgentPlatform.EmailIntake.MailKit.csproj" />
     <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.Infrastructure\AgentPlatform.EmailIntake.Infrastructure.csproj" />
+    <!-- The REAL artifact store (local backend, envelope encryption) for EI-C27 and the EI-C12 artifact sink scan. -->
+    <ProjectReference Include="..\..\src\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
