@@ -25,6 +25,7 @@ public static class ConnectionHashes
     /// <summary>SHA-256 of the canonical JSON of a revision's content.</summary>
     /// <param name="content">The revision content (as stored: trimmed base URL, parameters text, credential pair, cap).</param>
     /// <param name="relational">The revision's relational details, or null for a non-relational revision.</param>
+    /// <param name="mailbox">The revision's mailbox details (build-email-intake), or null for a non-mailbox revision.</param>
     /// <returns>64 hex characters.</returns>
     /// <remarks>
     /// Steps:
@@ -32,7 +33,7 @@ public static class ConnectionHashes
     /// 2. Write the parameters as canonical JSON: properties sorted ordinally at every depth, no whitespace; text that is not JSON is hashed as a string.
     /// 3. Hash the UTF-8 bytes.
     /// </remarks>
-    public static string Revision(ConnectionRevisionContent content, RelationalDetailsRecord? relational = null)
+    public static string Revision(ConnectionRevisionContent content, RelationalDetailsRecord? relational = null, MailboxDetailsRecord? mailbox = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -58,6 +59,20 @@ public static class ConnectionHashes
                 writer.WriteBoolean("readIntent", relational.ReadIntent);
                 writer.WriteString("server", relational.Server);
                 writer.WriteBoolean("trustServerCertificate", relational.TrustServerCertificate);
+                writer.WriteEndObject();
+            }
+
+            if (mailbox is not null)
+            {
+                // build-email-intake: the mailbox details are revision content too, so the approver's hash covers the protocol, server, port, security and Graph mailbox.
+                // Ordinal name order; a revision without mailbox details hashes exactly as before (this block is absent).
+                writer.WritePropertyName("mailbox");
+                writer.WriteStartObject();
+                writer.WriteString("mailboxAddress", mailbox.MailboxAddress);
+                writer.WriteNumber("port", mailbox.Port);
+                writer.WriteString("protocol", mailbox.Protocol);
+                writer.WriteString("security", mailbox.Security);
+                writer.WriteString("server", mailbox.Server);
                 writer.WriteEndObject();
             }
 

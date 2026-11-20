@@ -476,51 +476,16 @@ public sealed class IntakeService
     /// <summary>Validates mailbox details.</summary>
     /// <param name="details">The input.</param>
     /// <returns>The normalised details.</returns>
-    /// <remarks>Steps: IMAP needs a server (1 to 253, no spaces or slashes), a port (default 993) and security implicitTls or startTls; Graph needs a mailbox address and port 443.</remarks>
+    /// <remarks>Steps: apply the one details rule set (MailboxDetailsRules, shared with the connection wizard); any problem is a validation failure with codes and fields only.</remarks>
     public static MailboxDetails ValidateDetails(MailboxDetails? details)
     {
-        var problems = new List<IntakeRuleProblem>();
-        var protocol = details?.Protocol?.Trim().ToLowerInvariant();
-        if (protocol == MailboxProtocols.Imap)
+        var (value, problems) = MailboxDetailsRules.Check(details?.Protocol, details?.Server, details?.Port, details?.Security, details?.MailboxAddress);
+        if (value is null)
         {
-            var server = details!.Server?.Trim();
-            var port = details.Port ?? 993;
-            var security = details.Security?.Trim() ?? MailboxSecurityModes.ImplicitTls;
-            if (string.IsNullOrEmpty(server) || server.Length > 253 || server.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '\\' or '@' or '?' or '#'))
-            {
-                problems.Add(new IntakeRuleProblem("SERVER_INVALID", "server"));
-            }
-
-            if (port is < 1 or > 65535)
-            {
-                problems.Add(new IntakeRuleProblem("PORT_INVALID", "port"));
-            }
-
-            if (security is not (MailboxSecurityModes.ImplicitTls or MailboxSecurityModes.StartTls))
-            {
-                problems.Add(new IntakeRuleProblem("SECURITY_INVALID", "security"));
-            }
-
-            if (problems.Count > 0)
-            {
-                throw new IntakeValidationException(problems);
-            }
-
-            return new MailboxDetails(MailboxProtocols.Imap, server, port, security, null);
+            throw new IntakeValidationException(problems);
         }
 
-        if (protocol == MailboxProtocols.Graph)
-        {
-            var mailbox = details!.MailboxAddress?.Trim();
-            if (string.IsNullOrEmpty(mailbox) || mailbox.Length > 320 || mailbox.Count(c => c == '@') != 1 || mailbox.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '\\' or '?' or '#'))
-            {
-                throw new IntakeValidationException(new[] { new IntakeRuleProblem("MAILBOX_INVALID", "mailboxAddress") });
-            }
-
-            return new MailboxDetails(MailboxProtocols.Graph, null, 443, null, mailbox);
-        }
-
-        throw new IntakeValidationException(new[] { new IntakeRuleProblem("PROTOCOL_INVALID", "protocol") });
+        return new MailboxDetails(value.Protocol, value.Server, value.Port, value.Security, value.MailboxAddress);
     }
 
     /// <summary>Validates a write request into a row.</summary>

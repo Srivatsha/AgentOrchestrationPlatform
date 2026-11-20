@@ -3,6 +3,8 @@
 // (build-connection-wizard) so both refuse exactly the same content: the base URL (scheme, port, private literal, allow-list), the parameters against the definition's
 // connection-parameters schema, the credential pair and scope name shape and catalog membership, and the record cap. No I/O: the caller reads whether the scope pair is on the
 // platform catalog. Every problem has a stable code and a masked path; none echoes a submitted value.
+// A Mailbox revision (build-email-intake) is checked like a Relational one: no base URL and no parameters (its server, port and security are typed details, checked
+// by MailboxDetailsChecker), and its credential target type is Mailbox.
 
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
@@ -24,7 +26,7 @@ public sealed class ConnectionContentChecker
     /// <param name="manifestJson">The definition version whose connection-parameters schema applies.</param>
     /// <param name="content">The content.</param>
     /// <param name="scopeAllowed">Whether the credential pair is on the platform list (read by the caller).</param>
-    /// <param name="engine">The definition's engine: HttpApi (default) or Relational. A Relational revision has no base URL or parameters to check (its details are checked by RelationalDetailsChecker) and its credential target type is Relational.</param>
+    /// <param name="engine">The definition's engine: HttpApi (default), Relational or Mailbox. A Relational or Mailbox revision has no base URL or parameters to check (its details are checked by RelationalDetailsChecker) and its credential target type is Relational.</param>
     /// <returns>The problems, empty when valid.</returns>
     /// <remarks>
     /// Steps:
@@ -36,7 +38,8 @@ public sealed class ConnectionContentChecker
     public List<ValidationDetail> Check(string manifestJson, ConnectionRevisionContent content, bool scopeAllowed, string engine = "HttpApi")
     {
         var details = new List<ValidationDetail>();
-        var relational = string.Equals(engine, "Relational", StringComparison.Ordinal);
+        var mailbox = string.Equals(engine, "Mailbox", StringComparison.Ordinal);
+        var relational = mailbox || string.Equals(engine, "Relational", StringComparison.Ordinal);
         if (!relational && BaseUrlRule.Check(content.BaseUrl ?? string.Empty, _baseUrlPolicy) is { } urlProblem)
         {
             details.Add(new ValidationDetail(urlProblem.Code, "$.baseUrl", urlProblem.Message));
@@ -69,7 +72,7 @@ public sealed class ConnectionContentChecker
         }
         else if (hasTarget)
         {
-            var expectedTarget = relational ? "Relational" : CredentialPointerRule.HttpApiTargetType;
+            var expectedTarget = mailbox ? "Mailbox" : relational ? "Relational" : CredentialPointerRule.HttpApiTargetType;
             if (!string.Equals(content.CredentialTargetType!.Trim(), expectedTarget, StringComparison.Ordinal))
             {
                 details.Add(new ValidationDetail("CREDENTIAL_TARGET_INVALID", "$.credentialTargetType", $"The credential target type must be the one of the definition's engine ({expectedTarget})."));

@@ -32,7 +32,9 @@ OUTER APPLY (SELECT TOP (1) * FROM intake.IntakeCycles y WHERE y.IntakeId = i.In
 
     /// <inheritdoc/>
     public Task<bool> IsMailboxConnectionAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken) => ExistsAsync(@"
-SELECT 1 FROM connectors.Connections c WHERE c.TenantId = @T AND c.ConnectionId = @C AND c.ArchivedAt IS NULL
+SELECT 1 FROM connectors.Connections c
+JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
+WHERE c.TenantId = @T AND c.ConnectionId = @C AND c.ArchivedAt IS NULL
   AND EXISTS (SELECT 1 FROM connectors.MailboxConnectionDetails d WHERE d.TenantId = c.TenantId AND d.ConnectionId = c.ConnectionId);", tenantId, connectionId, cancellationToken);
 
     /// <inheritdoc/>
@@ -40,6 +42,7 @@ SELECT 1 FROM connectors.Connections c WHERE c.TenantId = @T AND c.ConnectionId 
 SELECT 1 FROM connectors.Connections c
 JOIN connectors.ConnectionRevisions r ON r.ConnectionId = c.ConnectionId AND r.RevisionId = c.ActiveRevisionId AND r.Status = N'Active' AND r.CredentialTargetType = N'Mailbox'
 JOIN connectors.MailboxConnectionDetails d ON d.TenantId = c.TenantId AND d.ConnectionId = c.ConnectionId AND d.RevisionId = r.RevisionId
+JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
 WHERE c.TenantId = @T AND c.ConnectionId = @C AND c.ArchivedAt IS NULL;", tenantId, connectionId, cancellationToken);
 
     /// <inheritdoc/>
@@ -192,7 +195,11 @@ FROM intake.Messages WHERE TenantId = @T AND IntakeId = @C AND (@S IS NULL OR St
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: find the connection's Draft revision (tenant-scoped, not archived); delete and re-insert its details row (the trigger allows Draft only).</remarks>
+    /// <remarks>
+    /// Steps (one transaction): find the Draft revision of a MAILBOX connection (tenant-scoped, not archived, definition engine Mailbox: details can never be attached to an
+    /// HTTP or relational connection); touch the revision (the caller becomes its author, so the revision trigger records them as a contributor and supersedes a Pending
+    /// submission: a details save is a contributor save and the maker-checker rule covers it); delete and re-insert its details row (the trigger allows Draft only).
+    /// </remarks>
     public async Task<bool> PutDraftDetailsAsync(Guid tenantId, Guid connectionId, MailboxDetails details, Guid userId, CancellationToken cancellationToken)
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
@@ -202,8 +209,10 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 DECLARE @R UNIQUEIDENTIFIER = (SELECT TOP (1) r.RevisionId FROM connectors.ConnectionRevisions r WITH (UPDLOCK, HOLDLOCK)
     JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+    JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
     WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.Status = N'Draft' AND c.ArchivedAt IS NULL);
 IF @R IS NULL BEGIN COMMIT TRANSACTION; SELECT 0; RETURN; END
+UPDATE connectors.ConnectionRevisions SET AuthoredBy = @U, AuthoredAt = SYSUTCDATETIME() WHERE RevisionId = @R AND Status = N'Draft';
 DELETE FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;
 INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress)
 VALUES (@T, @C, @R, @Protocol, @Server, @Port, @Security, @Mailbox);
@@ -216,6 +225,7 @@ SELECT 1;";
         command.Add("@Port", SqlDbType.Int, details.Port);
         command.Add("@Security", SqlDbType.NVarChar, details.Security, 20);
         command.Add("@Mailbox", SqlDbType.NVarChar, details.MailboxAddress, 320);
+        command.Add("@U", SqlDbType.UniqueIdentifier, userId);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
     }
 
@@ -228,6 +238,7 @@ SELECT 1;";
         command.CommandText = @"
 DECLARE @R UNIQUEIDENTIFIER = (SELECT TOP (1) r.RevisionId FROM connectors.ConnectionRevisions r
     JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+    JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
     WHERE r.TenantId = @T AND r.ConnectionId = @C AND c.ArchivedAt IS NULL AND (r.Status = N'Draft' OR r.RevisionId = c.ActiveRevisionId)
     ORDER BY CASE r.Status WHEN N'Draft' THEN 0 ELSE 1 END);
 IF @R IS NULL BEGIN SELECT 0; RETURN; END

@@ -20,6 +20,8 @@
     <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Domain\AgentPlatform.CredentialHosts.Domain.csproj" />
     <!-- build-connection-wizard part B: the relational validators, target policy and descriptor form (pure: Application and Domain only, never the SqlServer adapter or the SQL driver, R40). -->
     <ProjectReference Include="..\..\RelationalEngine\AgentPlatform.RelationalEngine.Application\AgentPlatform.RelationalEngine.Application.csproj" />
+    <!-- build-email-intake: the ONE mailbox details rule set (EmailIntake.Domain references nothing and holds no mail library), so the wizard and the details route agree. -->
+    <ProjectReference Include="..\..\EmailIntake\AgentPlatform.EmailIntake.Domain\AgentPlatform.EmailIntake.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

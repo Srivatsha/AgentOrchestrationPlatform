@@ -41,10 +41,11 @@ public sealed record WizardOperationHttpRequest(
 /// <param name="Manifest">An explicit manifest (object or text) used instead of the generated one, or null.</param>
 /// <param name="Relational">SQL Server: the connection details (server, port, database, encryptMode, trustServerCertificate, readIntent, costGuardMode, costGuardLimit); BaseUrl, Parameters and MaxRecordsPerCall do not apply.</param>
 /// <param name="Discovery">SQL Server: the finished Discover job and the operation keys the user ticked.</param>
+/// <param name="Mailbox">Mailbox (type mailbox): the details { protocol: imap | graph, server, port, security: implicitTls | startTls, mailboxAddress }; BaseUrl, Parameters and MaxRecordsPerCall do not apply. No secret member exists.</param>
 public sealed record SaveWizardConnectionHttpRequest(
     string? TypeKey, string? Name, string? Description, string? BaseUrl, string? CredentialTargetType, string? CredentialScopeName, int? MaxRecordsPerCall,
     JsonElement? Parameters, JsonElement? Auth, List<WizardOperationHttpRequest>? Operations, JsonElement? Manifest,
-    RelationalDetailsInput? Relational = null, RelationalDiscoveryHttpRequest? Discovery = null);
+    RelationalDetailsInput? Relational = null, RelationalDiscoveryHttpRequest? Discovery = null, MailboxDetailsInput? Mailbox = null);
 
 /// <summary>The Discover choice of a SQL Server save.</summary>
 /// <param name="JobId">The Completed Discover job of this connection.</param>

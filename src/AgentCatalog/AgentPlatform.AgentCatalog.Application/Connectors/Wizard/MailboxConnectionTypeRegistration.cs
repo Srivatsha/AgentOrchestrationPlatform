@@ -4,8 +4,10 @@
 // the Graph tenant id, client id and client secret, are VAULT material picked by credential scope name (target type Mailbox). There is no plaintext security option: only
 // implicitTls (port 993) or startTls. The folder, processed action and filters belong to the INTAKE (api/v1/projects/{p}/intakes), not to the connection.
 // Test (MailboxTest) and Discover (folders) are Runner jobs with ids only (POST api/v1/connections/{id}/mailbox-jobs); the Platform API never connects.
-// The card stays "coming soon" (RequiresRegisteredEngine) until a Runner reports the Mailbox engine in the connector catalog and the save path validates a Mailbox
-// manifest: that wiring is the follow-up recorded in docs/platform-status.md (the intake routes, details and jobs exist already).
+// The card is "coming soon" (RequiresRegisteredEngine) until a Runner with EmailIntake:Enabled reports the Mailbox engine in the connector catalog (its providers are the
+// Available operations imap, and graph only with EmailIntake:Graph:Enabled; see MailboxConnectorCatalog in the Runner). The wizard's one-transaction save then builds
+// the manifest below (no operations: a mailbox is read by an intake, never called as a tool), EngineManifestValidator checks it with the Mailbox rules, and the
+// details are written with the Draft revision; the ONE approval (a second person) activates it.
 
 using System.Text.Json;
 
@@ -63,7 +65,7 @@ public sealed class MailboxConnectionTypeRegistration : IConnectionTypeRegistrat
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: write the fixed manifest header (version 1, engine Mailbox, provider imap, display, auth type mailbox) with no operations: a mailbox is read by an intake, not called as a tool.</remarks>
+    /// <remarks>Steps: write the fixed manifest header (version 1, engine Mailbox, the provider the details chose (imap by default), display, auth type mailbox) with no operations: a mailbox is read by an intake, not called as a tool.</remarks>
     public string BuildManifest(ConnectionManifestInput input)
     {
         using var stream = new MemoryStream();
@@ -72,7 +74,7 @@ public sealed class MailboxConnectionTypeRegistration : IConnectionTypeRegistrat
             writer.WriteStartObject();
             writer.WriteNumber("manifestVersion", 1);
             writer.WriteString("engine", EngineType);
-            writer.WriteString("provider", Descriptor.Provider);
+            writer.WriteString("provider", input.Provider ?? Descriptor.Provider);
             writer.WriteString("version", "1.0.0");
             writer.WriteStartObject("display");
             writer.WriteString("name", input.DisplayName);

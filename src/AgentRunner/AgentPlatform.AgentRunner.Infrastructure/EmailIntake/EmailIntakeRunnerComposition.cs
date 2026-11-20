@@ -3,6 +3,7 @@
 // mail-library-free core (AddEmailIntakeRunnerCore) the operator and address policy over the shared private/reserved classifier (CC-27), the IMAP factory and the MIME
 // parser from the MailKit adapter, the Graph factory (serves only when EmailIntake:Graph:Enabled; never tested against a real tenant, Q7), and the Broker-backed
 // mailbox credential source. The hosted services are added by AddAgentRunnerWorkerHost; EmailIntake:Enabled gates them.
+// It also reports the Mailbox engine to the connector catalog (MailboxConnectorCatalog): imap Available with EmailIntake:Enabled, graph only with Graph enabled too.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.EmailIntake;
 
@@ -22,6 +23,38 @@ using Microsoft.Extensions.Options;
 /// <summary>Composes email intake in the Runner.</summary>
 public static class EmailIntakeRunnerComposition
 {
+    /// <summary>Decorates the connector registry and the connector definition source with the Mailbox engine report.</summary>
+    /// <param name="services">The services (AddAgentToolkit must have registered both).</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Replace the last IConnectorRegistry registration (a factory) with MailboxAwareConnectorRegistry over it.
+    /// 2. Replace the last IConnectorDefinitionSource registration (type, factory or instance) with MailboxConnectorDefinitionSource over it, reading EmailIntakeOptions.
+    /// </remarks>
+    private static void AddMailboxCatalogReport(IServiceCollection services)
+    {
+        var registry = services.LastOrDefault(d => d.ServiceType == typeof(IConnectorRegistry))
+            ?? throw new InvalidOperationException("AddEmailIntakeRunner must be called after AddAgentToolkit (no IConnectorRegistry is registered).");
+        if (registry.ImplementationFactory is null)
+        {
+            throw new InvalidOperationException("The IConnectorRegistry registration must be a factory registration to be decorated.");
+        }
+
+        services.Remove(registry);
+        services.AddSingleton<IConnectorRegistry>(sp => new MailboxAwareConnectorRegistry((IConnectorRegistry)registry.ImplementationFactory(sp)));
+
+        var source = services.LastOrDefault(d => d.ServiceType == typeof(IConnectorDefinitionSource))
+            ?? throw new InvalidOperationException("AddEmailIntakeRunner must be called after AddAgentToolkit (no IConnectorDefinitionSource is registered).");
+        services.Remove(source);
+        services.AddSingleton<IConnectorDefinitionSource>(sp =>
+        {
+            var inner = source.ImplementationInstance as IConnectorDefinitionSource
+                ?? (source.ImplementationFactory is not null
+                    ? (IConnectorDefinitionSource)source.ImplementationFactory(sp)
+                    : (IConnectorDefinitionSource)ActivatorUtilities.CreateInstance(sp, source.ImplementationType!));
+            return new MailboxConnectorDefinitionSource(inner, sp.GetRequiredService<IOptions<EmailIntakeOptions>>().Value);
+        });
+    }
+
     /// <summary>Adds email intake to the Runner.</summary>
     /// <param name="services">The services.</param>
     /// <param name="configuration">The configuration.</param>
@@ -30,7 +63,8 @@ public static class EmailIntakeRunnerComposition
     /// <returns>The services.</returns>
     /// <remarks>
     /// Steps: the core; the target policy (fail closed: without a classifier every non-loopback address counts as private); the IMAP and Graph factories; the parser;
-    /// the credential source over the Broker client (which must support probe leases).
+    /// the credential source over the Broker client (which must support probe leases); finally decorate the connector registry and the definition source so the startup
+    /// catalog registration reports the Mailbox engine (needs AddAgentToolkit first).
     /// </remarks>
     public static IServiceCollection AddEmailIntakeRunner(this IServiceCollection services, IConfiguration configuration, string environmentName, string connectionString)
     {
@@ -47,6 +81,7 @@ public static class EmailIntakeRunnerComposition
             sp.GetRequiredService<ICredentialHostPolicy>(),
             sp.GetRequiredService<IIntakeAudit>(),
             sp.GetRequiredService<ILogger<MailboxCredentialSource>>()));
+        AddMailboxCatalogReport(services);
         return services;
     }
 }
