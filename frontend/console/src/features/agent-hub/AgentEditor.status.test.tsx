@@ -39,7 +39,7 @@ describe('AgentEditor header, chip and info line', () => {
     mount(client(false));
     await screen.findByRole('heading', { name: 'Triage agent' });
     expect(chipText()).toBe('Published · v1');
-    expect(infoText()).toBe('Changes are saved as version 2. Publishing needs a second person.');
+    expect(infoText()).toBe('Changes are saved as version 2. Publishing needs a second person when a tool writes data or uses a credential.');
     const actions = screen.getByRole('group', { name: 'Agent actions' });
     const save = within(actions).getByRole('button', { name: 'Save draft' });
     const publish = within(actions).getByRole('button', { name: 'Publish' });
@@ -99,7 +99,7 @@ describe('AgentEditor header, chip and info line', () => {
     mount(client(true));
     await screen.findByRole('heading', { name: 'Triage agent' });
     expect(chipText()).toBe('Draft v2 · not published');
-    expect(infoText()).toBe('Changes are saved as version 2. Publishing needs a second person.');
+    expect(infoText()).toBe('Changes are saved as version 2. Publishing needs a second person when a tool writes data or uses a credential.');
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Publish version 2' })).toBeEnabled();
   });

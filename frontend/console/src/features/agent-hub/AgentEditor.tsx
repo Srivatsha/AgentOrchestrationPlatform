@@ -24,6 +24,9 @@
  * top, ONE scrolling EditorBody (header, status, tabs, panels, collapsed sections), and the compact action bar as the last non-sticky
  * child below it, so the bar reserves its own space and never covers content (layout contract in StickyActionBar.tsx).
  * Every permission check, the maker-checker handling, the publish confirmation and the archive confirmation are unchanged.
+ * Updated 2026-11-20 (QA fixes, build-console-polish): a half-saved Save (rename or draft only) says what was saved plus the error and reloads;
+ * the primary button reads "Save changes" for a rename alone; the info line says a second person is needed only when a tool writes data or uses a credential;
+ * the Publish and Archive dialogs use the current name.
  * Updated 2026-11-20 (owner redesign, build-console-polish): the agent is its own page. A breadcrumb (Agent Hub / Agents / name) replaces
  * the hub tabs and the back link; ONE white header holds the title, a status chip, a one-line subtitle, the actions (Archive, Save draft,
  * Publish, with their real enabled, disabled-with-reason and busy states) and the section tabs attached underneath as underline tabs. The
@@ -303,7 +306,7 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
   }
   return (
     <AgentFormBody
-      key={`${data.versions.map((v) => `${v.agentVersionId}:${v.rowVersion}:${v.status}`).join('|')}:${data.agent.isArchived}:${data.agent.name}`}
+      key={`${data.versions.map((v) => `${v.agentVersionId}:${v.rowVersion}:${v.status}`).join('|')}:${data.agent.isArchived}`}
       detail={data}
       notices={notices}
       onChanged={(message, publishWarnings) => {
@@ -316,6 +319,12 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
         setNotice(null);
         setWarnings([]);
         setFailure(f);
+      }}
+      onPartial={(f) => {
+        setNotice(null);
+        setWarnings([]);
+        setFailure(f);
+        reload();
       }}
       onArchived={onBack}
     />
@@ -334,7 +343,7 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
  * 4. Save validates, then renames (PATCH) when the name or description changed, then PUTs the draft when its fields changed; both failures are reported together. Publish is offered only when a draft exists and the form is unchanged, and asks for confirmation first.
  * 5. Archive asks for confirmation in a danger dialog, then returns to the list.
  */
-function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { detail: AgentDetail; notices: ReactNode; onChanged(message: string, warnings?: string[]): void; onFailure(f: CatalogFailure): void; onArchived(): void }) {
+function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArchived }: { detail: AgentDetail; notices: ReactNode; onChanged(message: string, warnings?: string[]): void; onFailure(f: CatalogFailure): void; onPartial(f: CatalogFailure): void; onArchived(): void }) {
   const { agentAuthoringClient, toolCatalogClient } = useClients();
   const access = useAgentHubAccess();
   const { agent } = detail;
@@ -431,7 +440,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { 
    * 1. Show the problems and stop when the changed parts do not validate.
    * 2. When the name or description changed, PATCH them (trimmed name). On success remember them as the server's values; on failure keep the message.
    * 3. When the draft fields changed, PUT the draft. A schema refusal opens Input and output with the problems under their schema; any other failure keeps its message.
-   * 4. Any failures are reported together (a list when there are two); otherwise say exactly what was saved. A rename takes effect immediately and is not versioned.
+   * 4. Two failures are reported together as a list. One failure after the other part was saved says both ("Name and description saved." or "Draft saved." plus the error) and reloads the agent. Otherwise say exactly what was saved. A rename takes effect immediately and is not versioned.
    */
   async function save() {
     setShowProblems(true);
@@ -474,9 +483,14 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { 
           }
         }
       }
-      if (errors.length > 0) {
-        const headline = renamed ? 'The name and description were saved, but the draft was not.' : 'Some changes were not saved.';
-        onFailure({ kind: 'validation', message: errors.length === 1 ? errors[0] : headline, details: errors, reload: reloadAdvised });
+      if (errors.length === 1 && renamed) {
+        // Only the draft failed: say what WAS saved, and reload so the new name and row versions are the page's truth.
+        onPartial({ kind: 'validation', message: `Name and description saved. ${errors[0]}`, reload: false });
+      } else if (errors.length === 1 && drafted) {
+        // Only the rename failed: the draft is saved, so reload to pick up its new version and row version.
+        onPartial({ kind: 'validation', message: `Draft saved. ${errors[0]}`, reload: false });
+      } else if (errors.length > 0) {
+        onFailure({ kind: 'validation', message: errors.length === 1 ? errors[0] : 'Some changes were not saved.', details: errors, reload: reloadAdvised });
       } else if (renamed && drafted) {
         onChanged('Draft saved. The name and description were saved too, and the new name is already in use.');
       } else if (renamed) {
@@ -553,7 +567,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { 
   if (agent.isArchived) infoText = 'This agent is archived. Its published versions can still be read, but it can no longer be edited or published.';
   else if (!access.canEditAgent) infoText = 'You can view this agent, but changing it needs permission to manage agents.';
   else if (identityDirty && !definitionDirty) infoText = "Renaming takes effect immediately and keeps the agent's ID. It does not start a new version, and your draft is not changed.";
-  else infoText = `Changes are saved as version ${nextVersion}. ${access.canPublishAgent ? 'Publishing needs a second person.' : 'Someone with permission to publish makes it live.'}`;
+  else infoText = `Changes are saved as version ${nextVersion}. ${access.canPublishAgent ? 'Publishing needs a second person when a tool writes data or uses a credential.' : 'Someone with permission to publish makes it live.'}`;
 
   /** Opens the collapsed version history and scrolls to it (the Details card's link). */
   function openHistory() {
@@ -587,7 +601,7 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { 
             )}
             {!readOnly && (
               <GuardedButton variant="secondary" reasonDisplay="hidden" busy={action === 'save'} busyLabel="Saving..." disabled={busy} disabledReason={saveBlockedReason(dirty)} onClick={() => void save()}>
-                Save draft
+                {identityDirty && !definitionDirty ? 'Save changes' : 'Save draft'}
               </GuardedButton>
             )}
             {canPublishNow && (
@@ -988,12 +1002,12 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { 
 
       {confirmPublish && draft && (
         <ConfirmDialog title="Publish version" confirmLabel={`Publish version ${draft.versionNumber}`} busy={busy} onConfirm={() => void publish()} onCancel={() => setConfirmPublish(false)}>
-          Publish version {draft.versionNumber} of <strong className="text-ink">{agent.name}</strong>? A published version can never be changed. Workflows pin it by version, so publishing does not move any existing pin.
+          Publish version {draft.versionNumber} of <strong className="text-ink">{base.name}</strong>? A published version can never be changed. Workflows pin it by version, so publishing does not move any existing pin.
         </ConfirmDialog>
       )}
       {confirmArchive && (
         <ConfirmDialog title="Archive agent" confirmLabel="Archive" tone="danger" busy={busy} onConfirm={() => void archive()} onCancel={() => setConfirmArchive(false)}>
-          Archive <strong className="text-ink">{agent.name}</strong>? It disappears from the list and from the Studio picker. Its published versions stay readable by id, and workflows that pin one keep their pin.
+          Archive <strong className="text-ink">{base.name}</strong>? It disappears from the list and from the Studio picker. Its published versions stay readable by id, and workflows that pin one keep their pin.
         </ConfirmDialog>
       )}
     </div>

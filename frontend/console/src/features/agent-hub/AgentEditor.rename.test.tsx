@@ -48,7 +48,7 @@ describe('AgentEditor: name and description', () => {
     const client = mount(AUTHOR);
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: '  Support triage  ' } });
     expect(screen.getByTestId('agent-info-line')).toHaveTextContent(/Renaming takes effect immediately and keeps the agent's ID/);
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(client.renameAgent).toHaveBeenCalledTimes(1));
     expect(client.renameAgent).toHaveBeenCalledWith(AGENT_ID, { name: 'Support triage', description: 'Sorts incoming tickets' });
     expect(client.saveAgentDraft).not.toHaveBeenCalled();
@@ -58,7 +58,7 @@ describe('AgentEditor: name and description', () => {
   it('a description change is sent too, and an emptied description is sent as an empty string', async () => {
     const client = mount(AUTHOR);
     fireEvent.change(await screen.findByLabelText('Description'), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(client.renameAgent).toHaveBeenCalledWith(AGENT_ID, { name: 'Triage agent', description: '' }));
   });
 
@@ -85,7 +85,7 @@ describe('AgentEditor: name and description', () => {
   it('Name is required: a blank name is refused in the browser and nothing is sent', async () => {
     const client = mount(AUTHOR);
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: '   ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Name is required.')).toBeInTheDocument();
     expect(client.renameAgent).not.toHaveBeenCalled();
     expect(client.saveAgentDraft).not.toHaveBeenCalled();
@@ -94,7 +94,7 @@ describe('AgentEditor: name and description', () => {
   it('a name over 200 characters is refused in the browser', async () => {
     const client = mount(AUTHOR);
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'x'.repeat(201) } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Name must be 200 characters or fewer.')).toBeInTheDocument();
     expect(client.renameAgent).not.toHaveBeenCalled();
   });
@@ -105,7 +105,7 @@ describe('AgentEditor: name and description', () => {
     fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'New instructions' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(client.saveAgentDraft).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('This agent is archived, so it cannot be renamed.')).toBeInTheDocument();
+    expect(await screen.findByText(/Draft saved. This agent is archived, so it cannot be renamed./)).toBeInTheDocument();
   });
 
   it('both a refused rename and a refused draft are listed together', async () => {
@@ -119,6 +119,49 @@ describe('AgentEditor: name and description', () => {
     const list = await screen.findByTestId('save-failures');
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
     expect(client.renameAgent).toHaveBeenCalled();
+  });
+
+  it('the primary button says Save changes for a rename alone and Save draft once a draft field changed', async () => {
+    mount(AUTHOR);
+    expect(await screen.findByRole('button', { name: 'Save draft' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New name' } });
+    const rename = screen.getByRole('button', { name: 'Save changes' });
+    expect(rename).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'New instructions' } });
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  });
+
+  it('rename saved but draft refused: says both, keeps the typed draft, and reloads the agent', async () => {
+    const getAgentDetail = vi.fn().mockResolvedValue({ agent: { ...AGENT_SUMMARY, draftVersionId: null }, versions: [agentVersion()] });
+    const client = mount(AUTHOR, { getAgentDetail, saveAgentDraft: vi.fn().mockRejectedValue(new ApiError('The draft clashes with another save.', 409, 'already-resolved')) });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New name' } });
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'New instructions' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Name and description saved. The draft clashes with another save.')).toBeInTheDocument();
+    expect(client.renameAgent).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(getAgentDetail).toHaveBeenCalledTimes(2));
+    expect((screen.getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe('New instructions');
+    expect(screen.getByRole('heading', { name: 'New name' })).toBeInTheDocument();
+  });
+
+  it('draft saved but rename refused: says both and reloads the agent', async () => {
+    const getAgentDetail = vi.fn().mockResolvedValue({ agent: { ...AGENT_SUMMARY, draftVersionId: null }, versions: [agentVersion()] });
+    mount(AUTHOR, { getAgentDetail, renameAgent: vi.fn().mockRejectedValue(new ApiError('That name is taken.', 409, 'already-resolved')) });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New name' } });
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'New instructions' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft saved. That name is taken.')).toBeInTheDocument();
+    await waitFor(() => expect(getAgentDetail).toHaveBeenCalledTimes(2));
+  });
+
+  it('the Publish and Archive confirmations use the renamed name', async () => {
+    mount(PUBLISHER, { getAgentDetail: vi.fn().mockResolvedValue({ agent: AGENT_SUMMARY, versions: [agentVersion(), agentVersion({ agentVersionId: 'dv', versionNumber: 2, status: 'Draft', publishedAt: null })] }) });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Renamed agent' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText(/Name and description saved./);
+    fireEvent.click(screen.getByRole('button', { name: 'Archive agent' }));
+    expect(within(screen.getByRole('dialog')).getByText('Renamed agent')).toBeInTheDocument();
   });
 
   it('an archived agent shows flat values and offers no rename', async () => {
