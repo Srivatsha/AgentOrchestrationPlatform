@@ -87,8 +87,8 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
     /// Starts (or restarts, under a brand-new OS process identity) the real Worker host process,
     /// pointed at this handle's fixed test infrastructure endpoints via command-line configuration
     /// overrides and <c>DOTNET_ENVIRONMENT=Development</c> (so <c>appsettings.Development.json</c>'s
-    /// own local-SQL-Server connection strings and AgentToolkit AllowedHosts localhost/127.0.0.1
-    /// entries apply, matching a real developer's own machine).
+    /// own local-SQL-Server connection strings apply, matching a real developer's own machine; there are no host lists since
+    /// build-destination-simplification).
     /// </summary>
     /// <remarks>
     /// Steps:
@@ -109,10 +109,6 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
             $"--DurableTask:WorkItemLockTimeoutSeconds={_workItemLockTimeoutSeconds}",
             $"--CredentialBrokerBaseAddress={_credentialBrokerBaseAddress}",
             $"--PlatformApi:BaseAddress={_platformApiBaseAddress}",
-            // The real OutboundUrlAllowlistPolicy rejects loopback/private targets unconditionally
-            // regardless of this allowlist (see Infrastructure/ToolkitActionNodeExecutorRealIntegrationTests.cs's
-            // own header) - "api.github.com" is this test run's real, public "toolkit.http" target.
-            "--AgentToolkit:AllowedHosts:0=api.github.com",
         });
 
         var startInfo = new ProcessStartInfo("dotnet", arguments)

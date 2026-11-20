@@ -58,7 +58,7 @@ public sealed class ConnectionTestCredentialTests
 
     private static async Task<DefinitionRig> RigAsync(AgentInvokeTestSupport.World world, Func<HttpListenerContext, SeenRequest, Task> upstream, SecretServingBrokerProcess broker, object auth, IConnectorSecretDeliveryAudit? audit = null)
     {
-        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["AgentToolkit:AllowedHosts:1"] = "127.0.0.1" };
+        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress };
         return await DefinitionRig.CreateAsync(upstream, scope: "invoke", auth: auth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", configure: configure, replace: RunnerAudit(audit), existingWorld: world);
     }
 

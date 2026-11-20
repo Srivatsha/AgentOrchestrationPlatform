@@ -60,7 +60,7 @@ public sealed class ConnectorCredentialLabEndToEndTests
 
     private static async Task<DefinitionRig> RigForAsync(AgentInvokeTestSupport.World world, Func<HttpListenerContext, SeenRequest, Task> upstream, SecretServingBrokerProcess broker, string? realOrigin = null)
     {
-        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["AgentToolkit:AllowedHosts:1"] = "127.0.0.1" };
+        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress };
         var rig = await DefinitionRig.CreateAsync(
             upstream, scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", upstreamOrigin: realOrigin,
             configure: configure, replace: RunnerAudit(), existingWorld: world);

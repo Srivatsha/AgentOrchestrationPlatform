@@ -41,14 +41,8 @@ public static class AgentRunnerTestHostFactory
             ["DurableTask:TaskHubName"] = taskHubName,
             ["DurableTask:SchemaName"] = SqlTestSupport.DtfSchemaFor(taskHubName),
             ["DurableTask:WorkItemLockTimeoutSeconds"] = workItemLockTimeoutSeconds.ToString(),
-            // NOTE: the real OutboundUrlAllowlistPolicy (build-agent-toolkit, already Approved)
-            // rejects loopback/private/link-local addresses UNCONDITIONALLY, regardless of this
-            // allowlist - "localhost"/"127.0.0.1" can never be a real Toolkit HTTP target (see
-            // Infrastructure/ToolkitActionNodeExecutorRealIntegrationTests.cs's own header for how
-            // this was found). "api.github.com" matches that same already-Approved chunk's own
-            // real-connector integration test precedent (HttpApiConnectorContractTests.cs) for a
-            // real, public, always-available target this environment has outbound access to.
-            ["AgentToolkit:AllowedHosts:0"] = "api.github.com",
+            // No AgentToolkit:AllowedHosts entry: the outbound host list is retired (build-destination-simplification); the fixed protections still refuse
+            // loopback outside Development, so a real Toolkit HTTP target in these tests is a public host such as api.github.com.
             ["AgentToolkit:MaxOutputCharacters"] = "4000",
             ["AgentToolkit:RequestTimeoutSeconds"] = "30",
             ["AgentToolkit:RetryCount"] = "1",
