@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-20T06:33:11.290Z",
+  "lastUpdated": "2026-11-20T09:31:32.428Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -2866,17 +2866,17 @@
       "name": "Backend Dev (email)",
       "type": "middleware-api-agent",
       "chunk": "build-email-intake",
-      "presence": "Online",
-      "status": "Needs Revision",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-20T06:33:11.290Z"
     },
     {
       "name": "UI Dev (email)",
       "type": "ui-ux-ax-agent",
       "chunk": "build-email-intake",
-      "presence": "Offline",
-      "status": "Completed",
-      "startedAt": "2026-11-20T04:56:59.588Z"
+      "presence": "Online",
+      "status": "Needs Revision",
+      "startedAt": "2026-11-20T09:31:32.428Z"
     },
     {
       "name": "QA Engineer (email)",
