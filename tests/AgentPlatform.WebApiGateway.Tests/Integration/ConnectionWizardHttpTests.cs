@@ -73,7 +73,8 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
 
     /// <summary>Creates the class over a host whose allow-list names the reserved test host.</summary>
     /// <param name="fixture">The real Platform API host.</param>
-    public ConnectionWizardHttpTests(PrincipalKindHttpTests.PlatformFactory fixture) =>
+    public ConnectionWizardHttpTests(PrincipalKindHttpTests.PlatformFactory fixture)
+    {
         _factory = fixture.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -84,6 +85,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
             builder.ConfigureTestServices(services => PinEngines(services, relational: false)); // QA-B01: the part A contract does not depend on what the shared database has registered.
         });
         _fixture = fixture;
+    }
 
     /// <summary>Seeds the tenant with one user per persona.</summary>
     public async Task InitializeAsync() => _tenant = await PersonaTenant.CreateAsync();
