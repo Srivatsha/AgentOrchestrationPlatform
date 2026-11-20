@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- build-queue-consumer: unit tests of the pure rules and the worker cycle (fakes), and real-SQL tests of the link store, the live-run-aware sweep and the cycle over the real stores. -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.QueueConsumer.Tests</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\QueueConsumer\AgentPlatform.QueueConsumer.Application\AgentPlatform.QueueConsumer.Application.csproj" />
+    <ProjectReference Include="..\..\src\QueueConsumer\AgentPlatform.QueueConsumer.Infrastructure\AgentPlatform.QueueConsumer.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\QueuesService\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+  </ItemGroup>
+
+</Project>
