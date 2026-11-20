@@ -51,6 +51,14 @@
     },
     {
       "step": 5,
+      "label": "Queue consumer (narrowed)",
+      "chunks": [
+        "build-queue-consumer"
+      ],
+      "note": "Unfrozen and narrowed by the owner, 2026-11-20. Queue trigger: one run per item, item outcome from the run, retries, concurrency limit within quotas, crash recovery, minimal Studio option, one start-run seam reused later by ADR 0005. Starts when email intake or the platform audit finishes; must land before the AP lab workflow phase."
+    },
+    {
+      "step": 6,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -58,7 +66,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -68,7 +76,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 7,
+      "step": 8,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
@@ -134,10 +142,6 @@
       "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
     },
     {
-      "chunk": "build-queue-consumer",
-      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
-    },
-    {
       "chunk": "build-notifications",
       "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
     }
@@ -169,7 +173,6 @@
     "build-operations-console",
     "build-reporting",
     "build-workflow-insights",
-    "build-queue-consumer",
     "build-notifications"
   ]
 }
