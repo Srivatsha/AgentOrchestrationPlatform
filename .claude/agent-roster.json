@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-19T23:02:01.264Z",
+  "lastUpdated": "2026-11-20T00:30:29.705Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -2746,9 +2746,18 @@
       "name": "Data Dev (wizard)",
       "type": "data-engineer-agent",
       "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Revision cycle 2 delivered",
+      "startedAt": "2026-11-19T23:02:01.264Z",
+      "completedAt": "2026-11-20T00:30:28.805Z"
+    },
+    {
+      "name": "UI Dev (wizard)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connection-wizard",
       "presence": "Online",
       "status": "Revision cycle 2",
-      "startedAt": "2026-11-19T23:02:01.264Z"
+      "startedAt": "2026-11-20T00:30:29.705Z"
     }
   ]
 }
