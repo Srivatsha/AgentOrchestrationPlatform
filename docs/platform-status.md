@@ -497,6 +497,7 @@ All routes are user routes. A service principal is refused, and the tenant alway
 | `PUT /api/v1/connections/{id}/draft/mailbox-details` | `connectors.manage` | Draft revision only |
 | `POST /api/v1/connections/{id}/mailbox-jobs` (body `{ kind: "test" \| "discover" }`) | `connectors.manage` | 202 `MailboxJobView` |
 | `GET /api/v1/connections/{id}/mailbox-jobs/{jobId}` | `agents.view` | `MailboxJobView` |
+| `POST /api/v1/connections/wizard` (and `PUT .../wizard/{id}`) with `typeKey: "mailbox"` and `mailbox` | `connectors.manage` | the wizard save (see Wizard card below) |
 
 Error shapes:
 - 400 is a validation problem keyed by field, with stable codes such as `FOLDER_INVALID`, `POLL_INTERVAL_INVALID`, `TARGET_NOT_IN_PROJECT`, `TARGET_SHARED_NOT_ALLOWED` and `CONNECTION_INVALID`.
@@ -511,11 +512,16 @@ DTOs, all camelCase:
 
 **Queue item and run payload.** The payload is fixed at `schemaVersion` 1: `{ source: "email", untrusted: true, schemaVersion, intakeId, messageId, from: { address, domain }, subject, receivedAt, messageIdHeaderSha256, possibleDuplicate, senderAuthentication: { status, dmarc, spf, dkim }, bodyText (at most 32,000 characters), bodyTruncated, bodyFromHtml, attachments: [{ artifactId, fileName, contentType, sizeBytes, sha256 }], refusedAttachments: [{ fileName, reason, sizeBytes }] }`. The Console must show every field as plain text, with no HTML and no links.
 
-**Wizard card.** The `mailbox` type (`MailboxConnectionTypeRegistration`) is "coming soon" (`RequiresRegisteredEngine`). Saving a Mailbox connection through the wizard is **not wired yet** (see known limits).
+**Wizard card.** The `mailbox` type (`MailboxConnectionTypeRegistration`) is available exactly when a Runner has reported the Mailbox engine with `imap`; otherwise "coming soon".
+- **Engine report:** the Runner's `MailboxConnectorCatalog` writes connector type `Mailbox` with two internal operations that are its providers: `imap` Available with `EmailIntake:Enabled`, `graph` Available only with `EmailIntake:Graph:Enabled` too, otherwise Planned. `SqlRegisteredEngineSource` reads Mailbox's providers from those rows. No tool can pick them (internal) or run them (no runtime).
+- **Save:** the body adds `mailbox: { protocol: "imap" | "graph", server, port, security, mailboxAddress }` (no secret member) and `credentialScopeName` (target type `Mailbox`). One transaction writes the owned definition (engine `Mailbox`, provider = protocol, icon `mail`, manifest with no operations), its Draft version, the Draft revision (`mailbox:details`, no parameters) and the details row. Codes: `DETAILS_REQUIRED`, `SERVER_INVALID`, `PORT_INVALID`, `SECURITY_INVALID`, `MAILBOX_INVALID`, `PROTOCOL_INVALID`, `PROTOCOL_NOT_AVAILABLE` (graph not reported), `MANIFEST_INVALID` with `OPERATIONS_NOT_ALLOWED` or `AUTH_INVALID`.
+- **Approval:** the details are revision content (in the revision hash and the approver's diff); submitting needs the details and a credential scope (`CREDENTIAL_REQUIRED`); a protocol other than the definition's provider is `PROTOCOL_MISMATCH` (create a new connection to switch protocol). The ONE approval needs a second person, as for every connection.
+- `PUT .../draft/mailbox-details` and the mailbox jobs accept only a connection whose definition engine is `Mailbox`; a details save makes the caller the revision's author (a contributor).
 
 **Known limits**
-- The wizard save path for Mailbox is not done yet. Two pieces are missing: a Mailbox branch in `EngineManifestValidator` (a manifest with no operations, and target type `Mailbox`), and the Runner reporting the Mailbox engine to the catalog. Until then a mailbox connection can be created only by seeding.
-- No queue consumer writes `MessageArtifactGrants` yet.
+- The Console has no screens for the mailbox card or intakes yet.
+- Switching a mailbox connection between IMAP and Graph needs a new connection (the provider is fixed on the owned definition).
+- No queue consumer writes `MessageArtifactGrants` yet (the Runner role may insert them: migration 0056 revokes the draft script's INSERT deny).
 - The demo lab's smtp4dev serves plaintext IMAP, which intake refuses. Use `scripts/email-test-server.ps1` (GreenMail with IMAPS on 127.0.0.1:6893).
 - The XLSX check trusts the sizes declared in the archive (R-E4).
 - `untrusted:true` is a label only; enforcement is Q4.

@@ -9,6 +9,28 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-19: Email intake, wizard save path for Mailbox and named tests (branch `feat/email-intake`, not merged)
+Chunk `build-email-intake`, continuation. No new migration: `0056` gains a `REVOKE INSERT` so the Runner can insert message artifact grants on a database that ran the draft script.
+
+**Achieved**
+- **Mailbox through the wizard:** `POST /api/v1/connections/wizard` with `typeKey: "mailbox"` and `mailbox: { protocol, server, port, security, mailboxAddress }` saves the owned definition (engine `Mailbox`, provider = protocol, icon `mail`, no operations), its Draft version, the Draft revision (base URL `mailbox:details`, no parameters, target type `Mailbox`) and the details row in ONE transaction.
+  - The details rules are one set (`MailboxDetailsRules` in EmailIntake.Domain), shared by the wizard and `PUT .../draft/mailbox-details`.
+  - `EngineManifestValidator` has a Mailbox branch: fixed header, exact `auth: { type: mailbox }`, a registered provider, and an empty operations array (`OPERATIONS_NOT_ALLOWED`).
+  - The details are revision content: in the revision hash the approver signs, and in the approver's diff. Submitting needs the details and a credential scope (`CREDENTIAL_REQUIRED`). The ONE approval is maker-checker as for every connection.
+  - `graph` is refused (`PROTOCOL_NOT_AVAILABLE`) until a Runner reports it.
+- **The Runner reports the Mailbox engine:** `MailboxConnectorCatalog` adds connector type `Mailbox` with two internal operations that ARE its providers: `imap` Available with `EmailIntake:Enabled`, `graph` only with `EmailIntake:Graph:Enabled` too; otherwise Planned. `SqlRegisteredEngineSource` reads Mailbox's providers from those Available operations, so the wizard card turns available, and back to coming soon when a Runner stops serving it. No tool can pick or run them.
+- **Hardening:** mailbox details and mailbox jobs are accepted only for a connection whose definition engine is `Mailbox`; a details save makes the caller the revision's author (a contributor, so maker-checker covers it).
+
+**Tests**
+- AgentRunner `MailboxWizardEndToEndTests` [IMAP]: wizard create, author refused, second-person approval, Test and Discover as Runner jobs against GreenMail with a Broker-delivered login, an intake cycle into the real artifact store, the dispatcher's queue item, every lease revoked, the password in no sink. `MailboxConnectorCatalogTests`.
+- AgentCatalog `MailboxWizardTests` (card, one-transaction save, refused details, graph, manifest rules, approval and hash). WebApiGateway `ConnectionWizardHttpTests.MailboxWizard_OverHttp`; `ArtifactRoutesHttpTests.ArtifactDownloadTests_IntakeArtifact_AttachmentDispositionNosniff` (EI-C40).
+- EmailIntake `IntakeArtifactTests.StoredWithTenantProjectAndHash` (EI-C27, real artifact store), `MailboxTestJobTests.RowCarriesIdsOnly` (EI-C03), `IntakeGrantMigrationTests`; `IntakeSecretSinkTests_MarkerPasswordNowhere` now also scans the queue item, artifact rows and bytes, and `dt.History`/`dt.Payloads` (EI-C12).
+- CredentialBroker `BrokerIntakeProbeCapTests` (the probe cap counts intake leases, EI-C42).
+
+**Follow-ups**
+- The connection type contract test now follows the catalog for the mailbox card. `AgentTemplatesHttpTests.Use_PlannedTemplate_Is409NamingTheEngines` depends on catalog state (it fails on the wizard branch head too once a Runner has registered Relational in the test database).
+- `SqlRegisteredEngineSource` maps no provider for Relational, so on a real stack the SQL Server card stays coming soon (wizard branch).
+
 ## 2026-11-19: Email intake, server side (branch `feat/email-intake`, not merged)
 Chunk `build-email-intake`, built on top of the connection wizard branch. Migration `0056` (the number is provisional and will be renumbered at merge).
 
@@ -37,7 +59,7 @@ Chunk `build-email-intake`, built on top of the connection wizard branch. Migrat
 - Counts per suite are in the chunk report.
 
 **Follow-ups**
-- Wire the wizard save path for Mailbox: a manifest validator branch, and the Runner reporting the Mailbox engine.
+- ~~Wire the wizard save path for Mailbox~~ (done, see the entry above).
 - A queue consumer that writes artifact grants.
 - IMAPS for the demo lab (Q2).
 - A harness that enforces untrusted fields (Q4).
