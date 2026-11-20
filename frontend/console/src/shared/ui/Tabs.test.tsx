@@ -23,10 +23,13 @@ function Search() {
 }
 
 describe('Tabs variants', () => {
-  it('defaults to the page variant and passes the section variant through as data-variant (the look lives in index.css)', () => {
+  it('defaults to the underline variant and passes the page and section variants through as data-variant (the look lives in index.css)', () => {
     const { unmount } = render(<Tabs label="Page tabs" tabs={TABS} />);
-    expect(screen.getByRole('tablist', { name: 'Page tabs' })).toHaveAttribute('data-variant', 'page');
+    expect(screen.getByRole('tablist', { name: 'Page tabs' })).toHaveAttribute('data-variant', 'underline');
     unmount();
+    const second = render(<Tabs label="Filled tabs" tabs={TABS} variant="page" />);
+    expect(screen.getByRole('tablist', { name: 'Filled tabs' })).toHaveAttribute('data-variant', 'page');
+    second.unmount();
     render(<Tabs label="Inner tabs" tabs={TABS} variant="section" />);
     expect(screen.getByRole('tablist', { name: 'Inner tabs' })).toHaveAttribute('data-variant', 'section');
   });

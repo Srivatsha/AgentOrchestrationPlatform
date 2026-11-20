@@ -11,6 +11,7 @@
  *
  * Updated 2026-11-20 (build-console-polish): a `variant` prop (`page` filled brand segment in a tinted track, `section`
  * lighter raised pill); the look lives in the `.tab-list[data-variant]` rules in index.css, keyboard and ARIA unchanged.
+ * Updated 2026-11-20 (owner redesign): an `underline` variant (attached to a bottom rule, brand underline on the selected tab), now the default.
  * Updated 2026-11-20 (polish, revision 1): a `panelClassName` prop so a host can make the panel a bounded flex column.
  * Updated 2026-11-08 (build-console-design-system review): onKeyDown and tabId have doc comments.
  */
@@ -58,8 +59,9 @@ export interface TabsProps {
   /**
    * Look of the strip. `page` (default) is for tabs at the top of a page: a tinted track with the selected tab
    * as a filled brand segment. `section` is lighter, for switching inside a page or panel: a rule with a raised pill.
+   * `underline` (the default since 2026-11-20) is the attached look: plain labels on a bottom rule, a brand underline on the selected tab.
    */
-  variant?: 'page' | 'section';
+  variant?: 'page' | 'section' | 'underline';
 }
 
 /** The first tab that is not disabled, or undefined. */
@@ -133,7 +135,7 @@ function TabsView({
   children,
   className = '',
   panelClassName = 'pt-4',
-  variant = 'page',
+  variant = 'underline',
 }: TabsProps & { active: string; onSelect(id: string): void }) {
   const base = useId();
   const listRef = useRef<HTMLDivElement>(null);
