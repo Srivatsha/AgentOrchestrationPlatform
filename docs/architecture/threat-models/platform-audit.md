@@ -1,0 +1,92 @@
+# Threat note: platform-wide audit (`build-platform-audit`)
+
+<!-- File: platform-audit.md. Threat note and design constraints for build-platform-audit: moving every security-sensitive action of the
+     platform onto the shared audit component (src/Audit, IAuditWriter, audit.AuditEvents) built in build-connector-credentials, the Admin
+     read API filters, the CSV export, the CC-F08 field visibility rule and the architecture test. Written by the Security Architect (audit) at
+     pre-start, before any code; the builders implement against it and the Security Engineer reviews against it. Findings found in review are
+     appended in section 8 as PA-Fnn. -->
+
+- **Written:** 2026-11-19, pre-start, on `feat/platform-audit` from master `99e953c6` (last migration 0058).
+- **Depth:** threat note (brief), plus the owner's CC-F08 visibility rule.
+- **Source of truth:** the brief `.claude/skills/build-platform-audit/SKILL.md`, `docs/audit.md`, owner decisions of 2026-11-18 ("apply platformwide") and 2026-11-19 (CC-F08).
+
+## 1. State at pre-start (verified on master `99e953c6`)
+
+Already writing through `IAuditWriter` (do not rebuild, only cover by the architecture test):
+
+| Area | Event types | Where |
+|---|---|---|
+| Credential Broker | `broker.lease.*`, `broker.probe.*`, `broker.auth.failed` (coalesced) | `CredentialBroker.Infrastructure/Audit/BrokerAuditTrail.cs` |
+| Runner secret and connector paths | `runner.connector.secret-delivered`, `runner.connector.fetch-completed`, `runner.database.login-delivered` | `AgentRunner.Infrastructure/ExternalServices/*Audit.cs` |
+| Browser engine (Runner) | `browser.session.opened/closed`, `browser.secure-text.used/refused`, `browser.file.uploaded`, `browser.download.stored`, `browser.outbound.refused` | `RunnerBrowserAudit.cs` |
+| Platform secrets | `secrets.*` | `Audit.SecretsAdapter` |
+| Connection wizard (Platform API) | `credentials.allowed-host.added/approved/removed`, `connectors.test.requested`, `connectors.discovery.requested`, `connectors.connection.submitted/approved/submission-withdrawn/tools-generated` | `PlatformApi/ConnectionWizardAudit.cs`, `RelationalWizardAudit.cs` |
+| Audit itself | `audit.read`, `audit.purged` | `Audit.Api`, `Audit.Infrastructure` |
+
+Not audited today (the gap this chunk closes): every 401 and 403 in the Platform API (including the Gateway route-policy 403s the wizard team left open), sign-in and tenant switch as seen by the platform, users, personas and persona assignments, projects and membership (including last-owner refusals), workflows (create, delete, save version, promotion request and decision, rollback, triggers), agents, tools, connectors, connections (legacy routes) and node types (create, publish maker and checker, archive, unarchive, promote to tenant), approvals (assignment, decision, reassignment, escalation), runs (start, cancel, run again, re-queue), assets (create, update, delete, secret reads), artifact downloads, LLM provider keys and model routing, secret-health views.
+
+The Admin read API (`GET /api/v1/audit/events`) today returns `CalledMachine`, `CalledProcessId`, `CalledService`, `CalledServiceVersion`, `CalledEndpoint` and `TokenId` to tenant Admins: **this violates CC-F08 and must be fixed**. It has no `projectId` or `principalType` filter and no CSV export.
+
+## 2. Assets
+
+| Asset | Why it matters |
+|---|---|
+| The audit trail itself | The only tamper-evident answer to "who did what, from where". A missing row is as bad as a forged one. |
+| Secrets, tokens, vault paths, key ids, LLM keys | Must never enter a row, an attribute, the hash payload, the CSV or the log line. |
+| Platform topology (our machine names, process ids, versions, internal endpoints) | CC-F08: hidden from tenant Admins; kept in the store and the SIEM file for platform operators. |
+| Tenant and project boundary | An Admin reads only their tenant; the CSV must not widen it. |
+| Request latency and availability | Auditing a flood of 401s must not take the chain lock on the request thread or starve real writes. |
+
+## 3. Trust boundaries
+
+1. **Browser or service caller to the Platform API:** everything in the request is untrusted, including `X-Forwarded-For`, `User-Agent`, ids in the path and body, and free text (names, descriptions, comments, reasons).
+2. **Authentication result to the audit context:** identity comes only from validated claims (existing `AuditCallerContext` rules); unauthenticated callers are `Anonymous`.
+3. **Platform API to the audit store:** one SQL connection, the application role with `SELECT, INSERT` only.
+4. **Audit store to the Admin reader and the CSV:** the projection to tenant Admins is the CC-F08 boundary.
+
+## 4. Threats and required controls
+
+| # | Threat | Required control | Test that proves it |
+|---|---|---|---|
+| T1 | A new or existing sensitive action skips the audit | `[Audited("event.type", ...)]` metadata on every security-sensitive controller action and minimal-API endpoint (`.WithMetadata(...)`), and `[NotAudited("reason")]` on every other mutating endpoint. **Architecture test** boots the Platform API test host, enumerates `EndpointDataSource` and fails when any POST, PUT, PATCH or DELETE endpoint has neither, when any listed sensitive GET (secret reads, artifact download, secret health, audit export, LLM key views) lacks `[Audited]`, or when an `[Audited]` event type is not registered in the catalog. A request-scoped tracker (decorating `IAuditWriter`) records what each request appended; after an `[Audited]` endpoint completes without appending one of its declared types, middleware writes a fallback row `platform.request.unaudited` (endpoint route template, status, outcome from the status) and logs an Error, so a forgotten call is visible, not silent. | Architecture test; a test that a deliberately unmarked test endpoint fails it; a test that the fallback row is written. |
+| T2 | Denied actions leave no trace | Every 401 and 403 of the Platform API is audited: authentication failures (`OnChallenge`, reasons TokenMissing, TokenInvalid, TokenExpired, WrongAudience, ...) and authorization refusals (`CallerAuthorizationHandler`, Gateway route policies, user route called by a service principal and the reverse, missing permission). Use the existing `IAuditCoalescingWriter` (source group, reason, window) and the bounded background queue exactly as the Broker does: **never take the chain lock on the request thread for an unauthenticated request**. Domain refusals that the action itself decides (maker-checker, last-owner guard, project not reachable) are written by the action as `Denied` with a reason code. A project the caller cannot reach is audited as `Denied` (reason `PROJECT_NOT_ACCESSIBLE`) while the HTTP answer stays the identical 404. | 401 and 403 rows with reason codes; a flood test proving coalescing and the global cap; last-owner and maker-checker refusals each write one Denied row. |
+| T3 | Secret or token in a row | Every new event type declares a closed attribute allow-list; never pass request bodies, free text, names, descriptions, comments or decision reasons as attributes (use ids, enum codes and lengths). LLM key events carry the provider and key **reference id** only (never the value, never a vault path, never a key id in the vault sense). Asset secret reads carry the asset id only. The existing `AuditSecretGuard` stays as is (fix call sites, never loosen it). | Extend the no-secrets scan to every new event type with secret-shaped inputs (set a key, an asset secret value, a hostile name). |
+| T4 | Forged caller IP | Use the ambient HTTP caller context only (trusted-proxy handling already in `Audit.AspNetCore`). No component reads `X-Forwarded-For` itself. | Grep in review; one test that a spoofed header from an untrusted peer is NULL on a new event. |
+| T5 | Audit failure handling | Follow `docs/audit.md` section 2. **Required (fail closed)**, written before the effect, failure = the action fails with 503 and nothing is applied or returned: secret reads (asset secrets), artifact downloads, LLM key set and replace, persona assignment, membership add and role change, service account permission changes, audit CSV export. Where the write happens before a lock, a later refusal writes a second Denied or Error row under the same id (the WA-F12 rule in `docs/audit.md`). **Best effort**, written after the effect, failure logged and counted (`audit.write.failed`) and the response unchanged: every other event and every denial. | One test per required class that an audit store failure means 503 and no effect; one test that a best-effort failure leaves the action applied. |
+| T6 | CC-F08: tenant Admin learns platform topology | Tenant Admin projection (API, CSV, any future screen) **omits** `CalledMachine`, `CalledProcessId`, `CalledService`, `CalledServiceVersion`, `CalledEndpoint` and `TokenId`. It **keeps** caller identity (principal type, user id, service account id, client id, persona at time), `CallerIp`, `ForwardedFor`, `UserAgent`, and `CallerHostReported` for service callers (brief wording). The fields stay in the store and in the SIEM file. No operator HTTP route is built (no operator principal exists); operators use `IAuditReader` and the SIEM file. Implement as a separate DTO without the fields (not nulling at serialization time), so a future field cannot leak by default. | A test that a tenant Admin's JSON and CSV contain none of the omitted field names or values (seed a row with a known machine name and assert the string is absent from both bodies). |
+| T7 | CSV export widens access or injects formulas | Same permission (`audit.read`, Admin), same server-side tenant filter, same filters; row cap (10,000, stated in the response header); the export is itself audited (`audit.exported`, row count and filter codes, required write). Every cell starting with `=`, `+`, `-`, `@`, tab or CR is prefixed with `'`; values are quoted and quotes doubled. | Formula-injection test with a hostile user agent; cross-tenant test; cap test. |
+| T8 | Flood of audited mutating calls fills the table or slows grants | Mutating routes are already permission-gated; only 401/403 are coalesced. Note the single-chain throughput limit in `docs/audit.md` (a few hundred events per second). | None beyond T2. |
+| T9 | Personal data in an append-only table | User id and persona names only; never an email, display name, project name, workflow name or comment. | No-secrets/personal-data scan of a new event set with a known email and display name. |
+| T10 | Orchestration replay writes duplicate audit rows | Runner-side events (approval assignment, escalation) are written from **activities**, never from orchestration code, and must be idempotent by business id where replay can repeat the activity (document the duplicates that can remain). | The existing AgentRunner replay suite stays green; one test that a replayed assignment does not write a second row, or a documented reason why it can. |
+| T11 | Legacy tables diverge from the new trail | Decision: **bridge by dual write** for `security.CredentialAuditLog` (unchanged), `artifacts.ArtifactAccessLog` (kept, plus `artifacts.artifact.downloaded`) and `registry.PromotionHistory` (domain history, kept, plus promotion events). No reader breaks; `docs/audit.md` documents that `audit.AuditEvents` is the audit authority and the others are domain views. | Existing readers' tests stay green. |
+| T12 | ADR 0005 machines | Not built. `docs/audit.md` notes that tenant-registered machine names will be tenant-visible (they belong to the tenant) while platform hosts stay hidden under CC-F08. | Doc review. |
+
+## 5. Sign-in, sign-out and tenant switch
+
+Keycloak issues and refreshes tokens; the platform does not see a sign-in or a sign-out directly. Build what the platform observes:
+`auth.session.first-seen` once per (user, token `jti`) on the first authenticated user request (coalesced, best effort), 401s with reason
+TokenExpired for refresh failures, and the tenant switch through whatever endpoint performs it (if the switch is purely client-side,
+audit the first request under the new tenant via the same first-seen row, which carries the tenant). Sign-out has no backend endpoint:
+document it as a Keycloak event (its own event log), not built here. Dev-only routes (`/api/v1/dev-auth`) are marked `[NotAudited("dev only")]`
+unless they mint tokens, in which case they are audited.
+
+## 6. Scope decisions
+
+- **No Console view** in this chunk (API, CSV and docs only); the audit viewer screen stays a follow-up. The AP milestone freezes breadth.
+- **Hosts:** Platform API (all user and `/internal/v1` routes, plus its background services: trigger scheduler, SLA escalations) and the Runner worker (approval assignment from activities). The Broker is already complete.
+- **Migrations:** only if needed (for example an index on `audit.AuditEvents (TenantId, ProjectId, OccurredAtUtc)`); numbered from 0059, provisional, renumbered at merge (the email intake chunk may also take 0059+).
+
+## 7. Residual risks (accepted)
+
+- A privileged DBA can still rewrite history (unchanged; mitigated by the SIEM copy).
+- Coalesced 401/403 rows lose per-request detail inside a window (count kept).
+- `CallerHostReported` is unverified and, for platform Runners today, names a platform host; shown to tenant Admins because the brief says so (owner question Q1 in section 9).
+
+## 8. Findings (review)
+
+None yet.
+
+## 9. Owner questions
+
+- **Q1:** `CallerHostReported` for today's platform-run Runners names a platform host. The brief shows it to tenant Admins; ADR 0005 hides platform hosts. Built as the brief says; confirm or hide it until tenant machines exist.
+- **Q2:** `TokenIssuer` and `TokenAudience` are kept in the tenant Admin view (they name the identity provider and the platform audience, not a machine). Confirm.
