@@ -7,7 +7,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
-import { intake } from '@/shared/test/intakeFixtures';
+import { folderJob, intake, mailboxJob } from '@/shared/test/intakeFixtures';
+import { describeMailboxOutcome } from '../wizard/mailboxMessages';
 import { FILTER_NOTE, describeAttachments, describeIntakeFailure, describeLastCycle, describePausedReason, describeReason, emptyIntakeForm, formFromIntake, toIntakeInput, validateIntakeForm } from './intakeModel';
 
 /** A valid form for a queue target. */
@@ -85,6 +86,30 @@ describe('wording', () => {
     expect(describeLastCycle(intake({ lastCycle: null }))).toBe('No check has run yet.');
     expect(describeLastCycle(intake({ lastCycle: { startedAt: 'x', completedAt: null, resultCode: null, listed: 0, stored: 0, refused: 0, skipped: 0 } }))).toBe('A check is running now.');
     expect(describeAttachments({ attachmentsAccepted: 2, attachmentsRefused: 1 } as never)).toBe('2 accepted, 1 refused');
+  });
+
+  it('words every intake pause reason, cycle result and message reason the server can send, including the cycle-1 additions', () => {
+    for (const code of ['ARTIFACT_QUOTA', 'KEYWORDS_NOT_SUPPORTED', 'HOST_MISMATCH', 'HOST_NOT_LISTED', 'TARGET_GONE', 'CYCLE_FAILED']) {
+      expect(describePausedReason(code)).not.toMatch(/^The platform paused this intake\. Open/);
+    }
+    expect(describePausedReason('HOST_MISMATCH')).toMatch(/not the one the login was approved for/);
+    expect(describeReason('RUN_QUOTA')).toMatch(/run limit/);
+    expect(describeReason('DISPATCH_RETRY')).toMatch(/tried again/);
+    expect(describeReason('TENANT_LIMIT')).toMatch(/rate limit/);
+    expect(describeReason('ARTIFACT_QUOTA')).toMatch(/storage limit/);
+    for (const code of ['HOST_MISMATCH', 'KEYWORDS_NOT_SUPPORTED', 'ARTIFACT_QUOTA', 'LEASE_LOST', 'CYCLE_FAILED', 'RATE_LIMITED']) {
+      const cycle = intake({ lastCycle: { startedAt: 'x', completedAt: 'y', resultCode: code, listed: 0, stored: 0, refused: 0, skipped: 0 } });
+      expect(describeLastCycle(cycle)).not.toMatch(/does not recognise/);
+    }
+  });
+
+  it('words HOST_MISMATCH for a mailbox Test and a folder list, with no allowed-hosts hint', () => {
+    const test = describeMailboxOutcome(mailboxJob({ resultCode: 'HOST_MISMATCH' }));
+    expect(test.tone).toBe('failure');
+    expect(test.message).toMatch(/nothing connected/);
+    expect(test.message).not.toMatch(/does not recognise/);
+    expect(test.suggestAllowedHosts).toBe(false);
+    expect(describeMailboxOutcome(folderJob({ resultCode: 'HOST_MISMATCH' })).message).toBe(test.message);
   });
 
   it('words the server codes of a 400, a 409 and a 403, never a typed value', () => {

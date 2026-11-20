@@ -47,6 +47,7 @@ const FAILURE_TEXT: Record<string, string> = {
   THROTTLED: 'The mail server asked the platform to slow down. Wait a while and try again.',
   DETAILS_MISSING: 'This connection has no mailbox details yet. Go back to Details and save them.',
   LEASE_UNAVAILABLE: 'The platform could not get the mailbox login from the vault just now. Try again; if it keeps happening, an Admin can see the reason in the audit.',
+  HOST_MISMATCH: 'The server about to be contacted was not the one the login was approved for, so nothing was sent and nothing connected. This can happen when the mailbox details changed in between. Run the test again, or check the connection\'s details.',
   AUDIT_FAILED: 'The platform could not record the use of the login, so it did not connect. Try again; an Admin can check the audit.',
 };
 

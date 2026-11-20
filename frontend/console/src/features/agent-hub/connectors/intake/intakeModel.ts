@@ -157,6 +157,17 @@ const PAUSED_WORDS: Record<string, string> = {
   NO_PROMOTED_VERSION: 'The workflow has no promoted version to run. Promote a version, then start the intake again.',
   REPEATED_FAILURES: 'Several checks in a row failed. Open the recent messages and the connection test for the cause, then start the intake again.',
   DISPATCHER_FAILURE: 'The platform could not deliver a message. Start the intake again; if it pauses again, ask the platform team.',
+  ARTIFACT_QUOTA: 'The storage limit for attachments was reached. Messages stay on the mail server. Free up storage or ask an Admin to raise the limit, then start the intake again.',
+  KEYWORDS_NOT_SUPPORTED: 'The watched folder does not accept custom keywords. Edit the intake to move handled messages to a folder instead, then start it again.',
+  HOST_MISMATCH: 'The mail server contacted was not the one the login was approved for, so nothing connected. Check the connection\'s details, then start the intake again.',
+  HOST_NOT_LISTED: 'The login is not allowed for this mail server. Ask an Admin to allow the server for the login, then start the intake again.',
+  AUTH_FAILED: 'The mail server refused the login several times. Check the login in the vault, then start the intake again.',
+  CONNECT_FAILED: 'The mail server could not be reached several times. Check the server and port, then start the intake again.',
+  TLS_FAILED: 'The secure connection to the mail server failed several times. Check the certificate and the security setting, then start the intake again.',
+  TIMEOUT: 'The mail server did not answer in time, several times. Start the intake again when it is reachable.',
+  LEASE_UNAVAILABLE: 'The mailbox login could not be fetched from the vault several times. An Admin can see the reason in the audit. Then start the intake again.',
+  FOLDER_NOT_FOUND: 'The watched folder was not found on the server. Edit the intake to choose an existing folder, then start it again.',
+  CYCLE_FAILED: 'Several checks in a row ended with an unexpected error. Open the recent messages and the connection test for the cause, then start the intake again.',
 };
 
 /**
@@ -196,6 +207,9 @@ const REASON_WORDS: Record<string, string> = {
   INTAKE_NOT_RUNNING: 'The intake was not running.',
   ARTIFACT_QUOTA: 'The storage limit for attachments was reached.',
   NO_PROMOTED_VERSION: 'The workflow has no promoted version.',
+  RUN_QUOTA: 'Waiting: the tenant is at its run limit. The message is delivered when a run finishes.',
+  DISPATCH_RETRY: 'Waiting: delivery will be tried again shortly.',
+  TENANT_LIMIT: 'Held back by the tenant rate limit. The message stays on the mail server.',
 };
 
 /**
@@ -220,6 +234,18 @@ const CYCLE_WORDS: Record<string, string> = {
   FOLDER_NOT_FOUND: 'The folder was not found',
   THROTTLED: 'The server asked the platform to slow down',
   RATE_LIMITED: 'Held back by the rate limit',
+  HOST_MISMATCH: 'The server was not the one the login was approved for, so nothing connected',
+  KEYWORDS_NOT_SUPPORTED: 'The folder does not accept custom keywords',
+  ARTIFACT_QUOTA: 'The storage limit for attachments was reached',
+  LEASE_LOST: 'The check was handed over to another Runner',
+  CYCLE_FAILED: 'Ended with an unexpected error',
+  CANCELLED: 'Stopped before it finished',
+  DNS_FAILED: 'The server name could not be found',
+  SECRET_SHAPE_INVALID: 'The login in the vault has the wrong shape',
+  PROVIDER_DISABLED: 'This kind of mailbox is not turned on',
+  NO_SAFE_MECHANISM: 'The server offers no safe sign-in method',
+  PROTOCOL_ERROR: 'The server answered in a way the platform could not use',
+  AUDIT_FAILED: 'The use of the login could not be recorded, so nothing connected',
 };
 
 /**

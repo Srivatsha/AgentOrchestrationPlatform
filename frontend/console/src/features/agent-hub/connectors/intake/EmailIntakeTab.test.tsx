@@ -150,4 +150,31 @@ describe('EmailIntakeTab', () => {
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'Refused' } });
     await waitFor(() => expect(client.listMessages).toHaveBeenLastCalledWith(PROJECT_ID, INTAKE_ID, { state: 'Refused', take: 50 }));
   });
+
+  it('RefusedMessages.rendersAsText: hostile reason codes, sender domains and folder names are text only (EI-C17)', async () => {
+    const hostile = '<img src=x onerror=alert(1)><a href="javascript:alert(1)">click</a>‮evil‬';
+    const client = fakeIntakeClient({
+      listIntakes: vi.fn().mockResolvedValue([intake({ folder: hostile, moveFolder: hostile, processedAction: 'Move', status: 'Paused', pausedReason: hostile })]),
+      listMessages: vi.fn().mockResolvedValue([
+        { messageId: 'h1', state: 'Refused', reasonCode: hostile, senderDomain: hostile, receivedAt: null, createdAt: '2026-11-20T09:00:00Z', sizeBytes: 1, attachmentsAccepted: 0, attachmentsRefused: 0, queueItemId: null, runId: null },
+        { messageId: 'h2', state: 'Failed', reasonCode: 'javascript:alert(1)', senderDomain: 'javascript:alert(1)', receivedAt: null, createdAt: '2026-11-20T09:00:00Z', sizeBytes: 1, attachmentsAccepted: 0, attachmentsRefused: 0, queueItemId: null, runId: null },
+      ]),
+    });
+    mount(client);
+    const container = document.body;
+    fireEvent.click(await screen.findByRole('button', { name: 'Messages of Supplier invoices' }));
+    const table = await screen.findByRole('table', { name: 'Recent messages of this intake' });
+    // The sender domain is shown literally, as text.
+    expect(within(table).getByText(hostile)).toBeInTheDocument();
+    expect(within(table).getByText('javascript:alert(1)')).toBeInTheDocument();
+    // An unknown reason code never reaches the page: neutral words instead.
+    expect(within(table).getAllByText('See the audit trail for the reason.')).toHaveLength(2);
+    // No element was created from mail data.
+    expect(container.querySelectorAll('img, script, iframe, object, embed')).toHaveLength(0);
+    expect(container.querySelectorAll('a[href^="javascript:" i], a[href^="data:" i]')).toHaveLength(0);
+    expect(container.querySelectorAll('[onerror], [onclick], [onload]')).toHaveLength(0);
+    expect(within(table).queryAllByRole('link')).toHaveLength(0);
+    // No HTML sink is used by the intake components.
+    expect(container.innerHTML).not.toContain('<img');
+  });
 });
