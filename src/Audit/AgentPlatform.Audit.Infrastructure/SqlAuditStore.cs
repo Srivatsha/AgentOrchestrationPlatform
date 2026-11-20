@@ -255,7 +255,7 @@ public sealed class SqlAuditStore : IAuditStore
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Build a parameterized WHERE from the filters (tenant, category, event type, time window, client, user, outcome, run, cursor).
+    /// 1. Build a parameterized WHERE from the filters (tenant, category, event type, time window, client, user, outcome, run, project, principal type, cursor).
     /// 2. Read one more row than the page size (page size clamped to 1..200) to learn whether another page exists, newest first.
     /// 3. The next cursor is the last returned row's sequence.
     /// </remarks>
@@ -317,6 +317,16 @@ public sealed class SqlAuditStore : IAuditStore
         if (query.RunId is { } run)
         {
             Filter("RunId = @runId", "@runId", SqlDbType.UniqueIdentifier, run);
+        }
+
+        if (query.ProjectId is { } project)
+        {
+            Filter("ProjectId = @projectId", "@projectId", SqlDbType.UniqueIdentifier, project);
+        }
+
+        if (query.PrincipalType is { } principalType)
+        {
+            Filter("PrincipalType = @principalType", "@principalType", SqlDbType.NVarChar, principalType.ToString(), 10);
         }
 
         if (query.BeforeSequence is { } before)

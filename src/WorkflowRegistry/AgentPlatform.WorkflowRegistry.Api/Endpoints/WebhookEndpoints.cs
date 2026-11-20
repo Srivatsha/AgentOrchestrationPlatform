@@ -7,6 +7,8 @@
 // job is limited to reading the request (headers, route, body) and mapping the result to an HTTP
 // status - it makes no authentication decision of its own.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WorkflowRegistry.Api.Audit;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Domain.ValueObjects;
@@ -30,7 +32,7 @@ public static class WebhookEndpoints
     public static IEndpointRouteBuilder MapWebhookEndpoints(this IEndpointRouteBuilder app)
     {
         // Explicitly anonymous: the caller authenticates with the trigger's shared secret, not a bearer token.
-        app.MapPost("/api/v1/triggers/{triggerId:guid}/webhook", FireWebhookAsync).AllowAnonymous();
+        app.MapPost("/api/v1/triggers/{triggerId:guid}/webhook", FireWebhookAsync).Audited(RegistryAuditEventTypes.WebhookFired).AllowAnonymous();
         return app;
     }
 

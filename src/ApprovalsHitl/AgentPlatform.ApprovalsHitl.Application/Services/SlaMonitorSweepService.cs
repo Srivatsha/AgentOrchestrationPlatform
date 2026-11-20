@@ -28,13 +28,15 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
     /// <param name="dispatcher">Notifies the resolved escalation recipients.</param>
     /// <param name="timeProvider">Source of the current time - the fake-clock seam this chunk's Definition of Done depends on.</param>
     /// <param name="logger">Logger for diagnostics.</param>
+    /// <param name="audit">Records each escalation in the platform audit trail (build-platform-audit); optional, so unit tests and hosts without the audit component still run.</param>
     public SlaMonitorSweepService(
         IApprovalTaskStore taskStore,
         ISlaEscalationStore escalationStore,
         IAssigneeResolutionService assigneeResolver,
         INotificationDispatcher dispatcher,
         TimeProvider timeProvider,
-        ILogger<SlaMonitorSweepService> logger)
+        ILogger<SlaMonitorSweepService> logger,
+        IApprovalEscalationAudit? audit = null)
     {
         _taskStore = taskStore;
         _escalationStore = escalationStore;
@@ -42,7 +44,10 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
         _dispatcher = dispatcher;
         _timeProvider = timeProvider;
         _logger = logger;
+        _audit = audit;
     }
+
+    private readonly IApprovalEscalationAudit? _audit;
 
     /// <inheritdoc />
     /// <remarks>
@@ -60,7 +65,8 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
     /// 4. A failure escalating one task is logged and does not abort the sweep for the rest -
     ///    the same fault-isolation principle TriggerSchedulerService applies per-trigger in
     ///    build-workflow-registry.
-    /// 5. Return how many tasks were escalated.
+    /// 5. Record each escalation (and each "no administrator" refusal) through the optional audit port (build-platform-audit).
+    /// 6. Return how many tasks were escalated.
     /// </remarks>
     public async Task<int> RunSweepAsync(CancellationToken cancellationToken)
     {
@@ -78,6 +84,7 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
                 if (recipients.Count == 0)
                 {
                     _logger.LogWarning("SLA breach on approval task {ApprovalTaskId} could not be escalated: no tenant administrator (personas.manage) exists in tenant {TenantId}.", task.ApprovalTaskId, tenantId);
+                    await RecordAsync(tenantId, task, 0, "NO_ADMINISTRATOR", cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
@@ -89,6 +96,7 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
 
                 await _dispatcher.DispatchAsync(task, tenantId, cancellationToken).ConfigureAwait(false);
                 escalatedCount++;
+                await RecordAsync(tenantId, task, recipients.Count, null, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -97,5 +105,28 @@ public sealed class SlaMonitorSweepService : ISlaMonitor
         }
 
         return escalatedCount;
+    }
+
+    /// <summary>Records one escalation outcome through the audit port, when one is registered; a failure is logged and never stops the sweep.</summary>
+    /// <param name="tenantId">The owning tenant.</param>
+    /// <param name="task">The task.</param>
+    /// <param name="recipients">How many administrators were notified.</param>
+    /// <param name="reasonCode">Null when escalated, otherwise the fixed refusal code.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    private async Task RecordAsync(Guid tenantId, AgentPlatform.ApprovalsHitl.Domain.Entities.ApprovalTask task, int recipients, string? reasonCode, CancellationToken cancellationToken)
+    {
+        if (_audit is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _audit.RecordEscalationAsync(tenantId, task.RunId.Value, task.ApprovalTaskId.Value, recipients, reasonCode, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("The escalation of approval task {ApprovalTaskId} could not be audited ({FailureType}).", task.ApprovalTaskId, ex.GetType().Name);
+        }
     }
 }

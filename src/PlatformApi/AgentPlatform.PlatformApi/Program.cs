@@ -151,6 +151,11 @@ builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider
 
 // build-platform-audit: the event types of every audited route family (Gateway controllers, Registry and Approvals minimal APIs, the audit export).
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.GatewayAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WorkflowRegistry.Api.Audit.RegistryAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.ApprovalsHitl.Api.Audit.ApprovalsAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.Audit.Api.AuditApiEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.PlatformHostAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.ApprovalsHitl.Application.Interfaces.IApprovalEscalationAudit, AgentPlatform.PlatformApi.ApprovalEscalationAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialHostAudit, AgentPlatform.PlatformApi.CredentialHostAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.IConnectorTestAudit, AgentPlatform.PlatformApi.ConnectorTestAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardAudit, AgentPlatform.PlatformApi.ConnectionWizardAuditAdapter>();

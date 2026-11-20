@@ -16,6 +16,8 @@
 
 namespace AgentPlatform.ApprovalsHitl.Api.Endpoints;
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.ApprovalsHitl.Api.Audit;
 using System.Security.Claims;
 
 using Microsoft.AspNetCore.Builder;
@@ -62,12 +64,12 @@ public static class ApprovalTaskEndpoints
     {
         // Service-only: the Runner (service token) raises a task and closes a cancelled run's tasks.
         var internalGroup = app.MapGroup(InternalPrefix);
-        internalGroup.MapPost("/", CreateAsync).RequireCaller(PrincipalKind.Service, ApprovalPermissions.ServiceCreate);
-        internalGroup.MapPost("/cancel-for-run", CancelForRunAsync).RequireCaller(PrincipalKind.Service, ApprovalPermissions.ServiceCancelForRun);
+        internalGroup.MapPost("/", CreateAsync).Audited(ApprovalsAuditEventTypes.TaskAssigned).RequireCaller(PrincipalKind.Service, ApprovalPermissions.ServiceCreate);
+        internalGroup.MapPost("/cancel-for-run", CancelForRunAsync).Audited(ApprovalsAuditEventTypes.TasksCancelledForRun).RequireCaller(PrincipalKind.Service, ApprovalPermissions.ServiceCancelForRun);
 
         // Person-only: a user token. The resolver is the token's "sub", never the body.
         var group = app.MapGroup("/api/v1/approval-tasks");
-        group.MapPost("/{id:guid}/resolve", ResolveAsync).RequireCaller(PrincipalKind.User, ApprovalPermissions.Resolve);
+        group.MapPost("/{id:guid}/resolve", ResolveAsync).Audited(ApprovalsAuditEventTypes.TaskResolved, idAttribute: "taskId").RequireCaller(PrincipalKind.User, ApprovalPermissions.Resolve);
         group.MapGet("/{id:guid}", GetByIdAsync).RequireCaller(PrincipalKind.User);
         group.MapGet("/pending", GetPendingForAssigneeAsync).RequireCaller(PrincipalKind.User);
         group.MapGet("/closed", GetClosedAsync).RequireCaller(PrincipalKind.User);
@@ -86,12 +88,13 @@ public static class ApprovalTaskEndpoints
     }
 
     /// <summary>Handles task creation - called by the Runner when a workflow run pauses on an approval node.</summary>
-    private static async Task<IResult> CreateAsync(CreateApprovalTaskContract request, IApprovalTaskService service)
+    private static async Task<IResult> CreateAsync(CreateApprovalTaskContract request, IApprovalTaskService service, HttpContext http)
     {
         try
         {
             var taskId = await service.CreateAsync(new CreateApprovalTaskRequest(
                 new RunId(request.RunId), request.NodeId, request.AssigneeRule, TimeSpan.FromMinutes(request.SlaWindowMinutes)));
+            http.AuditFacts().Set("taskId", taskId.Value); // build-platform-audit: approvals.task.assigned carries the task id (never the assignee rule)
 
             return Results.Created($"{InternalPrefix}/{taskId.Value}", new ApprovalTaskCreatedContract(taskId.Value));
         }
@@ -107,7 +110,7 @@ public static class ApprovalTaskEndpoints
     }
 
     /// <summary>Handles a human's resolution decision.</summary>
-    private static async Task<IResult> ResolveAsync(Guid id, ResolveApprovalTaskContract request, ClaimsPrincipal caller, IApprovalTaskService service)
+    private static async Task<IResult> ResolveAsync(Guid id, ResolveApprovalTaskContract request, ClaimsPrincipal caller, IApprovalTaskService service, HttpContext http)
     {
         if (!TryGetCallerId(caller, out var resolverUserId))
         {
@@ -121,6 +124,7 @@ public static class ApprovalTaskEndpoints
                 return Results.BadRequest(new { error = $"'{request.Decision}' is not a valid decision." });
             }
 
+            http.AuditFacts().Set("decision", decision.ToString()); // build-platform-audit: the enum name only; the comment is never recorded
             await service.ResolveAsync(new ApprovalTaskId(id), decision, new UserId(resolverUserId), request.Comment);
             return Results.NoContent();
         }
