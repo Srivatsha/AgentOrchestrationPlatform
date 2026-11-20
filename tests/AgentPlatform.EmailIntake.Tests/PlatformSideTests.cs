@@ -1,7 +1,8 @@
 // File: PlatformSideTests.cs
 // [DB] tests of the Platform API side of email intake: the dispatcher (EI-C36 exactly once, EI-C38 target re-verified, EI-C39 permission re-checked per message), the
 // intake route service over the real SQL store with a stand-in caller (EI-C04, EI-C37, EI-C38, EI-C39), the dispatcher account seed (EI-C39), the artifact read
-// rule and grants (EI-C27, Q1) and sender-address housekeeping (EI-C48). Route-level persona tests run in WebApiGateway.Tests.
+// rule and grants (EI-C27, Q1) and sender-address housekeeping (EI-C48). Route-level persona tests run in WebApiGateway.Tests. Review cycle 2: fairness across
+// tenants and the whole-tenant quota wait (EI-R11), no audit while waiting and delivered Granted only after delivery (EI-R13), two failures in the database (QA-N1).
 
 using System.Collections.Concurrent;
 using System.Data;
