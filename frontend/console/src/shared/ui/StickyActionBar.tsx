@@ -5,25 +5,44 @@
  * not "faded": ENABLED, DISABLED with the reason written out beside it (and tied to the button with aria-describedby, so a
  * screen reader hears why), and BUSY (disabled, aria-busy, a spinner and a "Saving..." label). The permission and maker-checker
  * rules stay where they were: this component only shows a state it is given, it decides nothing and the server still re-checks.
- * Updated 2026-11-20 (owner, polish): the bar sits IN the page flow inside a wrapper that reserves its own space (top margin, bottom
- * padding, an opaque page-colour backdrop), so the last section always ends above it and is never hidden; while scrolling it still
- * stays on screen. Long disabled-reasons wrap (`break-words`) instead of widening the bar.
+ * Updated 2026-11-20 (owner, polish, revision 1): the bar is no longer sticky or floating. It RESERVES ITS OWN SPACE: it is an ordinary
+ * flow child (`flex-none`, one row, h-12) that sits BELOW a scrolling body, so it is always on screen and can never cover content.
+ *
+ * LAYOUT CONTRACT (for every editor that uses the bar):
+ * 1. The editor root is a flex column that fills the area it is given: `flex min-h-0 flex-1 flex-col gap-4`. The page that hosts it
+ *    must hand it a bounded height (AgentHubPage does: AppShell's `<main>` is the scroller, the page root is `h-full` and the Tabs
+ *    panel is a `min-h-0 flex-1` flex column while an agent is open).
+ * 2. Everything that scrolls goes inside `<EditorBody>` (`min-h-0 flex-1 overflow-y-auto`).
+ * 3. `<StickyActionBar>` is the LAST child of that root, outside `<EditorBody>`. Never put it inside the body, never add sticky, fixed or absolute.
+ * If a host cannot give the editor a bounded height, the bar still never overlays: it simply sits in normal flow at the end of the page.
+ * A disabled reason is one truncated line beside its button (full text in title and aria-describedby), so the bar stays one row.
  */
 import { useId, type ReactNode } from 'react';
 import { Button, type ButtonProps } from './Button';
 
 /**
- * The sticky bar.
+ * The scrolling body of an editor that has an action bar.
+ * @param props `children` the sections, tabs and panels.
+ * @returns A region that takes the remaining height and scrolls by itself, so the bar below it never moves.
+ */
+export function EditorBody({ children }: { children: ReactNode }) {
+  return (
+    <div data-editor-body="true" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-1 pr-1">
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The action bar: one compact row that reserves its own space.
  * @param props `label` the accessible name of the group of actions, `children` the buttons, `note` an optional line shown at the left (for example the unsaved-changes hint).
- * @returns A group pinned to the bottom of the scrolling area, on a raised surface with a visible edge, inside a space-reserving wrapper.
+ * @returns A non-sticky, non-overlaying group, on a raised surface with a visible edge. See the layout contract in the file header.
  */
 export function StickyActionBar({ label, children, note }: { label: string; children: ReactNode; note?: ReactNode }) {
   return (
-    <div data-reserves-space="true" className="sticky bottom-0 z-10 -mx-1 mt-4 bg-bg pb-4 pt-2">
-      <div role="group" aria-label={label} className="flex flex-wrap items-start gap-3 rounded-lg border border-control-border bg-surface px-4 py-2 shadow-md">
-        {note && <div className="mr-auto min-w-40 self-center text-sm text-ink-soft">{note}</div>}
-        <div className="ml-auto flex min-w-0 flex-wrap items-start gap-3">{children}</div>
-      </div>
+    <div role="group" aria-label={label} data-reserves-space="true" className="flex h-12 flex-none items-center gap-3 rounded-lg border border-control-border bg-surface px-4 shadow-sm">
+      {note && <div className="min-w-0 shrink truncate text-sm text-ink-soft">{note}</div>}
+      <div className="ml-auto flex min-w-0 items-center gap-3">{children}</div>
     </div>
   );
 }
@@ -41,7 +60,7 @@ export interface GuardedButtonProps extends Omit<ButtonProps, 'aria-busy'> {
 /**
  * A button with real enabled, disabled-with-reason and busy states.
  * @param props See {@link GuardedButtonProps}; every other prop goes to the underlying Button.
- * @returns The button, and under it the reason sentence when there is one.
+ * @returns The button, and beside it the reason as one truncated line (full text in the title) when there is one.
  * @remarks
  * Steps:
  * 1. Disable the button when it is busy, has a reason, or is disabled by the caller.
@@ -52,13 +71,13 @@ export function GuardedButton({ busy = false, busyLabel, disabledReason, childre
   const reasonId = useId();
   const reason = disabledReason && !busy ? disabledReason : null;
   return (
-    <span className="inline-flex max-w-56 flex-col items-start gap-1">
-      <Button {...rest} disabled={busy || reason !== null || disabled} aria-busy={busy || undefined} aria-describedby={reason ? reasonId : rest['aria-describedby']} title={reason ?? rest.title}>
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <Button {...rest} className={`flex-none ${rest.className ?? ''}`} disabled={busy || reason !== null || disabled} aria-busy={busy || undefined} aria-describedby={reason ? reasonId : rest['aria-describedby']} title={reason ?? rest.title}>
         {busy && <span aria-hidden="true" className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />}
         {busy && busyLabel ? busyLabel : children}
       </Button>
       {reason && (
-        <span id={reasonId} className="break-words text-xs text-ink-soft">
+        <span id={reasonId} title={reason} className="min-w-0 max-w-64 truncate text-xs text-ink-soft">
           {reason}
         </span>
       )}

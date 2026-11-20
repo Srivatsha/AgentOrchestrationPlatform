@@ -8,7 +8,7 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { CollapsibleSection, GuardedButton, Section, StatusLine, StickyActionBar, publishBlockedReason, saveBlockedReason, versionStatus, type VersionStatusInput } from './index';
+import { CollapsibleSection, EditorBody, GuardedButton, Section, StatusLine, StickyActionBar, publishBlockedReason, saveBlockedReason, versionStatus, type VersionStatusInput } from './index';
 
 const BASE: VersionStatusInput = { published: null, draft: null, dirty: false, archived: false, canEdit: true, waitingForOther: false };
 
@@ -116,17 +116,42 @@ describe('GuardedButton and StickyActionBar', () => {
     );
     const group = screen.getByRole('group', { name: 'Agent actions' });
     expect(group).toHaveTextContent('You have unsaved changes.');
-    // The wrapper keeps the bar on screen AND reserves its own space (margin above, padding below, opaque backdrop), so it never covers the last section.
-    const wrapper = group.parentElement as HTMLElement;
-    expect(wrapper.className).toContain('sticky');
-    expect(wrapper).toHaveAttribute('data-reserves-space', 'true');
-    expect(wrapper.className).toMatch(/\bmt-4\b/);
-    expect(wrapper.className).toMatch(/\bpb-4\b/);
+    // The bar reserves its own space: an ordinary flow child, never sticky, fixed or absolute, one compact row.
+    expect(group).toHaveAttribute('data-reserves-space', 'true');
+    expect(group.className).not.toMatch(/\b(sticky|fixed|absolute)\b/);
+    expect(group.className).toMatch(/\bflex-none\b/);
+    expect(group.className).toMatch(/\bh-12\b/);
   });
 
-  it('a long disabled reason wraps instead of widening the bar', () => {
-    render(<GuardedButton disabledReason="A rather long reason that has to wrap onto several lines inside the bar">Publish</GuardedButton>);
-    expect(screen.getByText(/A rather long reason/).className).toContain('break-words');
+  it('the bar sits outside the scrolling body, as its next sibling', () => {
+    render(
+      <div data-testid="root" className="flex min-h-0 flex-1 flex-col">
+        <EditorBody>
+          <p>long content</p>
+        </EditorBody>
+        <StickyActionBar label="Agent actions">
+          <GuardedButton>Save draft</GuardedButton>
+        </StickyActionBar>
+      </div>,
+    );
+    const group = screen.getByRole('group', { name: 'Agent actions' });
+    const body = screen.getByText('long content').parentElement as HTMLElement;
+    expect(body).toHaveAttribute('data-editor-body', 'true');
+    expect(body.className).toMatch(/\boverflow-y-auto\b/);
+    expect(body.className).toMatch(/\bmin-h-0\b/);
+    expect(body.contains(group)).toBe(false);
+    expect(body.nextElementSibling).toBe(group);
+  });
+
+  it('a long disabled reason is one truncated line beside the button, with the full text in title and aria-describedby', () => {
+    const text = 'A rather long reason that would make the bar tall if it wrapped onto several lines';
+    render(<GuardedButton disabledReason={text}>Publish</GuardedButton>);
+    const reason = screen.getByText(text);
+    expect(reason.className).toContain('truncate');
+    expect(reason).toHaveAttribute('title', text);
+    expect(reason.parentElement?.className).toMatch(/\binline-flex\b/);
+    expect(reason.parentElement?.className).not.toMatch(/flex-col/);
+    expect(screen.getByRole('button', { name: 'Publish' })).toHaveAccessibleDescription(text);
   });
 });
 
