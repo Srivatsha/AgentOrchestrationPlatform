@@ -47,6 +47,9 @@ public sealed class WorkflowRun
     /// <summary>The user who started the run (<c>execution.RunHistory.StartedByUserId</c>), or null for a trigger-started run.</summary>
     public Guid? StartedByUserId { get; }
 
+    /// <summary>Gets the email intake message the run was started for (build-email-intake Q1), or null.</summary>
+    public Guid? IntakeMessageId { get; init; }
+
     /// <summary>Whether the run has reached a final status (Completed, Failed or Cancelled).</summary>
     public bool IsTerminal => IsTerminalStatus(Status);
 

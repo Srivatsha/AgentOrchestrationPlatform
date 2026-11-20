@@ -61,8 +61,10 @@ public sealed record ConnectionTypeDescriptor(
 /// <param name="Operations">The operations the user ticked in Discover.</param>
 /// <param name="ProposedManifestJson">Relational: the proposal manifest of a completed introspection job (metadata the Runner wrote), or null.</param>
 /// <param name="SelectedOperationKeys">Relational: the operation keys the user ticked in Discover, or null.</param>
+/// <param name="Provider">The provider the details chose when a type serves more than one (Mailbox: imap or graph), or null for the type's own provider.</param>
 public sealed record ConnectionManifestInput(
-    string DisplayName, string? Description, JsonElement? Auth, IReadOnlyList<WizardOperation> Operations, string? ProposedManifestJson = null, IReadOnlyList<string>? SelectedOperationKeys = null);
+    string DisplayName, string? Description, JsonElement? Auth, IReadOnlyList<WizardOperation> Operations, string? ProposedManifestJson = null, IReadOnlyList<string>? SelectedOperationKeys = null,
+    string? Provider = null);
 
 /// <summary>One parameter of a wizard operation.</summary>
 /// <param name="Name">The parameter name.</param>

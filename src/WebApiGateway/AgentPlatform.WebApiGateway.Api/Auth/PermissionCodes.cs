@@ -43,6 +43,8 @@ public static class PermissionCodes
     public const string ConnectorsPublish = "connectors.publish";
     /// <summary>Add, approve and remove the allowed hosts of a credential scope (migration 0053; Admin only; build-connection-wizard).</summary>
     public const string CredentialHostsManage = "credentials.hosts.manage";
+    /// <summary>Create, edit, delete, start and stop email intakes (migration 0059; Admin only, threat model email-intake.md Q3).</summary>
+    public const string IntakeManage = "intake.manage";
     /// <summary>Download the raw content of a result artifact (migration 0045; Admin, Project Owner, Author).</summary>
     public const string ArtifactsDownload = "artifacts.download";
 

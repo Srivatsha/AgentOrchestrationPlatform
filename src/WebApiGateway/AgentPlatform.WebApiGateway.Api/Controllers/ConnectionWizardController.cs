@@ -168,7 +168,8 @@ public sealed class ConnectionWizardController : CatalogControllerBase
             o.Key ?? string.Empty, o.DisplayName ?? string.Empty, o.Category, o.Description, o.Method ?? string.Empty, o.Path ?? string.Empty, o.RecordsPath,
             o.Parameters?.Select(p => new WizardParameter(p.Name ?? string.Empty, p.In ?? string.Empty, p.Type ?? "string", p.Required ?? false)).ToList())).ToList(),
         Text(r.Manifest),
-        r.Relational, r.Discovery is { JobId: { } jobId } discovery ? new RelationalDiscoverySelection(jobId, discovery.Keys ?? new List<string>()) : null);
+        r.Relational, r.Discovery is { JobId: { } jobId } discovery ? new RelationalDiscoverySelection(jobId, discovery.Keys ?? new List<string>()) : null,
+        r.Mailbox);
 
     /// <summary>Reads a manifest sent as a JSON object or as JSON text; null when none was sent.</summary>
     private static string? Text(JsonElement? element) => element switch

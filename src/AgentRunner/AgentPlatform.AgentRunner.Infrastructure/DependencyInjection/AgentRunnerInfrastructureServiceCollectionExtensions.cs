@@ -179,6 +179,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BrokerDatabaseLoginSource>>());
         });
         AgentPlatform.RelationalEngine.Infrastructure.DependencyInjection.RelationalEngineServiceCollectionExtensions.AddRelationalEngine(services, configuration); // build-data-engine-relational: the Relational engine (its own extension).
+        // build-email-intake: the intake cycle, mailbox jobs and their stores (the hosted services are added by AddAgentRunnerWorkerHost; EmailIntake:Enabled gates them), and
+        // the Broker-backed mailbox credential source (run-less lease per cycle or job, host decision first, exact shape, delivery audit, revoke on dispose).
+        AgentPlatform.AgentRunner.Infrastructure.EmailIntake.EmailIntakeRunnerComposition.AddEmailIntakeRunner(services, configuration, environmentName, connectionString);
 
         AgentPlatform.BrowserEngine.Infrastructure.DependencyInjection.BrowserEngineServiceCollectionExtensions.AddBrowserEngine(services, configuration); // build-browser-engine: the Browser engine (its own extension).
 
@@ -394,6 +397,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // build-connection-wizard part B (W40): relational Test and Discover jobs are claimed here, never in the Platform API (a host with no platform connection string has no job store: the worker idles).
         services.AddSingleton<RelationalJobWorker>();
         services.AddHostedService<RelationalJobHostedService>();
+        // build-email-intake: the intake worker (SQL lease per intake) and the mailbox Test/Discover jobs; both idle unless EmailIntake:Enabled is true.
+        services.AddHostedService<AgentPlatform.EmailIntake.Infrastructure.EmailIntakeHostedService>();
+        services.AddHostedService<AgentPlatform.EmailIntake.Infrastructure.MailboxJobHostedService>();
         services.AddHostedService<SpecImportHostedService>();
         services.AddHostedService<ArtifactPurgeHostedService>();
         services.AddHostedService<ArtifactStoreStatusLogger>();

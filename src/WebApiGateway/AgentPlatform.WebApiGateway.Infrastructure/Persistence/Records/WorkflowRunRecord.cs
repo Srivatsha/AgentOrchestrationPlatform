@@ -33,6 +33,9 @@ public sealed class WorkflowRunRecord : IHasTenant
     /// <summary>The trigger that caused this run, if any.</summary>
     public Guid? TriggerId { get; set; }
 
+    /// <summary>Gets or sets the email intake message the run was started for (build-email-intake Q1), or null.</summary>
+    public Guid? IntakeMessageId { get; set; }
+
     /// <summary>The run this one repeats (<c>execution.RunHistory.RerunOfRunId</c>), if any.</summary>
     public Guid? RerunOfRunId { get; set; }
 

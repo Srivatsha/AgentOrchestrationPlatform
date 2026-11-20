@@ -10,7 +10,27 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// <param name="ConnectionTestId">The claimed connection test the credential is for, or null when the request is for a relational job (exactly one of the two ids is set).</param>
 /// <param name="Caller">The authenticated service caller (client id and token tenant).</param>
 /// <param name="RelationalJobId">The claimed relational Test or Introspection job the credential is for (build-connection-wizard W31), or null.</param>
-public sealed record ProbeRequest(Guid? ConnectionTestId, BrokerCaller Caller, Guid? RelationalJobId = null);
+/// <param name="IntakeCycleId">The email intake cycle the credential is for (build-email-intake EI-C05), or null.</param>
+/// <param name="MailboxJobId">The mailbox Test or Discover job the credential is for (build-email-intake EI-C03), or null.</param>
+public sealed record ProbeRequest(Guid? ConnectionTestId, BrokerCaller Caller, Guid? RelationalJobId = null, Guid? IntakeCycleId = null, Guid? MailboxJobId = null);
+
+/// <summary>What the Broker reads about an email intake cycle or a mailbox job (build-email-intake EI-C05): rows only, never the request.</summary>
+/// <param name="OwnerId">The cycle or job id.</param>
+/// <param name="TenantId">The owner row's tenant.</param>
+/// <param name="Status">The cycle or job status (Running when claimed).</param>
+/// <param name="CreatedAt">When the cycle started or the job was requested.</param>
+/// <param name="IntakeStatus">The intake's status (cycles only), or null.</param>
+/// <param name="RevisionStatus">The revision status (the connection's ACTIVE revision for a cycle; the job's revision for a job).</param>
+/// <param name="RevisionIsActivePointer">True when the revision is the connection's ActiveRevisionId.</param>
+/// <param name="ConnectionArchived">True when the connection is archived.</param>
+/// <param name="TargetType">The revision's credential target type.</param>
+/// <param name="ScopeName">The revision's credential scope.</param>
+/// <param name="Protocol">imap or graph (from the mailbox details).</param>
+/// <param name="ServerName">The IMAP server, or null.</param>
+/// <param name="ServerPort">The port, or null.</param>
+public sealed record ProbeIntakeSnapshot(
+    Guid OwnerId, Guid TenantId, string Status, DateTimeOffset CreatedAt, string? IntakeStatus, string RevisionStatus, bool RevisionIsActivePointer, bool ConnectionArchived,
+    string? TargetType, string? ScopeName, string? Protocol, string? ServerName, int? ServerPort);
 
 /// <summary>
 /// What the Broker reads about a relational job from <c>connectors.RelationalIntrospectionJobs</c> joined to its revision and that revision's <c>connectors.RelationalConnectionDetails</c>

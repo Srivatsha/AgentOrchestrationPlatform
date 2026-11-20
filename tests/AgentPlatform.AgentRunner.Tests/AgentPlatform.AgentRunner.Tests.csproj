@@ -104,6 +104,8 @@
     <!-- build-pdf-document-reading revision 2: the demo lab's real invoice templates and its dependency-free PDF writer (two self-contained source files, no ERP or SQL code) render the lab layouts for the table-detection tests. -->
     <Compile Include="..\..\demo-lab\invoice-generator\InvoiceTemplates.cs" Link="TestSupport\DemoLab\InvoiceTemplates.cs" />
     <Compile Include="..\..\demo-lab\invoice-generator\PdfWriter.cs" Link="TestSupport\DemoLab\PdfWriter.cs" />
+    <!-- build-email-intake: the email tests' GreenMail container support (raw IMAP seeding, the [IMAP] skip-with-reason attribute) for the mailbox wizard end-to-end proof. -->
+    <Compile Include="..\AgentPlatform.EmailIntake.Tests\TestSupport\GreenMail.cs" Link="TestSupport\GreenMail.cs" />
   </ItemGroup>
 
 </Project>

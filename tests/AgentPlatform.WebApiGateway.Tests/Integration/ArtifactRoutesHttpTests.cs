@@ -224,6 +224,45 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.DoesNotContain("wrapped", text, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>EI-C40 (ArtifactDownloadTests.IntakeArtifact_AttachmentDispositionNosniff): an email attachment artifact (owned by an intake message, RunId NULL) downloads for a
+    /// project member with its canonical sniffed type (application/pdf), still ONLY as an attachment named by the artifact id (never the sender's file name) with nosniff, no-store
+    /// and the sandbox policy, and the exact stored bytes; a non-member gets the common 404.</summary>
+    [Fact]
+    public async Task ArtifactDownloadTests_IntakeArtifact_AttachmentDispositionNosniff()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var admin = _tenant.Users["Admin"];
+        var (definition, connection, revision, queue, intake, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await ExecAsync(
+            @"INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, CONCAT(N'mb-', LOWER(LEFT(CONVERT(NVARCHAR(36), @D), 8))), N'Mailbox', N'imap', N'Mailbox', N'mail', @U);
+              INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, CONCAT(N'inbox-', LEFT(CONVERT(NVARCHAR(36), @C), 8)), @U);
+              INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'mailbox:details', N'Mailbox', N'mailbox-intake', @U);
+              INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'q-', LEFT(CONVERT(NVARCHAR(36), @Q), 8)));
+              INSERT INTO intake.Intakes (IntakeId, TenantId, ProjectId, ConnectionId, Name, Status, Folder, ProcessedAction, TargetKind, TargetQueueId, CreatedBy) VALUES (@I, @T, @P, @C, CONCAT(N'intake-', LEFT(CONVERT(NVARCHAR(36), @I), 8)), N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @U);
+              INSERT INTO intake.Messages (MessageId, TenantId, ProjectId, IntakeId, UidValidity, Uid, State, ContentSha256, SenderDomain, SizeBytes, PayloadJson, StoredAt) VALUES (@M, @T, @P, @I, 1, 1, N'Stored', REPLICATE('a', 64), N'supplier.example', 10, N'{}', SYSUTCDATETIME());",
+            ("@D", definition), ("@C", connection), ("@R", revision), ("@Q", queue), ("@I", intake), ("@M", message), ("@T", _tenant.TenantId), ("@P", seeded.ProjectId), ("@U", admin));
+        var pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n% intake download\n%%EOF\n");
+        var written = await Writer().WriteAsync(new ArtifactWriteRequest(_tenant.TenantId, seeded.ProjectId, Guid.Empty, Guid.NewGuid(), null, 0, pdf, "application/pdf", message), default);
+        var id = written.ArtifactId ?? throw new InvalidOperationException("The intake artifact was not written: " + written.UnavailableCode);
+        await AddMemberAsync(seeded.ProjectId, _tenant.Users["Author"], "Author");
+
+        using var author = await _tenant.ClientAsync(_factory, "Author");
+        var response = await author.GetAsync($"/api/v1/artifacts/{id}/content");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/pdf", response.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", response.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal($"\"artifact-{id:D}.pdf\"", response.Content.Headers.ContentDisposition.FileName);
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+        Assert.Equal("sandbox", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal(pdf, await response.Content.ReadAsByteArrayAsync());
+        Assert.Equal("null", await ScalarAsync("SELECT ISNULL(CONVERT(NVARCHAR(36), RunId), N'null') FROM artifacts.Artifacts WHERE ArtifactId = @A;", ("@A", id)));
+
+        using var outsider = await _tenant.ClientAsync(_factory, "Project Owner");
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/v1/artifacts/{id}/content")).StatusCode);
+    }
+
     /// <summary>C47: a Viewer is 403 even as a member; a non-member, a foreign tenant, a random id, a Pending, a Deleted and an expired artifact all answer the same 404; a project-less artifact is Admin only.</summary>
     [Fact]
     public async Task Download_EveryUnreachableCase_IsTheSame404()

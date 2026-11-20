@@ -101,14 +101,14 @@ public static class CredentialEndpoints
         {
             try
             {
-                var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user), body.RelationalJobId)).ConfigureAwait(false);
+                var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user), body.RelationalJobId, body.IntakeCycleId, body.MailboxJobId)).ConfigureAwait(false);
                 return Results.Ok(new ProbeLeaseContract(
                     lease.LeaseId, body.ConnectionTestId, body.RelationalJobId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>(), lease.ApprovedHost, lease.ApprovedPort));
             }
             catch (ArgumentException)
             {
                 // Both ids, neither, or an empty id: the service already wrote the denial audit record.
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["connectionTestId"] = new[] { "Exactly one of connectionTestId and relationalJobId is required." } });
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["connectionTestId"] = new[] { "Exactly one of connectionTestId, relationalJobId, intakeCycleId and mailboxJobId is required." } });
             }
             catch (CredentialDeniedException ex)
             {
@@ -116,7 +116,7 @@ public static class CredentialEndpoints
                 var detail = ex.Reason switch
                 {
                     CredentialDenyReason.ProbeLeaseOutstanding => "A probe credential is already outstanding for this connection test.",
-                    CredentialDenyReason.ProbeCapExceeded or CredentialDenyReason.QuotaExceeded => "The tenant's credential lease limit was reached.",
+                    CredentialDenyReason.ProbeCapExceeded or CredentialDenyReason.IntakeCapExceeded or CredentialDenyReason.QuotaExceeded => "The tenant's credential lease limit was reached.",
                     // build-connection-wizard W8: a host refusal has the one fixed text (it never names the host, the scope or the list state).
                     CredentialDenyReason.HostNotAllowed => "The probe credential cannot be issued for that connection test.",
                     _ => ProbeNotAvailableDetail,

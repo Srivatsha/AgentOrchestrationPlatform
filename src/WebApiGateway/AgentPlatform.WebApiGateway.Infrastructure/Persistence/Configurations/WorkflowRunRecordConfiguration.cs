@@ -40,6 +40,7 @@ public sealed class WorkflowRunRecordConfiguration : IEntityTypeConfiguration<Wo
 
         builder.Property(x => x.WorkflowVersionId).IsRequired();
         builder.Property(x => x.TriggerId);
+        builder.Property(x => x.IntakeMessageId); // build-email-intake Q1
         builder.Property(x => x.RerunOfRunId);
         builder.Property(x => x.StartedByUserId);
         builder.Property(x => x.Status).HasMaxLength(20).IsRequired();

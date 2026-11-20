@@ -181,6 +181,22 @@ builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IA
 // (real permission check in the database, trigger confined to its own workflow and tenant). No token is minted anywhere.
 builder.Services.AddScoped<AgentPlatform.WorkflowRegistry.Application.Interfaces.IWorkflowRunTrigger, InProcessWorkflowRunTrigger>();
 
+// build-email-intake: the intake routes (project-scoped user routes through IProjectAccessPolicy) and the dispatcher that turns stored messages into queue items or
+// runs as the email-intake SERVICE ACCOUNT (database-checked per message, idempotent by email:<MessageId>), under the SQL lease platformapi:intake-dispatcher and
+// gated by EmailIntake:Enabled (default false). No mail library, mail server or Broker is reached from this host (EI-C03).
+AgentPlatform.EmailIntake.Infrastructure.EmailIntakeServiceCollectionExtensions.AddEmailIntakePlatformApi(
+    builder.Services, builder.Configuration, builder.Environment.EnvironmentName,
+    sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway") ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."));
+Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(builder.Services, sp => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway") ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required.")));
+builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeCallerContext, PlatformIntakeCallerContext>();
+builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeServicePermission, IntakeServicePermission>();
+builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeRunStarter, InProcessIntakeRunStarter>();
+if (AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AreBackgroundServicesEnabled(builder.Configuration))
+{
+    builder.Services.AddHostedService<AgentPlatform.EmailIntake.Infrastructure.IntakeDispatcherHostedService>(); // a background service like the others: off with BackgroundServices:Enabled=false
+}
+
 // Background services (BackgroundServices:Enabled, default true): the trigger scheduler (formerly the Registry Worker) and the
 // SLA escalation sweep (formerly the Approvals Worker). Each runs under its own SQL lease, so with several API instances
 // exactly one instance runs each at a time.

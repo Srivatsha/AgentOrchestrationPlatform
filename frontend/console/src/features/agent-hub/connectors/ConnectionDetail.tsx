@@ -18,7 +18,10 @@ import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { ConnectionAdvancedTab, ConnectionToolsTab, ReadableItemsTab } from './ConnectionTabs';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
+import { EmailIntakeTab } from './intake/EmailIntakeTab';
+import { MailboxDetailsSection } from './MailboxDetailsSection';
 import { RelationalDetailsSection } from './RelationalDetailsSection';
+import { MailboxTestPanel } from './wizard/MailboxPanels';
 import { RelationalTestPanel } from './wizard/RelationalTestPanel';
 import { ConnectionTypeLabel, deriveType } from './connectionType';
 import { ApprovalPanel } from './wizard/ApprovalPanel';
@@ -109,6 +112,7 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
   const [busy, setBusy] = useState(false);
   const readOnly = !access.canManage || connection.isArchived;
   const relational = connection.typeKey === 'sql-server';
+  const mailbox = connection.typeKey === 'mailbox';
 
   const schema = useHubLoad(async () => {
     const def = await connectorDefinitionsClient.getDefinition(connection.definitionId);
@@ -192,18 +196,33 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
       {!connection.isArchived && !access.canManage && <ReadOnlyNote>You can view this connection, but changing it needs permission to manage connectors.</ReadOnlyNote>}
       {!connection.isArchived && !active && <Alert tone="warning" title="Not active yet">No revision is Active, so tools cannot use this connection. A second person with publish rights must activate the draft revision.</Alert>}
 
-      <Tabs label="Connection sections" urlParam="ctab" tabs={[{ id: 'details', label: 'Details' }, { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }]}>
+      <Tabs
+        label="Connection sections"
+        urlParam="ctab"
+        tabs={
+          mailbox
+            ? [{ id: 'details', label: 'Details' }, { id: 'intake', label: 'Email intake' }, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }]
+            : [{ id: 'details', label: 'Details' }, { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }]
+        }
+      >
         {(tab) => (
           <div className="mt-4 flex flex-col gap-6">
             {tab === 'items' && <ReadableItemsTab connection={connection} />}
             {tab === 'tools' && <ConnectionToolsTab connection={connection} />}
+            {tab === 'intake' && <EmailIntakeTab connection={connection} isActive={active !== undefined} />}
+            {tab === 'test' && !connection.isArchived && mailbox && (
+              <section aria-label="Test connection" className="flex flex-col gap-3">
+                <h3 className="font-display text-lg font-semibold text-ink">Test connection</h3>
+                <MailboxTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} scopeName={working?.credentialScopeName} intro="The Runner signs in with the vault-held login over TLS, opens the inbox and reports in plain words what the server supports. No message is read. It tests the draft, else the active revision." />
+              </section>
+            )}
             {tab === 'test' && !connection.isArchived && relational && (
               <section aria-label="Test connection" className="flex flex-col gap-3">
                 <h3 className="font-display text-lg font-semibold text-ink">Test connection</h3>
                 <RelationalTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} scopeName={working?.credentialScopeName} intro="The Runner connects once with the vault-held login, checks the database and reports in plain words whether the login can write. It tests the draft, else the active revision." />
               </section>
             )}
-            {tab === 'test' && !connection.isArchived && !relational && <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} />}
+            {tab === 'test' && !connection.isArchived && !relational && !mailbox && <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} />}
             {tab === 'test' && connection.isArchived && <ReadOnlyNote>An archived connection cannot be tested.</ReadOnlyNote>}
             {tab === 'advanced' && <ConnectionAdvancedTab connection={connection} />}
             {tab === 'details' && (
@@ -239,12 +258,14 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
         <h3 className="font-display text-lg font-semibold text-ink">{draft ? `Draft revision ${draft.revisionNumber}` : working ? `Next draft (copy of revision ${working.revisionNumber})` : 'First draft'}</h3>
         {!draft && working && !readOnly && <p className="text-sm text-ink-soft">{`Revision ${working.revisionNumber} is ${working.status}. Saving starts a new draft from these values.`}</p>}
         <HubLoadNotice loading={schema.state.status === 'loading'} error={schema.state.status === 'error' ? schema.state.error : null} noun="the definition's parameters" onRetry={schema.reload} />
-        {relational ? (
+        {mailbox ? (
+          <MailboxDetailsSection connectionId={connection.connectionId} revision={working} canManage={access.canManage && !connection.isArchived} />
+        ) : relational ? (
           <RelationalDetailsSection connectionId={connection.connectionId} connectionName={connection.name} connectionDescription={connection.description} onNewDraft={onChanged} revision={working} canManage={access.canManage && !connection.isArchived} />
         ) : (
           <RevisionFields values={values} schemaFields={fields} onChange={setValues} disabled={readOnly} />
         )}
-        {!relational && showProblems && problems.length > 0 && (
+        {!relational && !mailbox && showProblems && problems.length > 0 && (
           <Alert tone="warning" title="Fix these first">
             <ul className="list-disc pl-5">
               {problems.map((p) => (
@@ -255,7 +276,7 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
         )}
         {(!readOnly || (access.canPublish && !connection.isArchived)) && (
           <div className="flex flex-wrap items-center gap-2">
-            {!readOnly && !relational && (
+            {!readOnly && !relational && !mailbox && (
               <Button variant="primary" disabled={busy || !dirty} onClick={() => void saveDraft()}>
                 Save draft revision
               </Button>

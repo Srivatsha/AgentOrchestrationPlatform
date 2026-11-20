@@ -101,7 +101,8 @@ public sealed class ReadArtifactTool
 
         var metadata = await _reader.FindReadableAsync(tenantId, artifactId, cancellationToken).ConfigureAwait(false);
         var attribution = await _attribution.GetAsync(tenantId, runId, cancellationToken).ConfigureAwait(false);
-        if (metadata is null || metadata.RunId != runId || metadata.ProjectId != attribution.ProjectId || metadata.TenantId != tenantId)
+        // EI-R10: an intake message's artifact is never this run's, checked explicitly rather than through its Guid.Empty RunId (read_document is its reader).
+        if (metadata is null || metadata.IntakeMessageId is not null || metadata.RunId != runId || metadata.ProjectId != attribution.ProjectId || metadata.TenantId != tenantId)
         {
             return new ReadArtifactOutcome(NotFoundJson, false);
         }

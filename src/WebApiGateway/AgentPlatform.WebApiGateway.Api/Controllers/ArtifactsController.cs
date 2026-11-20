@@ -109,11 +109,14 @@ public sealed class ArtifactsController : ControllerBase
             return FailWithNoBody();
         }
 
-        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.{ArtifactContentTypes.Extension(metadata.ContentType)}\""; // BE-C38: always an attachment, never inline
+        // BE-C38 and build-email-intake EI-C40: every artifact keeps its stored type (a browser evidence type or an email attachment's canonical sniffed type, enforced by
+        // the table CHECK) and is always sent as an attachment with nosniff and a sandbox policy, never inline. A type outside the list (impossible past the CHECK) is opaque bytes.
+        var contentType = ArtifactContentTypes.IsAllowed(metadata.ContentType) ? metadata.ContentType : ArtifactContentTypes.OctetStream;
+        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.{ArtifactContentTypes.Extension(contentType)}\"";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers.CacheControl = "no-store";
         Response.Headers["Content-Security-Policy"] = "sandbox";
-        return new FileContentResult(plaintext, metadata.ContentType);
+        return new FileContentResult(plaintext, contentType);
     }
 
     /// <summary>Reads the metadata of one readable artifact.</summary>

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The MailKit adapter of email intake (control EI-C46): the ONLY project in the repository that references MailKit/MimeKit. It implements the Application
+       ports IMailboxClientFactory (IMAP over TLS) and IMailParser (MIME with caps). The "Lite" builds of MailKit and MimeKit are used (same author, MIT
+       licence, same API) because they carry no BouncyCastle dependency: S/MIME and PGP parts are refused anyway (EI-C28), so the cryptography stack is not
+       needed (owner rule: minimise third-party libraries). Exact versions, no ranges. No HTTP client and no protocol logger here (EI-C11, EI-C16). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.EmailIntake.MailKit</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.EmailIntake.Domain\AgentPlatform.EmailIntake.Domain.csproj" />
+    <ProjectReference Include="..\AgentPlatform.EmailIntake.Application\AgentPlatform.EmailIntake.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MailKitLite" Version="[4.18.1]" />
+    <PackageReference Include="MimeKitLite" Version="[4.18.1]" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.EmailIntake.Tests" />
+  </ItemGroup>
+
+</Project>

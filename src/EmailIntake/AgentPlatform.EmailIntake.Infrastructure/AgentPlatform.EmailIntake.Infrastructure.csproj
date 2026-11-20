@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Infrastructure of email intake: SQL stores (raw parameterised SQL, explicit SqlDbType), the audit and artifact adapters, the Runner intake worker and the
+       Platform API dispatcher host service, and the AddEmailIntake* compositions. It holds NO mail library and NO mail egress (the Platform API loads it, EI-C03):
+       the MailKit adapter, the Graph client and the Broker credential source are composed by AgentRunner.Infrastructure only. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.EmailIntake.Infrastructure</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.EmailIntake.Domain\AgentPlatform.EmailIntake.Domain.csproj" />
+    <ProjectReference Include="..\AgentPlatform.EmailIntake.Application\AgentPlatform.EmailIntake.Application.csproj" />
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.Application\AgentPlatform.Audit.Application.csproj" />
+    <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Application\AgentPlatform.Artifacts.Application.csproj" />
+    <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.EmailIntake.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -2,7 +2,7 @@
  * File: typeIcons.tsx
  * Added 2026-11-19 (build-connection-wizard, deliverable 6). The ONE registry that maps a connection type's icon key
  * (declared by the server on each type card: sql-server, postgresql, oracle, mongodb, amazon-s3, azure-blob,
- * upload-file, rest-api, mcp) to a local SVG. Replacing a logo is one change in this file. Every icon is drawn here as
+ * upload-file, rest-api, mcp, and for the Mailbox type mail and mailbox) to a local SVG. Replacing a logo is one change in this file. Every icon is drawn here as
  * inline SVG: nothing is loaded from the internet, no icon library is used, and no SVG source mentions a URL (a test
  * proves it).
  *
@@ -147,6 +147,21 @@ export function NodesGlyph(props: TypeIconGlyphProps) {
   );
 }
 
+/** Mail (email intake): a plain envelope with its flap, neutral and local. */
+export function MailGlyph(props: TypeIconGlyphProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3.5 7l8.5 6 8.5-6" />
+    </svg>
+  );
+}
+
+/** The server's key for the Mailbox type is `mailbox`: the same envelope, a separate component so the registry keeps one glyph per key. */
+export function MailboxGlyph(props: TypeIconGlyphProps) {
+  return <MailGlyph {...props} />;
+}
+
 /** The fallback for an unknown key: a plain connector node. */
 export function GenericConnectionGlyph(props: TypeIconGlyphProps) {
   return (
@@ -168,6 +183,8 @@ export const TYPE_ICONS: Readonly<Record<string, ComponentType<TypeIconGlyphProp
   'upload-file': UploadFileGlyph,
   'rest-api': PlugGlyph,
   mcp: NodesGlyph,
+  mail: MailGlyph,
+  mailbox: MailboxGlyph,
 };
 
 /** Every key the registry knows, in the card order. */

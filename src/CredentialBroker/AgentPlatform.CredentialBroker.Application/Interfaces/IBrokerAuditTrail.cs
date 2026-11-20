@@ -63,6 +63,12 @@ public sealed record BrokerAuditEntry
     /// <summary>The relational job a probe lease belongs to (build-connection-wizard W31); recorded as the relationalJobId attribute.</summary>
     public Guid? RelationalJobId { get; init; }
 
+    /// <summary>The email intake cycle a probe lease belongs to (build-email-intake); recorded as the intakeCycleId attribute.</summary>
+    public Guid? IntakeCycleId { get; init; }
+
+    /// <summary>The mailbox job a probe lease belongs to (build-email-intake); recorded as the mailboxJobId attribute.</summary>
+    public Guid? MailboxJobId { get; init; }
+
     /// <summary>Gets the scope.</summary>
     public CredentialScope? Scope { get; init; }
 

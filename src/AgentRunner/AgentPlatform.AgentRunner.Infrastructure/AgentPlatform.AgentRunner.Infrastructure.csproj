@@ -19,6 +19,9 @@
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Pdf.PdfPig\AgentPlatform.AgentRunner.Pdf.PdfPig.csproj" />
     <!-- build-data-engine-relational: the Relational engine (runtime, login source, composition); the SqlServer adapter is reached through it. -->
     <ProjectReference Include="..\..\RelationalEngine\AgentPlatform.RelationalEngine.Infrastructure\AgentPlatform.RelationalEngine.Infrastructure.csproj" />
+    <!-- build-email-intake: the intake worker, stores and adapters (the MailKit adapter is the only project that references MailKit). -->
+    <ProjectReference Include="..\..\EmailIntake\AgentPlatform.EmailIntake.Infrastructure\AgentPlatform.EmailIntake.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\EmailIntake\AgentPlatform.EmailIntake.MailKit\AgentPlatform.EmailIntake.MailKit.csproj" />
     <!-- build-browser-engine: the Browser engine (egress proxy, sessions, runtime); the Playwright adapter is reached through it. Composed in the Runner only. -->
     <ProjectReference Include="..\..\BrowserEngine\AgentPlatform.BrowserEngine.Infrastructure\AgentPlatform.BrowserEngine.Infrastructure.csproj" />
 

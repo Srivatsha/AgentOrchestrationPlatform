@@ -11,6 +11,7 @@ import { Button } from '@/shared/ui';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { FailureAlert } from '../connectorDisplay';
 import { DraftTestResult } from './DraftTestResult';
+import { MailboxTestPanel } from './MailboxPanels';
 import { RelationalTestPanel } from './RelationalTestPanel';
 import { testRequestFor, type DetailsValues } from './wizardModel';
 import { useTestJob } from './useTestJob';
@@ -28,6 +29,14 @@ export function TestStep({ card, values, connectionId, revisionId, pollMs }: { c
       <div className="flex flex-col gap-3" data-testid="test-step">
         <RelationalTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} scopeName={values.scope} />
         <p className="text-xs text-ink-muted">Nothing is changed in the database. You can skip this step and test later from the connection's Test tab.</p>
+      </div>
+    );
+  }
+  if (card.test?.kind === 'mailboxTest') {
+    return (
+      <div className="flex flex-col gap-3" data-testid="test-step">
+        <MailboxTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} scopeName={values.scope} />
+        <p className="text-xs text-ink-muted">No message is read or changed. You can skip this step and test later from the connection's Test tab.</p>
       </div>
     );
   }

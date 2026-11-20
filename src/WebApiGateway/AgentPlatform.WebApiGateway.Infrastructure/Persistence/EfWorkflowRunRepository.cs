@@ -45,6 +45,7 @@ public sealed class EfWorkflowRunRepository : IWorkflowRunRepository
             TenantId = new TenantId(run.TenantId.Value),
             WorkflowVersionId = run.WorkflowVersionId.Value,
             TriggerId = run.TriggerId,
+            IntakeMessageId = run.IntakeMessageId,
             RerunOfRunId = run.RerunOfRunId,
             StartedByUserId = run.StartedByUserId,
             Status = run.Status.ToString(),

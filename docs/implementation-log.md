@@ -16,10 +16,102 @@ Chunk `build-platform-audit`, threat note `docs/architecture/threat-models/platf
 - **Review cycle 2 (security re-review PA-F13 to PA-F16, QA-12 to QA-15):** `ProviderApiKey` guard rule for LLM provider key prefixes (PA-F13); class doc comments restored (PA-F14); the Runner's asset source requires `IAssetSecretBindingAudit` at composition, proven over the Worker's own registrations, and a composition without it fails to resolve (PA-F15, QA-13); PA-F16 accepted and documented; the first-seen test closes coalescing windows before reading and fails if the once-per-token mark is removed (QA-12); `RunIdOf` unit tests (QA-14); the route sweep drains the deferred queue before looking for the fallback row (QA-15).
 - **Follow-ups:** a Console audit viewer, owner questions Q1 and Q2 of the threat note.
 
+## 2026-11-20: Email intake, review fixes cycle 2 (branch `feat/email-intake`, not merged; `f128f4a7`)
+Chunk `build-email-intake`, revision cycle 2 of 2. Findings EI-R11 to EI-R14 and QA-N1 to QA-N4 (threat model section 12.3 has each resolution). No migration change.
+- **Fair dispatch across tenants (EI-R11):** the outbox is listed round-robin by tenant. A tenant at its run quota has all of its workflow-bound Stored messages deferred in one update, so a large backlog in one tenant can no longer stop delivery for the others.
+- **No undispatched runs behind Delivered messages (EI-R12):** if a run of the message exists but never reached the engine, the intake run starter claims and dispatches it before the message is marked Delivered. If that dispatch fails too, the message stays Stored and is retried. Platform follow-up: there is still no sweeper for runs that HTTP or trigger starts leave undispatched.
+- **Audit (EI-R13):** the quota is checked before any record is written, so a waiting tenant writes nothing. The record before delivery is now `intake.message.delivery-attempted`, and `intake.message.delivered` Granted is written only after a real delivery.
+- **Rate counters (QA-N4):** the Runner's per-tenant counters take an application lock, so concurrent first consumes of a window neither race nor over-grant.
+- **Tests:** a 650-message backlog at quota against one other tenant, fairness without a quota, round-robin order, no audit while waiting, quota hit at start, the backoff rule and two failures in the database, the real starter at quota and with undispatched runs (on the real Platform API host), host composition of the intake seams, cycle and dispatcher running together on 20 GreenMail invoices, and 20 concurrent rate consumes.
+
+## 2026-11-20: Email intake, review fixes cycle 1 (branch `feat/email-intake`, not merged; `db4ccfd9`)
+Chunk `build-email-intake`, revision cycle 1 of 2. Findings EI-R01 to EI-R10 and QA-B1 to QA-L5 (threat model section 12 has each resolution).
+- **Mailbox credentials go only where the Broker decided (EI-R01):** intake cycle and mailbox job leases carry the approved server and port; the Runner refuses anything else (`HOST_MISMATCH`, lease revoked, audited `ApprovedServerMismatch`). Mailbox jobs store a snapshot of the revision's details when they are requested, and both the Runner and the Broker use it.
+- **Dispatcher (QA-B1, EI-R02, EI-R03):** the outbox lists only messages of Running intakes; a failure affects only its message (backoff in `intake.Messages.NextDispatchAt`); a tenant at its run quota waits without stopping other tenants; `execution.RunHistory.IntakeMessageId` is unique, and the run starter never releases its reservation once the run row exists. The delivery audit is written before delivery, naming the item or run id (`StartRunRequest.PresetRunId`, in-process callers only).
+- **Routes (QA-H2, EI-R04):** intake routes check that the project exists in the tenant (`IProjectReader`) before the membership policy; the details save and the mailbox job requests are audited.
+- **Other:** intake cycle leases have their own Broker cap (`IntakeCycleMaxPerTenantPerHour`, 360; EI-R06); Graph hosts are pinned outside Development (EI-R05); IMAP connect and the credential source clean up on cancellation (EI-R08); unreferenced intake attachments expire after 24 h (EI-R09); the artifact readers check `IntakeMessageId` explicitly (EI-R10); commits and settles of one intake are serialised (no deadlock between two Runners).
+- **Tests:** the worker and the dispatcher over the real SQL lease (barrier start, killed session), crash after commit in Keyword and Move mode, failure paths over a scripted mailbox, provider ids, the PDF-only allow-list, the coalesced audit, frozen clocks, the run starter and the service permission on the real Platform API host, isolation of all twelve routes over HTTP, a third person's details save then refused as approver, Broker mailbox job refusals and edit race. The EmailIntake test assembly now runs its classes one at a time.
+- **Migration:** still `0059_Intake_EmailIntake.sql` (idempotent; a database that already journaled it must be recreated, or have the script re-applied by hand).
+
+## 2026-11-20: Email intake, Console part (branch `feat/email-intake`, not merged)
+Chunk `build-email-intake`, UI. No server change; the Console now has every screen the API was built for.
+- **Mailbox in the connection wizard:** a `mailboxAdapter` plugs into the per-type adapter seam (which became generic over its details record and carries a few wording facts: Details note, credential noun, Review note, hides the "Will read" row). Details draw from the card's schema (IMAP server, port, security of implicit TLS or STARTTLS only, mailbox login by scope name, target type `Mailbox`); the protocol is not a field, because the card does not say whether Microsoft 365 is available, so the Console offers IMAP and says Microsoft 365 is not available yet. Test and Discover run the mailbox jobs (`useMailboxJob`, `MailboxPanels`) with plain-language results per code, the server's capabilities (keywords, MOVE) and the allowed-hosts hint for `HOST_NOT_LISTED`; folder names are drawn as text. A `mail` and a `mailbox` glyph join the icon registry.
+- **Email intake tab** on a mailbox connection (Agent Hub > Connections > Email intake; the project is held in the URL, with a picker when none): list of the intakes that read this connection, status in words, last check counts, paused reason with what to do, Start, Stop and Delete (both confirmed), Edit, create and edit form (folder, keyword or move, filters with the "not security" note, poll 60 to 86,400 s, 1 to 50 per check, attachment kinds, a queue or workflow of the same project), all gated on `intake.manage`, and the recent messages table (state, reason in words, sender domain, received, attachments accepted and refused, link to the run or queues). A mailbox connection's Details tab edits the Draft's details and freezes the rest; its Test tab runs the mailbox test.
+- **Email as plain text:** `QueueItemEmailView` renders a `source: "email"` payload as text only (no HTML sink, no anchor, no auto-linking, an untrusted note, a possible-duplicate badge and a neutral sender-authentication badge, attachments with a download through the artifact route named from the id, refused attachments with reasons). It is shown in the run input on the run detail page; the queue item list has no content view (no route returns item content), so the view is ready for one.
+- **Shared changes:** `ApiError` also reads an ASP.NET validation problem (`errors: { field: [code] }`) into its `errors` list; a select field with a default no longer offers an empty "None" option; the `intake.manage` code joins `PERMISSIONS`; the new `IIntakeClient` joins the client provider.
+- **Help:** new page "Start a workflow from an email inbox", and "Add a connection" gains a Mailbox (email) section.
+- **Tests:** Console vitest and build green (counts in the chunk report).
+
+## 2026-11-20: Master (connection wizard, browser engine) merged into `feat/email-intake` (branch, not merged to master)
+Chunk `build-email-intake`. The intake migration is renumbered `0059_Intake_EmailIntake.sql` (after the browser engine's `0056`–`0058`).
+- **Artifacts, one content-type rule for both sides:** `ArtifactContentTypes` keeps the browser engine's five types (JSON, PNG, JPEG, zip, octet-stream) for every artifact and adds PDF, TIFF, CSV and XLSX for artifacts owned by an intake message only. The table CHECK in `0059` says the same (binary collation; it replaces `0058`'s and the draft's), the writer refuses an intake-only type without an intake owner and checks the TIFF and XLSX signatures too, and the download route serves the stored type with the extension from `ArtifactContentTypes.Extension` (still an attachment with nosniff, no-store and sandbox; traces stay Admin only). `ArtifactWriteRequest`, `NewArtifactRow` and `ArtifactMetadata` take `ContentType` before the new `IntakeMessageId`.
+- **Kept from both sides:** the browser's revision rules and credential target in `ConnectionContentChecker` next to the Mailbox branch; the Relational and Mailbox branches of `EngineManifestValidator`; the Relational provider map plus the Mailbox providers in `SqlRegisteredEngineSource`; case-insensitive Relational matching (WS-F01) plus the Mailbox rules in the credential host normaliser and rules; `read_document` refuses PNG, JPEG and zip artifacts (an image attachment included) before reading any byte.
+- **Tests:** the wizard HTTP class pins its engine set (QA-B01), so `MailboxWizard_OverHttp` pins HttpApi plus Mailbox/imap on its own host instead of writing catalog rows; the Artifacts content-type tests cover the intake-only types on a run row (refused by SQL and by the writer).
+- **Merge checks (AgentPlatformEmail, recreated from the merged scripts; a second migration run is a no-op):** EmailIntake 117, Artifacts 39 (1 skipped), CredentialHosts 119, CredentialBroker 244, PlatformApi 47, all passing. AgentCatalog 733 of 780 and WebApiGateway 1201 of 1203 in the suite runs; every failed AgentCatalog class (159 tests, deadlocks and SQL timeouts) and the wizard HTTP class (14) passed when re-run alone, and the run-status repair class (11) passed alone. Full AgentRunner 926 of 957: the failures were SQL timeouts and port collisions (8611, 8843) while another agent ran its own AgentRunner suite on the same machine with under 200 MB of free memory; a clean AgentRunner run is still owed.
+
 ## 2026-11-20: Connection wizard and Browser engine merged
 `a1600ab3` merges `feat/connection-wizard` (chunk `build-connection-wizard`, parts A and B, approved after two revision cycles; WS-F01 fixed before merge at `99198f6a`: the relational target type is matched case-insensitively). `e20a9ce7` merges `feat/browser-engine` (chunk `build-browser-engine`; owner accepted security finding N5 as a tracked follow-up). Browser migrations renumbered to `0056`–`0058` after the wizard's `0053`–`0055`; the browser engine's revision-content rules moved into the wizard's shared `ConnectionContentChecker`; the Runner tool runtime takes both the host policy and the Browser runtime.
 - **Merge checks (AgentPlatformMerge):** CredentialHosts 119, CredentialBroker 236, AgentToolkit 452, PlatformApi 46, Artifacts 35 (1 skipped), BrowserEngine 363 live with real Chromium, full AgentRunner 935 of 936 then the one failure (a lab seeder SQL connection timeout under load) passed alone. AgentCatalog 749 of 770, RelationalEngine 697 of 698, WebApiGateway 1162 of 1165 and Console vitest 1877 of 1878 under load; every failed class passed when re-run alone (AgentCatalog 140, RelationalEngine 17, WebApiGateway 16, the vitest file 6): SQL timeouts and deadlocks while other agents used the instance. Console build passes.
 - **Follow-ups:** the browser engine adopts `ICredentialHostPolicy` through one adapter over `ISecureTextHostGate` (port match, no wildcards for secure text, a `('Browser', scope)` catalog row) and passes connection id and host to the Broker lease (until then a Browser scope given an allowed-hosts list refuses leases: fail closed); N5 frame-origin race (threat model R8); WB-F07 to WB-F09, QA-B11, QA-B12; the import rate limiter moves to SQL before the Platform API scales out.
+
+## 2026-11-19: Email intake, wizard save path for Mailbox and named tests (branch `feat/email-intake`, not merged)
+Chunk `build-email-intake`, continuation. No new migration: `0056` (now `0059`) gains a `REVOKE INSERT` so the Runner can insert message artifact grants on a database that ran the draft script.
+
+**Achieved**
+- **Mailbox through the wizard:** `POST /api/v1/connections/wizard` with `typeKey: "mailbox"` and `mailbox: { protocol, server, port, security, mailboxAddress }` saves the owned definition (engine `Mailbox`, provider = protocol, icon `mail`, no operations), its Draft version, the Draft revision (base URL `mailbox:details`, no parameters, target type `Mailbox`) and the details row in ONE transaction.
+  - The details rules are one set (`MailboxDetailsRules` in EmailIntake.Domain), shared by the wizard and `PUT .../draft/mailbox-details`.
+  - `EngineManifestValidator` has a Mailbox branch: fixed header, exact `auth: { type: mailbox }`, a registered provider, and an empty operations array (`OPERATIONS_NOT_ALLOWED`).
+  - The details are revision content: in the revision hash the approver signs, and in the approver's diff. Submitting needs the details and a credential scope (`CREDENTIAL_REQUIRED`). The ONE approval is maker-checker as for every connection.
+  - `graph` is refused (`PROTOCOL_NOT_AVAILABLE`) until a Runner reports it.
+- **The Runner reports the Mailbox engine:** `MailboxConnectorCatalog` adds connector type `Mailbox` with two internal operations that ARE its providers: `imap` Available with `EmailIntake:Enabled`, `graph` only with `EmailIntake:Graph:Enabled` too; otherwise Planned. `SqlRegisteredEngineSource` reads Mailbox's providers from those Available operations, so the wizard card turns available, and back to coming soon when a Runner stops serving it. No tool can pick or run them.
+- **Hardening:** mailbox details and mailbox jobs are accepted only for a connection whose definition engine is `Mailbox`; a details save makes the caller the revision's author (a contributor, so maker-checker covers it).
+
+**Tests**
+- AgentRunner `MailboxWizardEndToEndTests` [IMAP]: wizard create, author refused, second-person approval, Test and Discover as Runner jobs against GreenMail with a Broker-delivered login, an intake cycle into the real artifact store, the dispatcher's queue item, every lease revoked, the password in no sink. `MailboxConnectorCatalogTests`.
+- AgentCatalog `MailboxWizardTests` (card, one-transaction save, refused details, graph, manifest rules, approval and hash). WebApiGateway `ConnectionWizardHttpTests.MailboxWizard_OverHttp`; `ArtifactRoutesHttpTests.ArtifactDownloadTests_IntakeArtifact_AttachmentDispositionNosniff` (EI-C40).
+- EmailIntake `IntakeArtifactTests.StoredWithTenantProjectAndHash` (EI-C27, real artifact store), `MailboxTestJobTests.RowCarriesIdsOnly` (EI-C03), `IntakeGrantMigrationTests`; `IntakeSecretSinkTests_MarkerPasswordNowhere` now also scans the queue item, artifact rows and bytes, and `dt.History`/`dt.Payloads` (EI-C12).
+- CredentialBroker `BrokerIntakeProbeCapTests` (the probe cap counts intake leases, EI-C42).
+
+**Follow-ups**
+- The connection type contract test now follows the catalog for the mailbox card. `AgentTemplatesHttpTests.Use_PlannedTemplate_Is409NamingTheEngines` depends on catalog state (it fails on the wizard branch head too once a Runner has registered Relational in the test database).
+- `SqlRegisteredEngineSource` maps no provider for Relational, so on a real stack the SQL Server card stays coming soon (wizard branch).
+
+## 2026-11-19: Email intake, server side (branch `feat/email-intake`, not merged)
+Chunk `build-email-intake`, built on top of the connection wizard branch. Migration `0056`, renumbered `0059` when master was merged on 2026-11-20.
+
+**Achieved**
+- New component `EmailIntake`, with Domain, Application, Infrastructure and a MailKit adapter. The adapter is the only project that references MailKitLite/MimeKitLite 4.18.1.
+- The Runner intake worker:
+  - takes a SQL lease per intake, then one run-less Broker lease per cycle (purpose `MailboxIntake`);
+  - connects over IMAP with TLS only, resolving DNS once, validating every address, and pinning a certificate only for loopback in Development;
+  - parses MIME with caps on depth, part count, headers, size and time;
+  - applies the attachment allow-list (sniffed type, extension and declared type must agree; XLSX is checked by its central directory only);
+  - stores attachments as intake artifacts;
+  - claims each message insert-first with a claim token, commits `Stored` with the audit written first, then marks it with a keyword or a move.
+- The Platform API dispatcher acts as the `email-intake` account. It delivers each stored message exactly once, as a queue item (Reference `email:<MessageId>`) or as an idempotent run with `IntakeMessageId`.
+- Intake routes (project-scoped, same 404), mailbox details, and Test and Discover jobs.
+- The artifact owner model (Q1).
+- The Mailbox target type and purpose in allowed hosts.
+- The Graph client: off by default, tested only against a stub.
+- `scripts/email-test-server.ps1`.
+
+**Tests**
+- EmailIntake suite, with [IMAP] tests against GreenMail in Docker on 127.0.0.1:6894. They cover:
+  - exactly once with two Runners, a kill mid-cycle and lease loss;
+  - the allow-list and oversize refusal;
+  - the marker password, address, subject and filename appearing in no log or audit record.
+- Broker `BrokerIntakeLeaseTests`, AgentRunner `MailboxCredentialSourceTests` and AgentCatalog `MailboxConnectionTypeTests`.
+- Counts per suite are in the chunk report.
+
+**Follow-ups**
+- ~~Wire the wizard save path for Mailbox~~ (done, see the entry above).
+- A queue consumer that writes artifact grants.
+- IMAPS for the demo lab (Q2).
+- A harness that enforces untrusted fields (Q4).
+- A Broker token exchange for Graph (Q7).
+- An optional DMARC requirement (Q6).
+- The Console screens and the help page (UI Dev).
+- The final migration renumber.
 
 ## 2026-11-19: Browser engine (merged at `e20a9ce7`, branch `feat/browser-engine`)
 Chunk `build-browser-engine`, revision cycle 1 after Security and QA review. Migrations `0056` to `0058` (renumbered at merge).
