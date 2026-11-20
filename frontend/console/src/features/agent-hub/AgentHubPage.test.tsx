@@ -85,7 +85,10 @@ describe('Agents tab', () => {
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Billing agent' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create agent' }));
     await waitFor(() => expect(client.createAgent).toHaveBeenCalledWith({ projectId: null, name: 'Billing agent', description: null }));
-    expect(await screen.findByRole('button', { name: 'Back to agents' })).toBeInTheDocument();
+    const back = await screen.findByRole('button', { name: 'Back to agents' });
+    expect(back).toHaveTextContent('Agents');
+    expect(back.className).toContain('hover:underline');
+    expect(back.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('Where used lists the workflows that pin the agent', async () => {

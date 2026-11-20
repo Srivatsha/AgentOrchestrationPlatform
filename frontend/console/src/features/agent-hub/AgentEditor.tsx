@@ -31,7 +31,7 @@ import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionD
 import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
 import { Alert, Button, CollapsibleSection, GuardedButton, ReadOnlyNote, Section, StatusLine, StickyActionBar, Tabs, publishBlockedReason, saveBlockedReason, versionStatus, type TabDef } from '@/shared/ui';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
-import { IconArchive } from '@/shared/ui/icons';
+import { IconArchive, IconArrowLeft } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill } from './HubParts';
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
@@ -156,9 +156,15 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <Button variant="ghost" size="sm" onClick={onBack}>
-          Back to agents
-        </Button>
+        <button
+          type="button"
+          aria-label="Back to agents"
+          onClick={onBack}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-sm font-medium text-accent-text underline-offset-4 hover:underline"
+        >
+          <IconArrowLeft size={16} />
+          Agents
+        </button>
       </div>
       <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="this agent" onRetry={reload} />
       {notice && <Alert tone="success">{notice}</Alert>}
@@ -428,7 +434,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
       )}
 
       <section aria-label="Working copy" className="flex flex-col gap-4">
-        <Tabs label="Agent sections" tabs={tabs} value={tab} onChange={setTab} />
+        <Tabs variant="section" label="Agent sections" tabs={tabs} value={tab} onChange={setTab} />
         {panel(
           'basics',
           'Basics',
