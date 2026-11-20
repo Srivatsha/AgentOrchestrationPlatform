@@ -99,6 +99,16 @@ lists the scripts it applied, or says "Up to date". Skip that with `-SkipMigrati
 (Bash: `SKIP_MIGRATIONS=true`). With `-Vault` it refuses to start against a dev vault that
 restarted empty, and names the seed and import scripts to run first.
 
+It then pre-approves the local and demo-lab hosts in the credential scopes' allowed-hosts lists
+of the dev tenant (`scripts\dev-allow-hosts.ps1`): `localhost:1433` and `localhost:6633` for
+`Relational` scopes, and the lab ERP API (6610) and supplier portal (6620) on `localhost` and
+`127.0.0.1` for `HttpApi` and `Browser` scopes. This is how a SQL Server connection to your
+local instance works without a second Admin approving the host (server `localhost\SRI`, port
+1433). It runs only against `AgentPlatformDev` or `AgentPlatformOwnerTest` on a local instance.
+Skip it with `-SkipDevHosts`, and remove the entries with `scripts\dev-allow-hosts.ps1 -Remove`.
+Any other host still goes through the normal add-and-approve path. Run the script by hand with
+`-Database AgentPlatformOwnerTest` for side-port testing, or `-ExtraHosts` to add more.
+
 To run a worktree beside the owner's services, use the optional side-port parameters
 (defaults stay 5000, 8443 and 5173-5180 on `AgentPlatformDev` when omitted):
 `-ApiPort`, `-CredentialBrokerPort`, `-ConsolePort <n>` (starts Vite with
