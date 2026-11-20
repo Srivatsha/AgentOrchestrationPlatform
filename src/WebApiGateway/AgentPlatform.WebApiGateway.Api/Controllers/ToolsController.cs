@@ -10,6 +10,8 @@
 // effectiveOperationKey (null key means the connector default, request for HttpApi) and operationStatus (Available or Planned).
 // List and read withhold the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
@@ -163,6 +165,7 @@ public sealed class ToolsController : CatalogControllerBase
     /// <summary>Creates a tool. A name already used in the tenant is 409.</summary>
     /// <param name="request">The tool's project, name and description.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ToolCreated)]
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageTool)]
     public Task<IActionResult> Create([FromBody] CreateToolHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -176,6 +179,7 @@ public sealed class ToolsController : CatalogControllerBase
     /// <param name="toolId">The tool id.</param>
     /// <param name="request">The draft content.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ToolDraftSaved)]
     [HttpPut("{toolId:guid}/draft")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageTool)]
     public Task<IActionResult> SaveDraft(Guid toolId, [FromBody] SaveToolDraftHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -232,6 +236,7 @@ public sealed class ToolsController : CatalogControllerBase
     /// <param name="toolId">The tool id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>204; 404 for a missing or other-tenant tool; 403 without tools.archive (only Admin holds it).</returns>
+    [Audited(GatewayAuditEventTypes.ToolArchived)]
     [HttpPost("{toolId:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanArchiveTool)]
     public Task<IActionResult> Archive(Guid toolId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -245,6 +250,7 @@ public sealed class ToolsController : CatalogControllerBase
     /// <param name="toolId">The tool id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>204; 404 for a missing or other-tenant tool; 403 without tools.archive.</returns>
+    [Audited(GatewayAuditEventTypes.ToolUnarchived)]
     [HttpPost("{toolId:guid}/unarchive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanArchiveTool)]
     public Task<IActionResult> Unarchive(Guid toolId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -258,6 +264,7 @@ public sealed class ToolsController : CatalogControllerBase
     /// <remarks>Requires an If-Match header with the version's ETag: missing is 428, malformed 400, stale 409 (nothing changes).</remarks>
     /// <param name="toolVersionId">The draft version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ToolPublished)]
     [HttpPost("versions/{toolVersionId:guid}/publish")]
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishTool)]
     public Task<IActionResult> Publish(Guid toolVersionId, CancellationToken cancellationToken) => RunAsync(async () =>

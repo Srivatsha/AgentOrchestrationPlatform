@@ -20,6 +20,9 @@
 //     a SigningKey* setting, or a key file holding a private key), or has no public key;
 //   - the service and user issuer, audience or key coincide;
 //   - the user signing key is missing.
+//
+// build-platform-audit (threat note T2): a rejected token stashes its fixed reason code (TokenExpired, WrongAudience, WrongIssuer,
+// TokenSignatureInvalid, TokenInvalid, NotServiceToken) in the request items; the request audit middleware writes the coalesced 401 row.
 
 namespace AgentPlatform.PlatformApi.Security.Authentication;
 
@@ -27,6 +30,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.PlatformApi.Security.Principals;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -277,6 +281,18 @@ public static class PlatformAuthenticationExtensions
         options.Events = BuildEvents(PlatformClaims.KindService, requireServiceTokenUse: true);
     }
 
+    /// <summary>Gives a token validation failure its fixed audit reason code (the Broker's vocabulary).</summary>
+    /// <param name="failure">The validation exception.</param>
+    /// <returns>TokenExpired, WrongAudience, WrongIssuer, TokenSignatureInvalid or TokenInvalid.</returns>
+    internal static string ClassifyFailure(Exception failure) => failure switch
+    {
+        SecurityTokenExpiredException => "TokenExpired",
+        SecurityTokenInvalidAudienceException => "WrongAudience",
+        SecurityTokenInvalidIssuerException => "WrongIssuer",
+        SecurityTokenSignatureKeyNotFoundException or SecurityTokenInvalidSignatureException => "TokenSignatureInvalid",
+        _ => "TokenInvalid",
+    };
+
     private static JwtBearerEvents BuildEvents(string kind, bool requireServiceTokenUse) => new()
     {
         OnTokenValidated = context =>
@@ -296,6 +312,7 @@ public static class PlatformAuthenticationExtensions
 
             if (requireServiceTokenUse && identity.FindFirst(PlatformClaims.TokenUse)?.Value != PlatformClaims.ServiceTokenUse)
             {
+                context.HttpContext.StashAccessFailure("NotServiceToken");
                 context.Fail("Not a service token.");
                 return Task.CompletedTask;
             }
@@ -305,6 +322,8 @@ public static class PlatformAuthenticationExtensions
         },
         OnAuthenticationFailed = context =>
         {
+            // build-platform-audit (T2): the reason of the 401 that follows, for the coalesced access.authentication.failed row.
+            context.HttpContext.StashAccessFailure(ClassifyFailure(context.Exception));
             var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("AgentPlatform.PlatformApi.Security");
             logger.LogWarning(
                 "{Kind} token rejected for {Method} {Path} from {RemoteIp}: {Reason}.",

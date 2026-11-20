@@ -9,6 +9,8 @@
 // request fields. A project the caller cannot reach answers the same 404 as a missing one. A Planned template answers 409 naming the missing engines;
 // an unknown template id answers 404. Publishing the copy is the separate, normal maker-checker act on the agents routes.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.AgentCatalog.Application.Templates;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.PlatformApi.Security.Authorization;
@@ -65,6 +67,7 @@ public sealed class AgentTemplatesController : CatalogControllerBase
     /// 2. Call the service, which re-checks agents.manage and derives availability.
     /// 3. Answer 201 with a Location header on the new agent.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.AgentTemplateUsed)]
     [HttpPost("{templateId}/use")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> Use(string templateId, [FromBody] UseAgentTemplateHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>

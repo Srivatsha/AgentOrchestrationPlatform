@@ -8,6 +8,8 @@
 // (no separate wire-Contracts layer) - a deliberate simplification over RunsController's own
 // Contracts/ split, reasonable for a first pass over five new, not-yet-externally-published routes.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Auth;
@@ -84,6 +86,7 @@ public sealed class ProjectsController : ControllerBase
     }
 
     /// <summary>Creates a project. Requires <c>projects.manage</c>, enforced by IProjectService itself.</summary>
+    [Audited(GatewayAuditEventTypes.ProjectCreated)]
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Create([FromBody] CreateProjectRequest request)
@@ -107,6 +110,7 @@ public sealed class ProjectsController : ControllerBase
     /// Added 2026-11-01 (Edit Project UX gap): renames a project and/or replaces its description.
     /// Requires <c>projects.manage</c>, enforced by IProjectService itself.
     /// </summary>
+    [Audited(GatewayAuditEventTypes.ProjectUpdated)]
     [HttpPut("{projectId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Update(Guid projectId, [FromBody] UpdateProjectRequest request)
@@ -131,6 +135,7 @@ public sealed class ProjectsController : ControllerBase
     }
 
     /// <summary>Archives a project (soft, idempotent). Requires <c>projects.manage</c>.</summary>
+    [Audited(GatewayAuditEventTypes.ProjectArchived)]
     [HttpPost("{projectId:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Archive(Guid projectId)
@@ -160,6 +165,7 @@ public sealed class ProjectsController : ControllerBase
     /// <summary>Restores an archived project (spec section 15 amendment): projects.manage plus Admin or owner of the project.</summary>
     /// <param name="projectId">The project to restore.</param>
     /// <returns>204, 403 (member but not owner/Admin, or no projects.manage), or 404 (missing, foreign tenant and not-a-member alike).</returns>
+    [Audited(GatewayAuditEventTypes.ProjectRestored)]
     [HttpPost("{projectId:guid}/restore")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> Restore(Guid projectId)
@@ -214,12 +220,15 @@ public sealed class ProjectsController : ControllerBase
     }
 
     /// <summary>Grants a persona to a user on a project. Requires <c>projects.manage</c>.</summary>
+    [Audited(GatewayAuditEventTypes.MemberAdded, Required = true)]
     [HttpPost("{projectId:guid}/members")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> AddMember(Guid projectId, [FromBody] AddProjectMemberRequest request)
     {
         try
         {
+            // build-platform-audit (T5): a membership grant is REQUIRED - recorded before it is applied; no record, no change (503).
+            await HttpContext.RequireAuditAsync(HttpContext.RequestAborted).ConfigureAwait(false);
             await _membership.AddMemberAsync(projectId, request.UserId, request.PersonaRoleId).ConfigureAwait(false);
             return NoContent();
         }
@@ -274,6 +283,7 @@ public sealed class ProjectsController : ControllerBase
     }
 
     /// <summary>Revokes a user's membership on a project. Requires <c>projects.manage</c>.</summary>
+    [Audited(GatewayAuditEventTypes.MemberRemoved)]
     [HttpDelete("{projectId:guid}/members/{userId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageProjects)]
     public async Task<IActionResult> RemoveMember(Guid projectId, Guid userId)

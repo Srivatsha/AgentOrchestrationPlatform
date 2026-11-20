@@ -6,6 +6,8 @@
 // existing project the caller may not administer is 403. The tenant and the caller come from the validated
 // token. Keys are write-only: PUT sets or replaces, DELETE removes, GET returns metadata only.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.LlmGateway.Application.Models;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
@@ -46,6 +48,7 @@ public sealed class ProjectLlmKeysController : LlmControllerBase
     /// <param name="projectId">The project.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>200 <see cref="ProviderKeyListHttpResponse"/>; 404 for a missing or foreign project; 403 when the caller does not administer it.</returns>
+    [Audited(GatewayAuditEventTypes.ProjectKeysViewed)]
     [HttpGet]
     public Task<IActionResult> List(Guid projectId, CancellationToken ct) => ForProjectAsync(projectId, async () =>
     {
@@ -59,15 +62,21 @@ public sealed class ProjectLlmKeysController : LlmControllerBase
     /// <param name="request">The key.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>200 with metadata only; 400 invalid key or provider; 404 or 403 as for List; 409 KeyStorageNotConfigured.</returns>
+    [Audited(GatewayAuditEventTypes.ProjectKeySet, Required = true)]
     [HttpPut("{providerId}")]
     public Task<IActionResult> Put(Guid projectId, string providerId, [FromBody] SetProviderKeyHttpRequest request, CancellationToken ct) => ForProjectAsync(projectId, async () =>
-        Ok(ToResponse(await _keys.SetAsync(new ProviderKeyScope(TenantId, projectId), providerId, request.ApiKey ?? string.Empty, UserId, ct).ConfigureAwait(false))), ct);
+    {
+        // build-platform-audit (T5): REQUIRED - recorded (project and provider only, never the value) before the key is stored; no record, no change (503).
+        await HttpContext.RequireAuditAsync(ct).ConfigureAwait(false);
+        return Ok(ToResponse(await _keys.SetAsync(new ProviderKeyScope(TenantId, projectId), providerId, request.ApiKey ?? string.Empty, UserId, ct).ConfigureAwait(false)));
+    }, ct);
 
     /// <summary>Deletes the project's key for a provider.</summary>
     /// <param name="projectId">The project.</param>
     /// <param name="providerId">"anthropic" or "openai".</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>204; 404 when the project or the key does not exist; 403 when the caller does not administer the project.</returns>
+    [Audited(GatewayAuditEventTypes.ProjectKeyDeleted)]
     [HttpDelete("{providerId}")]
     public Task<IActionResult> Delete(Guid projectId, string providerId, CancellationToken ct) => ForProjectAsync(projectId, async () =>
         await _keys.DeleteAsync(new ProviderKeyScope(TenantId, projectId), providerId, UserId, ct).ConfigureAwait(false)

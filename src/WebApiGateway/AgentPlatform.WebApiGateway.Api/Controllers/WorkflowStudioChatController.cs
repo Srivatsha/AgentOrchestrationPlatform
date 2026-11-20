@@ -17,6 +17,7 @@
 // when SessionId is absent, nothing below this comment's new code path runs, and this action's
 // behavior is byte-for-byte identical to before this feature existed.
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.LlmGateway.Application.Dtos;
 using AgentPlatform.LlmGateway.Application.Interfaces;
@@ -190,6 +191,7 @@ public sealed class WorkflowStudioChatController : ControllerBase
     ///    retry - persisting a half-turn (user message with no real reply) would make resuming
     ///    that session misleading. This is a judgment call, not specified further by the brief.
     /// </remarks>
+    [NotAudited("Workflow Studio chat assistance: returns a suggested graph to the author; it changes no workflow, permission or credential (saving a version is audited by the Registry).")]
     [HttpPost("chat")]
     [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Chat([FromBody] WorkflowStudioChatHttpRequest request, CancellationToken ct)

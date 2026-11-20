@@ -10,6 +10,8 @@
 // Provider keys are WRITE-ONLY: PUT stores or replaces, DELETE removes, GET returns metadata only (set?, last
 // four characters, when and by whom, storage kind). No endpoint, header or error can return a key.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.LlmGateway.Application.Interfaces;
 using AgentPlatform.LlmGateway.Application.Models;
 using AgentPlatform.LlmGateway.Domain;
@@ -65,6 +67,7 @@ public sealed class LlmSettingsController : LlmControllerBase
     /// <param name="request">The new chain.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>200 with the stored route; 400 for an invalid chain; 404 when the route does not exist; 403 for a non-administrator.</returns>
+    [Audited(GatewayAuditEventTypes.RouteUpdated)]
     [HttpPut("routes/{routeKind}/{routeKey}")]
     public Task<IActionResult> PutRoute(string routeKind, string routeKey, [FromBody] PutRouteHttpRequest request, CancellationToken ct) => AdminOnlyAsync(async () =>
     {
@@ -76,6 +79,7 @@ public sealed class LlmSettingsController : LlmControllerBase
     /// <param name="request">Kind, key and chain.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>201 with the stored route; 400 for invalid input; 409 when the route already exists; 403 for a non-administrator.</returns>
+    [Audited(GatewayAuditEventTypes.RouteCreated)]
     [HttpPost("routes")]
     public Task<IActionResult> CreateRoute([FromBody] CreateRouteHttpRequest request, CancellationToken ct) => AdminOnlyAsync(async () =>
     {
@@ -88,6 +92,7 @@ public sealed class LlmSettingsController : LlmControllerBase
     /// <param name="routeKey">The alias or hint name.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>204; 404 when the route does not exist; 403 for a non-administrator.</returns>
+    [Audited(GatewayAuditEventTypes.RouteDeleted)]
     [HttpDelete("routes/{routeKind}/{routeKey}")]
     public Task<IActionResult> DeleteRoute(string routeKind, string routeKey, CancellationToken ct) => AdminOnlyAsync(async () =>
         await _routing.DeleteAsync(TenantId, NormalizeKind(routeKind), routeKey, UserId, ct).ConfigureAwait(false)
@@ -105,6 +110,7 @@ public sealed class LlmSettingsController : LlmControllerBase
     /// <param name="request">The new value.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>200 with the stored value.</returns>
+    [Audited(GatewayAuditEventTypes.LlmSettingsUpdated)]
     [HttpPut("settings")]
     public Task<IActionResult> PutSettings([FromBody] LlmSettingsHttpBody request, CancellationToken ct) => AdminOnlyAsync(async () =>
     {
@@ -115,6 +121,7 @@ public sealed class LlmSettingsController : LlmControllerBase
     /// <summary>Lists the tenant default provider keys (metadata only).</summary>
     /// <param name="ct">Cancellation.</param>
     /// <returns>200 <see cref="ProviderKeyListHttpResponse"/>.</returns>
+    [Audited(GatewayAuditEventTypes.ProviderKeysViewed)]
     [HttpGet("provider-keys")]
     public Task<IActionResult> ListKeys(CancellationToken ct) => AdminOnlyAsync(async () =>
     {
@@ -127,14 +134,20 @@ public sealed class LlmSettingsController : LlmControllerBase
     /// <param name="request">The key.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>200 with metadata only; 400 for an invalid key or provider; 409 KeyStorageNotConfigured when the server has no secure storage.</returns>
+    [Audited(GatewayAuditEventTypes.ProviderKeySet, Required = true)]
     [HttpPut("provider-keys/{providerId}")]
     public Task<IActionResult> PutKey(string providerId, [FromBody] SetProviderKeyHttpRequest request, CancellationToken ct) => AdminOnlyAsync(async () =>
-        Ok(ToResponse(await _keys.SetAsync(new ProviderKeyScope(TenantId, null), providerId, request.ApiKey ?? string.Empty, UserId, ct).ConfigureAwait(false))));
+    {
+        // build-platform-audit (T5): REQUIRED - recorded (provider only, never the value) before the key is stored; no record, no change (503).
+        await HttpContext.RequireAuditAsync(ct).ConfigureAwait(false);
+        return Ok(ToResponse(await _keys.SetAsync(new ProviderKeyScope(TenantId, null), providerId, request.ApiKey ?? string.Empty, UserId, ct).ConfigureAwait(false)));
+    });
 
     /// <summary>Deletes the tenant default key of a provider.</summary>
     /// <param name="providerId">"anthropic" or "openai".</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>204; 404 when no such key is stored.</returns>
+    [Audited(GatewayAuditEventTypes.ProviderKeyDeleted)]
     [HttpDelete("provider-keys/{providerId}")]
     public Task<IActionResult> DeleteKey(string providerId, CancellationToken ct) => AdminOnlyAsync(async () =>
         await _keys.DeleteAsync(new ProviderKeyScope(TenantId, null), providerId, UserId, ct).ConfigureAwait(false)

@@ -11,6 +11,8 @@
 // never a secret value; a secret Text value is write-only. Revision 1: a missing isSecret keeps the stored
 // flag (only an explicit false turns it off), and a secret value must be at least 8 characters (400).
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using System.Text.Json;
 using AgentPlatform.AssetsService.Application.Interfaces;
 using AgentPlatform.AssetsService.Domain.Exceptions;
@@ -69,11 +71,18 @@ public sealed class AssetsController : ControllerBase
     ///    or credential field are a 400, never a silent 0, "{}", or unhandled exception.
     /// 3. Map Domain exceptions: authorization 403, unknown project 404, name taken 409, bad input 400.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.AssetUpserted)]
     [HttpPut]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAssets)]
     public async Task<IActionResult> Upsert([FromBody] UpsertAssetRequest request)
     {
         var create = request.CreateOnly == true;
+        // build-platform-audit (T3): the name only as a digest; the value (secret or not) is never recorded.
+        if (!string.IsNullOrEmpty(request.Name))
+        {
+            HttpContext.AuditFacts().Set("nameSha256", EndpointAuditHttpExtensions.Digest(request.Name));
+        }
+
         // Null (field absent) means "keep the asset's current flag"; only an explicit false turns it off.
         var isSecret = request.IsSecret;
         if (isSecret == true && request.AssetTypeName != "Text")
@@ -163,6 +172,7 @@ public sealed class AssetsController : ControllerBase
     }
 
     /// <summary>Deletes an asset by name and optional project scope. Requires <c>assets.manage</c>.</summary>
+    [Audited(GatewayAuditEventTypes.AssetDeleted)]
     [HttpDelete("{name}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAssets)]
     public async Task<IActionResult> Delete(string name, [FromQuery] Guid? projectId)

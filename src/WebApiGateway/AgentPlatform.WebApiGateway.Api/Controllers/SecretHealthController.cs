@@ -10,6 +10,8 @@
 
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.WebApiGateway.Api.Auth;
 
@@ -48,6 +50,7 @@ public sealed class SecretHealthController : ControllerBase
     /// 1. The policy has already required a USER principal with personas.manage.
     /// 2. Map the report to strings (the state as its name); nothing else is added, so no value, id or path can appear.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.SecretHealthViewed)]
     [HttpGet]
     public IActionResult Get() =>
         Ok(new SecretHealthHttpResponse(_health.GetHealth().Select(i => new SecretHealthItemHttpDto(i.Name, i.State.ToString(), i.Reason)).ToList()));

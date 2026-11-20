@@ -9,6 +9,8 @@
 // a failure); 403 the caller is not an assignee; 404 no such task for the caller's tenant (identical
 // for another tenant's task); 503 the Approvals service could not be reached.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Api.Filters;
@@ -139,6 +141,7 @@ public sealed class ApprovalsController : ControllerBase
     /// <param name="taskId">The task.</param>
     /// <param name="request">The decision ("approved" or "rejected") and an optional comment (required when rejecting).</param>
     /// <returns>204 resolved; 400 invalid body; 403 not an assignee; 404 no such task; 409 already handled; 503 Approvals service unreachable.</returns>
+    [Audited(GatewayAuditEventTypes.ApprovalResolved)]
     [HttpPost("{taskId}/resolve")]
     [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
     [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
@@ -170,6 +173,7 @@ public sealed class ApprovalsController : ControllerBase
 
         var resolverUserId = ResolveUserId();
         var decision = request.Decision == "approved" ? ApprovalDecision.Approved : ApprovalDecision.Rejected;
+        HttpContext.AuditFacts().Set("decision", decision.ToString()); // the enum name only; the comment is never recorded (T3, T9)
 
         try
         {

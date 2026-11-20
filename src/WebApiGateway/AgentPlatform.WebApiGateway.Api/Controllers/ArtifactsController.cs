@@ -12,6 +12,8 @@
 // returns the SAME 404 as an id that never existed: the tenant is the validated token's, the artifact is looked up by tenant in SQL, so a foreign id is
 // simply absent. Tenant and user come from the validated principal only. No byte is sent unless decryption succeeded AND the audit row was written.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.Artifacts.Application.Interfaces;
 using AgentPlatform.Artifacts.Domain;
 using AgentPlatform.IdentityAccess.Application.Models;
@@ -60,9 +62,10 @@ public sealed class ArtifactsController : ControllerBase
     /// 1. Find the artifact in the caller's tenant, readable (Committed, not expired); anything else is the common 404.
     /// 2. Require project access (tenant Admin only when the artifact has no project); otherwise log a Denied row and answer the common 404.
     /// 3. Read, verify the hash and tag, and decrypt in memory; a failure logs IntegrityFailed and answers 500 with no body.
-    /// 4. Write the Granted audit row; if that fails send nothing (500, empty body).
+    /// 4. Write the required platform audit record (a failure answers 503 and sends nothing), then the Granted legacy access row; if that fails send nothing (500, empty body).
     /// 5. Send the document with the fixed headers.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.ArtifactDownloaded, IdAttribute = "artifactId", Required = true)]
     [HttpGet("{id:guid}/content")]
     [Authorize(Policy = AuthorizationPolicyNames.CanDownloadArtifact)]
     public async Task<IActionResult> Download(Guid id, CancellationToken cancellationToken)
@@ -92,6 +95,10 @@ public sealed class ArtifactsController : ControllerBase
             return FailWithNoBody();
         }
 
+        // build-platform-audit (T5, T11): the platform record is REQUIRED and written first (a failure propagates: 503, nothing sent); the legacy
+        // artifacts.ArtifactAccessLog row stays as the domain view (dual write).
+        HttpContext.AuditFacts().Set("projectId", metadata.ProjectId);
+        await HttpContext.RequireAuditAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await _log.AppendAsync(metadata.TenantId, metadata.ArtifactId, userId.Value, "Granted", cancellationToken).ConfigureAwait(false);
@@ -135,6 +142,7 @@ public sealed class ArtifactsController : ControllerBase
     /// <param name="request">The new retention in days (1 to 365).</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>204; 400 when the value is outside 1 to 365. The user is the validated token's.</returns>
+    [Audited(GatewayAuditEventTypes.ArtifactSettingsUpdated)]
     [HttpPut("settings")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManagePersonas)]
     public async Task<IActionResult> PutSettings([FromBody] ArtifactSettingsHttpDto request, CancellationToken cancellationToken)
@@ -167,6 +175,8 @@ public sealed class ArtifactsController : ControllerBase
             : await _access.CanAccessAsync(metadata.ProjectId, cancellationToken).ConfigureAwait(false);
         if (!allowed)
         {
+            // build-platform-audit (T2): the platform record says why, while the answer stays the common 404.
+            HttpContext.AuditFacts().Set("projectId", metadata.ProjectId).Deny(metadata.ProjectId is null ? "ADMIN_ONLY" : AgentPlatform.Audit.Application.AuditReasonCodes.ProjectNotAccessible);
             if (audit)
             {
                 await TryAuditAsync(metadata, userId.Value, "Denied", cancellationToken).ConfigureAwait(false);

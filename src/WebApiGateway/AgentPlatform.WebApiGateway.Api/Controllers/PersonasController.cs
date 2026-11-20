@@ -5,6 +5,8 @@
 // The highest-blast-radius module in this build (component-technical-specification.md §1's
 // addendum) - every mutating action here re-validates server-side, never a client-side shortcut.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.IdentityAccess.Application.Interfaces;
 using AgentPlatform.IdentityAccess.Domain.Exceptions;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
@@ -47,12 +49,15 @@ public sealed class PersonasController : ControllerBase
         Ok(await _assignment.ListAssignedAsync(_tenantContext.Current.Value, userId).ConfigureAwait(false));
 
     /// <summary>Grants a persona to a user. Requires <c>personas.manage</c>.</summary>
+    [Audited(GatewayAuditEventTypes.PersonaAssigned, Required = true)]
     [HttpPost("assign")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManagePersonas)]
     public async Task<IActionResult> Assign([FromBody] PersonaAssignmentRequest request)
     {
         try
         {
+            // build-platform-audit (T5): a persona grant is REQUIRED - recorded before it is applied; no record, no change (503).
+            await HttpContext.RequireAuditAsync(HttpContext.RequestAborted).ConfigureAwait(false);
             await _assignment.AssignAsync(_tenantContext.Current.Value, request.UserId, request.PersonaRoleId).ConfigureAwait(false);
             return NoContent();
         }
@@ -64,6 +69,7 @@ public sealed class PersonasController : ControllerBase
 
     /// <summary>Revokes a user's persona grant. Requires <c>personas.manage</c>; rejected if this
     /// would leave the tenant with zero Admins.</summary>
+    [Audited(GatewayAuditEventTypes.PersonaRevoked)]
     [HttpPost("revoke")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManagePersonas)]
     public async Task<IActionResult> Revoke([FromBody] PersonaAssignmentRequest request)
