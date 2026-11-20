@@ -4,6 +4,7 @@
 // artifact SQL rows. The artifacts themselves are written with the real Runner-side writer (the Platform API cannot write: C49). The key ring is random
 // per test process (an environment variable read by the host while it registers services): no key is committed.
 
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -387,6 +388,32 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    /// <summary>build-platform-audit (T5, T11): a download writes the REQUIRED platform record first (artifacts.artifact.downloaded with the artifact and project);
+    /// when that record cannot be written the answer is 503, no content is sent and no Granted legacy row is written.</summary>
+    [Fact]
+    public async Task Download_WritesTheRequiredPlatformRecord_AndFailsClosedWithoutIt()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var id = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "PLATFORM-AUDIT-MARKER");
+        using (var admin = await _tenant.ClientAsync(_factory, "Admin"))
+        {
+            Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/v1/artifacts/{id}/content")).StatusCode);
+        }
+
+        var granted = Assert.Single(await AuditRows.QueryAsync("EventType = 'artifacts.artifact.downloaded' AND Attributes LIKE @a", ("@a", "%" + id.ToString() + "%")));
+        Assert.Equal(("Granted", (Guid?)seeded.ProjectId), (granted.Outcome, granted.ProjectId));
+
+        var second = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "PLATFORM-AUDIT-MARKER-2");
+        using var failing = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.Replace(ServiceDescriptor.Singleton<AgentPlatform.Audit.Application.IAuditStore>(sp =>
+            new SelectivelyFailingAuditStore(ActivatorUtilities.CreateInstance<AgentPlatform.Audit.Infrastructure.SqlAuditStore>(sp), new[] { "artifacts.artifact.downloaded" })))));
+        using var failingAdmin = await _tenant.ClientAsync(failing, "Admin");
+        var response = await failingAdmin.GetAsync($"/api/v1/artifacts/{second}/content");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("PLATFORM-AUDIT-MARKER-2", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM artifacts.ArtifactAccessLog WHERE ArtifactId = @A AND Outcome = N'Granted'", ("@A", second)));
     }
 
     /// <summary>C50 settings: the Admin sets the retention (204) and reads it back; 0 and 366 are 400; a non-Admin is 403; another tenant's setting is unaffected.</summary>

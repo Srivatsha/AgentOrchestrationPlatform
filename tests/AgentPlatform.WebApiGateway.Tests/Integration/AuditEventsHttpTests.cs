@@ -49,6 +49,19 @@ public sealed class AuditEventsHttpTests : IClassFixture<AuthAndHealthIntegratio
     public static IEnumerable<object[]> Routes()
     {
         yield return new object[] { "GET", Route, Admins, NotAdmins };
+        yield return new object[] { "GET", Route + "/export", Admins, NotAdmins };
+    }
+
+    /// <summary>build-platform-audit: every non-Admin persona is 403 on the CSV export too.</summary>
+    [Fact]
+    public async Task NonAdminPersonas_Are403_OnTheExport()
+    {
+        foreach (var persona in NotAdmins)
+        {
+            using var client = await _tenant.ClientAsync(_factory, persona);
+            using var response = await client.GetAsync(Route + "/export");
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
     }
 
     private async Task AppendAsync(string marker, Guid? tenant, string eventType = "audit.read", string category = "audit", AuditOutcome outcome = AuditOutcome.Granted, Guid? runId = null, Guid? userId = null, DateTimeOffset? at = null)
