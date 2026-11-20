@@ -473,9 +473,9 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
   - `MailboxCredentialSource`.
 
 **Database**
-- `intake.Intakes`, `IntakeCycles`, `IntakeMailboxState`, `Messages` (the outbox), `MessageAttachments`, `MessageArtifactGrants`, `TenantRateCounters` and `MailboxJobs`.
+- `intake.Intakes`, `IntakeCycles`, `IntakeMailboxState`, `Messages` (the outbox, with the dispatch backoff `NextDispatchAt` and `DispatchAttempts`), `MessageAttachments`, `MessageArtifactGrants`, `TenantRateCounters` and `MailboxJobs` (with a snapshot of the revision's mailbox details, copied when the job is requested).
 - `connectors.MailboxConnectionDetails`.
-- `execution.RunHistory.IntakeMessageId`.
+- `execution.RunHistory.IntakeMessageId`, unique when set (`UX_RunHistory_IntakeMessage`: one message starts at most one run).
 - `artifacts.Artifacts` changes: `RunId` is now nullable and `IntakeMessageId` is new, with exactly one of the two set. The content-type CHECK keeps the browser engine's five types (JSON, PNG, JPEG, zip, octet-stream) for every artifact and adds PDF, TIFF, CSV and XLSX for intake rows only (the canonical attachment types are PDF, PNG, JPEG, TIFF, CSV and XLSX); `ArtifactContentTypes` and the writer apply the same rule, and the download route names the file by type (`ArtifactContentTypes.Extension`).
 - `security.CredentialLeases` gains `IntakeCycleId` and `MailboxJobId`.
 - `intake.manage` permission (Admin only).
@@ -485,26 +485,32 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
 - `EmailIntakeWorker` takes a SQL lease per intake (`runner:email-intake:<intakeId>`) and runs one cycle. It polls no faster than every 60 seconds (default 120).
 - Each cycle:
   1. Checks that the connection is still Active.
-  2. Takes one run-less Broker lease per cycle (`POST /credentials/probe {intakeCycleId}`, purpose `MailboxIntake`; an unbound scope is refused).
+  2. Takes one run-less Broker lease per cycle (`POST /credentials/probe {intakeCycleId}`, purpose `MailboxIntake`; an unbound scope is refused). The lease names the server and port the Broker approved; anything other than the server about to be dialled is refused `HOST_MISMATCH` (lease revoked, audited `ApprovedServerMismatch`). Intake cycle leases have their own Broker cap (`CredentialBrokerPolicy:IntakeCycleMaxPerTenantPerHour`, default 360), separate from the probe cap that wizard tests and mailbox jobs use (60).
   3. Connects over TLS. It allows only implicit TLS or STARTTLS, and accepts a certificate pin only for a loopback server in Development.
   4. Selects messages above the watermark that carry neither `$SwyftProcessed` nor `$SwyftRefused`.
   5. Per message: claims it insert-first (with a claim token), downloads it through a capped stream, parses it with MIME caps, applies the attachment allow-list, stores the attachments as intake artifacts, and commits `Stored` with the audit written first.
   6. Marks the message on the server with a keyword, or a keyword plus a move.
 - The lease is revoked on every path. A message that fails more than 3 attempts becomes `POISON`.
 - Tenant limits: 120 messages per minute and 500 MiB per hour.
-- `MailboxJobService` runs the Test and Discover jobs.
+- `MailboxJobService` runs the Test and Discover jobs. A job dials the details snapshot stored on the job row, which is also what the Broker decides on, so editing the Draft after requesting a job cannot change where the credential goes.
+- Commits and settles of one intake take that intake's lock first, so two Runners that both think they hold the lease wait for each other instead of deadlocking.
+- Hourly, intake attachments that no stored message references are expired 24 hours after they were written (the artifact purge then deletes them).
+- Outside Development, `EmailIntake:Graph:BaseUrl` and `AuthorityUrl` must be `https://graph.microsoft.com` and `https://login.microsoftonline.com`.
 - Both are gated by `EmailIntake:Enabled`, which defaults to **false**. The Runner's Development settings turn it on.
 
 **Platform API**
-- `IntakeDispatcher` runs under the SQL lease `platformapi:intake-dispatcher` and is gated by `EmailIntake:Enabled`. It acts as `email-intake`, and the account's permission is re-checked for every message. It re-reads the target and handles each message as follows:
+- `IntakeDispatcher` runs under the SQL lease `platformapi:intake-dispatcher` and is gated by `EmailIntake:Enabled`. It acts as `email-intake`, and the account's permission is re-checked for every message. It lists only Stored messages of **Running** intakes whose backoff has passed (a stopped or paused intake's backlog never fills a batch). It re-reads the target and handles each message as follows:
+  - It writes `intake.message.delivered` (Granted, required) **before** delivering, naming the queue item or run id it is about to create; a failed write delivers nothing.
   - Queue target: inserts the queue item and marks the message `Delivered` in one transaction. The item's `Reference` is `email:<MessageId>`.
-  - Workflow target: starts the run idempotently with key `email-<MessageId>` and `IntakeMessageId` on the run row.
+  - Workflow target: starts one run per message. It looks the run up by message first, the unique index refuses a second run row, and the reservation `email-<MessageId>` is never released once a run row exists.
   - Failure: marks the message `Failed` (`TARGET_GONE`, `TARGET_PROJECT_MISMATCH`, `PERMISSION_REVOKED` or `NO_PROMOTED_VERSION`) and pauses the intake.
+  - Any other error affects only that message: it stays `Stored` and is retried after a backoff (30 s, doubling, at most 15 minutes). A tenant at its run quota waits (60 s, no attempt counted) while other tenants are still delivered.
 - Housekeeping nulls `SenderAddress` after 30 days.
+- The details save and the mailbox job requests are audited (`connectors.mailbox-details.saved`; `connectors.test.requested` with kind `MailboxTest` or `MailboxDiscover`), Granted before the write and Denied with the code on a refusal.
 
 **API contract for the Console**
 
-All routes are user routes. A service principal is refused, and the tenant always comes from the caller. An unreachable project, a foreign intake and a missing intake all return the same 404.
+All routes are user routes. A service principal is refused, and the tenant always comes from the caller. The project must exist in the caller's tenant (`IProjectReader`) and the caller must be a member or the tenant Admin (`IProjectAccessPolicy`). An unreachable or non-existent project, a foreign intake and a missing intake all return the same 404. The mailbox details and job routes are tenant-level, because connections belong to no project.
 
 | Route | Permission | Result |
 |---|---|---|
@@ -554,6 +560,7 @@ DTOs, all camelCase:
 - The demo lab's smtp4dev serves plaintext IMAP, which intake refuses. Use `scripts/email-test-server.ps1` (GreenMail with IMAPS on 127.0.0.1:6893).
 - The XLSX check trusts the sizes declared in the archive (R-E4).
 - `untrusted:true` is a label only; enforcement is Q4.
+- `intake.manage` is Admin only, and a tenant Admin reaches every project. Delegating it to a non-Admin persona would need the target permission checked in the intake's project, not only at tenant level (threat model EI-C39 note).
 
 ### Console (frontend/console)
 - **Connector credentials in Agent Hub (merged at `03c9da80`):** the connection form states the credential scope rule (letters, digits and inner hyphens, 1 to 40 characters, bound to the tenant) and that the secret lives in the vault; a fixed parameter that collides with the credential's name is shown as an error; the `databaseLogin` auth type is listed (the HTTP engine refuses it); Test connection words a 401 or 403 differently for a Draft revision (tested without the credential, so expected) and an Active one (the credential was rejected); help pages `connections.md` and `agent-hub.md` updated. There is no audit viewer screen yet (the Admin audit API below has no Console page).
