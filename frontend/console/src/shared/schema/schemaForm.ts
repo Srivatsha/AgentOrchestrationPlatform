@@ -426,7 +426,7 @@ function propertyOf(row: FieldRow): Record<string, unknown> {
  */
 export function rowsToSchemaText(rows: readonly FieldRow[], root: RootMeta = EMPTY_ROOT): string {
   const named = rows.some((r) => r.name.trim() !== '');
-  const keptAtRoot = root.title !== '' || root.closed || Object.keys(root.meta.extra).length > 0;
+  const keptAtRoot = root.title !== '' || root.closed || Object.keys(root.meta.extra).length > 0 || root.meta.keyOrder.includes('properties') || root.meta.keyOrder.includes('type');
   if (!named && !keptAtRoot) return '';
   const body = bodyOf(rows, root.meta, root.closed);
   const node = ordered(root.meta, { type: 'object', title: root.title !== '' ? root.title : undefined, ...body });

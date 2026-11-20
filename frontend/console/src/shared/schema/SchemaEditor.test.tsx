@@ -44,6 +44,25 @@ describe('schemaForm round trip', () => {
     expect(JSON.parse(rowsToSchemaText([newRow(), newRow({ name: 'a' })]))).toEqual({ type: 'object', properties: { a: { type: 'string' } } });
   });
 
+  it.each(['{"type":"object"}', '{"type":"object","properties":{}}', '{"type":"object","properties":{},"required":[]}'])(
+    'keeps a bare object schema %s as it was, also after a field is added and removed',
+    (source) => {
+      const model = schemaToRows(source);
+      if (model.kind !== 'rows') throw new Error('expected rows');
+      const same = rowsToSchemaText(model.rows, model.root);
+      expect(same).not.toBe('');
+      expect(JSON.parse(same)).toEqual(JSON.parse(source));
+      expect(Object.keys(JSON.parse(same) as object)).toEqual(Object.keys(JSON.parse(source) as object));
+      const added = rowsToSchemaText([...model.rows, newRow({ name: 'a' })], model.root);
+      expect(JSON.parse(added)).toMatchObject({ type: 'object', properties: { a: { type: 'string' } } });
+      const again = schemaToRows(added);
+      if (again.kind !== 'rows') throw new Error('expected rows');
+      const removed = rowsToSchemaText(again.rows.filter((r) => r.name !== 'a'), again.root);
+      expect(removed).not.toBe('');
+      expect(JSON.parse(removed)).toMatchObject({ type: 'object' });
+    },
+  );
+
   it('reads blank text as no rows and reports text that is not JSON as invalid', () => {
     expect(schemaToRows('')).toMatchObject({ kind: 'rows', rows: [] });
     expect(schemaToRows('{bad').kind).toBe('invalid');
