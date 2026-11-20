@@ -14,7 +14,7 @@ const prefix = process.argv[2] ?? 'before';
 const port = process.argv[3] ?? '5150';
 const out = path.resolve('..', '..', 'docs', 'screenshots', 'console-polish');
 fs.mkdirSync(out, { recursive: true });
-const screens = ['agent', 'agent-draft', 'tool', 'connection', 'dashboard'];
+const screens = ['agent', 'agent-draft', 'tool', 'connection', 'dashboard', 'hub'];
 const browser = await chromium.launch();
 for (const theme of ['light', 'dark']) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -23,11 +23,13 @@ for (const theme of ['light', 'dark']) {
     await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(out, `${prefix}-${screen}-${theme}.png`) });
     if (prefix === 'after' && screen === 'agent') {
+      // The left nav on its own (Agent Hub is the active item), for the nav comparison.
+      await page.locator('aside:has(nav)').screenshot({ path: path.join(out, `${prefix}-nav-${theme}.png`) });
       await page.getByRole('tab', { name: 'Instructions' }).click();
       await page.waitForTimeout(400);
       await page.screenshot({ path: path.join(out, `${prefix}-agent-instructions-${theme}.png`) });
       await page.getByRole('tab', { name: 'Input and output' }).click();
-      await page.locator('main').evaluate((el) => el.scrollTo(0, 430));
+      await page.locator('main').evaluate((el) => el.scrollTo(0, 560));
       await page.waitForTimeout(400);
       await page.screenshot({ path: path.join(out, `${prefix}-agent-schema-${theme}.png`) });
       await page.getByRole('tab', { name: 'Advanced' }).click();

@@ -951,7 +951,8 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { 
             <div>
               <dt className="text-xs text-ink-muted">Agent ID</dt>
               <dd className="mt-0.5">
-                <code className="break-all rounded-sm border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-ink">{agent.agentId}</code> <span className="text-ink-muted">· never changes</span>
+                <code className="block w-fit max-w-full break-all rounded-sm border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10.5px] tracking-tighter text-ink">{agent.agentId}</code>
+                <span className="text-xs text-ink-muted">never changes</span>
               </dd>
             </div>
             <div>

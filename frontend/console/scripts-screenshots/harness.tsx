@@ -2,7 +2,7 @@
  * File: harness.tsx
  * Dev-only screenshot harness (build-console-polish). Renders the real Console shell and real pages (Agent Hub agent and tool
  * editors, a connection page, the Dashboard) with the shared test fixtures as data, so before and after screenshots show the same
- * content. Query: `?screen=agent|agent-draft|tool|connection|dashboard&theme=light|dark`. It lives outside `src` and is never built
+ * content. Query: `?screen=agent|agent-draft|tool|connection|dashboard|hub&theme=light|dark`. It lives outside `src` and is never built
  * into the Console.
  */
 import { createRoot } from 'react-dom/client';
@@ -81,6 +81,7 @@ const urls: Record<string, string> = {
   tool: `/agent-hub?tab=tools&tool=${TOOL_ID}`,
   connection: `/agent-hub?tab=connectors&section=connections&connection=${CONN_ID}`,
   dashboard: '/dashboard',
+  hub: '/agent-hub?tab=agents',
 };
 
 createRoot(document.getElementById('root')!).render(
