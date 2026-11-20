@@ -242,9 +242,12 @@ public sealed class PlatformAuditReviewFixesTests : IClassFixture<AuthAndHealthI
             Assert.Equal(HttpStatusCode.OK, (await first.GetAsync("/api/v1/projects")).StatusCode);
         }
 
-        await AuditQueueProbe.WaitIdleAsync(_host.Services);
+        // QA-12: close every coalescing window before reading, so a second first-seen record that the coalescer held back
+        // would surface here as a summary row (suppressedCount > 0) instead of hiding until the window ends.
+        await AuditQueueProbe.CloseWindowsAsync(_host.Services, _clock);
         var once = (await AuditRows.WaitAsync(marker, r => r.Any(x => x.EventType == RequestAuditEventTypes.SessionFirstSeen))).Where(r => r.EventType == RequestAuditEventTypes.SessionFirstSeen).ToList();
         var row = Assert.Single(once);
+        Assert.DoesNotContain(once, r => Suppressed(r) > 0);
         Assert.Equal(("User", (Guid?)_t.TenantId, (Guid?)_t.Users["Viewer"]), (row.PrincipalType, row.TenantId, row.UserId));
 
         using (var second = await UserAsync("Viewer", marker))
@@ -252,9 +255,10 @@ public sealed class PlatformAuditReviewFixesTests : IClassFixture<AuthAndHealthI
             Assert.Equal(HttpStatusCode.OK, (await second.GetAsync("/api/v1/projects")).StatusCode);
         }
 
-        await AuditQueueProbe.WaitIdleAsync(_host.Services);
+        await AuditQueueProbe.CloseWindowsAsync(_host.Services, _clock);
         var twice = (await AuditRows.WaitAsync(marker, r => r.Count(x => x.EventType == RequestAuditEventTypes.SessionFirstSeen) >= 2)).Where(r => r.EventType == RequestAuditEventTypes.SessionFirstSeen).ToList();
         Assert.Equal(2, twice.Count);
+        Assert.DoesNotContain(twice, r => Suppressed(r) > 0);
     }
 
     /// <summary>QA-04: a well-formed but invalid JWT is a 401 row that holds neither the token nor its signature segment.</summary>

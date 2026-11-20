@@ -10,6 +10,7 @@ namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
 
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
+using AgentPlatform.Audit.Infrastructure;
 using AgentPlatform.Observability.Application.Telemetry;
 using AgentPlatform.Observability.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
@@ -78,8 +79,10 @@ public sealed class WorkerNLogLeakTests
         builder.Configuration["Observability:Otlp:SamplingRatio"] = "1";
         builder.Configuration["Observability:CaptureContent"] = "true";
         builder.Services.AddPlatformTelemetry(builder.Configuration);
+        builder.Services.AddPlatformAuditing(builder.Configuration, "AgentRunner", "agent-runner-worker");
         builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration);
         builder.Services.AddAgentRunnerWorkerHost();
+        builder.Services.AddRunnerAuditing();
 
         using var host = builder.Build();
         using var nlog = new NLogMemoryCapture(lowerToTrace, removeHttpClientRule);

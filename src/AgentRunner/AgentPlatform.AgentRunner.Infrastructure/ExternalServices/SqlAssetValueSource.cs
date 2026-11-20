@@ -16,8 +16,8 @@
 //
 // AUDIT (build-platform-audit PA-F04): every SECRET Text asset that wins the lookup is recorded as runner.asset.secret-bound (tenant, run, asset id;
 // never the value or the name) through IAssetSecretBindingAudit BEFORE the result is returned. The write is required: when it fails the lookup throws,
-// so the value never reaches the run (the activity fails and the run ends with "Could not look up the assets"). Without an audit port (some tests)
-// nothing is recorded.
+// so the value never reaches the run (the activity fails and the run ends with "Could not look up the assets"). Hand-built sources without an audit port (some tests)
+// record nothing; the DI composition (AddAgentRunnerInfrastructureCore) REQUIRES the port (PA-F15).
 
 using System.Globalization;
 using System.Text;

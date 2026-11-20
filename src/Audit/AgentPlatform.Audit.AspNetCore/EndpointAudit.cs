@@ -893,7 +893,7 @@ public sealed class RequestAuditEventTypes : IAuditEventTypeProvider
     };
 }
 
-//// <summary>The request audit middleware: declared records, 401/403 rows, the unaudited fallback and the session row. Place it before authentication.</summary>
+/// <summary>The request audit middleware: declared records, 401/403 rows, the unaudited fallback and the session row. Place it before authentication.</summary>
 public sealed class RequestAuditMiddleware
 {
     private readonly RequestDelegate _next;
@@ -1235,7 +1235,7 @@ public sealed class RequestAuditMiddleware
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];
 }
 
-// <summary>Registers and adds the request audit.</summary>
+/// <summary>Registers and adds the request audit.</summary>
 public static class RequestAuditExtensions
 {
     /// <summary>Registers the audited-endpoint pipeline (call after AddPlatformAuditing, AddAuditAspNetCore and the deferred queue registration).</summary>

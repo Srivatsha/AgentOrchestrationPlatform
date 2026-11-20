@@ -71,7 +71,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
     ///    every downstream adapter that needs to create or query orchestration instances
     ///    (DurableTaskWorkflowEventPublisher) as well as by the worker-host half below.
     /// 3. Register this component's own pure Application services (IEdgeConditionEvaluator,
-    ///    IGraphInterpreter) and its real IWorkflowGraphSource (RegistryWorkflowGraphSource).
+    ///    IGraphInterpreter) and its real IWorkflowGraphSource (RegistryWorkflowGraphSource), and the
+    ///    asset source, which requires IAssetSecretBindingAudit (AddRunnerAuditing) when it is resolved.
     /// 4. Compose Agent Runtime's real collaborators (ICredentialBrokerClient, capacity governor)
     ///    plus this chunk's own new "HttpApi" ISessionProvider (HttpApiSessionProvider) - see that
     ///    file's own header for why this is a NEW ISessionProvider, not an edit to Agent Runtime.
@@ -115,12 +116,14 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<IOptions<AgentRunnerOptions>>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistrySubWorkflowVersionResolver>>()));
         // build-platform-audit PA-F04: the audit port comes from AddRunnerAuditing (the Worker calls it); with it, every secret asset binding is recorded
-        // before the value is handed over, and a failed record stops the binding.
+        // before the value is handed over, and a failed record stops the binding. PA-F15: the port is REQUIRED here, so a host that composes this
+        // core without AddPlatformAuditing + AddRunnerAuditing fails to resolve the asset source (and the DTF worker) instead of handing out secret
+        // values unaudited.
         services.AddSingleton<IAssetValueSource>(sp =>
             new SqlAssetValueSource(
                 connectionString,
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>(),
-                sp.GetService<IAssetSecretBindingAudit>()));
+                sp.GetRequiredService<IAssetSecretBindingAudit>()));
         services.AddSingleton<IRunStatusRecorder>(_ => new SqlRunStatusRecorder(connectionString));
         services.AddSingleton<IWorkflowGraphSource>(sp =>
             new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));

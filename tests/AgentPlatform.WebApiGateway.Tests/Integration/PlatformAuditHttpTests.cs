@@ -239,7 +239,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
 
         // The first-seen session row of the new token is written too (its own lane); only the 403 row is asserted here.
-        var row = Assert.Single((await AuditRows.WaitAsync(marker, r => r.Any(x => x.EventType == RequestAuditEventTypes.AuthorizationDenied))).Where(r => r.EventType == RequestAuditEventTypes.AuthorizationDenied));
+        var row = Assert.Single(await AuditRows.WaitAsync(marker, r => r.Any(x => x.EventType == RequestAuditEventTypes.AuthorizationDenied)), r => r.EventType == RequestAuditEventTypes.AuthorizationDenied);
         Assert.Equal("PermissionMissing", row.ReasonCode);
         Assert.Equal(_t.TenantId, row.TenantId);
         Assert.Equal("User", row.PrincipalType);
@@ -368,6 +368,9 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
                 failures.Add($"{route.Key} answered {(int)response.StatusCode} without a {eventType} row");
             }
 
+            // QA-15: a fallback row may sit in the deferred queue; drain it and read again before deciding none was written.
+            await AuditQueueProbe.WaitIdleAsync(_factory.Services);
+            rows = await AuditRows.ByUserAgentAsync(marker);
             if (rows.Any(r => r.EventType == RequestAuditEventTypes.RequestUnaudited))
             {
                 failures.Add($"{route.Key} wrote the unaudited fallback");
@@ -454,7 +457,8 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         var projectKey = "sk-proj-" + new string('Y', 48);
         var payloadSecret = "sk-proj-" + new string('X', 44);
         var runSecret = "sk-proj-" + new string('W', 44);
-        var routeKey = "sk-proj-" + new string('V', 44);
+        // PA-F13: a short provider-key-shaped route segment (no long run for the base64 or hex rules) is caught by the ProviderApiKey rule.
+        var routeKey = "sk-proj-" + new string('V', 24);
         var displayName = "sk-proj-" + new string('U', 40);
         var project = await InsertProjectAsync(_t.Users["Admin"]);
 
