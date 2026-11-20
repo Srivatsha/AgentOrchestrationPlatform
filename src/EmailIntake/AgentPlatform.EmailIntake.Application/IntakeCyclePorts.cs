@@ -384,8 +384,11 @@ public static class IntakeAuditEvents
     /// <summary>An attachment was refused.</summary>
     public const string AttachmentRefused = "intake.attachment.refused";
 
-    /// <summary>A message was delivered (queue item or run).</summary>
+    /// <summary>A message was delivered (queue item or run): Granted only once the message really moved to Delivered (EI-R13); Error when a delivery failed or waits.</summary>
     public const string MessageDelivered = "intake.message.delivered";
+
+    /// <summary>EI-R13: a delivery is about to be attempted (Granted, REQUIRED, written before the item or run is created, naming its id).</summary>
+    public const string MessageDeliveryAttempted = "intake.message.delivery-attempted";
 
     /// <summary>UIDVALIDITY changed.</summary>
     public const string UidValidityChanged = "intake.uidvalidity-changed";

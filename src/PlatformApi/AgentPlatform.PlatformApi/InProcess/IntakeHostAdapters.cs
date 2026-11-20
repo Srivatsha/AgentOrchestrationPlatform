@@ -8,7 +8,11 @@
 //   * InProcessIntakeRunStarter: starts the intake's workflow over the Gateway's run-start service, in a fresh DI scope inside the tenant scope (as InProcessWorkflowRunTrigger);
 //     the run row records IntakeMessageId (Q1), the preset run id the delivery audit named, and no StartedByUserId. One message, one run (EI-R03): the run is looked up by
 //     message first, the UNIQUE index UX_RunHistory_IntakeMessage refuses a second row, and the idempotency reservation email-<MessageId> is never released once a run
-//     row exists (only spared work depends on it). The tenant's run quota becomes a wait (the message stays Stored), not a failure.
+//     row exists (only spared work depends on it). The tenant's run quota becomes a wait (the message stays Stored), not a failure; EnsureCapacityAsync answers it
+//     before the dispatcher writes any audit record (EI-R13).
+//     EI-R12: a run of the message that exists but was never handed to the engine (the start failed after the run row was inserted and before the claim or the
+//     dispatch completed) is claimed and dispatched here (still Queued: claim, then dispatch; Dispatched with no engine instance: dispatch again), so the message is
+//     never marked Delivered with a run nobody will dispatch. A dispatch that fails again propagates: the message stays Stored and the next pass retries.
 
 namespace AgentPlatform.PlatformApi.InProcess;
 
@@ -123,14 +127,43 @@ public sealed class InProcessIntakeRunStarter : IIntakeRunStarter
 
     /// <inheritdoc/>
     /// <remarks>
+    /// Steps (EI-R13): in a fresh scope inside the tenant scope, let the Gateway's quota guard reconcile a tenant that looks full (a finished run nobody read holds no
+    /// slot), then ask it for capacity; a refusal (RunQuotaExceededException) is a wait (RUN_QUOTA). This is a check, not a reservation: the run start re-checks
+    /// inside its per-tenant gate, and a start that loses the race still becomes the same wait.
+    /// </remarks>
+    public async Task EnsureCapacityAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        var gatewayTenant = new GatewayIds.TenantId(tenantId);
+        await _tenantScope.RunAsync(new MultiTenancyIds.TenantId(tenantId), async () =>
+        {
+            using var scope = _scopes.CreateScope();
+            var quota = scope.ServiceProvider.GetRequiredService<IRunQuotaGuard>();
+            try
+            {
+                await quota.ReconcileIfAtCapacityAsync(gatewayTenant, cancellationToken).ConfigureAwait(false);
+                await quota.EnsureCapacityAsync(gatewayTenant, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AgentPlatform.WebApiGateway.Domain.Exceptions.RunQuotaExceededException)
+            {
+                throw new IntakeDispatchWaitException(IntakeDispatcherService.RunQuotaWait);
+            }
+
+            return true;
+        }).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// Steps (EI-R03: one message, one run; the UNIQUE index UX_RunHistory_IntakeMessage is the guarantee, the reservation only spares duplicate work):
-    /// 1. A run already recorded for the message (a crash after the run row, a lost CompleteAsync): finish the reservation if it is still in flight and return that run.
+    /// 1. A run already recorded for the message (a crash after the run row, a lost CompleteAsync): finish the reservation if it is still in flight, make sure the run
+    ///    was handed to the engine (EnsureDispatchedAsync, EI-R12) and return it.
     /// 2. Reserve email-&lt;MessageId&gt; in a fresh scope inside the tenant scope. A completed reservation returns its run id. One in flight with NO run row is an
     ///    orphan of a crash before the insert (or a concurrent attempt about to insert, which the unique index then stops): it is released and the message retried.
     /// 3. Start the run with the payload, IntakeMessageId set, the preset run id and no user; complete the reservation (a failure of CompleteAsync is logged and the
     ///    run id returned: the reservation is never released once the run row exists).
-    /// 4. A start failure: if the run row exists (a failure after the insert, or the unique index stopped a second insert) the reservation is completed with that run
-    ///    and the run returned. Only when no run row exists is the reservation released; a missing promoted version is NO_PROMOTED_VERSION (the message fails), the
+    /// 4. A start failure: if the run row exists (a failure after the insert, or the unique index stopped a second insert) the reservation is completed with that run,
+    ///    the run is claimed and dispatched if that never happened (EI-R12; a failure there propagates and the message is retried) and the run returned. Only when no
+    ///    run row exists is the reservation released; a missing promoted version is NO_PROMOTED_VERSION (the message fails), the
     ///    tenant's run quota is a wait (RUN_QUOTA), anything else propagates (the dispatcher defers the message).
     /// </remarks>
     public async Task<Guid> StartAsync(Guid tenantId, Guid workflowId, Guid messageId, string payloadJson, Guid runId, CancellationToken cancellationToken)
@@ -147,6 +180,7 @@ public sealed class InProcessIntakeRunStarter : IIntakeRunStarter
             if (await _store.FindRunForMessageAsync(tenantId, messageId, cancellationToken).ConfigureAwait(false) is { } recorded)
             {
                 await CompleteQuietlyAsync(idempotency, gatewayTenant, key, bodyHash, recorded, reserveFirst: true).ConfigureAwait(false);
+                await EnsureDispatchedAsync(scope.ServiceProvider, gatewayTenant, recorded, payloadJson, cancellationToken).ConfigureAwait(false);
                 return recorded;
             }
 
@@ -162,6 +196,7 @@ public sealed class InProcessIntakeRunStarter : IIntakeRunStarter
                 if (await _store.FindRunForMessageAsync(tenantId, messageId, cancellationToken).ConfigureAwait(false) is { } raced)
                 {
                     await CompleteQuietlyAsync(idempotency, gatewayTenant, key, bodyHash, raced, reserveFirst: false).ConfigureAwait(false);
+                    await EnsureDispatchedAsync(scope.ServiceProvider, gatewayTenant, raced, payloadJson, cancellationToken).ConfigureAwait(false);
                     return raced;
                 }
 
@@ -193,6 +228,7 @@ public sealed class InProcessIntakeRunStarter : IIntakeRunStarter
                 {
                     _logger.LogWarning("Intake message {MessageId}: the run start raised {FailureType} after run {RunId} was recorded; that run is kept and no second run starts.", messageId, ex.GetType().Name, afterInsert);
                     await CompleteQuietlyAsync(idempotency, gatewayTenant, key, bodyHash, afterInsert, reserveFirst: false).ConfigureAwait(false);
+                    await EnsureDispatchedAsync(scope.ServiceProvider, gatewayTenant, afterInsert, payloadJson, cancellationToken).ConfigureAwait(false);
                     return afterInsert;
                 }
 
@@ -209,6 +245,64 @@ public sealed class InProcessIntakeRunStarter : IIntakeRunStarter
             _logger.LogInformation("Service {Client} started run {RunId} of workflow {WorkflowId} for intake message {MessageId} in tenant {TenantId}.", IntakeServicePermission.EmailIntakeClientId, started, workflowId, messageId, tenantId);
             return started;
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>EI-R12: makes sure an existing run of the message was handed to the engine.</summary>
+    /// <param name="services">The scope's services (the Gateway's run repository and dispatcher).</param>
+    /// <param name="tenant">The tenant.</param>
+    /// <param name="runId">The run.</param>
+    /// <param name="payloadJson">The message payload (used only when the run's stored input cannot be read).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the run (tenant-scoped). Missing, or past Dispatched (a worker has it, or it is over): nothing to do.
+    /// 2. Queued (never claimed): claim it with the Gateway's one conditional update (Queued to Dispatched, refused when a cancellation was requested first: then the
+    ///    run is Cancelled and nothing is dispatched). Dispatched: ask the engine; an instance exists: nothing to do. (The dispatcher runs under its SQL lease, so no
+    ///    other start of this message is between its claim and its dispatch at this moment.)
+    /// 3. Dispatch it with its stored input and the version recorded on the row; a cancellation requested meanwhile is signalled, as WorkflowRunService does.
+    ///    Any failure propagates: the caller keeps the message Stored and retries.
+    /// </remarks>
+    private async Task EnsureDispatchedAsync(IServiceProvider services, GatewayIds.TenantId tenant, Guid runId, string payloadJson, CancellationToken cancellationToken)
+    {
+        var repository = services.GetRequiredService<IWorkflowRunRepository>();
+        var dispatcher = services.GetRequiredService<IWorkflowRunDispatcher>();
+        var id = new GatewayIds.RunId(runId);
+        var run = await repository.GetByIdAsync(id, tenant, cancellationToken).ConfigureAwait(false);
+        if (run is null)
+        {
+            return;
+        }
+
+        if (run.Status == AgentPlatform.WebApiGateway.Domain.Enums.RunStatus.Queued)
+        {
+            if (!await repository.TryClaimForDispatchAsync(id, cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            _logger.LogWarning("Intake run {RunId} was recorded but never dispatched; it is claimed and dispatched now.", runId);
+        }
+        else if (run.Status == AgentPlatform.WebApiGateway.Domain.Enums.RunStatus.Dispatched)
+        {
+            if ((await dispatcher.GetStatusAsync(id, cancellationToken).ConfigureAwait(false)).Status is not null)
+            {
+                return;
+            }
+
+            _logger.LogWarning("Intake run {RunId} was claimed but the engine has no instance; it is dispatched now.", runId);
+        }
+        else
+        {
+            return;
+        }
+
+        var input = await repository.GetInputPayloadAsync(id, tenant, cancellationToken).ConfigureAwait(false) ?? payloadJson;
+        await dispatcher.DispatchAsync(id, run.WorkflowVersionId, input, cancellationToken).ConfigureAwait(false);
+        if (await repository.IsCancellationRequestedAsync(id, cancellationToken).ConfigureAwait(false))
+        {
+            await dispatcher.TryRaiseCancelAsync(id, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Completes the message's reservation with the run id; never throws (the run row, not the reservation, is what prevents a second run).</summary>

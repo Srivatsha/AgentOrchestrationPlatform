@@ -7,14 +7,20 @@
 //     svc.runs.start-for-intake (checked per message, so revoking the permission stops intake at once: PERMISSION_REVOKED); the target queue or workflow is RE-READ
 //     and must be in the intake's project (TARGET_GONE, TARGET_PROJECT_MISMATCH). Such a failure marks the message Failed, pauses the intake and is audited.
 //   * Per-message isolation (EI-R02): any other failure of one message (a database error, a DTF timeout, an orphaned reservation) leaves THAT message Stored with an
-//     exponential backoff (NextDispatchAt) and the pass moves on to the next message. A tenant at its run quota is "wait": the message is deferred without counting
-//     an attempt and the tenant's other messages are deferred for the rest of the pass, while other tenants are still delivered.
-//   * Audit before delivery: intake.message.delivered (Granted, REQUIRED) is written BEFORE the queue item or run is created, naming the id it will create (the item
-//     and run ids are generated here); a failed write delivers nothing. A message whose item or run already exists (a retry after a crash) is only marked Delivered:
-//     its Granted record was written by the attempt that created it. A failure after the Granted record writes Error with the code (best effort).
+//     exponential backoff (NextDispatchAt) and the pass moves on to the next message.
+//   * Fairness across tenants (EI-R11): the outbox is listed round-robin by tenant (the first eligible message of every tenant, then the second, ...), so one
+//     tenant's backlog never fills a batch while another tenant waits. A tenant at its run quota is a "wait": ALL of its Stored messages bound for a workflow are
+//     deferred in ONE set-based update (no attempt counted), so its backlog leaves the outbox for the wait however large it is; its queue-bound messages still flow.
+//   * Capacity before audit (EI-R13): for a new run the starter's capacity check runs BEFORE any audit record, so a waiting tenant writes no records while it waits.
+//   * Audit around delivery: intake.message.delivery-attempted (Granted, REQUIRED) is written BEFORE the queue item or run is created, naming the id it will create
+//     (the item and run ids are generated here); a failed write delivers nothing. intake.message.delivered Granted is written only once the message has really moved
+//     to Delivered (EI-R13), naming the item or run. A failure after the attempt record writes intake.message.delivered Error with the code (best effort). A retry that
+//     finds the item or run of an earlier attempt writes no second attempt record, only the delivered record when it completes the transition.
 //   * Queue: one transaction inserts the queue item with Reference email:<MessageId> (the filtered unique index (QueueId, Reference) makes a retry return the existing
 //     item) and moves the message to Delivered.
-//   * Workflow: the run starter starts one run per message (UX_RunHistory_IntakeMessage makes a second run impossible, EI-R03), then the message moves to Delivered.
+//   * Workflow: the run starter starts one run per message (UX_RunHistory_IntakeMessage makes a second run impossible, EI-R03); a run of the message that exists but
+//     was never handed to the engine is claimed and dispatched by the starter (EI-R12) before the message moves to Delivered, so a message is never Delivered with a
+//     run nobody will dispatch.
 // The host service runs this under the SQL lease platformapi:intake-dispatcher (one dispatcher at a time; the transitions are fenced anyway).
 
 using AgentPlatform.EmailIntake.Domain;
@@ -42,7 +48,10 @@ public sealed record DispatchTarget(string Status, Guid ProjectId, string Target
 /// <summary>The dispatcher's store.</summary>
 public interface IIntakeDispatchStore
 {
-    /// <summary>Lists Stored messages of Running intakes whose backoff has passed, oldest first.</summary>
+    /// <summary>Lists Stored messages of Running intakes whose backoff has passed, fair across tenants (EI-R11): round-robin by tenant, each tenant oldest first.</summary>
+    /// <param name="take">The batch size.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The batch.</returns>
     Task<IReadOnlyList<DispatchCandidate>> ListStoredAsync(int take, CancellationToken cancellationToken);
 
     /// <summary>Re-reads the intake's target.</summary>
@@ -70,11 +79,26 @@ public interface IIntakeDispatchStore
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>A task.</returns>
     Task DeferAsync(Guid messageId, TimeSpan delay, bool countAttempt, CancellationToken cancellationToken);
+
+    /// <summary>EI-R11: in ONE statement, defers every Stored message of the tenant whose intake targets a workflow (no attempt counted): the tenant is at its run
+    /// quota, so none of them can start a run before the wait is over. Queue-bound messages are not touched.</summary>
+    /// <param name="tenantId">The tenant (from the message row).</param>
+    /// <param name="delay">How long to wait.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The number of messages deferred.</returns>
+    Task<int> DeferTenantRunsAsync(Guid tenantId, TimeSpan delay, CancellationToken cancellationToken);
 }
 
 /// <summary>Starts a run for a message, at most once per message.</summary>
 public interface IIntakeRunStarter
 {
+    /// <summary>EI-R13: checks that the tenant can start a run now (its run quota), before anything is audited or written.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="IntakeDispatchWaitException">When the tenant is at its run quota: the message waits.</exception>
+    Task EnsureCapacityAsync(Guid tenantId, CancellationToken cancellationToken);
+
     /// <summary>Starts (or finds) the run.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="workflowId">The workflow.</param>
@@ -177,10 +201,12 @@ public sealed class IntakeDispatcherService
     /// <returns>The number delivered.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. List the batch (Running intakes only, backoff passed).
-    /// 2. Per message: lease check (lost: stop the pass). A tenant already found at its run quota in this pass: defer the message (no attempt counted).
-    /// 3. Dispatch the message (DispatchOneAsync). A wait (run quota): defer without counting and remember the tenant. Any other exception: defer with the backoff,
-    ///    counting the attempt, and continue with the next message (one message or one tenant never stops the others).
+    /// 1. List the batch (Running intakes only, backoff passed, round-robin by tenant: EI-R11).
+    /// 2. Per message: lease check (lost: stop the pass).
+    /// 3. Dispatch the message (DispatchOneAsync; a workflow-bound message of a tenant already found at its run quota in this pass is skipped there, it was deferred
+    ///    with the tenant). A wait (run quota): defer ALL of the tenant's workflow-bound Stored messages in one update (no attempt counted) and remember the tenant
+    ///    for the rest of the pass. Any other exception: defer with the backoff, counting the attempt, and continue with the next message (one message or one tenant
+    ///    never stops the others).
     /// </remarks>
     public async Task<int> DispatchOnceAsync(int take, Func<CancellationToken, Task<bool>> leaseStillHeld, CancellationToken cancellationToken)
     {
@@ -193,15 +219,9 @@ public sealed class IntakeDispatcherService
                 break;
             }
 
-            if (waitingTenants.Contains(candidate.TenantId))
-            {
-                await DeferQuietlyAsync(candidate, QuotaWait, countAttempt: false, cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
             try
             {
-                if (await DispatchOneAsync(candidate, cancellationToken).ConfigureAwait(false))
+                if (await DispatchOneAsync(candidate, waitingTenants, cancellationToken).ConfigureAwait(false))
                 {
                     delivered++;
                 }
@@ -209,8 +229,7 @@ public sealed class IntakeDispatcherService
             catch (IntakeDispatchWaitException ex)
             {
                 waitingTenants.Add(candidate.TenantId);
-                _logger.LogInformation("Intake {IntakeId}: message {MessageId} waits ({Reason}); the tenant's other messages wait for this pass.", candidate.IntakeId, candidate.MessageId, ex.Code);
-                await DeferQuietlyAsync(candidate, QuotaWait, countAttempt: false, cancellationToken).ConfigureAwait(false);
+                await DeferTenantQuietlyAsync(candidate, ex.Code, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -229,19 +248,24 @@ public sealed class IntakeDispatcherService
 
     /// <summary>Dispatches one message.</summary>
     /// <param name="candidate">The message.</param>
+    /// <param name="waitingTenants">Tenants found at their run quota earlier in this pass.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>True when the message was delivered now.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Re-read the target; intake missing or not Running: leave the message Stored.
+    /// 1. Re-read the target; intake missing or not Running: leave the message Stored. A workflow-bound message of a tenant already waiting in this pass: skip it
+    ///    (it was deferred with the tenant).
     /// 2. Permission of the account for the target kind (revoked: Failed PERMISSION_REVOKED, intake paused); target exists (else TARGET_GONE) and is in the intake's
     ///    project (else TARGET_PROJECT_MISMATCH).
-    /// 3. An item or run that already exists for the message (a crash after it was created): just mark Delivered.
-    /// 4. Otherwise write intake.message.delivered Granted (required) naming the new item or run id, then deliver: queue in one transaction; workflow through the run
-    ///    starter, then mark Delivered. A start refusal (IntakeDispatchException): Failed with its code, intake paused, audited. A wait or any other failure after
-    ///    the Granted record: an Error record with the code (best effort), then the exception goes to the caller (deferred).
+    /// 3. Look for an item or run that already exists for the message (a crash after it was created). None and a workflow target: the starter's capacity check
+    ///    (EI-R13) runs now, before any record, so a tenant at its run quota waits without writing anything.
+    /// 4. No existing item or run: write intake.message.delivery-attempted Granted (required) naming the new id. Then deliver: queue in one transaction; workflow
+    ///    through the run starter (which also finds an existing run and makes sure it was dispatched, EI-R12), then mark Delivered. A start refusal
+    ///    (IntakeDispatchException): Failed with its code, intake paused, audited. A wait or any other failure after the attempt record: intake.message.delivered
+    ///    Error with the code (best effort), then the exception goes to the caller (deferred).
+    /// 5. The message moved to Delivered: intake.message.delivered Granted naming the item or run (best effort: the delivery has happened).
     /// </remarks>
-    private async Task<bool> DispatchOneAsync(DispatchCandidate candidate, CancellationToken cancellationToken)
+    private async Task<bool> DispatchOneAsync(DispatchCandidate candidate, HashSet<Guid> waitingTenants, CancellationToken cancellationToken)
     {
         var target = await _store.GetTargetAsync(candidate.TenantId, candidate.IntakeId, cancellationToken).ConfigureAwait(false);
         if (target is null || target.Status != IntakeStatuses.Running)
@@ -250,6 +274,11 @@ public sealed class IntakeDispatcherService
         }
 
         var isQueue = target.TargetKind == IntakeTargetKinds.Queue;
+        if (!isQueue && waitingTenants.Contains(candidate.TenantId))
+        {
+            return false;
+        }
+
         string? failure = null;
         if (!await _permissions.HasAsync(candidate.TenantId, isQueue ? QueuePermission : RunPermission, cancellationToken).ConfigureAwait(false))
         {
@@ -275,10 +304,15 @@ public sealed class IntakeDispatcherService
             ? await _store.FindQueueItemAsync(target.TargetId, reference, cancellationToken).ConfigureAwait(false)
             : await _store.FindRunForMessageAsync(candidate.TenantId, candidate.MessageId, cancellationToken).ConfigureAwait(false);
         var newId = existing ?? Guid.NewGuid();
+        if (existing is null && !isQueue)
+        {
+            await _runs.EnsureCapacityAsync(candidate.TenantId, cancellationToken).ConfigureAwait(false);
+        }
+
         var audited = false;
         if (existing is null)
         {
-            await _audit.WriteAsync(Delivered(candidate, target, IntakeAuditEvents.Granted, null, isQueue ? newId : null, isQueue ? null : newId), required: true, cancellationToken).ConfigureAwait(false);
+            await _audit.WriteAsync(Record(IntakeAuditEvents.MessageDeliveryAttempted, candidate, target, IntakeAuditEvents.Granted, null, isQueue ? newId : null, isQueue ? null : newId), required: true, cancellationToken).ConfigureAwait(false);
             audited = true;
         }
 
@@ -296,7 +330,7 @@ public sealed class IntakeDispatcherService
             }
             else
             {
-                runId = existing ?? await _runs.StartAsync(candidate.TenantId, target.TargetId, candidate.MessageId, candidate.PayloadJson, newId, cancellationToken).ConfigureAwait(false);
+                runId = await _runs.StartAsync(candidate.TenantId, target.TargetId, candidate.MessageId, candidate.PayloadJson, newId, cancellationToken).ConfigureAwait(false);
                 if (!await _store.MarkDeliveredRunAsync(candidate.MessageId, runId.Value, cancellationToken).ConfigureAwait(false))
                 {
                     return false;
@@ -311,10 +345,11 @@ public sealed class IntakeDispatcherService
         catch (Exception ex) when (audited && ex is not OperationCanceledException)
         {
             var code = ex is IntakeDispatchWaitException wait ? wait.Code : TransientFailure;
-            await _audit.WriteAsync(Delivered(candidate, target, IntakeAuditEvents.Error, code, null, null), required: false, CancellationToken.None).ConfigureAwait(false);
+            await _audit.WriteAsync(Record(IntakeAuditEvents.MessageDelivered, candidate, target, IntakeAuditEvents.Error, code, null, null), required: false, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
 
+        await _audit.WriteAsync(Record(IntakeAuditEvents.MessageDelivered, candidate, target, IntakeAuditEvents.Granted, null, queueItemId, runId), required: false, CancellationToken.None).ConfigureAwait(false);
         _logger.LogInformation("Intake {IntakeId}: message {MessageId} delivered as {Kind}.", candidate.IntakeId, candidate.MessageId, isQueue ? "queue item" : "run");
         return true;
     }
@@ -324,7 +359,7 @@ public sealed class IntakeDispatcherService
     {
         await _store.MarkFailedAndPauseAsync(candidate.MessageId, candidate.TenantId, candidate.IntakeId, failure, cancellationToken).ConfigureAwait(false);
         _logger.LogWarning("Intake {IntakeId}: message {MessageId} could not be delivered ({Reason}); the intake is paused.", candidate.IntakeId, candidate.MessageId, failure);
-        await _audit.WriteAsync(Delivered(candidate, target, IntakeAuditEvents.Error, failure, null, null), required: false, cancellationToken).ConfigureAwait(false);
+        await _audit.WriteAsync(Record(IntakeAuditEvents.MessageDelivered, candidate, target, IntakeAuditEvents.Error, failure, null, null), required: false, cancellationToken).ConfigureAwait(false);
         await _audit.WriteAsync(new IntakeAuditRecord(IntakeAuditEvents.Paused, candidate.TenantId, target.ProjectId, IntakeAuditEvents.Granted, failure, new Dictionary<string, object?> { ["intakeId"] = candidate.IntakeId, ["reason"] = failure }), required: false, cancellationToken).ConfigureAwait(false);
     }
 
@@ -341,9 +376,28 @@ public sealed class IntakeDispatcherService
         }
     }
 
-    /// <summary>Builds an intake.message.delivered record.</summary>
-    private static IntakeAuditRecord Delivered(DispatchCandidate candidate, DispatchTarget target, string outcome, string? reason, Guid? queueItemId, Guid? runId) => new(
-        IntakeAuditEvents.MessageDelivered, candidate.TenantId, target.ProjectId, outcome, reason, new Dictionary<string, object?>
+    /// <summary>EI-R11: defers all of the waiting tenant's workflow-bound Stored messages in one update; a failure to defer is logged (they are listed again and the
+    /// capacity check, which writes nothing, sends them back here).</summary>
+    /// <param name="candidate">The message that found the tenant at its quota.</param>
+    /// <param name="reason">The wait reason.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    private async Task DeferTenantQuietlyAsync(DispatchCandidate candidate, string reason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deferred = await _store.DeferTenantRunsAsync(candidate.TenantId, QuotaWait, cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Intake {IntakeId}: message {MessageId} waits ({Reason}); {Deferred} workflow-bound messages of the tenant wait {WaitSeconds} s.", candidate.IntakeId, candidate.MessageId, reason, deferred, (int)QuotaWait.TotalSeconds);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Intake {IntakeId}: deferring the tenant's messages after {Reason} failed ({FailureType}); they are listed again next pass.", candidate.IntakeId, reason, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Builds an intake.message.delivery-attempted or intake.message.delivered record.</summary>
+    private static IntakeAuditRecord Record(string eventType, DispatchCandidate candidate, DispatchTarget target, string outcome, string? reason, Guid? queueItemId, Guid? runId) => new(
+        eventType, candidate.TenantId, target.ProjectId, outcome, reason, new Dictionary<string, object?>
         {
             ["intakeId"] = candidate.IntakeId,
             ["messageId"] = candidate.MessageId,

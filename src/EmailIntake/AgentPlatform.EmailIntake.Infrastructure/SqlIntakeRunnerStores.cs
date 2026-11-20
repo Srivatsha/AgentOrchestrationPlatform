@@ -544,7 +544,9 @@ public sealed class SqlIntakeRateLimiter : IIntakeRateLimiter
     /// <remarks>
     /// Steps:
     /// 1. Window starts: the current minute and the current hour (UTC).
-    /// 2. In one serializable step (UPDLOCK, HOLDLOCK): read both counters; over either limit: nothing consumed, false.
+    /// 2. In one transaction that first takes the tenant's exclusive application lock (QA-N4: concurrent first consumes of a window are serialised, so two callers
+    ///    can never both see "no row" and race to insert it, and the read-check-write cannot over-grant), with UPDLOCK, HOLDLOCK on the reads as well: read both
+    ///    counters; over either limit: nothing consumed, false.
     /// 3. Otherwise add one message and the bytes to both windows (insert when missing); delete this tenant's windows older than two hours; true.
     /// </remarks>
     public async Task<bool> TryConsumeAsync(Guid tenantId, long bytes, CancellationToken cancellationToken)
@@ -557,6 +559,14 @@ public sealed class SqlIntakeRateLimiter : IIntakeRateLimiter
         command.CommandText = @"
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
+DECLARE @Resource NVARCHAR(255) = CONCAT(N'intake-rate:', CONVERT(NVARCHAR(36), @TenantId));
+DECLARE @Lock INT;
+EXEC @Lock = sp_getapplock @Resource = @Resource, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = 10000;
+IF @Lock < 0
+BEGIN
+    ROLLBACK TRANSACTION;
+    THROW 51000, N'The intake rate counter lock was not granted in time.', 1;
+END
 DECLARE @MinuteMessages INT = (SELECT Messages FROM intake.TenantRateCounters WITH (UPDLOCK, HOLDLOCK) WHERE TenantId = @TenantId AND WindowKind = N'minute' AND WindowStart = @Minute);
 DECLARE @HourBytes BIGINT = (SELECT Bytes FROM intake.TenantRateCounters WITH (UPDLOCK, HOLDLOCK) WHERE TenantId = @TenantId AND WindowKind = N'hour' AND WindowStart = @Hour);
 IF ISNULL(@MinuteMessages, 0) + 1 > @MaxMessages OR ISNULL(@HourBytes, 0) + @Bytes > @MaxBytes

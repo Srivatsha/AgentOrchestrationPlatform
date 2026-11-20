@@ -43,6 +43,10 @@ public sealed class IntakeAuditEventTypes : IAuditEventTypeProvider
             IntakeAuditEvents.MessageDelivered,
             AuditAttributeSpec.Identifier("intakeId", true), AuditAttributeSpec.Identifier("messageId", true), AuditAttributeSpec.Identifier("queueItemId", true),
             AuditAttributeSpec.Identifier("runId", true)),
+        Def(
+            IntakeAuditEvents.MessageDeliveryAttempted,
+            AuditAttributeSpec.Identifier("intakeId", true), AuditAttributeSpec.Identifier("messageId", true), AuditAttributeSpec.Identifier("queueItemId", true),
+            AuditAttributeSpec.Identifier("runId", true)),
         Def(IntakeAuditEvents.UidValidityChanged, AuditAttributeSpec.Identifier("intakeId", true)),
         Def(IntakeAuditEvents.RateLimited, AuditAttributeSpec.Identifier("intakeId", true)),
         Def(

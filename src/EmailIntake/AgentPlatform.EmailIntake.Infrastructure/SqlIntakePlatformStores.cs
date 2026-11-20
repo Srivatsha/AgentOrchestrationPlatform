@@ -390,18 +390,24 @@ public sealed class SqlIntakeDispatchStore : IIntakeDispatchStore
     /// <inheritdoc/>
     /// <remarks>
     /// Steps: Stored messages joined to their intake, only where the intake is Running (QA-B1: a Stopped or Paused intake's backlog never fills the batch) and the
-    /// message's backoff has passed (EI-R02), oldest first; READPAST skips rows another transaction holds.
+    /// message's backoff has passed (EI-R02); numbered per tenant oldest first and ordered by that number, then by age (EI-R11: round-robin by tenant, so the batch
+    /// holds every waiting tenant's oldest message before any tenant's second one, and one tenant's backlog can never crowd the others out); READPAST skips rows
+    /// another transaction holds.
     /// </remarks>
     public async Task<IReadOnlyList<DispatchCandidate>> ListStoredAsync(int take, CancellationToken cancellationToken)
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = @"
-SELECT TOP (@Take) m.MessageId, m.TenantId, m.IntakeId, m.PayloadJson, m.DispatchAttempts
-FROM intake.Messages m WITH (READPAST)
-JOIN intake.Intakes i ON i.TenantId = m.TenantId AND i.IntakeId = m.IntakeId AND i.Status = N'Running'
-WHERE m.State = N'Stored' AND (m.NextDispatchAt IS NULL OR m.NextDispatchAt <= SYSUTCDATETIME())
-ORDER BY m.StoredAt;";
+WITH eligible AS (
+    SELECT m.MessageId, m.TenantId, m.IntakeId, m.PayloadJson, m.DispatchAttempts, m.StoredAt,
+           ROW_NUMBER() OVER (PARTITION BY m.TenantId ORDER BY m.StoredAt, m.MessageId) AS TenantRank
+    FROM intake.Messages m WITH (READPAST)
+    JOIN intake.Intakes i ON i.TenantId = m.TenantId AND i.IntakeId = m.IntakeId AND i.Status = N'Running'
+    WHERE m.State = N'Stored' AND (m.NextDispatchAt IS NULL OR m.NextDispatchAt <= SYSUTCDATETIME()))
+SELECT TOP (@Take) MessageId, TenantId, IntakeId, PayloadJson, DispatchAttempts
+FROM eligible
+ORDER BY TenantRank, StoredAt, MessageId;";
         command.Add("@Take", SqlDbType.Int, take);
         var list = new List<DispatchCandidate>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -503,6 +509,26 @@ WHERE MessageId = @M AND State = N'Stored';";
         command.Add("@Seconds", SqlDbType.Int, (int)Math.Clamp(delay.TotalSeconds, 1, 86400));
         command.Add("@Count", SqlDbType.Int, countAttempt ? 1 : 0);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps (one statement, EI-R11): every Stored message of the tenant whose intake targets a workflow gets NextDispatchAt = now + delay, unless it already waits
+    /// longer (a backoff is never shortened); DispatchAttempts is not touched (a wait is not a failure). Queue-bound messages are not touched.
+    /// </remarks>
+    public async Task<int> DeferTenantRunsAsync(Guid tenantId, TimeSpan delay, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+DECLARE @Until DATETIME2 = DATEADD(SECOND, @Seconds, SYSUTCDATETIME());
+UPDATE m SET NextDispatchAt = @Until
+FROM intake.Messages m
+JOIN intake.Intakes i ON i.TenantId = m.TenantId AND i.IntakeId = m.IntakeId AND i.TargetKind = N'Workflow'
+WHERE m.TenantId = @T AND m.State = N'Stored' AND (m.NextDispatchAt IS NULL OR m.NextDispatchAt < @Until);";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@Seconds", SqlDbType.Int, (int)Math.Clamp(delay.TotalSeconds, 1, 86400));
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

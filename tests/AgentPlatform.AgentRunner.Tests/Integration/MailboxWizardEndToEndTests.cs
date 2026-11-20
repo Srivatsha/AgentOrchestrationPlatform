@@ -376,6 +376,8 @@ public sealed class MailboxWizardEndToEndTests
             _inner.MarkFailedAndPauseAsync(messageId, tenantId, intakeId, reason, cancellationToken);
 
         public Task DeferAsync(Guid messageId, TimeSpan delay, bool countAttempt, CancellationToken cancellationToken) => _inner.DeferAsync(messageId, delay, countAttempt, cancellationToken);
+
+        public Task<int> DeferTenantRunsAsync(Guid tenantId, TimeSpan delay, CancellationToken cancellationToken) => _inner.DeferTenantRunsAsync(tenantId, delay, cancellationToken);
     }
 
     /// <summary>The connectors.test.requested definition as the Platform API host registers it (ConnectionWizardAuditEventTypes), for the IntakeService composed in this test.</summary>
@@ -398,6 +400,9 @@ public sealed class MailboxWizardEndToEndTests
     /// <summary>The dispatcher's run starter; a queue target never starts a run.</summary>
     private sealed class NoRuns : IIntakeRunStarter
     {
+        public Task EnsureCapacityAsync(Guid tenantId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("a queue target never starts a run");
+
         public Task<Guid> StartAsync(Guid tenantId, Guid workflowId, Guid messageId, string payloadJson, Guid runId, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("a queue target never starts a run");
     }

@@ -1,12 +1,32 @@
 // File: DomainRuleTests.cs
 // Tests of the pure Domain rules of email intake: text sanitising (EI-C19), filename sanitising (EI-C26), intake settings rules (EI-C15, EI-C42), filters (EI-C20)
-// and the fixed payload (EI-C21). Each test names its control id in a comment.
+// and the fixed payload (EI-C21), plus the dispatcher's pure backoff rule (QA-N1). Each test names its control id in a comment.
 
 using System.Text.Json;
+using AgentPlatform.EmailIntake.Application;
 using AgentPlatform.EmailIntake.Domain;
 using Xunit;
 
 namespace AgentPlatform.EmailIntake.Tests;
+
+/// <summary>QA-N1: pure rules that live beside the domain.</summary>
+public sealed class DomainRuleTests
+{
+    /// <summary>QA-N1 (EI-R02): the dispatcher's backoff after a failed attempt is 30 s, doubled per earlier failure, capped at 15 minutes; a negative or huge count is
+    /// clamped, never an overflow.</summary>
+    /// <param name="attempts">Failed attempts so far.</param>
+    /// <param name="seconds">The expected delay in seconds.</param>
+    [Theory]
+    [InlineData(-1, 30)]
+    [InlineData(0, 30)]
+    [InlineData(1, 60)]
+    [InlineData(4, 480)]
+    [InlineData(5, 900)]
+    [InlineData(10, 900)]
+    [InlineData(int.MaxValue, 900)]
+    public void DispatcherBackoff_DoublesFrom30sCappedAt15Min(int attempts, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), IntakeDispatcherService.Backoff(attempts));
+}
 
 /// <summary>EI-C19: header and body sanitising.</summary>
 public sealed class MailTextSanitizerTests

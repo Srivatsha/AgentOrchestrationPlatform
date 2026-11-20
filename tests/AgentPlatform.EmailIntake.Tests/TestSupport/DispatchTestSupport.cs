@@ -59,6 +59,9 @@ internal class DelegatingDispatchStore : IIntakeDispatchStore
 
     /// <inheritdoc/>
     public virtual Task DeferAsync(Guid messageId, TimeSpan delay, bool countAttempt, CancellationToken cancellationToken) => Inner.DeferAsync(messageId, delay, countAttempt, cancellationToken);
+
+    /// <inheritdoc/>
+    public virtual Task<int> DeferTenantRunsAsync(Guid tenantId, TimeSpan delay, CancellationToken cancellationToken) => Inner.DeferTenantRunsAsync(tenantId, delay, cancellationToken);
 }
 
 /// <summary>A clock that moves only when told to.</summary>

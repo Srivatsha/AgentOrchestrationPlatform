@@ -182,6 +182,56 @@ public sealed class ExactlyOnceTests
         Assert.Equal((0, 1), (after.Count("INBOX"), after.Count("Processed")));
     }
 
+    /// <summary>QA-N3 (EI-C36 with EI-C29): the Runner's cycle and the Platform API's dispatcher run AT THE SAME TIME on 20 GreenMail invoices (dispatcher passes keep
+    /// running while the cycle stores and marks): every message ends Delivered exactly once, with exactly one queue item per message (20 items in the queue), 20 rows
+    /// marked on the server (ServerMarkedAt), 20 server keywords and 20 artifacts.</summary>
+    [ImapFact]
+    public async Task CycleAndDispatcher_Concurrent_EachMessageDeliveredOnce()
+    {
+        Mailbox.Reset(Enumerable.Range(1, 20).Select(i => Mailbox.Invoice(i)).ToArray());
+        var harness = await IntakeHarness.SeedAsync();
+        var dispatcher = Dispatch.Service(store: new OneIntakeDispatchStore(harness.IntakeId));
+        var cycleDone = 0;
+        var passes = 0;
+        var cycle = Task.Run(async () =>
+        {
+            try
+            {
+                await harness.RunAsync();
+                await harness.RunAsync();
+            }
+            finally
+            {
+                Volatile.Write(ref cycleDone, 1);
+            }
+        });
+        var dispatching = Task.Run(async () =>
+        {
+            while (Volatile.Read(ref cycleDone) == 0)
+            {
+                await dispatcher.PassAsync();
+                passes++;
+                await Task.Delay(10);
+            }
+        });
+
+        await Task.WhenAll(cycle, dispatching);
+        await dispatcher.PassAsync();
+
+        Assert.True(passes > 0);
+        Assert.Equal(20, await harness.CountAsync(IntakeMessageStates.Delivered));
+        Assert.Equal(20, await harness.CountAsync());
+        Assert.Equal(20, await IntakeHarness.ScalarAsync<int>(@"
+SELECT COUNT(*) FROM intake.Messages m
+WHERE m.IntakeId = @I AND (SELECT COUNT(*) FROM queues.QueueItems q WHERE q.Reference = CONCAT(N'email:', LOWER(CONVERT(NVARCHAR(36), m.MessageId)))) = 1
+  AND m.QueueItemId = (SELECT q.ItemId FROM queues.QueueItems q WHERE q.Reference = CONCAT(N'email:', LOWER(CONVERT(NVARCHAR(36), m.MessageId))));", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+        Assert.Equal(20, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM queues.QueueItems q JOIN intake.Intakes i ON i.TargetQueueId = q.QueueId WHERE i.IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+        Assert.Equal(20, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.Messages WHERE IntakeId = @I AND ServerMarkedAt IS NOT NULL;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+        Assert.Equal(20, harness.Artifacts.Stored.Count);
+        using var raw = new RawImap(GreenMailServer.User, GreenMailServer.MarkerPassword);
+        Assert.Equal(20, raw.Flags("INBOX").Count(l => l.Contains(IntakeKeywords.Processed, StringComparison.Ordinal)));
+    }
+
     /// <summary>A lease check that waits at the gate on its first call (per runner), then always holds.</summary>
     internal static Func<CancellationToken, Task<bool>> GatedOnce(AsyncGate gate)
     {
@@ -585,6 +635,27 @@ public sealed class IntakeRateLimitTests
         var other = Guid.NewGuid();
         Assert.True(await bytesLimiter.TryConsumeAsync(other, 60, CancellationToken.None));
         Assert.False(await bytesLimiter.TryConsumeAsync(other, 60, CancellationToken.None));
+    }
+
+    /// <summary>QA-N4 (EI-C41): with a limit of 3 per minute, 20 concurrent consumes for one tenant, released together by a gate before the first insert of the window,
+    /// grant exactly 3 and none throws (the per-tenant application lock serialises the first insert of a window: no duplicate-key race, no over-grant).</summary>
+    [Fact]
+    public async Task ConcurrentConsume_NeverOverGrants()
+    {
+        var limiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, new EmailIntakeOptions { TenantMessagesPerMinute = 3 }, new FrozenTimeProvider(MidMinute()));
+        var tenant = Guid.NewGuid();
+        var gate = new AsyncGate(20);
+        var calls = Enumerable.Range(0, 20).Select(_ => Task.Run(async () =>
+        {
+            await gate.ArriveAsync();
+            return await limiter.TryConsumeAsync(tenant, 10, CancellationToken.None);
+        })).ToArray();
+
+        var results = await Task.WhenAll(calls);
+
+        Assert.Equal(3, results.Count(r => r));
+        Assert.Equal(1, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.TenantRateCounters WHERE TenantId = @T AND WindowKind = N'minute';", c => c.Parameters.Add("@T", SqlDbType.UniqueIdentifier).Value = tenant));
+        Assert.Equal(3, await IntakeHarness.ScalarAsync<int>("SELECT Messages FROM intake.TenantRateCounters WHERE TenantId = @T AND WindowKind = N'minute';", c => c.Parameters.Add("@T", SqlDbType.UniqueIdentifier).Value = tenant));
     }
 
     /// <summary>EI-C41, EI-R07: two cycles over the tenant limit within one window write ONE intake.rate-limited row through the REAL intake audit writer and the platform's

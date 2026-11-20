@@ -36,6 +36,28 @@ VALUES (@M, @T, @P, @I, 1, ABS(CHECKSUM(NEWID())), N'Stored', REPLICATE('a', 64)
         return id;
     }
 
+    /// <summary>Inserts <paramref name="count"/> Stored messages for the harness intake in one statement, the oldest stored <paramref name="storedMinutesAgoFrom"/> plus
+    /// <paramref name="count"/> seconds ago, one second apart (all older than a message stored now).</summary>
+    public static Task StoredManyAsync(IntakeHarness h, int count, int storedMinutesAgoFrom) => IntakeHarness.ExecAsync(@"
+WITH n AS (SELECT TOP (@N) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+INSERT INTO intake.Messages (MessageId, TenantId, ProjectId, IntakeId, UidValidity, Uid, State, ContentSha256, SenderAddress, SenderDomain, SizeBytes, PayloadJson, StoredAt, CreatedAt)
+SELECT NEWID(), @T, @P, @I, 1, 1000000 + n.i, N'Stored', REPLICATE('a', 64), N'ap@supplier.example', N'supplier.example', 10, N'{""source"":""email"",""untrusted"":true}',
+       DATEADD(SECOND, -(@From * 60 + @N - n.i), SYSUTCDATETIME()), SYSUTCDATETIME()
+FROM n;",
+        c =>
+        {
+            c.Parameters.Add("@N", SqlDbType.Int).Value = count;
+            c.Parameters.Add("@From", SqlDbType.Int).Value = storedMinutesAgoFrom;
+            c.Parameters.Add("@T", SqlDbType.UniqueIdentifier).Value = h.TenantId;
+            c.Parameters.Add("@P", SqlDbType.UniqueIdentifier).Value = h.ProjectId;
+            c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId;
+        });
+
+    /// <summary>Counts an intake's Stored messages whose dispatch is deferred into the future.</summary>
+    public static Task<int> DeferredCountAsync(Guid intakeId) => IntakeHarness.ScalarAsync<int>(
+        "SELECT COUNT(*) FROM intake.Messages WHERE IntakeId = @I AND State = N'Stored' AND NextDispatchAt > SYSUTCDATETIME();",
+        c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = intakeId);
+
     /// <summary>Points the harness intake at a new workflow of its project.</summary>
     public static async Task<Guid> UseWorkflowAsync(IntakeHarness h)
     {
@@ -93,16 +115,27 @@ internal sealed class FakeRunStarter : IIntakeRunStarter
 
     public HashSet<Guid> TenantsAtQuota { get; } = new();
 
+    /// <summary>Tenants whose capacity check passes but whose start then hits the quota (the race the check cannot close).</summary>
+    public HashSet<Guid> TenantsAtQuotaOnStart { get; } = new();
+
     public HashSet<Guid> FailingMessages { get; } = new();
 
     public ConcurrentQueue<Guid> Calls { get; } = new();
 
+    public ConcurrentQueue<Guid> CapacityChecks { get; } = new();
+
     public int Starts;
+
+    public Task EnsureCapacityAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        CapacityChecks.Enqueue(tenantId);
+        return TenantsAtQuota.Contains(tenantId) ? Task.FromException(new IntakeDispatchWaitException(IntakeDispatcherService.RunQuotaWait)) : Task.CompletedTask;
+    }
 
     public Task<Guid> StartAsync(Guid tenantId, Guid workflowId, Guid messageId, string payloadJson, Guid runId, CancellationToken cancellationToken)
     {
         Calls.Enqueue(messageId);
-        if (TenantsAtQuota.Contains(tenantId))
+        if (TenantsAtQuota.Contains(tenantId) || TenantsAtQuotaOnStart.Contains(tenantId))
         {
             throw new IntakeDispatchWaitException(IntakeDispatcherService.RunQuotaWait);
         }
@@ -217,7 +250,153 @@ public sealed class IntakeDispatcherTests
         }
 
         Assert.Equal(IntakeStatuses.Running, (await atQuota.IntakeAsync()).Status);
-        Assert.Single(runs.Calls, c => waiting.Contains(c));
+        Assert.DoesNotContain(runs.Calls, c => waiting.Contains(c));
+        Assert.Single(runs.CapacityChecks, t => t == atQuota.TenantId);
+    }
+
+    /// <summary>EI-R11 (Blocking): tenant A is at its run quota with 650 Stored workflow-bound messages, all OLDER than tenant B's one message (more than the 12 batches
+    /// of 50 the 60 s wait used to cover). The first pass of 50 delivers B's message: the outbox is round-robin by tenant (B's oldest is listed right after A's), and
+    /// A's wait defers ALL 650 of A's messages in one update, without an attempt counted. The second pass lists none of A's messages (no second capacity check).</summary>
+    [Fact]
+    public async Task TenantAtQuota_LargeBacklog_OtherTenantDeliveredFirstPass()
+    {
+        await IntakeCleanup.StopAllAsync();
+        var a = await IntakeHarness.SeedAsync();
+        var b = await IntakeHarness.SeedAsync();
+        await Dispatch.UseWorkflowAsync(a);
+        await Dispatch.UseWorkflowAsync(b);
+        await Dispatch.StoredManyAsync(a, 650, storedMinutesAgoFrom: 30);
+        var message = await Dispatch.StoredAsync(b);
+        var runs = new FakeRunStarter();
+        runs.TenantsAtQuota.Add(a.TenantId);
+        var service = Dispatch.Service(runs: runs, store: new DelegatingDispatchStore(a.IntakeId, b.IntakeId));
+
+        var first = await service.DispatchOnceAsync(50, _ => Task.FromResult(true), CancellationToken.None);
+
+        Assert.Equal(1, first);
+        Assert.Equal("Delivered:", await Dispatch.StateAsync(message));
+        Assert.Equal(650, await Dispatch.DeferredCountAsync(a.IntakeId));
+        Assert.Equal(0, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.Messages WHERE IntakeId = @I AND DispatchAttempts > 0;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = a.IntakeId));
+        Assert.Single(runs.CapacityChecks, t => t == a.TenantId);
+        Assert.Empty(runs.Calls.Where(c => c != message));
+
+        Assert.Equal(0, await service.DispatchOnceAsync(50, _ => Task.FromResult(true), CancellationToken.None));
+        Assert.Single(runs.CapacityChecks, t => t == a.TenantId);
+        Assert.Equal(650, await a.CountAsync(IntakeMessageStates.Stored));
+    }
+
+    /// <summary>EI-R11 (fairness without a quota): tenant A has 120 Stored messages older than tenant B's one; a single pass of 50 delivers B's message (round-robin by
+    /// tenant) and 49 of A's, instead of 50 of A's.</summary>
+    [Fact]
+    public async Task LargeBacklog_NoQuota_OtherTenantInFirstPass()
+    {
+        await IntakeCleanup.StopAllAsync();
+        var a = await IntakeHarness.SeedAsync();
+        var b = await IntakeHarness.SeedAsync();
+        await Dispatch.StoredManyAsync(a, 120, storedMinutesAgoFrom: 30);
+        var message = await Dispatch.StoredAsync(b);
+
+        var delivered = await Dispatch.Service(store: new DelegatingDispatchStore(a.IntakeId, b.IntakeId)).DispatchOnceAsync(50, _ => Task.FromResult(true), CancellationToken.None);
+
+        Assert.Equal(50, delivered);
+        Assert.Equal("Delivered:", await Dispatch.StateAsync(message));
+        Assert.Equal(49, await a.CountAsync(IntakeMessageStates.Delivered));
+    }
+
+    /// <summary>EI-R11: the real SQL outbox orders round-robin by tenant: with tenant A's three older messages and tenant B's two newer ones, the list is A1, B1, A2, B2, A3.</summary>
+    [Fact]
+    public async Task Outbox_RoundRobinByTenant()
+    {
+        await IntakeCleanup.StopAllAsync();
+        var a = await IntakeHarness.SeedAsync();
+        var b = await IntakeHarness.SeedAsync();
+        var a1 = await Dispatch.StoredAsync(a, storedMinutesAgo: 50);
+        var a2 = await Dispatch.StoredAsync(a, storedMinutesAgo: 40);
+        var a3 = await Dispatch.StoredAsync(a, storedMinutesAgo: 30);
+        var b1 = await Dispatch.StoredAsync(b, storedMinutesAgo: 20);
+        var b2 = await Dispatch.StoredAsync(b, storedMinutesAgo: 10);
+
+        var listed = await new DelegatingDispatchStore(a.IntakeId, b.IntakeId).ListStoredAsync(10, CancellationToken.None);
+
+        Assert.Equal(new[] { a1, b1, a2, b2, a3 }, listed.Select(c => c.MessageId).ToArray());
+    }
+
+    /// <summary>EI-R13: while a tenant waits at its run quota, a pass writes NO audit record at all (the capacity check runs before the attempt record). Once capacity is
+    /// back, each message gets intake.message.delivery-attempted Granted before and intake.message.delivered Granted after, both naming the same run.</summary>
+    [Fact]
+    public async Task QuotaWait_NoAuditRecord_DeliveredGrantedOnlyForRealDelivery()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        await Dispatch.UseWorkflowAsync(h);
+        var messages = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            messages.Add(await Dispatch.StoredAsync(h, storedMinutesAgo: 10 - i));
+        }
+
+        var runs = new FakeRunStarter();
+        runs.TenantsAtQuota.Add(h.TenantId);
+        var audit = new RecordingAudit();
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId), audit: audit).PassAsync();
+        Assert.Empty(audit.Records);
+        Assert.Empty(runs.Calls);
+
+        runs.TenantsAtQuota.Clear();
+        foreach (var m in messages)
+        {
+            await Dispatch.ResetBackoffAsync(m);
+        }
+
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId), audit: audit).PassAsync();
+        foreach (var m in messages)
+        {
+            var attempted = Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDeliveryAttempted && (Guid?)r.Attributes["messageId"] == m);
+            var delivered = Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && (Guid?)r.Attributes["messageId"] == m);
+            Assert.Equal((IntakeAuditEvents.Granted, IntakeAuditEvents.Granted), (attempted.Outcome, delivered.Outcome));
+            Assert.Equal(runs.Runs[m], (Guid?)attempted.Attributes["runId"]);
+            Assert.Equal(runs.Runs[m], (Guid?)delivered.Attributes["runId"]);
+        }
+    }
+
+    /// <summary>EI-R13: capacity looked free but the start itself hit the quota (another start took the last slot in between): the attempt record is followed by
+    /// intake.message.delivered Error RUN_QUOTA, never by a delivered Granted, and the message stays Stored.</summary>
+    [Fact]
+    public async Task QuotaHitAtStart_DeliveredErrorNotGranted()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        await Dispatch.UseWorkflowAsync(h);
+        var message = await Dispatch.StoredAsync(h);
+        var runs = new FakeRunStarter();
+        runs.TenantsAtQuotaOnStart.Add(h.TenantId);
+        var audit = new RecordingAudit();
+
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId), audit: audit).PassAsync();
+
+        Assert.Equal("Stored:", await Dispatch.StateAsync(message));
+        Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDeliveryAttempted && r.Outcome == IntakeAuditEvents.Granted);
+        Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Error && r.ReasonCode == IntakeDispatcherService.RunQuotaWait);
+        Assert.DoesNotContain(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Granted);
+    }
+
+    /// <summary>QA-N1 (database): two failed attempts of one message leave DispatchAttempts = 2 and NextDispatchAt about 60 s out (30 s after the first failure, doubled
+    /// after the second).</summary>
+    [Fact]
+    public async Task TwoFailures_AttemptsTwo_NextDispatchAbout60s()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        await Dispatch.UseWorkflowAsync(h);
+        var message = await Dispatch.StoredAsync(h);
+        var runs = new FakeRunStarter();
+        runs.FailingMessages.Add(message);
+
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId)).PassAsync();
+        Assert.Equal("1:deferred", await Dispatch.BackoffAsync(message));
+        await Dispatch.ResetBackoffAsync(message);
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId)).PassAsync();
+
+        Assert.Equal(2, await IntakeHarness.ScalarAsync<int>("SELECT DispatchAttempts FROM intake.Messages WHERE MessageId = @M;", c => c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = message));
+        var seconds = await IntakeHarness.ScalarAsync<int>("SELECT DATEDIFF(SECOND, SYSUTCDATETIME(), NextDispatchAt) FROM intake.Messages WHERE MessageId = @M;", c => c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = message);
+        Assert.InRange(seconds, 50, 61);
     }
 
     /// <summary>EI-R02: one message's run start fails transiently (an exception that is not a dispatch refusal): the pass carries on and delivers the next message; the failed
@@ -242,23 +421,30 @@ public sealed class IntakeDispatcherTests
         Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Error && r.ReasonCode == IntakeDispatcherService.TransientFailure && (Guid?)r.Attributes["messageId"] == failing);
     }
 
-    /// <summary>Security Low (review): intake.message.delivered Granted is written BEFORE delivery and names the queue item that is then created; a failed (required) write
-    /// delivers nothing and the message stays Stored.</summary>
+    /// <summary>Security Low (review), EI-R13: intake.message.delivery-attempted Granted (required) is written BEFORE delivery and names the queue item that is then
+    /// created; a failed (required) write delivers nothing, writes no delivered record, and the message stays Stored. After a real delivery, intake.message.delivered
+    /// Granted names the same item, written after the attempt record.</summary>
     [Fact]
     public async Task DeliveredAudit_WrittenBeforeDelivery()
     {
         var h = await IntakeHarness.SeedAsync();
         var message = await Dispatch.StoredAsync(h);
-        await Dispatch.Service(store: new OneIntakeDispatchStore(h.IntakeId), audit: new RecordingAudit { FailRequired = true }).PassAsync();
+        var failing = new RecordingAudit { FailRequired = true };
+        await Dispatch.Service(store: new OneIntakeDispatchStore(h.IntakeId), audit: failing).PassAsync();
         Assert.Equal("Stored:", await Dispatch.StateAsync(message));
         Assert.Equal(0, await Dispatch.ItemsAsync(message));
+        Assert.DoesNotContain(failing.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Granted);
 
         await Dispatch.ResetBackoffAsync(message);
         var audit = new RecordingAudit();
         await Dispatch.Service(store: new OneIntakeDispatchStore(h.IntakeId), audit: audit).PassAsync();
         var item = await IntakeHarness.ScalarAsync<Guid>("SELECT QueueItemId FROM intake.Messages WHERE MessageId = @M;", c => c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = message);
-        var granted = Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Granted);
+        var records = audit.Records.ToList();
+        var attempted = Assert.Single(records, r => r.EventType == IntakeAuditEvents.MessageDeliveryAttempted && r.Outcome == IntakeAuditEvents.Granted);
+        var granted = Assert.Single(records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Granted);
+        Assert.Equal(item, (Guid?)attempted.Attributes["queueItemId"]);
         Assert.Equal(item, (Guid?)granted.Attributes["queueItemId"]);
+        Assert.True(records.IndexOf(attempted) < records.IndexOf(granted));
     }
 
     /// <summary>QA-M2: the workflow target was deleted: the message fails TARGET_GONE, the intake is paused and nothing is started.</summary>
