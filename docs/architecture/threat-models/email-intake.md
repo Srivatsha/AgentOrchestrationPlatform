@@ -412,3 +412,53 @@ The test classes named are in `tests/AgentPlatform.<Suite>.Tests`.
 
 The EmailIntake test assembly now runs its classes one at a time (`CollectionBehavior(DisableTestParallelization = true)`): the outbox and the list of
 Running intakes are database-wide, so one test's pass must never move another test's rows.
+
+### 12.2 Re-review (revision cycle 1, 2026-11-20, branch head 2a7df92a)
+
+**Verdict: one blocking finding (EI-R11, the residue of EI-R02).** Code read for the cycle (`git diff 774fc326..2a7df92a`); tests run on
+`AgentPlatformEmail` with GreenMail on 6894: EmailIntake 141/141 (none skipped), CredentialBroker `BrokerIntake*` 11/11, AgentRunner filtered 54/54
+(`MailboxCredentialSource*`, `MailboxWizardEndToEnd*`, artifact resolver, read_artifact, read_document, browser upload), PlatformApi `IntakeRunStarter*` 6/6,
+WebApiGateway `Intake*` and `ConnectionWizardHttpTests` 54/54. The full AgentRunner suite was not run by this review.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| EI-R01 | Closed | The Broker binds the approved destination for cycle and job leases (`ProbeCredentialBrokerService`, `AssociateApprovedDestination` on `RelationalJobId ?? IntakeCycleId ?? MailboxJobId`); `MailboxCredentialSource` compares it with the normalised host it dials (null, other server or other port: clear, revoke, `ApprovedServerMismatch`, `HOST_MISMATCH`) and both `EmailIntakeCycleService` and `MailboxJobService` dial the same `connection.Target` the check used. The job snapshot is copied in the insert statement itself, read by `SqlMailboxJobStore.ClaimNextAsync` and `EfProbeIntakeReader.FindMailboxJobAsync`, and column DENYs stop the Runner and the Platform API changing it. `MailboxJob_EditRace_BrokerDecidesOnSnapshot` covers both directions of the edit race. |
+| EI-R02 | Partly closed: see EI-R11 | Per-message isolation and the backoff are in place and tested; a large backlog of one tenant at quota still starves the others. |
+| EI-R03 | Closed | `UX_RunHistory_IntakeMessage` is UNIQUE; `WorkflowRunService` inserts the run row before the claim and dispatch; `InProcessIntakeRunStarter` looks up by message before starting and after any failure and never releases once a row exists; the PlatformApi tests use the real starter on the real host. See EI-R12 for the one remaining state. |
+| EI-R04 | Closed | `IntakeService.PutDraftDetailsAsync` and `RequestJobAsync` audit Granted (required) before the write and Denied/Error otherwise. |
+| EI-R05 | Closed | Graph hosts pinned outside Development (`GraphOptionsValidatorTests`). |
+| EI-R06 | Closed | `IntakeCycleMaxPerTenantPerHour` (360) and `CountIntakeCycleLeasesAsync`; cycle leases leave the probe cap and the quota, jobs stay in both; `IntakeCap_SeparateFromProbeCap` tests both directions. |
+| EI-R07 | Closed | Tests present and passing; EI-C17 rendering test added in the Console (`29ae98c3`). |
+| EI-R08 | Closed | `ImapMailboxClientFactory.ConnectAsync` and `MailboxCredentialSource` dispose and revoke on cancellation too. |
+| EI-R09 | Closed | `IntakeArtifactHousekeeping` expires only intake artifacts (`IntakeMessageId IS NOT NULL`) older than 24 h with no `MessageAttachments` row, matched by the globally unique `ArtifactId`; it runs with the UTC time of the Runner. Tenant-agnostic by design: it can only expire unreferenced rows, never expose one. |
+| EI-R10 | Closed | Explicit `IntakeMessageId` checks in `ArtifactRefResolver` (both), `ReadArtifactTool`, `RunnerBrowserUploadResolver` and `ReadDocumentRuntime` (the own-run branch now requires `IntakeMessageId IS NULL`). |
+
+Regression checks: `StartRunRequest.PresetRunId` is set only by `InProcessIntakeRunStarter`; `RunsController`, `WorkflowRunCanceller`, the trigger and the
+Skeleton build the record from their own contracts and never bind it from a body (no `[FromBody] StartRunRequest` anywhere). The delivered audit is
+written before delivery and fails closed (a failed required write defers the message). `SerializeIntakeAsync` is the first statement of both
+`CommitStoredAsync` and `SettleAsync`, and no other transaction takes message rows before `IntakeMailboxState`, so the order is consistent. The intake routes
+check the project through `IProjectReader` (with a tenant comparison) before `IProjectAccessPolicy`.
+
+New findings:
+
+- **EI-R11 (Blocking, High; residue of EI-R02, cross-tenant availability, triggerable from outside).** `IntakeDispatcherService.DispatchOnceAsync` defers a
+  waiting tenant's messages one row at a time, and only those in the current batch of 50 (`IntakeDispatcherHostedService.BatchSize`), one batch every ~5 s
+  (`Tick`). `SqlIntakeDispatchStore.ListStoredAsync` is still global and oldest first. A tenant at its run quota whose eligible backlog is about 600 messages or
+  more (12 passes x 50 within the 60 s `QuotaWait`) has its first deferred rows eligible again before the pass reaches any other tenant, so every batch is that
+  tenant's and every other tenant's delivery stops for as long as the quota lasts. Anyone can send mail to a watched mailbox (there is no sender allow-list):
+  at the tenant limit of 120 messages a minute, the flood that drives a tenant to its run quota builds that backlog in about five minutes. Fix: on a wait,
+  defer ALL of that tenant's Stored messages in one set-based UPDATE (`WHERE TenantId = @T AND State = N'Stored'`), or make the outbox fair across tenants
+  (for example `ROW_NUMBER() OVER (PARTITION BY TenantId ORDER BY StoredAt) <= k`, then order by StoredAt). Test: tenant A at quota with more than 50 x 12
+  Stored messages older than tenant B's one, B's message delivered in the first or second pass.
+- **EI-R12 (Medium, follow-up; platform gap).** When `StartRunAsync` fails after `InsertAsync` but before `TryClaimForDispatchAsync`/`DispatchAsync` complete
+  (a DTF timeout), `InProcessIntakeRunStarter` returns the existing run and the message is marked Delivered, but nothing ever dispatches a run left `Queued`
+  (no sweeper exists). That is one run, as EI-C36 requires, but the email is never processed and nothing reports it. `FailureAfterRunInsert_NoSecondRun` throws
+  only after a complete start, so this state is not tested. Fix: a found run still `Queued` and never claimed is dispatched (claim, then dispatch) or marked
+  Failed with a reason the intake view shows; or a platform sweeper for undispatched runs (also affects HTTP starts, so it is escalated as a platform item).
+- **EI-R13 (Low, follow-up).** While a tenant waits at its run quota, the first message of each pass writes `intake.message.delivered` Granted (naming a run id
+  that never comes to exist) followed by Error `RUN_QUOTA`, about two audit rows a minute per waiting tenant, for hours if the quota lasts. A Granted
+  "delivered" record for an undelivered message misleads an auditor. Fix: check capacity before the Granted write, or record the attempt under a separate
+  event (for example `intake.message.delivery-attempted`) and keep `delivered` Granted for an actual delivery.
+- **EI-R14 (Low, follow-up; test gap).** The mapping of the real `RunQuotaExceededException` to `IntakeDispatchWaitException` in `InProcessIntakeRunStarter`
+  is not tested on the real starter (`TenantAtRunQuota_OtherTenantStillDelivered` uses a fake starter that throws the wait directly). Add an
+  `IntakeRunStarterTests` case with the tenant at its run quota: `IntakeDispatchWaitException`, reservation released, no run row.
