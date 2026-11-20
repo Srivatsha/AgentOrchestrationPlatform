@@ -192,6 +192,7 @@ VALUES (@J, @T, @C, @R2, N'Test', @A, N'imap', N'imap.iso.example.test', 993, N'
         return s;
     }
 
+    /// <summary>Runs one parameterised SQL batch on the test database.</summary>
     private static async Task ExecAsync(string sql, params (string Name, object Value)[] parameters)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);

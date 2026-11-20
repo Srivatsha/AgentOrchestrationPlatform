@@ -107,12 +107,17 @@ internal sealed class GatedRunnerStore : IIntakeRunnerStore
     private readonly Guid _intakeId;
     private readonly AsyncGate? _gate;
 
+    /// <summary>Creates the store (every member not documented here passes straight through to the real store).</summary>
+    /// <param name="intakeId">The only intake listed.</param>
+    /// <param name="gate">The barrier both workers wait at after listing, or null.</param>
     public GatedRunnerStore(Guid intakeId, AsyncGate? gate)
     {
         _intakeId = intakeId;
         _gate = gate;
     }
 
+    /// <summary>Lists the Running intakes, keeps only this test's one, then waits at the gate.</summary>
+    /// <remarks>Steps: read the real list; filter to the intake; arrive at the barrier (when set) so both workers race for the lease together; return.</remarks>
     public async Task<IReadOnlyList<RunnerIntake>> ListRunningAsync(CancellationToken cancellationToken)
     {
         var list = (await _inner.ListRunningAsync(cancellationToken)).Where(i => i.IntakeId == _intakeId).ToList();
@@ -148,6 +153,9 @@ internal sealed class AfterFirstCommitStore : IIntakeMessageStore
     private readonly Func<Task> _afterFirstCommit;
     private int _committed;
 
+    /// <summary>Creates the store (every member not documented here passes straight through to the real store).</summary>
+    /// <param name="inner">The real store.</param>
+    /// <param name="afterFirstCommit">Runs once, right after the first successful commit.</param>
     public AfterFirstCommitStore(IIntakeMessageStore inner, Func<Task> afterFirstCommit)
     {
         _inner = inner;
@@ -157,12 +165,15 @@ internal sealed class AfterFirstCommitStore : IIntakeMessageStore
     /// <summary>Commits tried after the callback ran.</summary>
     public int CommitsAfterCallback;
 
+    /// <summary>Claims through the real store.</summary>
     public Task<ClaimResult> ClaimAsync(IntakeMessageKey key, Guid claimToken, CancellationToken cancellationToken) => _inner.ClaimAsync(key, claimToken, cancellationToken);
 
     public Task<bool> HasStoredContentAsync(Guid intakeId, string contentSha256, Guid excludingMessageId, CancellationToken cancellationToken) => _inner.HasStoredContentAsync(intakeId, contentSha256, excludingMessageId, cancellationToken);
 
     public Task<bool> HasMessageIdHeaderAsync(Guid intakeId, string messageIdHeaderSha256, Guid excludingMessageId, CancellationToken cancellationToken) => _inner.HasMessageIdHeaderAsync(intakeId, messageIdHeaderSha256, excludingMessageId, cancellationToken);
 
+    /// <summary>Commits through the real store, counting attempts after the first commit and running the callback after it.</summary>
+    /// <remarks>Steps: an attempt after the first commit is counted; commit for real; on the first success run the callback (the test kills the lease there); return the result.</remarks>
     public async Task<bool> CommitStoredAsync(StoredCommit commit, Func<CancellationToken, Task<bool>> leaseStillHeld, Func<CancellationToken, Task> writeAuditBeforeCommit, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _committed) > 0)
@@ -242,9 +253,11 @@ public sealed class EmailIntakeWorkerTests
         Assert.Equal(harness.Credentials.Acquired, harness.Credentials.Revoked);
     }
 
+    /// <summary>A real worker over the gated store, the given lease factory and the provider's cycle service.</summary>
     private static EmailIntakeWorker Worker(IntakeHarness harness, AsyncGate? gate, IDistributedLeaseFactory leases, ServiceProvider provider) =>
         new(new GatedRunnerStore(harness.IntakeId, gate), leases, provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, NullLogger<EmailIntakeWorker>.Instance);
 
+    /// <summary>A provider whose scopes resolve the harness's cycle service (optionally over another message store).</summary>
     private static ServiceProvider Provider(IntakeHarness harness, IIntakeMessageStore? messages)
     {
         var services = new ServiceCollection();
@@ -252,6 +265,7 @@ public sealed class EmailIntakeWorkerTests
         return services.BuildServiceProvider();
     }
 
+    /// <summary>The number of cycle rows of the intake.</summary>
     private static Task<int> CountCycles(IntakeHarness h) => IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.IntakeCycles WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId);
 }
 
@@ -321,10 +335,12 @@ public sealed class IntakeDispatcherLeaseTests
         }
     }
 
+    /// <summary>A real dispatcher hosted service (enabled) over the given lease factory and the provider's dispatcher.</summary>
     private static IntakeDispatcherHostedService Host(IDistributedLeaseFactory leases, ServiceProvider provider) => new(
         leases, provider.GetRequiredService<IServiceScopeFactory>(), new IntakeHousekeeping(() => IntakeHarness.ConnectionString),
         Options.Create(new EmailIntakeOptions { Enabled = true }), NullLogger<IntakeDispatcherHostedService>.Instance);
 
+    /// <summary>A provider whose scopes resolve a dispatcher over the given store (stand-in permission and run starter).</summary>
     private static ServiceProvider Provider(IIntakeDispatchStore store)
     {
         var services = new ServiceCollection();
@@ -338,9 +354,11 @@ public sealed class IntakeDispatcherLeaseTests
         private readonly Func<Task> _afterFirst;
         private int _delivered;
 
+        /// <summary>Creates the store limited to the intake.</summary>
         public KillAfterFirstDelivery(Guid intakeId, Func<Task> afterFirst)
             : base(intakeId) => _afterFirst = afterFirst;
 
+        /// <summary>Delivers for real; after the first delivery runs the callback (the test kills the lease there).</summary>
         public override async Task<Guid?> DeliverToQueueAsync(Guid messageId, Guid queueId, string reference, string payloadJson, Guid newItemId, CancellationToken cancellationToken)
         {
             var item = await base.DeliverToQueueAsync(messageId, queueId, reference, payloadJson, newItemId, cancellationToken);

@@ -162,6 +162,7 @@ public sealed class IntakeRunStarterTests : IClassFixture<InProcessWorkflowRunTr
         Assert.True(await HasAsync(tenant, IntakeDispatcherService.QueuePermission));
     }
 
+    /// <summary>Restores the email-intake account: active, with both of its service permissions.</summary>
     private static Task RestoreAccountAsync() => ExecAsync(@"
 UPDATE tenancy.ServiceAccounts SET IsActive = 1 WHERE ServiceAccountId = @A;
 IF NOT EXISTS (SELECT 1 FROM tenancy.ServiceAccountPermissions WHERE ServiceAccountId = @A AND PermissionCode = N'svc.queues.add-for-intake')
@@ -169,6 +170,7 @@ IF NOT EXISTS (SELECT 1 FROM tenancy.ServiceAccountPermissions WHERE ServiceAcco
 IF NOT EXISTS (SELECT 1 FROM tenancy.ServiceAccountPermissions WHERE ServiceAccountId = @A AND PermissionCode = N'svc.runs.start-for-intake')
     INSERT INTO tenancy.ServiceAccountPermissions (ServiceAccountId, PermissionCode) VALUES (@A, N'svc.runs.start-for-intake');", ("@A", IntakeServicePermission.EmailIntakeAccountId));
 
+    /// <summary>Asks the REAL IntakeServicePermission over the host's real permission checker.</summary>
     private async Task<bool> HasAsync(Guid tenant, string code)
     {
         using var scope = _host.Services.CreateScope();
@@ -176,6 +178,7 @@ IF NOT EXISTS (SELECT 1 FROM tenancy.ServiceAccountPermissions WHERE ServiceAcco
         return await permissions.HasAsync(tenant, code, CancellationToken.None);
     }
 
+    /// <summary>Seeds a tenant with a promoted workflow (cleaned up with the tenant).</summary>
     private async Task<(Guid Tenant, Guid Workflow)> WorkflowAsync()
     {
         var (tenant, user) = await _seed.CreateTenantAsync();
@@ -183,12 +186,14 @@ IF NOT EXISTS (SELECT 1 FROM tenancy.ServiceAccountPermissions WHERE ServiceAcco
         return (tenant, workflow);
     }
 
+    /// <summary>The REAL starter over the host's scopes, with the idempotency store and/or the run-start service optionally wrapped.</summary>
     private InProcessIntakeRunStarter Starter(Func<IIdempotencyStore, IIdempotencyStore>? idempotency = null, Func<IWorkflowRunService, IWorkflowRunService>? runs = null) => new(
         new OverridingScopeFactory(_host.Services.GetRequiredService<IServiceScopeFactory>(), idempotency, runs),
         _host.Services.GetRequiredService<ITenantScopeRunner>(),
         new SqlIntakeDispatchStore(() => TestDatabase.ConnectionString()),
         NullLogger<InProcessIntakeRunStarter>.Instance);
 
+    /// <summary>The number of run rows that carry the intake message.</summary>
     private static async Task<int> RunsForMessageAsync(Guid message)
     {
         await using var connection = new SqlConnection(TestDatabase.ConnectionString());
@@ -199,6 +204,7 @@ IF NOT EXISTS (SELECT 1 FROM tenancy.ServiceAccountPermissions WHERE ServiceAcco
         return (int)(await command.ExecuteScalarAsync())!;
     }
 
+    /// <summary>Runs one parameterised SQL batch on the test database.</summary>
     private static async Task ExecAsync(string sql, params (string Name, object Value)[] parameters)
     {
         await using var connection = new SqlConnection(TestDatabase.ConnectionString());

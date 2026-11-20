@@ -115,9 +115,11 @@ public sealed class CycleFailureTests
         Assert.Equal(2, harness.Artifacts.Stored.Count);
     }
 
+    /// <summary>The result code of the intake's latest cycle row.</summary>
     private static Task<string> LastCycleCodeAsync(IntakeHarness h) => IntakeHarness.ScalarAsync<string>(
         "SELECT TOP (1) ResultCode FROM intake.IntakeCycles WHERE IntakeId = @I ORDER BY StartedAt DESC;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId);
 
+    /// <summary>The intake's consecutive failed cycles (0 before its first cycle).</summary>
     private static Task<int> StreakAsync(IntakeHarness h) => IntakeHarness.ScalarAsync<int>(
         "SELECT ISNULL((SELECT ConsecutiveFailures FROM intake.IntakeMailboxState WHERE IntakeId = @I), 0);", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId);
 }

@@ -10,7 +10,7 @@
 //   broker.lease.revoke-denied   a revoke was refused           Outcome Denied    LeaseNotFound or LeaseNotOwned (the HTTP answer is the same 404 for both)
 //   broker.lease.reaped          the reaper closed an expired lease   Outcome Granted   attributed to the system principal (system:<service>)
 //   broker.probe.granted         a run-less probe lease was issued for a claimed connection test   Outcome Granted   (attribute connectionTestId; RunId NULL). REQUIRED write.
-//   broker.probe.denied          a probe lease request was denied   Outcome Denied   ReasonCode = ProbeNotAvailable (unknown, foreign, unclaimed or finished test: one reason), ProbeLeaseOutstanding, ProbeCapExceeded, QuotaExceeded
+//   broker.probe.denied          a probe lease request was denied   Outcome Denied   ReasonCode = ProbeNotAvailable (unknown, foreign, unclaimed or finished test: one reason), ProbeLeaseOutstanding, ProbeCapExceeded, IntakeCapExceeded (email intake cycles, EI-R06), QuotaExceeded
 //   broker.probe.failed          probe issuance failed after policy   Outcome Error   BackendFailed, RecordWriteFailed or AuditWriteFailed
 //   broker.auth.failed           a request failed authentication or authorization   Outcome Denied   ReasonCode = BrokerAuthFailureReason name
 //
