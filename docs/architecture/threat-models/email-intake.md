@@ -482,3 +482,32 @@ columns and indexes; `0059` is unchanged). Test classes are in `tests/AgentPlatf
 | QA-N2 | (test gap) | PlatformApi `IntakeRunStarterTests.HostComposition_UsesRealIntakeSeams` (in a host scope: `IntakeServicePermission`, `InProcessIntakeRunStarter`, `PlatformIntakeCallerContext`, `IntakeDispatcherService` resolves, `SqlIntakeDispatchStore`) |
 | QA-N3 | (test gap) | EmailIntake `ExactlyOnceTests.CycleAndDispatcher_Concurrent_EachMessageDeliveredOnce` (20 GreenMail invoices; dispatcher passes run while the cycle stores and marks; 20 Delivered, exactly one queue item per message and 20 in the queue, 20 `ServerMarkedAt`, 20 server keywords, 20 artifacts) |
 | QA-N4 | `SqlIntakeRateLimiter.TryConsumeAsync` first takes the tenant's exclusive application lock (`sp_getapplock` `intake-rate:<TenantId>`, transaction-owned, 10 s timeout), so the first insert of a window is serialised. Two callers can no longer both see "no row" (a 2627 race) or over-grant. | EmailIntake `IntakeRateLimitTests.ConcurrentConsume_NeverOverGrants` (limit 3, 20 concurrent calls released by a gate: exactly 3 granted, none throws, one minute row holding 3) |
+
+### 12.4 Final security re-review (revision cycle 2, 2026-11-20, branch head 5c48bbd1)
+
+**Verdict: Sign-off. No blocking findings remain.** Code read for the cycle (`git diff 8eb303ca..5c48bbd1`, code in `f128f4a7`). Tests run on
+`AgentPlatformEmail` (GreenMail container on 6826/6894): EmailIntake 156/156 (none skipped; includes `IntakeDispatcherTests`, `IntakeRateLimitTests`,
+`ExactlyOnceTests`), PlatformApi `IntakeRunStarter*|IntakeDispatcher*` 11/11. The full AgentRunner suite was not run by this review (as instructed).
+
+| Finding | Status | Evidence |
+|---|---|---|
+| EI-R11 (Blocking) | Closed | `SqlIntakeDispatchStore.ListStoredAsync` numbers eligible rows per tenant and orders by that rank, so a batch of 50 holds every waiting tenant's oldest message first. On a wait, `DeferTenantRunsAsync` defers all of the tenant's workflow-bound Stored messages in one parameterised statement (tenant from the message row, never shortens a longer backoff, no attempt counted). `TenantAtQuota_LargeBacklog_OtherTenantDeliveredFirstPass` (650 older messages, B delivered in the first pass, one capacity check, second pass lists none of A's) and `Outbox_RoundRobinByTenant` pass. Leaving queue-bound messages undeferred is correct: the run quota does not govern queue items, deferring them would extend one tenant's run-quota wait to an unrelated delivery path, and the round-robin listing already bounds that tenant's share of each batch. |
+| EI-R12 | Closed | `InProcessIntakeRunStarter.EnsureDispatchedAsync` runs on every "run already exists" return path. Tenant scoping: the run id comes from `FindRunForMessageAsync(tenantId, messageId)` and is re-read with `GetByIdAsync(id, tenant)` before the (id-only) conditional claim, so another tenant's run cannot be claimed or dispatched; the input is read tenant-scoped. Concurrency: the claim is the Gateway's one `WHERE Status = 'Queued' AND NOT EXISTS (cancellation)` update; for a Dispatched row the engine is asked first, and a racing second create is refused by the DTF SQL provider while the first instance is Pending or Running (default `@DedupeStatuses = 'Pending,Running'`), so the worst case is one thrown attempt, the message stays Stored, and the next pass finds the instance. A failed repair dispatch propagates, so the message is never Delivered with an undispatched run (`UndispatchedRun_DispatchFailsAgain_NotReturned_RetryDispatches`). The platform-wide sweeper for HTTP and trigger starts is correctly escalated, not intake-specific. |
+| EI-R13 | Closed | `EnsureCapacityAsync` (reconcile, then `IRunQuotaGuard.EnsureCapacityAsync`; refusal mapped to `RUN_QUOTA`) runs before any record for a new run; `intake.message.delivery-attempted` is the REQUIRED pre-action record; `intake.message.delivered` Granted is written only after `MarkDelivered*` succeeded; a quota hit after the attempt record writes delivered Error. Registered in `IntakeAuditEventTypes` with identifier-only attributes; section 7 updated. Tests `QuotaWait_NoAuditRecord_DeliveredGrantedOnlyForRealDelivery`, `QuotaHitAtStart_DeliveredErrorNotGranted`, `DeliveredAudit_WrittenBeforeDelivery` pass. |
+| EI-R14 | Closed | `IntakeRunStarterTests.TenantAtRunQuota_Wait_ReservationReleased_NoRun` uses the real starter and real quota guard. |
+
+Regression checks: the `sp_getapplock` resource in `SqlIntakeRateLimiter.TryConsumeAsync` is built in T-SQL from the `@TenantId` uniqueidentifier parameter
+(no string concatenation in C#); any negative return (timeout -1, deadlock -3, error -999) rolls back and throws, the exception leaves the message unclaimed and
+the cycle ends `CYCLE_FAILED`, so the limiter fails closed (nothing consumed, nothing stored, mail stays on the server). The lock timeout (10 s) is below the
+command timeout (30 s). A quota wait writes no audit record; it is not an authorization decision, so this matches the owner's audit rule.
+
+Follow-ups (hardening, not blocking):
+
+- **EI-H1 (Low).** `IntakeHostAdapters.cs:286-301`: for a Dispatched run with no engine instance and a cancellation already recorded, `EnsureDispatchedAsync`
+  dispatches and then signals the cancel (the `WorkflowRunService` pattern). Since the cancellation is known before the dispatch here, the repair path could
+  mark the run Cancelled instead of starting it. The orchestration is cancellation-aware, so the exposure is a run that starts and is cancelled at once.
+- **EI-H2 (Low, availability).** `SqlIntakePlatformStores.cs:404`: the round-robin `ROW_NUMBER()` sorts the whole eligible outbox each tick (about 5 s), and
+  `DeferTenantRunsAsync` scans the filtered `IX_IntakeMessages_Outbox` (leading `StoredAt`). This is bounded by the per-tenant rate limit, but an index on
+  `(TenantId, StoredAt) WHERE State = N'Stored'` would make both cheap under a multi-tenant flood. Next free migration number when taken.
+- **EI-H3 (Low, test gap).** No test covers `EnsureDispatchedAsync` with a cancellation recorded on a Queued run (claim refused, nothing dispatched), or a
+  cross-tenant message/run pair (the code is correct by reading; the property is unverified by a test).
