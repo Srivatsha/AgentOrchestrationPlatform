@@ -242,7 +242,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
 ### Agent Catalog (since `7ffd8b7`, hardened in `894d497` and `6b1a3ac`)
 - **What it is:** reusable, versioned agent and tool definitions (spec §21) in `AgentPlatform.AgentCatalog.{Domain,Application,Infrastructure}`, hosted by the Gateway. Workflows run agents through `agent.invoke`, with tool calls on real models (see Agent invoke and Tool calling below).
 - **Endpoints:**
-  - `/api/v1/agents`: list, get and get version need `agents.view`. Create, save draft and archive need `agents.manage`. `POST versions/{id}/publish` needs `agents.publish`.
+  - `/api/v1/agents`: list, get and get version need `agents.view`. Create, save draft and archive need `agents.manage`. `POST versions/{id}/publish` needs `agents.publish`. `PATCH /api/v1/agents/{id}` (`agents.manage`, audit `catalog.agent.updated`) renames an agent and edits its description with the id unchanged (project-unreachable 404, archived 409; agent names are not unique).
   - `/api/v1/tools`: list, get and `GET versions/{id}` need `agents.view`. Create and save draft need `tools.manage`. `POST versions/{id}/publish` needs `tools.publish`.
   - Version reads return an `ETag` (the row version). Both publish routes require it as `If-Match`: missing gives 428, malformed 400, and stale 409 with nothing changed.
 - **Permissions:** `agents.view` for all personas; `agents.manage` and `tools.manage` for Admin, Project Owner and Author; `agents.publish` and `tools.publish` for Admin, Project Owner and Approver.
@@ -576,6 +576,15 @@ DTOs, all camelCase:
 - The XLSX check trusts the sizes declared in the archive (R-E4).
 - `untrusted:true` is a label only; enforcement is Q4.
 - `intake.manage` is Admin only, and a tenant Admin reaches every project. Delegating it to a non-Admin persona would need the target permission checked in the intake's project, not only at tenant level (threat model EI-C39 note).
+
+### Console polish, not yet merged (branch `feat/console-polish`, chunk `build-console-polish`)
+Console only: no backend, API, schema or migration change.
+- **One look:** the light theme has a tinted page, white cards with depth, a header strip on each section, brand-red primary buttons and active tabs, control borders at 3:1 or better, and a real disabled look (flat grey with a dashed edge, not faded). Dark follows. New tokens in `design-tokens/tokens.css`: `control-border`, `disabled-bg/ink/line`, `section-head`.
+- **Shared parts** (`src/shared/ui`): `StatusLine`, `StickyActionBar` with `GuardedButton` (enabled, disabled with the reason beside it and tied by `aria-describedby`, busy), `Section`, `CollapsibleSection`, and `versionStatus` (the wording of the status line).
+- **Agent editor:** one status line, six tabs (Basics, Agent instructions, Input and output, Tools, Limits, Advanced), a sticky Save draft / Publish bar, version history and where-used collapsed. Schemas are a field list that keeps every other keyword as written and nests to any depth, so every starter template opens in it (tested against the six shipped templates); the JSON text is under Advanced and is the same value.
+- **Tool editor** and **connection page:** the same pattern (status line, short cards, sticky bar, collapsed history; the tool's input schema as JSON under Advanced). The connection page says "version" for what the server calls a revision. The wizard keeps its steps; its step list, type cards and Review summary use the new look.
+- **Page purpose lines** added to Runs, Approvals and Environments.
+- **Unchanged on purpose:** every permission check, maker-checker rule, confirmation dialog and credential-by-name rule. **Limits:** the nav structure is unchanged (findings are in the build report); a `$ref` in a schema is kept as written and shown as a kept keyword, not as an editable shared definition.
 
 ### Console (frontend/console)
 - **Connector credentials in Agent Hub (merged at `03c9da80`):** the connection form states the credential scope rule (letters, digits and inner hyphens, 1 to 40 characters, bound to the tenant) and that the secret lives in the vault; a fixed parameter that collides with the credential's name is shown as an error; the `databaseLogin` auth type is listed (the HTTP engine refuses it); Test connection words a 401 or 403 differently for a Draft revision (tested without the credential, so expected) and an Active one (the credential was rejected); help pages `connections.md` and `agent-hub.md` updated. There is no audit viewer screen yet (the Admin audit API below has no Console page).

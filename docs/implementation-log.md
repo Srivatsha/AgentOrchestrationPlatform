@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-20: Console polish, simplicity first (not yet merged; branch `feat/console-polish`)
+Chunk `build-console-polish`, Console only, no migration. Owner: "ui on light mode looks very plain", "its not simple enough, it is complex".
+- **Achieved:** a light theme with depth and real disabled states (tokens only); shared `StatusLine`, `StickyActionBar` / `GuardedButton`, `Section` / `CollapsibleSection`; the agent editor in six tabs under one status line with a sticky Save draft / Publish bar; schemas as a field list covering `$schema`, `title`, `additionalProperties`, `pattern`, `minLength`/`maxLength`, `minimum`/`maximum`, `enum`, `$ref`/`$defs`, `anyOf`, nullable types and untyped fields, with unedited keywords kept in order; the same pattern on the tool editor and connection page; purpose lines on Runs, Approvals and Environments.
+- **Tests:** every shipped template's schemas open in the list and write back identical JSON; status line and sticky actions for no draft, draft unsaved, draft saved, waiting for a second person and published (agents) and the connection equivalents; contrast numbers for both themes (`tokenContrast.test.ts`, `node scripts/contrast.mjs`).
+- **Follow-ups:** nav decisions for the owner (Templates beside Agents, Users beside Personas, Queues placement); a schema `$ref` is kept but not edited as a shared definition; Studio's Map Data node still uses the Form / JSON switch.
+
 ## 2026-11-20: Audit, tenant Admin view without the reported caller host
 Owner decisions on the two open audit questions: tenant Admins no longer see `CallerHostReported` (JSON and CSV; it names a platform Runner host until tenant machines exist under ADR 0005; the column stays in the store for platform operators), and `TokenIssuer`/`TokenAudience` stay visible. Tests: Audit 96; WebApiGateway audit filter 70 of 72 under load, the 2 failed classes plus the export test passed alone (24 of 24; failures were audit-write timeouts while another chunk used the shared OwnerTest database).
 
