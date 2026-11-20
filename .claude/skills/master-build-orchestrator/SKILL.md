@@ -212,6 +212,17 @@ Dispatch is executed by three roles defined in `.claude/agents/`, not ad hoc: **
 
 6. **Status docs (added 2026-11-07):** every chunk, before its post-completion review, updates its component section in `docs/platform-status.md` and adds a dated entry to `docs/implementation-log.md`. The Architect checks this (`architect.md` step 6b). Whoever merges to `master` makes sure the merge commit is reflected there.
 
+## Speed rules (owner, 2026-11-20: "yes agree with all")
+These override slower defaults above wherever they conflict.
+1. **Small chunks.** A chunk has 1 to 3 deliverables. A brief with more is split into parts that are reviewed and merged one at a time.
+2. **Full suites twice per chunk.** Builders and reviewers run only the suites their change touches. The full AgentRunner suite (and other long suites the merge checklist needs) runs **once by the Architect before the report** and **once at merge**, nowhere else. A failure that passes alone is re-run alone once and reported with both results, not re-run in a loop.
+3. **Review depth matched to risk.** A full Security Engineer review (threat model, re-review by the finder) only for chunks touching credentials, secrets, permissions, membership, service tokens, data access to customer systems or external network calls. UI-only, docs and test-only chunks get the Architect plus the QA Engineer. Other chunks get the Architect plus the one reviewer whose area the chunk touches.
+4. **Fix load-sensitive tests at the source** (chunk `build-test-stability`) instead of re-running them.
+5. **At most two heavy chunks at once** (anything that runs the full AgentRunner or WebApiGateway suites). A Console-only chunk may be the third.
+6. **Models.** Opus for Architects and for every specialist on a security chunk (rule 3). Sonnet for builders, QA and UI work on other chunks.
+7. **Paperwork at start and end.** Ledger and roster updated when the chunk starts, when a review verdict is reached and when it ends; status docs and implementation log once, before the final report.
+8. **One shared test database,** `AgentPlatformOwnerTest` (owner rule): never create, recreate or drop databases.
+
 ## Definition of overall done
 
 - [ ] Every chunk's own Definition of Done is satisfied (see its `SKILL.md`)
