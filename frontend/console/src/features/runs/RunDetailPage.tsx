@@ -37,6 +37,7 @@ import { useWaitingApproval } from './hooks/useWaitingApproval';
 import { useCanUseApprovals } from '@/features/auth/approvalAccess';
 import { useCanDo } from '@/features/auth/permissionMatrix';
 import { JsonView } from '@/shared/ui/JsonView';
+import { QueueItemEmailView } from './queues/QueueItemEmailView';
 import { RunGraphPane } from './RunGraphPane';
 import { RunStepDrawer } from './RunStepDrawer';
 import { STEP_PARAM, parseStepParam, resolveSelectedStep, stepToParam } from './runStepSelection';
@@ -441,6 +442,7 @@ export function RunDetailPage() {
             {(timeline?.inputPayloadJson ?? run.inputPayloadJson) && (
               <div>
                 <h2 className="mb-1 text-sm font-medium uppercase tracking-wide text-ink-soft">Input</h2>
+                <QueueItemEmailView payload={timeline?.inputPayloadJson ?? run.inputPayloadJson} />
                 <JsonView value={timeline?.inputPayloadJson ?? run.inputPayloadJson} label="Run input" testId="run-input" />
               </div>
             )}
