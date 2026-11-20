@@ -6,6 +6,8 @@
 // FireWebhookTriggerAsync -> WebhookTrigger.EvaluateAsync already enforces. This endpoint's own
 // job is limited to reading the request (headers, route, body) and mapping the result to an HTTP
 // status - it makes no authentication decision of its own.
+// Audit (build-platform-audit): workflows.trigger.webhook-fired. A refused call is an anonymous record, queued and coalesced off the request thread
+// (PA-F01); once the secret is proven the record carries the trigger's tenant and workflow, derived server-side (PA-F10).
 
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WorkflowRegistry.Api.Audit;
@@ -58,7 +60,7 @@ public static class WebhookEndpoints
     ///    failed run start to 502 (the caller already proved the secret, so saying so reveals
     ///    nothing); map a successful result (fired or a suppressed duplicate) to 200.
     /// </remarks>
-    private static async Task<IResult> FireWebhookAsync(Guid triggerId, HttpContext httpContext, ITriggerScheduler scheduler)
+    private static async Task<IResult> FireWebhookAsync(Guid triggerId, HttpContext httpContext, ITriggerScheduler scheduler, ITriggerDefinitionRepository triggers, IWorkflowTenantLookup tenants)
     {
         var providedSecret = httpContext.Request.Headers[SharedSecretHeaderName].FirstOrDefault();
         var idempotencyKey = httpContext.Request.Headers[IdempotencyKeyHeaderName].FirstOrDefault();
@@ -74,11 +76,50 @@ public static class WebhookEndpoints
             return Results.Unauthorized();
         }
 
+        await NoteProvenTenantAsync(httpContext, triggerId, triggers, tenants).ConfigureAwait(false);
+
         if (result.RunStartFailed)
         {
             return Results.Problem(title: "The trigger was accepted but no run could be started. Retry with the same idempotency key.", statusCode: StatusCodes.Status502BadGateway);
         }
 
         return Results.Ok(new WebhookHttpResponse { Fired = result.ShouldFire });
+    }
+
+    /// <summary>
+    /// Gives the audit record of a webhook call whose shared secret was PROVEN the trigger's tenant and workflow (build-platform-audit PA-F10), so a tenant
+    /// Admin sees the fires of their own triggers. Never runs for a refused call (the caller proved nothing, the row stays tenant-less and is coalesced).
+    /// </summary>
+    /// <param name="httpContext">The request (its audit facts).</param>
+    /// <param name="triggerId">The trigger the secret was proven for.</param>
+    /// <param name="triggers">Reads the trigger definition (its workflow).</param>
+    /// <param name="tenants">Resolves the workflow's owning tenant.</param>
+    /// <returns>A task.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the trigger definition; read its workflow's tenant (both derived server-side, never from the request).
+    /// 2. Set the "tenantId" and "workflowId" facts the audit builder turns into the event's tenant and workflow columns.
+    /// 3. A lookup failure only leaves the facts unset (the record is still written, without the tenant); the webhook answer never changes.
+    /// </remarks>
+    private static async Task NoteProvenTenantAsync(HttpContext httpContext, Guid triggerId, ITriggerDefinitionRepository triggers, IWorkflowTenantLookup tenants)
+    {
+        try
+        {
+            var definition = await triggers.GetByIdAsync(new TriggerId(triggerId), httpContext.RequestAborted).ConfigureAwait(false);
+            if (definition is null)
+            {
+                return;
+            }
+
+            var tenantId = await tenants.GetTenantIdAsync(definition.WorkflowId.Value, httpContext.RequestAborted).ConfigureAwait(false);
+            if (tenantId is { } tenant)
+            {
+                httpContext.AuditFacts().Set("tenantId", tenant).Set("workflowId", definition.WorkflowId.Value);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The tenant is a visibility convenience on the audit row; the answer to the caller never depends on it.
+        }
     }
 }

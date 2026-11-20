@@ -227,6 +227,10 @@ public sealed class ApprovalsController : ControllerBase
         return names;
     }
 
+    /// <summary>Maps an inbox view to the wire response, computing the overdue flag and naming the project from the caller's visible projects.</summary>
+    /// <param name="t">The task view.</param>
+    /// <param name="projectNames">Names of the projects the caller can see, by id.</param>
+    /// <returns>The response.</returns>
     private static ApprovalTaskHttpResponse ToResponse(ApprovalTaskView t, IReadOnlyDictionary<Guid, string> projectNames) => new(
         t.TaskId.ToString(),
         t.RunId.ToString(),
@@ -249,11 +253,18 @@ public sealed class ApprovalsController : ControllerBase
         t.ProjectId,
         t.ProjectId is { } pid && projectNames.TryGetValue(pid, out var projectName) ? projectName : null);
 
+    /// <summary>The ambient tenant of the request (resolved from the validated token by the tenant middleware, never from a parameter).</summary>
+    /// <returns>The tenant id.</returns>
     private TenantId ResolveTenantId() =>
         new(HttpContext.RequestServices
             .GetRequiredService<AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor>()
             .Current.Value);
 
+    /// <summary>The calling user's id from the validated token's subject claim.</summary>
+    /// <returns>The user id.</returns>
+    /// <exception cref="InvalidOperationException">The authenticated request has no valid subject claim.</exception>
+    /// <remarks>Steps: read the mapped name-identifier claim, else the raw "sub" claim; parse it as a user id; a missing or malformed subject is a
+    /// programming or configuration error, not a client error, so it throws.</remarks>
     private UserId ResolveUserId()
     {
         var subClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;

@@ -185,6 +185,11 @@ public sealed class ProjectsController : ControllerBase
         }
     }
 
+    /// <summary>Returns one project's run metrics, for a caller who can reach the project.</summary>
+    /// <param name="projectId">The project.</param>
+    /// <returns>200 with the metrics; 404 for a project that is missing, in another tenant, or not reachable by the caller (the same answer).</returns>
+    /// <remarks>Steps: resolve the project in the caller's tenant (null when missing or foreign); check project access through the shared policy;
+    /// compute the metrics for that project only.</remarks>
     [HttpGet("{projectId:guid}/metrics")]
     [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
     public async Task<IActionResult> GetMetrics(Guid projectId)

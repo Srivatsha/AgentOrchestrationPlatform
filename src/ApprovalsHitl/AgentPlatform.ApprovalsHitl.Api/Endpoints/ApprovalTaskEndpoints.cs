@@ -203,6 +203,9 @@ public static class ApprovalTaskEndpoints
         }
     }
 
+    /// <summary>Maps an approval task's detail to the internal wire contract the Runner reads (ids as GUIDs, the status as its code).</summary>
+    /// <param name="d">The task detail from the Approvals service.</param>
+    /// <returns>The contract.</returns>
     private static ApprovalTaskDetailContract ToContract(ApprovalTaskDetail d) => new(
         d.ApprovalTaskId.Value,
         d.RunId.Value,

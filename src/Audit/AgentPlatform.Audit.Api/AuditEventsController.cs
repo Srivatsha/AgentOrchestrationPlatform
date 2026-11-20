@@ -115,8 +115,11 @@ public sealed class AuditApiEventTypes : IAuditEventTypeProvider
 [AuthorizeCaller(PrincipalKind.User, AuditPermissions.Read)]
 public sealed class AuditEventsController : ControllerBase
 {
-    /// <summary>The most rows one CSV export returns.</summary>
-    public const int ExportRowCap = 10_000;
+    /// <summary>The most rows one CSV export returns in production (the default of <see cref="AuditOptions.ExportRowCap"/>; tests may lower it).</summary>
+    public const int ExportRowCap = AuditOptions.DefaultExportRowCap;
+
+    private static readonly System.Text.RegularExpressions.Regex FilterTextSafe =
+        new("^[A-Za-z0-9._:-]+$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private static readonly string[] CsvColumns =
     {
@@ -132,6 +135,7 @@ public sealed class AuditEventsController : ControllerBase
     private readonly IPersonaAssignmentService _personas;
     private readonly IAuditCallerContextAccessor _context;
     private readonly ILogger<AuditEventsController> _logger;
+    private readonly int _exportRowCap;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="reader">Reads audit rows.</param>
@@ -140,14 +144,17 @@ public sealed class AuditEventsController : ControllerBase
     /// <param name="personas">Resolves the persona names recorded with the read event.</param>
     /// <param name="context">The ambient caller context of this request.</param>
     /// <param name="logger">Logs a failed audit.read write (exception type only).</param>
+    /// <param name="options">The audit options (the CSV export row cap; 10,000 unless a test host lowers it).</param>
     public AuditEventsController(
         IAuditReader reader,
         IAuditWriter writer,
         ICallerPrincipalAccessor principal,
         IPersonaAssignmentService personas,
         IAuditCallerContextAccessor context,
-        ILogger<AuditEventsController> logger)
+        ILogger<AuditEventsController> logger,
+        AuditOptions options)
     {
+        _exportRowCap = options.ExportRowCap > 0 ? options.ExportRowCap : ExportRowCap;
         _reader = reader;
         _writer = writer;
         _principal = principal;
@@ -222,7 +229,7 @@ public sealed class AuditEventsController : ControllerBase
             var page = await _reader.QueryAsync(query with { BeforeSequence = before, PageSize = AuditQuery.MaxPageSize }, cancellationToken).ConfigureAwait(false);
             foreach (var row in page.Items)
             {
-                if (rows.Count == ExportRowCap)
+                if (rows.Count == _exportRowCap)
                 {
                     truncated = true;
                     break;
@@ -236,7 +243,7 @@ public sealed class AuditEventsController : ControllerBase
                 break;
             }
 
-            if (rows.Count == ExportRowCap)
+            if (rows.Count == _exportRowCap)
             {
                 truncated = true;
                 break;
@@ -245,7 +252,10 @@ public sealed class AuditEventsController : ControllerBase
             before = page.NextCursor;
         }
 
+        // PA-F07: the export is not a project, run or workflow event; the filter ids go only to the filter attributes. PA-F08: filter text passes the
+        // identifier-safe check in the event builder ("invalid" otherwise), so free text such as an e-mail address never reaches the row.
         HttpContext.AuditFacts()
+            .Withhold("projectId", "runId", "workflowId", "workflowVersionId")
             .Set("returned", rows.Count)
             .Set("truncated", truncated)
             .Set("filterCategory", filter.Category)
@@ -257,7 +267,7 @@ public sealed class AuditEventsController : ControllerBase
             .Set("filterRunId", filter.RunId);
         await HttpContext.RequireAuditAsync(cancellationToken).ConfigureAwait(false);
 
-        Response.Headers["X-Audit-Row-Cap"] = ExportRowCap.ToString(CultureInfo.InvariantCulture);
+        Response.Headers["X-Audit-Row-Cap"] = _exportRowCap.ToString(CultureInfo.InvariantCulture);
         Response.Headers["X-Audit-Truncated"] = truncated ? "true" : "false";
         Response.Headers.CacheControl = "no-store";
         var csv = RenderCsv(rows.Select(ToTenantView));
@@ -368,6 +378,8 @@ public sealed class AuditEventsController : ControllerBase
     /// <param name="category">The category filter.</param>
     /// <param name="eventType">The event type filter.</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <remarks>Steps: resolve the persona; append audit.read with the row count and the filter text passed through SafeFilterText (PA-F08); a failure is
+    /// logged by exception type and never changes the answer.</remarks>
     private async Task RecordReadAsync(CallerPrincipal caller, int returned, string? category, string? eventType, CancellationToken cancellationToken)
     {
         try
@@ -381,7 +393,7 @@ public sealed class AuditEventsController : ControllerBase
                     Outcome = AuditOutcome.Granted,
                     TenantId = caller.TenantId,
                     Caller = _context.Current with { PersonaAtTime = persona },
-                    Attributes = new Dictionary<string, object?> { ["returned"] = returned, ["filterCategory"] = category, ["filterEventType"] = eventType },
+                    Attributes = new Dictionary<string, object?> { ["returned"] = returned, ["filterCategory"] = SafeFilterText(category), ["filterEventType"] = SafeFilterText(eventType) },
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -390,6 +402,12 @@ public sealed class AuditEventsController : ControllerBase
             _logger.LogError("The audit.read event could not be written ({FailureType}).", ex.GetType().Name);
         }
     }
+
+    /// <summary>A filter text as it may be recorded (PA-F08): the text itself when it is an identifier-safe token, otherwise "invalid"; null stays null.</summary>
+    /// <param name="text">The caller's filter text.</param>
+    /// <returns>The recordable text.</returns>
+    internal static string? SafeFilterText(string? text) =>
+        string.IsNullOrEmpty(text) ? null : text.Length <= 100 && FilterTextSafe.IsMatch(text) ? text : "invalid";
 
     /// <summary>Resolves the reader's persona names (null when unknown).</summary>
     /// <param name="caller">The caller.</param>

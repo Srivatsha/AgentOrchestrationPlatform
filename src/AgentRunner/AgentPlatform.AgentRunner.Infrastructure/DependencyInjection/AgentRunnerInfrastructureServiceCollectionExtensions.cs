@@ -114,8 +114,13 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 connectionString,
                 sp.GetRequiredService<IOptions<AgentRunnerOptions>>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistrySubWorkflowVersionResolver>>()));
+        // build-platform-audit PA-F04: the audit port comes from AddRunnerAuditing (the Worker calls it); with it, every secret asset binding is recorded
+        // before the value is handed over, and a failed record stops the binding.
         services.AddSingleton<IAssetValueSource>(sp =>
-            new SqlAssetValueSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>()));
+            new SqlAssetValueSource(
+                connectionString,
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>(),
+                sp.GetService<IAssetSecretBindingAudit>()));
         services.AddSingleton<IRunStatusRecorder>(_ => new SqlRunStatusRecorder(connectionString));
         services.AddSingleton<IWorkflowGraphSource>(sp =>
             new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));

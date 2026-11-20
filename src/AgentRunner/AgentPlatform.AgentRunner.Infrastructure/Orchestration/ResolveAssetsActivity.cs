@@ -6,6 +6,8 @@
 // {{assets.*}} binding - graphs without one issue exactly the DTF commands they always did.
 //
 // Consequence worth knowing: values are a SNAPSHOT taken when the run starts, not re-read per node.
+// Audit (build-platform-audit PA-F04): a secret asset is recorded as runner.asset.secret-bound by the lookup before its value is returned (required).
+// The binding is run-scoped (one snapshot before any node runs), so the record carries the run and the asset, not a node.
 
 using AgentPlatform.AgentRunner.Application.Bindings;
 using AgentPlatform.AgentRunner.Application.Interfaces;
@@ -42,10 +44,32 @@ public sealed class ResolveAssetsActivity : AsyncTaskActivity<ResolveAssetsReque
     /// <summary>Looks the names up.</summary>
     /// <param name="context">The DTF task context.</param>
     /// <param name="request">Tenant, workflow and names.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Derive the run id from the orchestration instance id (a top-level run's instance id IS its run id; a sub-workflow's is "&lt;run&gt;:w1...", whose
+    ///    prefix is the top-level run). No orchestration input changed, so replay is unaffected.
+    /// 2. Resolve through the run-aware lookup, which audits every secret binding before returning (build-platform-audit PA-F04); its failure fails the
+    ///    activity, and the run ends without the value.
+    /// </remarks>
     protected override async Task<ResolveAssetsResult> ExecuteAsync(TaskContext context, ResolveAssetsRequest request)
     {
         _logger.LogInformation("Resolving {Count} asset binding(s) for workflow {WorkflowId}.", request.Names.Count, request.WorkflowId);
-        var found = await _source.ResolveAsync(request.TenantId, request.WorkflowId, request.Names, CancellationToken.None).ConfigureAwait(false);
+        var found = await _source.ResolveForRunAsync(request.TenantId, request.WorkflowId, RunIdOf(context.OrchestrationInstance?.InstanceId), request.Names, CancellationToken.None).ConfigureAwait(false);
         return new ResolveAssetsResult(new Dictionary<string, AssetBindingValue>(found, StringComparer.Ordinal));
+    }
+
+    /// <summary>The top-level run id of an orchestration instance id ("&lt;run&gt;" or "&lt;run&gt;:w1..."), or null when it is not a GUID.</summary>
+    /// <param name="instanceId">The DTF instance id.</param>
+    /// <returns>The run id, or null.</returns>
+    internal static Guid? RunIdOf(string? instanceId)
+    {
+        if (string.IsNullOrEmpty(instanceId))
+        {
+            return null;
+        }
+
+        var separator = instanceId.IndexOf(':', StringComparison.Ordinal);
+        var head = separator < 0 ? instanceId : instanceId[..separator];
+        return Guid.TryParse(head, out var runId) ? runId : null;
     }
 }

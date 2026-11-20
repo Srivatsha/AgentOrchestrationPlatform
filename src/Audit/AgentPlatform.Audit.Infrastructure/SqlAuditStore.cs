@@ -428,6 +428,9 @@ public sealed class SqlAuditStore : IAuditStore
         }
     }
 
+    /// <summary>Reads one audit.AuditEvents row into a record (every stored column, the hash pair included, so the verifier can recompute the chain).</summary>
+    /// <param name="r">The reader positioned on the row.</param>
+    /// <returns>The record.</returns>
     private static AuditRecord Map(SqlDataReader r) => new()
     {
         ChainId = r.GetInt32(r.GetOrdinal("ChainId")),
@@ -477,18 +480,43 @@ public sealed class SqlAuditStore : IAuditStore
         Hash = (byte[])r.GetValue(r.GetOrdinal("Hash")),
     };
 
+    /// <summary>Reads a nullable text column by name.</summary>
+    /// <param name="r">The reader.</param>
+    /// <param name="name">The column.</param>
+    /// <returns>The value, or null for DBNull.</returns>
     private static string? Str(SqlDataReader r, string name) => r.IsDBNull(r.GetOrdinal(name)) ? null : r.GetString(r.GetOrdinal(name));
 
+    /// <summary>Reads a nullable uniqueidentifier column by name.</summary>
+    /// <param name="r">The reader.</param>
+    /// <param name="name">The column.</param>
+    /// <returns>The value, or null for DBNull.</returns>
     private static Guid? Gid(SqlDataReader r, string name) => r.IsDBNull(r.GetOrdinal(name)) ? null : r.GetGuid(r.GetOrdinal(name));
 
+    /// <summary>Reads a nullable int column by name.</summary>
+    /// <param name="r">The reader.</param>
+    /// <param name="name">The column.</param>
+    /// <returns>The value, or null for DBNull.</returns>
     private static int? Int(SqlDataReader r, string name) => r.IsDBNull(r.GetOrdinal(name)) ? null : r.GetInt32(r.GetOrdinal(name));
 
+    /// <summary>Adds a typed NVARCHAR parameter of the column's width (DBNull for null), so values are never concatenated into the SQL text.</summary>
+    /// <param name="p">The command's parameters.</param>
+    /// <param name="name">The column name (the parameter is @name).</param>
+    /// <param name="value">The value, already cleaned and truncated by the draft factory.</param>
+    /// <param name="size">The column width.</param>
     private static void Text(SqlParameterCollection p, string name, string? value, int size) =>
         p.Add(new SqlParameter("@" + name, SqlDbType.NVarChar, size) { Value = (object?)value ?? DBNull.Value });
 
+    /// <summary>Adds a typed UNIQUEIDENTIFIER parameter (DBNull for null).</summary>
+    /// <param name="p">The command's parameters.</param>
+    /// <param name="name">The column name (the parameter is @name).</param>
+    /// <param name="value">The id, or null.</param>
     private static void Id(SqlParameterCollection p, string name, Guid? value) =>
         p.Add(new SqlParameter("@" + name, SqlDbType.UniqueIdentifier) { Value = (object?)value ?? DBNull.Value });
 
+    /// <summary>Adds a typed INT parameter (DBNull for null).</summary>
+    /// <param name="p">The command's parameters.</param>
+    /// <param name="name">The column name (the parameter is @name).</param>
+    /// <param name="value">The number, or null.</param>
     private static void Num(SqlParameterCollection p, string name, int? value) =>
         p.Add(new SqlParameter("@" + name, SqlDbType.Int) { Value = (object?)value ?? DBNull.Value });
 }

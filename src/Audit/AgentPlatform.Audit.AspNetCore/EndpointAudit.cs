@@ -24,10 +24,23 @@
 //   5. An [Audited] endpoint that completed WITHOUT being reached by the capture filter (metadata added without the filter, a misconfigured route) writes
 //      platform.request.unaudited and logs an Error, so a forgotten audit is visible, not silent (T1).
 //   6. The first authenticated user request of each token id writes access.session.first-seen once (deferred, best effort; section 5 of the threat note).
+// Review cycle 1 (threat note section 8):
+//   PA-F01  a declared record whose caller is Anonymous is never written on the request thread: it goes through IAuditDeferredQueue, keyed by source
+//           group, event type, outcome, reason and route template (coalesced, under the anonymous global cap).
+//   PA-F02  when no endpoint matched, the route attribute, the coalescing key and CalledEndpoint carry the fixed marker "[unmatched]", never path text.
+//   PA-F03  a Required endpoint that succeeded without RequireAuditAsync logs an Error and writes its record with reason REQUIRED_NOT_PREWRITTEN.
+//   PA-F06  BadHttpRequestException is mapped to its status; an unreached declared endpoint that answered 4xx writes its declared event as Denied; the
+//           unaudited fallback stays for unreached 2xx and 5xx only.
+//   PA-F07  only parameters bound from the route, query, body or form are harvested, never injected services or special parameters.
+//   PA-F08  text facts pass the same identifier-safe check and secret guard as route text ("invalid" otherwise).
+//   PA-F10  a "tenantId" fact set by the action (never a route or body value) becomes the event's tenant (a proven webhook fire).
+//   PA-F12  a failed required write queues a deferred Error row with reason AUDIT_WRITE_FAILED (best effort).
 // Never recorded: request or response bodies, free text, names, query strings, tokens, secrets. The caller context is the ambient HTTP one (T4).
 
 using System.Collections.Concurrent;
+using System.IO.Pipelines;
 using System.Reflection;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -35,8 +48,10 @@ using AgentPlatform.Audit.Application;
 using AgentPlatform.Audit.Domain;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,7 +72,7 @@ public interface IAuditedEndpointMetadata
     /// <summary>Gets the declared attribute the route's {id} value fills, or null.</summary>
     string? IdAttribute { get; }
 
-    /// <summary>Gets whether the action writes its record BEFORE its effect and fails closed (documentation; the action calls IEndpointAudit.RequireAsync).</summary>
+    /// <summary>Gets whether the action writes its record BEFORE its effect and fails closed (the action calls IEndpointAudit.RequireAsync; a success without it is recorded with reason REQUIRED_NOT_PREWRITTEN and logged as an Error, PA-F03).</summary>
     bool Required { get; }
 }
 
@@ -130,6 +145,7 @@ public static class RequestAuditItems
 public sealed class EndpointAuditFacts
 {
     internal readonly List<KeyValuePair<string?, object?>> Arguments = new();
+    internal readonly HashSet<string> Withheld = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets the facts the action set (typed column names projectId, workflowId, workflowVersionId, runId, or declared attribute names).</summary>
     public Dictionary<string, object?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -159,6 +175,20 @@ public sealed class EndpointAuditFacts
     public EndpointAuditFacts Set(string name, object? value)
     {
         Values[name] = value;
+        return this;
+    }
+
+    /// <summary>Keeps typed columns or attributes EMPTY whatever the route, arguments or result hold (PA-F07: an export filter must not make the export
+    /// look like a project or run event).</summary>
+    /// <param name="names">Typed column names (projectId, workflowId, workflowVersionId, runId) or declared attribute names.</param>
+    /// <returns>The same facts.</returns>
+    public EndpointAuditFacts Withhold(params string[] names)
+    {
+        foreach (var name in names)
+        {
+            Withheld.Add(name);
+        }
+
         return this;
     }
 
@@ -253,13 +283,23 @@ public static class AuditedRouteExtensions
     /// <param name="eventType">The registered event type.</param>
     /// <param name="variant">Optional fixed word for the "variant" attribute.</param>
     /// <param name="idAttribute">Optional declared attribute the route's {id} fills.</param>
-    /// <param name="required">Whether the route writes its record before its effect (documentation).</param>
+    /// <param name="required">Whether the route writes its record before its effect (enforced by the middleware, PA-F03).</param>
     /// <returns>The same builder.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Add the [Audited] metadata.
+    /// 2. Add the capture filter through a filter FACTORY, so the handler's parameter list is known when the route is built: the filter keeps only the
+    ///    arguments bound from the route, query, body or form (PA-F07), never injected services or special parameters.
+    /// </remarks>
     public static TBuilder Audited<TBuilder>(this TBuilder builder, string eventType, string? variant = null, string? idAttribute = null, bool required = false)
         where TBuilder : IEndpointConventionBuilder
     {
         builder.WithMetadata(new AuditedAttribute(eventType) { Variant = variant, IdAttribute = idAttribute, Required = required });
-        builder.AddEndpointFilter(new AuditCaptureEndpointFilter());
+        builder.AddEndpointFilterFactory((factoryContext, next) =>
+        {
+            var filter = new AuditCaptureEndpointFilter(AuditCaptureEndpointFilter.HarvestMask(factoryContext.MethodInfo, factoryContext.ApplicationServices));
+            return invocation => filter.InvokeAsync(invocation, next);
+        });
         return builder;
     }
 
@@ -299,7 +339,8 @@ public sealed class AuditCaptureFilter : IAsyncActionFilter, IOrderedFilter
     /// <remarks>
     /// Steps:
     /// 1. Only actions whose endpoint carries [Audited] are touched.
-    /// 2. Mark the request as reached and keep the named action arguments.
+    /// 2. Mark the request as reached and keep the named action arguments that are bound from the route, query, body or form (PA-F07: never
+    ///    [FromServices], headers or special parameters such as the cancellation token).
     /// 3. Run the action; an AuditWriteException that escaped (a required write failed) becomes 503 and is handled; keep the result for the middleware.
     /// </remarks>
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -312,7 +353,11 @@ public sealed class AuditCaptureFilter : IAsyncActionFilter, IOrderedFilter
 
         var facts = context.HttpContext.AuditFacts();
         facts.Reached = true;
-        facts.CaptureArguments(context.ActionArguments.Select(a => new KeyValuePair<string?, object?>(a.Key, a.Value)));
+        var harvestable = context.ActionDescriptor.Parameters
+            .Where(p => IsHarvestable(p.BindingInfo?.BindingSource))
+            .Select(p => p.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        facts.CaptureArguments(context.ActionArguments.Where(a => harvestable.Contains(a.Key)).Select(a => new KeyValuePair<string?, object?>(a.Key, a.Value)));
         var executed = await next().ConfigureAwait(false);
         if (executed.Exception is AuditWriteException && !executed.ExceptionHandled)
         {
@@ -323,15 +368,80 @@ public sealed class AuditCaptureFilter : IAsyncActionFilter, IOrderedFilter
 
         facts.ResultValue = executed.Result is ObjectResult objectResult ? objectResult.Value : null;
     }
+
+    /// <summary>Whether a controller parameter's binding source may be harvested (PA-F07).</summary>
+    /// <param name="source">The binding source (null when MVC did not infer one).</param>
+    /// <returns>True for route, query, body, form and generic model binding; false for services, headers, special and custom sources.</returns>
+    internal static bool IsHarvestable(BindingSource? source) =>
+        source is null || source == BindingSource.Path || source == BindingSource.Query || source == BindingSource.Body || source == BindingSource.Form
+        || source == BindingSource.ModelBinding;
 }
 
 /// <summary>Minimal-API capture filter for routes declared with <see cref="AuditedRouteExtensions.Audited{TBuilder}"/>.</summary>
 public sealed class AuditCaptureEndpointFilter : IEndpointFilter
 {
+    private static readonly HashSet<Type> SpecialTypes = new()
+    {
+        typeof(HttpContext), typeof(HttpRequest), typeof(HttpResponse), typeof(CancellationToken), typeof(ClaimsPrincipal), typeof(Stream), typeof(PipeReader),
+        typeof(IFormFile), typeof(IFormFileCollection), typeof(IFormCollection),
+    };
+
+    private readonly bool[]? _harvest;
+
+    /// <summary>Creates the filter that harvests every argument (used only where the handler's parameters are unknown).</summary>
+    public AuditCaptureEndpointFilter()
+    {
+    }
+
+    /// <summary>Creates the filter with the per-position harvest mask of the handler's parameters (PA-F07).</summary>
+    /// <param name="harvest">True at the positions of parameters bound from the route, query, body or form.</param>
+    public AuditCaptureEndpointFilter(bool[] harvest)
+    {
+        _harvest = harvest;
+    }
+
+    /// <summary>Computes which handler parameters may be harvested (PA-F07).</summary>
+    /// <param name="method">The route handler.</param>
+    /// <param name="services">The application services (to recognise parameters the framework resolves from DI).</param>
+    /// <returns>One flag per parameter position.</returns>
+    /// <remarks>
+    /// Steps, per parameter, mirroring the minimal-API binding rules:
+    /// 1. [FromServices], [FromKeyedServices] or [FromHeader]: not harvested.
+    /// 2. [FromRoute], [FromQuery], [FromBody], [FromForm] or [AsParameters]: harvested.
+    /// 3. Special framework types (HttpContext, the request and response, CancellationToken, ClaimsPrincipal, streams, form files): not harvested.
+    /// 4. A type registered in DI (the framework injects it): not harvested.
+    /// 5. Anything else is bound from the route, query or body: harvested.
+    /// </remarks>
+    public static bool[] HarvestMask(MethodInfo method, IServiceProvider services)
+    {
+        var isService = services.GetService<IServiceProviderIsService>();
+        return method.GetParameters().Select(p =>
+        {
+            var attributes = p.GetCustomAttributes(inherit: true);
+            if (attributes.Any(a => a is IFromServiceMetadata or FromKeyedServicesAttribute or IFromHeaderMetadata))
+            {
+                return false;
+            }
+
+            if (attributes.Any(a => a is IFromRouteMetadata or IFromQueryMetadata or IFromBodyMetadata or IFromFormMetadata or AsParametersAttribute))
+            {
+                return true;
+            }
+
+            var type = Nullable.GetUnderlyingType(p.ParameterType) ?? p.ParameterType;
+            if (SpecialTypes.Contains(type))
+            {
+                return false;
+            }
+
+            return isService?.IsService(type) != true;
+        }).ToArray();
+    }
+
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Mark the request as reached and keep the (unnamed) arguments.
+    /// 1. Mark the request as reached and keep the (unnamed) arguments the harvest mask allows.
     /// 2. Run the rest of the pipeline; an AuditWriteException (a required write failed) becomes 503.
     /// 3. Keep the result value (created ids, the problem code) for the middleware.
     /// </remarks>
@@ -339,7 +449,9 @@ public sealed class AuditCaptureEndpointFilter : IEndpointFilter
     {
         var facts = context.HttpContext.AuditFacts();
         facts.Reached = true;
-        facts.CaptureArguments(context.Arguments.Select(a => new KeyValuePair<string?, object?>(null, a)));
+        facts.CaptureArguments(context.Arguments
+            .Where((_, i) => _harvest is null || (i < _harvest.Length && _harvest[i]))
+            .Select(a => new KeyValuePair<string?, object?>(null, a)));
         try
         {
             var result = await next(context).ConfigureAwait(false);
@@ -434,6 +546,7 @@ public sealed class EndpointAuditEventBuilder
     /// 4. Every declared attribute from facts, the variant, the {id} alias, the route (identifier-safe text, or the SHA-256 of a "...Sha256" attribute's base
     ///    value), the arguments and the result (ids, integers, flags, enum names only).
     /// 5. The ambient caller context with the persona names at the time for a user (when a resolver is registered).
+    /// 6. The event's tenant only from a "tenantId" fact the action set (PA-F10: a proven webhook fire); never from the route, arguments or result.
     /// </remarks>
     public async Task<AuditEvent> BuildAsync(HttpContext http, IAuditedEndpointMetadata metadata, int status, string? reasonOverride, CancellationToken cancellationToken)
     {
@@ -495,6 +608,7 @@ public sealed class EndpointAuditEventBuilder
             WorkflowId = Typed("workflowId"),
             WorkflowVersionId = definition.Category == "workflows" ? Typed("workflowVersionId", "versionId") : Typed("workflowVersionId"),
             RunId = Typed("runId"),
+            TenantId = facts.Values.TryGetValue("tenantId", out var tenantFact) ? AsGuid(tenantFact) : null,
             Attributes = attributes,
             Caller = caller,
         };
@@ -513,6 +627,11 @@ public sealed class EndpointAuditEventBuilder
     /// </remarks>
     private object? ResolveAttribute(HttpContext http, EndpointAuditFacts facts, IAuditedEndpointMetadata metadata, AuditAttributeSpec spec)
     {
+        if (facts.Withheld.Contains(spec.Name))
+        {
+            return null;
+        }
+
         if (spec.Name == "variant" && metadata.Variant is not null && !facts.Values.ContainsKey("variant"))
         {
             return metadata.Variant;
@@ -553,11 +672,7 @@ public sealed class EndpointAuditEventBuilder
 
                 if (found is string text && (fromFacts || fromRoute))
                 {
-                    if (fromFacts)
-                    {
-                        return text.Length <= spec.MaxLength ? text : text[..spec.MaxLength];
-                    }
-
+                    // PA-F08: fact text gets the same identifier-safe check and secret guard as route text (a fact can echo a caller's query value).
                     return text.Length <= spec.MaxLength && IdentifierSafe.IsMatch(text) && _catalog.Guard.FindMatch(text) is null ? text : "invalid";
                 }
 
@@ -571,8 +686,15 @@ public sealed class EndpointAuditEventBuilder
     /// <param name="name">The name (case-insensitive).</param>
     /// <param name="includeRoute">Whether route values are searched.</param>
     /// <returns>The raw value and where it came from.</returns>
+    /// <remarks>Steps: a withheld name has no value (PA-F07); then facts, route values, harvested arguments (named scalars, then scalar properties), and
+    /// the result value, in that order.</remarks>
     private static (object? Value, bool FromRoute, bool FromFacts) Lookup(HttpContext http, EndpointAuditFacts facts, string name, bool includeRoute)
     {
+        if (facts.Withheld.Contains(name))
+        {
+            return (null, false, false);
+        }
+
         if (facts.Values.TryGetValue(name, out var fact) && fact is not null)
         {
             return (fact, false, true);
@@ -771,12 +893,9 @@ public sealed class RequestAuditEventTypes : IAuditEventTypeProvider
     };
 }
 
-/// <summary>The request audit middleware: declared records, 401/403 rows, the unaudited fallback and the session row. Place it before authentication.</summary>
+//// <summary>The request audit middleware: declared records, 401/403 rows, the unaudited fallback and the session row. Place it before authentication.</summary>
 public sealed class RequestAuditMiddleware
 {
-    private const int MaxSessionsRemembered = 100_000;
-    private static readonly ConcurrentDictionary<string, byte> SessionsSeen = new(StringComparer.Ordinal);
-
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestAuditMiddleware> _logger;
 
@@ -795,25 +914,34 @@ public sealed class RequestAuditMiddleware
     /// <param name="writer">The (tracking) writer.</param>
     /// <param name="queue">The deferred coalescing queue.</param>
     /// <param name="context">The ambient caller context.</param>
+    /// <param name="sessions">The token ids that already wrote their first-seen row.</param>
     /// <returns>A task.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Run the rest of the pipeline. An exception escaping an [Audited] endpoint writes its record as Error (UNHANDLED_EXCEPTION) and is rethrown.
+    /// 1. Run the rest of the pipeline. A BadHttpRequestException escaping an [Audited] endpoint writes its record with the exception's status (Denied,
+    ///    VALIDATION_FAILED for 400; PA-F06); any other exception writes it as Error (UNHANDLED_EXCEPTION). Both are rethrown.
     /// 2. A reached [Audited] endpoint writes its declared record (see WriteDeclaredAsync).
     /// 3. Otherwise every 401 and 403 is queued as a coalesced access row.
-    /// 4. Otherwise an [Audited] endpoint that completed unreached writes platform.request.unaudited and logs an Error.
-    /// 5. A user's first request with a new token id queues access.session.first-seen.
+    /// 4. Otherwise an unreached [Audited] endpoint that answered 4xx (a binding failure before the endpoint ran) writes its declared record as Denied (PA-F06).
+    /// 5. Otherwise an [Audited] endpoint that completed unreached with 2xx or 5xx writes platform.request.unaudited and logs an Error (429 writes nothing).
+    /// 6. A user's first request with a new token id queues access.session.first-seen.
+    /// Every record of an ANONYMOUS caller is queued, never written on this thread (PA-F01; see WriteOrQueueAsync).
     /// </remarks>
-    public async Task InvokeAsync(HttpContext http, EndpointAuditEventBuilder builder, IAuditWriter writer, IAuditDeferredQueue queue, IAuditCallerContextAccessor context)
+    public async Task InvokeAsync(HttpContext http, EndpointAuditEventBuilder builder, IAuditWriter writer, IAuditDeferredQueue queue, IAuditCallerContextAccessor context, AuditSessionCache sessions)
     {
         var declared = http.GetEndpoint()?.Metadata.GetMetadata<IAuditedEndpointMetadata>();
         try
         {
             await _next(http).ConfigureAwait(false);
         }
+        catch (BadHttpRequestException bad) when (declared is not null)
+        {
+            await WriteOrQueueAsync(http, declared.EventType, () => builder.BuildAsync(http, declared, bad.StatusCode, null, CancellationToken.None), writer, queue).ConfigureAwait(false);
+            throw;
+        }
         catch (Exception ex) when (declared is not null && ex is not OperationCanceledException)
         {
-            await WriteBestEffortAsync(writer, () => builder.BuildAsync(http, declared, StatusCodes.Status500InternalServerError, AuditReasonCodes.UnhandledException, CancellationToken.None), declared.EventType).ConfigureAwait(false);
+            await WriteOrQueueAsync(http, declared.EventType, () => builder.BuildAsync(http, declared, StatusCodes.Status500InternalServerError, AuditReasonCodes.UnhandledException, CancellationToken.None), writer, queue).ConfigureAwait(false);
             throw;
         }
 
@@ -821,18 +949,22 @@ public sealed class RequestAuditMiddleware
         var facts = http.PeekAuditFacts();
         if (declared is not null && facts?.Reached == true)
         {
-            await WriteDeclaredAsync(http, declared, facts, status, builder, writer).ConfigureAwait(false);
+            await WriteDeclaredAsync(http, declared, facts, status, builder, writer, queue).ConfigureAwait(false);
         }
         else if (status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden)
         {
             EnqueueAccessFailure(http, status, queue, context);
         }
+        else if (declared is not null && status is >= 400 and < 500 && status != StatusCodes.Status429TooManyRequests)
+        {
+            await WriteOrQueueAsync(http, declared.EventType, () => builder.BuildAsync(http, declared, status, null, CancellationToken.None), writer, queue).ConfigureAwait(false);
+        }
         else if (declared is not null && status != StatusCodes.Status429TooManyRequests)
         {
-            await WriteUnauditedAsync(http, declared, status, writer).ConfigureAwait(false);
+            await WriteUnauditedAsync(http, declared, status, writer, queue, context).ConfigureAwait(false);
         }
 
-        NoteSession(http, status, queue, context);
+        NoteSession(http, status, queue, context, sessions);
     }
 
     /// <summary>Writes the declared record of a reached endpoint.</summary>
@@ -842,21 +974,31 @@ public sealed class RequestAuditMiddleware
     /// <param name="status">The final status.</param>
     /// <param name="builder">Builds the record.</param>
     /// <param name="writer">The writer.</param>
+    /// <param name="queue">The deferred queue (anonymous callers and the AUDIT_WRITE_FAILED row).</param>
     /// <returns>A task.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. The action wrote everything itself (Handled), or a required write failed (503 already answered): nothing more.
-    /// 2. A pre-written Granted record: nothing more on success; on a refusal or failure write the same type again as Denied or Error (WA-F12).
-    /// 3. A component adapter already appended the declared type in this request: nothing more.
-    /// 4. Otherwise write the record, best effort (a failure is logged and counted; the answer is unchanged).
+    /// 1. The action wrote everything itself (Handled): nothing more.
+    /// 2. A required write failed (503 already answered): queue a deferred Error row AUDIT_WRITE_FAILED of the declared type, best effort (PA-F12).
+    /// 3. A pre-written Granted record: nothing more on success; on a refusal or failure write the same type again as Denied or Error (WA-F12).
+    /// 4. A component adapter already appended the declared type in this request: nothing more.
+    /// 5. A Required endpoint that succeeded WITHOUT its pre-effect write: log an Error and write the record with reason REQUIRED_NOT_PREWRITTEN (PA-F03).
+    /// 6. Otherwise write the record, best effort (a failure is logged and counted; the answer is unchanged); an anonymous caller's record is queued.
     /// </remarks>
-    private async Task WriteDeclaredAsync(HttpContext http, IAuditedEndpointMetadata declared, EndpointAuditFacts facts, int status, EndpointAuditEventBuilder builder, IAuditWriter writer)
+    private async Task WriteDeclaredAsync(HttpContext http, IAuditedEndpointMetadata declared, EndpointAuditFacts facts, int status, EndpointAuditEventBuilder builder, IAuditWriter writer, IAuditDeferredQueue queue)
     {
-        if (facts.Handled || facts.AuditFailed)
+        if (facts.Handled)
         {
             return;
         }
 
+        if (facts.AuditFailed)
+        {
+            await QueueAuditWriteFailedAsync(http, declared, builder, queue).ConfigureAwait(false);
+            return;
+        }
+
+        string? reasonOverride = null;
         if (facts.PreWritten)
         {
             if (status < 400)
@@ -868,8 +1010,86 @@ public sealed class RequestAuditMiddleware
         {
             return;
         }
+        else if (declared.Required && status < 400)
+        {
+            _logger.LogError("The required audited endpoint {Route} ({EventType}) completed with {Status} without writing its record before the effect; it was written afterwards with reason {Reason}.", RouteOf(http), declared.EventType, status, AuditReasonCodes.RequiredNotPrewritten);
+            reasonOverride = AuditReasonCodes.RequiredNotPrewritten;
+        }
 
-        await WriteBestEffortAsync(writer, () => builder.BuildAsync(http, declared, status, null, CancellationToken.None), declared.EventType).ConfigureAwait(false);
+        await WriteOrQueueAsync(http, declared.EventType, () => builder.BuildAsync(http, declared, status, reasonOverride, CancellationToken.None), writer, queue).ConfigureAwait(false);
+    }
+
+    /// <summary>Queues the deferred Error row of a required write that failed (PA-F12); never throws.</summary>
+    /// <param name="http">The request.</param>
+    /// <param name="declared">The declaration.</param>
+    /// <param name="builder">Builds the record.</param>
+    /// <param name="queue">The deferred queue.</param>
+    /// <returns>A task.</returns>
+    /// <remarks>Steps: build the declared event with status 503 and reason AUDIT_WRITE_FAILED; queue it keyed by event type and principal (a burst of
+    /// failures while the store is down coalesces into one row plus a count); a failure to build or queue is logged by exception type.</remarks>
+    private async Task QueueAuditWriteFailedAsync(HttpContext http, IAuditedEndpointMetadata declared, EndpointAuditEventBuilder builder, IAuditDeferredQueue queue)
+    {
+        try
+        {
+            var auditEvent = await builder.BuildAsync(http, declared, StatusCodes.Status503ServiceUnavailable, AuditReasonCodes.AuditWriteFailed, CancellationToken.None).ConfigureAwait(false);
+            var caller = auditEvent.Caller;
+            var principal = caller?.UserId?.ToString() ?? caller?.ClientId ?? "-";
+            queue.Enqueue(auditEvent, $"audit-write-failed|{declared.EventType}|{principal}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("The failed required audit write of {EventType} could not be queued for the audit log ({FailureType}).", declared.EventType, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Builds a record and writes it inline, or queues it when the caller is anonymous (PA-F01); never throws.</summary>
+    /// <param name="http">The request.</param>
+    /// <param name="eventType">The event type (for the log line).</param>
+    /// <param name="build">Builds the event (its caller context captured now).</param>
+    /// <param name="writer">The writer.</param>
+    /// <param name="queue">The deferred queue.</param>
+    /// <returns>A task.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the event; a failure is logged by exception type.
+    /// 2. A caller with a validated identity: append on this thread, best effort.
+    /// 3. An Anonymous caller: never take the chain lock here. Queue the event, keyed by source group, event type, outcome, reason and route template, so
+    ///    a flood coalesces into one row plus a suppressed count under the anonymous global cap. A Granted record whose tenant the action PROVED (a webhook
+    ///    with the right secret, PA-F10) is keyed per request instead, so separate fires are not folded together; it goes to the authenticated lane.
+    /// </remarks>
+    private async Task WriteOrQueueAsync(HttpContext http, string eventType, Func<Task<AuditEvent>> build, IAuditWriter writer, IAuditDeferredQueue queue)
+    {
+        AuditEvent auditEvent;
+        try
+        {
+            auditEvent = await build().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("The platform audit event {EventType} could not be built ({FailureType}); the answer stands.", eventType, ex.GetType().Name);
+            return;
+        }
+
+        if ((auditEvent.Caller?.PrincipalType ?? AuditPrincipalType.Anonymous) != AuditPrincipalType.Anonymous)
+        {
+            await WriteBestEffortAsync(writer, () => Task.FromResult(auditEvent), eventType).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            var key = $"anonymous|{AuditSourceGroup.Of(auditEvent.Caller?.CallerIp)}|{auditEvent.EventType}|{auditEvent.Outcome}|{auditEvent.ReasonCode}|{RouteOf(http)}";
+            if (auditEvent.TenantId is not null && auditEvent.Outcome == AuditOutcome.Granted)
+            {
+                key += "|" + http.TraceIdentifier;
+            }
+
+            queue.Enqueue(auditEvent, key);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("The platform audit event {EventType} of an anonymous caller could not be queued ({FailureType}).", eventType, ex.GetType().Name);
+        }
     }
 
     /// <summary>Queues a coalesced 401 or 403 row; never throws, never takes the chain lock on this thread.</summary>
@@ -881,8 +1101,8 @@ public sealed class RequestAuditMiddleware
     /// Steps:
     /// 1. Reason: the stashed one (authentication event or authorization handler); else for 401 TenantUnresolved (authenticated), TokenInvalid (a bearer was
     ///    sent) or TokenMissing; for 403 Forbidden.
-    /// 2. Route: the endpoint's route template, else the path clipped to 100 characters (a secret-shaped path becomes a marker).
-    /// 3. Key: source group, status, reason, route and principal id; enqueue with the captured caller.
+    /// 2. Route: the endpoint's route template, else the fixed marker [unmatched] (PA-F02: never path text).
+    /// 3. Key: source group, status, reason, route and principal id; enqueue with the captured caller (the queue picks the lane from the caller).
     /// </remarks>
     private void EnqueueAccessFailure(HttpContext http, int status, IAuditDeferredQueue queue, IAuditCallerContextAccessor context)
     {
@@ -922,23 +1142,27 @@ public sealed class RequestAuditMiddleware
         }
     }
 
-    /// <summary>Writes the unaudited fallback row and logs an Error.</summary>
+    /// <summary>Writes the unaudited fallback row (queued for an anonymous caller) and logs an Error.</summary>
     /// <param name="http">The request.</param>
     /// <param name="declared">The declaration the endpoint did not honour.</param>
     /// <param name="status">The final status.</param>
     /// <param name="writer">The writer.</param>
+    /// <param name="queue">The deferred queue.</param>
+    /// <param name="context">The caller context (captured now).</param>
     /// <returns>A task.</returns>
-    private async Task WriteUnauditedAsync(HttpContext http, IAuditedEndpointMetadata declared, int status, IAuditWriter writer)
+    private async Task WriteUnauditedAsync(HttpContext http, IAuditedEndpointMetadata declared, int status, IAuditWriter writer, IAuditDeferredQueue queue, IAuditCallerContextAccessor context)
     {
         _logger.LogError("The audited endpoint {Route} ({EventType}) completed with {Status} without writing its audit record; a fallback record was written.", RouteOf(http), declared.EventType, status);
-        await WriteBestEffortAsync(
-            writer,
+        await WriteOrQueueAsync(
+            http,
+            RequestAuditEventTypes.RequestUnaudited,
             () => Task.FromResult(new AuditEvent
             {
                 Category = RequestAuditEventTypes.PlatformCategory,
                 EventType = RequestAuditEventTypes.RequestUnaudited,
                 Outcome = AuditReasonCodes.OutcomeOf(status),
                 ReasonCode = AuditReasonCodes.OfStatus(status),
+                Caller = context.Current,
                 Attributes = new Dictionary<string, object?>
                 {
                     ["method"] = Clip(http.Request.Method, 10),
@@ -947,15 +1171,19 @@ public sealed class RequestAuditMiddleware
                     ["declaredType"] = Clip(declared.EventType, 100),
                 },
             }),
-            RequestAuditEventTypes.RequestUnaudited).ConfigureAwait(false);
+            writer,
+            queue).ConfigureAwait(false);
     }
 
-    /// <summary>Queues the session row for a user's first request with a new token id (bounded memory; best effort).</summary>
+    /// <summary>Queues the session row for a user's first request with a new token id (bounded memory; best effort; the authenticated lane).</summary>
     /// <param name="http">The request.</param>
     /// <param name="status">The final status.</param>
     /// <param name="queue">The deferred queue.</param>
     /// <param name="context">The caller context.</param>
-    private void NoteSession(HttpContext http, int status, IAuditDeferredQueue queue, IAuditCallerContextAccessor context)
+    /// <param name="sessions">The token ids already seen.</param>
+    /// <remarks>Steps: only an authenticated USER request that was not answered 401 and carries a jti; the first sighting of the jti (bounded cache) queues
+    /// one access.session.first-seen row keyed by the jti; a queueing failure is logged by exception type.</remarks>
+    private void NoteSession(HttpContext http, int status, IAuditDeferredQueue queue, IAuditCallerContextAccessor context, AuditSessionCache sessions)
     {
         if (status == StatusCodes.Status401Unauthorized || http.User.Identity?.IsAuthenticated != true
             || http.User.FindFirst(AuditClaimNames.PrincipalKind)?.Value != "user" || http.User.FindFirst("jti")?.Value is not { Length: > 0 } jti)
@@ -963,12 +1191,7 @@ public sealed class RequestAuditMiddleware
             return;
         }
 
-        if (SessionsSeen.Count >= MaxSessionsRemembered)
-        {
-            SessionsSeen.Clear();
-        }
-
-        if (!SessionsSeen.TryAdd(jti, 0))
+        if (!sessions.TryMarkFirst(jti))
         {
             return;
         }
@@ -1002,26 +1225,17 @@ public sealed class RequestAuditMiddleware
         }
     }
 
-    /// <summary>The endpoint's route template, else the clipped path (a secret-shaped path is replaced by a marker).</summary>
+    /// <summary>The endpoint's route template, else the fixed marker [unmatched] (PA-F02: path text is attacker-chosen and may hold personal data).</summary>
     /// <param name="http">The request.</param>
     /// <returns>The route text.</returns>
-    private static string RouteOf(HttpContext http)
-    {
-        if (http.GetEndpoint() is RouteEndpoint route && route.RoutePattern.RawText is { } template)
-        {
-            return Clip(template, 200);
-        }
-
-        var path = Clip(http.Request.Path.Value ?? string.Empty, 100);
-        var guard = http.RequestServices.GetService<AuditEventTypeCatalog>()?.Guard;
-        return guard?.FindMatch(path) is not null ? "[withheld]" : path;
-    }
+    internal static string RouteOf(HttpContext http) =>
+        http.GetEndpoint() is RouteEndpoint route && route.RoutePattern.RawText is { } template ? Clip(template, 200) : AuditReasonCodes.UnmatchedRoute;
 
     /// <summary>Cuts a text to a maximum length.</summary>
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];
 }
 
-/// <summary>Registers and adds the request audit.</summary>
+// <summary>Registers and adds the request audit.</summary>
 public static class RequestAuditExtensions
 {
     /// <summary>Registers the audited-endpoint pipeline (call after AddPlatformAuditing, AddAuditAspNetCore and the deferred queue registration).</summary>
@@ -1030,7 +1244,7 @@ public static class RequestAuditExtensions
     /// <remarks>
     /// Steps:
     /// 1. Decorate the writer so each request knows which event types it appended.
-    /// 2. Register the request event types, the event builder and the required-write service.
+    /// 2. Register the request event types, the event builder, the required-write service and the first-seen token cache.
     /// 3. Add the MVC capture filter globally (it only acts on [Audited] actions).
     /// </remarks>
     public static IServiceCollection AddRequestAudit(this IServiceCollection services)
@@ -1041,6 +1255,7 @@ public static class RequestAuditExtensions
         services.AddSingleton<IAuditEventTypeProvider, RequestAuditEventTypes>();
         services.TryAddSingleton<EndpointAuditEventBuilder>();
         services.TryAddSingleton<IEndpointAudit, EndpointAudit>();
+        services.TryAddSingleton(_ => new AuditSessionCache());
         services.Configure<MvcOptions>(options => options.Filters.Add(new AuditCaptureFilter()));
         return services;
     }

@@ -209,6 +209,17 @@ public static class PlatformAuthenticationExtensions
     /// <exception cref="InvalidOperationException">The PEM is not a usable RSA (2048 bits or more) or P-256 public key.</exception>
     public static (SecurityKey Key, string Algorithm) LoadPublicKey(string pem) => AgentPlatform.ServiceAuth.ServicePublicKeyLoader.LoadPublicKey(pem);
 
+    /// <summary>Picks the bearer scheme for a request by peeking (without validating) at its token: the service scheme when the token names the service
+    /// audience or issuer, otherwise the user scheme. The chosen scheme then validates the token fully; peeking decides nothing about trust.</summary>
+    /// <param name="context">The request.</param>
+    /// <param name="service">The service token settings (audience and issuer).</param>
+    /// <returns>The scheme name.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the Authorization header; without a bearer token use the user scheme (it answers 401 TokenMissing).
+    /// 2. Parse the token without validation; a service audience or issuer selects the service scheme.
+    /// 3. A string that is not a JWT never fails the request here: fall through to the user scheme, which rejects it with 401.
+    /// </remarks>
     private static string ChooseScheme(HttpContext context, ServiceTokenOptions service)
     {
         var header = context.Request.Headers.Authorization.ToString();
@@ -237,6 +248,12 @@ public static class PlatformAuthenticationExtensions
         return PlatformAuthSchemes.User;
     }
 
+    /// <summary>Configures the USER bearer scheme: issuer, audience, the live signing key set, lifetime and the one allowed algorithm, plus its events.</summary>
+    /// <param name="options">The scheme options.</param>
+    /// <param name="user">The user token settings.</param>
+    /// <param name="keys">The live user signing key set (primary and secondary; swapped without a restart).</param>
+    /// <remarks>Steps: keep claim types as issued; validate issuer, audience, signing key (from the live set), lifetime (30 s skew) and HS256 only;
+    /// attach the events that stamp the user principal kind and stash 401 reasons for the audit.</remarks>
     private static void ConfigureUser(JwtBearerOptions options, UserTokenOptions user, UserSigningKeys keys)
     {
         // Claim types stay exactly as issued ("sub", "tenant_id"): the Multi-Tenancy library reads "tenant_id" literally.
@@ -259,6 +276,12 @@ public static class PlatformAuthenticationExtensions
         options.Events = BuildEvents(PlatformClaims.KindUser, requireServiceTokenUse: false);
     }
 
+    /// <summary>Configures the SERVICE bearer scheme: issuer, audience, the live public key set, lifetime and the asymmetric algorithm allow-list, plus its events.</summary>
+    /// <param name="options">The scheme options.</param>
+    /// <param name="service">The service token settings.</param>
+    /// <param name="keys">The live service verification key set (public keys only).</param>
+    /// <remarks>Steps: keep claim types as issued; validate issuer, audience, signing key (from the live set), lifetime (30 s skew) and RS256 or ES256
+    /// only (never HMAC or none); attach the events that require token_use=service, stamp the service principal kind and stash 401 reasons.</remarks>
     private static void ConfigureService(JwtBearerOptions options, ServiceTokenOptions service, ServiceVerificationKeys keys)
     {
         options.MapInboundClaims = false;
@@ -293,6 +316,17 @@ public static class PlatformAuthenticationExtensions
         _ => "TokenInvalid",
     };
 
+    /// <summary>Builds the bearer events of one scheme: principal-kind stamping on success, and logging plus audit reason stashing on failure.</summary>
+    /// <param name="kind">The principal kind this scheme stamps (user or service).</param>
+    /// <param name="requireServiceTokenUse">Whether the token must carry token_use=service (the service scheme).</param>
+    /// <returns>The events.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Token validated: drop any principal-kind claim the token carried, refuse a service-scheme token without token_use=service (reason NotServiceToken),
+    ///    then stamp the scheme's kind.
+    /// 2. Authentication failed: stash the fixed reason code (ClassifyFailure) for the coalesced 401 audit row and log a warning (exception type only).
+    /// 3. Challenge and forbidden: log a warning with method, path and remote address (never the token).
+    /// </remarks>
     private static JwtBearerEvents BuildEvents(string kind, bool requireServiceTokenUse) => new()
     {
         OnTokenValidated = context =>

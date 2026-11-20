@@ -506,6 +506,9 @@ public sealed class RunsController : ControllerBase
         }
     }
 
+    /// <summary>The one 404 answer of the step-detail route, used alike for a missing run, a run the caller cannot reach and a missing step (no
+    /// existence leak).</summary>
+    /// <returns>The 404 problem result.</returns>
     private ObjectResult StepNotFound() =>
         Problem(statusCode: StatusCodes.Status404NotFound, title: "The step was not found.");
 

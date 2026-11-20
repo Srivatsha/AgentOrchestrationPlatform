@@ -78,7 +78,7 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
     /// <summary>The artifact retention setting was changed.</summary>
     public const string ArtifactSettingsUpdated = "artifacts.settings.updated";
 
-    /// <summary>An asset was created or updated (the name is recorded as a digest only).</summary>
+    /// <summary>An asset was created or updated (the asset id; the name as a digest only when no id exists, PA-F09).</summary>
     public const string AssetUpserted = "assets.asset.upserted";
 
     /// <summary>An asset was deleted.</summary>
@@ -219,8 +219,8 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(SecretHealthViewed, "secrets"),
         Def(ArtifactDownloaded, "artifacts", Id("artifactId")),
         Def(ArtifactSettingsUpdated, "artifacts"),
-        Def(AssetUpserted, "assets", AuditAttributeSpec.Digest("nameSha256", loggable: true), Flag("isSecret"), Flag("createOnly")),
-        Def(AssetDeleted, "assets", AuditAttributeSpec.Digest("nameSha256", loggable: true)),
+        Def(AssetUpserted, "assets", AuditAttributeSpec.Identifier("assetId", loggable: true), AuditAttributeSpec.Digest("nameSha256", loggable: true), Flag("isSecret"), Flag("createOnly")),
+        Def(AssetDeleted, "assets", AuditAttributeSpec.Identifier("assetId", loggable: true), AuditAttributeSpec.Digest("nameSha256", loggable: true)),
         Def(RunStarted, "runs"),
         Def(RunCancelled, "runs"),
         Def(RunRerun, "runs", Id("newRunId")),

@@ -14,16 +14,32 @@ using AgentPlatform.Audit.Domain;
 
 namespace AgentPlatform.Audit.Application;
 
-/// <summary>Accepts audit events for coalesced writing on a background reader, without blocking the request.</summary>
+/// <summary>
+/// Accepts audit events for coalesced writing on a background reader, without blocking the request. Two lanes (PA-F05): events of ANONYMOUS callers
+/// (no validated identity and no proven tenant, see <see cref="AuditDeferredLanes.IsAnonymous"/>) share one buffer and the anonymous global cap; every
+/// other event (authenticated callers, the first-seen session row, a proven webhook fire) has its own buffer and cap, which an anonymous flood cannot reach.
+/// </summary>
 public interface IAuditDeferredQueue
 {
-    /// <summary>Gets how many items were dropped because the queue was full.</summary>
+    /// <summary>Gets how many items were dropped because a lane was full (both lanes).</summary>
     long Dropped { get; }
 
     /// <summary>Queues one event (its caller context must already be captured). Never blocks and never throws.</summary>
     /// <param name="auditEvent">The event, with <see cref="AuditEvent.Caller"/> set.</param>
     /// <param name="key">The coalescing key.</param>
     void Enqueue(AuditEvent auditEvent, string key);
+}
+
+/// <summary>Chooses the deferred-queue lane of an event (PA-F05).</summary>
+public static class AuditDeferredLanes
+{
+    /// <summary>Whether an event belongs to the anonymous lane: its caller is Anonymous (or not captured) and neither the event nor the caller has a tenant.</summary>
+    /// <param name="auditEvent">The event.</param>
+    /// <returns>True for the anonymous lane.</returns>
+    public static bool IsAnonymous(AuditEvent auditEvent) =>
+        (auditEvent.Caller?.PrincipalType ?? AuditPrincipalType.Anonymous) == AuditPrincipalType.Anonymous
+        && auditEvent.TenantId is null
+        && auditEvent.Caller?.TenantId is null;
 }
 
 /// <summary>Resolves the persona names a user holds at the time of an action.</summary>
@@ -81,6 +97,12 @@ public static class AuditReasonCodes
 {
     /// <summary>The reason of a required audit write that failed (the action answered 503 and applied nothing).</summary>
     public const string AuditWriteFailed = "AUDIT_WRITE_FAILED";
+
+    /// <summary>The reason of a Required endpoint that succeeded without writing its record before the effect (PA-F03: the forgotten required write made visible).</summary>
+    public const string RequiredNotPrewritten = "REQUIRED_NOT_PREWRITTEN";
+
+    /// <summary>The fixed route marker of a request that matched no endpoint (PA-F02: never the path text).</summary>
+    public const string UnmatchedRoute = "[unmatched]";
 
     /// <summary>The reason of an action that threw an unhandled exception.</summary>
     public const string UnhandledException = "UNHANDLED_EXCEPTION";

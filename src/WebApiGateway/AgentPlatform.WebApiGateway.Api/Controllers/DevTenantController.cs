@@ -93,6 +93,8 @@ public sealed class DevTenantController : ControllerBase
     {
         if (!DevEndpointGate.IsEnabled(_environment, _configuration))
         {
+            // build-platform-audit PA-F01: a disabled dev route writes nothing (as if it were not mapped).
+            HttpContext.AuditFacts().Handled = true;
             return NotFound();
         }
 
