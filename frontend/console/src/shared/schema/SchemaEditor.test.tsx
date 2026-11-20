@@ -4,6 +4,9 @@
  * (nested objects and lists of objects, required, description), anything the form cannot show is sent to the JSON view
  * without loss, syntax and root problems are shown, templates load, server problems are listed with their paths, and a
  * read-only editor has no controls that change anything.
+ * Updated 2026-11-20 (build-console-polish): the list now keeps every other keyword as written and nests to any depth, so enum,
+ * $ref, additionalProperties and deeper nesting open in the list; only a schema that is not made of object schemas is sent to
+ * JSON. Starter-template coverage lives in schemaTemplates.test.ts.
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
@@ -42,22 +45,41 @@ describe('schemaForm round trip', () => {
   });
 
   it('reads blank text as no rows and reports text that is not JSON as invalid', () => {
-    expect(schemaToRows('')).toEqual({ kind: 'rows', rows: [] });
+    expect(schemaToRows('')).toMatchObject({ kind: 'rows', rows: [] });
     expect(schemaToRows('{bad').kind).toBe('invalid');
     expect(schemaToRows('[1]').kind).toBe('invalid');
   });
 
-  it('calls a schema the form cannot show unsupported, with the reason: enum, $ref, deeper nesting, extra keywords, a non-object top level', () => {
+  it('shows allowed values, $ref, additionalProperties and deeper nesting in the list, and calls only non-object schemas unsupported', () => {
+    const rowsOf = (schema: unknown) => {
+      const model = schemaToRows(JSON.stringify(schema));
+      return model.kind === 'rows' ? model.rows : model.kind;
+    };
+    expect(rowsOf({ type: 'object', properties: { a: { type: 'string', enum: ['x'] } } })).toHaveLength(1);
+    expect(rowsOf({ type: 'object', properties: { a: { $ref: '#/$defs/x' } }, $defs: { x: { type: 'string' } } })).toHaveLength(1);
+    expect(rowsOf({ type: 'object', properties: { a: { type: 'object', properties: { b: { type: 'object', properties: {} } } } } })).toHaveLength(1);
+    expect(rowsOf({ type: 'object', additionalProperties: false, properties: {} })).toEqual([]);
+    expect(rowsOf({ type: 'object', properties: { a: { type: 'array', items: { type: 'array', items: { type: 'string' } } } } })).toHaveLength(1);
     const reason = (schema: unknown) => {
       const model = schemaToRows(JSON.stringify(schema));
       return model.kind === 'unsupported' ? model.reason : model.kind;
     };
-    expect(reason({ type: 'object', properties: { a: { type: 'string', enum: ['x'] } } })).toContain('enum');
-    expect(reason({ type: 'object', properties: { a: { $ref: '#/$defs/x' } }, $defs: { x: { type: 'string' } } })).toContain('$defs');
-    expect(reason({ type: 'object', properties: { a: { type: 'object', properties: { b: { type: 'object', properties: {} } } } } })).toContain('one level');
-    expect(reason({ type: 'object', additionalProperties: false, properties: {} })).toContain('additionalProperties');
     expect(reason({ type: 'array', items: { type: 'string' } })).toContain('not an object schema');
-    expect(reason({ type: 'object', properties: { a: { type: 'array', items: { type: 'array', items: { type: 'string' } } } } })).toContain('cannot show');
+    expect(reason({ type: 'object', properties: { a: true } })).toContain('not a schema object');
+    expect(reason({ type: 'object', properties: [] })).toContain('not an object');
+    expect(reason({ type: 'object', properties: { a: { type: 'array', items: [{ type: 'string' }] } } })).toContain('not a schema object');
+  });
+
+  it('keeps unedited keywords as written and in their original order when a row is edited', () => {
+    const original = { $schema: 'https://json-schema.org/draft/2020-12/schema', title: 'T', type: 'object', properties: { id: { type: 'string', pattern: '^[a-z]+$', format: 'x', description: 'd' } }, required: ['id', 'ghost'], anyOf: [{ required: ['id'] }], additionalProperties: false };
+    const model = schemaToRows(JSON.stringify(original));
+    if (model.kind !== 'rows') throw new Error('expected rows');
+    const edited = [{ ...model.rows[0], description: 'changed' }];
+    const out = JSON.parse(rowsToSchemaText(edited, model.root)) as Record<string, unknown>;
+    expect(Object.keys(out)).toEqual(Object.keys(original));
+    expect(out['required']).toEqual(['id', 'ghost']);
+    expect(out['anyOf']).toEqual(original.anyOf);
+    expect(out['properties']).toEqual({ id: { type: 'string', pattern: '^[a-z]+$', format: 'x', description: 'changed' } });
   });
 
   it('finds repeated names and settings without a name', () => {
@@ -121,7 +143,7 @@ describe('SchemaEditor', () => {
     expect(screen.getAllByTestId('s-row')).toHaveLength(2);
   });
 
-  it('adds nested fields to an object and to a list of objects, one level deep', () => {
+  it('adds nested fields to an object and to a list of objects, to any depth', () => {
     const onText = vi.fn();
     render(<Harness onText={onText} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add a field' }));
@@ -133,9 +155,15 @@ describe('SchemaEditor', () => {
     fireEvent.change(names[1], { target: { value: 'amount' } });
     const last = onText.mock.calls[onText.mock.calls.length - 1][0] as string;
     expect(JSON.parse(last).properties.lines).toEqual({ type: 'array', items: { type: 'object', properties: { amount: { type: 'string' } } } });
-    // A nested row cannot itself be an object: no second level.
+    // A nested row may itself be an object: there is no depth limit.
     const nestedType = screen.getAllByLabelText('Type')[1] as HTMLSelectElement;
-    expect(within(nestedType).getAllByRole('option').map((o) => o.textContent)).not.toContain('object');
+    expect(within(nestedType).getAllByRole('option').map((o) => o.textContent)).toContain('object');
+    fireEvent.change(nestedType, { target: { value: 'object' } });
+    const addButtons = screen.getAllByRole('button', { name: 'Add a nested field' });
+    fireEvent.click(addButtons[0]);
+    fireEvent.change(screen.getAllByLabelText('Name')[2], { target: { value: 'deep' } });
+    const text = onText.mock.calls[onText.mock.calls.length - 1][0] as string;
+    expect(JSON.parse(text).properties.lines.items.properties.amount.properties.deep).toEqual({ type: 'string' });
   });
 
   it('removes a field', () => {
@@ -145,12 +173,37 @@ describe('SchemaEditor', () => {
     expect(JSON.parse(onText.mock.calls[0][0] as string).properties).toEqual({ b: { type: 'string' } });
   });
 
-  it('opens on the JSON view with an explanation when the schema uses something the form cannot show, and loses nothing', () => {
-    const schema = '{"type":"object","properties":{"c":{"type":"string","enum":["a","b"]}}}';
+  it('opens on the JSON view with an explanation when the schema is not an object schema, and loses nothing', () => {
+    const schema = '{"type":"array","items":{"type":"string"}}';
     render(<Harness initial={schema} />);
-    expect(screen.getByTestId('s-unsupported')).toHaveTextContent('enum');
+    expect(screen.getByTestId('s-unsupported')).toHaveTextContent('not an object schema');
     expect(screen.getByRole('button', { name: 'Form' })).toBeDisabled();
     expect((screen.getByLabelText('Test schema as JSON') as HTMLTextAreaElement).value).toBe(schema);
+  });
+
+  it('edits allowed values, pattern, length and range under More options', () => {
+    const onText = vi.fn();
+    render(<Harness initial='{"type":"object","properties":{"code":{"type":"string"},"qty":{"type":"integer"}}}' onText={onText} />);
+    const last = () => JSON.parse(onText.mock.calls[onText.mock.calls.length - 1][0] as string) as { properties: Record<string, unknown> };
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add an allowed value' })[0]);
+    fireEvent.change(screen.getByLabelText('Allowed value 1'), { target: { value: 'A' } });
+    fireEvent.change(screen.getByLabelText('Pattern'), { target: { value: '^[A-Z]$' } });
+    fireEvent.change(screen.getByLabelText('Shortest length'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Longest length'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Smallest value'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Largest value'), { target: { value: '9' } });
+    expect(last().properties).toEqual({ code: { type: 'string', enum: ['A'], pattern: '^[A-Z]$', minLength: 1, maxLength: 3 }, qty: { type: 'integer', minimum: 0, maximum: 9 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove allowed value 1' }));
+    expect(last().properties).toMatchObject({ code: { type: 'string', pattern: '^[A-Z]$' } });
+    expect(JSON.stringify(last().properties)).not.toContain('enum');
+  });
+
+  it('warns about a limit that is not a number and says which keywords are kept as written', () => {
+    render(<Harness initial='{"type":"object","properties":{"s":{"type":"string","minLength":"x","format":"date"}},"anyOf":[{"required":["s"]}]}' />);
+    expect(screen.getByTestId('s-kept')).toHaveTextContent('minLength, format');
+    expect(screen.getByTestId('s-root-kept')).toHaveTextContent('anyOf');
+    fireEvent.change(screen.getByLabelText('Shortest length'), { target: { value: 'abc' } });
+    expect(screen.getByTestId('s-form-problems')).toHaveTextContent('shortest length must be a number');
   });
 
   it('shows a syntax message for text that is not JSON, and re-enables the form once the text is a simple schema again', () => {
