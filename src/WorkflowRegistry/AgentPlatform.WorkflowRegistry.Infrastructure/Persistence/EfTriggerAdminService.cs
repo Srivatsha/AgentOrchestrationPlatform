@@ -234,6 +234,21 @@ public sealed class EfTriggerAdminService : ITriggerAdminService
         return summary;
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Begin a transaction on the scoped context (every SaveChanges inside joins it).
+    /// 2. Run the work; commit when it returns. Any exception rolls the transaction back (dispose without commit) and propagates, so the change does not stand.
+    /// The registry context is configured without a retrying execution strategy, so a manual transaction is allowed.
+    /// </remarks>
+    public async Task<T> RunAtomicallyAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var result = await work(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return result;
+    }
+
     /// <summary>The visible workflow's own tenant and project, as read from its (tenant-filtered) definition.</summary>
     /// <param name="TenantId">The workflow's tenant.</param>
     /// <param name="ProjectId">The workflow's project, if any.</param>

@@ -55,4 +55,13 @@ public interface ITriggerAdminService
     /// <returns>The deleted trigger as it was, or null if no such trigger exists on that workflow.</returns>
     /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is missing or belongs to another tenant.</exception>
     Task<TriggerSummary?> DeleteAsync(WorkflowId workflowId, TriggerId triggerId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> (a change plus its required audit write) inside one database transaction on this service's context: committed when it returns, rolled back when it throws,
+    /// so a change whose Granted audit row could not be written never stands (and a worker never sees it).
+    /// </summary>
+    /// <typeparam name="T">The work's result.</typeparam>
+    /// <param name="work">The change and its audit write; receives the cancellation token.</param>
+    /// <param name="cancellationToken">Propagates cancellation.</param>
+    Task<T> RunAtomicallyAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default);
 }

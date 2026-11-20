@@ -3,7 +3,7 @@
 // the worker finalise runs through the Gateway's engine observer. Event types (registered here, in the host's own composition):
 //   triggers.trigger.created | updated | enabled | disabled | deleted   category triggers; typed TenantId, ProjectId, WorkflowId; attributes triggerId, triggerType, queueId,
 //                                       maxConcurrency. Granted for an applied change, Denied with a fixed reason code for a refusal. The caller context is the AMBIENT one of the HTTP
-//                                       request (the signed-in user). A Granted write is REQUIRED (a failure propagates: the route answers 500 and the gap is loud); a Denied write is best effort.
+//                                       request (the signed-in user). A Granted write is REQUIRED (a failure propagates: the route answers 500 and the registry transaction that holds the change is rolled back, so the change does not stand, see TriggerAdminEndpoints); a Denied write is best effort.
 //   queues.item.run-started | succeeded | failed | deferred | recovered   category queues; typed TenantId, ProjectId, WorkflowId, RunId; attributes itemId, queueId, triggerId,
 //                                       attempt, willRetry, newStatus. The caller is the queue-consumer SERVICE principal (explicit context, never an HTTP one). Best effort: the item and the
 //                                       link rows are the durable record and a failed audit write must never cause a second start; the failure is logged with the exception type only.
