@@ -53,8 +53,9 @@ export function ReviewStep({
   const rows: [string, string][] = [
     ['Name', (values.name ?? '').trim()],
     ...(adapter ? adapter.reviewRows(values) : ([['Address', (values.baseUrl ?? '').trim()]] as [string, string][])),
-    ['Credential', scope === '' ? (adapter ? 'None chosen yet' : 'None (an open API)') : `${scope} (${card.engine === 'HttpApi' ? (auth.type === 'apiKey' ? `API key in the ${auth.headerName} header` : auth.type === 'basic' ? 'basic' : 'bearer token') : 'database login'}). The secret stays in the vault.`],
+    ['Credential', scope === '' ? (adapter ? 'None chosen yet' : 'None (an open API)') : `${scope} (${card.engine === 'HttpApi' ? (auth.type === 'apiKey' ? `API key in the ${auth.headerName} header` : auth.type === 'basic' ? 'basic' : 'bearer token') : (adapter?.credentialNoun ?? 'database login')}). The secret stays in the vault.`],
   ];
+  const note = adapter?.reviewNote === undefined ? { title: 'Tools come after approval', text: "Once a second person approves this connection, you can generate draft tools for what it reads from the connection's Tools tab. Nothing here can be used by a tool until then." } : adapter.reviewNote;
   return (
     <div className="flex flex-col gap-4" data-testid="review-step">
       <div className="flex items-center gap-2">
@@ -68,22 +69,28 @@ export function ReviewStep({
             <dd className="break-all text-ink">{v}</dd>
           </div>
         ))}
-        <dt className="text-ink-soft">Will read</dt>
-        <dd className="text-ink">
-          {reads.length === 0 ? (
-            <span>{adapter ? 'Nothing chosen yet. Go back to Discover and tick at least one table or view: a connection cannot be submitted without one.' : 'Just the base URL (one default read). You can add more later.'}</span>
-          ) : (
-            <ul className="list-disc pl-5 font-mono text-xs">
-              {reads.map((r) => (
-                <li key={r}>{r}</li>
-              ))}
-            </ul>
-          )}
-        </dd>
+        {!adapter?.hidesReads && (
+          <>
+            <dt className="text-ink-soft">Will read</dt>
+            <dd className="text-ink">
+              {reads.length === 0 ? (
+                <span>{adapter ? 'Nothing chosen yet. Go back to Discover and tick at least one table or view: a connection cannot be submitted without one.' : 'Just the base URL (one default read). You can add more later.'}</span>
+              ) : (
+                <ul className="list-disc pl-5 font-mono text-xs">
+                  {reads.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+              )}
+            </dd>
+          </>
+        )}
       </dl>
-      <Alert tone="info" title="Tools come after approval">
-        Once a second person approves this connection, you can generate draft tools for what it reads from the connection's Tools tab. Nothing here can be used by a tool until then.
-      </Alert>
+      {note && (
+        <Alert tone="info" title={note.title}>
+          {note.text}
+        </Alert>
+      )}
       {outcome === 'submitted' ? (
         <Alert tone="success" title="Submitted for approval">
           Another person with publish rights must approve this connection before it can be used. They will see exactly what you see here. Until then it stays a draft.

@@ -69,7 +69,7 @@ export function Field({
   } else if (field.type === 'select') {
     control = (
       <select id={id} className="field-input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} aria-describedby={describedBy}>
-        {!field.required && <option value="">None</option>}
+        {!field.required && !field.defaultValue && <option value="">None</option>}
         {(field.options ?? []).map((o) => (
           <option key={o} value={o}>
             {o}
@@ -158,7 +158,7 @@ export function DetailsStep({
         <TypeIcon iconKey={card.iconKey} size={24} />
         <h3 className="font-display text-lg font-semibold text-ink">{card.displayName}</h3>
       </div>
-      <ReadOnlyNote>A connection only reads data. It can never change anything in the service it connects to.</ReadOnlyNote>
+      {adapter?.detailsNote !== null && <ReadOnlyNote>{adapter?.detailsNote ?? 'A connection only reads data. It can never change anything in the service it connects to.'}</ReadOnlyNote>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {fields.filter((f) => !adapter || adapter.isFieldVisible(f.name, values)).map((f) => (
           <div key={f.name} className={f.name === 'description' || f.name === 'baseUrl' ? 'sm:col-span-2' : ''}>
@@ -168,7 +168,7 @@ export function DetailsStep({
       </div>
       {pickedScope && !pickedScope.isBound && (
         <Alert tone="warning" title="No allowed hosts set for this credential">
-          {pickedScope.warning ?? noAllowedHostsWarning(picked, adapter?.engine === 'Relational')}
+          {pickedScope.warning ?? noAllowedHostsWarning(picked, adapter !== null)}
         </Alert>
       )}
       {picked !== '' && card.engine === 'HttpApi' && (

@@ -123,6 +123,14 @@ export const RELATIONAL_CODE_WORDS: Record<string, string> = {
   NOT_RELATIONAL: 'This connection is not a SQL Server connection.',
   DETAILS_FROZEN: 'These details are frozen because the revision was submitted or approved. They can no longer be changed.',
   DEFINITION_NOT_OWNED: 'This connection uses a shared definition, so it cannot be changed from the wizard.',
+  // Mailbox connections (build-email-intake).
+  SECURITY_INVALID: 'Choose implicit TLS or STARTTLS. Plain connections are not allowed.',
+  MAILBOX_INVALID: 'The mailbox address is not valid.',
+  PROTOCOL_INVALID: 'Choose IMAP. Microsoft 365 is not available yet.',
+  PROTOCOL_NOT_AVAILABLE: 'Microsoft 365 is not available yet. Use IMAP.',
+  PROTOCOL_MISMATCH: 'The protocol cannot be changed on an existing connection. Create a new connection to use another protocol.',
+  DETAILS_REQUIRED: 'The mailbox details (server, port and security) are required.',
+  CREDENTIAL_REQUIRED: 'Pick a mailbox login before submitting. Its user name and password stay in the vault.',
 };
 
 /**
