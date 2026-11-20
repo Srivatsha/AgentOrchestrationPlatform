@@ -55,6 +55,8 @@ Each message shows in **Recent messages** on the intake: its **state** (being re
 
 An intake never checks more often than **every 60 seconds**, whatever you enter. Per tenant, the platform accepts at most **120 messages a minute** and **500 MiB of attachments an hour**; mail beyond that waits for the next check.
 
+When the tenant already runs as many workflows as it may, stored messages for a workflow **wait** and start once a run finishes; nothing is lost and the intake is not paused. Messages of a **stopped or paused** intake also wait, and do not hold up other intakes.
+
 ## Reading a message in the Console
 
 Open the run whose input came from an email (**Runs**, then the run). The input shows the message as **plain text**: from, subject, received time, the message text, the stored attachments with a **Download** each (you need permission to download artifacts) and the refused ones with their reasons. It carries an **Untrusted content** note, a **Possible duplicate** badge when the same content arrived before, and a **sender check** badge that shows what the receiving mail server reported (SPF, DKIM, DMARC) or **Sender not verified**. Those are facts reported to you, never a decision: a passing check does not make the message safe. Nothing in the message is turned into a link.
@@ -64,6 +66,7 @@ Open the run whose input came from an email (**Runs**, then the run). The input 
 - **The intake is Paused:** read the reason on the intake. Common causes are a connection that is no longer active, a queue or workflow that was deleted or moved, a workflow with no promoted version, or the service account losing its permission. Fix the cause, then **Start again**.
 - **Start says the connection is not active:** a second person must approve the connection first.
 - **The login was not handed to the test runner:** the server is not on the login's allowed hosts, or the login has none. Ask an Admin to add and approve it.
+- **The check ends with a server mismatch (`HOST_MISMATCH`):** the server the login was approved for is not the one the intake or test was about to contact, so nothing was sent. This happens when the mailbox details changed in between; run the test again, or check the connection's details.
 - **The server does not accept keywords:** choose **move to a folder**, or use another server. Test shows what yours supports.
 - **Nothing arrives:** check the folder name, the filters and that the intake is **Running**. Messages already marked as handled on the server are not read again.
 - **Microsoft 365:** not available yet.
