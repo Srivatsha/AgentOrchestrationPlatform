@@ -54,6 +54,8 @@ public sealed class QueuesDbContext : DbContext, IHasTenantContextAccessor
     /// header.</summary>
     public DbSet<QueueItemRecord> QueueItems => Set<QueueItemRecord>();
 
+    /// <summary><c>queues.QueueItemRuns</c> - the item-to-run link of the queue consumer (build-queue-consumer). Reached only through an item.</summary>
+    public DbSet<QueueItemRunRecord> QueueItemRuns => Set<QueueItemRunRecord>();
     /// <summary>
     /// Creates the context, capturing the ambient tenant accessor both for
     /// <see cref="IHasTenantContextAccessor"/> (required by
@@ -89,7 +91,7 @@ public sealed class QueuesDbContext : DbContext, IHasTenantContextAccessor
 
         modelBuilder.ApplyConfiguration(new WorkQueueRecordConfiguration());
         modelBuilder.ApplyConfiguration(new QueueItemRecordConfiguration());
-
+        modelBuilder.ApplyConfiguration(new QueueItemRunRecordConfiguration());
         modelBuilder.ApplyTenantFilters(TenantContextAccessor);
     }
 }
