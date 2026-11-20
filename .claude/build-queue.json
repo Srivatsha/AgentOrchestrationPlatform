@@ -158,7 +158,7 @@
   ],
   "ownerDiscussions": [
     "Knowledge store (document search, run artifacts)",
-    "Tenant and environment migration of definitions",
+    "Deployment stages and definition packages (ADR 0006, accepted in direction 2026-11-19; replaces 'Tenant and environment migration of definitions'): Dev, UAT and Prod are separate installations at separate URLs, each with its own tenants and tenant Admins; Deployment:Stage per installation; ref.EnvironmentCodes seeded per installation (one environment in staged installations, three in all-in-one); signed, versioned export and import packages with references mapped by name and the target's approval; runner bound to one installation URL. Build with build-deployment-target, then build-definition-packages.",
     "Human-in-the-loop forms (approval forms, inputs, outputs, routing)",
     "A2A interop (when the system matures)",
     "Mainframe engine (skipped: no mainframe to validate against)",

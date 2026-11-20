@@ -13,7 +13,7 @@
 
 ## 1. Decision in one paragraph
 
-A **machine** is the only execution unit: a VM, a desktop or server, an OpenShift pod or a cloud container where one Agent Runner is installed. Machines are collected into **machine groups**, and each project is assigned a group per environment; Prod groups hold only the tenant's own machines, while non-Prod machines may be shared across tenants. Every runner carries **every engine** (HTTP API, relational, documents and PDF, browser, mail, file output), so any machine can run any workflow and groups are about access and capacity, never about capabilities. A run request names a machine in the project's group or says "any machine" in that group. A runner **picks it up and the whole run is assigned to it**: every agent, tool call and step, the sub-workflows and the resumes after approvals execute on that machine, in one run session. The run session holds the mailbox connection, the browser context, the database connections and a run workspace folder, and all of the run's agents share it until the run ends. **Workflow logic and every platform database connection stay central** (option B): the orchestration runs in a central host, sends each step only to the run's machine, and machines reach the platform only through Platform API endpoints over outbound HTTPS. **No machine holds a SQL connection string.** Each machine has its own enrolled identity and can be revoked on its own.
+A **machine** is the only execution unit: a VM, a desktop or server, an OpenShift pod or a cloud container where one Agent Runner is installed. Machines are collected into **machine groups**, and each project is assigned a group (per environment, where an installation has several). Each runner is bound to one installation (Dev, UAT or Prod URL, ADR 0006); a Prod installation has only tenant-owned machines, while Dev and UAT machines may be shared across tenants. Every runner carries **every engine** (HTTP API, relational, documents and PDF, browser, mail, file output), so any machine can run any workflow and groups are about access and capacity, never about capabilities. A run request names a machine in the project's group or says "any machine" in that group. A runner **picks it up and the whole run is assigned to it**: every agent, tool call and step, the sub-workflows and the resumes after approvals execute on that machine, in one run session. The run session holds the mailbox connection, the browser context, the database connections and a run workspace folder, and all of the run's agents share it until the run ends. **Workflow logic and every platform database connection stay central** (option B): the orchestration runs in a central host, sends each step only to the run's machine, and machines reach the platform only through Platform API endpoints over outbound HTTPS. **No machine holds a SQL connection string.** Each machine has its own enrolled identity and can be revoked on its own.
 
 ## 2. Today (master, 2026-11-19)
 
@@ -67,9 +67,10 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
 - This replaces the per-machine task hubs of the earlier draft and removes the multi-hub spike.
 
 **3.5 Machine identity and enrolment.**
-- An Admin creates a machine in the Console and gets a **one-time enrolment token**, valid for a short time and for one use.
+- **A runner is installed against exactly one installation URL** (owner, 2026-11-19; ADR 0006, 3.7). Every other platform address it needs is discovered from that installation at enrolment, and it refuses work, tokens or discovery from any other installation. Moving it to another installation means re-enrolling there.
+- An Admin creates a machine in the Console and gets a **one-time enrolment token**, valid for a short time and for one use, naming the installation that issued it.
 - The runner generates its key pair on the machine and registers only the public key using that token. The private key never leaves the machine and is never shown.
-- Each machine is its own service account with the runner's `svc.*` set. A **Prod machine is bound to one tenant** and registered by that tenant's Admin. A **shared machine** (non-Prod only, 3.12) is registered by a platform operator and is bound to no tenant. Either way, the Credential Broker and the Platform API accept a machine's token only for work of runs assigned to that machine, and take the acting tenant from that run, never from the machine or the request.
+- Each machine is its own service account with the runner's `svc.*` set. A **machine in a Prod installation is bound to one tenant** and registered by that tenant's Admin. A **shared machine** (Dev and UAT installations only, 3.12) is registered by a platform operator and is bound to no tenant. Either way, the Credential Broker and the Platform API accept a machine's token only for work of runs assigned to that machine, and take the acting tenant from that run, never from the machine or the request.
 - **Token validation changes (F5):** the Platform API trusts one service public key today and rotating it needs a coordinated restart. Per-machine keys need lookup by key id on every request, and revoke must take effect without a restart. This is a real authentication change, built and reviewed as one.
 - **Revoke** disables the account at once; with no SQL login on machines (3.4), revoking the token contains the machine completely. Enrol, revoke, disable and every refused machine token are written to the audit trail through `IAuditWriter`.
 - Today's shared `agent-runner` key remains only for a single-machine development setup.
@@ -99,16 +100,17 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
 - Later: machine-local trigger types fired by the runner itself with its machine identity, such as a folder watch or a local mailbox, so a machine can start work from something only it can see.
 
 **3.10 The environment comes from the run.**
-- A run carries its environment (Dev, Staging or Prod), and sub-workflows resolve their promoted version from the run's environment, not from the worker's configuration. This is a versioned orchestration change.
-- Each machine and each group serves one environment, and a Prod run is never claimed by a Dev machine.
+- A run carries its environment, and sub-workflows resolve their promoted version from the run's environment, not from the worker's configuration. This is a versioned orchestration change.
+- **Stages are installations (ADR 0006).** Dev, UAT and Prod are separate installations at separate URLs, each with its own tenants. A machine belongs to one installation (3.5), so it serves that installation's stage and a Dev machine can never take a Prod run.
+- In a staged installation there is one environment, so groups are simply per project. In an all-in-one installation with several environments, each group serves one environment and a project has one group per environment.
 
 **3.12 Shared machines outside Prod (owner, 2026-11-19).**
-- Dev and Staging machines may be **shared across tenants**: a platform operator registers them and adds them to groups that several tenants' projects use.
-- **Prod machines are never shared.** A Prod group holds only machines bound to the project's own tenant, and enrolment refuses a Prod machine without a tenant.
+- Machines in **Dev and UAT installations** may be **shared across tenants** of that installation: a platform operator registers them and adds them to groups that several tenants' projects use.
+- **A Prod installation never has shared machines** (`Deployment:Stage` = Prod, ADR 0006): every machine is bound to one tenant, and enrolment refuses a machine without one. In an all-in-one installation, groups serving its Prod environment follow the same rule.
 - **Isolation on shared machines:** each run gets a fresh workspace folder and a fresh browser profile, both deleted when the run ends; no engine caches persist between runs; credential leases stay per step. Ephemeral machines are preferred for sharing, because each container starts clean.
 - A shared machine runs one tenant's run at a time by default (`MaxConcurrentRuns` 1), so two tenants never share the machine at the same moment unless an operator raises it.
 - Tenant Admins see a shared machine by its display name and status only, not its host details (CC-F08 treats it as a platform host).
-- Interpretation recorded: the owner said "non prod tenants"; this ADR reads it as the non-Prod environments of every tenant, since tenants have no Prod flag. To confirm in the design review.
+- Resolved (owner, 2026-11-19): "non prod" means the Dev and UAT installations, not environments inside a tenant (ADR 0006).
 
 **3.11 Where a run ran is recorded.**
 - Run history and each step record the machine name.
@@ -152,7 +154,7 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
 
 1. **Machines outside the trusted network:** **decided (owner, 2026-11-19): machines never connect to SQL Server; they use Platform API endpoints only** (3.4).
 2. **Ephemeral machines and long waits:** **decided (owner, 2026-11-19): end the container and resume on a fresh one** from the same group, automatically (3.6).
-3. **Shared machines across tenants:** **decided (owner, 2026-11-19): shared outside Prod; Prod gets its own machines** (3.12). To confirm in the design review: "non prod tenants" read as the non-Prod environments.
+3. **Shared machines across tenants:** **decided (owner, 2026-11-19): shared outside Prod; Prod gets its own machines** (3.12); "non prod" means the Dev and UAT installations (ADR 0006).
 4. **Navigation and assignment:** **decided (owner, 2026-11-19): configurable per project through machine groups** (3.1). Machines and groups live in Configure › Machines; each project's Machines tab assigns its group per environment (section 4).
 5. **Moving a run:** **decided (owner, 2026-11-19): Admin only**, within the same group (3.8).
 6. **Still open, for the design review:** can a project have more than one group per environment (proposed: no, one)? Who may assign groups to a project: tenant Admin only (proposed) or project Owners too?
@@ -181,6 +183,7 @@ Validation of the option B revision (coordinator, 2026-11-19, second pass):
 - **F9** The LLM Gateway runs in process in the Runner today (`AgentRunner.Infrastructure` references `LlmGateway.Infrastructure`), holding provider keys and writing the cost ledger to SQL Server. "LLM calls stay on the LLM Gateway" did not say where it runs: decided in 3.4, model calls go through a central route.
 - **F10** Section 5 listed only the Runner's table reads; its writes (status, steps, cost, audit) move too: added to 3.4.
 - **F11** Machines outside the central network need an HTTPS route to the Credential Broker, which `docs/network-isolation-design.md` does not have today: added to 3.4 for the design review.
+- **F13** Stages are installations, not tenant environments (owner, ADR 0006): 3.5 (runner bound to one installation URL), 3.10 and 3.12 updated.
 - **F12** "There are no pools" (sections 1 and 3.1) and "bound to one tenant" (3.5) contradicted the owner's later answers on machine groups and shared machines: rewritten in 3.1, 3.5 and 3.12.
 
 The AP chunks being built now (browser engine, email intake, connection wizard) follow one rule from today. Engine sessions are opened through a run-session object rather than held globally, and files go through the artifact store, so moving to section 3.3 is a wiring change, not a rewrite.
