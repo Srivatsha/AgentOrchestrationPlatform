@@ -45,6 +45,9 @@
     <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Application\AgentPlatform.CredentialHosts.Application.csproj" />
     <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Infrastructure\AgentPlatform.CredentialHosts.Infrastructure.csproj" />
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <!-- build-queue-consumer: the queue worker (Application for the ports the host implements; Infrastructure is composition-only, Program.cs). -->
+    <ProjectReference Include="..\..\QueueConsumer\AgentPlatform.QueueConsumer.Application\AgentPlatform.QueueConsumer.Application.csproj" />
+    <ProjectReference Include="..\..\QueueConsumer\AgentPlatform.QueueConsumer.Infrastructure\AgentPlatform.QueueConsumer.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Domain\AgentPlatform.Secrets.Domain.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Infrastructure\AgentPlatform.Secrets.Infrastructure.csproj" />

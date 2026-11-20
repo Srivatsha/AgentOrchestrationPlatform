@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-queue-consumer: the Infrastructure layer of the queue consumer: the lease-guarded hosted service, the tenant scope the consumer acts in, the SQL read of enabled
+    Queue triggers, and the DI entry point. Program.cs of the Platform API is the only host that imports its namespaces.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.QueueConsumer.Infrastructure</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.QueueConsumer.Application\AgentPlatform.QueueConsumer.Application.csproj" />
+    <!-- The ambient caller of the Queues context (the consumer acts as a service principal) and the Queues DI. -->
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Infrastructure\AgentPlatform.QueuesService.Infrastructure.csproj" />
+    <!-- The lease that makes the queue worker a singleton across Platform API instances. -->
+    <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.QueueConsumer.Tests" />
+  </ItemGroup>
+
+</Project>
