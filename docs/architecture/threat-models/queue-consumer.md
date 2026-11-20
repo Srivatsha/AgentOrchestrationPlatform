@@ -4,7 +4,7 @@
      .claude/build-status.md): a Queue trigger type, one start-run seam, a lease-guarded worker in the Platform API that claims queue items and starts one
      run per item, the outcome of the run written back to the item, retries, a per-trigger concurrency limit inside the tenant quotas, and crash recovery.
      Written by the Backend Dev BEFORE the code, for the Security Engineer to review. Controls are numbered QC1..QC22; every row names where it is enforced and
-     the test that proves it. Style follows connection-wizard.md. The Security Engineer's review is appended as section 9 when it is done. -->
+     the test that proves it. Style follows connection-wizard.md. The Security Engineer's review is appended as section 10 when it is done. -->
 
 - **Status:** written before build, 2026-11-20. A change to a control after build starts goes back to the Security Engineer.
 - **Inputs read:** the brief and ledger row above; `docs/audit.md`; `docs/architecture/decisions/0005-execution-machines.md` (only so the start seam holds no host or
@@ -88,7 +88,7 @@ Out of scope: a queue node inside workflows, dispatcher templates, SLA or priori
 - **QC12 (link before start).** A link row `(ItemId, Attempt, RunId, TriggerId, ClaimedAt)` is inserted with a **pre-assigned run id** before the run is started; `UNIQUE (ItemId, Attempt)` and
   `UNIQUE (RunId)` make a second link impossible. `StartRunRequest` carries the pre-assigned id (set only by in-process callers; no HTTP route accepts it). A crash after the run starts therefore
   never loses the link.
-- **QC13 (idempotent start).** The idempotency key is derived from the link (`queue-item-<item>-<attempt>`, hashed) and reserved in the Gateway idempotency store before the start; a retry of the same attempt
+- **QC13 (idempotent start).** The idempotency key is `queue-item-<item>-<attempt>` (hashed by the start seam together with the trigger id) and reserved in the Gateway idempotency store before the start; a retry of the same attempt
   finds the completed reservation and starts nothing; a failed start releases it. Test: the same attempt started twice yields one run.
 - **QC14 (two workers).** The worker runs under a SQL lease (one leader), and the claim itself is one conditional UPDATE with `UPDLOCK, READPAST`; even two lease holders racing (lease hand-over, or the test) never claim an item twice.
   Test: two worker instances, one item, exactly one run.
@@ -97,13 +97,13 @@ Out of scope: a queue node inside workflows, dispatcher templates, SLA or priori
   and is never reclaimed. An item with no link, or a link whose run row never appeared, is reclaimed once the claim is stale. Tests: worker crash between claim and start recovered; sweep leaves an item with a paused run alone.
 - **QC17 (finished runs reach the item).** A set-based reconcile joins InProgress items claimed by a trigger to terminal `execution.RunHistory` rows and applies the outcome once: Completed with
   output `Succeeded` not false is `Successful`; Completed with `Succeeded=false` (a failing terminal node), Failed and Cancelled (including a rejected approval) are failed through `FailAsync`. A run the
-  engine ended without a recorded status is finalised by the existing engine observation (`IEngineRunObserver`, `IRunStatusRepairWriter`), at most 25 runs per cycle and each run at most once per 5 minutes;
-  a run that was never dispatched (`Queued` or `Dispatched` with no engine instance after 10 minutes) is failed with category `Transient`. Test: run crash recoverable.
+  engine ended without a recorded status is finalised by the existing engine observation (`IEngineRunObserver`, `IRunStatusRepairWriter`), at most 25 runs per cycle, only runs active for more than 10 minutes, and each run at most once per 5 minutes (a run paused on an approval is asked about, found alive and left alone);
+  a run that was never dispatched (`Queued` or `Dispatched` with no engine instance, active for more than 10 minutes) is failed with category `Transient` and a fixed detail. Test: run crash recoverable.
 - **QC18 (error text).** The message written to the item is built from the run's error category and detail (or the output summary), passed through the shared run text redaction filter, stripped of file paths and URL
   query strings, control characters removed and capped at 2,000 characters, with the run id appended. No token, secret, vault path or connection string is copied. Test: a detail containing a bearer token,
   a connection string and a Windows path comes out without them.
 - **QC19 (retry limit).** `FailAsync` re-queues until `MaxRetries`; each retry is a new run (new attempt, new link). After the limit the item stays `Failed` with the last error and the last run id.
-  A start that throws something other than quota or promotion fails the item (consuming a retry), so a poison item ends.
+  A start that throws something other than a quota, promotion or permission refusal leaves the claim and the link as they are (nothing is started twice): the stale-claim sweep (no run row) or the engine recovery (a run row) resolves it, each pass consuming a retry, so a poison item ends Abandoned or Failed.
 - **QC20 (audit of triggers).** Trigger created, updated, enabled, disabled and deleted write `triggers.trigger.*` through `IAuditWriter`, Granted for the applied change and Denied (with a fixed reason) for a refused
   one (400, 404). Ids only; never a webhook secret or its hash. A grant's write is required for the change to stand when the audit writer is registered.
 - **QC21 (audit of items).** `queues.item.run-started`, `queues.item.succeeded`, `queues.item.failed` (with `willRetry`), `queues.item.deferred` and `queues.item.recovered` are written with the consumer's service
@@ -125,6 +125,25 @@ Out of scope: a queue node inside workflows, dispatcher templates, SLA or priori
 - The sweep's stale threshold (default 10 minutes) bounds recovery time for a crash between claim and link; a slow claim-to-link gap longer than that would reclaim an item whose run was just starting. The link
   insert follows the claim immediately and the sweep ignores any claim that has a link, so this needs a crash.
 
-## 8. Open questions for the owner
+## 8. Tests that prove the controls
+
+| Controls | Tests |
+|---|---|
+| QC1, QC2 | `RuleTests.RunInput_*`, `CycleFakeTests.OversizePayload_FailsTheItem_AndStartsNoRun` |
+| QC3, QC4 | `QueueConsumerHostTests.CreateQueueTrigger_RefusesAnotherProjectAndAnotherTenant_*`, `CycleFakeTests.TargetInAnotherProject_ClaimsNothing`, `MissingQueue_ClaimsNothing` |
+| QC5 | `QueueConsumerOperationsIntegrationTests.ClaimWithinLimit_ForeignTenantQueue_ClaimsNothing`, `CompleteAsync_WrongConsumer_*` (existing) |
+| QC6, QC7 | `QueueConsumerOperationsIntegrationTests.ServicePrincipal_NeedsTheConsumePermission_*`, `QueueConsumerHostTests.RevokingTheConsumerPermission_StopsClaiming` |
+| QC8 | `ClaimWithinLimit_RacingWorkers_NeverExceedTheLimit`, `ClaimWithinLimit_AtTheBoundary_*`, `ClaimWithinLimit_IsPerConsumer`, `CycleFakeTests.ClaimLimit_IsTheLowerOfTheTriggerLimitAndTheTenantCeiling`, `QueueTrigger_LimitIsCappedByTheTenantCeiling_*` |
+| QC9, QC10 | `CycleFakeTests.QuotaRefusal_*`, `NotPromoted_*`, `QueueConsumerHostTests.TenantQuota_AtTheBoundary_*`, `NotPromotedWorkflow_*` |
+| QC12, QC13 | `QueueSqlIntegrationTests.Link_*`, `QueueConsumerHostTests.EndToEnd_*` |
+| QC14, QC15 | `QueueConsumerHostTests.TwoCyclesRacing_*`, `TwoHosts_UnderTheLease_*` |
+| QC16 | `QueueSqlIntegrationTests.Sweep_RecoversCrashes_AndNeverReclaimsAnItemWithALiveOrFinishedRun`, `Cycle_LeavesAPausedRunAlone_*`, `QueueConsumerHostTests.WorkerCrashBetweenClaimAndStart_*` |
+| QC17 | `RuleTests.Outcome_*`, `QueueSqlIntegrationTests.Cycle_RecoversACrashedRun_*`, `Cycle_FailsARunThatNeverReachedTheEngine_*`, `Cycle_CompletesTheItemOfASuccessfulRun_Once` |
+| QC18 | `RuleTests.ErrorText_*`, `QueueConsumerHostTests.RetryLimit_*` |
+| QC19 | `QueueSqlIntegrationTests.Cycle_RetryLimit_EndsFailed_*`, `QueueConsumerHostTests.RetryLimit_EndsFailed_*` |
+| QC20, QC21 | `QueueConsumerHostTests.EndToEnd_*` (audit rows in `audit.AuditEvents`), `TenantQuota_*`, `RetryLimit_*`, `WorkerCrash_*` |
+| QC22 | `QueueConsumerHostTests.Delete_IsSoft_AndTheWorkerIgnoresADeletedTrigger`, `QueueTrigger_CannotBeFiredThroughTheWebhookRoute` |
+
+## 9. Open questions for the owner
 
 None blocking. Noted: the tenant ceiling lives in `tenancy.TenantQuotas` (no Console field yet, set by SQL); Cron and Webhook triggers can now also be deleted (soft).
