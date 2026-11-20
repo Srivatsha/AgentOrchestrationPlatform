@@ -102,6 +102,24 @@ Probes ran against the real Platform API test host on the review database with t
 | PA-F11 | Info | `EndpointAuditEventBuilder.BuildAsync` persona lookup | For best-effort rows, `PersonaAtTime` is resolved after the effect, so a self-revoke shows the state after the change. | Resolve the persona before the action runs (in the capture filter). | n/a |
 | PA-F12 | Info | `WriteDeclaredAsync` with `AuditFailed` | A failed required write leaves no trace in the trail. It is logged only. | Queue a deferred Error `AUDIT_WRITE_FAILED` row as best effort. | n/a |
 
+**Status after revision cycle 1** (Backend Dev (audit), 2026-11-20; fixes in `a838605e` and `287aea14`, tests in `71a81af4`; the Security Engineer's
+text above is unchanged):
+
+| # | Status | Fix | Test |
+|---|---|---|---|
+| PA-F01 | Fixed in `a838605e` (+ `287aea14`: `suppressedCount` allowed on every type, so a coalesced declared record's summary row is accepted) | Every record of an Anonymous caller (declared, fallback, exception) goes through `IAuditDeferredQueue`, keyed by source group, event type, outcome, reason and route template; a disabled dev route (token and tenant switch) sets `Handled` before `NotFound()` | `PlatformAuditReviewFixesTests.AnonymousWebhookFlood_IsCoalesced_AndNeverWrittenOnTheRequestThread` (200 calls: at most the cap of immediate rows, a summary with `suppressedCount`, total 200; `RecordingAuditStore` proves no anonymous append on a request thread); `ProductionHost_DisabledDevRoutes_WriteNoRows` |
+| PA-F02 | Fixed in `a838605e` | `[unmatched]` for the route attribute, the coalescing key and `CalledEndpoint` | `UnmatchedPaths_CoalesceIntoOneKey_AndNoRowHoldsThePath`; `ProxyAndContextTests.CalledSide_IsThisProcess_AndTheEndpointHasNoQuery` |
+| PA-F03 | Fixed in `a838605e` | `Required && !PreWritten && status < 400`: Error log and reason `REQUIRED_NOT_PREWRITTEN` | `ArtifactRoutesHttpTests.EveryRequiredEndpoint_Answers503_AndAppliesNothing_WhenItsRecordCannotBeWritten` (every `Required` endpoint from `EndpointDataSource`, `llm.project-key.set` included; a route without a scenario fails the test); `RequestAuditPipelineTests.RequiredEndpoint_WithoutItsPreWrite_IsRecordedAsRequiredNotPrewritten` |
+| PA-F04 | Fixed in `a838605e` (built now, Architect decision) | `runner.asset.secret-bound` (tenant, run, asset id) written by `SqlAssetValueSource` through `IAssetSecretBindingAudit` before a secret value is returned; failure throws, the activity fails, no node gets the value. No node id: the binding is one run-level snapshot | `AssetSecretBindingAuditTests` (real DTF, the Runner's audit composition): one row on success; store failure means no value delivered and no row |
+| PA-F05 | Fixed in `a838605e` | Two lanes in `AuditDeferredQueue`: anonymous (shared coalescer, global cap) and authenticated (own buffer `AuthenticatedBufferCapacity`, own coalescer and cap `AuthenticatedCoalesceMaxImmediatePerWindow`) | `AnonymousFlood_DoesNotEvict_AnAuthenticatedFirstSeenRow` (2,000 anonymous 401s); `DeferredQueueAndSessionCacheTests` |
+| PA-F06 | Fixed in `a838605e` | `BadHttpRequestException` mapped to its status; an unreached declared route answering 4xx writes the declared event as Denied; fallback only for unreached 2xx and 5xx | `MalformedJson_ToAnAuditedMinimalApi_IsOneDeniedDeclaredRow` (Development host, exception path); `RequestAuditPipelineTests.MalformedBody_IsDeniedDeclared_AndInjectedServicesAreNeverHarvested` (Production host, no exception) |
+| PA-F07 | Fixed in `a838605e` | MVC: only Path, Query, Body, Form and ModelBinding parameters; minimal APIs: a harvest mask built by an endpoint filter factory (no `[FromServices]`, headers, special types or DI services); export typed columns withheld | `Export_TypedColumnsAreExplicit_AndFreeTextFiltersAreNotRecorded` (NULL `ProjectId` and `RunId`); `MalformedBody_IsDeniedDeclared_AndInjectedServicesAreNeverHarvested` |
+| PA-F08 | Fixed in `a838605e` | Fact text identifier-checked and guarded (`invalid` otherwise); `audit.read` filters the same way | `Export_TypedColumnsAreExplicit_AndFreeTextFiltersAreNotRecorded` (`eventType=alice@example.com` recorded as `invalid`) |
+| PA-F09 | Fixed in `a838605e` | Asset id (`assetId`) wherever an asset exists; the name digest only for a write refused before any asset exists; documented in `docs/audit.md` 6a | `PlatformAuditHttpTests.NoSecretOrPersonalData_ReachesTheNewRows`; `RefusedAssetCreate_WithoutAnId_RecordsTheNameDigest` |
+| PA-F10 | Fixed in `a838605e` | After the secret is proven the webhook sets the `tenantId` and `workflowId` facts from the trigger (server-side); only a fact sets the event tenant | `PlatformAuditSuccessPathHttpTests.Workflows_EachSuccessfulAction_WritesOneGrantedRow` (Granted fire carries the tenant; the wrong-secret row has none) |
+| PA-F11 | Documented (no code), `docs/audit.md` 6a | Best-effort rows resolve the persona after the action | n/a |
+| PA-F12 | Fixed in `a838605e` | A failed required write queues a deferred Error row `AUDIT_WRITE_FAILED` of the declared type (best effort, coalesced per type and principal) | `EveryRequiredEndpoint_Answers503_AndAppliesNothing_WhenItsRecordCannotBeWritten` (one `AUDIT_WRITE_FAILED` row per Required type) |
+
 Checked and clean:
 - **Secrets and personal data:** enum values only from real enum instances; string arguments and results never taken; route text only when identifier-safe and passing the guard; problem codes normalized and guarded; writer guard on every text attribute and typed text column.
 - **Required writes:** written before persona assignment, member add and role change, both LLM key sets, artifact bytes and the CSV body; 503 and nothing applied; Granted then Denied pairs (last owner).
@@ -120,7 +138,7 @@ Deviations accepted:
 - **No Console view:** accepted.
 
 Conditional:
-- **Asset secret reads (PA-F04):** acceptable only as a tracked ledger follow-up with owner sign-off.
+- **Asset secret reads (PA-F04):** acceptable only as a tracked ledger follow-up with owner sign-off. (Superseded: built in revision cycle 1, see the status table.)
 
 ## 9. Owner questions
 

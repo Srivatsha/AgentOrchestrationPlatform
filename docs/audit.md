@@ -270,26 +270,49 @@ GET (secret health, artifact download, audit export, LLM key views), an unregist
 3. `RequestAuditMiddleware` (before authentication) writes the declared event once: outcome from the final status (2xx/3xx Granted, 4xx
    Denied, 5xx Error), reason from the facts, else the problem's machine-readable `code`, else the status (`VALIDATION_FAILED`,
    `NOT_FOUND`, `CONFLICT`, ...); typed `ProjectId`, `WorkflowId`, `WorkflowVersionId`, `RunId` and the declared attributes from facts,
-   route values, arguments and the result (ids, integers, flags and enum names only; route text only when identifier-safe; a declared
-   `...Sha256` attribute is the digest of the route value). A component adapter that already wrote the declared type (connection wizard)
-   is not duplicated. An unhandled exception writes the event as Error `UNHANDLED_EXCEPTION`;
+   route values, arguments and the result (ids, integers, flags and enum names only; text, from the route or from a fact, only when it is an
+   identifier-safe token that passes the secret guard, otherwise `invalid`; a declared `...Sha256` attribute is the digest of the route
+   value). Only arguments bound from the route, query, body or form are read, never injected services, headers or special parameters;
+   an action can keep a typed column empty with `AuditFacts().Withhold(...)` (the CSV export does, so a filter never makes it look like a
+   project or run event). The event's tenant comes from a `tenantId` fact only (set by the action after it proved something, see the
+   webhook below), never from a request value. A component adapter that already wrote the declared type (connection wizard) is not
+   duplicated. An unhandled exception writes the event as Error `UNHANDLED_EXCEPTION`; a `BadHttpRequestException` writes it with the
+   exception's status (400: Denied `VALIDATION_FAILED`);
 4. every 401 and 403 not owned by a reached audited route is written as `access.authentication.failed` / `access.authorization.denied`,
    coalesced per (source group, status, reason, route, principal) and queued off the request thread (`AuditDeferredQueue`, the
-   host-neutral form of the Broker's queue; same window, global cap and drop-oldest buffer as section 6). Reasons: `TokenMissing`,
+   host-neutral form of the Broker's queue; same window and drop-oldest buffer as section 6, two lanes below). Reasons: `TokenMissing`,
    `TokenInvalid`, `TokenExpired`, `WrongAudience`, `WrongIssuer`, `TokenSignatureInvalid`, `NotServiceToken`, `TenantUnresolved`,
-   `PrincipalUnresolved`, `WrongPrincipalKind`, `PermissionMissing`, `Forbidden` (a 403 returned by an unaudited action);
-5. an `[Audited]` route that completes without being reached (metadata without the filter) writes `platform.request.unaudited` and logs an
-   Error, so a forgotten audit is visible;
+   `PrincipalUnresolved`, `WrongPrincipalKind`, `PermissionMissing`, `Forbidden` (a 403 returned by an unaudited action). When no endpoint
+   matched, the `route` attribute, the coalescing key and `CalledEndpoint` carry the fixed marker **`[unmatched]`**, never the path text
+   (a path is attacker text and can hold personal data);
+5. an `[Audited]` route that answers 4xx without being reached (a body or parameter that could not be bound) writes its **declared** event
+   as Denied with the status reason; one that completes unreached with 2xx or 5xx (metadata without the filter) writes
+   `platform.request.unaudited` and logs an Error, so a forgotten audit is visible (429 writes nothing);
 6. the first authenticated user request of each token id writes `access.session.first-seen` (deferred; at most 100,000 token ids are
    remembered per process, then the set is cleared, so a token can be recorded twice).
 
+**Anonymous callers never write on the request thread.** Every record of a caller without a validated identity (a declared record of the
+webhook or the development token route, an unaudited fallback, an exception row) is queued through `AuditDeferredQueue`, keyed by source
+group, event type, outcome, reason and route template, and coalesced like the 401/403 rows: a flood of 200 wrong-secret webhook calls from
+one address is one row plus a summary with `suppressedCount`. A disabled development route (outside Development, no opt-in) writes nothing
+at all. **Two lanes and two budgets:** the anonymous lane (`Audit:BufferCapacity`, global cap `Audit:CoalesceMaxImmediatePerWindow`) and
+the authenticated lane (`Audit:AuthenticatedBufferCapacity`, default 1,000, own cap `Audit:AuthenticatedCoalesceMaxImmediatePerWindow`,
+default 500) for authenticated callers' 401/403 rows, `access.session.first-seen`, `AUDIT_WRITE_FAILED` rows and a proven webhook fire. An
+anonymous flood can neither evict authenticated items nor fold them into its `GlobalCapExceeded` summary.
+
+**Webhook tenant.** A webhook call is anonymous (the shared secret, not a token). A refused call has no tenant. Once the secret is proven,
+the record carries the trigger's tenant and workflow, derived server-side from the trigger, so a tenant Admin sees the fires of their own
+triggers; such a Granted record is keyed per request (separate fires are never folded together).
+
 **Persona at the time** is resolved for user callers through `IAuditPersonaResolver` (the Platform API implements it over the identity
-component). Sign-in and token refresh happen in Keycloak; the platform records what it sees (first request of a token, `TokenExpired`
+component). For a required action it is resolved before the effect (the record is written first). For a best-effort record it is
+resolved after the action, so an action that changes the caller's own personas (a self-revoke) records the personas the caller holds
+AFTERWARDS. Read such a row together with its `identity.persona.revoked` attributes (review finding PA-F11; accepted, not changed). Sign-in and token refresh happen in Keycloak; the platform records what it sees (first request of a token, `TokenExpired`
 401s, and the development token routes). **Sign-out has no backend route: it is a Keycloak event (its own event log), not recorded here.**
 
 | Category | Event types (attributes) |
 |---|---|
-| access | `access.authentication.failed` (method, route, suppressedCount), `access.authorization.denied` (method, route, permission, requiredKind, suppressedCount), `access.session.first-seen` |
+| access | `access.authentication.failed` (method, route, suppressedCount), `access.authorization.denied` (method, route, permission, requiredKind, suppressedCount), `access.session.first-seen` (route is the template or `[unmatched]`) |
 | platform | `platform.request.unaudited` (method, route, status, declaredType) |
 | auth | `auth.dev-token.issued` (userId, tenantId), `auth.tenant.switched` (tenantId) (Development only) |
 | projects | `projects.project.created/updated/archived/restored`, `projects.member.added` (userId, personaRoleId; **required**), `projects.member.removed` (userId) |
@@ -297,7 +320,7 @@ component). Sign-in and token refresh happen in Keycloak; the platform records w
 | llm | `llm.provider-key.set` (**required**), `llm.provider-key.deleted`, `llm.project-key.set` (**required**), `llm.project-key.deleted` (providerId only, never the value), `llm.provider-key.viewed`, `llm.project-key.viewed`, `llm.route.created` (routeKind), `llm.route.updated/deleted` (routeKind, routeKey), `llm.settings.updated` |
 | secrets | `secrets.health.viewed` |
 | artifacts | `artifacts.artifact.downloaded` (artifactId; **required**), `artifacts.settings.updated` |
-| assets | `assets.asset.upserted` (nameSha256, isSecret, createOnly), `assets.asset.deleted` (nameSha256): the name only as a digest, never a value |
+| assets | `assets.asset.upserted` (assetId or nameSha256, isSecret, createOnly), `assets.asset.deleted` (assetId or nameSha256), `runner.asset.secret-bound` (assetId; tenant and run typed; the Runner's service client; **required**): never a value |
 | runs | `runs.run.started`, `runs.run.cancelled`, `runs.run.rerun` (newRunId) |
 | queues | `queues.queue.created` (queueId), `queues.item.added`, `queues.item.requeued` (queueId, itemId) |
 | catalog | `catalog.agent.created/draft-saved/archived` (agentId), `catalog.agent.published` (agentVersionId), `catalog.agent.settings-updated`, `catalog.agent-template.used` (templateId, agentId), `catalog.tool.created/draft-saved/archived/unarchived` (toolId), `catalog.tool.published` (toolVersionId), `catalog.connector-definition.created/draft-saved/archived` (definitionId), `.version-published/version-deprecated/version-archived` (definitionVersionId), `.imported` (variant), `.import-accepted` (jobId, definitionId), `catalog.connection.created/updated` (variant, connectionId), `.draft-saved` (variant, connectionId, revisionId), `.revision-activated` (revisionId), `.draft-discarded`, `.archived` (connectionId) |
@@ -309,6 +332,17 @@ component). Sign-in and token refresh happen in Keycloak; the platform records w
 `[NotAudited]` (reviewed): connector import preview (nothing stored), Workflow Studio chat (suggestions only), canvas layout (cosmetic),
 and the four Studio comment routes (free text kept in the Studio's own comment trail).
 
+**Asset identity (PA-F09).** Asset rows carry the asset **id**: an edit and a create are looked up after the write, a delete before it. Only
+when no asset exists (a create refused before anything was stored) does the row carry `nameSha256`, the unsalted SHA-256 of the name. A
+dictionary can reverse a low-entropy name from that digest; asset names are not secrets and tenant Admins can list them anyway, so this
+remaining case is accepted.
+
+**Reason codes added in review cycle 1.** `REQUIRED_NOT_PREWRITTEN`: a `Required` route succeeded without writing its record before the
+effect (the forgotten required write): the middleware logs an Error and writes the record afterwards with this reason, so the gap is visible
+in the trail. `AUDIT_WRITE_FAILED`: a required write failed (the action answered 503 and applied nothing); the middleware queues a deferred
+Error row of the declared type with this reason, best effort, so the failure is in the trail once the store is back (coalesced per type and
+principal).
+
 **Replay (T10).** No audit record is written from orchestration code. `approvals.task.assigned` is written by the Platform API when the
 Runner's activity calls `POST /internal/v1/approval-tasks`; if DTF retries that activity, a second row can be written for the same task
 id (the route itself is idempotent per run and node). Read duplicates by `taskId`.
@@ -319,7 +353,12 @@ id (the route itself is idempotent per run and node). Read duplicates by `taskId
 add and role change (`projects.member.added`), LLM provider key set or replace (tenant and project), artifact download, audit CSV
 export. When such an action is then refused, a second record under the same ids follows (Denied or Error), as in WA-F12 above.
 Service account permission changes have no route today (seeded by migrations only). Asset secret values are never returned by any
-Platform API route (write-only); the Runner's binding of a secret asset is not audited yet (follow-up).
+Platform API route (write-only). **Secret asset reads (Runner, PA-F04):** the only read of a secret value is the Runner binding a secret
+Text asset into a run (`SqlAssetValueSource`, inside `ResolveAssetsActivity`, once per run before any node runs). It writes
+`runner.asset.secret-bound` (tenant, run, asset id; never the value or name) for every secret asset BEFORE the value is returned; when that
+write fails the lookup throws, the run ends with "Could not look up the assets" and no node receives the value. The record has no node id:
+the binding is one run-level snapshot. A `Required` route that forgets its pre-effect write is recorded with `REQUIRED_NOT_PREWRITTEN`
+(section 6a).
 **Best effort (written after the effect; a failure is logged, counted in `audit.write.failures`, and the answer is unchanged):** every
 other event and every denial.
 
@@ -375,7 +414,10 @@ ship to a SIEM, point a collector at that file, or replace the `audit` target wi
 * **CSV export:** `GET /api/v1/audit/events/export`, the same permission, tenant filter and filters; at most 10,000 rows, newest first
   (headers `X-Audit-Row-Cap` and `X-Audit-Truncated`); every cell quoted with doubled quotes, and a cell starting with `=`, `+`, `-`,
   `@`, tab or carriage return prefixed with `'`. The export writes `audit.exported` (row count, truncation, filter codes) **before**
-  returning; if that write fails the answer is 503 with no rows.
+  returning; if that write fails the answer is 503 with no rows. Its typed `ProjectId`, `RunId`, `WorkflowId` and `WorkflowVersionId`
+  columns stay empty (the filter ids are only in `filterProjectId`, `filterUserId`, `filterRunId`); `filterCategory` and `filterEventType`
+  are recorded only when they are identifier-safe tokens, otherwise as `invalid` (the same rule applies to `audit.read`). The cap is
+  `Audit:ExportRowCap` (default 10,000; a test host lowers it).
 * Filters: `category`, `eventType`, `from`, `to` (UTC), `clientId`, `userId`, `outcome`, `runId`, `projectId`, `principalType`
   (User, Service, Anonymous). Paging: newest first,
   `pageSize` 1 to **200** (a larger value is clamped), opaque numeric `cursor`; the response has `items` and `nextCursor`.
