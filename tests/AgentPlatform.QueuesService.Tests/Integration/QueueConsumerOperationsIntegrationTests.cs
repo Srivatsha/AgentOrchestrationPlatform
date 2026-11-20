@@ -1,6 +1,6 @@
 // File: QueueConsumerOperationsIntegrationTests.cs
 // Real-database proof of the consumer operations added by build-queue-consumer, against the real schema (no mock of the claim statement):
-//   - ClaimNextWithinLimitAsync never lets one consumer hold more InProgress items than its limit, even with many workers racing for one queue (threat note QC8, ledger C8);
+//   - ClaimNextWithinLimitAsync never lets one consumer hold more InProgress items than its limit, even with many workers racing for one queue, released together by a barrier over 20 rounds (threat note QC8, ledger C8);
 //   - the limit's boundary: the slot of a completed item is claimable again, a full consumer claims nothing;
 //   - ReleaseClaimAsync gives an item back to New WITHOUT consuming a retry, and only to the consumer that holds the claim;
 //   - the consumer is a SERVICE principal: svc.queues.consume is accepted for an account holding it, refused for one that does not, and the user path (queues.manage) is unchanged;
@@ -54,7 +54,11 @@ public sealed class QueueConsumerOperationsIntegrationTests
         return (int)(await command.ExecuteScalarAsync())!;
     }
 
-    /// <summary>Many workers racing for one queue with a limit of 2 claim exactly 2 items between them, and the database agrees.</summary>
+    /// <summary>
+    /// Many workers racing for one queue never claim more than the limit between them. Twenty rounds (limit 1 and 2 alternating), each on a FRESH queue with eight items: all eight consumers are
+    /// built first, then released at the same instant by a barrier, so the claims genuinely overlap (without the start barrier the first worker could finish before the next began, and the test
+    /// passed even with the application lock removed). Each round must claim exactly the limit, and the database must agree.
+    /// </summary>
     [Fact]
     public async Task ClaimWithinLimit_RacingWorkers_NeverExceedTheLimit()
     {
@@ -62,23 +66,34 @@ public sealed class QueueConsumerOperationsIntegrationTests
         await connection.OpenAsync();
         var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT LimitRace {Guid.NewGuid():N}");
         var accountId = Guid.NewGuid();
-        var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Limit Race Queue {Guid.NewGuid():N}");
-        for (var i = 0; i < 8; i++)
+        const int workers = 8;
+        const int rounds = 20;
+
+        for (var round = 0; round < rounds; round++)
         {
-            await TestSupport.SeedQueueItemAsync(connection, queueId);
+            var limit = (round % 2) + 1;
+            var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Limit Race Queue {Guid.NewGuid():N}");
+            for (var i = 0; i < workers; i++)
+            {
+                await TestSupport.SeedQueueItemAsync(connection, queueId);
+            }
+
+            var triggerLikeConsumerId = Guid.NewGuid();
+            var consumers = Enumerable.Range(0, workers)
+                .Select(_ => Consumer(tenantId, accountId, new FakePermissionChecker { GrantAll = false }, new FakeServiceChecker(accountId)))
+                .ToArray();
+            using var barrier = new Barrier(workers);
+            var attempts = consumers.Select(consumer => Task.Factory.StartNew(async () =>
+            {
+                barrier.SignalAndWait();
+                return await consumer.ClaimNextWithinLimitAsync(queueId, triggerLikeConsumerId, tenantId, maxInProgress: limit);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap()).ToArray();
+            var results = await Task.WhenAll(attempts);
+
+            Assert.True(results.Count(r => r is not null) == limit, $"round {round}: limit {limit} but {results.Count(r => r is not null)} claims were granted");
+            Assert.Equal(limit, results.Where(r => r is not null).Select(r => r!.ItemId).Distinct().Count());
+            Assert.Equal(limit, await InProgressCountAsync(connection, queueId, triggerLikeConsumerId));
         }
-
-        var triggerLikeConsumerId = Guid.NewGuid();
-        var attempts = Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
-        {
-            var consumer = Consumer(tenantId, accountId, new FakePermissionChecker { GrantAll = false }, new FakeServiceChecker(accountId));
-            return await consumer.ClaimNextWithinLimitAsync(queueId, triggerLikeConsumerId, tenantId, maxInProgress: 2);
-        })).ToArray();
-        var results = await Task.WhenAll(attempts);
-
-        Assert.Equal(2, results.Count(r => r is not null));
-        Assert.Equal(2, results.Where(r => r is not null).Select(r => r!.ItemId).Distinct().Count());
-        Assert.Equal(2, await InProgressCountAsync(connection, queueId, triggerLikeConsumerId));
     }
 
     /// <summary>At the boundary: a full consumer claims nothing; completing an item frees exactly one slot.</summary>
