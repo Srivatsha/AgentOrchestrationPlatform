@@ -126,10 +126,27 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
 
                 // C25, C26: a definition tool is published only while its definition version is usable and its connection is unchanged.
                 var isBrowserTool = ConnectorOperationRule.IsBrowser(version.ConnectorType, version.ConnectorOperationKey);
-                if (isBrowserTool && (version.Pin is null || !BrowserToolRules.SecureRefMatchesScope(version.FixedParametersJson, version.CredentialScopeName)))
+                if (isBrowserTool && version.Pin is null)
                 {
-                    // BE-C01 and BE-C18: no pinned connection is the same answer as a missing one; a secure reference to another scope never publishes.
-                    throw new AgentCatalogValidationException(version.Pin is null ? "DEFINITION_PIN_INVALID" : BrowserToolRules.ScopeMismatchCode, version.Pin is null ? "The definition version, connection or operation was not found, or does not match each other." : "The secure reference must name the credential scope of the tool's connection.");
+                    // BE-C01: no pinned connection is the same answer as a missing one.
+                    throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", "The definition version, connection or operation was not found, or does not match each other.");
+                }
+
+                if (isBrowserTool && BrowserToolRules.SecureRefProblem(version.FixedParametersJson, version.CredentialScopeName) is { } secureProblem)
+                {
+                    // BE-C18 (asset model): a stored tool that still names a credential scope never publishes ("pick a Credential asset"); the asset itself is checked by the store.
+                    throw new AgentCatalogValidationException(secureProblem, secureProblem switch
+                    {
+                        BrowserToolRules.AssetRequiredCode => BrowserToolRules.AssetRequiredMessage,
+                        BrowserToolRules.ScopeMismatchCode => BrowserToolRules.ScopeMismatchMessage,
+                        _ => "The fixed secure reference is not valid.",
+                    });
+                }
+
+                if (isBrowserTool && version.SecureTextAssetRefusalCode is { } assetRefusal)
+                {
+                    // Deliverable 4: the Credential asset is re-checked under the publish lock (it may have been deleted, retyped or repointed since the draft was saved).
+                    throw new AgentCatalogValidationException(assetRefusal, assetRefusal == BrowserToolRules.ScopeMismatchCode ? BrowserToolRules.ScopeMismatchMessage : BrowserToolRules.AssetNotFoundMessage);
                 }
 
                 if (version.IsDefinitionBacked && (version.Pin is null || (!isBrowserTool && !string.Equals(version.ConnectorOperationKey, ConnectorOperationRule.HttpApiDefinitionOperationKey, StringComparison.Ordinal))))

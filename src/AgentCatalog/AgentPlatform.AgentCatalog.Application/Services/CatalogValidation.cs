@@ -326,7 +326,7 @@ public sealed class CatalogValidation
             // S5: fixed values reach a URL, so they get the same secret scan as the schema and the config (a masked path only, never the value).
             if (pin.FixedParametersJson is { } fixedJson)
             {
-                CheckNoSecrets(BrowserToolRules.WithoutSecureRef(fixedJson), "fixedParameters", errors); // BE-C29 (the secure reference holds a scope NAME, never a value)
+                CheckNoSecrets(BrowserToolRules.WithoutSecureRef(fixedJson), "fixedParameters", errors); // BE-C29 (the secure reference holds a Credential asset NAME, never a value)
             }
         }
 

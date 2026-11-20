@@ -4,7 +4,10 @@
 // is left for the model:
 //   * a fixed name must be a declared top-level property of the operation's catalog input schema (so a name no operation declares, and therefore any secure reference outside
 //     type_into, is refused: BE-C28);
-//   * secureTextRef is accepted only fixed, only as {credentialScope, field}, and its scope must equal the connection's pinned credential scope (BE-C18, SECURE_TEXT_SCOPE_MISMATCH);
+//   * secureTextRef is accepted only fixed, only as {credentialAsset, field} (build-destination-simplification deliverable 4, owner: like UiPath credential assets): it names a
+//     Credential ASSET (a pointer to a vault scope, never a stored secret). The retired shape {credentialScope} is refused SECURE_TEXT_ASSET_REQUIRED with a "pick a Credential asset"
+//     message (stored tools that still carry it are refused at publish and at run time; they are not mapped). Whether the asset exists, is a Credential asset, is reachable in the
+//     tool's project and points at the connection's credential pair is checked by the store against assets.Assets (SECURE_TEXT_ASSET_NOT_FOUND, SECURE_TEXT_SCOPE_MISMATCH);
 //     when it is fixed the model also loses the `text` property (nothing typed comes from the model, T17a);
 //   * a fixed url must not carry user information (BE-C29); literal secrets in the other values are caught by the shared SecretLikeContent scan the caller already runs;
 //   * the derived schema is closed (additionalProperties false) and lists what the model may still supply, in the catalog's own order.
@@ -16,7 +19,7 @@ using System.Text.Json.Nodes;
 namespace AgentPlatform.AgentCatalog.Domain.Rules;
 
 /// <summary>The outcome of checking a browser tool's fixed parameters.</summary>
-/// <param name="Code">A stable code (FIXED_PARAMETERS_INVALID or SECURE_TEXT_SCOPE_MISMATCH), or null when valid.</param>
+/// <param name="Code">A stable code (FIXED_PARAMETERS_INVALID, SECURE_TEXT_ASSET_REQUIRED or SECURE_TEXT_SCOPE_MISMATCH), or null when valid.</param>
 /// <param name="Message">Fixed explanatory text (never a submitted value), or null when valid.</param>
 /// <param name="FixedNames">The names that are fixed (empty when none or invalid).</param>
 public sealed record BrowserFixedParametersResult(string? Code, string? Message, IReadOnlySet<string> FixedNames)
@@ -31,8 +34,26 @@ public static class BrowserToolRules
     /// <summary>The name of the secure reference property of type_into.</summary>
     public const string SecureTextRefName = "secureTextRef";
 
-    /// <summary>The code of a secure reference whose scope is not the connection's pinned scope.</summary>
+    /// <summary>The code of a secure reference whose Credential asset does not point at the connection's pinned credential pair (or a connection without a credential).</summary>
     public const string ScopeMismatchCode = "SECURE_TEXT_SCOPE_MISMATCH";
+
+    /// <summary>The code of a secure reference in the retired shape (a credential scope name instead of a Credential asset).</summary>
+    public const string AssetRequiredCode = "SECURE_TEXT_ASSET_REQUIRED";
+
+    /// <summary>The code of a Credential asset that is missing, in another project, or not a Credential asset (one answer, no oracle).</summary>
+    public const string AssetNotFoundCode = "SECURE_TEXT_ASSET_NOT_FOUND";
+
+    /// <summary>The message of <see cref="AssetRequiredCode"/>.</summary>
+    public const string AssetRequiredMessage = "Secure text now types a Credential asset: pick a Credential asset for this step (the credential scope field is no longer used).";
+
+    /// <summary>The message of <see cref="AssetNotFoundCode"/>.</summary>
+    public const string AssetNotFoundMessage = "The Credential asset was not found in this tool's project or the shared assets, or it is not a Credential asset.";
+
+    /// <summary>The message of <see cref="ScopeMismatchCode"/>.</summary>
+    public const string ScopeMismatchMessage = "The Credential asset must point at the credential of the tool's connection (the same target type and scope).";
+
+    /// <summary>The longest asset name (assets.Assets.Name is NVARCHAR(200)).</summary>
+    public const int MaxAssetNameLength = 200;
 
     /// <summary>Checks a tool's fixed parameters against the operation's catalog input schema and the connection's pinned scope.</summary>
     /// <param name="operationKey">The operation key (one of the 24).</param>
@@ -44,7 +65,8 @@ public static class BrowserToolRules
     /// Steps:
     /// 1. The text must parse (depth 8) to an object whose names are declared top-level properties of the operation's schema.
     /// 2. url values must be absolute and carry no user information.
-    /// 3. secureTextRef: only on type_into, an object with credentialScope (string) and an optional field (username or password), the scope equal to the connection's, and no fixed text beside it.
+    /// 3. secureTextRef: only on type_into, an object with credentialAsset (an asset name) and an optional field (username or password), no fixed text beside it, and a connection that
+    ///    has a credential; the retired credentialScope shape is SECURE_TEXT_ASSET_REQUIRED. The asset itself is checked by the store (it needs the database).
     /// </remarks>
     public static BrowserFixedParametersResult ValidateFixed(string operationKey, string fixedParametersJson, string? connectionScopeName, string operationInputSchemaJson)
     {
@@ -147,34 +169,90 @@ public static class BrowserToolRules
         return derived.ToJsonString();
     }
 
-    /// <summary>Tells whether the fixed secure reference (when there is one) names exactly the given scope (the publish-time repeat of BE-C18).</summary>
+    /// <summary>The publish-time repeat of BE-C18 over a stored version: the shape of the fixed secure reference, when there is one.</summary>
     /// <param name="fixedParametersJson">The fixed values text, or null.</param>
     /// <param name="scopeName">The tool version's pinned credential scope, or null.</param>
-    /// <returns>True when there is no secure reference, or its scope equals <paramref name="scopeName"/>.</returns>
-    public static bool SecureRefMatchesScope(string? fixedParametersJson, string? scopeName)
+    /// <returns>Null when there is no secure reference or it is a well-formed asset reference over a connection with a credential; else a code (SECURE_TEXT_ASSET_REQUIRED for the
+    /// retired scope shape, SECURE_TEXT_SCOPE_MISMATCH when the pin has no credential, FIXED_PARAMETERS_INVALID for anything else).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. No fixed values, or no secureTextRef among them: null.
+    /// 2. Otherwise apply the same shape check as a save (CheckSecureRef) and return its code.
+    /// </remarks>
+    public static string? SecureRefProblem(string? fixedParametersJson, string? scopeName)
     {
         if (fixedParametersJson is null)
         {
-            return true;
+            return null;
         }
 
         try
         {
             if (JsonNode.Parse(fixedParametersJson, null, new JsonDocumentOptions { MaxDepth = 8 }) is JsonObject obj && obj[SecureTextRefName] is { } reference)
             {
-                var scope = reference is JsonObject o && o["credentialScope"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
-                return scope is not null && scopeName is not null && string.Equals(scope, scopeName, StringComparison.Ordinal);
+                return CheckSecureRef("type_into", reference, scopeName, new HashSet<string>(StringComparer.Ordinal))?.Code;
             }
         }
         catch (JsonException)
         {
+            return "FIXED_PARAMETERS_INVALID";
+        }
+
+        return null;
+    }
+
+    /// <summary>Reads the Credential asset name of the fixed secure reference, when there is a well-formed one.</summary>
+    /// <param name="fixedParametersJson">The fixed values text, or null.</param>
+    /// <param name="assetName">The asset name (exact, as stored).</param>
+    /// <returns>True when the fixed values carry secureTextRef.credentialAsset as a non-blank string of at most 200 characters.</returns>
+    public static bool TryGetCredentialAssetName(string? fixedParametersJson, out string assetName)
+    {
+        assetName = string.Empty;
+        if (fixedParametersJson is null)
+        {
             return false;
         }
 
-        return true;
+        try
+        {
+            if (JsonNode.Parse(fixedParametersJson, null, new JsonDocumentOptions { MaxDepth = 8 }) is JsonObject obj
+                && obj[SecureTextRefName] is JsonObject reference && reference["credentialAsset"] is JsonValue value && value.TryGetValue<string>(out var text) && IsAssetName(text))
+            {
+                assetName = text;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+            // not a reference
+        }
+
+        return false;
     }
 
-    /// <summary>Returns the fixed JSON without the secure reference, for the literal-secret scan (the reference holds a scope NAME and the word "password", never a value).</summary>
+    /// <summary>Decides the store's asset check from what it read about the named asset (the pure half of SECURE_TEXT_ASSET_NOT_FOUND and SECURE_TEXT_SCOPE_MISMATCH).</summary>
+    /// <param name="found">True when an asset with the name exists in the tool's project or the shared (tenant) assets; the project row wins.</param>
+    /// <param name="isCredential">True when the winning row is a Credential asset.</param>
+    /// <param name="assetTargetType">The winning asset's credential target type.</param>
+    /// <param name="assetScopeName">The winning asset's credential scope name.</param>
+    /// <param name="pinnedTargetType">The connection's Active revision target type (the tool's pinned pair).</param>
+    /// <param name="pinnedScopeName">The connection's Active revision scope name.</param>
+    /// <returns>Null when acceptable; else AssetNotFoundCode (missing, other project, not Credential: one answer) or ScopeMismatchCode.</returns>
+    public static string? DecideAsset(bool found, bool isCredential, string? assetTargetType, string? assetScopeName, string? pinnedTargetType, string? pinnedScopeName)
+    {
+        if (!found || !isCredential || string.IsNullOrEmpty(assetTargetType) || string.IsNullOrEmpty(assetScopeName))
+        {
+            return AssetNotFoundCode;
+        }
+
+        return pinnedTargetType is not null && pinnedScopeName is not null
+            && string.Equals(assetTargetType, pinnedTargetType, StringComparison.Ordinal)
+            && string.Equals(assetScopeName, pinnedScopeName, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : ScopeMismatchCode;
+    }
+
+    /// <summary>Returns the fixed JSON without the secure reference, for the literal-secret scan (the reference holds a Credential asset NAME and the word "password", never a value).</summary>
     /// <param name="fixedParametersJson">The fixed values text.</param>
     /// <returns>The text without secureTextRef; the input when it does not parse as an object.</returns>
     public static string WithoutSecureRef(string fixedParametersJson)
@@ -195,7 +273,14 @@ public static class BrowserToolRules
         return fixedParametersJson;
     }
 
-    /// <summary>Checks the fixed secure reference.</summary>
+    /// <summary>Checks the fixed secure reference's shape.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Only type_into, only an object.
+    /// 2. The retired credentialScope key is SECURE_TEXT_ASSET_REQUIRED (whatever else is there); any key other than credentialAsset and field is invalid.
+    /// 3. credentialAsset must be a non-blank asset name of at most 200 characters without control characters (else SECURE_TEXT_ASSET_REQUIRED: nothing usable was picked).
+    /// 4. The connection must have a credential (else SECURE_TEXT_SCOPE_MISMATCH); field, when present, is username or password.
+    /// </remarks>
     private static BrowserFixedParametersResult? CheckSecureRef(string operationKey, JsonNode value, string? connectionScopeName, IReadOnlySet<string> none)
     {
         if (!string.Equals(operationKey, "type_into", StringComparison.Ordinal) || value is not JsonObject reference)
@@ -203,18 +288,28 @@ public static class BrowserToolRules
             return Invalid("A secure reference is accepted only by type_into, as an object.", none);
         }
 
+        if (reference.ContainsKey("credentialScope"))
+        {
+            return new BrowserFixedParametersResult(AssetRequiredCode, AssetRequiredMessage, none);
+        }
+
         foreach (var (name, _) in reference)
         {
-            if (name is not ("credentialScope" or "field"))
+            if (name is not ("credentialAsset" or "field"))
             {
-                return Invalid("A secure reference holds only credentialScope and field.", none);
+                return Invalid("A secure reference holds only credentialAsset and field.", none);
             }
         }
 
-        var scope = reference["credentialScope"] is JsonValue s && s.TryGetValue<string>(out var text) ? text : null;
-        if (string.IsNullOrWhiteSpace(scope) || connectionScopeName is null || !string.Equals(scope, connectionScopeName, StringComparison.Ordinal))
+        var asset = reference["credentialAsset"] is JsonValue s && s.TryGetValue<string>(out var text) ? text : null;
+        if (!IsAssetName(asset))
         {
-            return new BrowserFixedParametersResult(ScopeMismatchCode, "The secure reference must name the credential scope of the tool's connection.", none);
+            return new BrowserFixedParametersResult(AssetRequiredCode, AssetRequiredMessage, none);
+        }
+
+        if (string.IsNullOrEmpty(connectionScopeName))
+        {
+            return new BrowserFixedParametersResult(ScopeMismatchCode, ScopeMismatchMessage, none);
         }
 
         if (reference["field"] is { } field && !(field is JsonValue f && f.TryGetValue<string>(out var fieldText) && fieldText is "username" or "password"))
@@ -224,6 +319,10 @@ public static class BrowserToolRules
 
         return null;
     }
+
+    /// <summary>True for a usable asset name: not blank, at most 200 characters, no control characters.</summary>
+    private static bool IsAssetName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && name.Length <= MaxAssetNameLength && !name.Any(char.IsControl);
 
     /// <summary>True for an absolute http(s) URL string with no user information.</summary>
     private static bool IsPlainUrl(JsonNode value) =>

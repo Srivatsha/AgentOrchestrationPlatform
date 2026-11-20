@@ -9,6 +9,9 @@
 // operation is 400 with the problem member code = OPERATION_NOT_AVAILABLE, at draft save and at publish. A version read shows the key,
 // effectiveOperationKey (null key means the connector default, request for HttpApi) and operationStatus (Available or Planned).
 // List and read withhold the project NAME of a tool whose project the caller cannot reach (security review, build-library-console).
+// Browser secure text (build-destination-simplification deliverable 4): fixedParameters.secureTextRef = { credentialAsset, field } names a Credential asset looked up in the tool's
+// project or the shared assets; saving or publishing such a tool needs access to the tool's project (IProjectAccessPolicy through CallerProjectAccess), else the same 404.
+// Codes (400, problem member code): SECURE_TEXT_ASSET_REQUIRED (the retired credentialScope shape), SECURE_TEXT_ASSET_NOT_FOUND, SECURE_TEXT_SCOPE_MISMATCH.
 
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WebApiGateway.Api.Audit;
@@ -190,6 +193,16 @@ public sealed class ToolsController : CatalogControllerBase
             throw new AgentCatalogValidationException("SideEffect must be 'ReadOnly' or 'Write'.");
         }
 
+        if (request.FixedParameters is { ValueKind: System.Text.Json.JsonValueKind.Object } fixedValues && HasSecureTextRef(fixedValues.GetRawText()))
+        {
+            // Deliverable 4 (Credential asset): the asset is looked up in the tool's project, so the caller must reach that project (IProjectAccessPolicy); otherwise the same 404.
+            var detail = await _reader.GetToolAsync(_tenant.Current.Value, toolId, cancellationToken).ConfigureAwait(false);
+            if (detail is null || !await _projectAccess.CanAccessAsync(detail.Tool.ProjectId, cancellationToken).ConfigureAwait(false))
+            {
+                return NotFoundProblem();
+            }
+        }
+
         var toolVersionId = await _writer.SaveDraftVersionAsync(
             toolId,
             new ToolDraft(
@@ -269,7 +282,35 @@ public sealed class ToolsController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishTool)]
     public Task<IActionResult> Publish(Guid toolVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
+        var version = (await _reader.GetVersionsAsync(_tenant.Current.Value, new[] { toolVersionId }, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
+        if (version is not null && HasSecureTextRef(version.FixedParametersJson) && !await _projectAccess.CanAccessAsync(version.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem(); // deliverable 4: a secure text tool of a project the caller cannot reach is the same 404 as a missing one
+        }
+
         await _writer.PublishVersionAsync(toolVersionId, ReadIfMatchToken(), cancellationToken).ConfigureAwait(false);
         return NoContent();
     });
+
+    /// <summary>Tells whether fixed parameters carry a secure text reference (a Credential asset, or the retired scope shape).</summary>
+    /// <param name="fixedParametersJson">The fixed values text, or null.</param>
+    /// <returns>True when the text is a JSON object with a secureTextRef member; false otherwise (including text that does not parse, which the writer refuses on its own).</returns>
+    private static bool HasSecureTextRef(string? fixedParametersJson)
+    {
+        if (string.IsNullOrEmpty(fixedParametersJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(fixedParametersJson, new System.Text.Json.JsonDocumentOptions { MaxDepth = 8 });
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty(AgentPlatform.AgentCatalog.Domain.Rules.BrowserToolRules.SecureTextRefName, out _);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
 }
