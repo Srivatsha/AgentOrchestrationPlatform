@@ -121,7 +121,7 @@ function FieldRowView({ row: r, ctx, nested }: { row: FieldRow; ctx: RowContext;
   const setValues = (next: readonly string[]) => patch(r.key, { enumValues: next.length > 0 ? next : null });
   const summary = [...rules, ...(kept.length > 0 ? ['kept as written'] : [])];
   return (
-    <li className={`flex flex-col gap-2 rounded-md border border-line bg-surface p-3 ${nested ? 'bg-surface-2' : ''}`} data-testid={`${idPrefix}-row`}>
+    <li className={`flex flex-col gap-2 rounded-md border border-line p-3 ${nested ? 'bg-bg' : 'bg-surface-2'}`} data-testid={`${idPrefix}-row`}>
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-32 flex-1">
           <label className="field-label" htmlFor={id('n')}>
@@ -190,7 +190,7 @@ function FieldRowView({ row: r, ctx, nested }: { row: FieldRow; ctx: RowContext;
         <input id={id('d')} className={CELL} value={r.description} disabled={disabled} onChange={(e: ChangeEvent<HTMLInputElement>) => patch(r.key, { description: e.target.value })} />
       </div>
 
-      <details className="rounded-sm border border-line bg-surface" open={rules.length > 0 ? true : undefined}>
+      <details className="rounded-sm border border-line bg-bg" open={rules.length > 0 ? true : undefined}>
         <summary className="cursor-pointer select-none px-2 py-1 text-xs font-medium text-ink-soft">
           More options{summary.length > 0 ? `: ${summary.join(', ')}` : ''}
         </summary>
@@ -445,7 +445,7 @@ export function SchemaEditor({ label, value, onChange, disabled = false, require
             </div>
           )}
           {(rows.length > 0 || root.title !== '' || rootKept.length > 0) && (
-            <details className="rounded-sm border border-line bg-surface" data-testid={`${idPrefix}-settings`}>
+            <details className="rounded-sm border border-line bg-bg" data-testid={`${idPrefix}-settings`}>
               <summary className="cursor-pointer select-none px-2 py-1 text-xs font-medium text-ink-soft">Schema settings</summary>
               <div className="flex flex-col gap-2 px-2 pb-2 pt-1">
                 <div>
