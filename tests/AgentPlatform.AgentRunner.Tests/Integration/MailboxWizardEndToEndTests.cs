@@ -209,6 +209,10 @@ public sealed class MailboxWizardEndToEndTests
             services.AddAgentRunnerInfrastructureCore(configuration, "Development");
             services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
             services.AddRunnerAuditing();
+
+            // The Platform API half of this test (IntakeService) writes connectors.test.requested (EI-R04); the Platform API host registers that type with its wizard
+            // audit types, so this test registers the same definition for the IntakeService it composes here.
+            services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, PlatformApiTestRequestedType>();
             services.AddSingleton<ConnectorCatalogRegistrationHostedService>();
             provider = services.BuildServiceProvider();
 
@@ -372,6 +376,23 @@ public sealed class MailboxWizardEndToEndTests
             _inner.MarkFailedAndPauseAsync(messageId, tenantId, intakeId, reason, cancellationToken);
 
         public Task DeferAsync(Guid messageId, TimeSpan delay, bool countAttempt, CancellationToken cancellationToken) => _inner.DeferAsync(messageId, delay, countAttempt, cancellationToken);
+    }
+
+    /// <summary>The connectors.test.requested definition as the Platform API host registers it (ConnectionWizardAuditEventTypes), for the IntakeService composed in this test.</summary>
+    private sealed class PlatformApiTestRequestedType : AgentPlatform.Audit.Domain.IAuditEventTypeProvider
+    {
+        public IEnumerable<AgentPlatform.Audit.Domain.AuditEventTypeDefinition> Definitions { get; } = new[]
+        {
+            AgentPlatform.Audit.Domain.AuditEventTypeDefinition.Of(
+                AgentPlatform.EmailIntake.Application.IntakeAuditEvents.TestRequested,
+                AgentPlatform.EmailIntake.Application.IntakeAuditEvents.ConnectorsCategory,
+                AgentPlatform.Audit.Domain.AuditAttributeSpec.Identifier("connectionId", loggable: true),
+                AgentPlatform.Audit.Domain.AuditAttributeSpec.Identifier("revisionId", loggable: true),
+                AgentPlatform.Audit.Domain.AuditAttributeSpec.Identifier("testId", loggable: true),
+                AgentPlatform.Audit.Domain.AuditAttributeSpec.Text("kind", 20, loggable: true),
+                AgentPlatform.Audit.Domain.AuditAttributeSpec.Text("revisionState", 10, loggable: true),
+                AgentPlatform.Audit.Domain.AuditAttributeSpec.Text("expectedCredentialMode", 30, loggable: true)),
+        };
     }
 
     /// <summary>The dispatcher's run starter; a queue target never starts a run.</summary>
