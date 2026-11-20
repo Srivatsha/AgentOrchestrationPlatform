@@ -3,18 +3,21 @@
  * Component tests for the Triggers panel (moved with it from Studio's drawer to the release page's
  * Triggers tab, previously part of runAndTriggers.test.tsx): the webhook secret is shown once and
  * dropped on dismiss, schedules are validated before any call, triggers enable/disable, and a server
- * refusal is shown. The client is a fake; the HTTP layer is covered by the Registry suites.
+ * refusal is shown. Queue triggers (build-queue-consumer): create with the project's queue picker, the server's
+ * concurrency 400 shown, concurrency change, and delete (every type) only after a confirmation. The client is a fake; the HTTP layer is covered by the Registry suites.
  */
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ITriggersClient, TriggerDto } from '@/features/studio/api/triggersClient';
+import type { IQueueClient, WorkQueueSummary } from '@/shared/api/IQueueClient';
+import { ApiError } from '@/shared/api/errors';
 import { TriggersPanel } from './TriggersPanel';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
 
 /** Renders the panel for a user holding the given permission codes. */
-function renderPanel(client: ITriggersClient, perms: string[] = [PERMISSIONS.workflowsAuthor]) {
-  return render(<AuthContextTestHarness session={null} permissions={perms}><TriggersPanel workflowId="wf" client={client} onClose={() => {}} /></AuthContextTestHarness>);
+function renderPanel(client: ITriggersClient, perms: string[] = [PERMISSIONS.workflowsAuthor], queueClient?: IQueueClient) {
+  return render(<AuthContextTestHarness session={null} permissions={perms}><TriggersPanel workflowId="wf" client={client} onClose={() => {}} projectId="p1" queueClient={queueClient} /></AuthContextTestHarness>);
 }
 
 describe('TriggersPanel', () => {
@@ -42,6 +45,18 @@ describe('TriggersPanel', () => {
         const t: TriggerDto = { triggerId: 't-hook', workflowId: 'wf', triggerType: 'Webhook', isEnabled: true, cronExpression: null, nextFireUtc: null, lastFiredUtc: null };
         list = [...list, t];
         return { trigger: t, webhookSecret: 'ONE-TIME-SECRET' };
+      }),
+      createQueue: vi.fn(async (_w, queueId, maxConcurrency) => {
+        const t: TriggerDto = { triggerId: 't-q', workflowId: 'wf', triggerType: 'Queue', isEnabled: true, cronExpression: null, nextFireUtc: null, lastFiredUtc: null, queueId, maxConcurrency };
+        list = [...list, t];
+        return { trigger: t, webhookSecret: null };
+      }),
+      setMaxConcurrency: vi.fn(async (_w, id, maxConcurrency) => {
+        list = list.map((t) => (t.triggerId === id ? { ...t, maxConcurrency } : t));
+        return list.find((t) => t.triggerId === id)!;
+      }),
+      remove: vi.fn(async (_w, id) => {
+        list = list.filter((t) => t.triggerId !== id);
       }),
       setEnabled: vi.fn(async (_w, id, enabled) => {
         list = list.map((t) => (t.triggerId === id ? { ...t, isEnabled: enabled } : t));
@@ -107,5 +122,80 @@ describe('TriggersPanel', () => {
     expect(screen.getByTestId('triggers-read-only')).toBeTruthy();
     expect(screen.queryByTestId('add-webhook')).toBeNull();
     expect(screen.queryByTestId('add-schedule')).toBeNull();
+  });
+
+  const queues: WorkQueueSummary[] = [
+    { queueId: 'q-1', name: 'Invoices', projectId: 'p1', maxRetries: 2, createdAt: '2026-11-01T00:00:00Z', newCount: 0, inProgressCount: 0, successfulCount: 0, failedCount: 0, abandonedCount: 0 },
+  ];
+  const fakeQueues = (): IQueueClient => ({ listQueues: vi.fn(async () => queues), createQueue: vi.fn(), listItems: vi.fn(), requeueItem: vi.fn(), addItem: vi.fn() }) as unknown as IQueueClient;
+  const queueTrigger: TriggerDto = { triggerId: 't-q', workflowId: 'wf', triggerType: 'Queue', isEnabled: true, cronExpression: null, nextFireUtc: null, lastFiredUtc: null, queueId: 'q-1', maxConcurrency: 2 };
+
+  it('creates a Queue trigger from the project queue picker with the chosen concurrency', async () => {
+    const client = fakeTriggers();
+    const queueClient = fakeQueues();
+    renderPanel(client, [PERMISSIONS.workflowsAuthor], queueClient);
+    await waitFor(() => expect(queueClient.listQueues).toHaveBeenCalledWith('p1'));
+    await screen.findByRole('option', { name: 'Invoices' });
+    fireEvent.change(screen.getByTestId('queue-picker'), { target: { value: 'q-1' } });
+    fireEvent.change(screen.getByTestId('queue-concurrency'), { target: { value: '3' } });
+    fireEvent.click(screen.getByTestId('add-queue'));
+    await waitFor(() => expect(client.createQueue).toHaveBeenCalledWith('wf', 'q-1', 3));
+    const row = await screen.findByTestId('trigger-t-q');
+    expect(row.textContent).toMatch(/Queue: Invoices/);
+    expect(screen.getByTestId('concurrency-t-q').textContent).toBe('3');
+  });
+
+  it('asks for a queue before calling the server', async () => {
+    const client = fakeTriggers();
+    renderPanel(client, [PERMISSIONS.workflowsAuthor], fakeQueues());
+    fireEvent.click(await screen.findByTestId('add-queue'));
+    expect(screen.getByTestId('queue-form-error').textContent).toMatch(/Pick a queue/);
+    expect(client.createQueue).not.toHaveBeenCalled();
+  });
+
+  it('shows the server message when the concurrency is above the tenant ceiling', async () => {
+    const client = fakeTriggers();
+    client.createQueue = vi.fn(async () => {
+      throw new ApiError('maxConcurrency cannot be more than 5 for this tenant.', 400, 'validation');
+    });
+    renderPanel(client, [PERMISSIONS.workflowsAuthor], fakeQueues());
+    await screen.findByRole('option', { name: 'Invoices' });
+    fireEvent.change(screen.getByTestId('queue-picker'), { target: { value: 'q-1' } });
+    fireEvent.change(screen.getByTestId('queue-concurrency'), { target: { value: '50' } });
+    fireEvent.click(screen.getByTestId('add-queue'));
+    expect((await screen.findByTestId('triggers-error')).textContent).toBe('maxConcurrency cannot be more than 5 for this tenant.');
+  });
+
+  it('changes the concurrency of a Queue trigger', async () => {
+    const client = fakeTriggers([queueTrigger]);
+    renderPanel(client, [PERMISSIONS.workflowsAuthor], fakeQueues());
+    fireEvent.change(await screen.findByTestId('concurrency-input-t-q'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('save-concurrency-t-q'));
+    await waitFor(() => expect(client.setMaxConcurrency).toHaveBeenCalledWith('wf', 't-q', 4));
+    await waitFor(() => expect(screen.getByTestId('concurrency-t-q').textContent).toBe('4'));
+  });
+
+  it('asks for confirmation before deleting, and deletes only on confirm', async () => {
+    const client = fakeTriggers([cron]);
+    renderPanel(client);
+    fireEvent.click(await screen.findByTestId('delete-t-cron'));
+    expect(client.remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(client.remove).not.toHaveBeenCalled();
+    expect(screen.getByTestId('trigger-t-cron')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('delete-t-cron'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(client.remove).toHaveBeenCalledWith('wf', 't-cron'));
+    await waitFor(() => expect(screen.queryByTestId('trigger-t-cron')).toBeNull());
+  });
+
+  it('hides Delete and the concurrency editor without the author permission', async () => {
+    renderPanel(fakeTriggers([cron, queueTrigger]), [PERMISSIONS.workflowsView], fakeQueues());
+    await screen.findByTestId('trigger-t-q');
+    expect(screen.queryByTestId('delete-t-cron')).toBeNull();
+    expect(screen.queryByTestId('concurrency-input-t-q')).toBeNull();
+    expect(screen.queryByTestId('add-queue')).toBeNull();
+    expect(screen.getByTestId('concurrency-t-q').textContent).toBe('2');
   });
 });

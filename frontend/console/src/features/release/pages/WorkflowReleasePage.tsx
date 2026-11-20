@@ -63,7 +63,7 @@ type Header = { readonly kind: 'loading' } | { readonly kind: 'ready'; readonly 
 export function WorkflowReleasePage() {
   const { workflowId = '' } = useParams<{ workflowId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { workflowDefinitionClient, versionsClient, promotionClient, triggersClient } = useClients();
+  const { workflowDefinitionClient, versionsClient, promotionClient, triggersClient, queueClient } = useClients();
   const canPromote = useCanPromote();
   const [header, setHeader] = useState<Header>({ kind: 'loading' });
   const [refreshKey, setRefreshKey] = useState<string | null>(null);
@@ -199,7 +199,7 @@ export function WorkflowReleasePage() {
             canPromote={canPromote}
           />
         )}
-        {tab === 'triggers' && <TriggersPanel workflowId={workflow.workflowId} client={triggersClient} />}
+        {tab === 'triggers' && <TriggersPanel workflowId={workflow.workflowId} client={triggersClient} projectId={workflow.projectId} queueClient={queueClient} />}
           </>
         )}
       </Tabs>

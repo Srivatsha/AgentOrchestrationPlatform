@@ -32,6 +32,10 @@ export interface QueueItemSummary {
   startedAt: string | null;
   endedAt: string | null;
   exceptionMessage: string | null;
+  /** The run of the item's most recent attempt (build-queue-consumer), or null when no run was started. Optional for older servers. */
+  lastRunId?: string | null;
+  /** How many runs have been started for the item in total. */
+  runAttempts?: number;
 }
 
 /** One page of a queue's items, matching the Gateway's paged envelope. `totalCount` honors the status filter. */
