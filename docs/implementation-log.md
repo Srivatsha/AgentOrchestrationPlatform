@@ -9,6 +9,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-20: Queue consumer, revision cycle 2 (branch `feat/queue-consumer`, not merged to master; chunk `build-queue-consumer`)
+Security re-review follow-ups (threat note section 10b).
+- **Item writes tied to the claim:** new `IQueueConsumerOperations.CompleteClaimAsync / FailClaimAsync / ReleaseClaimAsync(.., claimedAtUtc)` add `StartedAt = claim time` to the UPDATE; every consumer-cycle path passes the link's `ClaimedAt`; a stale write is a logged no-op. `FinishedItemRun` carries `ClaimedAtUtc`.
+- **Undispatched Queued run:** a pre-dispatch refusal or deferral leaves the claim and link in place when the run is still Queued (new `IQueueRunLinkStore.IsRunStillQueuedAsync`); the engine check finishes it.
+- **Migration 0060:** adds `DENY INSERT` on `intake.MessageArtifactGrants` to `runner_restrictions` (applied by hand to AgentPlatformOwnerTest as well); `IntakeGrantMigrationTests` updated to the new design.
+- **Tests:** audit failure as `AuditWriteException` answers 503 and rolls back; architecture scan for `PresetRunId =` / `PreDispatch =`; known limit: a failed disable's pipeline Error row is typed `enabled`.
+
+---
+
 ## 2026-11-20: Queue consumer, master merged in (branch `feat/queue-consumer`, not merged to master; chunk `build-queue-consumer`)
 Master (platform audit `12b0d1e9`, email intake `81405543`, migration 0059) merged into the branch. Migration renumbered to `0060_Queues_ConsumerLinks.sql`; the last migration on the branch is `0060`. Service account ids do not collide (queue-consumer `...0003`, email-intake `...0005`).
 - **Conflicts and how they were resolved:** `StartRunRequest` (both sides added a caller-chosen run id: kept master's `PresetRunId`, the queue consumer and its start seam now use it, plus the new optional `PreDispatch`); `WorkflowRunService` (master's `IntakeMessageId` and `PresetRunId` kept, hook added); `InProcessWorkflowRunTrigger` (kept the branch's delegation to the one start seam and re-added master's `workflows.trigger.fired` audit around it: a Denied row with `PermissionMissing` or `TRIGGER_NOT_ENABLED` from `TriggeredRunDeniedException`, a Granted row with the run id); `Program.cs` (both compositions kept); `TriggerAdminEndpoints` (see below); solution, `test-guide.json` and this log (both sides kept). `StartRunRequestRunIdArchitectureTests` now allows `PresetRunId` in `TriggeredRunStarter` and the email intake starter and `PreDispatch` in the seam alone.
