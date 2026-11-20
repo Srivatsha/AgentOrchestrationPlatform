@@ -156,7 +156,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<HttpApiSessionProvider>();
         services.AddSingleton<ISessionProvider>(sp => sp.GetRequiredService<HttpApiSessionProvider>());
 
-        services.AddAgentToolkit(configuration, connectionString);
+        services.AddAgentToolkit(configuration, connectionString, environmentName); // the same environment drives the fixed protections (loopback only in Development)
         services.AddDocumentReading(configuration); // build-pdf-document-reading: the Documents/read_document runtime (its own extension).
         // build-connection-wizard part B (W34): EXACTLY ONE relational login source per host. The Broker-leased SQL login is the source in every environment; the Windows integrated source replaces it
         // ONLY when the environment is exactly Development AND RelationalEngine:AllowIntegratedSecurity is true. A failure of the chosen source never falls through to the other.
@@ -265,8 +265,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.ISecureValueLeaser, BrokerSecureValueLeaser>(); // build-browser-engine: secure text leases (BE-C22)
         services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.IBrowserUploadResolver, RunnerBrowserUploadResolver>(); // build-browser-engine: uploads only from this run's artifacts (BE-C43)
         services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
-        // build-connection-wizard (allowed hosts per credential scope): the Runner's host decision service over its own platform connection string. The Runner only READS the
-        // lists (runner_restrictions denies writes); DefinitionToolRuntime asks it before any lease and for every page, the connection test worker before the probe lease.
+        // build-destination-simplification (binding rule): the Runner's host decision service over its own platform connection string. It reads connection revisions only (a credential
+        // goes only to the approved revision's destination); DefinitionToolRuntime asks it before any lease and for every page, the connection test worker before the probe lease.
         services.AddCredentialHostPolicy(connectionString);
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.DefinitionToolRuntime>();
 

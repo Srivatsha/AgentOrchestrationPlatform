@@ -89,7 +89,9 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <remarks>
     /// Steps:
     /// 1. Require connectors.manage. Read the connection's Draft bundle (tenant filtered; no Draft is a not-found); the definition must be owned (409 DEFINITION_NOT_OWNED).
-    /// 2. Validate the content that would be submitted (manifest and revision) so an invalid Draft cannot even be submitted (400).
+    /// 2. Validate the content that would be submitted (manifest and revision) so an invalid Draft cannot even be submitted (400). One rule is left to approval: a SQL Server Draft whose
+    ///    tables are not chosen yet (DISCOVERY_REQUIRED) may be submitted, because under the binding rule (build-destination-simplification, D1) its login is leased for Test and
+    ///    Discover only after submission; approval still refuses it until a table or view is chosen (and choosing one supersedes this submission).
     /// 3. Compute both hashes, write the REQUIRED Granted audit record, then insert the Pending submission under the connection lock, which re-checks that the locked rows still hash
     ///    the same (409 SUBMISSION_STALE otherwise) and that none is pending (409 SUBMISSION_ALREADY_PENDING). A failure after the audit record writes a best-effort Error record.
     /// </remarks>
@@ -105,7 +107,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         try
         {
-            await ValidateBundleAsync(bundle, cancellationToken).ConfigureAwait(false);
+            await ValidateBundleAsync(bundle, cancellationToken, forApproval: false).ConfigureAwait(false);
         }
         catch (AgentCatalogValidationException)
         {
@@ -264,12 +266,16 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     }
 
     /// <summary>Validates a bundle's manifest and revision content (used at submit and again at approval).</summary>
-    private async Task ValidateBundleAsync(SubmissionBundle bundle, CancellationToken cancellationToken)
+    /// <param name="bundle">The Draft bundle.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="forApproval">False at submission: the SQL Server "tables not chosen yet" rule is left to approval (see SubmitAsync).</param>
+    /// <remarks>Steps: read whether the scope pair is on the platform catalog and which engines are registered; apply <see cref="ValidateBundle"/>.</remarks>
+    private async Task ValidateBundleAsync(SubmissionBundle bundle, CancellationToken cancellationToken, bool forApproval = true)
     {
         var scopeAllowed = bundle.Revision.CredentialScopeName is null || bundle.Revision.CredentialTargetType is null
             || await _connections.IsScopeAllowedAsync(bundle.Revision.CredentialTargetType, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
-        ValidateBundle(bundle, scopeAllowed, registered);
+        ValidateBundle(bundle, scopeAllowed, registered, forApproval);
     }
 
     /// <summary>Validates a bundle's manifest and revision content with the shared validators.</summary>
@@ -277,8 +283,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// Steps:
     /// 1. The manifest in force (the Draft version, else the Published one) must exist (409 DEFINITION_MISSING) and pass the manifest validator (400 MANIFEST_INVALID, masked paths).
     /// 2. The revision content (base URL, parameters, credential scope, cap) is checked against that manifest and the scope list (400 CONNECTION_INVALID).
+    /// 3. A SQL Server Draft with no chosen table or view (the discovery placeholder) is DISCOVERY_REQUIRED at approval only (<paramref name="forApproval"/>).
     /// </remarks>
-    private void ValidateBundle(SubmissionBundle bundle, bool scopeAllowed, RegisteredEngines registered)
+    /// <param name="bundle">The Draft bundle.</param>
+    /// <param name="scopeAllowed">True when the scope pair is on the platform catalog.</param>
+    /// <param name="registered">The engines the Runner registered.</param>
+    /// <param name="forApproval">True at approval (every rule); false at submission (the discovery placeholder is accepted).</param>
+    private void ValidateBundle(SubmissionBundle bundle, bool scopeAllowed, RegisteredEngines registered, bool forApproval = true)
     {
         var manifestVersion = bundle.DraftVersion ?? bundle.PublishedVersion ?? throw new AgentCatalogConflictException("DEFINITION_MISSING", "The connection has no definition version.");
         var result = _validator.Validate(manifestVersion.ManifestJson, registered, manifestVersion.Engine, manifestVersion.Provider);
@@ -324,9 +335,9 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
                 problems.AddRange(_relationalChecker.CheckRecord(bundle.RelationalDetails));
             }
 
-            if (manifestVersion.ManifestJson.Contains("\"" + SqlServerConnectionTypeRegistration.PendingDiscoveryKey + "\"", StringComparison.Ordinal))
+            if (forApproval && manifestVersion.ManifestJson.Contains("\"" + SqlServerConnectionTypeRegistration.PendingDiscoveryKey + "\"", StringComparison.Ordinal))
             {
-                problems.Add(new ValidationDetail("DISCOVERY_REQUIRED", "$.operations", "Choose at least one table or view in Discover before submitting."));
+                problems.Add(new ValidationDetail("DISCOVERY_REQUIRED", "$.operations", "Choose at least one table or view in Discover before this connection can be approved."));
             }
         }
 

@@ -40,8 +40,8 @@ public static class AgentToolkitServiceCollectionExtensions
     /// <param name="services">The DI container being configured.</param>
     /// <param name="configuration">
     /// Configuration providing the "AgentToolkitDatabase" connection string and the
-    /// "AgentToolkit" section (bound to <see cref="AgentToolkitOptions"/> — in particular, its
-    /// deny-by-default <c>AllowedHosts</c> outbound allowlist).
+    /// "AgentToolkit" section (bound to <see cref="AgentToolkitOptions"/>). There is no outbound host list any more:
+    /// outbound reach is limited by the approved connection's destination and the fixed protections.
     /// </param>
     /// <returns><paramref name="services"/>, for chaining.</returns>
     /// <remarks>
@@ -70,7 +70,11 @@ public static class AgentToolkitServiceCollectionExtensions
     /// connection string (the Agent Runner's ConnectionStrings:AgentRunner) passes it, so the catalog it registers into is the
     /// database it runs against and never silently the dev database.
     /// </param>
-    public static IServiceCollection AddAgentToolkit(this IServiceCollection services, IConfiguration configuration, string? fallbackConnectionString = null)
+    /// <param name="environmentName">
+    /// The host environment name the composing host resolved (the Agent Runner passes its own), used when no <see cref="IHostEnvironment"/> is registered, so the fixed
+    /// protections (loopback only in exactly Development) follow the same environment as the rest of the host. An <see cref="IHostEnvironment"/>, when present, always wins.
+    /// </param>
+    public static IServiceCollection AddAgentToolkit(this IServiceCollection services, IConfiguration configuration, string? fallbackConnectionString = null, string? environmentName = null)
     {
         services.AddOptions<AgentToolkitOptions>()
             .Bind(configuration.GetSection(AgentToolkitOptions.SectionName));
@@ -92,7 +96,7 @@ public static class AgentToolkitServiceCollectionExtensions
             Security.ConnectorEgressPolicy.LogRetiredKeys(configuration, sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentToolkit"));
             return new Security.OutboundUrlAllowlistPolicy(
                 sp.GetRequiredService<ILogger<Security.OutboundUrlAllowlistPolicy>>(), sp.GetRequiredService<INetworkAddressClassifier>(), sp.GetRequiredService<PlatformEndpointSet>(),
-                IsDevelopment(sp, configuration));
+                IsDevelopment(sp, configuration, environmentName));
         });
         services.AddSingleton<IOutputSummarizer, DefaultOutputSummarizer>();
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Manifests.IConnectorImporter, Import.ConnectorImporter>();
@@ -119,7 +123,7 @@ public static class AgentToolkitServiceCollectionExtensions
         // The definition path's engine (build-connector-framework D6): its OWN named client sharing the allowlist policy and the SSRF-safe connect
         // callback, with redirects, decompression, proxy and cookies off. Per-host circuit breakers and rate limits live in HttpEngineResilience.
         // Registered only in hosts that call AddAgentToolkit (the Runner); the Platform API has no such client (C27).
-        services.TryAddSingleton<INetworkAddressClassifier>(sp => new Security.DefaultNetworkAddressClassifier(IsDevelopment(sp, configuration)));
+        services.TryAddSingleton<INetworkAddressClassifier>(sp => new Security.DefaultNetworkAddressClassifier(IsDevelopment(sp, configuration, environmentName)));
         services.AddSingleton<HttpEngineResilience>();
         services.AddSingleton<IHttpDefinitionEngine, HttpDefinitionEngine>();
         services.AddHttpClient(HttpDefinitionEngine.HttpClientName, client =>
@@ -249,12 +253,13 @@ public static class AgentToolkitServiceCollectionExtensions
         }
     }
 
-    /// <summary>True when the host environment name is exactly Development (IHostEnvironment, else the configuration key "environment", else Production).</summary>
+    /// <summary>True when the host environment name is exactly Development (IHostEnvironment, else the name the composing host resolved, else the host key "environment", else Production).</summary>
     /// <param name="sp">The service provider.</param>
     /// <param name="configuration">The host configuration.</param>
+    /// <param name="environmentName">The environment name the composing host resolved, or null.</param>
     /// <returns>True only for "Development".</returns>
-    private static bool IsDevelopment(IServiceProvider sp, IConfiguration configuration) =>
-        FixedDestinationProtections.IsDevelopment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production");
+    private static bool IsDevelopment(IServiceProvider sp, IConfiguration configuration, string? environmentName) =>
+        FixedDestinationProtections.IsDevelopment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? environmentName ?? configuration["environment"] ?? "Production");
 
     /// <summary>Builds the shared retry policy for transient HTTP failures (network errors, 5xx, 408).</summary>
     /// <param name="options">The bound <see cref="AgentToolkitOptions"/>, supplying the retry count.</param>
