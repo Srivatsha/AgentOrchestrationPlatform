@@ -34,12 +34,12 @@ export function Section({ title, description, actions, children, headingLevel = 
 
 /**
  * A section that is closed until opened.
- * @param props `title` the heading text, `summary` an optional short note shown beside the title when closed (for example "3 versions"), `defaultOpen` start open (default false), `children` the body, `label` an optional accessible name for the region (defaults to the title).
+ * @param props `title` the heading text, `summary` an optional short note shown beside the title when closed (for example "3 versions"), `defaultOpen` start open (default false), `children` the body, `label` an optional accessible name for the region (defaults to the title), `id` an optional element id so a link elsewhere on the page can open and scroll to it.
  * @returns A card whose header is a disclosure summary; the body is in the page (so it is findable) but hidden until opened.
  */
-export function CollapsibleSection({ title, summary, defaultOpen = false, children, label }: { title: string; summary?: ReactNode; defaultOpen?: boolean; children: ReactNode; label?: string }) {
+export function CollapsibleSection({ title, summary, defaultOpen = false, children, label, id }: { title: string; summary?: ReactNode; defaultOpen?: boolean; children: ReactNode; label?: string; id?: string }) {
   return (
-    <section aria-label={label ?? title} className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
+    <section id={id} aria-label={label ?? title} className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
       <details open={defaultOpen || undefined} className="group">
         <summary className="flex cursor-pointer select-none items-center justify-between gap-2 bg-section-head px-4 py-2.5 group-open:border-b group-open:border-line">
           <span className="section-title">{title}</span>

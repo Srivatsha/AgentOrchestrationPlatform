@@ -15,6 +15,8 @@
  * 2. Everything that scrolls goes inside `<EditorBody>` (`min-h-0 flex-1 overflow-y-auto`).
  * 3. `<StickyActionBar>` is the LAST child of that root, outside `<EditorBody>`. Never put it inside the body, never add sticky, fixed or absolute.
  * If a host cannot give the editor a bounded height, the bar still never overlays: it simply sits in normal flow at the end of the page.
+ * Updated 2026-11-20 (owner redesign): the agent editor no longer uses the bar (its actions live in the page header); the bar stays for other editors.
+ * `GuardedButton` gained `reasonDisplay="hidden"`: the reason is still the title and the aria-describedby text, but visually hidden, for a header.
  * A disabled reason is one truncated line beside its button (full text in title and aria-describedby), so the bar stays one row.
  */
 import { useId, type ReactNode } from 'react';
@@ -55,6 +57,8 @@ export interface GuardedButtonProps extends Omit<ButtonProps, 'aria-busy'> {
   busyLabel?: ReactNode;
   /** Why the action is unavailable, in one short sentence. When set the button is disabled and the sentence is shown beside it. */
   disabledReason?: string | null;
+  /** `inline` (default) shows the reason beside the button; `hidden` keeps it as the title and screen-reader description only. */
+  reasonDisplay?: 'inline' | 'hidden';
 }
 
 /**
@@ -65,9 +69,10 @@ export interface GuardedButtonProps extends Omit<ButtonProps, 'aria-busy'> {
  * Steps:
  * 1. Disable the button when it is busy, has a reason, or is disabled by the caller.
  * 2. When there is a reason, show it as visible text and point the button at it with `aria-describedby` (and a title), so it is available to the mouse, the keyboard and a screen reader.
+ * 2b. With `reasonDisplay="hidden"` the same text is visually hidden (sr-only) so a compact header has no stacked helper.
  * 3. When busy, set `aria-busy`, show the spinner and the busy label.
  */
-export function GuardedButton({ busy = false, busyLabel, disabledReason, children, disabled, ...rest }: GuardedButtonProps) {
+export function GuardedButton({ busy = false, busyLabel, disabledReason, reasonDisplay = 'inline', children, disabled, ...rest }: GuardedButtonProps) {
   const reasonId = useId();
   const reason = disabledReason && !busy ? disabledReason : null;
   return (
@@ -77,7 +82,7 @@ export function GuardedButton({ busy = false, busyLabel, disabledReason, childre
         {busy && busyLabel ? busyLabel : children}
       </Button>
       {reason && (
-        <span id={reasonId} title={reason} className="min-w-0 max-w-64 truncate text-xs text-ink-soft">
+        <span id={reasonId} title={reason} className={reasonDisplay === 'hidden' ? 'sr-only' : 'min-w-0 max-w-64 truncate text-xs text-ink-soft'}>
           {reason}
         </span>
       )}

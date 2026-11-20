@@ -5,7 +5,10 @@
  * usage routes through the injected clients. The server omits workflows in projects the caller cannot reach, so
  * a note says the list may be shorter than the truth (and a second line when the server reports `truncated`); a 404 (missing or not reachable) and a 403 each get a plain
  * message, never a crash.
+ * Updated 2026-11-20 (build-console-polish): the agent panel can report how many distinct workflows it found (`onCount`), so the
+ * agent page's Details card shows "Used by N workflows" from this one read instead of making a second request.
  */
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
@@ -28,13 +31,17 @@ function usageProblem(error: ApiError): string | null {
 
 /**
  * Inline "where used" for an agent.
- * @param props The agent id and name.
+ * @param props The agent id, and an optional `onCount` callback told the number of distinct workflows (and whether the list was truncated) after a successful read.
  * @returns A table of workflow versions pinning the agent, or an empty, loading or error state.
  * @remarks Steps: load the usage; show 404/403 as a sentence; show rows with a link to open each workflow in Studio; note that unreachable projects are omitted.
  */
-export function AgentUsagePanel({ agentId }: { agentId: string }) {
+export function AgentUsagePanel({ agentId, onCount }: { agentId: string; onCount?: (count: number, truncated: boolean) => void }) {
   const { agentAuthoringClient } = useClients();
   const { state, reload } = useHubLoad(() => agentAuthoringClient.getAgentUsage(agentId), [agentAuthoringClient, agentId]);
+  // Report the distinct workflow count once the read succeeds (a failed read reports nothing, so the caller omits the figure).
+  useEffect(() => {
+    if (state.status === 'ready' && onCount) onCount(new Set(state.data.map((u) => u.workflowId)).size, state.data.truncated === true);
+  }, [state, onCount]);
   if (state.status === 'loading') return <HubLoadNotice loading error={null} noun="where this agent is used" />;
   if (state.status === 'error') {
     const text = usageProblem(state.error);

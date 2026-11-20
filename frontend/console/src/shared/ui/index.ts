@@ -15,5 +15,5 @@ export { Toolbar, ToolbarGroup } from './Toolbar';
 export { StatusLine, type StatusLineTone } from './StatusLine';
 export { EditorBody, StickyActionBar, GuardedButton, type GuardedButtonProps } from './StickyActionBar';
 export { Section, CollapsibleSection } from './Section';
-export { versionStatus, saveBlockedReason, publishBlockedReason, type VersionStatus, type VersionStatusInput } from './versionStatus';
+export { versionStatus, versionChip, saveBlockedReason, publishBlockedReason, type VersionChip, type VersionStatus, type VersionStatusInput } from './versionStatus';
 export { LoadMoreBar, Pager, pagingFrom, usePaging, useServerPaging, PAGE_SIZES, DEFAULT_PAGE_SIZE, type PagerProps, type Paging, type ServerPaging, type UsePagingOptions } from './Pager';

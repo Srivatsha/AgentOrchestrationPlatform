@@ -4,6 +4,7 @@
  * object that has published versions and a draft (an agent, a tool). Pure functions, so the five states the owner cares about
  * (nothing saved, draft with unsaved edits, draft saved, draft waiting for a second person, published) are tested without a
  * screen. It decides only what to SAY; whether an action is allowed stays with the permission checks and the server.
+ * Updated 2026-11-20 (owner redesign): `versionChip` gives the short chip for a page header.
  * Internal words (revision, definition version, manifest, row version) never appear here.
  */
 import type { StatusLineTone } from './StatusLine';
@@ -62,6 +63,35 @@ export function versionStatus(i: VersionStatusInput): VersionStatus {
     return i.dirty ? { tone: 'warning', text: `Published v${p} · unsaved changes become v${p + 1} when you save` } : { tone: 'success', text: `Published v${p} · your changes become v${p + 1} when you save` };
   }
   return i.dirty ? { tone: 'warning', text: 'New · unsaved. Save to keep it as a draft' } : { tone: 'neutral', text: 'New · nothing saved yet' };
+}
+
+/** The short chip beside a page title: a tone and a label such as `Published · v1`. */
+export interface VersionChip {
+  readonly tone: StatusLineTone;
+  readonly label: string;
+}
+
+/**
+ * Works out the status chip shown beside the title of an agent or tool page.
+ * @param i See {@link VersionStatusInput}.
+ * @returns The tone and a short label: `Published · v1`, `Draft v2 · not published`, `Draft v2 · unsaved changes`, `Draft v2 · waiting for approval`, `Archived`, `New · not saved`.
+ * @remarks
+ * Steps:
+ * 1. Archived wins. 2. A draft is named with its state (waiting, unsaved, or saved but not published). 3. With no draft, a published version is "Published · vN" (with "unsaved changes" when the form is dirty).
+ * 4. With neither, the object is new. A viewer who cannot edit sees the same labels without the unsaved wording.
+ */
+export function versionChip(i: VersionStatusInput): VersionChip {
+  const p = i.published;
+  const d = i.draft;
+  if (i.archived) return { tone: 'neutral', label: 'Archived' };
+  const dirty = i.canEdit && i.dirty;
+  if (d !== null) {
+    if (i.waitingForOther && !dirty) return { tone: 'warning', label: `Draft v${d} · waiting for approval` };
+    if (dirty) return { tone: 'warning', label: `Draft v${d} · unsaved changes` };
+    return { tone: 'info', label: `Draft v${d} · not published` };
+  }
+  if (p !== null) return dirty ? { tone: 'warning', label: `Published · v${p} · unsaved changes` } : { tone: 'success', label: `Published · v${p}` };
+  return dirty ? { tone: 'warning', label: 'New · unsaved' } : { tone: 'neutral', label: 'New · not saved' };
 }
 
 /**

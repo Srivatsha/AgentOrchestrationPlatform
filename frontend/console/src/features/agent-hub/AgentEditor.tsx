@@ -24,17 +24,25 @@
  * top, ONE scrolling EditorBody (header, status, tabs, panels, collapsed sections), and the compact action bar as the last non-sticky
  * child below it, so the bar reserves its own space and never covers content (layout contract in StickyActionBar.tsx).
  * Every permission check, the maker-checker handling, the publish confirmation and the archive confirmation are unchanged.
+ * Updated 2026-11-20 (owner redesign, build-console-polish): the agent is its own page. A breadcrumb (Agent Hub / Agents / name) replaces
+ * the hub tabs and the back link; ONE white header holds the title, a status chip, a one-line subtitle, the actions (Archive, Save draft,
+ * Publish, with their real enabled, disabled-with-reason and busy states) and the section tabs attached underneath as underline tabs. The
+ * floating action bar and the green status banner are gone: a quiet info line says what saving does. The body is two columns: the
+ * section card, and a Details card (agent id, project, owner, published version, used by, a link to the version history). The page
+ * scrolls normally. Name and Description are editable in Basics; saving them calls PATCH /api/v1/agents/{id} (rename first, then the
+ * draft; one combined error list). A rename takes effect immediately and is not versioned, so it never needs a publish.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
 import { SchemaEditor, SchemaJsonField, type SchemaProblem } from '@/shared/schema/SchemaEditor';
 import { schemaTextProblem } from '@/shared/schema/schemaForm';
 import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionDefinition } from '@/shared/api/IAgentCatalogClient';
 import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
-import { Alert, Button, CollapsibleSection, EditorBody, GuardedButton, ReadOnlyNote, Section, StatusLine, StickyActionBar, Tabs, publishBlockedReason, saveBlockedReason, versionStatus, type TabDef } from '@/shared/ui';
+import { Alert, Button, CollapsibleSection, GuardedButton, ReadOnlyNote, Section, Tabs, publishBlockedReason, saveBlockedReason, versionChip, type StatusLineTone, type TabDef } from '@/shared/ui';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
-import { IconArchive, IconArrowLeft } from '@/shared/ui/icons';
+import { IconAgentHub, IconChevronRight, IconInfo } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill } from './HubParts';
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
@@ -46,6 +54,10 @@ import { useHubLoad } from './useHubLoad';
 
 /** The editable text form of an agent's working copy (numbers are text while typing). */
 interface AgentForm {
+  /** The agent's name (renamed through PATCH, not versioned). */
+  name: string;
+  /** The agent's description (edited through PATCH, not versioned). */
+  description: string;
   instructions: string;
   modelAlias: string;
   maxIterations: string;
@@ -60,16 +72,19 @@ interface AgentForm {
 }
 
 /** Starting values for an agent with no version yet (inside the server's limits). */
-const DEFAULT_FORM: AgentForm = { instructions: '', modelAlias: '', maxIterations: '10', maxContextTokens: '8000', perResponse: '8', perNode: '32', toolVersionIds: [], inputSchema: '', outputSchema: '' };
+const DEFAULT_FORM: AgentForm = { name: '', description: '', instructions: '', modelAlias: '', maxIterations: '10', maxContextTokens: '8000', perResponse: '8', perNode: '32', toolVersionIds: [], inputSchema: '', outputSchema: '' };
 
 /**
- * Builds the form from a version.
+ * Builds the form from a version and the agent's identity.
  * @param v The version to copy, or undefined for a brand-new agent.
+ * @param agent The agent, for its name and description (they belong to the agent, not to a version).
  * @returns The form values.
  */
-function formFrom(v: AgentVersionDefinition | undefined): AgentForm {
-  if (!v) return DEFAULT_FORM;
+function formFrom(v: AgentVersionDefinition | undefined, agent: { name: string; description: string | null }): AgentForm {
+  const identity = { name: agent.name, description: agent.description ?? '' };
+  if (!v) return { ...DEFAULT_FORM, ...identity };
   return {
+    ...identity,
     instructions: v.systemInstructions,
     modelAlias: v.modelAlias ?? '',
     maxIterations: String(v.maxIterations),
@@ -82,10 +97,49 @@ function formFrom(v: AgentVersionDefinition | undefined): AgentForm {
   };
 }
 
+/** The element id of the version history section, so the Details card can open and scroll to it. */
+const HISTORY_ID = 'agent-version-history';
+
+/** The chip's colours per tone, all from tokens (tint fill, tone ink). */
+const CHIP_TONE: Record<StatusLineTone, string> = {
+  neutral: 'bg-surface-2 text-ink-soft',
+  info: 'bg-info-tint text-info',
+  success: 'bg-success-tint text-success',
+  warning: 'bg-warning-tint text-warning',
+  danger: 'bg-danger-tint text-danger',
+};
+
+/** The longest name and description the server accepts. */
+const NAME_MAX = 200;
+const DESCRIPTION_MAX = 1000;
+
 /**
- * Checks the form against the server's ranges so the user hears about a problem before a round trip.
+ * Checks the name and description before a rename.
  * @param f The form.
- * @returns A list of problems; empty when the form can be saved. The server re-checks everything.
+ * @returns The problems; empty when they can be saved. The server re-checks.
+ */
+function validateIdentity(f: AgentForm): string[] {
+  const problems: string[] = [];
+  if (f.name.trim() === '') problems.push('Name is required.');
+  else if (f.name.trim().length > NAME_MAX) problems.push(`Name must be ${NAME_MAX} characters or fewer.`);
+  if (f.description.length > DESCRIPTION_MAX) problems.push(`Description must be ${DESCRIPTION_MAX} characters or fewer.`);
+  return problems;
+}
+
+/**
+ * The draft fields of the form (everything except the name and description), as one comparable value.
+ * @param f The form.
+ * @returns The form without its identity fields, so "draft changed" and "name changed" are told apart.
+ */
+function definitionOf(f: AgentForm): Omit<AgentForm, 'name' | 'description'> {
+  const { name: _name, description: _description, ...rest } = f;
+  return rest;
+}
+
+/**
+ * Checks the draft fields against the server's ranges so the user hears about a problem before a round trip.
+ * @param f The form.
+ * @returns A list of problems; empty when the draft can be saved. The server re-checks everything.
  */
 function validateForm(f: AgentForm): string[] {
   const problems: string[] = [];
@@ -139,15 +193,54 @@ export function splitSchemaErrors(errors: readonly { code: string; path: string;
   return out;
 }
 
+/** The breadcrumb above the title: Agent Hub / Agents / the agent's name. Both links go back to the agents list (the page's own URL minus `?agent=`). */
+function Crumbs({ name }: { name: string | null }) {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.delete('agent');
+  const to = { search: next.toString() ? `?${next.toString()}` : '' };
+  const link = 'inline-flex items-center gap-1.5 rounded-sm hover:text-accent-text hover:underline';
+  return (
+    <nav aria-label="Breadcrumb">
+      <ol className="flex flex-wrap items-center gap-1.5 text-sm text-ink-soft">
+        <li>
+          <Link to={to} className={link}>
+            <IconAgentHub size={16} />
+            Agent Hub
+          </Link>
+        </li>
+        <li aria-hidden="true">
+          <IconChevronRight size={12} />
+        </li>
+        <li>
+          <Link to={to} className={link}>
+            Agents
+          </Link>
+        </li>
+        {name !== null && (
+          <>
+            <li aria-hidden="true">
+              <IconChevronRight size={12} />
+            </li>
+            <li aria-current="page" className="font-medium text-ink">
+              {name}
+            </li>
+          </>
+        )}
+      </ol>
+    </nav>
+  );
+}
+
 /**
- * The agent editor page body.
- * @param props The agent to edit and the back callback.
- * @returns Loading, error or forbidden notices, or the editor.
+ * The agent editor page: it IS the page while an agent is open (no hub tabs or page header above it).
+ * @param props The agent to edit and the callback that returns to the list (used after Archive).
+ * @returns Loading, error or forbidden notices under a breadcrumb, or the full page: header, tabs and two-column body.
  * @remarks
  * Steps:
  * 1. Load the agent with every version (drafts included).
- * 2. Hold the success notice and the last failure here, above the form, so they survive the reload that follows a save or a 409.
- * 3. Render the form keyed by what the server holds, so a reload resets it to the truth.
+ * 2. Hold the success notice and the last failure here, so they survive the reload that follows a save or a 409; they are handed to the body to show above the form.
+ * 3. Until the agent is loaded show the breadcrumb and the load notice; then render the body keyed by what the server holds, so a reload resets it to the truth. While a reload runs the previous agent stays on screen.
  */
 export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): void }) {
   const { agentAuthoringClient } = useClients();
@@ -155,21 +248,10 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
   const [notice, setNotice] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [failure, setFailure] = useState<CatalogFailure | null>(null);
+  const lastData = useRef<AgentDetail | null>(null);
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex-none">
-        <button
-          type="button"
-          aria-label="Back to agents"
-          onClick={onBack}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-sm font-medium text-accent-text underline-offset-4 hover:underline"
-        >
-          <IconArrowLeft size={16} />
-          Agents
-        </button>
-      </div>
-      <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="this agent" onRetry={reload} />
+  const notices = (
+    <>
       {notice && <Alert tone="success">{notice}</Alert>}
       {warnings.length > 0 && (
         <Alert tone="warning" title="Published, with a warning">
@@ -183,6 +265,13 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
       {failure && (
         <Alert tone="danger" title="Not done">
           <span>{failure.message}</span>
+          {failure.details && failure.details.length > 1 && (
+            <ul className="mt-1 list-disc pl-5" data-testid="save-failures">
+              {failure.details.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          )}
           {failure.reload && (
             <Button
               size="sm"
@@ -197,41 +286,55 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
           )}
         </Alert>
       )}
-      {state.status === 'ready' && (
-        <AgentFormBody
-          key={`${state.data.versions.map((v) => `${v.agentVersionId}:${v.rowVersion}:${v.status}`).join('|')}:${state.data.agent.isArchived}`}
-          detail={state.data}
-          onChanged={(message, publishWarnings) => {
-            setFailure(null);
-            setNotice(message);
-            setWarnings(publishWarnings ?? []);
-            reload();
-          }}
-          onFailure={(f) => {
-            setNotice(null);
-            setWarnings([]);
-            setFailure(f);
-          }}
-          onArchived={onBack}
-        />
-      )}
-    </div>
+    </>
+  );
+
+  // While a reload is in flight keep showing the agent that was loaded (no flash of an empty page after a save); an error replaces it.
+  const data = state.status === 'ready' ? state.data : state.status === 'loading' && lastData.current?.agent.agentId === agentId ? lastData.current : null;
+  lastData.current = data;
+  if (!data) {
+    return (
+      <div className="flex flex-col gap-4">
+        <Crumbs name={null} />
+        {notices}
+        <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="this agent" onRetry={reload} />
+      </div>
+    );
+  }
+  return (
+    <AgentFormBody
+      key={`${data.versions.map((v) => `${v.agentVersionId}:${v.rowVersion}:${v.status}`).join('|')}:${data.agent.isArchived}:${data.agent.name}`}
+      detail={data}
+      notices={notices}
+      onChanged={(message, publishWarnings) => {
+        setFailure(null);
+        setNotice(message);
+        setWarnings(publishWarnings ?? []);
+        reload();
+      }}
+      onFailure={(f) => {
+        setNotice(null);
+        setWarnings([]);
+        setFailure(f);
+      }}
+      onArchived={onBack}
+    />
   );
 }
 
 /**
  * The editable part of the agent page for one loaded snapshot.
  * @param props The loaded detail and the callbacks that report outcomes to the page.
- * @returns Header, working-copy form, version history, comparison and where-used.
+ * @returns The white header (breadcrumb, title, chip, actions, tabs), then the section card with the Details card beside it, version history, comparison and where-used.
  * @remarks
  * Steps:
  * 1. Choose the working copy: the draft if any, else the latest version, as the form's starting values.
  * 2. Resolve each pinned tool version to a name through the tool client (and list pickable tools: Published, not archived).
  * 3. Only for a tenant administrator, read the tenant maximum for the caps hint; a failure just hides the hint.
- * 4. Save validates, then PUTs the draft. Publish is offered only when a draft exists and the form is unchanged, and asks for confirmation first.
+ * 4. Save validates, then renames (PATCH) when the name or description changed, then PUTs the draft when its fields changed; both failures are reported together. Publish is offered only when a draft exists and the form is unchanged, and asks for confirmation first.
  * 5. Archive asks for confirmation in a danger dialog, then returns to the list.
  */
-function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: AgentDetail; onChanged(message: string, warnings?: string[]): void; onFailure(f: CatalogFailure): void; onArchived(): void }) {
+function AgentFormBody({ detail, notices, onChanged, onFailure, onArchived }: { detail: AgentDetail; notices: ReactNode; onChanged(message: string, warnings?: string[]): void; onFailure(f: CatalogFailure): void; onArchived(): void }) {
   const { agentAuthoringClient, toolCatalogClient } = useClients();
   const access = useAgentHubAccess();
   const { agent } = detail;
@@ -239,8 +342,13 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
   const draft = versions.find((v) => v.status === 'Draft');
   const latestPublished = versions.find((v) => v.status === 'Published');
   const working = draft ?? versions[0];
-  const initial = useMemo(() => formFrom(working), [working]);
+  const initial = useMemo(() => formFrom(working, agent), [working, agent]);
   const [form, setForm] = useState<AgentForm>(initial);
+  /** The name and description the server holds now: moves when a rename succeeds even if the draft save then fails. */
+  const [base, setBase] = useState({ name: agent.name, description: agent.description ?? '' });
+  /** How many distinct workflows pin this agent, once the where-used read (made by the collapsed section) has succeeded; null until then. */
+  const [usage, setUsage] = useState<{ count: number; truncated: boolean } | null>(null);
+  const onUsageCount = useCallback((count: number, truncated: boolean) => setUsage({ count, truncated }), []);
   const [action, setAction] = useState<'save' | 'publish' | 'archive' | null>(null);
   const busy = action !== null;
   const [tab, setTab] = useState('basics');
@@ -258,8 +366,11 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
 
   const detailVersion = versions.find((v) => v.agentVersionId === detailVersionId) ?? versions[0];
   const readOnly = !access.canEditAgent || agent.isArchived;
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const problems = [...validateForm(form), ...rowIssues.input.map((p) => `Input schema: ${p}`), ...rowIssues.output.map((p) => `Output schema: ${p}`)];
+  const identityDirty = form.name !== base.name || form.description !== base.description;
+  const definitionDirty = JSON.stringify(definitionOf(form)) !== JSON.stringify(definitionOf(initial));
+  const dirty = identityDirty || definitionDirty;
+  // A rename alone does not need the draft to be valid, so draft problems count only when the draft fields changed.
+  const problems = [...(identityDirty ? validateIdentity(form) : []), ...(definitionDirty ? [...validateForm(form), ...rowIssues.input.map((p) => `Input schema: ${p}`), ...rowIssues.output.map((p) => `Output schema: ${p}`)] : [])];
 
   useEffect(() => {
     let cancelled = false;
@@ -313,28 +424,65 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
     return tv ? `${tv.toolName} v${tv.versionNumber}${tv.isArchived ? ' (archived)' : ''}` : id;
   };
 
-  /** Saves the draft; reports success or the failure to the page. */
+  /**
+   * Saves what changed: the name and description (rename), then the draft fields; reports success or ONE combined failure to the page.
+   * @remarks
+   * Steps:
+   * 1. Show the problems and stop when the changed parts do not validate.
+   * 2. When the name or description changed, PATCH them (trimmed name). On success remember them as the server's values; on failure keep the message.
+   * 3. When the draft fields changed, PUT the draft. A schema refusal opens Input and output with the problems under their schema; any other failure keeps its message.
+   * 4. Any failures are reported together (a list when there are two); otherwise say exactly what was saved. A rename takes effect immediately and is not versioned.
+   */
   async function save() {
     setShowProblems(true);
     if (problems.length > 0) return;
     setAction('save');
     setSchemaErrors({ input: [], output: [] });
+    const errors: string[] = [];
+    let reloadAdvised = false;
+    let renamed = false;
+    let drafted = false;
     try {
-      await agentAuthoringClient.saveAgentDraft(agent.agentId, toDraft(form));
-      onChanged('Draft saved.');
-    } catch (e) {
-      if (e instanceof ApiError && e.code === 'AGENT_SCHEMA_INVALID') {
-        // The server lists each schema problem with its path: show them under the schema they belong to.
-        const split = splitSchemaErrors(e.errors);
-        setSchemaErrors({ input: split.input, output: split.output });
-        setTab('io');
-        onFailure({
-          kind: 'validation',
-          message: `A schema was not accepted, so nothing was saved. See the problems under the schema editors.${split.other.length > 0 ? ` ${split.other.map((o) => o.message).join(' ')}` : ''}`,
-          reload: false,
-        });
+      if (identityDirty) {
+        try {
+          const name = form.name.trim();
+          await agentAuthoringClient.renameAgent(agent.agentId, { name, description: form.description });
+          setBase({ name, description: form.description });
+          setForm((f) => ({ ...f, name }));
+          renamed = true;
+        } catch (e) {
+          const failed = describeCatalogFailure(e, 'rename this agent');
+          errors.push(failed.message);
+          reloadAdvised = reloadAdvised || failed.reload;
+        }
+      }
+      if (definitionDirty) {
+        try {
+          await agentAuthoringClient.saveAgentDraft(agent.agentId, toDraft(form));
+          drafted = true;
+        } catch (e) {
+          if (e instanceof ApiError && e.code === 'AGENT_SCHEMA_INVALID') {
+            // The server lists each schema problem with its path: show them under the schema they belong to.
+            const split = splitSchemaErrors(e.errors);
+            setSchemaErrors({ input: split.input, output: split.output });
+            setTab('io');
+            errors.push(`A schema was not accepted, so nothing was saved. See the problems under the schema editors.${split.other.length > 0 ? ` ${split.other.map((o) => o.message).join(' ')}` : ''}`);
+          } else {
+            const failed = describeCatalogFailure(e, 'save this draft');
+            errors.push(failed.message);
+            reloadAdvised = reloadAdvised || failed.reload;
+          }
+        }
+      }
+      if (errors.length > 0) {
+        const headline = renamed ? 'The name and description were saved, but the draft was not.' : 'Some changes were not saved.';
+        onFailure({ kind: 'validation', message: errors.length === 1 ? errors[0] : headline, details: errors, reload: reloadAdvised });
+      } else if (renamed && drafted) {
+        onChanged('Draft saved. The name and description were saved too, and the new name is already in use.');
+      } else if (renamed) {
+        onChanged('Name and description saved. A rename takes effect immediately and does not start a new version.');
       } else {
-        onFailure(describeCatalogFailure(e, 'save this draft'));
+        onChanged('Draft saved.');
       }
     } finally {
       setAction(null);
@@ -379,8 +527,12 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
   const pinnedToolIds = new Set(form.toolVersionIds.map((id) => toolNames.get(id.toLowerCase())?.toolId).filter(Boolean));
   const addable = pickable.filter((t) => !pinnedToolIds.has(t.toolId) && !form.toolVersionIds.some((id) => id.toLowerCase() === t.versionId.toLowerCase()));
 
-  const status = versionStatus({ published: latestPublished?.versionNumber ?? null, draft: draft?.versionNumber ?? null, dirty, archived: agent.isArchived, canEdit: !readOnly, canPublish: access.canPublishAgent, waitingForOther });
-  const showBar = !readOnly || (access.canPublishAgent && !agent.isArchived);
+  const chip = versionChip({ published: latestPublished?.versionNumber ?? null, draft: draft?.versionNumber ?? null, dirty, archived: agent.isArchived, canEdit: !readOnly, canPublish: access.canPublishAgent, waitingForOther });
+  const nextVersion = draft ? draft.versionNumber : (versions[0]?.versionNumber ?? 0) + 1;
+  const canArchiveNow = access.canArchiveAgent && !agent.isArchived;
+  const canPublishNow = access.canPublishAgent && !agent.isArchived;
+  const projectLabel = agent.projectName ?? (agent.projectId ? 'a project you are not in' : 'Tenant-wide');
+  const subtitle = [base.description, `Project ${projectLabel}`, `Owner ${agent.ownerDisplayName ?? 'Unknown'}`].filter(Boolean).join(' · ');
   const tabs: TabDef[] = [
     { id: 'basics', label: 'Basics' },
     { id: 'instructions', label: 'Instructions' },
@@ -396,80 +548,146 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
     </div>
   );
 
+  /** The one quiet line under the header: what saving does (never a claim the API does not keep), or why the page is read-only. */
+  let infoText: string;
+  if (agent.isArchived) infoText = 'This agent is archived. Its published versions can still be read, but it can no longer be edited or published.';
+  else if (!access.canEditAgent) infoText = 'You can view this agent, but changing it needs permission to manage agents.';
+  else if (identityDirty && !definitionDirty) infoText = "Renaming takes effect immediately and keeps the agent's ID. It does not start a new version, and your draft is not changed.";
+  else infoText = `Changes are saved as version ${nextVersion}. ${access.canPublishAgent ? 'Publishing needs a second person.' : 'Someone with permission to publish makes it live.'}`;
+
+  /** Opens the collapsed version history and scrolls to it (the Details card's link). */
+  function openHistory() {
+    const section = document.getElementById(HISTORY_ID);
+    const details = section?.querySelector('details');
+    if (details) details.open = true;
+    section?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <EditorBody>
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="font-display text-xl font-semibold text-ink">{agent.name}</h2>
-          {agent.description && <p className="text-sm text-ink-soft">{agent.description}</p>}
-          <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
-            <div className="flex gap-1">
-              <dt className="text-ink-soft">Project</dt>
-              <dd>
-                <ProjectCell name={agent.projectName} projectId={agent.projectId} />
-              </dd>
+    <div className="-m-6 flex min-h-full flex-col">
+      <header className="border-b border-line bg-surface px-6 pt-3.5">
+        <Crumbs name={base.name} />
+        <div className="mt-2 flex flex-wrap items-start gap-x-4 gap-y-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="min-w-0 break-words font-display text-page-title font-bold text-ink">{base.name}</h1>
+              <span data-testid="status-chip" data-tone={chip.tone} className={`rounded-full border border-transparent px-2.5 py-0.5 text-xs font-semibold ${CHIP_TONE[chip.tone]}`}>
+                {chip.label}
+              </span>
             </div>
-            <div className="flex gap-1">
-              <dt className="text-ink-soft">Owner</dt>
-              <dd>{agent.ownerDisplayName ?? 'Unknown'}</dd>
-            </div>
-          </dl>
+            <p className="mt-0.5 truncate text-sm text-ink-soft" title={subtitle}>
+              {subtitle}
+            </p>
+          </div>
+          <div role="group" aria-label="Agent actions" className="ml-auto flex flex-wrap items-center gap-2">
+            {canArchiveNow && (
+              <Button variant="ghost" aria-label="Archive agent" disabled={busy} onClick={() => setConfirmArchive(true)}>
+                Archive
+              </Button>
+            )}
+            {!readOnly && (
+              <GuardedButton variant="secondary" reasonDisplay="hidden" busy={action === 'save'} busyLabel="Saving..." disabled={busy} disabledReason={saveBlockedReason(dirty)} onClick={() => void save()}>
+                Save draft
+              </GuardedButton>
+            )}
+            {canPublishNow && (
+              <GuardedButton
+                variant="primary"
+                reasonDisplay="hidden"
+                aria-label={draft ? `Publish version ${draft.versionNumber}` : undefined}
+                busy={action === 'publish'}
+                busyLabel="Publishing..."
+                disabled={busy}
+                disabledReason={publishBlockedReason(draft !== undefined, dirty)}
+                onClick={() => setConfirmPublish(true)}
+              >
+                Publish
+              </GuardedButton>
+            )}
+          </div>
         </div>
-        {access.canArchiveAgent && !agent.isArchived && (
-          <Button variant="danger-text" disabled={busy} onClick={() => setConfirmArchive(true)}>
-            <IconArchive size={14} />
-            Archive agent
-          </Button>
-        )}
+        {/* The section tabs hang off the bottom of the header: the header's rule runs under them and the selected tab's underline sits on it. */}
+        <Tabs variant="underline" label="Agent sections" tabs={tabs} value={tab} onChange={setTab} className="-mb-px mt-3 [&_.tab-list]:shadow-none" />
       </header>
 
-      <StatusLine tone={status.tone}>{status.text}</StatusLine>
-
-      {agent.isArchived && <ReadOnlyNote>This agent is archived. Its published versions can still be read, but it can no longer be edited or published.</ReadOnlyNote>}
-      {!agent.isArchived && !access.canEditAgent && <ReadOnlyNote>You can view this agent, but changing it needs permission to manage agents.</ReadOnlyNote>}
-
-      {showProblems && problems.length > 0 && (
-        <Alert tone="warning" title="Fix these first">
-          <ul className="list-disc pl-5">
-            {problems.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
-        </Alert>
-      )}
-
-      <section aria-label="Working copy" className="flex flex-col gap-4">
-        <div className="sticky top-0 z-10 -mx-1 bg-bg px-1">
-          <Tabs variant="section" label="Agent sections" tabs={tabs} value={tab} onChange={setTab} />
+      <div className="grid gap-5 p-6 lg:grid-cols-[minmax(0,1fr)_17.5rem] lg:items-start">
+        <div className="flex flex-col gap-3 empty:hidden lg:col-span-2">
+          {notices}
+          <p role="status" data-testid="agent-info-line" className="flex items-center gap-2 text-sm text-ink-soft">
+            <span aria-hidden="true" className="flex-none text-info">
+              <IconInfo size={16} />
+            </span>
+            <span>{infoText}</span>
+          </p>
+          {showProblems && problems.length > 0 && (
+            <Alert tone="warning" title="Fix these first">
+              <ul className="list-disc pl-5">
+                {problems.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </Alert>
+          )}
         </div>
+
+        <div className="flex min-w-0 flex-col gap-4">
+      <section aria-label="Working copy" className="flex flex-col gap-4">
         {panel(
           'basics',
           'Basics',
-          <Section title="Basics" description="Who this agent is and which model it uses.">
-            <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-              <div>
-                <dt className="field-label">Name</dt>
-                <dd>{agent.name}</dd>
-              </div>
-              <div>
-                <dt className="field-label">Description</dt>
-                <dd>{agent.description || <span className="text-ink-muted">None</span>}</dd>
-              </div>
-            </dl>
-            <div className="max-w-md">
-              <label className="field-label" htmlFor="agent-alias">
-                Model
-              </label>
-              <input id="agent-alias" className="field-input" value={form.modelAlias} placeholder="Default model" disabled={readOnly} onChange={(e) => set('modelAlias', e.target.value)} />
-              <p className="field-hint">Leave empty for the default. Other choices, such as standard, are set up under Models.</p>
+          <Section title="Basics" description="Who this agent is and which model it uses." headingLevel={2}>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {readOnly ? (
+                <>
+                  <div>
+                    <dt className="field-label">Name</dt>
+                    <dd className="text-sm">{agent.name}</dd>
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="agent-alias">
+                      Model
+                    </label>
+                    <input id="agent-alias" className="field-input" value={form.modelAlias} placeholder="Default model" disabled onChange={(e) => set('modelAlias', e.target.value)} />
+                    <p className="field-hint">Leave empty for the default. Other choices, such as standard, are set up under Models.</p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="field-label">Description</dt>
+                    <dd className="text-sm">{agent.description || <span className="text-ink-muted">None</span>}</dd>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="field-label" htmlFor="agent-name">
+                      Name
+                    </label>
+                    <input id="agent-name" className="field-input" value={form.name} aria-describedby="agent-name-note" onChange={(e) => set('name', e.target.value)} />
+                    <p id="agent-name-note" className="field-hint">
+                      Renaming keeps the agent&apos;s ID, so workflows that use it are not affected. It takes effect as soon as you save, without a new version.
+                    </p>
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="agent-alias">
+                      Model
+                    </label>
+                    <input id="agent-alias" className="field-input" value={form.modelAlias} placeholder="Default model" onChange={(e) => set('modelAlias', e.target.value)} />
+                    <p className="field-hint">Leave empty for the default. Other choices, such as standard, are set up under Models.</p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="field-label" htmlFor="agent-description">
+                      Description
+                    </label>
+                    <textarea id="agent-description" className="field-input" rows={3} value={form.description} onChange={(e) => set('description', e.target.value)} />
+                  </div>
+                </>
+              )}
             </div>
           </Section>,
         )}
         {panel(
           'instructions',
           'Instructions',
-          <Section title="Agent instructions" description="Tell the agent what to do and how to answer.">
+          <Section title="Agent instructions" description="Tell the agent what to do and how to answer." headingLevel={2}>
             <div>
               <label className="field-label" htmlFor="agent-instructions">
                 Instructions
@@ -481,7 +699,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
         {panel(
           'io',
           'Input and output',
-          <Section title="Input and output" description="Optional. Without these the agent takes plain text and answers plain text. They are frozen when you publish.">
+          <Section title="Input and output" description="Optional. Without these the agent takes plain text and answers plain text. They are frozen when you publish." headingLevel={2}>
             <SchemaEditor
               idPrefix="input-schema"
               label="Input schema"
@@ -518,7 +736,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
         {panel(
           'tools',
           'Tools',
-          <Section title="Tools" description="The tools this agent may call. Each is pinned at the version shown.">
+          <Section title="Tools" description="The tools this agent may call. Each is pinned at the version shown." headingLevel={2}>
             <fieldset className="flex flex-col gap-2" disabled={readOnly}>
               <legend className="field-label">Tools this agent may call</legend>
               {form.toolVersionIds.length === 0 ? (
@@ -571,7 +789,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
         {panel(
           'limits',
           'Limits',
-          <Section title="Limits" description="How far one run of this agent may go.">
+          <Section title="Limits" description="How far one run of this agent may go." headingLevel={2}>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="field-label" htmlFor="agent-iterations">
@@ -619,7 +837,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
         {panel(
           'advanced',
           'Advanced',
-          <Section title="Advanced" description="The schemas as JSON text. It is the same schema as the field list, so you can switch freely.">
+          <Section title="Advanced" description="The schemas as JSON text. It is the same schema as the field list, so you can switch freely." headingLevel={2}>
             <SchemaJsonField
               idPrefix="input-schema"
               label="Input schema"
@@ -644,7 +862,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
         )}
       </section>
 
-      <CollapsibleSection title="Version history" label="Version history" summary={versions.length === 0 ? 'No versions yet' : `${versions.length} ${versions.length === 1 ? 'version' : 'versions'}`}>
+      <CollapsibleSection id={HISTORY_ID} title="Version history" label="Version history" summary={versions.length === 0 ? 'No versions yet' : `${versions.length} ${versions.length === 1 ? 'version' : 'versions'}`}>
         {versions.length === 0 ? (
           <p className="text-sm text-ink-soft">No versions yet. Save a draft to create version 1.</p>
         ) : (
@@ -723,25 +941,49 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
       </CollapsibleSection>
 
       <CollapsibleSection title="Where this agent is used" label="Where used">
-        <AgentUsagePanel agentId={agent.agentId} />
+        <AgentUsagePanel agentId={agent.agentId} onCount={onUsageCount} />
       </CollapsibleSection>
+        </div>
 
-      </EditorBody>
-
-      {showBar && (
-        <StickyActionBar label="Agent actions" note={dirty ? 'You have unsaved changes.' : undefined}>
-          {!readOnly && (
-            <GuardedButton variant="primary" busy={action === 'save'} busyLabel="Saving..." disabled={busy} disabledReason={saveBlockedReason(dirty)} onClick={() => void save()}>
-              Save draft
-            </GuardedButton>
-          )}
-          {access.canPublishAgent && (
-            <GuardedButton busy={action === 'publish'} busyLabel="Publishing..." disabled={busy} disabledReason={publishBlockedReason(draft !== undefined, dirty)} onClick={() => setConfirmPublish(true)}>
-              {draft ? `Publish version ${draft.versionNumber}` : 'Publish'}
-            </GuardedButton>
-          )}
-        </StickyActionBar>
-      )}
+        <aside aria-label="Details" className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
+          <h2 className="section-title border-b border-line bg-section-head px-4 py-2.5">Details</h2>
+          <dl className="grid gap-3 p-4 text-sm">
+            <div>
+              <dt className="text-xs text-ink-muted">Agent ID</dt>
+              <dd className="mt-0.5">
+                <code className="break-all rounded-sm border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-ink">{agent.agentId}</code> <span className="text-ink-muted">· never changes</span>
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-ink-muted">Project</dt>
+              <dd className="mt-0.5 font-medium">
+                <ProjectCell name={agent.projectName} projectId={agent.projectId} />
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-ink-muted">Owner</dt>
+              <dd className="mt-0.5 font-medium">{agent.ownerDisplayName ?? 'Unknown'}</dd>
+            </div>
+            {latestPublished && (
+              <div>
+                <dt className="text-xs text-ink-muted">Published version</dt>
+                <dd className="mt-0.5 font-medium">{`v${latestPublished.versionNumber}${latestPublished.publishedAt ? ` · ${new Date(latestPublished.publishedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`}</dd>
+              </div>
+            )}
+            {usage && (
+              <div>
+                <dt className="text-xs text-ink-muted">Used by</dt>
+                <dd className="mt-0.5 font-medium">{`${usage.count}${usage.truncated ? '+' : ''} ${usage.count === 1 && !usage.truncated ? 'workflow' : 'workflows'}`}</dd>
+              </div>
+            )}
+          </dl>
+          <div className="border-t border-line px-4 py-3">
+            <button type="button" onClick={openHistory} className="cursor-pointer rounded-sm text-sm font-semibold text-accent-text hover:underline">
+              {`Version history (${versions.length})`}
+            </button>
+          </div>
+        </aside>
+      </div>
 
       {confirmPublish && draft && (
         <ConfirmDialog title="Publish version" confirmLabel={`Publish version ${draft.versionNumber}`} busy={busy} onConfirm={() => void publish()} onCancel={() => setConfirmPublish(false)}>
