@@ -340,3 +340,38 @@ The Security Engineer signs off when EI-C01..EI-C49 have their named tests prese
 GreenMail in Docker, or explicitly reported as not run with the reason), the inherited W5, W8, W14, W21, W29-W31 and CC-22..CC-27 tests still pass,
 the full AgentRunner suite and the EmailIntake, CredentialBroker, CredentialHosts, AgentCatalog, WebApiGateway, PlatformApi, Audit and Console suites
 pass, and Q1-Q7 are recorded in the ledger with the owner's answer or as open (Q1 answered before the queue or workflow target ships).
+
+## 12. Post-completion review (2026-11-20, branch head b99fe36c)
+
+**Verdict: blocking findings.** Code read against EI-C01..EI-C49; EmailIntake suite 117/117 passed ([IMAP] tests ran against GreenMail on 6894, none
+skipped), CredentialBroker `BrokerIntake*` 8/8, Runner mailbox unit tests 18/18 (filtered; the full AgentRunner suite was not run by this review),
+Console email tests 45/45.
+
+Must fix before approval:
+
+- **EI-R01 (Blocking, EI-C06 not implemented for mailbox leases).** The Broker binds the approved destination only for relational jobs
+  (`ProbeCredentialBrokerService`, `AssociateApprovedDestination` guarded by `RelationalJobId`). For a mailbox Test/Discover job the Runner skips its own
+  host decision (`MailboxCredentialSource`, `hostPolicy = "BrokerDecided"`) and connects to the server it read when it claimed the job
+  (`SqlMailboxJobStore.ClaimNextAsync`), while the Broker decides on the Draft details it reads later (`EfProbeIntakeReader.FindMailboxJobAsync`). Draft
+  details stay editable (`PUT .../draft/mailbox-details`, trigger allows Draft). One Admin alternating the server between a host on
+  `EmailIntake:AllowedServers` but not on the scope's allowed hosts and a listed host can win the race and send the scope's credential to the unlisted
+  host, defeating the two-person allowed-hosts rule. Fix: bind the approved destination for `IntakeCycleId` and `MailboxJobId` leases, compare it with the
+  target in `MailboxCredentialSource` before connect (mismatch: revoke, audit `ApprovedServerMismatch`, no connect), as `BrokerDatabaseLoginSource` does
+  (WB-F01(b)); test both.
+- **EI-R02 (High, availability across tenants).** `IntakeDispatcherService.DispatchOnceAsync` catches only `IntakeDispatchException`; the real run
+  starter throws `RunQuotaExceededException`, an in-flight reservation `InvalidOperationException`, DTF failures. `ListStoredAsync` is global oldest-first,
+  so one tenant at its run quota (a normal state) or one orphaned reservation stops delivery for every tenant on every pass. Fix: per-message handling,
+  transient failures back off and the pass moves on; test with two tenants, one at quota.
+- **EI-R03 (High, EI-C36 / EA3).** `InProcessIntakeRunStarter.StartAsync` releases the idempotency reservation on any exception, including after the run row
+  was inserted or dispatched (DTF timeout, `CompleteAsync` failure); the message stays Stored and the next pass starts a second run for the same message. A
+  crash between start and `CompleteAsync` leaves the reservation in flight forever. `CrashAfterRunStart_NoSecondRun` uses a fake starter. Fix: filtered
+  unique index on `execution.RunHistory (IntakeMessageId)`, look the run up by message before starting, never release once the row exists; test the real
+  starter with a failing `CompleteAsync`.
+
+Follow-ups (not blocking): EI-R04 (Medium) no audit for the details PUT and for mailbox Test/Discover job requests (section 7 requires
+`connectors.test.requested`); EI-R05 (Medium) with Graph enabled the client secret goes to `Graph:AuthorityUrl` and the token to `Graph:BaseUrl`, neither
+host-decided (only `graph.microsoft.com` is); EI-R06 (Medium, spec) the Broker probe cap (60/h) counts intake leases, so two intakes at the default poll
+exhaust a tenant's cap and block wizard tests; EI-R07 (Medium) test gaps: Broker `mailboxJobId` denials, third-person details save then approve, EI-C41
+coalesced audit, EI-C17 refused-messages rendering; EI-R08 (Low) cancellation paths skip socket dispose and lease revoke (TTL is the backstop);
+EI-R09 (Low) unreferenced intake artifacts live for the tenant retention, not 24 h; EI-R10 (Low) `Guid.Empty` as the RunId of intake artifacts is a
+sentinel other readers could match.
