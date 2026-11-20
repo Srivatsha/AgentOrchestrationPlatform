@@ -99,15 +99,30 @@ lists the scripts it applied, or says "Up to date". Skip that with `-SkipMigrati
 (Bash: `SKIP_MIGRATIONS=true`). With `-Vault` it refuses to start against a dev vault that
 restarted empty, and names the seed and import scripts to run first.
 
-It then pre-approves the local and demo-lab hosts in the credential scopes' allowed-hosts lists
-of the dev tenant (`scripts\dev-allow-hosts.ps1`): `localhost:1433` and `localhost:6633` for
-`Relational` scopes, and the lab ERP API (6610) and supplier portal (6620) on `localhost` and
-`127.0.0.1` for `HttpApi` and `Browser` scopes. This is how a SQL Server connection to your
-local instance works without a second Admin approving the host (server `localhost\SRI`, port
-1433). It runs only against `AgentPlatformDev` or `AgentPlatformOwnerTest` on a local instance.
-Skip it with `-SkipDevHosts`, and remove the entries with `scripts\dev-allow-hosts.ps1 -Remove`.
-Any other host still goes through the normal add-and-approve path. Run the script by hand with
-`-Database AgentPlatformOwnerTest` for side-port testing, or `-ExtraHosts` to add more.
+**Not yet merged (feat/destination-simplification), 2026-11-20: no host lists, no allow-hosts step.**
+The script no longer pre-approves hosts: `scripts\dev-allow-hosts.ps1`, its `-SkipDevHosts`
+switch and the `RelationalEngine` keys in both `appsettings.Development.json` files are gone,
+and no `AllowedServers`, `AllowedPorts` or `AllowedHosts` setting is read (a host that still
+carries one logs once that it is no longer used). A credential goes only to the destination of
+the connection a second person approved. In Development (and only there, decided by the host
+environment, never a setting) loopback names and addresses and named instances are accepted, so
+a SQL Server connection to your local instance (server `localhost\SRI`, port 1433) works on a
+fresh checkout with no config edit, no list entry and no script:
+
+1. Store the login in the vault as a `Relational` credential scope (`{ "username", "password" }`,
+   a read-only SQL login; see `docs/secrets.md`).
+2. Agent Hub, Connections, **Add connection**, **SQL Server**: server `localhost\SRI`, port 1433,
+   the database, pick the login, **Save and continue**.
+3. **Submit for approval** (a Draft's login is leased only after submission, only for its own
+   server and port), then run **Test** and **Discover**, tick the tables or views, and submit again
+   (choosing tables supersedes the first submission). The server accepts a SQL Server Draft's
+   submission before any table is chosen and refuses only its approval; the Console's wizard
+   offers that early submission once the UI part of this change lands.
+4. A second person with `connectors.publish` approves it; a run then reads through it.
+
+The platform's own databases stay refused at login by their identity (the S1 fingerprint), so a
+lab database on the same instance works while `AgentPlatformDev` itself does not. Cloud metadata
+and link-local addresses are refused in every environment.
 
 To run a worktree beside the owner's services, use the optional side-port parameters
 (defaults stay 5000, 8443 and 5173-5180 on `AgentPlatformDev` when omitted):

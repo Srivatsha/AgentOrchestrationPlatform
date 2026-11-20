@@ -78,7 +78,7 @@ services.AddSingleton<IAuditEventTypeProvider, MyAuditEventTypes>();     // or s
 
 The catalog is assembled once from the built-in types (`audit.purged`, `audit.read`) plus every registered provider.
 Re-registering an identical definition is a no-op; a different shape under the same name is refused at start-up.
-Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`), and (connection wizard part A1, Platform API) `credentials.allowed-host.added|approved|removed` and `connectors.test.requested`, and (part A2) `connectors.discovery.requested` (kind, connection, job, host only), `connectors.connection.submitted|approved|submission-withdrawn` (ids and the manifest and revision digests), `connectors.connection.tools-generated`, and from the Runner `runner.connector.fetch-completed` (kind, job, host only, bytes read, `credentialUsed`).
+Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`), and (connection wizard part A1, Platform API) `credentials.allowed-host.added|approved|removed` (retired: still registered so old records stay readable, written by nothing since build-destination-simplification, not yet merged, 2026-11-20) and `connectors.test.requested`, and (part A2) `connectors.discovery.requested` (kind, connection, job, host only), `connectors.connection.submitted|approved|submission-withdrawn` (ids and the manifest and revision digests), `connectors.connection.tools-generated`, and from the Runner `runner.connector.fetch-completed` (kind, job, host only, bytes read, `credentialUsed`).
 
 ### The secret-shaped guard
 
@@ -255,7 +255,16 @@ refused under the lock, a second record follows with the SAME id attributes (for
 `SUBMISSION_STALE`, `MAKER_CHECKER`, `TEST_RATE_LIMITED`, `JOB_ALREADY_OPEN`) or **Error** (a failure). **A Granted record followed by a Denied or Error record under the same id means the
 action was NOT applied.** The Granted record then states only that the request was accepted for processing and recorded first. To decide whether an action took effect, read the LAST record for
 the id: Granted with no later Denied or Error is applied; anything else is not. This applies to `connectors.connection.approved`, `connectors.test.requested`, `connectors.discovery.requested`
-(import by URL, sample request, relational Test and Discover jobs) and the `credentials.allowed-host.*` events.
+(import by URL, sample request, relational Test and Discover jobs) and the retired `credentials.allowed-host.*` events (old records only).
+
+**Not yet merged (feat/destination-simplification), 2026-11-20: credential delivery records under the binding rule.** The allowed-hosts routes are gone, so no `credentials.allowed-host.*` record is
+written any more (the types stay registered for old records), and the routes' audit declarations went with them (the audit architecture test's reviewed list is unchanged). Every credential
+delivery and refusal is still recorded through `IAuditWriter`, granted and denied alike: `broker.lease.granted|denied`, `broker.probe.granted|denied`, `runner.connector.secret-delivered`,
+`runner.database.login-delivered` and `runner.mailbox.credential-delivered`. Their host-policy attribute (`hostPolicy`) now reads `Bound` (delivered to the approved connection's own destination)
+or `Refused` with the refusal code as the reason: `NotSubmitted` (a Draft with no open submission), `DestinationMismatch` (not the revision's destination), `ScopeBoundElsewhere` (an Active
+revision binds the scope to another destination), `ConnectionRequired` (a run lease that names no connection for a kind or scope that needs one), `RevisionNotUsable`, `HostInvalid`, `ScopeInvalid`
+or `Unavailable` (fail closed). Records written before the change keep `Listed`, `NoListLegacyAllow`, `NoListDraft`, `NoListNotPermitted` and `HostNotListed`. A connection's approval
+(`connectors.connection.approved`) is what approves its destination.
 
 ## 6a. Platform-wide audit (`build-platform-audit`)
 

@@ -272,6 +272,13 @@ active revision's start URL (`BaseUrl`), IDN-normalised to ASCII, lower case, tr
 match). When the wizard's list lands, the source is replaced (not chained) by one that reads the scope's list at the moment of typing;
 an empty or unavailable list refuses (fail closed). Switching sources is an Architect-reviewed change that re-runs the BE-C19 tests.
 
+> **Superseded (owner decision 2026-11-20, `build-destination-simplification`, not yet merged: `feat/destination-simplification`; connection-wizard.md section 14).** The scope's
+> allowed-hosts list will never land: the lists are retired. Decision D4: a secure value is typed only on the **origin of the browser connection's own approved start URL**, checked at the
+> moment of typing in every frame as BE-C19 does today (a fixed protection, no list, no setting). The secure value comes from a **Credential asset** named on the tool (a pointer to a vault
+> scope, never chosen by the model), leased from the Broker for the run's tenant and project with the connection id and destination, typed and revoked; that replacement of the interim
+> `ISecureTextHostGate` (today `ConnectionStartHostGate`, which already enforces the start host) is deliverable 4 and re-runs the BE-C19 tests restated for the asset model. The browser's own
+> outbound host list and `AgentToolkit:AllowedHosts` are retired for navigation: only the fixed protections apply (residual R9).
+
 ### 7.5 Tracing
 
 Traces are off by default and can be enabled only per connection revision (maker-checker). A trace is never recorded across a secure
@@ -459,6 +466,9 @@ the run's subject, as the delivery audit does today.
 - **R6.** Masking covers known secure elements and password inputs; text a page copies elsewhere is not masked.
 - **R7.** MFA and CAPTCHA are out of scope; a challenge page makes the next step time out. Because secure typing is never retried
   (BE-C17), the engine does not cause account lockout by itself.
+- **R9 (owner decision 2026-11-20, not yet merged: `feat/destination-simplification`).** With the outbound host lists retired, a session can navigate to any destination the fixed
+  protections allow, including private and intranet addresses (cloud metadata, link-local, the platform's own endpoints and, outside Development, loopback stay refused). Network egress is the
+  enterprise network's job. R1 now reads "any host the fixed protections allow" instead of "any host on the connection's outbound list"; secure text stays bound to the approved start origin (D4).
 - **R8.** N5 (frame-origin race in the secure-text check: a sandboxed frame on an allowed host looping `history.pushState` can occasionally be matched as the allowed origin, 2 hits in about 11,400 reads; `PlaywrightBrowserSession.Secure.cs`) is **accepted by the owner as a tracked follow-up (2026-11-19)**. Fix: match frames by identity (a random marker on the target element, the frame chain built from the browser's own parent links), or refuse when any frame's real origin differs from its URL's origin; re-review by the Security Engineer who found it.
 
 ## 12. Decisions for the owner (escalations, through the Architect)
