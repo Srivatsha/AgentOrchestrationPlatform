@@ -483,7 +483,7 @@
     {
       "id": "build-platform-audit",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Security Architect (audit)"
     },
     {
@@ -2835,16 +2835,32 @@
       "type": "architect",
       "chunk": "build-platform-audit",
       "startedAt": "2026-11-20T02:31:04.248Z",
-      "presence": "Online",
-      "status": "Pre-start review"
+      "presence": "Offline",
+      "status": "Completed"
     },
     {
       "name": "Backend Dev (audit)",
       "type": "middleware-api-agent",
       "chunk": "build-platform-audit",
       "startedAt": "2026-11-20T02:32:21.347Z",
-      "presence": "Online",
-      "status": "In Progress"
+      "presence": "Offline",
+      "status": "Completed"
+    },
+    {
+      "name": "Security Engineer (audit)",
+      "type": "security-agent",
+      "chunk": "build-platform-audit",
+      "startedAt": "2026-11-20T04:58:30.295Z",
+      "presence": "Offline",
+      "status": "Completed"
+    },
+    {
+      "name": "QA Engineer (audit)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-platform-audit",
+      "startedAt": "2026-11-20T05:12:54.986Z",
+      "presence": "Offline",
+      "status": "Completed"
     },
     {
       "name": "Backend Architect (email intake)",
