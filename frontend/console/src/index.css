@@ -33,6 +33,12 @@
   :focus-visible {
     @apply outline-none ring-2 ring-focus ring-offset-2 ring-offset-bg;
   }
+
+  /* Checkboxes and radios take the brand colour, so a ticked box reads as part of the product. */
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--color-accent);
+  }
 }
 
 @layer components {
@@ -85,27 +91,30 @@
   .btn-ghost,
   .btn-danger,
   .btn-danger-text {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent px-3 py-1.5 text-sm font-medium transition-colors;
+    /* Real disabled look (build-console-polish): a flat grey fill with a dashed edge and a not-allowed cursor, clearly
+       different from the enabled button and not just a faded copy. The pointer is NOT blocked, so a title still shows. */
+    @apply disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink disabled:shadow-none;
   }
 
   .btn-primary {
-    @apply bg-accent text-accent-ink hover:bg-accent-hover;
+    @apply bg-accent text-accent-ink shadow-sm enabled:hover:bg-accent-hover;
   }
 
   .btn-secondary {
-    @apply border border-border bg-surface text-ink-soft hover:bg-surface-2 hover:text-ink;
+    @apply border-control-border bg-surface text-ink-soft enabled:hover:bg-surface-2 enabled:hover:text-ink;
   }
 
   .btn-ghost {
-    @apply text-ink-soft hover:bg-surface-2 hover:text-ink;
+    @apply text-ink-soft enabled:hover:bg-surface-2 enabled:hover:text-ink;
   }
 
   .btn-danger {
-    @apply border border-danger bg-surface text-danger hover:bg-danger-tint;
+    @apply border-danger bg-surface text-danger enabled:hover:bg-danger-tint;
   }
 
   .btn-danger-text {
-    @apply px-2 py-1 text-xs text-danger hover:bg-danger-tint;
+    @apply px-2 py-1 text-xs text-danger enabled:hover:bg-danger-tint;
   }
 
   .btn-sm {
@@ -157,7 +166,7 @@
   }
 
   .tab {
-    @apply inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-accent-text;
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap border-b-[3px] border-transparent px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-line hover:text-ink aria-selected:border-accent aria-selected:font-semibold aria-selected:text-accent-text;
   }
 
   /*
@@ -182,8 +191,20 @@
     @apply mb-1 block text-xs font-medium uppercase tracking-wide text-ink-soft;
   }
 
+  /* Form controls: a border at 3:1 or better (control-border), a darker edge on hover, and a flat grey disabled look. */
   .field-input {
-    @apply w-full rounded-sm border border-border bg-surface px-2.5 py-1.5 text-sm text-ink;
+    @apply w-full rounded-sm border border-control-border bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-muted hover:border-ink-muted;
+    @apply disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink disabled:hover:border-disabled-line;
+  }
+
+  /* A section heading inside a page (the title of a Section card, or a heading between blocks). */
+  .section-title {
+    @apply font-display text-lg font-semibold text-ink;
+  }
+
+  /* Helper text under a control: one short sentence. */
+  .field-hint {
+    @apply mt-1 text-xs text-ink-soft;
   }
 
   /*

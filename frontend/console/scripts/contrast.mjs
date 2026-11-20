@@ -49,6 +49,10 @@ for (const s of ['success', 'danger', 'warning', 'info']) {
   pairs.push([s, `${s}-tint`, 4.5, `${s} status pill`]);
   for (const b of ['bg', 'surface', 'surface-2']) pairs.push([s, b, 4.5, `${s} text on surface`]);
 }
+// build-console-polish: form-control edges (WCAG 1.4.11 non-text, 3:1), the section strip, and the disabled look.
+for (const b of ['bg', 'surface', 'surface-2', 'section-head']) pairs.push(['control-border', b, 3, 'control border (input, secondary button, checkbox edge)']);
+for (const f of ['ink', 'ink-soft', 'ink-muted']) pairs.push([f, 'section-head', 4.5, 'text on a section header strip']);
+pairs.push(['disabled-ink', 'disabled-bg', 3, 'disabled label (exempt from AA, kept legible)'], ['ink-muted', 'disabled-bg', 3, 'helper text beside a disabled control']);
 pairs.push(['ink', 'accent-tint', 4.5, 'text on accent tint'], ['ink', 'danger-tint', 4.5, 'text in danger alert'], ['ink', 'warning-tint', 4.5, 'text in warning alert'], ['ink', 'success-tint', 4.5, 'text in success alert']);
 for (const b of ['header-bg', 'header-hover', 'header-active']) pairs.push(['header-ink', b, 4.5, 'header ink on the band']);
 pairs.push(['header-badge-ink', 'header-badge-bg', 4.5, 'environment badge on the band'], ['header-badge-prod-ink', 'header-badge-prod-bg', 4.5, 'production badge and alert on the band']);

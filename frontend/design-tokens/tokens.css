@@ -33,9 +33,9 @@
 :root,
 [data-theme="light"] {
   /* Surfaces: warm paper page, white cards, a faint warm step for sidebar and hover fills. */
-  --color-bg: #F7F5F2;
+  --color-bg: #F1EDE8;
   --color-surface: #FFFFFF;
-  --color-surface-2: #F3F0EC;
+  --color-surface-2: #ECE7E0;
   /* Table header band (owner request 2026-11-12): headers read as a band, not blended into the rows.
      Light mode changed 2026-11-18 (owner): dark gray band with white text. */
   --color-table-head: #374151;
@@ -49,8 +49,17 @@
   --color-ink-muted: #6A645F;
 
   /* Structure */
-  --color-line: #E7E2DC;
-  --color-border: #CFC8C0;
+  --color-line: #DDD6CD;
+  --color-border: #C7BFB5;
+  /* Border of every form control, secondary button and checkbox: at least 3:1 against surface, bg and surface-2
+     (WCAG 1.4.11), unlike the decorative line and border above. */
+  --color-control-border: #857D74;
+  /* A disabled control is a flat grey with a dashed edge, never just a faded copy of the enabled one. */
+  --color-disabled-bg: #E6E1DA;
+  --color-disabled-ink: #7A746D;
+  --color-disabled-line: #CFC8BE;
+  /* Section header strip inside a card (title row of a Section) and the status line fill. */
+  --color-section-head: #F7F4F0;
 
   /* Brand accent: red fill with white text. accent-text is the red used as text on tints and
      surfaces (links, selected tab, selected nav); accent-wash is the selected-nav fill. */
@@ -111,8 +120,8 @@
   --color-header-focus: #FFFFFF;
 
   /* Elevation scale: cards use sm, menus and popovers md, dialogs lg. */
-  --shadow-sm: 0 1px 2px 0 rgb(27 26 25 / 0.06);
-  --shadow-md: 0 4px 12px -2px rgb(27 26 25 / 0.12);
+  --shadow-sm: 0 1px 2px 0 rgb(27 26 25 / 0.08), 0 2px 6px -1px rgb(27 26 25 / 0.07);
+  --shadow-md: 0 6px 16px -2px rgb(27 26 25 / 0.16);
   --shadow-lg: 0 12px 32px -4px rgb(27 26 25 / 0.22);
 
   /* Application chrome heights, shared by the header, footer and anything pinned under them. */
@@ -143,8 +152,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-bg: #0E1012;
-    --color-surface: #15181B;
+    --color-bg: #0C0E10;
+    --color-surface: #171B1F;
     --color-surface-2: #1A1D21;
     --color-table-head: #1F2328;
     --color-table-head-ink: #D3D7DD;
@@ -155,8 +164,13 @@
     --color-ink-soft: #9298A0;
     --color-ink-muted: #858B93;
 
-    --color-line: #262A2F;
+    --color-line: #2A2F35;
     --color-border: #363B42;
+    --color-control-border: #6F7780;
+    --color-disabled-bg: #22262B;
+    --color-disabled-ink: #858B93;
+    --color-disabled-line: #343A41;
+    --color-section-head: #1B1F24;
 
     /* Gold accent with dark ink. No red accent in dark mode; red lives only in the header band. */
     --color-accent: #E5B83A;
@@ -188,7 +202,7 @@
     --color-syn-keyword: #E58FDD;
     --color-syn-comment: #858B93;
 
-    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.45), 0 2px 6px -1px rgb(0 0 0 / 0.35);
     --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
     --shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.6);
   }
@@ -196,8 +210,8 @@
 
 :root[data-theme="dark"],
 [data-theme="dark"] {
-  --color-bg: #0E1012;
-  --color-surface: #15181B;
+  --color-bg: #0C0E10;
+  --color-surface: #171B1F;
   --color-surface-2: #1A1D21;
   --color-table-head: #1F2328;
   --color-table-head-ink: #D3D7DD;
@@ -208,8 +222,13 @@
   --color-ink-soft: #9298A0;
   --color-ink-muted: #858B93;
 
-  --color-line: #262A2F;
+  --color-line: #2A2F35;
   --color-border: #363B42;
+  --color-control-border: #6F7780;
+  --color-disabled-bg: #22262B;
+  --color-disabled-ink: #858B93;
+  --color-disabled-line: #343A41;
+  --color-section-head: #1B1F24;
 
   /* Gold accent with dark ink. No red accent in dark mode; red lives only in the header band. */
   --color-accent: #E5B83A;
@@ -241,7 +260,7 @@
   --color-syn-keyword: #E58FDD;
   --color-syn-comment: #858B93;
 
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.45), 0 2px 6px -1px rgb(0 0 0 / 0.35);
   --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
   --shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.6);
 }
