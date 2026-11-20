@@ -42,7 +42,7 @@ describe('AgentEditor status line and sticky actions', () => {
     expect(save).toBeDisabled();
     expect(save).toHaveAccessibleDescription('No changes to save');
     expect(publish).toBeDisabled();
-    expect(publish).toHaveAccessibleDescription(/Nothing to publish yet/);
+    expect(publish).toHaveAccessibleDescription('Nothing to publish yet');
     expect(screen.queryByText(/There is no draft to publish/)).toBeNull();
     // The bar reserves its own space: not sticky, fixed or absolute, and OUTSIDE the scrolling body (the body is its previous sibling).
     expect(bar.className).not.toMatch(/\b(sticky|fixed|absolute)\b/);
@@ -105,6 +105,51 @@ describe('AgentEditor status line and sticky actions', () => {
     await screen.findByRole('heading', { name: 'Triage agent' });
     expect(statusText()).toBe('Draft v2 · view only');
     expect(screen.queryByRole('group', { name: 'Agent actions' })).toBeNull();
+  });
+
+  it('a publisher who cannot edit is told so, not "view only" beside an enabled Publish', async () => {
+    mount(client(true), [PERMISSIONS.agentsView, PERMISSIONS.agentsPublish]);
+    await screen.findByRole('heading', { name: 'Triage agent' });
+    expect(statusText()).toBe('Draft v2 · you can publish, not edit');
+    expect(screen.getByRole('button', { name: 'Publish version 2' })).toBeEnabled();
+  });
+
+  it('keeps the disabled reasons short enough to sit beside the button', async () => {
+    mount(client(true));
+    fireEvent.change(await screen.findByLabelText('Instructions'), { target: { value: 'Changed.' } });
+    const reason = screen.getByRole('button', { name: 'Publish version 2' }).getAttribute('aria-describedby');
+    expect(document.getElementById(reason ?? '')?.textContent ?? '').toBe('Save your changes first');
+  });
+
+  /** Adds one field named `name` to the input schema and returns the Save button. */
+  async function addInputField(name: string) {
+    await screen.findByRole('heading', { name: 'Triage agent' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Input and output' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add a field' })[0]);
+    fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: name } });
+  }
+
+  it('refuses Save while a limit is not a number, and says which', async () => {
+    const saveAgentDraft = vi.fn().mockResolvedValue({ agentVersionId: AGENT_V2 });
+    mount(client(false, { saveAgentDraft }));
+    await addInputField('code');
+    fireEvent.change(screen.getByLabelText('Shortest length'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    const alert = await screen.findByText('Fix these first');
+    expect(alert.closest('[role="alert"]') ?? alert.parentElement).toHaveTextContent(/Input schema: "code": the shortest length must be a number/);
+    expect(saveAgentDraft).not.toHaveBeenCalled();
+  });
+
+  it('refuses Save while two fields share a name', async () => {
+    const saveAgentDraft = vi.fn().mockResolvedValue({ agentVersionId: AGENT_V2 });
+    mount(client(false, { saveAgentDraft }));
+    await addInputField('code');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add a field' })[0]);
+    fireEvent.change(screen.getAllByLabelText('Name')[1], { target: { value: 'code' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Fix these first')).toBeInTheDocument();
+    expect(screen.getAllByText(/the name "code" is used twice/).length).toBeGreaterThan(0);
+    expect(saveAgentDraft).not.toHaveBeenCalled();
   });
 
   it('is short sections: six tabs, one panel shown at a time, history and where-used collapsed', async () => {

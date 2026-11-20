@@ -20,6 +20,8 @@ export interface VersionStatusInput {
   readonly archived: boolean;
   /** The caller may edit (holds the manage permission). */
   readonly canEdit: boolean;
+  /** The caller may publish (optional; when set without `canEdit`, the line says so instead of "view only"). */
+  readonly canPublish?: boolean;
   /** The server refused to publish because a different person must publish it (maker-checker). */
   readonly waitingForOther: boolean;
 }
@@ -36,7 +38,7 @@ export interface VersionStatus {
  * @returns The tone and the sentence, for example `Published v1 · your changes become v2 when you save`.
  * @remarks
  * Steps:
- * 1. Archived wins: neutral, read only. A caller who cannot edit sees a neutral "view only" line for the draft or the published version.
+ * 1. Archived wins: neutral, read only. A caller who cannot edit sees a neutral "view only" line (or, holding publish permission, "you can publish, not edit") for the draft or the published version.
  * 2. A draft the server said needs a second person (and nothing unsaved) is a warning: "waiting for approval by someone else".
  * 3. Any other draft is "unsaved changes" (warning) or "saved" (info), saying whether a published version stays live meanwhile.
  * 4. With no draft, a published version says what saving will make next (success), or that edits are unsaved (warning).
@@ -47,6 +49,7 @@ export function versionStatus(i: VersionStatusInput): VersionStatus {
   const d = i.draft;
   if (i.archived) return { tone: 'neutral', text: p !== null ? `Archived · v${p} stays readable, nothing can be changed` : 'Archived · nothing can be changed' };
   if (!i.canEdit) {
+    if (d !== null && i.canPublish) return { tone: 'neutral', text: `Draft v${d} · you can publish, not edit` };
     if (d !== null) return { tone: 'neutral', text: `Draft v${d} · view only` };
     return { tone: 'neutral', text: p !== null ? `Published v${p} · view only` : 'No versions yet · view only' };
   }
@@ -75,10 +78,10 @@ export function saveBlockedReason(dirty: boolean): string | null {
  * @param hasDraft A saved draft exists.
  * @param dirty The form holds unsaved changes.
  * @param verb The action word for the button: 'publish' (agents, tools) or 'activate' (connections).
- * @returns A short sentence, or null when the action is available. It sends exactly what was saved, so unsaved edits block it.
+ * @returns A short phrase that fits beside the button, or null when the action is available. It sends exactly what was saved, so unsaved edits block it.
  */
 export function publishBlockedReason(hasDraft: boolean, dirty: boolean, verb: 'publish' | 'activate' = 'publish'): string | null {
-  if (dirty) return `Save your changes first: you ${verb} exactly what was saved`;
-  if (!hasDraft) return `Nothing to ${verb} yet: save a change as a draft first`;
+  if (dirty) return 'Save your changes first';
+  if (!hasDraft) return `Nothing to ${verb} yet`;
   return null;
 }

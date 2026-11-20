@@ -251,13 +251,15 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
   const [pickable, setPickable] = useState<{ toolId: string; name: string; versionId: string; versionNumber: number }[]>([]);
   const [tenantMax, setTenantMax] = useState<AgentToolCallSettings | null>(null);
   const [showProblems, setShowProblems] = useState(false);
+  /** Problems the two field lists report about their own rows (repeated or reserved names, limits that are not numbers); they block Save like any other problem. */
+  const [rowIssues, setRowIssues] = useState<{ input: string[]; output: string[] }>({ input: [], output: [] });
   const [schemaErrors, setSchemaErrors] = useState<{ input: SchemaProblem[]; output: SchemaProblem[] }>({ input: [], output: [] });
   const [detailVersionId, setDetailVersionId] = useState<string | null>(null);
 
   const detailVersion = versions.find((v) => v.agentVersionId === detailVersionId) ?? versions[0];
   const readOnly = !access.canEditAgent || agent.isArchived;
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const problems = validateForm(form);
+  const problems = [...validateForm(form), ...rowIssues.input.map((p) => `Input schema: ${p}`), ...rowIssues.output.map((p) => `Output schema: ${p}`)];
 
   useEffect(() => {
     let cancelled = false;
@@ -377,7 +379,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
   const pinnedToolIds = new Set(form.toolVersionIds.map((id) => toolNames.get(id.toLowerCase())?.toolId).filter(Boolean));
   const addable = pickable.filter((t) => !pinnedToolIds.has(t.toolId) && !form.toolVersionIds.some((id) => id.toLowerCase() === t.versionId.toLowerCase()));
 
-  const status = versionStatus({ published: latestPublished?.versionNumber ?? null, draft: draft?.versionNumber ?? null, dirty, archived: agent.isArchived, canEdit: !readOnly, waitingForOther });
+  const status = versionStatus({ published: latestPublished?.versionNumber ?? null, draft: draft?.versionNumber ?? null, dirty, archived: agent.isArchived, canEdit: !readOnly, canPublish: access.canPublishAgent, waitingForOther });
   const showBar = !readOnly || (access.canPublishAgent && !agent.isArchived);
   const tabs: TabDef[] = [
     { id: 'basics', label: 'Basics' },
@@ -438,7 +440,9 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
       )}
 
       <section aria-label="Working copy" className="flex flex-col gap-4">
-        <Tabs variant="section" label="Agent sections" tabs={tabs} value={tab} onChange={setTab} />
+        <div className="sticky top-0 z-10 -mx-1 bg-bg px-1">
+          <Tabs variant="section" label="Agent sections" tabs={tabs} value={tab} onChange={setTab} />
+        </div>
         {panel(
           'basics',
           'Basics',
@@ -486,6 +490,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
               requireObjectRoot
               jsonToggle={false}
               serverErrors={schemaErrors.input}
+              onRowProblems={(p) => setRowIssues((r) => (r.input.join('|') === p.join('|') ? r : { ...r, input: p }))}
               onChange={(text) => {
                 setSchemaErrors((s) => ({ ...s, input: [] }));
                 set('inputSchema', text);
@@ -500,6 +505,7 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
               disabled={readOnly}
               jsonToggle={false}
               serverErrors={schemaErrors.output}
+              onRowProblems={(p) => setRowIssues((r) => (r.output.join('|') === p.join('|') ? r : { ...r, output: p }))}
               onChange={(text) => {
                 setSchemaErrors((s) => ({ ...s, output: [] }));
                 set('outputSchema', text);

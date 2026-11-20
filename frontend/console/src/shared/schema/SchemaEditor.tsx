@@ -54,6 +54,8 @@ export interface SchemaEditorProps {
   readonly disabled?: boolean;
   /** Warn when the top level is not an object schema (an input schema must be one). */
   readonly requireObjectRoot?: boolean;
+  /** Called whenever the list's own problems (repeated or reserved names, limits that are not numbers) change, so a form can refuse to save; an empty list means none. */
+  readonly onRowProblems?: (problems: string[]) => void;
   /** Problems the server reported for this schema. */
   readonly serverErrors?: readonly SchemaProblem[];
   /** Help shown under the label (a ReactNode so it can hold emphasis). */
@@ -301,6 +303,9 @@ function FieldRowView({ row: r, ctx, nested }: { row: FieldRow; ctx: RowContext;
   );
 }
 
+/** Separator used to compare lists of row problems by value (a control character that cannot appear in a problem sentence by accident). */
+const SEP = String.fromCharCode(31);
+
 /**
  * The schema editor.
  * @param props The label, text, change callback and options.
@@ -312,7 +317,7 @@ function FieldRowView({ row: r, ctx, nested }: { row: FieldRow; ctx: RowContext;
  * 3. Every list edit writes the whole schema text back through `onChange`.
  * 4. Show a syntax message for text that is not JSON, a note when the top level is not an object (if required), repeated names and bad limits, and the server's problems with their paths.
  */
-export function SchemaEditor({ label, value, onChange, disabled = false, requireObjectRoot = false, serverErrors = [], hint, templates = [], idPrefix, jsonToggle = true }: SchemaEditorProps) {
+export function SchemaEditor({ label, value, onChange, disabled = false, requireObjectRoot = false, serverErrors = [], hint, templates = [], idPrefix, jsonToggle = true, onRowProblems }: SchemaEditorProps) {
   const base = useId();
   const model = schemaToRows(value);
   const formAvailable = model.kind === 'rows';
@@ -342,6 +347,12 @@ export function SchemaEditor({ label, value, onChange, disabled = false, require
 
   const showJson = (jsonToggle && view === 'json') || !formAvailable;
   const problems = formAvailable ? rowProblems(rows) : [];
+  const problemKey = problems.join(SEP);
+  const reportRef = useRef(onRowProblems);
+  reportRef.current = onRowProblems;
+  useEffect(() => {
+    reportRef.current?.(problemKey === '' ? [] : problemKey.split(SEP));
+  }, [problemKey]);
   let rootNote: string | null = null;
   if (requireObjectRoot && value.trim() !== '' && model.kind !== 'invalid') {
     try {
