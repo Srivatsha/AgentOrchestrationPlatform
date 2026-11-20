@@ -93,7 +93,8 @@ Out of scope: a queue node inside workflows, dispatcher templates, SLA or priori
 - **QC14 (two workers).** The worker runs under a SQL lease (one leader), and the claim itself is one conditional UPDATE with `UPDLOCK, READPAST`; even two lease holders racing (lease hand-over, or the test) never claim an item twice.
   Test: two worker instances, one item, exactly one run.
 - **QC15 (one active run per item).** An item is claimed by exactly one trigger at a time (status InProgress with that consumer id); a new attempt exists only after the item left InProgress.
-- **QC16 (sweep and live runs).** The stale-claim sweep skips an item whose **current claim** has a link whose run row exists (active or finished and not yet reconciled). A run paused on an approval is `Paused`
+- **QC16 (sweep and live runs).** A link joins a run row only when the run is of the same tenant and the same trigger as the link (`rh.TenantId = q.TenantId AND rh.TriggerId = l.TriggerId`, in the reconcile, the active-run check, the sweep and the undispatched-run repair), so a foreign run row that happens to carry a link's run id is never reconciled, asked about, failed or counted as alive
+  (test `QueueSqlIntegrationTests.LinkJoin_RequiresTheSameTenantAndTrigger_*`). The stale-claim sweep skips an item whose **current claim** has a link whose run row exists (active or finished and not yet reconciled). A run paused on an approval is `Paused`
   and is never reclaimed. An item with no link, or a link whose run row never appeared, is reclaimed once the claim is stale. Tests: worker crash between claim and start recovered; sweep leaves an item with a paused run alone.
 - **QC17 (finished runs reach the item).** A set-based reconcile joins InProgress items claimed by a trigger to terminal `execution.RunHistory` rows and applies the outcome once: Completed with
   output `Succeeded` not false is `Successful`; Completed with `Succeeded=false` (a failing terminal node), Failed and Cancelled (including a rejected approval) are failed through `FailAsync`. A run the
@@ -105,10 +106,21 @@ Out of scope: a queue node inside workflows, dispatcher templates, SLA or priori
 - **QC19 (retry limit).** `FailAsync` re-queues until `MaxRetries`; each retry is a new run (new attempt, new link). After the limit the item stays `Failed` with the last error and the last run id.
   A start that throws something other than a quota, promotion or permission refusal leaves the claim and the link as they are (nothing is started twice): the stale-claim sweep (no run row) or the engine recovery (a run row) resolves it, each pass consuming a retry, so a poison item ends Abandoned or Failed.
 - **QC20 (audit of triggers).** Trigger created, updated, enabled, disabled and deleted write `triggers.trigger.*` through `IAuditWriter`, Granted for the applied change and Denied (with a fixed reason) for a refused
-  one (400, 404). Ids only; never a webhook secret or its hash. A grant's write is required for the change to stand when the audit writer is registered.
+  one (400, 404). Ids only; never a webhook secret or its hash. **The change and its Granted row stand or fall together:** the route runs the admin service's change and the required Granted write inside ONE database transaction
+  (`ITriggerAdminService.RunAtomicallyAsync`: a transaction on the registry context, so the service's `SaveChanges` joins it; the audit writer uses its own connection). If the Granted write throws, the transaction is rolled back
+  (nothing was visible to any other reader, so no worker can claim from an applied-but-unaudited trigger), the route answers 500 and no trigger row stays changed (create leaves no row; update, enable, disable and delete leave the previous
+  configuration, `IsEnabled` and `DeletedAt`). This is the "apply then audit, undone if the audit fails" shape rather than "Granted first": a created trigger has no id until it is applied, and an audit row for a change that then
+  failed would be the WA-F12 case; here no Granted row exists unless the change committed (the Granted row is committed just before the registry transaction, a crash in that tiny window leaves a Granted row for a change that did not commit, never the reverse).
+  A refusal's Denied write stays best effort. Tests: `QueueTriggerRoutesHostTests.Create_WhenTheGrantedAuditWriteFails_*` and `ChangeEnableDisableDelete_WhenTheGrantedAuditWriteFails_*` (an audit writer that throws on Granted trigger events).
 - **QC21 (audit of items).** `queues.item.run-started`, `queues.item.succeeded`, `queues.item.failed` (with `willRetry`), `queues.item.deferred` and `queues.item.recovered` are written with the consumer's service
   caller context, tenant, project, workflow and run id typed, and ids and counts as attributes. Never the payload, never an error text. Item events are best effort (the item and the link are the durable record and a
   failed audit write must not cause a second start); a failed write is logged with the exception type only.
+- **QC23 (account and trigger type).** The start seam ties the acting service account to the trigger type: `queue-consumer` may start only on a `Queue` trigger, `trigger-scheduler` only on `Cron` and `Webhook` triggers, any other account on none (decided by the account id, never the
+  client id the caller reports). `ITriggerCallerVerifier.IsEnabledTriggerAsync` takes the allowed type names and the type is part of the SQL predicate. Tests: `QueueConsumerHostTests.QueueConsumerAccount_CannotStartARunOnACronOrWebhookTrigger`,
+  `TriggerSchedulerAccount_CannotStartARunOnAQueueTrigger_ButCan_OnCron`, `TriggerCallerAuthorizationTests.EfTriggerCallerVerifier_ChecksTheTriggerType`.
+- **QC24 (the pre-assigned run id stays in process).** `StartRunRequest.RunId` is set only by `TriggeredRunStarter`. Test: `StartRunRequestRunIdArchitectureTests` (source scan: no other `new StartRunRequest(` names or passes a run id; reflection: no Api contract type of a start or trigger request exposes a run id).
+- **QC25 (options validated at startup).** `QueueConsumerOptions.Validate()` runs in `AddQueueConsumer`: `MaxPayloadBytes` above zero and not above 1 MiB, `StaleClaimThreshold` at least 2 minutes, the poll, check and recheck intervals above zero and each per-cycle maximum above zero; an invalid
+  value stops the host at startup naming the setting. Tests: `CycleFakeTests.Options_*`, `AddQueueConsumer_RefusesInvalidOptionsAtStartup`.
 - **QC22 (delete).** Deleting a trigger sets `DeletedAt` and disables it (history keeps its foreign keys); the worker, the scheduler, the webhook route and the trigger verifier ignore it. Items it claimed and has
   not finished are recovered by the sweep. Test: a deleted trigger claims nothing.
 
@@ -132,18 +144,35 @@ Out of scope: a queue node inside workflows, dispatcher templates, SLA or priori
 | QC1, QC2 | `RuleTests.RunInput_*`, `CycleFakeTests.OversizePayload_FailsTheItem_AndStartsNoRun` |
 | QC3, QC4 | `QueueConsumerHostTests.CreateQueueTrigger_RefusesAnotherProjectAndAnotherTenant_*`, `CycleFakeTests.TargetInAnotherProject_ClaimsNothing`, `MissingQueue_ClaimsNothing` |
 | QC5 | `QueueConsumerOperationsIntegrationTests.ClaimWithinLimit_ForeignTenantQueue_ClaimsNothing`, `CompleteAsync_WrongConsumer_*` (existing) |
-| QC6, QC7 | `QueueConsumerOperationsIntegrationTests.ServicePrincipal_NeedsTheConsumePermission_*`, `QueueConsumerHostTests.RevokingTheConsumerPermission_StopsClaiming` |
-| QC8 | `ClaimWithinLimit_RacingWorkers_NeverExceedTheLimit`, `ClaimWithinLimit_AtTheBoundary_*`, `ClaimWithinLimit_IsPerConsumer`, `CycleFakeTests.ClaimLimit_IsTheLowerOfTheTriggerLimitAndTheTenantCeiling`, `QueueTrigger_LimitIsCappedByTheTenantCeiling_*` |
+| QC6, QC7 | `QueueConsumerOperationsIntegrationTests.ServicePrincipal_NeedsTheConsumePermission_*`, `QueueConsumerHostTests.RevokingTheConsumerPermission_StopsClaiming`, `QueueConsumerAccountTests.RuntimeRole_CannotWriteTheServiceTables` (the 0041 deny: the runtime database role cannot write the service tables) |
+| QC8 | `ClaimWithinLimit_RacingWorkers_NeverExceedTheLimit` (barrier start, 20 rounds; fails when the application lock is removed), `ClaimWithinLimit_AtTheBoundary_*`, `ClaimWithinLimit_IsPerConsumer`, `CycleFakeTests.ClaimLimit_IsTheLowerOfTheTriggerLimitAndTheTenantCeiling`, `QueueTrigger_LimitIsCappedByTheTenantCeiling_*` |
 | QC9, QC10 | `CycleFakeTests.QuotaRefusal_*`, `NotPromoted_*`, `QueueConsumerHostTests.TenantQuota_AtTheBoundary_*`, `NotPromotedWorkflow_*` |
-| QC12, QC13 | `QueueSqlIntegrationTests.Link_*`, `QueueConsumerHostTests.EndToEnd_*` |
-| QC14, QC15 | `QueueConsumerHostTests.TwoCyclesRacing_*`, `TwoHosts_UnderTheLease_*` |
+| QC11 | `CycleFakeTests.PerCycleBound_Starts_StopsATriggerAtTheBound`, `PerCycleBound_OutcomesAndEngineChecks_AreAppliedToTheReaders` (small bounds that really bound a cycle) |
+| QC12, QC13 | `QueueSqlIntegrationTests.Link_*`, `QueueConsumerHostTests.EndToEnd_*`, `ReplayingTheSameItemAndAttemptKey_StartsExactlyOneRun` |
+| QC14, QC15 | `QueueConsumerHostTests.TwoCyclesRacing_*` (barrier start), `TwoHosts_UnderTheLease_*` (run counts per item first, leadership asserted only once stable) |
 | QC16 | `QueueSqlIntegrationTests.Sweep_RecoversCrashes_AndNeverReclaimsAnItemWithALiveOrFinishedRun`, `Cycle_LeavesAPausedRunAlone_*`, `QueueConsumerHostTests.WorkerCrashBetweenClaimAndStart_*` |
 | QC17 | `RuleTests.Outcome_*`, `QueueSqlIntegrationTests.Cycle_RecoversACrashedRun_*`, `Cycle_FailsARunThatNeverReachedTheEngine_*`, `Cycle_CompletesTheItemOfASuccessfulRun_Once` |
 | QC18 | `RuleTests.ErrorText_*`, `QueueConsumerHostTests.RetryLimit_*` |
-| QC19 | `QueueSqlIntegrationTests.Cycle_RetryLimit_EndsFailed_*`, `QueueConsumerHostTests.RetryLimit_EndsFailed_*` |
-| QC20, QC21 | `QueueConsumerHostTests.EndToEnd_*` (audit rows in `audit.AuditEvents`), `TenantQuota_*`, `RetryLimit_*`, `WorkerCrash_*` |
-| QC22 | `QueueConsumerHostTests.Delete_IsSoft_AndTheWorkerIgnoresADeletedTrigger`, `QueueTrigger_CannotBeFiredThroughTheWebhookRoute` |
+| QC19 | `QueueSqlIntegrationTests.Cycle_RetryLimit_EndsFailed_*`, `Cycle_CancelledRun_AtTheRetryLimit_EndsFailed_*`, `QueueConsumerHostTests.RetryLimit_EndsFailed_*` |
+| QC20, QC21 | `QueueConsumerHostTests.EndToEnd_*` (audit rows in `audit.AuditEvents`), `TenantQuota_*`, `RetryLimit_*`, `WorkerCrash_*`, `QueueTriggerRoutesHostTests` (including the failing-Granted-write tests), `CycleFakeTests.AlreadyStarted_AuditsTheLinksReservedRunId` |
+| QC23, QC24, QC25 | see the controls above |
+| QC22 | `QueueConsumerHostTests.Delete_IsSoft_AndTheWorkerIgnoresADeletedTrigger`, `QueueTrigger_CannotBeFiredThroughTheWebhookRoute` (a Queue trigger has no shared secret, so a wrong secret is the only case the route can see), `QueueTriggerTests.EvaluateAsync_*` (an evaluation never fires, including with a secret hash planted in the configuration and supplied correctly) |
+
+**What the tests do NOT cover.** The Runner's real finalisation of a run (its guarded status recorder) is replicated by hand in the tests (`FinishRunAsync` in the host tests, `SeedRunAsync` in the SQL tests), because the orchestration engine is not served in tests. A change to the Runner's recorder would not be caught here; the contract these tests rely on is
+"a finished run has a terminal `Status`, a `CompletedAt` and, for a failing terminal node, `Completed` with an output whose `Succeeded` is false" (`SqlRunStatusRecorder`, `FinalStatusOf`).
 
 ## 9. Open questions for the owner
 
 None blocking. Noted: the tenant ceiling lives in `tenancy.TenantQuotas` (no Console field yet, set by SQL); Cron and Webhook triggers can now also be deleted (soft).
+
+## 10. Review follow-ups (revision cycle 1, 2026-11-20)
+
+Security review blocking finding B1 (trigger change committed before its required Granted audit row): fixed as QC20 describes, for all four routes (create, update, enable and disable, delete). Non-blocking findings fixed in the same cycle:
+
+- N1 link joins carry the tenant and trigger of the link (QC16).
+- N2 the architecture test for the pre-assigned run id (QC24).
+- N3 account and trigger type are tied together (QC23).
+- N4 tests for QC11, QC13, the Queue trigger never firing, and QC6 listed in the test map (section 8).
+- N5 options are validated at startup (QC25).
+- N6 an already-started answer audits the link's reserved run id, and logs when the seam answered a different id.
+- QA findings: the racing-claim test starts its workers at one instant (a barrier) over 20 rounds and fails when the application lock is removed; the racing-cycles host test uses a barrier; a Cancelled outcome test; the finished-runs test names which items failed; `TwoHosts_UnderTheLease` asserts run counts per item and leadership only once stable; the hand-replicated Runner finalisation is recorded in section 8.
