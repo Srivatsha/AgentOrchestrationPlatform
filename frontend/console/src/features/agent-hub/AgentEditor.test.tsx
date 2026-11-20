@@ -5,6 +5,8 @@
  * archive, the publish flow with the row version sent as the If-Match token, every refusal (409 changed since you
  * looked with Reload, the maker-checker 409, 428), client-side validation, and the caps block: the tenant maximum
  * hint is shown to a tenant administrator and, for everyone else, the settings client is never called.
+ * Updated 2026-11-20 (owner redesign): the page is its own page (see AgentEditor.status.test.tsx for header, chip and info line); the
+ * Details card, Name and Description editing and the rename call are covered in the `AgentEditor: details and rename` block below.
  * Updated 2026-11-20 (build-console-polish): the editor is tabs under one status line with a sticky action bar, so these tests
  * open the tab they need (openTab); schemas are a field list with the JSON text under Advanced; no permission, maker-checker,
  * confirmation or save assertion was removed.
@@ -39,7 +41,8 @@ describe('AgentEditor: reading', () => {
     expect(await screen.findByRole('heading', { name: 'Triage agent' })).toBeInTheDocument();
     expect(screen.getByText('Alex Owner')).toBeInTheDocument();
     expect(screen.getByText('Support')).toBeInTheDocument();
-    expect(screen.getByText('Draft v2 · view only')).toBeInTheDocument();
+    expect(screen.getByTestId('status-chip')).toHaveTextContent('Draft v2 · not published');
+    expect(screen.getByText('Sorts incoming tickets · Project Support · Owner Alex Owner')).toBeInTheDocument();
     expect((screen.getByLabelText('Instructions') as HTMLTextAreaElement).value).toContain('Answer in French.');
     const history = screen.getByRole('table', { name: 'Versions of this agent' });
     expect(within(history).getAllByRole('row')).toHaveLength(3);

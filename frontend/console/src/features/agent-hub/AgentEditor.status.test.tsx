@@ -1,10 +1,11 @@
 /**
  * File: AgentEditor.status.test.tsx
- * Added 2026-11-20 (build-console-polish). The agent editor's ONE status line and sticky Save / Publish bar in the five states the
- * owner named: no draft (published only), draft with unsaved edits, draft saved, draft waiting for a second person (the server
- * refused a publish because a different person must publish), and published. Also: the old wording ("Next draft (copy of version
- * 1)", "There is no draft to publish") is gone, each disabled action says why and is described by that reason, and the page is
- * short sections (tabs) with the version history collapsed.
+ * Added 2026-11-20 (build-console-polish). The agent page's header (status chip and Save draft / Publish actions) and the one quiet info
+ * line, in the states the owner named: no draft (published only), draft with unsaved edits, draft saved, draft waiting for a second
+ * person (the server refused a publish because a different person must publish), published, and view-only. Also: the page is its own
+ * page (breadcrumb, no hub tabs, no page header), the header actions are not a floating or reserved-space bar, each disabled action
+ * says why and is described by that reason, and the page is short sections (tabs) with the version history collapsed.
+ * Rewritten 2026-11-20 (owner redesign): the old status line and sticky action bar are gone; the chip and the header carry their facts.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -28,63 +29,88 @@ function mount(agentClient: ReturnType<typeof client>, codes: readonly string[] 
   renderHub(<AgentEditor agentId={AGENT_ID} onBack={vi.fn()} />, { codes, clients: { agentAuthoringClient: agentClient, toolCatalogClient: fakeToolClient() } });
 }
 
-/** The status line's text. */
-const statusText = () => screen.getAllByRole('status').map((s) => s.textContent ?? '').find((t) => /Published v|Draft v|New ·|Archived/.test(t)) ?? '';
+/** The status chip's text beside the title. */
+const chipText = () => screen.getByTestId('status-chip').textContent ?? '';
+/** The quiet info line's text. */
+const infoText = () => screen.getByTestId('agent-info-line').textContent ?? '';
 
-describe('AgentEditor status line and sticky actions', () => {
-  it('no draft, published v1: says so, Save and Publish are disabled with their reasons', async () => {
+describe('AgentEditor header, chip and info line', () => {
+  it('no draft, published v1: chip says Published, Save and Publish are disabled with their reasons, info line names version 2', async () => {
     mount(client(false));
     await screen.findByRole('heading', { name: 'Triage agent' });
-    expect(statusText()).toBe('Published v1 · your changes become v2 when you save');
-    const bar = screen.getByRole('group', { name: 'Agent actions' });
-    const save = within(bar).getByRole('button', { name: 'Save draft' });
-    const publish = within(bar).getByRole('button', { name: 'Publish' });
+    expect(chipText()).toBe('Published · v1');
+    expect(infoText()).toBe('Changes are saved as version 2. Publishing needs a second person.');
+    const actions = screen.getByRole('group', { name: 'Agent actions' });
+    const save = within(actions).getByRole('button', { name: 'Save draft' });
+    const publish = within(actions).getByRole('button', { name: 'Publish' });
     expect(save).toBeDisabled();
     expect(save).toHaveAccessibleDescription('No changes to save');
+    expect(save).toHaveAttribute('title', 'No changes to save');
     expect(publish).toBeDisabled();
     expect(publish).toHaveAccessibleDescription('Nothing to publish yet');
+    expect(within(actions).getByRole('button', { name: 'Archive agent' })).toBeEnabled();
     expect(screen.queryByText(/There is no draft to publish/)).toBeNull();
-    // The bar reserves its own space: not sticky, fixed or absolute, and OUTSIDE the scrolling body (the body is its previous sibling).
-    expect(bar.className).not.toMatch(/\b(sticky|fixed|absolute)\b/);
-    const body = bar.previousElementSibling as HTMLElement;
-    expect(body).toHaveAttribute('data-editor-body', 'true');
-    expect(body.contains(bar)).toBe(false);
-    expect(body.className).toMatch(/\boverflow-y-auto\b/);
     expect(screen.queryByText(/Next draft \(copy of version/)).toBeNull();
   });
 
-  it('an edit turns the status into unsaved changes and enables Save', async () => {
+  it('the actions live in the header: no floating or reserved-space action bar and no scrolling editor body', async () => {
+    mount(client(false));
+    await screen.findByRole('heading', { name: 'Triage agent' });
+    expect(document.querySelector('[data-reserves-space]')).toBeNull();
+    expect(document.querySelector('[data-editor-body]')).toBeNull();
+    const actions = screen.getByRole('group', { name: 'Agent actions' });
+    expect(actions.className).not.toMatch(/\b(sticky|fixed|absolute)\b/);
+    expect(actions.closest('header')).not.toBeNull();
+    // The reason is hidden visually (no stacked helper) but is still the button's description.
+    expect(document.getElementById(within(actions).getByRole('button', { name: 'Save draft' }).getAttribute('aria-describedby') ?? '')).toHaveClass('sr-only');
+  });
+
+  it('is its own page: a breadcrumb that links back, one h1, and the section tabs attached to the header as underline tabs', async () => {
+    mount(client(false));
+    await screen.findByRole('heading', { name: 'Triage agent' });
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByRole('link', { name: 'Agent Hub' })).toBeInTheDocument();
+    expect(within(crumbs).getByRole('link', { name: 'Agents' })).toBeInTheDocument();
+    expect(within(crumbs).getByText('Triage agent')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole('link', { name: 'Back to agents' })).toBeNull();
+    const tablist = screen.getByRole('tablist', { name: 'Agent sections' });
+    expect(tablist).toHaveAttribute('data-variant', 'underline');
+    expect(tablist.closest('header')).toBe(screen.getByRole('heading', { level: 1 }).closest('header'));
+  });
+
+  it('an edit turns the chip into unsaved changes and enables Save', async () => {
     mount(client(false));
     fireEvent.change(await screen.findByLabelText('Instructions'), { target: { value: 'Changed.' } });
-    expect(statusText()).toBe('Published v1 · unsaved changes become v2 when you save');
+    expect(chipText()).toBe('Published · v1 · unsaved changes');
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
-    expect(screen.getByRole('group', { name: 'Agent actions' })).toHaveTextContent('You have unsaved changes.');
   });
 
   it('draft with unsaved edits: warns, and Publish says to save first', async () => {
     mount(client(true));
     fireEvent.change(await screen.findByLabelText('Instructions'), { target: { value: 'Changed again.' } });
-    expect(statusText()).toBe('Draft v2 · unsaved changes');
+    expect(chipText()).toBe('Draft v2 · unsaved changes');
     const publish = screen.getByRole('button', { name: 'Publish version 2' });
     expect(publish).toBeDisabled();
     expect(publish).toHaveAccessibleDescription(/Save your changes first/);
   });
 
-  it('draft saved: info line, Save disabled (nothing to save), Publish enabled', async () => {
+  it('draft saved: chip says not published, Save disabled (nothing to save), Publish enabled, info line names the draft version', async () => {
     mount(client(true));
     await screen.findByRole('heading', { name: 'Triage agent' });
-    expect(statusText()).toBe('Draft v2 saved · v1 stays published until this is published');
+    expect(chipText()).toBe('Draft v2 · not published');
+    expect(infoText()).toBe('Changes are saved as version 2. Publishing needs a second person.');
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Publish version 2' })).toBeEnabled();
   });
 
-  it('waiting for a second person: a maker-checker refusal turns the line into "waiting for approval by someone else"', async () => {
+  it('waiting for a second person: a maker-checker refusal turns the chip into "waiting for approval"', async () => {
     const message = 'You authored a pinned tool version that writes, so a different person must publish this agent version.';
     mount(client(true, { publishAgentVersion: vi.fn().mockRejectedValue(new ApiError(message, 409, 'already-resolved')) }));
     fireEvent.click(await screen.findByRole('button', { name: 'Publish version 2' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 2' }));
     expect(await screen.findByText(message)).toBeInTheDocument();
-    await waitFor(() => expect(statusText()).toBe('Draft v2 · waiting for approval by someone else'));
+    await waitFor(() => expect(chipText()).toBe('Draft v2 · waiting for approval'));
   });
 
   it('busy: Save shows Saving... and is disabled while the request runs', async () => {
@@ -100,33 +126,43 @@ describe('AgentEditor status line and sticky actions', () => {
     await screen.findByText('Draft saved.');
   });
 
-  it('a viewer without manage rights sees a view-only line and no action bar', async () => {
+  it('a viewer without manage rights sees a view-only line and no actions', async () => {
     mount(client(true), [PERMISSIONS.agentsView]);
     await screen.findByRole('heading', { name: 'Triage agent' });
-    expect(statusText()).toBe('Draft v2 · view only');
-    expect(screen.queryByRole('group', { name: 'Agent actions' })).toBeNull();
+    expect(infoText()).toBe('You can view this agent, but changing it needs permission to manage agents.');
+    expect(screen.queryByRole('group', { name: 'Agent actions' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Publish/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Archive agent' })).toBeNull();
   });
 
-  it('a publisher who cannot edit is told so, not "view only" beside an enabled Publish', async () => {
+  it('a publisher who cannot edit keeps an enabled Publish and a line that does not promise edits', async () => {
     mount(client(true), [PERMISSIONS.agentsView, PERMISSIONS.agentsPublish]);
     await screen.findByRole('heading', { name: 'Triage agent' });
-    expect(statusText()).toBe('Draft v2 · you can publish, not edit');
+    expect(infoText()).toMatch(/needs permission to manage agents/);
     expect(screen.getByRole('button', { name: 'Publish version 2' })).toBeEnabled();
   });
 
-  it('keeps the disabled reasons short enough to sit beside the button', async () => {
+  it('without publish permission the info line does not say a second person publishes', async () => {
+    mount(client(false), [PERMISSIONS.agentsView, PERMISSIONS.agentsManage]);
+    await screen.findByRole('heading', { name: 'Triage agent' });
+    expect(infoText()).toBe('Changes are saved as version 2. Someone with permission to publish makes it live.');
+  });
+
+  it('keeps the disabled reasons short enough to sit in a tooltip', async () => {
     mount(client(true));
     fireEvent.change(await screen.findByLabelText('Instructions'), { target: { value: 'Changed.' } });
     const reason = screen.getByRole('button', { name: 'Publish version 2' }).getAttribute('aria-describedby');
     expect(document.getElementById(reason ?? '')?.textContent ?? '').toBe('Save your changes first');
   });
 
-  /** Adds one field named `name` to the input schema and returns the Save button. */
+  /** Adds one field named `name` to the input schema. */
   async function addInputField(name: string) {
     await screen.findByRole('heading', { name: 'Triage agent' });
     fireEvent.click(screen.getByRole('tab', { name: 'Input and output' }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Add a field' })[0]);
-    fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: name } });
+    const panel = within(screen.getByRole('tabpanel', { name: 'Input and output section' }));
+    fireEvent.change(panel.getAllByLabelText('Name')[0], { target: { value: name } });
   }
 
   it('refuses Save while a limit is not a number, and says which', async () => {
@@ -145,7 +181,8 @@ describe('AgentEditor status line and sticky actions', () => {
     mount(client(false, { saveAgentDraft }));
     await addInputField('code');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add a field' })[0]);
-    fireEvent.change(screen.getAllByLabelText('Name')[1], { target: { value: 'code' } });
+    const panel = within(screen.getByRole('tabpanel', { name: 'Input and output section' }));
+    fireEvent.change(panel.getAllByLabelText('Name')[1], { target: { value: 'code' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(await screen.findByText('Fix these first')).toBeInTheDocument();
     expect(screen.getAllByText(/the name "code" is used twice/).length).toBeGreaterThan(0);
