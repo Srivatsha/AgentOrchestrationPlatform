@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-20T01:28:44.830Z",
+  "lastUpdated": "2026-11-20T01:36:35.051Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -477,7 +477,7 @@
     {
       "id": "build-connection-wizard",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Frontend Architect (wizard)"
     }
   ],
@@ -2664,17 +2664,19 @@
       "name": "Frontend Architect (wizard)",
       "type": "architect",
       "chunk": "build-connection-wizard",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-19T13:26:36.878Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T13:26:36.878Z",
+      "completedAt": "2026-11-20T01:36:35.051Z"
     },
     {
       "name": "Security Architect (wizard)",
       "type": "security-agent",
       "chunk": "build-connection-wizard",
-      "presence": "Online",
-      "status": "Final sign-off",
-      "startedAt": "2026-11-19T13:26:59.493Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T13:26:59.493Z",
+      "completedAt": "2026-11-20T01:36:34.934Z"
     },
     {
       "name": "Security Architect (wizard)",
