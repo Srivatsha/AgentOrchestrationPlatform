@@ -614,6 +614,8 @@ function ToolFormBody({
     section?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }
 
+  /** Whether any header action applies to this caller and state (the group is left out when none does). */
+  const hasActions = !readOnly || canPublishNow || access.canArchiveTool;
   const actions = (
     <>
       <ToolArchiveControls
@@ -719,7 +721,7 @@ function ToolFormBody({
       chip={chip}
       subtitle={subtitle}
       subtitleTitle={subtitle}
-      actions={actions}
+      actions={hasActions ? actions : undefined}
       actionsLabel="Tool actions"
       tabs={{ label: "Tool sections", tabs, value: tab, onChange: setTab }}
       notices={

@@ -166,7 +166,7 @@ describe('ConnectionDetail', () => {
   it('warns when no revision is Active', async () => {
     const detail = { connection: { ...CONNECTION, activeRevisionId: null }, revisions: [CONNECTION_DETAIL.revisions[0]] };
     mount(fakeConnectionsClient({ getConnection: vi.fn().mockResolvedValue(detail) }));
-    expect(await screen.findByText('Not active yet')).toBeInTheDocument();
+    expect(await screen.findByTestId('connection-info-line')).toHaveTextContent(/Not active yet/);
   });
 
   it('saves a draft revision with the form values and names only', async () => {
@@ -175,10 +175,10 @@ describe('ConnectionDetail', () => {
     await waitFor(() => expect(cap.value).toBe('200'));
     fireEvent.change(cap, { target: { value: '300' } });
     await screen.findByLabelText('region (required)');
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft revision' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(client.saveDraft).toHaveBeenCalled());
     expect(client.saveDraft).toHaveBeenCalledWith(CONN_ID, { baseUrl: 'https://api.example.com/v1', parameters: { region: 'eu' }, credentialTargetType: 'HttpApi', credentialScopeName: 'orders-read', maxRecordsPerCall: 300 });
-    expect(await screen.findByText('Draft revision saved.')).toBeInTheDocument();
+    expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
   });
 
   it('does not send a cap above 1,000', async () => {
@@ -186,14 +186,14 @@ describe('ConnectionDetail', () => {
     const cap = (await screen.findByLabelText('Max records per call (1 to 1,000)')) as HTMLInputElement;
     await waitFor(() => expect(cap.value).toBe('200'));
     fireEvent.change(cap, { target: { value: '5000' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft revision' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(await screen.findByText(/whole number from 1 to 1,000/)).toBeInTheDocument();
     expect(client.saveDraft).not.toHaveBeenCalled();
   });
 
   it('activates the draft with its row version after a confirmation', async () => {
     const client = mount();
-    const activate = await screen.findByRole('button', { name: 'Activate revision 2' });
+    const activate = await screen.findByRole('button', { name: 'Activate version 2' });
     await waitFor(() => expect(activate).toBeEnabled());
     fireEvent.click(activate);
     expect(client.activateRevision).not.toHaveBeenCalled();
@@ -204,7 +204,7 @@ describe('ConnectionDetail', () => {
   it('says another person must activate when the server refuses the author (MAKER_CHECKER)', async () => {
     const activateRevision = vi.fn().mockRejectedValue(new ApiError('Forbidden', 403, 'forbidden', 'MAKER_CHECKER'));
     mount(fakeConnectionsClient({ activateRevision }));
-    const activate = await screen.findByRole('button', { name: 'Activate revision 2' });
+    const activate = await screen.findByRole('button', { name: 'Activate version 2' });
     await waitFor(() => expect(activate).toBeEnabled());
     fireEvent.click(activate);
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Activate' }));
@@ -239,15 +239,15 @@ describe('ConnectionDetail', () => {
     mount(fakeConnectionsClient(), VIEW);
     await screen.findByTestId('revision-1');
     expect(screen.getAllByText(/needs permission to manage connectors/).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Save draft revision|Discard draft|Archive connection|Test connection|Activate/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save draft|Discard draft|Archive connection|Test connection|Activate/ })).not.toBeInTheDocument();
   });
 
   it('shows markup in a name as literal text', async () => {
     const hostile = { connection: { ...CONNECTION, name: '<img src=x onerror="alert(1)">', description: '**bold**' }, revisions: CONNECTION_DETAIL.revisions };
     mount(fakeConnectionsClient({ getConnection: vi.fn().mockResolvedValue(hostile) }), VIEW);
-    expect(await screen.findByRole('heading', { level: 2 })).toHaveTextContent('<img src=x onerror="alert(1)">');
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('<img src=x onerror="alert(1)">');
     expect(document.body.querySelector('img')).toBeNull();
-    expect(screen.getByText('**bold**')).toBeInTheDocument();
+    expect(screen.getByText(/\*\*bold\*\*/)).toBeInTheDocument();
   });
 });
 

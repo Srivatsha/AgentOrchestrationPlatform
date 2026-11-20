@@ -121,7 +121,7 @@ describe('ConnectionDetail tabs', () => {
   it('keeps Activate and no approval panel for a legacy connection', async () => {
     const wizard = fakeWizardClient();
     mount({ wizard, codes: [...MANAGE, PERMISSIONS.connectorsPublish] });
-    expect(await screen.findByRole('button', { name: /^Activate revision/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Activate version/ })).toBeInTheDocument();
     expect(screen.queryByTestId('approval-panel')).not.toBeInTheDocument();
     expect(wizard.getLatestSubmission).not.toHaveBeenCalled();
   });
