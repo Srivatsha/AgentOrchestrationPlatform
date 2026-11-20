@@ -322,6 +322,8 @@ public sealed class MailboxWizardEndToEndTests
         finally
         {
             await DefinitionRig.ExecAsync("UPDATE intake.Intakes SET Status = N'Stopped' WHERE TenantId = @T;", ("@T", world.TenantId));
+            // Leave the shared catalog as a Runner WITHOUT EmailIntake:Enabled writes it (Mailbox registered but every provider Planned), so other suites see the default card state.
+            await DefinitionRig.ExecAsync("UPDATE connectors.ConnectorOperations SET Status = N'Planned' WHERE ConnectorType = N'Mailbox';");
             provider?.Dispose();
             if (broker is not null)
             {

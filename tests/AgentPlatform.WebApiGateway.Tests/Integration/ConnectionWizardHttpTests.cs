@@ -164,7 +164,10 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.DoesNotContain(fields, f => f.GetProperty("name").GetString()!.Contains("password", StringComparison.OrdinalIgnoreCase) || f.GetProperty("name").GetString()!.Contains("secret", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(new[] { "sampleRequest", "importSpec", "manual" }, rest.GetProperty("discover").EnumerateArray().Select(d => d.GetProperty("key").GetString()).ToArray());
         Assert.Equal("testRequest", rest.GetProperty("test").GetProperty("kind").GetString());
-        foreach (var soon in cards.Where(c => c.GetProperty("typeKey").GetString() != "rest-api"))
+        // build-email-intake: the mailbox card follows the catalog (available exactly when a Runner registered the Mailbox engine with imap); the shared test database may hold either state.
+        var mailboxRegistered = await ScalarAsync(MailboxImapAvailableSql) > 0;
+        Assert.Equal(mailboxRegistered ? "available" : "comingSoon", cards.Single(c => c.GetProperty("typeKey").GetString() == "mailbox").GetProperty("status").GetString());
+        foreach (var soon in cards.Where(c => c.GetProperty("typeKey").GetString() is not ("rest-api" or "mailbox")))
         {
             Assert.Equal("comingSoon", soon.GetProperty("status").GetString());
             Assert.Equal(JsonValueKind.Null, soon.GetProperty("formSchema").ValueKind);
@@ -258,6 +261,83 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "SUBMISSION_STALE");
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Granted" && r.Attributes.Contains(echo.revisionSha256!, StringComparison.Ordinal));
         Assert.DoesNotContain(rows, r => r.Attributes.Contains("https://", StringComparison.Ordinal));
+    }
+
+    /// <summary>Counts the platform catalog's Available Mailbox imap operation (the Mailbox engine is registered when it is 1).</summary>
+    private const string MailboxImapAvailableSql = @"SELECT COUNT(*) FROM connectors.ConnectorRegistry r INNER JOIN connectors.ConnectorOperations o ON o.ConnectorType = r.ConnectorType
+        WHERE r.ConnectorType = N'Mailbox' AND r.Source = N'Builtin' AND r.TenantId IS NULL AND o.OperationKey = N'imap' AND o.Status = N'Available';";
+
+    /// <summary>Sets the catalog's Mailbox imap operation Available or Planned (what a Runner with or without EmailIntake:Enabled writes at start), inserting the rows when absent.</summary>
+    private static async Task SetMailboxEngineAsync(bool available)
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorRegistry WHERE ConnectorType = N'Mailbox')
+    INSERT INTO connectors.ConnectorRegistry (ConnectorId, ConnectorType, DisplayName, Version, EngineType, Source) VALUES (NEWID(), N'Mailbox', N'Mailbox (email intake)', N'1.0.0', N'Mailbox', N'Builtin');
+IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType = N'Mailbox' AND OperationKey = N'imap')
+    INSERT INTO connectors.ConnectorOperations (ConnectorType, OperationKey, DisplayName, Category, Description, InputSchema, OutputSchema, SideEffect, CredentialScopeHint, Risk, Status, MinConnectorVersion, SortOrder, SchemaVersion, Source, IsInternal)
+    VALUES (N'Mailbox', N'imap', N'IMAP over TLS', N'Email intake', N'Test arrange row mirroring the Runner''s Mailbox report.', N'{""type"":""object""}', N'{""type"":""object""}', N'Read', NULL, N'Normal', N'Planned', N'1.0.0', 10, 1, N'Builtin', 1);
+UPDATE connectors.ConnectorOperations SET Status = @S WHERE ConnectorType = N'Mailbox' AND OperationKey = N'imap';";
+        command.Parameters.AddWithValue("@S", available ? "Available" : "Planned");
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>build-email-intake deliverable 1 over HTTP: with the Mailbox engine registered the card is available; the wizard save (type mailbox, details, scope) is 201 with the details
+    /// stored on the Draft revision; a plaintext security is 400; the author cannot approve (403 MAKER_CHECKER); a second Admin approves (204) and the revision is Active.</summary>
+    [Fact]
+    public async Task MailboxWizard_OverHttp()
+    {
+        var (maker, checker, _) = await AdminsAsync();
+        await SetMailboxEngineAsync(true);
+        try
+        {
+            var cards = (await JsonAsync(await maker.GetAsync("/api/v1/connection-types"))).EnumerateArray().ToList();
+            var card = cards.Single(c => c.GetProperty("typeKey").GetString() == "mailbox");
+            Assert.Equal("available", card.GetProperty("status").GetString());
+            Assert.DoesNotContain(card.GetProperty("formSchema").GetProperty("fields").EnumerateArray(), f => f.GetProperty("name").GetString()!.Contains("password", StringComparison.OrdinalIgnoreCase));
+
+            var plaintext = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+            {
+                typeKey = "mailbox", name = "mb-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+                mailbox = new { protocol = "imap", server = "imap.example.test", port = 143, security = "none" },
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, plaintext.StatusCode);
+
+            var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+            {
+                typeKey = "mailbox", name = "mb-" + Guid.NewGuid().ToString("N")[..10], description = "Supplier invoices", credentialScopeName = "mailbox-intake",
+                mailbox = new { protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls" },
+            });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var body = await JsonAsync(response);
+            var connectionId = body.GetProperty("connectionId").GetGuid();
+            var revisionId = body.GetProperty("revisionId").GetGuid();
+            var details = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/revisions/{revisionId}/mailbox-details"));
+            Assert.Equal("imap.example.test", details.GetProperty("server").GetString());
+            Assert.Equal("implicitTls", details.GetProperty("security").GetString());
+
+            var submitted = await maker.PostAsync($"/api/v1/connections/{connectionId}/submit", null);
+            Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+            var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+            var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+            var view = await JsonAsync(viewResponse);
+            var etag = viewResponse.Headers.ETag!.Tag;
+            var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+            Assert.Contains(view.GetProperty("revision").EnumerateArray(), c => c.GetProperty("field").GetString() == "server");
+
+            var own = await maker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+            Assert.Equal(HttpStatusCode.Forbidden, own.StatusCode);
+            Assert.Equal("MAKER_CHECKER", Code(await JsonAsync(own)));
+            var approved = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+            Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+            Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionRevisions WHERE RevisionId = @R AND Status = N'Active';", ("@R", revisionId)));
+        }
+        finally
+        {
+            await SetMailboxEngineAsync(false);
+        }
     }
 
     /// <summary>W19 server side over HTTP: the credential line follows the scope's allowed hosts: before any list the scope is unbound ("no allowed hosts set (legacy)"), after a host is added by one Admin and approved by another it says "on the allowed list"; a withdrawn submission is 204 and then not approvable.</summary>
