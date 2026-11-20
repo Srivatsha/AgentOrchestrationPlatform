@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Infrastructure of email intake: SQL stores (raw parameterised SQL, explicit SqlDbType), the Graph mailbox client (BCL HttpClient only, no Graph SDK),
-       the audit and artifact adapters, the Broker credential source, the Runner intake worker and the Platform API dispatcher host service, and the AddEmailIntake*
-       compositions. It names the MailKit adapter (the one place that does) but references no mail library itself. Only host Program.cs files import it. -->
+  <!-- Infrastructure of email intake: SQL stores (raw parameterised SQL, explicit SqlDbType), the audit and artifact adapters, the Runner intake worker and the
+       Platform API dispatcher host service, and the AddEmailIntake* compositions. It holds NO mail library and NO mail egress (the Platform API loads it, EI-C03):
+       the MailKit adapter, the Graph client and the Broker credential source are composed by AgentRunner.Infrastructure only. -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -14,13 +14,9 @@
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.EmailIntake.Domain\AgentPlatform.EmailIntake.Domain.csproj" />
     <ProjectReference Include="..\AgentPlatform.EmailIntake.Application\AgentPlatform.EmailIntake.Application.csproj" />
-    <ProjectReference Include="..\AgentPlatform.EmailIntake.MailKit\AgentPlatform.EmailIntake.MailKit.csproj" />
     <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.Application\AgentPlatform.Audit.Application.csproj" />
     <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Application\AgentPlatform.Artifacts.Application.csproj" />
     <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
-    <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Domain\AgentPlatform.CredentialHosts.Domain.csproj" />
-    <ProjectReference Include="..\..\AgentRuntime\AgentPlatform.AgentRuntime.Application\AgentPlatform.AgentRuntime.Application.csproj" />
-    <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

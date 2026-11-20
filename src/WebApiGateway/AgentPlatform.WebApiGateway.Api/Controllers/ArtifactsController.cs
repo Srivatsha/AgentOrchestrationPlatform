@@ -95,11 +95,23 @@ public sealed class ArtifactsController : ControllerBase
             return FailWithNoBody();
         }
 
-        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.json\"";
+        // build-email-intake EI-C40: an email attachment keeps its canonical sniffed type (one of six, enforced by the table CHECK) and is still sent only as an
+        // attachment with nosniff and a sandbox policy; every other artifact is JSON as before.
+        var (contentType, extension) = metadata.ContentType switch
+        {
+            "application/pdf" => ("application/pdf", "pdf"),
+            "image/png" => ("image/png", "png"),
+            "image/jpeg" => ("image/jpeg", "jpg"),
+            "image/tiff" => ("image/tiff", "tif"),
+            "text/csv" => ("text/csv", "csv"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
+            _ => ("application/json", "json"),
+        };
+        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.{extension}\"";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers.CacheControl = "no-store";
         Response.Headers["Content-Security-Policy"] = "sandbox";
-        return new FileContentResult(plaintext, "application/json");
+        return new FileContentResult(plaintext, contentType);
     }
 
     /// <summary>Reads the metadata of one readable artifact.</summary>

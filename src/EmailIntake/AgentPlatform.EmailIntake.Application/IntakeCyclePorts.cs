@@ -323,7 +323,8 @@ public interface IIntakeRateLimiter
 /// <param name="Outcome">Granted, Denied or Error.</param>
 /// <param name="ReasonCode">The reason, or null.</param>
 /// <param name="Attributes">Allow-listed attributes (ids, counts, codes, sender DOMAIN only).</param>
-public sealed record IntakeAuditRecord(string EventType, Guid TenantId, Guid? ProjectId, string Outcome, string? ReasonCode, IReadOnlyDictionary<string, object?> Attributes);
+/// <param name="UserActor">True when a person acted (a Platform API route): the audit caller is the request's user; false for the Runner or the dispatcher (the host's service client).</param>
+public sealed record IntakeAuditRecord(string EventType, Guid TenantId, Guid? ProjectId, string Outcome, string? ReasonCode, IReadOnlyDictionary<string, object?> Attributes, bool UserActor = false);
 
 /// <summary>Writes intake audit events (EI-C43).</summary>
 public interface IIntakeAudit

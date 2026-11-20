@@ -141,7 +141,7 @@ public sealed class IntakeAuditWriter : IIntakeAudit
         ReasonCode = record.ReasonCode,
         TenantId = record.TenantId,
         ProjectId = record.ProjectId,
-        Caller = _contexts.ForService(_clientId, record.TenantId),
+        Caller = record.UserActor ? null : _contexts.ForService(_clientId, record.TenantId),
         Attributes = record.Attributes.Where(a => a.Value is not null).ToDictionary(a => a.Key, a => a.Value),
     };
 }

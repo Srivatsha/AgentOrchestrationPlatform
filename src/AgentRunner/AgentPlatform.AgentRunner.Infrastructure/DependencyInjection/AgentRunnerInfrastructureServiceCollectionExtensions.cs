@@ -172,14 +172,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         AgentPlatform.RelationalEngine.Infrastructure.DependencyInjection.RelationalEngineServiceCollectionExtensions.AddRelationalEngine(services, configuration); // build-data-engine-relational: the Relational engine (its own extension).
         // build-email-intake: the intake cycle, mailbox jobs and their stores (the hosted services are added by AddAgentRunnerWorkerHost; EmailIntake:Enabled gates them), and
         // the Broker-backed mailbox credential source (run-less lease per cycle or job, host decision first, exact shape, delivery audit, revoke on dispose).
-        AgentPlatform.EmailIntake.Infrastructure.EmailIntakeServiceCollectionExtensions.AddEmailIntakeRunner(
-            services, configuration, environmentName, connectionString, configuration["ServiceAuth:ClientId"] ?? "agent-runner", registerHostedServices: false);
-        services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeCredentialSource>(sp => new MailboxCredentialSource(
-            sp.GetRequiredService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>() as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient
-                ?? throw new InvalidOperationException("The Broker client does not support probe leases."),
-            sp.GetRequiredService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>(),
-            sp.GetRequiredService<AgentPlatform.EmailIntake.Application.IIntakeAudit>(),
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MailboxCredentialSource>>()));
+        AgentPlatform.AgentRunner.Infrastructure.EmailIntake.EmailIntakeRunnerComposition.AddEmailIntakeRunner(services, configuration, environmentName, connectionString);
 
         services.AddObservability(configuration);
         var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;

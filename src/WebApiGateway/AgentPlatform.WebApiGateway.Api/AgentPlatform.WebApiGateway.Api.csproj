@@ -38,6 +38,8 @@
     <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Application\AgentPlatform.IdentityAccess.Application.csproj" />
     <ProjectReference Include="..\..\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\ProjectsService\AgentPlatform.ProjectsService.Application\AgentPlatform.ProjectsService.Application.csproj" />
+    <!-- build-email-intake: the intake route service and its DTOs (Application only; no mail library). -->
+    <ProjectReference Include="..\..\EmailIntake\AgentPlatform.EmailIntake.Application\AgentPlatform.EmailIntake.Application.csproj" />
     <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Application\AgentPlatform.QueuesService.Application.csproj" />
     <ProjectReference Include="..\..\AssetsService\AgentPlatform.AssetsService.Application\AgentPlatform.AssetsService.Application.csproj" />
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />

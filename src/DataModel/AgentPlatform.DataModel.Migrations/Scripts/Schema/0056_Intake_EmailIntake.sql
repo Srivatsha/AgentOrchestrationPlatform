@@ -535,7 +535,7 @@ BEGIN
     DENY INSERT, DELETE ON intake.Intakes TO runner_restrictions;
     DENY UPDATE ON intake.Intakes (TenantId, ProjectId, ConnectionId, Name, Folder, ProcessedAction, MoveFolder, FromFilter, SubjectContains, HasAttachment,
                                    PollIntervalSeconds, MaxMessagesPerCycle, AllowedKinds, TargetKind, TargetQueueId, TargetWorkflowId, CreatedBy, CreatedAt) TO runner_restrictions;
-    DENY INSERT, UPDATE, DELETE ON intake.MessageArtifactGrants TO runner_restrictions;
+    DENY UPDATE, DELETE ON intake.MessageArtifactGrants TO runner_restrictions; -- the queue consumer (a Runner) inserts grants; nobody edits them
     DENY INSERT, UPDATE, DELETE ON connectors.MailboxConnectionDetails TO runner_restrictions;
     DENY INSERT, DELETE ON intake.MailboxJobs TO runner_restrictions;
 END

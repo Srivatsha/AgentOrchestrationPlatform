@@ -1,4 +1,4 @@
-// File: GraphMailboxClient.cs
+// File: GraphMailboxClient.cs (lives in the Runner: mail egress exists only in the execution zone; the Platform API never loads it, EI-C03)
 // The Microsoft Graph side of the IMailboxClient seam (threat model 5.7; controls EI-C45, Q7 architect decision). OFF BY DEFAULT: the factory serves the graph
 // protocol only when EmailIntake:Graph:Enabled is true. NEVER TESTED AGAINST A REAL MICROSOFT 365 TENANT: only against a loopback stub (residual risk R-E9).
 // Hand-built on the BCL HttpClient (no Graph SDK, owner rule): SocketsHttpHandler with redirects OFF, decompression OFF, a ConnectCallback that resolves once and
@@ -18,7 +18,7 @@ using System.Text.RegularExpressions;
 using AgentPlatform.EmailIntake.Application;
 using AgentPlatform.EmailIntake.Domain;
 
-namespace AgentPlatform.EmailIntake.Infrastructure;
+namespace AgentPlatform.AgentRunner.Infrastructure.EmailIntake;
 
 /// <summary>Connects Graph mailboxes (only when enabled).</summary>
 public sealed class GraphMailboxClientFactory : IMailboxClientFactory

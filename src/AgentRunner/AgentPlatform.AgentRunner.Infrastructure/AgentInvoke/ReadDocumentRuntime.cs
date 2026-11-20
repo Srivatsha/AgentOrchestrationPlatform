@@ -104,6 +104,7 @@ public sealed class ReadDocumentRuntime
     private readonly IResultArtifactSink _sink;
     private readonly DocumentReadingOptions _options;
     private readonly ILogger<ReadDocumentRuntime> _logger;
+    private readonly AgentPlatform.EmailIntake.Application.IIntakeArtifactReadPolicy? _intakeAccess;
 
     /// <summary>Creates the runtime.</summary>
     /// <param name="reader">Reads and decrypts artifacts (the only source of document bytes).</param>
@@ -114,8 +115,9 @@ public sealed class ReadDocumentRuntime
     /// <param name="logger">Logger (ids, counts and codes only).</param>
     public ReadDocumentRuntime(
         IArtifactContentReader reader, IRunAttributionReader attribution, IPdfTextExtractor extractor, IResultArtifactSink sink,
-        IOptions<DocumentReadingOptions> options, ILogger<ReadDocumentRuntime> logger)
+        IOptions<DocumentReadingOptions> options, ILogger<ReadDocumentRuntime> logger, AgentPlatform.EmailIntake.Application.IIntakeArtifactReadPolicy? intakeAccess = null)
     {
+        _intakeAccess = intakeAccess;
         _reader = reader;
         _attribution = attribution;
         _extractor = extractor;
@@ -131,7 +133,8 @@ public sealed class ReadDocumentRuntime
     /// <remarks>
     /// Steps:
     /// 1. Parse the arguments strictly (artifactId; optional maxPages from 1, lowered only; optional includeTables); anything else is invalid_arguments.
-    /// 2. Find the artifact in the run's tenant, readable (Committed, not expired); require the same run and the run's own project. Every failure is the
+    /// 2. Find the artifact in the run's tenant, readable (Committed, not expired); require the same run (or, for an email attachment, the run started for its
+    ///    message or holding its grant, build-email-intake Q1) and the run's own project. Every failure is the
     ///    identical DOCUMENT_NOT_FOUND.
     /// 3. Refuse a document over the size cap before reading its bytes (DOCUMENT_TOO_LARGE), using the row's own size.
     /// 4. Read the plaintext through the artifact reader (a missing object is DOCUMENT_NOT_FOUND; any other read failure is DOCUMENT_UNAVAILABLE).
@@ -153,7 +156,10 @@ public sealed class ReadDocumentRuntime
         {
             metadata = await _reader.FindReadableAsync(call.TenantId, artifactId, cancellationToken).ConfigureAwait(false);
             var attribution = await _attribution.GetAsync(call.TenantId, call.RunId, cancellationToken).ConfigureAwait(false);
-            if (metadata is null || metadata.TenantId != call.TenantId || metadata.RunId != call.RunId || metadata.ProjectId != attribution.ProjectId)
+            // build-email-intake Q1: an email attachment (owned by an intake message) is readable by the run started for that message or holding its grant.
+            var reachable = metadata is not null && (metadata.RunId == call.RunId
+                || (metadata.IntakeMessageId is { } messageId && _intakeAccess is not null && await _intakeAccess.MayReadAsync(call.TenantId, call.RunId, messageId, cancellationToken).ConfigureAwait(false)));
+            if (metadata is null || metadata.TenantId != call.TenantId || !reachable || metadata.ProjectId != attribution.ProjectId)
             {
                 metadata = null;
             }
