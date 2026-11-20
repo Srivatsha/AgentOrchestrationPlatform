@@ -73,6 +73,13 @@ public sealed class ArtifactsController : ControllerBase
             return NotFoundProblem();
         }
 
+        // BE-C35: a Playwright trace (application/zip) carries request headers and cookies; it is served to a tenant Admin only, and anyone else gets the common 404.
+        if (string.Equals(metadata.ContentType, ArtifactContentTypes.Zip, StringComparison.Ordinal) && !await _access.IsAdministratorAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await TryAuditAsync(metadata, userId.Value, "Denied", cancellationToken).ConfigureAwait(false);
+            return NotFoundProblem();
+        }
+
         byte[] plaintext;
         try
         {
@@ -95,11 +102,11 @@ public sealed class ArtifactsController : ControllerBase
             return FailWithNoBody();
         }
 
-        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.json\"";
+        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.{ArtifactContentTypes.Extension(metadata.ContentType)}\""; // BE-C38: always an attachment, never inline
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers.CacheControl = "no-store";
         Response.Headers["Content-Security-Policy"] = "sandbox";
-        return new FileContentResult(plaintext, "application/json");
+        return new FileContentResult(plaintext, metadata.ContentType);
     }
 
     /// <summary>Reads the metadata of one readable artifact.</summary>

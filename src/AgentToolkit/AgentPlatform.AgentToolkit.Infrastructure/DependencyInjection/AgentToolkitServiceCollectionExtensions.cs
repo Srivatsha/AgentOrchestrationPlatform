@@ -88,6 +88,7 @@ public static class AgentToolkitServiceCollectionExtensions
 
         services.AddTransient<HttpApiConnector>();
         services.AddTransient<SimulatedHttpApiConnector>();
+        services.AddTransient<SimulatedBrowserConnector>(); // build-browser-engine: the dry-run fake for BrowserAutomation (BE-C55)
 
         services.AddHttpClient(HttpApiConnector.HttpClientName, (sp, client) =>
             {
@@ -128,7 +129,8 @@ public static class AgentToolkitServiceCollectionExtensions
         services.AddSingleton<ISimulatedConnectorRegistry>(sp => new InMemorySimulatedConnectorRegistry(
             new Dictionary<string, Func<IToolConnector>>(StringComparer.Ordinal)
             {
-                [HttpApiConnector.TypeKey] = () => sp.GetRequiredService<SimulatedHttpApiConnector>()
+                [HttpApiConnector.TypeKey] = () => sp.GetRequiredService<SimulatedHttpApiConnector>(),
+                [SimulatedBrowserConnector.TypeKey] = () => sp.GetRequiredService<SimulatedBrowserConnector>(),
             }));
 
         return services;

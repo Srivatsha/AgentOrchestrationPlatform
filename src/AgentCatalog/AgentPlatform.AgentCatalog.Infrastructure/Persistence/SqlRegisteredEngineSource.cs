@@ -18,6 +18,7 @@ public sealed class SqlRegisteredEngineSource : IRegisteredEngineSource
     {
         ["HttpApi"] = new[] { "generic" },
         ["Relational"] = new[] { "SqlServer" },
+        ["Browser"] = new[] { "playwright" }, // build-browser-engine: a Browser definition is registered once a Runner with the engine has registered the connector
     };
 
     private readonly string _connectionString;

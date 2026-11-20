@@ -20,7 +20,7 @@ public class SqlArtifactMetadataReader : IArtifactMetadataReader
     protected const string SelectColumns = @"
         a.ArtifactId, a.TenantId, a.ProjectId, a.RunId, a.NodeKey, a.ToolVersionId, a.State, a.SizeBytes, a.RecordCount, a.CreatedAt, a.ExpiresAt,
         CASE WHEN DATEADD(DAY, COALESCE(s.RetentionDays, 30), a.CreatedAt) < a.ExpiresAt THEN DATEADD(DAY, COALESCE(s.RetentionDays, 30), a.CreatedAt) ELSE a.ExpiresAt END AS EffectiveExpiresAt,
-        a.KekId, a.WrappedDek, a.DekNonce, a.ContentNonce, a.CiphertextSha256";
+        a.KekId, a.WrappedDek, a.DekNonce, a.ContentNonce, a.CiphertextSha256, a.ContentType";
 
     /// <summary>The connection string of the platform database.</summary>
     protected readonly string ConnectionString;
@@ -55,7 +55,7 @@ public class SqlArtifactMetadataReader : IArtifactMetadataReader
         return new ArtifactMetadata(
             r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.GetGuid(3), r.GetGuid(4), r.IsDBNull(5) ? null : r.GetGuid(5),
             r.GetString(6), r.GetInt64(7), r.GetInt32(8), DateTime.SpecifyKind(r.GetDateTime(9), DateTimeKind.Utc), DateTime.SpecifyKind(r.GetDateTime(10), DateTimeKind.Utc),
-            DateTime.SpecifyKind(r.GetDateTime(11), DateTimeKind.Utc), crypto);
+            DateTime.SpecifyKind(r.GetDateTime(11), DateTimeKind.Utc), crypto, r.GetString(17));
     }
 }
 
@@ -96,8 +96,8 @@ public sealed class SqlArtifactMetadataStore : SqlArtifactMetadataReader, IArtif
         await using var connection = new SqlConnection(ConnectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = @"INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, NodeKey, ToolVersionId, State, SizeBytes, RecordCount, ExpiresAt)
-                                VALUES (@A, @T, @P, @R, @N, @V, N'Pending', @S, @C, @E);";
+        command.CommandText = @"INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, NodeKey, ToolVersionId, State, SizeBytes, RecordCount, ExpiresAt, ContentType)
+                                VALUES (@A, @T, @P, @R, @N, @V, N'Pending', @S, @C, @E, @CT);";
         command.Parameters.AddWithValue("@A", row.ArtifactId);
         command.Parameters.AddWithValue("@T", row.TenantId);
         command.Parameters.AddWithValue("@P", (object?)row.ProjectId ?? DBNull.Value);
@@ -107,6 +107,7 @@ public sealed class SqlArtifactMetadataStore : SqlArtifactMetadataReader, IArtif
         command.Parameters.AddWithValue("@S", row.SizeBytes);
         command.Parameters.AddWithValue("@C", row.RecordCount);
         command.Parameters.AddWithValue("@E", row.ExpiresAt);
+        command.Parameters.AddWithValue("@CT", row.ContentType);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -136,8 +137,8 @@ public sealed class SqlArtifactMetadataStore : SqlArtifactMetadataReader, IArtif
             ELSE IF @TenantBytes + @S > @MaxTenantBytes SELECT N'ARTIFACT_TENANT_QUOTA';
             ELSE
             BEGIN
-                INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, NodeKey, ToolVersionId, State, SizeBytes, RecordCount, ExpiresAt)
-                VALUES (@A, @T, @P, @R, @N, @V, N'Pending', @S, @C, @E);
+                INSERT INTO artifacts.Artifacts (ArtifactId, TenantId, ProjectId, RunId, NodeKey, ToolVersionId, State, SizeBytes, RecordCount, ExpiresAt, ContentType)
+                VALUES (@A, @T, @P, @R, @N, @V, N'Pending', @S, @C, @E, @CT);
                 SELECT CAST(NULL AS nvarchar(40));
             END";
         command.Parameters.AddWithValue("@Lock", "artifact-quota:" + row.TenantId.ToString("D"));
@@ -153,6 +154,7 @@ public sealed class SqlArtifactMetadataStore : SqlArtifactMetadataReader, IArtif
         command.Parameters.AddWithValue("@S", row.SizeBytes);
         command.Parameters.AddWithValue("@C", row.RecordCount);
         command.Parameters.AddWithValue("@E", row.ExpiresAt);
+        command.Parameters.AddWithValue("@CT", row.ContentType);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return result is string code ? code : null;

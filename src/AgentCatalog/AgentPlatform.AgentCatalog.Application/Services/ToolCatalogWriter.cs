@@ -125,7 +125,14 @@ public sealed class ToolCatalogWriter : IToolCatalogWriter
                 }
 
                 // C25, C26: a definition tool is published only while its definition version is usable and its connection is unchanged.
-                if (version.IsDefinitionBacked && (version.Pin is null || !string.Equals(version.ConnectorOperationKey, ConnectorOperationRule.HttpApiDefinitionOperationKey, StringComparison.Ordinal)))
+                var isBrowserTool = ConnectorOperationRule.IsBrowser(version.ConnectorType, version.ConnectorOperationKey);
+                if (isBrowserTool && (version.Pin is null || !BrowserToolRules.SecureRefMatchesScope(version.FixedParametersJson, version.CredentialScopeName)))
+                {
+                    // BE-C01 and BE-C18: no pinned connection is the same answer as a missing one; a secure reference to another scope never publishes.
+                    throw new AgentCatalogValidationException(version.Pin is null ? "DEFINITION_PIN_INVALID" : BrowserToolRules.ScopeMismatchCode, version.Pin is null ? "The definition version, connection or operation was not found, or does not match each other." : "The secure reference must name the credential scope of the tool's connection.");
+                }
+
+                if (version.IsDefinitionBacked && (version.Pin is null || (!isBrowserTool && !string.Equals(version.ConnectorOperationKey, ConnectorOperationRule.HttpApiDefinitionOperationKey, StringComparison.Ordinal))))
                 {
                     throw new AgentCatalogValidationException("DEFINITION_PIN_REQUIRED", "A definition tool needs all three pin columns and the 'definition' operation.");
                 }

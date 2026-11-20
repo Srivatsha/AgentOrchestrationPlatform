@@ -37,16 +37,39 @@ public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
     private readonly IRunStatusRecorder _recorder;
     private readonly ILogger<RecordRunEndActivity> _logger;
     private readonly RunSpanTracker _tracker;
+    private readonly AgentPlatform.BrowserEngine.Application.Execution.IBrowserRunLifecycle? _browser;
 
     /// <summary>Creates the activity.</summary>
     /// <param name="recorder">The status writer.</param>
     /// <param name="logger">Logger for diagnostics.</param>
     /// <param name="tracker">The run span tracker; the shared instance when null.</param>
-    public RecordRunEndActivity(IRunStatusRecorder recorder, ILogger<RecordRunEndActivity> logger, RunSpanTracker? tracker = null)
+    /// <param name="browser">Closes the run's browser sessions at run end (build-browser-engine, BE-C42); null when the host composes no Browser engine.</param>
+    public RecordRunEndActivity(IRunStatusRecorder recorder, ILogger<RecordRunEndActivity> logger, RunSpanTracker? tracker = null, AgentPlatform.BrowserEngine.Application.Execution.IBrowserRunLifecycle? browser = null)
     {
+        _browser = browser;
         _recorder = recorder;
         _logger = logger;
         _tracker = tracker ?? RunSpanTracker.Shared;
+    }
+
+    /// <summary>Closes every browser session of the run (Completed, Failed or Cancelled; BE-C42). It never throws and never changes the run's result.</summary>
+    /// <param name="record">The run end record; the instance id of a top-level run is its run id.</param>
+    private async Task CloseBrowserSessionsAsync(RunEndRecord record)
+    {
+        if (_browser is null || !Guid.TryParse(record.InstanceId, out var runId))
+        {
+            return;
+        }
+
+        try
+        {
+            var reason = record.Status switch { RecordedRunStatus.Cancelled => "cancel", RecordedRunStatus.Failed => "failure", _ => "runEnd" };
+            await _browser.CloseRunAsync(runId, reason).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Closing the browser sessions of run {InstanceId} raised {FailureType}.", record.InstanceId, ex.GetType().Name);
+        }
     }
 
     /// <summary>Records the final status.</summary>
@@ -65,6 +88,7 @@ public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
     {
         // Telemetry: complete the run span and record run metrics first; the tracker never throws.
         _tracker.CompleteRun(record);
+        await CloseBrowserSessionsAsync(record).ConfigureAwait(false);
         try
         {
             var outputJson = record.Output is null ? null : JsonSerializer.Serialize(record.Output);

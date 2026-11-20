@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentContracts", "AgentContracts", "{4948DE3C-3BC2-4478-A8C8-D0D9EDBB40F5}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Domain", "src\Skeleton\AgentPlatform.Skeleton.Domain\AgentPlatform.Skeleton.Domain.csproj", "{7B4A240D-463E-4BAC-8E86-47D3B5635813}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Skeleton.Application", "src\Skeleton\AgentPlatform.Skeleton.Application\AgentPlatform.Skeleton.Application.csproj", "{B68E33B7-6940-4C45-A684-D7FCBFA64CD4}"
@@ -270,7 +272,6 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Audit.SecretsAdapter", "src\Audit\AgentPlatform.Audit.SecretsAdapter\AgentPlatform.Audit.SecretsAdapter.csproj", "{AB0F413A-F542-4DD4-AE0F-ACE61A5AE4D6}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.Audit.Tests", "tests\AgentPlatform.Audit.Tests\AgentPlatform.Audit.Tests.csproj", "{8FA8D135-56EB-4C33-BF80-F9B39F1E252A}"
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AgentContracts", "AgentContracts", "{4948DE3C-3BC2-4478-A8C8-D0D9EDBB40F5}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.AgentContracts.Domain", "src\AgentContracts\AgentPlatform.AgentContracts.Domain\AgentPlatform.AgentContracts.Domain.csproj", "{D37085EF-9567-47A2-B897-5930784CFC22}"
 EndProject
@@ -297,6 +298,18 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialHosts.Infrastructure", "src\CredentialHosts\AgentPlatform.CredentialHosts.Infrastructure\AgentPlatform.CredentialHosts.Infrastructure.csproj", "{A5AA02FC-C810-4FE4-A1C7-E8705A5C8BEF}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.CredentialHosts.Tests", "tests\AgentPlatform.CredentialHosts.Tests\AgentPlatform.CredentialHosts.Tests.csproj", "{13ECBFE1-224B-4855-8C96-05C19595B438}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.BrowserEngine.Domain", "src\BrowserEngine\AgentPlatform.BrowserEngine.Domain\AgentPlatform.BrowserEngine.Domain.csproj", "{A61A58AB-0CE3-4579-8D90-E85422FD13EC}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.BrowserEngine.Application", "src\BrowserEngine\AgentPlatform.BrowserEngine.Application\AgentPlatform.BrowserEngine.Application.csproj", "{F0853512-97C5-48ED-8510-9CAFCB2C10BA}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.BrowserEngine.Playwright", "src\BrowserEngine\AgentPlatform.BrowserEngine.Playwright\AgentPlatform.BrowserEngine.Playwright.csproj", "{CF9FF910-84C7-471C-9DD5-3B68E8FB6BDB}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.BrowserEngine.Infrastructure", "src\BrowserEngine\AgentPlatform.BrowserEngine.Infrastructure\AgentPlatform.BrowserEngine.Infrastructure.csproj", "{A1FE01D5-576D-4465-98FA-58FDC95CA344}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.BrowserEngine.Tests", "tests\AgentPlatform.BrowserEngine.Tests\AgentPlatform.BrowserEngine.Tests.csproj", "{12439E69-9424-4E4A-B462-DC62056B6826}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentPlatform.BrowserEngine.ContainmentProbe", "tests\AgentPlatform.BrowserEngine.ContainmentProbe\AgentPlatform.BrowserEngine.ContainmentProbe.csproj", "{D2209C2E-7B52-4A2A-8C66-8420531A79EC}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -783,6 +796,30 @@ Global
 		{13ECBFE1-224B-4855-8C96-05C19595B438}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{13ECBFE1-224B-4855-8C96-05C19595B438}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{13ECBFE1-224B-4855-8C96-05C19595B438}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A61A58AB-0CE3-4579-8D90-E85422FD13EC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A61A58AB-0CE3-4579-8D90-E85422FD13EC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A61A58AB-0CE3-4579-8D90-E85422FD13EC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A61A58AB-0CE3-4579-8D90-E85422FD13EC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F0853512-97C5-48ED-8510-9CAFCB2C10BA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F0853512-97C5-48ED-8510-9CAFCB2C10BA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F0853512-97C5-48ED-8510-9CAFCB2C10BA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F0853512-97C5-48ED-8510-9CAFCB2C10BA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CF9FF910-84C7-471C-9DD5-3B68E8FB6BDB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CF9FF910-84C7-471C-9DD5-3B68E8FB6BDB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CF9FF910-84C7-471C-9DD5-3B68E8FB6BDB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CF9FF910-84C7-471C-9DD5-3B68E8FB6BDB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A1FE01D5-576D-4465-98FA-58FDC95CA344}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A1FE01D5-576D-4465-98FA-58FDC95CA344}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A1FE01D5-576D-4465-98FA-58FDC95CA344}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A1FE01D5-576D-4465-98FA-58FDC95CA344}.Release|Any CPU.Build.0 = Release|Any CPU
+		{12439E69-9424-4E4A-B462-DC62056B6826}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{12439E69-9424-4E4A-B462-DC62056B6826}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{12439E69-9424-4E4A-B462-DC62056B6826}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{12439E69-9424-4E4A-B462-DC62056B6826}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D2209C2E-7B52-4A2A-8C66-8420531A79EC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D2209C2E-7B52-4A2A-8C66-8420531A79EC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D2209C2E-7B52-4A2A-8C66-8420531A79EC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D2209C2E-7B52-4A2A-8C66-8420531A79EC}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{7221462B-3316-0759-4B16-26DCA46C912E} = {C3B43FB5-E5E7-45D7-A11D-70EAF3A8E336}

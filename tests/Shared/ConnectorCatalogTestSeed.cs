@@ -12,6 +12,42 @@ using Microsoft.Data.SqlClient;
 /// <summary>Arranges the runtime-registered HttpApi connector and its 'request' operation in a test database.</summary>
 internal static class ConnectorCatalogTestSeed
 {
+    /// <summary>
+    /// Flips the 24 BrowserAutomation operations that have a runtime to Available, as a Runner with the Browser engine registers them at start (the other ten stay Planned).
+    /// Steps: (1) one UPDATE of Status for exactly those keys; (2) idempotent; a duplicate scope row from a parallel test is fine, and a deadlock (1205) is RETRIED (up to six times), never swallowed, so the state is always arranged when this returns.
+    /// </summary>
+    /// <param name="connectionString">Connection string of the (test) database.</param>
+    public static async Task EnsureBrowserOperationsAvailableAsync(string connectionString)
+    {
+        const string sql = @"UPDATE connectors.ConnectorOperations SET Status = N'Available'
+            WHERE ConnectorType = N'BrowserAutomation' AND Status <> N'Available' AND OperationKey IN (
+              N'open_browser', N'navigate_to_url', N'go_back', N'go_forward', N'refresh_page', N'close_tab', N'get_page_url', N'handle_dialog', N'upload_file', N'wait_for_page_load',
+              N'click', N'type_into', N'set_text', N'hover', N'set_checked', N'select_item', N'send_hotkey', N'scroll',
+              N'get_text', N'get_attribute', N'extract_table', N'element_exists', N'wait_for_element', N'take_screenshot');
+            IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = N'Browser' AND ScopeName = N'portal-login')
+                INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'Browser', N'portal-login');";
+        for (var attempt = 1; ; attempt++)
+        {
+            await using var connection = new SqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            try
+            {
+                await command.ExecuteNonQueryAsync();
+                return;
+            }
+            catch (SqlException ex) when (ex.Number is 2627 or 2601)
+            {
+                return; // a parallel test inserted the same scope row; the wanted state exists
+            }
+            catch (SqlException ex) when (ex.Number == 1205 && attempt < 6)
+            {
+                await Task.Delay(150 * attempt); // chosen as a deadlock victim: the statement is idempotent, so retry it instead of leaving the state unarranged
+            }
+        }
+    }
+
     private const string RequestInputSchema =
         "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":true,\"description\":\"Tool input: any argument object, mapped to the query string or the request body according to the pinned configuration.\",\"x-operationConfigSchema\":{\"type\":\"object\",\"required\":[\"method\",\"url\"],\"additionalProperties\":false,\"properties\":{\"method\":{\"type\":\"string\",\"enum\":[\"GET\",\"HEAD\",\"DELETE\",\"POST\",\"PUT\",\"PATCH\"]},\"url\":{\"type\":\"string\",\"format\":\"uri\",\"description\":\"Absolute http or https URL.\"},\"argumentMapping\":{\"type\":\"string\",\"enum\":[\"query\",\"body\"],\"description\":\"Defaults to query for GET, HEAD and DELETE and body otherwise.\"}}}}";
 

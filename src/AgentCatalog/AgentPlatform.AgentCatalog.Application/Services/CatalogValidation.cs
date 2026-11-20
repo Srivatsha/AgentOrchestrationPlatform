@@ -304,6 +304,12 @@ public sealed class CatalogValidation
             throw new AgentCatalogValidationException(ConnectorOperationRule.NotAvailableCode, "The 'definition' operation is an internal engine entry and cannot be chosen directly; a definition tool is created by pinning a definition version, a connection and an operation.");
         }
 
+        // BE-C01: a browser operation with a runtime needs a pinned Browser connection; without one it is refused with the same answer as a missing connection.
+        if (draft.Pin is null && ConnectorOperationRule.IsBrowser(draft.ConnectorType, ConnectorOperationRule.EffectiveOperationKey(draft.ConnectorType, draft.ConnectorOperationKey)))
+        {
+            throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", "The definition version, connection or operation was not found, or does not match each other.");
+        }
+
         if (draft.Pin is { } pin)
         {
             if (pin.DefinitionVersionId == Guid.Empty || pin.ConnectionId == Guid.Empty
@@ -320,7 +326,7 @@ public sealed class CatalogValidation
             // S5: fixed values reach a URL, so they get the same secret scan as the schema and the config (a masked path only, never the value).
             if (pin.FixedParametersJson is { } fixedJson)
             {
-                CheckNoSecrets(fixedJson, "fixedParameters", errors);
+                CheckNoSecrets(BrowserToolRules.WithoutSecureRef(fixedJson), "fixedParameters", errors); // BE-C29 (the secure reference holds a scope NAME, never a value)
             }
         }
 

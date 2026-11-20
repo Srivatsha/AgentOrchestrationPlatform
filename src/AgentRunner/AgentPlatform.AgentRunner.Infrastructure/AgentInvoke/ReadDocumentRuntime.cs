@@ -132,7 +132,7 @@ public sealed class ReadDocumentRuntime
     /// Steps:
     /// 1. Parse the arguments strictly (artifactId; optional maxPages from 1, lowered only; optional includeTables); anything else is invalid_arguments.
     /// 2. Find the artifact in the run's tenant, readable (Committed, not expired); require the same run and the run's own project. Every failure is the
-    ///    identical DOCUMENT_NOT_FOUND.
+    ///    identical DOCUMENT_NOT_FOUND. A zip, png or jpeg artifact (a browser trace or screenshot) is also DOCUMENT_NOT_FOUND, before any byte is read.
     /// 3. Refuse a document over the size cap before reading its bytes (DOCUMENT_TOO_LARGE), using the row's own size.
     /// 4. Read the plaintext through the artifact reader (a missing object is DOCUMENT_NOT_FOUND; any other read failure is DOCUMENT_UNAVAILABLE).
     /// 5. Extract with the clamped limits; a failure code maps to a refusal (NOT_A_PDF, INVALID_PDF, PDF_ENCRYPTED, DOCUMENT_TOO_LARGE) or a tool
@@ -161,6 +161,12 @@ public sealed class ReadDocumentRuntime
         catch (InvalidOperationException)
         {
             // An unknown run for this tenant: the same answer as every other not-found case.
+            metadata = null;
+        }
+
+        if (metadata is not null && metadata.ContentType is ArtifactContentTypes.Zip or ArtifactContentTypes.Png or ArtifactContentTypes.Jpeg)
+        {
+            // A browser trace (credential-bearing, Admin download only) or a screenshot is never a document: the same answer as a missing one, and its bytes are never read (octet-stream stays readable).
             metadata = null;
         }
 

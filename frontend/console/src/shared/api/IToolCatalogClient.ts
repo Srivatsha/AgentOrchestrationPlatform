@@ -103,7 +103,7 @@ export interface ToolDraftInput {
   /** Definition-backed tool: optional tool-level record cap, 1 to 1,000. */
   maxRecordsPerCall?: number;
   /** Definition-backed tool: parameter values the tool fixes (a JSON object; omitted when none). The model is never offered these. */
-  fixedParameters?: Record<string, string | number | boolean>;
+  fixedParameters?: Record<string, string | number | boolean | { credentialScope: string; field: string }>;
 }
 
 /** One agent version that pins a version of a tool (a row of `GET /tools/{id}/usage`). */

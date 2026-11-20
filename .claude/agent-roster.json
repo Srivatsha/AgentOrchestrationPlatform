@@ -2681,49 +2681,49 @@
     {
       "name": "Security Architect (wizard)",
       "type": "security-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Online",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T13:46:37.140Z"
     },
     {
       "name": "Backend Dev (wizard)",
       "type": "middleware-api-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T13:46:37.251Z"
     },
     {
       "name": "UI Dev (wizard)",
       "type": "ui-ux-ax-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T16:33:39.389Z"
     },
     {
       "name": "Security Engineer (wizard)",
       "type": "security-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Online",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T17:07:00.769Z"
     },
     {
       "name": "QA Engineer (wizard)",
       "type": "qa-test-engineer-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T17:24:18.120Z"
     },
     {
       "name": "Data Dev (wizard)",
       "type": "data-engineer-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T19:57:35.411Z"
     },
     {
@@ -2761,6 +2761,62 @@
       "status": "Completed",
       "startedAt": "2026-11-20T00:30:29.705Z",
       "completedAt": "2026-11-20T00:48:27.953Z"
+    },
+    {
+      "name": "Backend Architect (browser)",
+      "type": "architect",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Escalated (revision cap; owner decision on N5)",
+      "startedAt": "2026-11-19T13:22:19.262Z"
+    },
+    {
+      "name": "Security Architect (browser)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Sign-off withheld (N5 open)",
+      "startedAt": "2026-11-19T13:30:00.000Z"
+    },
+    {
+      "name": "Backend Dev (browser)",
+      "type": "middleware-api-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed (cap reached; N5 open)",
+      "startedAt": "2026-11-19T13:40:13.547Z"
+    },
+    {
+      "name": "DevOps Dev (browser)",
+      "type": "devops-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T17:22:59.761Z"
+    },
+    {
+      "name": "UI Dev (browser)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T17:45:13.169Z"
+    },
+    {
+      "name": "Security Engineer (browser)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Re-review 2: N5 open (blocking); owner decision",
+      "startedAt": "2026-11-19T18:04:21.125Z"
+    },
+    {
+      "name": "QA Engineer (browser)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed (conditions met in cycle 2)",
+      "startedAt": "2026-11-19T18:14:05.892Z"
     }
   ]
 }

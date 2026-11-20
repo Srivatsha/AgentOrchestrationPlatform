@@ -265,6 +265,77 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal("1", await ScalarAsync("SELECT COUNT(*) FROM artifacts.ArtifactAccessLog WHERE ArtifactId = @A AND Outcome = N'Granted' AND UserId = @U", ("@A", projectless), ("@U", _tenant.Users["Admin"])));
     }
 
+    private static readonly byte[] PngBytes = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02 };
+
+    private static readonly byte[] ZipBytes = { 0x50, 0x4B, 0x03, 0x04, 0x01, 0x02, 0x03 };
+
+    /// <summary>Writes a binary artifact of a content type through the real writer for a tenant, project and run.</summary>
+    private async Task<Guid> WriteBinaryAsync(PersonaTenant tenant, Seeded seeded, Guid? projectId, string contentType, byte[] bytes)
+    {
+        var result = await Writer().WriteAsync(new ArtifactWriteRequest(tenant.TenantId, projectId, seeded.RunId, Guid.NewGuid(), null, 0, bytes, contentType), default);
+        return result.ArtifactId ?? throw new InvalidOperationException("The test artifact was not written: " + result.UnavailableCode);
+    }
+
+    /// <summary>BE-C38: an image, a downloaded HTML file and a zip are served as attachments with the stored content type, a file name from the artifact id and the extension, nosniff and the sandbox policy; never inline.</summary>
+    [Fact]
+    public async Task BinaryArtifactsServedAsAttachment()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var html = Encoding.UTF8.GetBytes("<html><script>alert(1)</script></html>");
+        var png = await WriteBinaryAsync(_tenant, seeded, seeded.ProjectId, ArtifactContentTypes.Png, PngBytes);
+        var file = await WriteBinaryAsync(_tenant, seeded, seeded.ProjectId, ArtifactContentTypes.OctetStream, html);
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+
+        foreach (var (id, type, extension) in new[] { (png, "image/png", "png"), (file, "application/octet-stream", "bin") })
+        {
+            var response = await admin.GetAsync($"/api/v1/artifacts/{id}/content");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(type, response.Content.Headers.ContentType!.MediaType);
+            Assert.StartsWith("attachment", response.Content.Headers.ContentDisposition!.ToString(), StringComparison.Ordinal);
+            Assert.Contains($"artifact-{id:D}.{extension}", response.Content.Headers.ContentDisposition!.ToString(), StringComparison.Ordinal);
+            Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.Equal("sandbox", response.Headers.GetValues("Content-Security-Policy").Single());
+        }
+
+        Assert.Equal(html, await (await admin.GetAsync($"/api/v1/artifacts/{file}/content")).Content.ReadAsByteArrayAsync());
+    }
+
+    /// <summary>BE-C35: a trace (zip) needs a tenant Admin even for a project member with artifacts.download; everyone else gets the common 404, and a screenshot is still available to the member.</summary>
+    [Fact]
+    public async Task TraceRequiresAdmin()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var trace = await WriteBinaryAsync(_tenant, seeded, seeded.ProjectId, ArtifactContentTypes.Zip, ZipBytes);
+        var shot = await WriteBinaryAsync(_tenant, seeded, seeded.ProjectId, ArtifactContentTypes.Png, PngBytes);
+        await AddMemberAsync(seeded.ProjectId, _tenant.Users["Author"], "Author");
+        using var author = await _tenant.ClientAsync(_factory, "Author");
+        using var admin = await _tenant.ClientAsync(_factory, "Admin");
+
+        var random = await ProblemAsync(await author.GetAsync($"/api/v1/artifacts/{Guid.NewGuid()}/content"));
+        Assert.Equal(random, await ProblemAsync(await author.GetAsync($"/api/v1/artifacts/{trace}/content")));
+        Assert.Equal(HttpStatusCode.OK, (await author.GetAsync($"/api/v1/artifacts/{shot}/content")).StatusCode);
+        var adminResponse = await admin.GetAsync($"/api/v1/artifacts/{trace}/content");
+        Assert.Equal(HttpStatusCode.OK, adminResponse.StatusCode);
+        Assert.Equal("application/zip", adminResponse.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(ZipBytes, await adminResponse.Content.ReadAsByteArrayAsync());
+    }
+
+    /// <summary>BE-C37: evidence behind project access answers byte-identically for a non-member, another tenant and a random id.</summary>
+    [Fact]
+    public async Task BrowserEvidenceSame404()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var shot = await WriteBinaryAsync(_tenant, seeded, seeded.ProjectId, ArtifactContentTypes.Png, PngBytes);
+        using var author = await _tenant.ClientAsync(_factory, "Author");
+        var tenantB = await PersonaTenant.CreateAsync();
+        using var adminB = await tenantB.ClientAsync(_factory, "Admin");
+
+        var random = await ProblemAsync(await author.GetAsync($"/api/v1/artifacts/{Guid.NewGuid()}/content"));
+        Assert.Equal(HttpStatusCode.NotFound, random.Status);
+        Assert.Equal(random, await ProblemAsync(await author.GetAsync($"/api/v1/artifacts/{shot}/content"))); // the problem document minus its per-request trace id
+        Assert.Equal(random, await ProblemAsync(await adminB.GetAsync($"/api/v1/artifacts/{shot}/content")));
+    }
+
     /// <summary>C38, C47: a tampered ciphertext is a 500 with no body bytes, and the audit shows IntegrityFailed; nothing readable was sent.</summary>
     [Fact]
     public async Task Download_TamperedCiphertext_Is500_WithNoBody()

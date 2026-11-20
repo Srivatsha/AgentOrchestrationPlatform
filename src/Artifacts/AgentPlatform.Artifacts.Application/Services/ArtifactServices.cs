@@ -68,13 +68,19 @@ public sealed class ArtifactWriter : IArtifactWriter
             return new ArtifactWriteResult(null, ArtifactErrorCodes.TooLarge);
         }
 
+        // BE-C38: only the five content types, and an image or zip must start like one (nothing renderable is ever stored).
+        if (!ArtifactContentTypes.IsAllowed(request.ContentType) || !ArtifactContentTypes.SignatureMatches(request.ContentType, request.Plaintext))
+        {
+            return new ArtifactWriteResult(null, ArtifactErrorCodes.WriteFailed);
+        }
+
         try
         {
             var retention = await _metadata.GetRetentionDaysAsync(request.TenantId, cancellationToken).ConfigureAwait(false);
             var artifactId = Guid.NewGuid();
             var row = new NewArtifactRow(
                 artifactId, request.TenantId, request.ProjectId, request.RunId, request.NodeKey, request.ToolVersionId,
-                request.Plaintext.LongLength, request.RecordCount, _time.GetUtcNow().UtcDateTime.AddDays(retention));
+                request.Plaintext.LongLength, request.RecordCount, _time.GetUtcNow().UtcDateTime.AddDays(retention), request.ContentType);
             var refused = await _metadata.InsertPendingWithinQuotaAsync(row, _limits.MaxArtifactsPerRun, _limits.MaxBytesPerRun, _limits.MaxBytesPerTenant, cancellationToken).ConfigureAwait(false);
             if (refused is not null)
             {

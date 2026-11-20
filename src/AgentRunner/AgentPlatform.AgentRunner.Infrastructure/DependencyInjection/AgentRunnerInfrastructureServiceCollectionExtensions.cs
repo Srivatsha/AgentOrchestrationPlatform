@@ -172,6 +172,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         });
         AgentPlatform.RelationalEngine.Infrastructure.DependencyInjection.RelationalEngineServiceCollectionExtensions.AddRelationalEngine(services, configuration); // build-data-engine-relational: the Relational engine (its own extension).
 
+        AgentPlatform.BrowserEngine.Infrastructure.DependencyInjection.BrowserEngineServiceCollectionExtensions.AddBrowserEngine(services, configuration); // build-browser-engine: the Browser engine (its own extension).
+
         services.AddObservability(configuration);
         var tenancyConnectionString = configuration.GetConnectionString("Tenancy") ?? connectionString;
         services.AddMultiTenancy(tenancyConnectionString);
@@ -246,7 +248,11 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.IConnectionStore>(_ => new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionStore(connectionString));
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator>();
         services.AddArtifactsForRunner(configuration, connectionString, environmentName);
-        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink, RunnerArtifactSink>();
+        services.AddSingleton<RunnerArtifactSink>();
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink>(sp => sp.GetRequiredService<RunnerArtifactSink>());
+        services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IBinaryArtifactSink>(sp => sp.GetRequiredService<RunnerArtifactSink>());
+        services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.ISecureValueLeaser, BrokerSecureValueLeaser>(); // build-browser-engine: secure text leases (BE-C22)
+        services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.IBrowserUploadResolver, RunnerBrowserUploadResolver>(); // build-browser-engine: uploads only from this run's artifacts (BE-C43)
         services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
         // build-connection-wizard (allowed hosts per credential scope): the Runner's host decision service over its own platform connection string. The Runner only READS the
         // lists (runner_restrictions denies writes); DefinitionToolRuntime asks it before any lease and for every page, the connection test worker before the probe lease.

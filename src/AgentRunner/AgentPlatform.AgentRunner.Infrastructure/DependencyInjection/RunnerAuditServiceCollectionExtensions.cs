@@ -35,6 +35,12 @@ public static class RunnerAuditServiceCollectionExtensions
         services.AddSingleton<IDatabaseLoginDeliveryAudit>(sp => sp.GetRequiredService<RelationalRunnerAudit>());
         services.RemoveAll<AgentPlatform.RelationalEngine.Application.Usage.IRelationalUsageRecorder>();
         services.AddSingleton<AgentPlatform.RelationalEngine.Application.Usage.IRelationalUsageRecorder>(sp => sp.GetRequiredService<RelationalRunnerAudit>());
+
+        // build-browser-engine: the Browser engine's audit events (BE-C56). Registered in a way that holds whichever of this call and AddBrowserEngine comes first: the engine's
+        // own logging fallback is TryAdd, and any earlier registration of the seam is removed here.
+        services.AddSingleton<IAuditEventTypeProvider, BrowserAuditEventTypes>();
+        services.RemoveAll<AgentPlatform.BrowserEngine.Application.Sessions.IBrowserSessionAudit>();
+        services.AddSingleton<AgentPlatform.BrowserEngine.Application.Sessions.IBrowserSessionAudit, RunnerBrowserAudit>();
         return services;
     }
 }

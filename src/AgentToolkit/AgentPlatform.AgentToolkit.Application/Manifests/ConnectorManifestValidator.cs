@@ -99,7 +99,7 @@ public sealed class ConnectorManifestValidator
             var headers = CheckHeaders(root, errors);
             var rpm = ReadOptionalInt(root, "rateLimits", "requestsPerMinute", 1, ConnectorLimits.PlatformMaxRequestsPerMinute, "RATE_LIMIT_TOO_HIGH", errors, requireObject: true);
             var timeout = ReadOptionalIntTop(root, "timeoutSeconds", 1, ConnectorLimits.PlatformMaxTimeoutSeconds, "TIMEOUT_TOO_HIGH", errors);
-            var operations = CheckOperations(root, errors);
+            var operations = CheckOperations(root, engine, errors);
 
             var withoutAuth = RemoveProperty(root, "auth");
             foreach (var secretPath in SecretLikeContent.FindPaths(withoutAuth))
@@ -318,7 +318,7 @@ public sealed class ConnectorManifestValidator
     }
 
     /// <summary>Checks every operation (C8, C10, C13, C30) and returns the parsed list.</summary>
-    private static IReadOnlyList<ManifestOperation> CheckOperations(JsonElement root, List<ManifestError> errors)
+    private static IReadOnlyList<ManifestOperation> CheckOperations(JsonElement root, string engine, List<ManifestError> errors)
     {
         var result = new List<ManifestOperation>();
         if (!root.TryGetProperty("operations", out var operations) || operations.ValueKind != JsonValueKind.Array)
@@ -328,9 +328,15 @@ public sealed class ConnectorManifestValidator
         }
 
         var count = operations.GetArrayLength();
-        if (count == 0)
+        if (count == 0 && !string.Equals(engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal))
         {
             errors.Add(new ManifestError("OPERATIONS_REQUIRED", "$.operations", "A definition needs at least one operation."));
+        }
+
+        if (count > 0 && string.Equals(engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal))
+        {
+            errors.Add(new ManifestError("OPERATIONS_NOT_ALLOWED", "$.operations", "A Browser definition declares no operations; its operations are the engine's own."));
+            return result;
         }
 
         if (count > ConnectorLimits.MaxOperations)

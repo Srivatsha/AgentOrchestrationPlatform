@@ -57,7 +57,8 @@ public static class ArtifactRefResolver
     {
         var metadata = await reader.FindReadableAsync(tenantId, artifactId, cancellationToken).ConfigureAwait(false);
         var run = await attribution.GetAsync(tenantId, runId, cancellationToken).ConfigureAwait(false);
-        if (metadata is null || metadata.TenantId != tenantId || metadata.RunId != runId || metadata.ProjectId != run.ProjectId)
+        if (metadata is null || metadata.TenantId != tenantId || metadata.RunId != runId || metadata.ProjectId != run.ProjectId
+            || !string.Equals(metadata.ContentType, ArtifactContentTypes.Json, StringComparison.Ordinal)) // a screenshot, trace or file is never summarised for the model (BE-C35)
         {
             return null;
         }

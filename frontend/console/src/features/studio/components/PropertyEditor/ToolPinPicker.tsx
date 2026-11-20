@@ -6,6 +6,7 @@
 // pin that will fail the server's save and promotion checks is visible here. When the tool has a newer Published version than
 // the pinned one a notice says so and offers an explicit "Switch" button; the pin itself never moves on its own. For a pinned
 // Published version it also states what the step does: a read-only or a Write tool (a Write tool changes something outside the platform).
+// Updated 2026-11-19 (build-browser-engine): a pinned browser tool (connector BrowserAutomation) says dry runs use a fake browser.
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '@/shared/api/errors';
@@ -205,6 +206,11 @@ export function ToolPinPicker({ node, toolCatalog, projectId, onPropertyChange }
       {pinned && pinned.status === 'Published' && (
         <p data-testid="tool-side-effect" className="text-xs text-ink-muted">
           {pinned.sideEffect === 'Write' ? 'This tool can change something outside the platform (a Write tool). The step runs it every time it is reached.' : 'This tool only reads (a read-only tool).'}
+        </p>
+      )}
+      {pinned && pinned.status === 'Published' && pinned.connectorType === 'BrowserAutomation' && (
+        <p data-testid="tool-browser-note" className="text-xs text-ink-muted">
+          This tool drives a web browser. A real run uses a real browser on the Runner. A simulation (dry run) uses a fake browser: nothing is opened or clicked.
         </p>
       )}
       <p className="text-xs text-ink-muted">

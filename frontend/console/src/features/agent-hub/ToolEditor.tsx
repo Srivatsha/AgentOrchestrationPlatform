@@ -18,6 +18,10 @@
  * published definition version, then an optional lower record cap. Saving sends the pin fields (definition version, connection,
  * operation key, cap) with the connection's credential NAMES and no operation key of the built-in path. Versions that cannot
  * run say why in plain words (`definitionRefusalCode`). The built-in connector path is unchanged.
+ * Updated 2026-11-19 (build-browser-engine): a connection with the Browser engine makes a browser tool. The operation comes
+ * from the BrowserAutomation catalog, type_into can use secure text from the connection's credential scope (saved as the
+ * fixed `secureTextRef`: a scope NAME and a field, never a value), and the closed schema the model gets is shown read-only
+ * in place of the free-text input schema (the server derives the saved one).
  */
 import { useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -32,6 +36,7 @@ import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf } from './HubParts'
 import { ToolArchiveControls } from './ToolArchiveControls';
 import { ToolUsagePanel } from './UsagePanels';
 import { definitionRefusalMessage } from './connectors/definitionRefusal';
+import { BROWSER_CONNECTOR_TYPE, BROWSER_ENGINE, SECURE_TEXT_REF_NAME, secureTextRefFromJson } from './connectors/browserTool';
 import { DefinitionToolSection, fixedRowsFromJson, fixedRowsToObject, validateFixed, validatePin, type PinValues } from './connectors/DefinitionToolSection';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
 import { diffLines, toolFieldChanges } from './versionDiff';
@@ -55,7 +60,7 @@ interface ToolForm {
 }
 
 /** Starting values for a tool with no version yet. */
-const EMPTY_PIN: PinValues = { connectionId: '', definitionVersionId: '', operationKey: '', maxRecords: '', credentialTargetType: '', credentialScopeName: '', fixed: [] };
+const EMPTY_PIN: PinValues = { connectionId: '', definitionVersionId: '', operationKey: '', maxRecords: '', credentialTargetType: '', credentialScopeName: '', fixed: [], engine: '', secureField: '' };
 
 const DEFAULT_FORM: ToolForm = {
   mode: 'builtin',
@@ -98,6 +103,8 @@ function formFrom(v: ToolVersionDefinition | undefined): ToolForm {
       credentialTargetType: v.credentialTargetType ?? '',
       credentialScopeName: v.credentialScopeName ?? '',
       fixed: fixedRowsFromJson(v.fixedParametersJson),
+      engine: v.connectorType === BROWSER_CONNECTOR_TYPE ? BROWSER_ENGINE : '',
+      secureField: secureTextRefFromJson(v.fixedParametersJson)?.field ?? '',
     },
     connectorType: v.connectorType,
     connectorOperationKey: v.connectorOperationKey ?? v.effectiveOperationKey ?? '',
@@ -158,8 +165,12 @@ function validateForm(f: ToolForm, operation?: ConnectorOperation): string[] {
 function toDraft(f: ToolForm): ToolDraftInput {
   if (f.mode === 'definition') {
     // The definition path: exactly the pin fields, the connection's credential names and fixed built-in fields. No operation key, no side effect choice.
+    // A browser tool adds the secure reference (a scope NAME and a field) to the fixed parameters; the scope is always the connection's own.
+    const fixedValues = fixedRowsToObject(f.pin.fixed);
+    const secureRef = f.pin.engine === BROWSER_ENGINE && f.pin.secureField ? { credentialScope: f.pin.credentialScopeName, field: f.pin.secureField } : undefined;
+    const fixedAll = fixedValues || secureRef ? { ...(fixedValues ?? {}), ...(secureRef ? { [SECURE_TEXT_REF_NAME]: secureRef } : {}) } : undefined;
     return {
-      connectorType: 'HttpApi',
+      connectorType: f.pin.engine === BROWSER_ENGINE ? BROWSER_CONNECTOR_TYPE : 'HttpApi',
       operationConfigJson: '{}',
       inputSchemaJson: f.inputSchemaJson,
       sideEffect: 'ReadOnly',
@@ -169,7 +180,7 @@ function toDraft(f: ToolForm): ToolDraftInput {
       connectionId: f.pin.connectionId,
       definitionOperationKey: f.pin.operationKey,
       ...(f.pin.maxRecords.trim() === '' ? {} : { maxRecordsPerCall: Number(f.pin.maxRecords) }),
-      ...(f.pin.fixed.length === 0 ? {} : { fixedParameters: fixedRowsToObject(f.pin.fixed) }),
+      ...(fixedAll ? { fixedParameters: fixedAll } : {}),
     };
   }
   return {
@@ -282,6 +293,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
   const problems = validateForm(form, selectedOperation);
   // The side effect is never typed: it comes from the chosen (or default) operation. Without a catalog entry the stored value is kept.
   const defMode = form.mode === 'definition';
+  const browserMode = defMode && form.pin.engine === BROWSER_ENGINE;
   const effectiveSideEffect: ToolSideEffect = defMode ? 'ReadOnly' : selectedOperation ? (selectedOperation.sideEffect === 'Write' ? 'Write' : 'ReadOnly') : form.sideEffect;
   const needsChecker = effectiveSideEffect === 'Write' || (defMode ? form.pin.credentialScopeName !== '' : form.credentialScopeName.trim() !== '');
   const connectorOptions = connectors.state.status === 'ready' ? connectors.state.data : null;
@@ -467,6 +479,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
           </>
         )}
 
+        {!browserMode && (
         <div>
           <label className="field-label" htmlFor="tool-schema">
             Input schema (JSON)
@@ -475,6 +488,7 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
           {!isJsonObject(form.inputSchemaJson) && <p className="mt-1 text-xs text-danger">This is not valid JSON for an object.</p>}
           <p className="mt-1 text-xs text-ink-muted">A JSON Schema describing the arguments the model may supply.</p>
         </div>
+        )}
         {!defMode && (
           <>
         <div>
@@ -612,6 +626,14 @@ function ToolFormBody({ detail, onChanged, onFailure }: { detail: ToolDetail; on
             {fixedRowsFromJson(v.fixedParametersJson).map((r) => `${r.name} = ${r.value}`).join(', ')}
           </p>
         ))}
+        {versions.filter((v) => secureTextRefFromJson(v.fixedParametersJson)).map((v) => {
+          const ref = secureTextRefFromJson(v.fixedParametersJson);
+          return (
+            <p key={`secure-${v.toolVersionId}`} className="text-sm text-ink-soft" data-testid="secure-text-readonly">
+              {`Version ${v.versionNumber} types secure text: the ${ref?.field} from credential scope ${ref?.credentialScope}. The value is never shown, and the model cannot change it.`}
+            </p>
+          );
+        })}
         {versions.filter((v) => v.isDefinitionBacked && v.definitionRefusalCode).map((v) => (
           <Alert key={v.toolVersionId} tone="warning" title={`Version ${v.versionNumber} cannot run`}>
             {definitionRefusalMessage(v.definitionRefusalCode)}

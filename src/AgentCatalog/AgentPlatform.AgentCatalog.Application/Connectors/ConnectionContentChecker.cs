@@ -24,19 +24,22 @@ public sealed class ConnectionContentChecker
     /// <param name="manifestJson">The definition version whose connection-parameters schema applies.</param>
     /// <param name="content">The content.</param>
     /// <param name="scopeAllowed">Whether the credential pair is on the platform list (read by the caller).</param>
-    /// <param name="engine">The definition's engine: HttpApi (default) or Relational. A Relational revision has no base URL or parameters to check (its details are checked by RelationalDetailsChecker) and its credential target type is Relational.</param>
+    /// <param name="engine">The definition's engine: HttpApi (default), Relational or Browser (a Browser manifest is also recognised from its own engine field). A Relational revision has no base URL or parameters to check (its details are checked by RelationalDetailsChecker) and its credential target type is Relational.</param>
     /// <returns>The problems, empty when valid.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Base URL rule (C21).
     /// 2. Parameters: size cap, then the parameter evaluator against the manifest's schema (C22, C9).
-    /// 3. Credential pair: both or neither; the target type is HttpApi; the scope name has the allowed shape and is on the platform list (C23).
+    ///    A Browser revision also runs the Browser rules over its host list and booleans (BE-C32), which the generic evaluator does not walk.
+    /// 3. Credential pair: both or neither; the target type is the engine's (HttpApi, Relational or Browser); the scope name has the allowed shape and is on the platform list (C23).
     /// 4. Record cap from 1 to 1,000 (C34).
     /// </remarks>
     public List<ValidationDetail> Check(string manifestJson, ConnectionRevisionContent content, bool scopeAllowed, string engine = "HttpApi")
     {
         var details = new List<ValidationDetail>();
         var relational = string.Equals(engine, "Relational", StringComparison.Ordinal);
+        var isBrowser = !relational && (string.Equals(engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal)
+            || string.Equals(ReadEngine(manifestJson), BrowserDefinitionRules.EngineType, StringComparison.Ordinal));
         if (!relational && BaseUrlRule.Check(content.BaseUrl ?? string.Empty, _baseUrlPolicy) is { } urlProblem)
         {
             details.Add(new ValidationDetail(urlProblem.Code, "$.baseUrl", urlProblem.Message));
@@ -59,6 +62,11 @@ public sealed class ConnectionContentChecker
         {
             var schema = ReadParametersSchema(manifestJson);
             details.AddRange(ConnectionParameterEvaluator.Validate(schema, parameters).Select(e => new ValidationDetail(e.Code, "$.parameters" + e.Path[1..], e.Message)));
+            if (isBrowser)
+            {
+                // The generic evaluator does not walk array items; the Browser rules check the host list and the booleans (BE-C32).
+                details.AddRange(BrowserDefinitionRules.ValidateParameters(parameters).Select(e => new ValidationDetail(e.Code, e.Path, e.Message)));
+            }
         }
 
         var hasTarget = !string.IsNullOrWhiteSpace(content.CredentialTargetType);
@@ -69,7 +77,7 @@ public sealed class ConnectionContentChecker
         }
         else if (hasTarget)
         {
-            var expectedTarget = relational ? "Relational" : CredentialPointerRule.HttpApiTargetType;
+            var expectedTarget = relational ? "Relational" : isBrowser ? BrowserDefinitionRules.CredentialTargetType : CredentialPointerRule.HttpApiTargetType;
             if (!string.Equals(content.CredentialTargetType!.Trim(), expectedTarget, StringComparison.Ordinal))
             {
                 details.Add(new ValidationDetail("CREDENTIAL_TARGET_INVALID", "$.credentialTargetType", $"The credential target type must be the one of the definition's engine ({expectedTarget})."));
@@ -91,6 +99,15 @@ public sealed class ConnectionContentChecker
         }
 
         return details;
+    }
+
+    /// <summary>Reads the engine name out of a stored manifest (empty when it has none).</summary>
+    /// <param name="manifestJson">The manifest text.</param>
+    /// <returns>The engine name, or empty.</returns>
+    public static string ReadEngine(string manifestJson)
+    {
+        using var document = JsonDocument.Parse(manifestJson);
+        return document.RootElement.TryGetProperty("engine", out var engine) && engine.ValueKind == JsonValueKind.String ? engine.GetString() ?? string.Empty : string.Empty;
     }
 
     /// <summary>Reads the connection-parameters schema out of a stored manifest (a closed empty object when it declares none).</summary>
