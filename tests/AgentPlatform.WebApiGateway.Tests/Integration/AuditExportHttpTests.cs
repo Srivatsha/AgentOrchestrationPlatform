@@ -2,8 +2,9 @@
 // HTTP tests of the audit read API changes of build-platform-audit (threat note T6 and T7) over the real Platform API host and the real audit store:
 //   CC-F08  a tenant Admin's JSON page and CSV export contain none of the called-side field names (CalledMachine, CalledProcessId, CalledService,
 //           CalledServiceVersion, CalledEndpoint) nor TokenId, and none of their seeded values; the caller identity, IP and user agent are present.
-//   T7      the export is tenant-bound (another tenant's rows never appear), neutralizes formula-leading cells, states the 10,000-row cap in a header,
-//           truncates beyond it, and is itself audited (audit.exported with the row count).
+//   T7      the export is tenant-bound (another tenant's rows never appear), neutralizes formula-leading cells, states its row cap in a header,
+//           truncates beyond it (proven on a host whose cap is lowered to 50; the production cap stays 10,000, QA-10), and is itself audited
+//           (audit.exported with the row count).
 //   Filters projectId and principalType narrow the list.
 
 using System.Net;
@@ -125,13 +126,19 @@ public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegratio
         Assert.Contains("\"truncated\":false", row.Attributes, StringComparison.Ordinal);
     }
 
-    /// <summary>T7 cap: more than 10,000 matching rows export exactly 10,000 and say so.</summary>
+    /// <summary>T7 cap (QA-10): on a host whose cap is lowered to 50, 51 matching rows export exactly 50 and say so; the production cap stays 10,000.</summary>
     [Fact]
-    public async Task Export_IsCapped_At10000Rows()
+    public async Task Export_IsCapped_AndSaysSo()
     {
+        Assert.Equal(10_000, AuditEventsController.ExportRowCap);
+        Assert.Equal(10_000, new AuditOptions().ExportRowCap);
+        Assert.Equal(10_000, _factory.Services.GetRequiredService<AuditOptions>().ExportRowCap);
+
+        const int cap = 50;
+        await using var capped = _factory.WithWebHostBuilder(b => Microsoft.AspNetCore.TestHost.WebHostBuilderExtensions.ConfigureTestServices(b, s => AuditTestHost.Tune(s, o => o.ExportRowCap = cap)));
         var marker = "cap-" + Guid.NewGuid().ToString("N")[..12];
-        var writer = _factory.Services.GetRequiredService<IAuditWriter>();
-        for (var i = 0; i < AuditEventsController.ExportRowCap + 1; i++)
+        var writer = capped.Services.GetRequiredService<IAuditWriter>();
+        for (var i = 0; i < cap + 1; i++)
         {
             await writer.AppendAsync(new AuditEvent
             {
@@ -143,12 +150,13 @@ public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegratio
             });
         }
 
-        using var client = await _tenant.ClientAsync(_factory, "Admin");
+        using var client = await _tenant.ClientAsync(capped, "Admin");
         using var response = await client.GetAsync("/api/v1/audit/events/export?clientId=" + marker);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(cap.ToString(System.Globalization.CultureInfo.InvariantCulture), response.Headers.GetValues("X-Audit-Row-Cap").Single());
         Assert.Equal("true", response.Headers.GetValues("X-Audit-Truncated").Single());
         var lines = (await response.Content.ReadAsStringAsync()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(AuditEventsController.ExportRowCap + 1, lines.Length);
+        Assert.Equal(cap + 1, lines.Length);
     }
 
     /// <summary>The projectId and principalType filters narrow the list; a bad principal type is 400.</summary>

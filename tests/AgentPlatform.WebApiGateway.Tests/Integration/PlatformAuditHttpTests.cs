@@ -8,7 +8,8 @@
 //       fallback; the success paths of projects, membership and personas write one Granted row with the typed ids and the persona at the time.
 //   T5  a required write that fails answers 503 and applies nothing (persona assignment, membership, LLM key, audit export); a best-effort write that
 //       fails leaves the action applied.
-//   T3/T9 no secret value, key value, asset name, project name, email or display name reaches any column of the new rows.
+//   T3/T9 no secret value, key value, asset name, project name, email or display name reaches any column of the new rows (QA-04: every hostile
+//         request is asserted 2xx); asset rows carry the asset id (PA-F09), the name digest only for a refused create with no id.
 //   T4  a spoofed X-Forwarded-For from an untrusted peer is NULL on a new event.
 //   Hash-chain verification passes over the rows written here.
 
@@ -31,7 +32,8 @@ using Xunit;
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
 
 /// <summary>One stored audit row as these tests read it.</summary>
-public sealed record AuditRow(long Sequence, string EventType, string Outcome, string? ReasonCode, Guid? TenantId, Guid? ProjectId, Guid? WorkflowId, Guid? RunId, string PrincipalType, string? PersonaAtTime, string? ForwardedFor, string Attributes, string AllText);
+public sealed record AuditRow(long Sequence, string EventType, string Outcome, string? ReasonCode, Guid? TenantId, Guid? ProjectId, Guid? WorkflowId, Guid? RunId, string PrincipalType, string? PersonaAtTime, string? ForwardedFor, string Attributes, string AllText,
+    Guid? WorkflowVersionId = null, Guid? UserId = null, string? ClientId = null, string? CalledEndpoint = null);
 
 /// <summary>Reads audit rows for the tests.</summary>
 public static class AuditRows
@@ -72,7 +74,8 @@ public static class AuditRows
         await using var command = new SqlCommand(
             "SELECT Sequence, EventType, Outcome, ReasonCode, TenantId, ProjectId, WorkflowId, RunId, PrincipalType, PersonaAtTime, ForwardedFor, Attributes, " +
             "CONCAT_WS('|', Category, EventType, ReasonCode, CorrelationId, TraceId, NodeId, ClientId, PersonaAtTime, TokenId, TokenIssuer, TokenAudience, CallerIp, ForwardedFor, " +
-            "CallerHostReported, UserAgent, CalledMachine, CalledService, CalledServiceVersion, CalledEndpoint, TargetSystem, TargetType, ScopeName, [Role], VaultProvider, Attributes) " +
+            "CallerHostReported, UserAgent, CalledMachine, CalledService, CalledServiceVersion, CalledEndpoint, TargetSystem, TargetType, ScopeName, [Role], VaultProvider, Attributes), " +
+            "WorkflowVersionId, UserId, ClientId, CalledEndpoint " +
             $"FROM audit.AuditEvents WHERE {where} ORDER BY Sequence",
             connection);
         foreach (var (name, value) in parameters)
@@ -86,7 +89,8 @@ public static class AuditRows
         {
             Guid? G(int i) => reader.IsDBNull(i) ? null : reader.GetGuid(i);
             string? S(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            rows.Add(new AuditRow(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), S(3), G(4), G(5), G(6), G(7), reader.GetString(8), S(9), S(10), reader.GetString(11), reader.GetString(12)));
+            rows.Add(new AuditRow(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), S(3), G(4), G(5), G(6), G(7), reader.GetString(8), S(9), S(10), reader.GetString(11), reader.GetString(12),
+                G(13), G(14), S(15), S(16)));
         }
 
         return rows;
@@ -97,20 +101,22 @@ public static class AuditRows
 public sealed class SelectivelyFailingAuditStore : IAuditStore
 {
     private readonly IAuditStore _inner;
-    private readonly HashSet<string> _failing;
+    private readonly Func<AuditRecordDraft, bool> _fails;
 
     /// <summary>Creates the store.</summary>
     /// <param name="inner">The real store.</param>
     /// <param name="failing">The event types whose append fails.</param>
-    public SelectivelyFailingAuditStore(IAuditStore inner, IEnumerable<string> failing)
+    /// <param name="grantedOnly">When true only Granted appends of those types fail (so a later Error row of the same type, such as AUDIT_WRITE_FAILED, is stored).</param>
+    public SelectivelyFailingAuditStore(IAuditStore inner, IEnumerable<string> failing, bool grantedOnly = false)
     {
         _inner = inner;
-        _failing = failing.ToHashSet(StringComparer.Ordinal);
+        var types = failing.ToHashSet(StringComparer.Ordinal);
+        _fails = draft => types.Contains(draft.Template.EventType) && (!grantedOnly || draft.Template.Outcome == "Granted");
     }
 
     /// <inheritdoc/>
     public Task<AuditRecord> AppendAsync(AuditRecordDraft draft, CancellationToken cancellationToken) =>
-        _failing.Contains(draft.Template.EventType)
+        _fails(draft)
             ? throw new AuditWriteException(AuditWriteFailure.StoreFailure, "Simulated audit store failure.")
             : _inner.AppendAsync(draft, cancellationToken);
 
@@ -131,6 +137,14 @@ public sealed class SelectivelyFailingAuditStore : IAuditStore
 public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
     private static readonly string[] FailingTypes = { "identity.persona.assigned", "projects.member.added", "llm.provider-key.set", "audit.exported", "projects.project.created" };
+
+    /// <summary>
+    /// QA-01: the reviewed routes that may answer 401 or 403 to an Admin sending an empty body and random ids (the table test fails on any other refusal).
+    /// Each is refused for a reason that is not an audit gap; the refusal itself is the coalesced access row.
+    /// </summary>
+    private static readonly HashSet<string> AdminMayBeRefused = new(StringComparer.Ordinal)
+    {
+    };
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
     private PersonaTenant _t = null!;
@@ -224,8 +238,8 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         using var response = await client.PostAsJsonAsync("/api/v1/projects", new { name = "x", description = (string?)null });
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
 
-        var row = Assert.Single(await AuditRows.WaitAsync(marker, r => r.Count > 0));
-        Assert.Equal(RequestAuditEventTypes.AuthorizationDenied, row.EventType);
+        // The first-seen session row of the new token is written too (its own lane); only the 403 row is asserted here.
+        var row = Assert.Single((await AuditRows.WaitAsync(marker, r => r.Any(x => x.EventType == RequestAuditEventTypes.AuthorizationDenied))).Where(r => r.EventType == RequestAuditEventTypes.AuthorizationDenied));
         Assert.Equal("PermissionMissing", row.ReasonCode);
         Assert.Equal(_t.TenantId, row.TenantId);
         Assert.Equal("User", row.PrincipalType);
@@ -330,6 +344,7 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         Assert.True(routes.Count > 60, "Expected the audited route set, found " + routes.Count);
 
         var failures = new List<string>();
+        var refused = new List<string>();
         foreach (var (route, eventType) in routes)
         {
             var marker = Marker();
@@ -342,7 +357,13 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
 
             using var response = await client.SendAsync(request);
             var rows = await AuditRows.WaitAsync(marker, r => r.Any(x => x.EventType == eventType), seconds: 5);
-            if (!rows.Any(r => r.EventType == eventType) && response.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))
+            var declaredRow = rows.Any(r => r.EventType == eventType);
+            if (!declaredRow && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                // Refused before the endpoint was reached (the coalesced access row records it); allowed only on the reviewed routes.
+                refused.Add(route.Key);
+            }
+            else if (!declaredRow)
             {
                 failures.Add($"{route.Key} answered {(int)response.StatusCode} without a {eventType} row");
             }
@@ -353,6 +374,8 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
             }
         }
 
+        // QA-01: an Admin with an empty body may be refused with 401/403 ONLY on these reviewed routes; any other refusal is a failure.
+        failures.AddRange(refused.Where(k => !AdminMayBeRefused.Contains(k)).Select(k => $"{k} refused the Admin with 401/403 before the endpoint, but is not in the reviewed list"));
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
@@ -406,38 +429,118 @@ public sealed class PlatformAuditHttpTests : IClassFixture<AuthAndHealthIntegrat
         Assert.DoesNotContain(await AuditRows.ByUserAgentAsync(marker), r => FailingTypes.Contains(r.EventType) && r.Outcome == "Granted");
     }
 
-    /// <summary>T3/T9: secret values, key values, asset names, project names, emails and display names never reach a new row; the asset name is a digest.</summary>
+    /// <summary>
+    /// T3/T9, QA-04, PA-F09: every hostile request below SUCCEEDS (2xx is asserted), and none of its secret-shaped or personal values reaches any column of
+    /// any row: an asset secret value and the asset name (the rows carry the asset id instead, PA-F09), tenant and project LLM keys, a project, a workflow
+    /// and a chat session named with an e-mail address, a queue item payload and run inputs holding secret-shaped text, an LLM route key and a connector
+    /// definition display name that look like keys. (The approval comment is scanned in PlatformAuditApprovalsHttpTests; the invalid-JWT 401 in
+    /// PlatformAuditReviewFixesTests.)
+    /// </summary>
     [Fact]
     public async Task NoSecretOrPersonalData_ReachesTheNewRows()
     {
         var marker = Marker();
         using var client = await ClientAsync(_factory, "Admin", marker);
+        var checkerId = await TestSupport.CreateUserWithPersonaAsync(_t.TenantId, "Admin");
+        using var checker = _factory.CreateClient();
+        var checkerToken = await checker.PostAsJsonAsync("/api/v1/dev-auth/token", new AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpRequest(checkerId, _t.TenantId));
+        checker.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await checkerToken.Content.ReadFromJsonAsync<AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpResponse>())!.AccessToken);
+        checker.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", marker);
+
         const string secretValue = "s3cr3t-Value-For-Audit-Scan-0001";
         const string email = "bob.builder@example.com";
         var assetName = "asset-" + Guid.NewGuid().ToString("N")[..8];
-        await client.PutAsJsonAsync("/api/v1/assets", new { name = assetName, assetTypeName = "Text", textValue = secretValue, isSecret = true });
-        await client.PutAsJsonAsync("/api/v1/llm/provider-keys/openai", new { apiKey = "sk-proj-" + new string('Z', 48) });
-        await client.PostAsJsonAsync("/api/v1/projects", new { name = "Project of " + email, description = "Display Name Bob Builder" });
-        await client.PostAsJsonAsync("/api/v1/personas/assign", new { userId = Guid.NewGuid(), personaRoleId = Guid.NewGuid() });
-        await client.DeleteAsync("/api/v1/assets/" + Uri.EscapeDataString(assetName));
+        var tenantKey = "sk-proj-" + new string('Z', 48);
+        var projectKey = "sk-proj-" + new string('Y', 48);
+        var payloadSecret = "sk-proj-" + new string('X', 44);
+        var runSecret = "sk-proj-" + new string('W', 44);
+        var routeKey = "sk-proj-" + new string('V', 44);
+        var displayName = "sk-proj-" + new string('U', 40);
+        var project = await InsertProjectAsync(_t.Users["Admin"]);
 
-        var rows = (await AuditRows.ByUserAgentAsync(marker)).Where(r => r.EventType != RequestAuditEventTypes.SessionFirstSeen).ToList();
-        Assert.Contains(rows, r => r.EventType == "assets.asset.upserted");
-        Assert.Contains(rows, r => r.EventType == "llm.provider-key.set");
-        Assert.Contains(rows, r => r.EventType == "assets.asset.deleted");
-        foreach (var row in rows)
+        async Task Ok(Task<HttpResponseMessage> call, string what)
         {
-            Assert.DoesNotContain(secretValue, row.AllText, StringComparison.Ordinal);
-            Assert.DoesNotContain(new string('Z', 20), row.AllText, StringComparison.Ordinal);
-            Assert.DoesNotContain(email, row.AllText, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("Bob Builder", row.AllText, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(assetName, row.AllText, StringComparison.Ordinal);
+            using var response = await call;
+            Assert.True(response.IsSuccessStatusCode, $"{what} answered {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         }
 
+        await Ok(client.PutAsJsonAsync("/api/v1/assets", new { name = assetName, assetTypeName = "Text", textValue = secretValue, isSecret = true }), "asset");
+        await Ok(client.PutAsJsonAsync("/api/v1/llm/provider-keys/openai", new { apiKey = tenantKey }), "tenant key");
+        await Ok(client.PostAsJsonAsync("/api/v1/projects", new { name = "Project of " + email, description = "Display Name Bob Builder" }), "project");
+        await Ok(client.PutAsJsonAsync($"/api/v1/projects/{project}/llm/provider-keys/anthropic", new { apiKey = projectKey }), "project key");
+        var workflow = await AuditFlows.CreateWorkflowAsync(client, "Flow of " + email, project);
+        await Ok(client.PostAsJsonAsync("/api/v1/workflow-studio/sessions", new { projectId = project, workflowId = (Guid?)null, title = "Chat with " + email }), "chat session");
+        using (var queue = await client.PostAsJsonAsync("/api/v1/queues", new { name = "audit-scan-" + Guid.NewGuid().ToString("N")[..8], maxRetries = 1, projectId = (Guid?)null }))
+        {
+            Assert.Equal(HttpStatusCode.Created, queue.StatusCode);
+            var queueId = (await AuditFlows.JsonAsync(queue)).GetProperty("queueId").GetGuid();
+            await Ok(client.PostAsJsonAsync($"/api/v1/queues/{queueId}/items", new { specificContentJson = $"{{\"token\":\"{payloadSecret}\",\"owner\":\"{email}\"}}", reference = (string?)null, priority = 0, dueDate = (DateTime?)null }), "queue item");
+        }
+
+        var version = await AuditFlows.SaveDraftAsync(client, workflow);
+        await Ok(AuditFlows.PromoteAsync(checker, version, "Dev"), "promote");
+        AuditFlows.FreshKey(client);
+        await Ok(client.PostAsJsonAsync("/api/v1/runs", new AgentPlatform.WebApiGateway.Api.Contracts.StartRunHttpRequest(workflow.ToString(), $"{{\"apiKey\":\"{runSecret}\"}}")), "run");
+        var chain = new[] { new { providerId = "anthropic", modelId = "model-one", contextWindowTokens = 200000, inputPricePer1KUsd = 0.003m, outputPricePer1KUsd = 0.015m, enabled = true } };
+        await Ok(client.PostAsJsonAsync("/api/v1/llm/routes", new { routeKind = "Alias", routeKey, chain }), "route create");
+        await Ok(client.PutAsJsonAsync($"/api/v1/llm/routes/Alias/{routeKey}", new { chain }), "route update");
+        await Ok(client.PostAsJsonAsync("/api/v1/connector-definitions", new
+        {
+            key = "k" + Guid.NewGuid().ToString("N")[..14], engine = "HttpApi", provider = "generic", displayName, description = "d", iconKey = "http",
+            manifest = JsonDocument.Parse(JsonSerializer.Serialize(new
+            {
+                manifestVersion = 1, engine = "HttpApi", provider = "generic", version = "1.0.0",
+                display = new { name = "Users", description = "Reads users.", iconKey = "http" },
+                auth = new { type = "none" },
+                connectionParameters = new { type = "object", properties = new { }, additionalProperties = false },
+                operations = new[] { new { key = "get_user", displayName = "Get user", category = "Users", description = "One user.", http = new { method = "GET", path = "/users/{id}", recordsPath = "" }, parameters = new[] { new { name = "id", @in = "path", type = "string", required = true } } } },
+            })).RootElement,
+        }), "connector definition");
+        await Ok(client.DeleteAsync("/api/v1/assets/" + Uri.EscapeDataString(assetName)), "asset delete");
+
+        var expectedTypes = new[] { "assets.asset.upserted", "llm.provider-key.set", "projects.project.created", "llm.project-key.set", "workflows.workflow.created", "workflows.chat-session.created", "queues.item.added", "runs.run.started", "llm.route.created", "llm.route.updated", "catalog.connector-definition.created", "assets.asset.deleted" };
+        var rows = (await AuditRows.WaitAsync(marker, r => expectedTypes.All(t => r.Any(x => x.EventType == t)))).Where(r => r.EventType != RequestAuditEventTypes.SessionFirstSeen).ToList();
+        foreach (var expected in expectedTypes)
+        {
+            Assert.Contains(rows, r => r.EventType == expected && r.Outcome == "Granted");
+        }
+
+        var forbidden = new[] { secretValue, new string('Z', 20), new string('Y', 20), new string('X', 20), new string('W', 20), new string('V', 20), new string('U', 20), email, "Bob Builder", assetName };
+        foreach (var row in rows)
+        {
+            foreach (var value in forbidden)
+            {
+                Assert.DoesNotContain(value, row.AllText, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // PA-F09: the asset rows carry the asset id, not the unsalted name digest.
         var digest = EndpointAuditHttpExtensions.Digest(assetName);
-        Assert.Contains(digest, rows.First(r => r.EventType == "assets.asset.upserted").Attributes, StringComparison.Ordinal);
-        Assert.Contains(digest, rows.First(r => r.EventType == "assets.asset.deleted").Attributes, StringComparison.Ordinal);
+        var upserted = rows.First(r => r.EventType == "assets.asset.upserted");
+        var deleted = rows.First(r => r.EventType == "assets.asset.deleted");
+        Assert.Contains("\"assetId\":", upserted.Attributes, StringComparison.Ordinal);
+        Assert.Contains("\"assetId\":", deleted.Attributes, StringComparison.Ordinal);
+        Assert.DoesNotContain(digest, upserted.Attributes, StringComparison.Ordinal);
+        Assert.DoesNotContain(digest, deleted.Attributes, StringComparison.Ordinal);
         Assert.Contains("\"providerId\":\"openai\"", rows.First(r => r.EventType == "llm.provider-key.set").Attributes, StringComparison.Ordinal);
+        Assert.Contains("\"routeKey\":\"invalid\"", rows.First(r => r.EventType == "llm.route.updated").Attributes, StringComparison.Ordinal);
+    }
+
+    /// <summary>PA-F09: an asset write refused before any asset exists has no id, so it records the name digest (documented in docs/audit.md).</summary>
+    [Fact]
+    public async Task RefusedAssetCreate_WithoutAnId_RecordsTheNameDigest()
+    {
+        var marker = Marker();
+        using var client = await ClientAsync(_factory, "Admin", marker);
+        var assetName = "asset-" + Guid.NewGuid().ToString("N")[..8];
+        using var refused = await client.PutAsJsonAsync("/api/v1/assets", new { name = assetName, assetTypeName = "Integer", integerValue = (long?)null, createOnly = true });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+
+        var row = Assert.Single(await AuditRows.WaitAsync(marker, r => r.Any(x => x.EventType == "assets.asset.upserted")), r => r.EventType == "assets.asset.upserted");
+        Assert.Equal("Denied", row.Outcome);
+        Assert.Contains(EndpointAuditHttpExtensions.Digest(assetName), row.Attributes, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"assetId\":", row.Attributes, StringComparison.Ordinal);
+        Assert.DoesNotContain(assetName, row.AllText, StringComparison.Ordinal);
     }
 
     /// <summary>T4: an X-Forwarded-For header from an untrusted peer is never recorded on a new event.</summary>

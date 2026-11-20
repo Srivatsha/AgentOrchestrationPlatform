@@ -5,8 +5,10 @@
 //   - a listed security-sensitive GET (secret health, artifact download, audit export, LLM key views) is not [Audited];
 //   - an [Audited] event type is not registered in the host's audit catalog;
 //   - the [NotAudited] set differs from the reviewed list below, in either direction.
-// A negative test runs the same checker over a small host with a deliberately unmarked POST and proves it is reported.
+// Negative tests run the same checker over small hosts: a deliberately unmarked minimal-API POST, and (QA-08) controller actions that are unmarked,
+// an unaudited sensitive GET, both [Audited] and [NotAudited], and [NotAudited("")]; each is reported.
 
+using System.Reflection;
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.Audit.Domain;
 using Microsoft.AspNetCore.Builder;
@@ -41,9 +43,11 @@ public static class AuditCoverage
     /// <summary>Lists the violations of a set of endpoints.</summary>
     /// <param name="services">The host's services (EndpointDataSource).</param>
     /// <param name="catalog">The audit catalog, or null to skip the registration check.</param>
+    /// <param name="sensitiveGets">The GET routes that must be audited (default <see cref="SensitiveGets"/>; the negative tests pass their own).</param>
     /// <returns>One line per violation.</returns>
-    public static List<string> Violations(IServiceProvider services, AuditEventTypeCatalog? catalog)
+    public static List<string> Violations(IServiceProvider services, AuditEventTypeCatalog? catalog, IReadOnlyCollection<string>? sensitiveGets = null)
     {
+        sensitiveGets ??= SensitiveGets;
         var violations = new List<string>();
         foreach (var endpoint in services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>())
         {
@@ -60,7 +64,7 @@ public static class AuditCoverage
                     violations.Add($"{key}: neither [Audited] nor [NotAudited(reason)]");
                 }
 
-                if (SensitiveGets.Contains(key) && audited is null)
+                if (sensitiveGets.Contains(key) && audited is null)
                 {
                     violations.Add($"{key}: a sensitive GET must be [Audited]");
                 }
@@ -158,4 +162,73 @@ public sealed class PlatformAuditArchitectureTests : IClassFixture<AuthAndHealth
         Assert.DoesNotContain(violations, v => v.Contains("probe/exempted", StringComparison.Ordinal));
         await app.StopAsync();
     }
+
+    /// <summary>
+    /// QA-08 negative tests on CONTROLLER actions: the checker reports an unmarked [HttpPost] action, an unaudited sensitive GET, an action carrying both
+    /// [Audited] and [NotAudited], and [NotAudited("")] with an empty reason; a correctly marked action passes.
+    /// </summary>
+    [Fact]
+    public async Task Checker_Reports_ControllerViolations()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers().ConfigureApplicationPartManager(m => m.FeatureProviders.Add(new ProbeControllerFeature()));
+        await using var app = builder.Build();
+        app.MapControllers();
+        await app.StartAsync();
+
+        var catalog = new AuditEventTypeCatalog();
+        catalog.Register(AuditEventTypeDefinition.Of("audit.read", "audit"));
+        var violations = AuditCoverage.Violations(app.Services, catalog, new[] { "GET probe-mvc/secret" });
+
+        Assert.Contains(violations, v => v.StartsWith("POST probe-mvc/unmarked", StringComparison.Ordinal) && v.Contains("neither", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.StartsWith("GET probe-mvc/secret", StringComparison.Ordinal) && v.Contains("sensitive GET", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.StartsWith("POST probe-mvc/both", StringComparison.Ordinal) && v.Contains("both", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.StartsWith("POST probe-mvc/empty-reason", StringComparison.Ordinal) && v.Contains("neither", StringComparison.Ordinal));
+        Assert.DoesNotContain(violations, v => v.Contains("probe-mvc/marked", StringComparison.Ordinal));
+        await app.StopAsync();
+    }
+
+    /// <summary>Adds only <see cref="ProbeAuditController"/> to the small host (it is internal, so no real host ever discovers it).</summary>
+    private sealed class ProbeControllerFeature : Microsoft.AspNetCore.Mvc.ApplicationParts.IApplicationFeatureProvider<Microsoft.AspNetCore.Mvc.Controllers.ControllerFeature>
+    {
+        /// <inheritdoc/>
+        public void PopulateFeature(IEnumerable<Microsoft.AspNetCore.Mvc.ApplicationParts.ApplicationPart> parts, Microsoft.AspNetCore.Mvc.Controllers.ControllerFeature feature) =>
+            feature.Controllers.Add(typeof(ProbeAuditController).GetTypeInfo());
+    }
+}
+
+/// <summary>Controller actions that break (and one that keeps) the audit declaration rule, for the QA-08 negative tests only.</summary>
+[Microsoft.AspNetCore.Mvc.ApiController]
+[Microsoft.AspNetCore.Mvc.Route("probe-mvc")]
+internal sealed class ProbeAuditController : Microsoft.AspNetCore.Mvc.ControllerBase
+{
+    /// <summary>A mutating action with no declaration (violation).</summary>
+    /// <returns>200.</returns>
+    [Microsoft.AspNetCore.Mvc.HttpPost("unmarked")]
+    public Microsoft.AspNetCore.Mvc.IActionResult Unmarked() => Ok();
+
+    /// <summary>A sensitive GET without [Audited] (violation).</summary>
+    /// <returns>200.</returns>
+    [Microsoft.AspNetCore.Mvc.HttpGet("secret")]
+    public Microsoft.AspNetCore.Mvc.IActionResult Secret() => Ok();
+
+    /// <summary>An action with both declarations (violation).</summary>
+    /// <returns>200.</returns>
+    [Audited("audit.read")]
+    [NotAudited("contradiction")]
+    [Microsoft.AspNetCore.Mvc.HttpPost("both")]
+    public Microsoft.AspNetCore.Mvc.IActionResult Both() => Ok();
+
+    /// <summary>An exemption with an empty reason (violation).</summary>
+    /// <returns>200.</returns>
+    [NotAudited("")]
+    [Microsoft.AspNetCore.Mvc.HttpPost("empty-reason")]
+    public Microsoft.AspNetCore.Mvc.IActionResult EmptyReason() => Ok();
+
+    /// <summary>A correctly declared action.</summary>
+    /// <returns>200.</returns>
+    [Audited("audit.read")]
+    [Microsoft.AspNetCore.Mvc.HttpPost("marked")]
+    public Microsoft.AspNetCore.Mvc.IActionResult Marked() => Ok();
 }

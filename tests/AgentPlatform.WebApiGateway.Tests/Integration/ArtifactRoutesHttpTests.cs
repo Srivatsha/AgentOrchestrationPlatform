@@ -416,6 +416,80 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM artifacts.ArtifactAccessLog WHERE ArtifactId = @A AND Outcome = N'Granted'", ("@A", second)));
     }
 
+    /// <summary>
+    /// build-platform-audit PA-F03, PA-F12, QA-05: EVERY endpoint declared [Audited(Required = true)], read from the host's EndpointDataSource (not a hand-written
+    /// list), answers 503 and applies nothing when its record cannot be written; each failure leaves a deferred Error row AUDIT_WRITE_FAILED of its type.
+    /// A Required endpoint without a scenario here fails the test, so a new one cannot skip this proof. llm.project-key.set is among them (QA-05).
+    /// </summary>
+    [Fact]
+    public async Task EveryRequiredEndpoint_Answers503_AndAppliesNothing_WhenItsRecordCannotBeWritten()
+    {
+        var required = _factory.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Select(e => (Endpoint: e, Audited: e.Metadata.GetMetadata<AgentPlatform.Audit.AspNetCore.IAuditedEndpointMetadata>()))
+            .Where(x => x.Audited is { Required: true })
+            .SelectMany(x => (x.Endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IHttpMethodMetadata>()?.HttpMethods ?? new List<string>())
+                .Select(m => (Key: PlatformRoutes.Normalize(m, x.Endpoint.RoutePattern.RawText ?? string.Empty), x.Audited!.EventType)))
+            .ToList();
+
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var artifact = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "REQUIRED-SWEEP-MARKER");
+        var author = await PersonaTenant.ScalarGuidAsync("SELECT RoleId FROM tenancy.Roles WHERE Name = 'Author'");
+        var target = _tenant.Users[PersonaTenant.None];
+
+        // One scenario per Required route: the request that would succeed, and the proof that nothing was applied.
+        var scenarios = new Dictionary<string, (Func<HttpClient, Task<HttpResponseMessage>> Send, Func<HttpResponseMessage, Task> NothingApplied)>(StringComparer.Ordinal)
+        {
+            ["PUT api/v1/llm/provider-keys/{}"] = (
+                c => c.PutAsJsonAsync("/api/v1/llm/provider-keys/openai", new { apiKey = "sk-proj-" + new string('q', 48) }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM llm.TenantProviderKeys WHERE TenantId = @T", ("@T", _tenant.TenantId)))),
+            ["PUT api/v1/projects/{}/llm/provider-keys/{}"] = (
+                c => c.PutAsJsonAsync($"/api/v1/projects/{seeded.ProjectId}/llm/provider-keys/anthropic", new { apiKey = "sk-ant-" + new string('r', 48) }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM llm.ProjectProviderKeys WHERE TenantId = @T", ("@T", _tenant.TenantId)))),
+            ["POST api/v1/personas/assign"] = (
+                c => c.PostAsJsonAsync("/api/v1/personas/assign", new { userId = target, personaRoleId = author }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM tenancy.TenantUserRoles WHERE UserId = @U AND RoleId = @R", ("@U", target), ("@R", author)))),
+            ["POST api/v1/projects/{}/members"] = (
+                c => c.PostAsJsonAsync($"/api/v1/projects/{seeded.ProjectId}/members", new { userId = target, personaRoleId = author }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U", ("@P", seeded.ProjectId), ("@U", target)))),
+            ["GET api/v1/audit/events/export"] = (
+                c => c.GetAsync("/api/v1/audit/events/export"),
+                async r => Assert.DoesNotContain("Sequence", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
+            ["GET api/v1/artifacts/{}/content"] = (
+                c => c.GetAsync($"/api/v1/artifacts/{artifact}/content"),
+                async r => Assert.DoesNotContain("REQUIRED-SWEEP-MARKER", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
+        };
+
+        Assert.True(required.Count >= 6, "Expected the Required endpoints, found " + required.Count);
+        var missing = required.Select(r => r.Key).Where(k => !scenarios.ContainsKey(k)).ToList();
+        Assert.True(missing.Count == 0, "Required endpoints without a fail-closed scenario: " + string.Join(", ", missing));
+        Assert.Contains(required, r => r.EventType == "llm.project-key.set");
+
+        // Only GRANTED appends of the Required types fail: the pre-effect write fails (503), and the deferred Error row AUDIT_WRITE_FAILED can still be stored.
+        var failingTypes = required.Select(r => r.EventType).Distinct().ToArray();
+        using var failing = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.Replace(ServiceDescriptor.Singleton<AgentPlatform.Audit.Application.IAuditStore>(sp =>
+            new SelectivelyFailingAuditStore(ActivatorUtilities.CreateInstance<AgentPlatform.Audit.Infrastructure.SqlAuditStore>(sp), failingTypes, grantedOnly: true)))));
+        var marker = "required-sweep/" + Guid.NewGuid().ToString("N");
+        using var admin = await _tenant.ClientAsync(failing, "Admin");
+        admin.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", marker);
+        foreach (var (key, eventType) in required)
+        {
+            var (send, nothingApplied) = scenarios[key];
+            using var response = await send(admin);
+            Assert.True(response.StatusCode == HttpStatusCode.ServiceUnavailable, $"{key} answered {(int)response.StatusCode}, expected 503");
+            await nothingApplied(response);
+        }
+
+        await AuditQueueProbe.WaitIdleAsync(failing.Services);
+        var rows = await AuditRows.WaitAsync(marker, r => failingTypes.All(t => r.Any(x => x.EventType == t && x.ReasonCode == "AUDIT_WRITE_FAILED")));
+        Assert.All(failingTypes, t =>
+        {
+            var row = Assert.Single(rows, r => r.EventType == t && r.ReasonCode == "AUDIT_WRITE_FAILED");
+            Assert.Equal("Error", row.Outcome);
+        });
+        Assert.DoesNotContain(rows, r => failingTypes.Contains(r.EventType) && r.Outcome == "Granted");
+    }
+
     /// <summary>C50 settings: the Admin sets the retention (204) and reads it back; 0 and 366 are 400; a non-Admin is 403; another tenant's setting is unaffected.</summary>
     [Fact]
     public async Task Settings_AdminSetsRetention_WithBounds()

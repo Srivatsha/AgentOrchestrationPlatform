@@ -2,11 +2,18 @@
 // Tests of the Platform API host's background-service audit (build-platform-audit; threat note section 6, T10) with the host's REAL registrations and the
 // real audit store: the SLA escalation adapter writes approvals.task.escalated as the system principal (Granted with the recipient count, Denied with
 // NO_ADMINISTRATOR), and the in-process trigger refuses an unknown trigger with a workflows.trigger.fired Denied row as the trigger-scheduler service.
+// QA-06: an enabled trigger of a promoted workflow, with the seeded permission, starts a run (one Granted row with the run id); a disabled trigger is
+// exactly TRIGGER_NOT_ENABLED; a host whose permission checker grants nothing gives exactly PermissionMissing.
 
+using System.Net.Http.Json;
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
+using AgentPlatform.IdentityAccess.Application.Interfaces;
+using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Domain.ValueObjects;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace AgentPlatform.WebApiGateway.Tests.Integration;
@@ -64,5 +71,77 @@ public sealed class PlatformHostAuditTests : IClassFixture<AuthAndHealthIntegrat
         Assert.Equal("Service", row.PrincipalType);
         Assert.Contains("trigger-scheduler", row.AllText, StringComparison.Ordinal);
         Assert.Contains(trigger.ToString(), row.Attributes, StringComparison.Ordinal);
+    }
+
+    /// <summary>A permission checker that grants nothing (the trigger-scheduler account without its permission).</summary>
+    private sealed class DenyingPermissionChecker : IPrincipalPermissionChecker
+    {
+        public Task<bool> HasPermissionAsync(CallerPrincipal principal, string permissionCode) => Task.FromResult(false);
+    }
+
+    /// <summary>Inserts a trigger row for a workflow.</summary>
+    private static Task<Guid> InsertTriggerAsync(Guid workflow, bool enabled) => InsertTriggerCoreAsync(workflow, enabled);
+
+    private static async Task<Guid> InsertTriggerCoreAsync(Guid workflow, bool enabled)
+    {
+        var trigger = Guid.NewGuid();
+        await AuditFlows.ExecAsync("INSERT INTO registry.Triggers (TriggerId, WorkflowId, TriggerType, ConfigJson, IsEnabled) VALUES (@Trg, @W, 'Cron', '{}', @E);",
+            ("@Trg", trigger), ("@W", workflow), ("@E", enabled));
+        return trigger;
+    }
+
+    /// <summary>QA-06: with its permission (seeded by migration 0040), an ENABLED trigger of a promoted workflow starts a run: one Granted row with the run id.</summary>
+    [Fact]
+    public async Task EnabledTrigger_WithThePermission_IsOneGrantedRow_WithTheRunId()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        var checkerId = await TestSupport.CreateUserWithPersonaAsync(tenant.TenantId, "Admin");
+        using var author = await tenant.ClientAsync(_factory, "Admin");
+        using var checker = _factory.CreateClient();
+        var token = await checker.PostAsJsonAsync("/api/v1/dev-auth/token", new AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpRequest(checkerId, tenant.TenantId));
+        checker.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", (await token.Content.ReadFromJsonAsync<AgentPlatform.WebApiGateway.Api.Contracts.DevTokenHttpResponse>())!.AccessToken);
+        var project = await AuditFlows.InsertProjectAsync(tenant);
+        var (workflow, _) = await AuditFlows.PromotedWorkflowAsync(author, checker, project);
+        var trigger = await InsertTriggerAsync(workflow, enabled: true);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IWorkflowRunTrigger>().StartRunAsync(new WorkflowId(workflow), new EnvironmentName("Dev"), new TriggerId(trigger), "fire-" + Guid.NewGuid().ToString("N"));
+        }
+
+        var row = Assert.Single(await AuditRows.QueryAsync("EventType = 'workflows.trigger.fired' AND WorkflowId = @w", ("@w", workflow)));
+        Assert.Equal(("Granted", (string?)null, "Service", (Guid?)tenant.TenantId), (row.Outcome, row.ReasonCode, row.PrincipalType, row.TenantId));
+        Assert.NotNull(row.RunId);
+        Assert.Equal(1L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM execution.RunHistory WHERE RunId = @R AND TriggerId = @T", ("@R", row.RunId!.Value), ("@T", trigger)));
+        Assert.Contains(trigger.ToString(), row.Attributes, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>QA-06: a DISABLED trigger is refused with exactly TRIGGER_NOT_ENABLED.</summary>
+    [Fact]
+    public async Task DisabledTrigger_IsRefused_WithExactlyTriggerNotEnabled()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        var workflow = await tenant.CreateWorkflowAsync();
+        var trigger = await InsertTriggerAsync(workflow, enabled: false);
+        using var scope = _factory.Services.CreateScope();
+        await Assert.ThrowsAnyAsync<Exception>(() => scope.ServiceProvider.GetRequiredService<IWorkflowRunTrigger>().StartRunAsync(new WorkflowId(workflow), new EnvironmentName("Dev"), new TriggerId(trigger), "fire-1"));
+
+        var row = Assert.Single(await AuditRows.QueryAsync("EventType = 'workflows.trigger.fired' AND WorkflowId = @w", ("@w", workflow)));
+        Assert.Equal(("Denied", (string?)"TRIGGER_NOT_ENABLED", (Guid?)null), (row.Outcome, row.ReasonCode, row.RunId));
+    }
+
+    /// <summary>QA-06: without svc.runs.start-for-trigger the trigger is refused with exactly PermissionMissing (a host whose permission checker grants nothing).</summary>
+    [Fact]
+    public async Task TriggerWithoutThePermission_IsRefused_WithExactlyPermissionMissing()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        var workflow = await tenant.CreateWorkflowAsync();
+        var trigger = await InsertTriggerAsync(workflow, enabled: true);
+        await using var denying = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.Replace(ServiceDescriptor.Scoped<IPrincipalPermissionChecker, DenyingPermissionChecker>())));
+        using var scope = denying.Services.CreateScope();
+        await Assert.ThrowsAnyAsync<Exception>(() => scope.ServiceProvider.GetRequiredService<IWorkflowRunTrigger>().StartRunAsync(new WorkflowId(workflow), new EnvironmentName("Dev"), new TriggerId(trigger), "fire-1"));
+
+        var row = Assert.Single(await AuditRows.QueryAsync("EventType = 'workflows.trigger.fired' AND WorkflowId = @w", ("@w", workflow)));
+        Assert.Equal(("Denied", (string?)"PermissionMissing"), (row.Outcome, row.ReasonCode));
     }
 }
