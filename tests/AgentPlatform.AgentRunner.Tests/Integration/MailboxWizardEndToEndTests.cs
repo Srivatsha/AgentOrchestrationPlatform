@@ -171,13 +171,7 @@ public sealed class MailboxWizardEndToEndTests
             "INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U); INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, @QN);",
             ("@P", projectId), ("@T", world.TenantId), ("@N", "mbx-e2e-" + projectId.ToString("N")[..8]), ("@U", world.Author.UserId), ("@Q", queueId), ("@QN", "invoices-" + queueId.ToString("N")[..8]));
 
-        // The Mailbox scope's allowed hosts: an Admin adds the GreenMail server and a SECOND Admin approves it (the database owner plays both, as the Broker host-binding tests do).
-        var entry = Guid.NewGuid();
-        await DefinitionRig.ExecAsync(
-            "INSERT INTO security.CredentialScopeAllowedHosts (EntryId, TenantId, TargetType, ScopeName, HostPattern, Port, IsWildcard, Status, AddedBy) VALUES (@E, @T, N'Mailbox', @S, N'127.0.0.1', @Port, 0, N'Pending', @A);",
-            ("@E", entry), ("@T", world.TenantId), ("@S", Scope), ("@Port", GreenMailServer.ImapsPort), ("@A", world.Author.UserId));
-        await DefinitionRig.ExecAsync("UPDATE security.CredentialScopeAllowedHosts SET Status = N'Active', ApprovedBy = @B, ApprovedAt = SYSUTCDATETIME() WHERE EntryId = @E;", ("@E", entry), ("@B", world.Approver.UserId));
-
+        // No host list to arrange (owner decision 2026-11-20): the mailbox login goes only to the connection's own server once it is submitted (Draft) or approved (Active).
         SecretServingBrokerProcess? broker = null;
         ServiceProvider? provider = null;
         var artifactRoot = Path.Combine(AppContext.BaseDirectory, "mbx-e2e-artifacts-" + Guid.NewGuid().ToString("N")[..8]);
