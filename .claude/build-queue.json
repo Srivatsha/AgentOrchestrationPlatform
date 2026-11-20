@@ -33,7 +33,7 @@
       "chunks": [
         "build-destination-simplification"
       ],
-      "note": "Owner, 2026-11-20: queued immediately (\"I cannot test this\"). Approving a connection approves its host; one Outbound setting replaces the per-engine server lists; destinations per environment with export and import; browser engine adopts the shared host policy. Runs now beside the queue consumer; before the AP lab workflow phase."
+      "note": "Owner, 2026-11-20: no in-product host lists (egress is the enterprise network's job). A credential goes only to its approved connection's destination; fixed protections in code (platform endpoints, metadata addresses, loopback only in Development); browser secure text types a Credential asset from the vault. Running now beside the queue consumer; before the AP lab workflow phase."
     },
     {
       "step": 3,
