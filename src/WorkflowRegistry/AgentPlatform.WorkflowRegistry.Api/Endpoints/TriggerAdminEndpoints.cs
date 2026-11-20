@@ -11,6 +11,8 @@
 // The webhook shared secret is generated server-side and returned exactly once, in the create
 // response body; it is never logged here and never retrievable again (only its hash is stored).
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WorkflowRegistry.Api.Audit;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
@@ -29,8 +31,8 @@ public static class TriggerAdminEndpoints
     public static IEndpointRouteBuilder MapTriggerAdminEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/workflows/{workflowId:guid}/triggers", ListAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
-        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync).Audited(RegistryAuditEventTypes.TriggerCreated).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync).Audited(RegistryAuditEventTypes.TriggerEnabledChanged).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
         return app;
     }
 
@@ -49,7 +51,15 @@ public static class TriggerAdminEndpoints
     }
 
     /// <summary>Handles creating a cron or webhook trigger. A webhook secret appears only in this response and cannot be read again.</summary>
-    private static async Task<IResult> CreateAsync(Guid workflowId, CreateTriggerHttpRequest request, ITriggerAdminService service, CancellationToken ct)
+    /// <param name="workflowId">The workflow, from the route.</param>
+    /// <param name="request">The trigger type and cron expression.</param>
+    /// <param name="http">The request (its audit facts: the created trigger id, never the secret).</param>
+    /// <param name="service">The trigger administration service.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>201 with the trigger (and the one-time webhook secret); 400 for a bad type or expression; 404 for an unknown workflow.</returns>
+    /// <remarks>Steps: create the cron or webhook trigger; record the new trigger id for workflows.trigger.created (the response nests it, so the audit
+    /// builder cannot find it on its own); answer 201.</remarks>
+    private static async Task<IResult> CreateAsync(Guid workflowId, CreateTriggerHttpRequest request, HttpContext http, ITriggerAdminService service, CancellationToken ct)
     {
         try
         {
@@ -67,6 +77,7 @@ public static class TriggerAdminEndpoints
                 return Results.Problem(title: "Trigger type must be 'Cron' or 'Webhook'.", statusCode: StatusCodes.Status400BadRequest);
             }
 
+            http.AuditFacts().Set("triggerId", created.Trigger.TriggerId);
             return Results.Created(
                 $"/api/v1/workflows/{workflowId}/triggers",
                 new CreatedTriggerHttpResponse { Trigger = ToResponse(created.Trigger), WebhookSecret = created.WebhookSecret });

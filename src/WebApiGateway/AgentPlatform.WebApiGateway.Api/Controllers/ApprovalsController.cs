@@ -9,6 +9,8 @@
 // a failure); 403 the caller is not an assignee; 404 no such task for the caller's tenant (identical
 // for another tenant's task); 503 the Approvals service could not be reached.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Api.Filters;
@@ -139,6 +141,7 @@ public sealed class ApprovalsController : ControllerBase
     /// <param name="taskId">The task.</param>
     /// <param name="request">The decision ("approved" or "rejected") and an optional comment (required when rejecting).</param>
     /// <returns>204 resolved; 400 invalid body; 403 not an assignee; 404 no such task; 409 already handled; 503 Approvals service unreachable.</returns>
+    [Audited(GatewayAuditEventTypes.ApprovalResolved)]
     [HttpPost("{taskId}/resolve")]
     [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
     [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
@@ -170,6 +173,7 @@ public sealed class ApprovalsController : ControllerBase
 
         var resolverUserId = ResolveUserId();
         var decision = request.Decision == "approved" ? ApprovalDecision.Approved : ApprovalDecision.Rejected;
+        HttpContext.AuditFacts().Set("decision", decision.ToString()); // the enum name only; the comment is never recorded (T3, T9)
 
         try
         {
@@ -223,6 +227,10 @@ public sealed class ApprovalsController : ControllerBase
         return names;
     }
 
+    /// <summary>Maps an inbox view to the wire response, computing the overdue flag and naming the project from the caller's visible projects.</summary>
+    /// <param name="t">The task view.</param>
+    /// <param name="projectNames">Names of the projects the caller can see, by id.</param>
+    /// <returns>The response.</returns>
     private static ApprovalTaskHttpResponse ToResponse(ApprovalTaskView t, IReadOnlyDictionary<Guid, string> projectNames) => new(
         t.TaskId.ToString(),
         t.RunId.ToString(),
@@ -245,11 +253,18 @@ public sealed class ApprovalsController : ControllerBase
         t.ProjectId,
         t.ProjectId is { } pid && projectNames.TryGetValue(pid, out var projectName) ? projectName : null);
 
+    /// <summary>The ambient tenant of the request (resolved from the validated token by the tenant middleware, never from a parameter).</summary>
+    /// <returns>The tenant id.</returns>
     private TenantId ResolveTenantId() =>
         new(HttpContext.RequestServices
             .GetRequiredService<AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor>()
             .Current.Value);
 
+    /// <summary>The calling user's id from the validated token's subject claim.</summary>
+    /// <returns>The user id.</returns>
+    /// <exception cref="InvalidOperationException">The authenticated request has no valid subject claim.</exception>
+    /// <remarks>Steps: read the mapped name-identifier claim, else the raw "sub" claim; parse it as a user id; a missing or malformed subject is a
+    /// programming or configuration error, not a client error, so it throws.</remarks>
     private UserId ResolveUserId()
     {
         var subClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;

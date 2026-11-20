@@ -14,7 +14,8 @@
 //   supplies the claim). The key id (kid) is never read.
 //   CallerHostReported  the signed "host" claim a Runner token carries (the machine name the signer ASSERTED). It is recorded under that name because
 //                       nothing verified it: it is not reverse-resolved and never used for a decision.
-// Called side: machine name, process id, service name and version of this process, the listening address and path (no query string), the trace id of the
+// Called side: machine name, process id, service name and version of this process, the listening address and the matched route template (the fixed
+// marker "[unmatched]" when no endpoint matched, never the raw path; never the query string), the trace id of the
 // current activity and the ASP.NET request id as the correlation id.
 
 using System.Diagnostics;
@@ -125,6 +126,11 @@ public sealed class HttpAuditCallerContextFactory
         };
     }
 
+    /// <summary>Reads the first non-empty value of the given claim types, in order.</summary>
+    /// <param name="user">The authenticated principal.</param>
+    /// <param name="types">Claim types to try, most specific first.</param>
+    /// <returns>The value, or null when none of the types has a non-empty value.</returns>
+    /// <remarks>Steps: for each claim type in order, read its first claim; return the first value that is not blank; otherwise null.</remarks>
     private static string? First(ClaimsPrincipal user, params string[] types)
     {
         foreach (var type in types)
@@ -139,11 +145,19 @@ public sealed class HttpAuditCallerContextFactory
         return null;
     }
 
+    /// <summary>The called endpoint: the listening address and the matched ROUTE TEMPLATE (build-platform-audit, T3/T9: a path segment can carry a name, such
+    /// as an asset name, so the template is recorded instead); the fixed marker "/[unmatched]" when no endpoint matched (PA-F02: the raw path is attacker
+    /// text and may hold personal data). Never the query string.</summary>
+    /// <param name="http">The request.</param>
+    /// <returns>The endpoint text.</returns>
     private static string CalledEndpoint(HttpContext http)
     {
         var local = http.Connection.LocalIpAddress;
         var address = local is null ? "-" : (local.IsIPv4MappedToIPv6 ? local.MapToIPv4() : local).ToString();
-        return $"{http.Request.Scheme}://{address}:{http.Connection.LocalPort}{http.Request.PathBase}{http.Request.Path}";
+        var path = http.GetEndpoint() is Microsoft.AspNetCore.Routing.RouteEndpoint { RoutePattern.RawText: { } template }
+            ? (template.StartsWith('/') ? template : "/" + template)
+            : "/" + AuditReasonCodes.UnmatchedRoute;
+        return $"{http.Request.Scheme}://{address}:{http.Connection.LocalPort}{http.Request.PathBase}{path}";
     }
 }
 

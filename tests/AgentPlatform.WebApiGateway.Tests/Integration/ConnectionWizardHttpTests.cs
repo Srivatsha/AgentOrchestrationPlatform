@@ -358,7 +358,9 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Equal("Approved", latest.GetProperty("submission").GetProperty("status").GetString());
 
         var rows = await AuditAsync(_tenant.TenantId, "connectors.connection.%");
-        Assert.Contains(rows, r => r.EventType == "connectors.connection.submitted" && r.Outcome == "Granted" && r.Attributes.Contains(echo.manifestSha256!, StringComparison.Ordinal));
+        // build-platform-audit QA-07: the submit route is [Audited] AND its adapter writes the same type; exactly one row, never a duplicate.
+        var submittedRow = Assert.Single(rows, r => r.EventType == "connectors.connection.submitted" && r.Attributes.Contains(echo.manifestSha256!, StringComparison.Ordinal));
+        Assert.Equal("Granted", submittedRow.Outcome);
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "MAKER_CHECKER");
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "SUBMISSION_STALE");
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Granted" && r.Attributes.Contains(echo.revisionSha256!, StringComparison.Ordinal));

@@ -12,6 +12,7 @@
 // the reason). A missing and a foreign entry id return the same 404. Failure bodies are fixed text: never the submitted host. A 403 produced by the route policy is audited by the gateway's
 // 401/403 rule (build-platform-audit); every change and every service-level refusal (validation codes, MAKER_CHECKER, STALE) is audited by the service.
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.CredentialHosts.Application;
@@ -58,6 +59,7 @@ public sealed class CredentialScopesController : CatalogControllerBase
     /// <param name="scopeName">The scope's name.</param>
     /// <param name="request">The host text and optional port.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("credentials.allowed-host.added")]
     [HttpPost("{targetType}/{scopeName}/allowed-hosts")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageCredentialHosts)]
     public Task<IActionResult> Add(string targetType, string scopeName, [FromBody] AddAllowedHostHttpRequest request, CancellationToken cancellationToken) => RunHostsAsync(async () =>
@@ -71,6 +73,7 @@ public sealed class CredentialScopesController : CatalogControllerBase
     /// <summary>Approves a Pending entry. If-Match is the entry's row version; the adder gets 403 MAKER_CHECKER; a stale token is 409.</summary>
     /// <param name="entryId">The entry id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("credentials.allowed-host.approved")]
     [HttpPost("allowed-hosts/{entryId:guid}/approve")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageCredentialHosts)]
     public Task<IActionResult> Approve(Guid entryId, CancellationToken cancellationToken) => RunHostsAsync(async () =>
@@ -84,6 +87,7 @@ public sealed class CredentialScopesController : CatalogControllerBase
     /// <summary>Removes an entry at once (one person; it only narrows). If-Match is required. The scope stays bound: a bound scope with no entries refuses every host.</summary>
     /// <param name="entryId">The entry id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("credentials.allowed-host.removed")]
     [HttpDelete("allowed-hosts/{entryId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageCredentialHosts)]
     public Task<IActionResult> Remove(Guid entryId, CancellationToken cancellationToken) => RunHostsAsync(async () =>

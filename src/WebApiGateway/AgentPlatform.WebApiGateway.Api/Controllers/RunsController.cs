@@ -3,6 +3,8 @@
 // component-technical-specification.md §3's own SOLID/SRP text and this chunk's Do-not list
 // ("Do not put workflow business logic in a controller - it calls IWorkflowRunService").
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.WebApiGateway.Api.Filters;
@@ -107,6 +109,7 @@ public sealed class RunsController : ControllerBase
     /// 8. On success return 202 Accepted with a Location header pointing at the new run's status endpoint -
     ///    dispatch is fire-and-forget from the caller's perspective.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.RunStarted)]
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicyNames.CanStartRun)]
     [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
@@ -141,8 +144,11 @@ public sealed class RunsController : ControllerBase
             // Project membership: the person must be a member of the workflow's project or a tenant Admin.
             // A hidden workflow gets the exact response a missing one gets.
             var lookup = await _workflowProjects.FindAsync(tenantId.Value, workflowId.Value, cancellationToken).ConfigureAwait(false);
+            HttpContext.AuditFacts().Set("workflowId", request.WorkflowId).Set("projectId", lookup.ProjectId);
             if (lookup.Exists && !await _projectAccess.CanAccessAsync(lookup.ProjectId, cancellationToken).ConfigureAwait(false))
             {
+                // build-platform-audit (T2): recorded as PROJECT_NOT_ACCESSIBLE while the answer stays the same 404 as a missing workflow.
+                HttpContext.AuditFacts().Deny(AgentPlatform.Audit.Application.AuditReasonCodes.ProjectNotAccessible);
                 var served = HttpContext.RequestServices.GetRequiredService<AgentPlatform.WebApiGateway.Domain.ValueObjects.EnvironmentName>();
                 throw new WorkflowNotPromotedException(workflowId.ToString(), served.ToString());
             }
@@ -151,6 +157,7 @@ public sealed class RunsController : ControllerBase
                 .StartRunAsync(new StartRunRequest(workflowId, request.InputPayloadJson, StartedByUserId: startedByUserId), tenantId)
                 .ConfigureAwait(false);
 
+            HttpContext.AuditFacts().Set("runId", runId.ToString());
             return Accepted($"/api/v1/runs/{runId}", new StartRunHttpResponse(runId.ToString()));
         }
         catch (WorkflowNotPromotedException ex)
@@ -223,6 +230,7 @@ public sealed class RunsController : ControllerBase
     /// <param name="request">Optional reason (at most 500 characters).</param>
     /// <param name="cancellationToken">Signaled if the caller gives up waiting.</param>
     /// <returns>202 when the request is recorded (the body carries the run's status now and the cancellation-requested fact); 404 for a missing or other-tenant run; 409 for a run that already finished.</returns>
+    [Audited(GatewayAuditEventTypes.RunCancelled)]
     [HttpPost("{runId}/cancel")]
     [Authorize(Policy = AuthorizationPolicyNames.CanCancelRun)]
     [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
@@ -269,6 +277,7 @@ public sealed class RunsController : ControllerBase
     /// <param name="runId">The run to run again.</param>
     /// <param name="cancellationToken">Signaled if the caller gives up waiting.</param>
     /// <returns>202 with the new run's id; 404 for a missing or other-tenant run; 409 when the workflow has no promoted version or the run kept no input; 429 over quota.</returns>
+    [Audited(GatewayAuditEventTypes.RunRerun)]
     [HttpPost("{runId}/rerun")]
     [Authorize(Policy = AuthorizationPolicyNames.CanRerunRun)]
     [ServiceFilter(typeof(IdempotencyKeyActionFilter))]
@@ -283,6 +292,7 @@ public sealed class RunsController : ControllerBase
         {
             await EnsureRunVisibleAsync(parsedRunId, ResolveTenantId(), cancellationToken).ConfigureAwait(false);
             var newRunId = await _rerunner.RerunAsync(parsedRunId, ResolveTenantId(), cancellationToken, ResolveCallerUserId()).ConfigureAwait(false);
+            HttpContext.AuditFacts().Set("newRunId", newRunId.ToString());
             return Accepted($"/api/v1/runs/{newRunId}", new StartRunHttpResponse(newRunId.ToString()));
         }
         catch (RunNotFoundException ex)
@@ -496,6 +506,9 @@ public sealed class RunsController : ControllerBase
         }
     }
 
+    /// <summary>The one 404 answer of the step-detail route, used alike for a missing run, a run the caller cannot reach and a missing step (no
+    /// existence leak).</summary>
+    /// <returns>The 404 problem result.</returns>
     private ObjectResult StepNotFound() =>
         Problem(statusCode: StatusCodes.Status404NotFound, title: "The step was not found.");
 

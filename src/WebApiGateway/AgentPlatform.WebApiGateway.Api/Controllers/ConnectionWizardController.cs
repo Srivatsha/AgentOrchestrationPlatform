@@ -12,6 +12,8 @@
 //   POST  api/v1/connections/{connectionId}/draft-tools             generate draft tools for the chosen operations (tools.manage; project access through IProjectAccessPolicy, same 404)
 // Tenant and user come only from the validated token. A missing and a foreign id return the same 404.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.IdentityAccess.Application.Models;
@@ -56,6 +58,7 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     /// <summary>Creates a connection with its owned definition, Draft version and Draft revision in one transaction. Nothing is usable until a second person approves the submission. 201.</summary>
     /// <param name="request">The connection facts and the Discover choices.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionCreated, Variant = "wizard")]
     [HttpPost("api/v1/connections/wizard")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Create([FromBody] SaveWizardConnectionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -68,6 +71,7 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     /// <param name="connectionId">The connection id.</param>
     /// <param name="request">The connection facts and the Discover choices.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionUpdated, Variant = "wizard")]
     [HttpPut("api/v1/connections/{connectionId:guid}/wizard")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Update(Guid connectionId, [FromBody] SaveWizardConnectionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -76,6 +80,7 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     /// <summary>Submits the connection's Draft for the one approval: records the hashes of the manifest and the revision. 201.</summary>
     /// <param name="connectionId">The connection id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("connectors.connection.submitted")]
     [HttpPost("api/v1/connections/{connectionId:guid}/submit")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Submit(Guid connectionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -115,6 +120,7 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     /// <param name="submissionId">The submission id.</param>
     /// <param name="request">The echoed hashes.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("connectors.connection.approved")]
     [HttpPost("api/v1/connections/submissions/{submissionId:guid}/approve")]
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishConnectors)]
     public Task<IActionResult> Approve(Guid submissionId, [FromBody] ApproveSubmissionHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -126,6 +132,7 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     /// <summary>Withdraws a Pending submission (any connectors.manage holder; it only narrows).</summary>
     /// <param name="submissionId">The submission id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("connectors.connection.submission-withdrawn")]
     [HttpPost("api/v1/connections/submissions/{submissionId:guid}/withdraw")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Withdraw(Guid submissionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -139,6 +146,7 @@ public sealed class ConnectionWizardController : CatalogControllerBase
     /// <param name="request">The project and operation keys.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <remarks>Steps: a named project must be reachable by the caller through the one project access policy (otherwise the same 404 as a missing project), then the service creates the drafts.</remarks>
+    [Audited("connectors.connection.tools-generated")]
     [HttpPost("api/v1/connections/{connectionId:guid}/draft-tools")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageTool)]
     public Task<IActionResult> GenerateTools(Guid connectionId, [FromBody] GenerateDraftToolsHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>

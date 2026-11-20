@@ -290,6 +290,14 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         var published = await JsonAsync(await admin.GetAsync($"/api/v1/tools/versions/{version}"));
         Assert.Equal("Published", published.GetProperty("status").GetString());
         Assert.False(string.IsNullOrEmpty(published.GetProperty("toolName").GetString()));
+
+        // build-platform-audit (T2): the maker-checker refusal is one Denied row with MAKER_CHECKER, the checker's publish one Granted row, both for this version;
+        // the Author persona's 403 is decided by the route policy and audited as access.authorization.denied, not as a publish.
+        var rows = await AuditRows.QueryAsync("EventType = 'catalog.tool.published' AND TenantId = @t", ("@t", tenant.TenantId));
+        Assert.Equal(new[] { ("Denied", (string?)"MAKER_CHECKER"), ("Granted", (string?)null) }, rows.Select(r => (r.Outcome, r.ReasonCode)).ToArray());
+        Assert.All(rows, r => Assert.Contains(version.ToString(), r.Attributes, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Admin", rows[0].PersonaAtTime);
+        Assert.Equal("Approver", rows[1].PersonaAtTime);
     }
 
     /// <summary>Another tenant's records answer exactly like missing ones on every route that takes an id.</summary>

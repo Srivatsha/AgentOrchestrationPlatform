@@ -6,6 +6,8 @@
 // connectors.publish. The test routes only insert and read a row of ids: this host never contacts the data source or the Credential Broker.
 // A missing and a foreign id return the same 404.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.PlatformApi.Security.Authorization;
@@ -40,6 +42,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     /// <summary>Creates a connection with its first Draft revision (not usable by tools until a second person activates it). 201 with connectionId and revisionId.</summary>
     /// <param name="request">The binding and the first revision's content.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionCreated, Variant = "legacy")]
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Create([FromBody] CreateConnectionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -62,6 +65,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     /// <param name="connectionId">The connection id.</param>
     /// <param name="request">The new name and description.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionUpdated, Variant = "legacy")]
     [HttpPut("{connectionId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Update(Guid connectionId, [FromBody] UpdateConnectionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -74,6 +78,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     /// <param name="connectionId">The connection id.</param>
     /// <param name="request">The revision content.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionDraftSaved, Variant = "legacy")]
     [HttpPut("{connectionId:guid}/draft")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> SaveDraft(Guid connectionId, [FromBody] SaveConnectionRevisionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -98,6 +103,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     /// <summary>Activates a Draft revision (maker-checker): connectors.publish, If-Match, never the author (403 MAKER_CHECKER). The previous Active revision becomes Superseded.</summary>
     /// <param name="revisionId">The draft revision id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionRevisionActivated)]
     [HttpPost("revisions/{revisionId:guid}/activate")]
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishConnectors)]
     public Task<IActionResult> Activate(Guid revisionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -109,6 +115,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     /// <summary>Discards the connection's Draft revision. 404 when there is none.</summary>
     /// <param name="connectionId">The connection id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionDraftDiscarded)]
     [HttpPost("{connectionId:guid}/discard-draft")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> DiscardDraft(Guid connectionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -120,6 +127,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     /// <summary>Kill switch: archives the connection (idempotent, single person); every later call through it is refused.</summary>
     /// <param name="connectionId">The connection id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionArchived)]
     [HttpPost("{connectionId:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Archive(Guid connectionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -136,6 +144,7 @@ public sealed class ConnectionsController : CatalogControllerBase
     /// <param name="connectionId">The connection id.</param>
     /// <param name="request">Optionally the revision to test (Draft or Active), the kind, the method and the path.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("connectors.test.requested")]
     [HttpPost("{connectionId:guid}/tests")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> RequestTest(Guid connectionId, [FromBody] RequestConnectionTestHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>

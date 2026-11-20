@@ -141,6 +141,7 @@ public sealed class InProcessWorkflowRunTrigger : IWorkflowRunTrigger
             _logger.LogWarning(
                 "Service {Client} denied {Permission}: trigger {TriggerId} could not start workflow {WorkflowId} for tenant {TenantId}.",
                 TriggerSchedulerClientId, StartForTriggerPermission, triggerId.Value, workflowId.Value, tenantGuid);
+            await AuditFireAsync(tenantGuid, workflowId.Value, triggerId.Value, null, "PermissionMissing", cancellationToken).ConfigureAwait(false);
             throw new UnauthorizedAccessException($"The {TriggerSchedulerClientId} service account does not hold {StartForTriggerPermission}.");
         }
 
@@ -149,6 +150,7 @@ public sealed class InProcessWorkflowRunTrigger : IWorkflowRunTrigger
             _logger.LogWarning(
                 "Service {Client} refused: trigger {TriggerId} is not an enabled trigger of workflow {WorkflowId} in tenant {TenantId}.",
                 TriggerSchedulerClientId, triggerId.Value, workflowId.Value, tenantGuid);
+            await AuditFireAsync(tenantGuid, workflowId.Value, triggerId.Value, null, "TRIGGER_NOT_ENABLED", cancellationToken).ConfigureAwait(false);
             throw new UnauthorizedAccessException($"Trigger {triggerId.Value} is not an enabled trigger of workflow {workflowId.Value} in its tenant.");
         }
 
@@ -196,6 +198,49 @@ public sealed class InProcessWorkflowRunTrigger : IWorkflowRunTrigger
             _logger.LogInformation(
                 "Service {Client} started run {RunId} of workflow {WorkflowId} for tenant {TenantId} on trigger {TriggerId}.",
                 TriggerSchedulerClientId, runId, workflowId.Value, tenantGuid, triggerId.Value);
+            await AuditFireAsync(tenantGuid, workflowId.Value, triggerId.Value, runId, null, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Writes workflows.trigger.fired as the trigger-scheduler service principal (build-platform-audit), best effort.</summary>
+    /// <param name="tenantId">The owning tenant.</param>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="triggerId">The trigger.</param>
+    /// <param name="runId">The started run, or null for a refusal.</param>
+    /// <param name="reasonCode">Null when started; the fixed refusal code otherwise.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <remarks>Steps: resolve the audit writer and context builder from a fresh scope (absent in hosts without the audit component: nothing is written);
+    /// append Granted with the run id, or Denied with the reason; a failure is logged by exception type and never changes the start.</remarks>
+    private async Task AuditFireAsync(Guid tenantId, Guid workflowId, Guid triggerId, Guid? runId, string? reasonCode, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            var writer = scope.ServiceProvider.GetService<AgentPlatform.Audit.Application.IAuditWriter>();
+            var contexts = scope.ServiceProvider.GetService<AgentPlatform.Audit.Application.AuditCallerContextBuilder>();
+            if (writer is null || contexts is null)
+            {
+                return;
+            }
+
+            await writer.AppendAsync(
+                new AgentPlatform.Audit.Domain.AuditEvent
+                {
+                    Category = PlatformHostAuditEventTypes.WorkflowsCategory,
+                    EventType = PlatformHostAuditEventTypes.TriggerFired,
+                    Outcome = runId is null ? AgentPlatform.Audit.Domain.AuditOutcome.Denied : AgentPlatform.Audit.Domain.AuditOutcome.Granted,
+                    ReasonCode = reasonCode,
+                    TenantId = tenantId,
+                    WorkflowId = workflowId,
+                    RunId = runId,
+                    Caller = contexts.ForService(TriggerSchedulerClientId, tenantId) with { ServiceAccountId = TriggerSchedulerAccountId },
+                    Attributes = new Dictionary<string, object?> { ["triggerId"] = triggerId },
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("The trigger fire of {TriggerId} could not be audited ({FailureType}).", triggerId, ex.GetType().Name);
         }
     }
 

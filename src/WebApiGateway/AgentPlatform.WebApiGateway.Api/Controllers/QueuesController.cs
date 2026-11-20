@@ -4,6 +4,8 @@
 // authorization (queues.manage) is enforced inside IWorkQueueManagementService/IQueueWriter
 // themselves. See ProjectsController.cs's header for why this returns Application DTOs directly.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.QueuesService.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
@@ -68,6 +70,7 @@ public sealed class QueuesController : ControllerBase
 
     /// <summary>Creates a queue. Requires <c>queues.manage</c>. Returns 404 for a project id that is
     /// missing or belongs to another tenant (indistinguishable), and 409 for a duplicate queue name.</summary>
+    [Audited(GatewayAuditEventTypes.QueueCreated)]
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageQueues)]
     public async Task<IActionResult> Create([FromBody] CreateQueueRequest request)
@@ -131,6 +134,7 @@ public sealed class QueuesController : ControllerBase
     /// <summary>Re-queues a Failed or Abandoned item back to New with its retry count reset. Requires
     /// <c>queues.manage</c> (403 before any lookup). 204 on success; 404 for an unknown, foreign or
     /// wrong-queue item (indistinguishable); 409 when the item is not Failed or Abandoned.</summary>
+    [Audited(GatewayAuditEventTypes.QueueItemRequeued)]
     [HttpPost("{queueId:guid}/items/{itemId:guid}/requeue")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageQueues)]
     public async Task<IActionResult> RequeueItem(Guid queueId, Guid itemId)
@@ -161,6 +165,7 @@ public sealed class QueuesController : ControllerBase
     }
 
     /// <summary>Adds an item to a queue. Requires <c>queues.manage</c>; idempotent when Reference is supplied.</summary>
+    [Audited(GatewayAuditEventTypes.QueueItemAdded)]
     [HttpPost("{queueId:guid}/items")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageQueues)]
     public async Task<IActionResult> AddItem(Guid queueId, [FromBody] AddQueueItemRequest request)

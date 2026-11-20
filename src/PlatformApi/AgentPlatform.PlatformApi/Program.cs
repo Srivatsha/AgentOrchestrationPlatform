@@ -71,6 +71,13 @@ builder.Services.AddPlatformTelemetry(builder.Configuration);
 // adapter reports first reads, version changes and key-set refresh outcomes by secret NAME. The Admin read API is GET /api/v1/audit/events (audit.read).
 builder.Services.AddPlatformAuditing(builder.Configuration, "Gateway", "platform-api");
 builder.Services.AddAuditAspNetCore();
+
+// build-platform-audit: every [Audited] endpoint writes its declared record (granted and denied), every 401 and 403 is written coalesced through the
+// deferred background queue (never on the request thread), and an [Audited] endpoint that completes without its audit pipeline writes
+// platform.request.unaudited. The persona names at the time come from the identity component. Each component's event types are registered below.
+builder.Services.AddAuditDeferredQueue();
+builder.Services.AddRequestAudit();
+builder.Services.AddScoped<AgentPlatform.Audit.Application.IAuditPersonaResolver, AgentPlatform.PlatformApi.PlatformAuditPersonaResolver>();
 builder.Services.AddSecretsAuditing();
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 
@@ -141,6 +148,14 @@ builder.Services.AddCredentialHostListManagement(
         ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."),
     builder.Configuration);
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.ConnectionWizardAuditEventTypes>();
+
+// build-platform-audit: the event types of every audited route family (Gateway controllers, Registry and Approvals minimal APIs, the audit export).
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.GatewayAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WorkflowRegistry.Api.Audit.RegistryAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.ApprovalsHitl.Api.Audit.ApprovalsAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.Audit.Api.AuditApiEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.PlatformHostAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.ApprovalsHitl.Application.Interfaces.IApprovalEscalationAudit, AgentPlatform.PlatformApi.ApprovalEscalationAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialHostAudit, AgentPlatform.PlatformApi.CredentialHostAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.IConnectorTestAudit, AgentPlatform.PlatformApi.ConnectorTestAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardAudit, AgentPlatform.PlatformApi.ConnectionWizardAuditAdapter>();
@@ -227,6 +242,9 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 
 // CORS must run before authentication so a preflight OPTIONS request (no Authorization header) is answered correctly.
 app.UseCors(BrowserClientsCorsPolicy);
+
+// build-platform-audit: before authentication, so the 401 and 403 answers of every later stage are seen and audited (coalesced, deferred).
+app.UseRequestAudit();
 
 app.UseAuthentication();
 

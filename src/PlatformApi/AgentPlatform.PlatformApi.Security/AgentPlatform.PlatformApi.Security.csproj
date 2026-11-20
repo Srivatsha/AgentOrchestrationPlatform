@@ -38,6 +38,9 @@
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
     <!-- build-connector-credentials: the service public key loading is shared with the Credential Broker (one verification seam). -->
     <ProjectReference Include="..\..\ServiceAuth\AgentPlatform.ServiceAuth\AgentPlatform.ServiceAuth.csproj" />
+    <!-- build-platform-audit: authentication and authorization stash the reason of every 401 and 403 for the request audit, and every Api project
+         composed by the Platform API declares [Audited]/[NotAudited] from here (the ASP.NET part of the audit component; no Infrastructure). -->
+    <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.AspNetCore\AgentPlatform.Audit.AspNetCore.csproj" />
   </ItemGroup>
 
   <ItemGroup>

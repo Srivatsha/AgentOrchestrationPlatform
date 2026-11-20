@@ -20,6 +20,8 @@
 // The tenant, owner and author are never request fields. A missing record and another tenant's record
 // return the identical 404. Running an agent is build-agent-invoke, not here.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using System.Security.Claims;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -209,6 +211,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// <summary>Creates an agent owned by the caller.</summary>
     /// <param name="request">The agent's project, name and description.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.AgentCreated)]
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> Create([FromBody] CreateAgentHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -222,6 +225,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// <param name="agentId">The agent id.</param>
     /// <param name="request">The draft content.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.AgentDraftSaved)]
     [HttpPut("{agentId:guid}/draft")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> SaveDraft(Guid agentId, [FromBody] SaveAgentDraftHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -244,6 +248,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// warning (READ_AND_WRITE_TOOLS_COMBINED: a definition-backed tool is pinned together with a Write tool; S4 / C45).</remarks>
     /// <param name="agentVersionId">The draft version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.AgentPublished)]
     [HttpPost("versions/{agentVersionId:guid}/publish")]
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishAgent)]
     public Task<IActionResult> Publish(Guid agentVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -264,6 +269,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// <param name="request">The two maximums.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>200 with the stored settings; 400 when a value is out of range; 403 for a non-administrator.</returns>
+    [Audited(GatewayAuditEventTypes.AgentSettingsUpdated)]
     [HttpPut("settings")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> PutSettings([FromBody] AgentSettingsHttpBody request, CancellationToken cancellationToken) => AdminOnlyAsync(async () =>
@@ -273,6 +279,7 @@ public sealed class AgentsController : CatalogControllerBase
     /// <summary>Archives an agent (idempotent). Its published versions stay readable by id.</summary>
     /// <param name="agentId">The agent id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.AgentArchived)]
     [HttpPost("{agentId:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> Archive(Guid agentId, CancellationToken cancellationToken) => RunAsync(async () =>

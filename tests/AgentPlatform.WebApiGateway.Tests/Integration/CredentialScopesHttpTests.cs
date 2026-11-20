@@ -52,7 +52,10 @@ public sealed class CredentialScopesHttpTests : IClassFixture<PrincipalKindHttpT
                 ["Connectors:AllowedPorts:0"] = "443",
                 ["Connectors:AllowedPorts:1"] = "8443",
             }));
-            builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IAuditWriter>(sp => _writer.Wrap(ActivatorUtilities.CreateInstance<AuditWriter>(sp)))));
+            // build-platform-audit: the switchable writer sits INSIDE the request tracker, as the host composes it, so the audited-endpoint pipeline sees the
+            // adapter's records and does not write the declared event a second time.
+            builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IAuditWriter>(sp => new AgentPlatform.Audit.AspNetCore.TrackingAuditWriter(
+                _writer.Wrap(ActivatorUtilities.CreateInstance<AuditWriter>(sp)), sp.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()))));
         });
     }
 
@@ -435,9 +438,10 @@ public sealed class CredentialScopesHttpTests : IClassFixture<PrincipalKindHttpT
             var approve = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"{Collection}/allowed-hosts/{entryId}/approve", etag));
             var remove = await maker.SendAsync(WithIfMatch(HttpMethod.Delete, $"{Collection}/allowed-hosts/{entryId}", etag));
 
-            Assert.Equal(HttpStatusCode.InternalServerError, add.StatusCode);
-            Assert.Equal(HttpStatusCode.InternalServerError, approve.StatusCode);
-            Assert.Equal(HttpStatusCode.InternalServerError, remove.StatusCode);
+            // build-platform-audit (threat note T5): a required audit write that fails now answers 503 (the audited-endpoint capture filter), not 500.
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, add.StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, approve.StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, remove.StatusCode);
         }
         finally
         {

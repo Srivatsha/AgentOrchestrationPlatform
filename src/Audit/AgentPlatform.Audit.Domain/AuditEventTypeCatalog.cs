@@ -118,6 +118,12 @@ public sealed class AuditEventTypeCatalog
     /// <summary>Gets the secret guard this catalog applies.</summary>
     public AuditSecretGuard Guard => _guard;
 
+    /// <summary>The coalescing count a summary row carries; allowed on every event type (an integer).</summary>
+    public const string SuppressedCountAttribute = "suppressedCount";
+
+    /// <summary>The implicit declaration of <see cref="SuppressedCountAttribute"/> for types that do not declare it.</summary>
+    private static readonly AuditAttributeSpec ImplicitSuppressedCount = AuditAttributeSpec.Integer(SuppressedCountAttribute, loggable: true);
+
     /// <summary>Registers a definition.</summary>
     /// <param name="definition">The definition.</param>
     /// <exception cref="ArgumentException">The name is malformed, an attribute name repeats or is malformed, or the same event type is already registered with a different shape.</exception>
@@ -173,7 +179,8 @@ public sealed class AuditEventTypeCatalog
     /// <remarks>
     /// Steps:
     /// 1. The event type must be registered and the category must equal the registered one.
-    /// 2. Every attribute name must be declared; a null value is skipped; every other value must have the declared kind and fit the maximum length.
+    /// 2. Every attribute name must be declared (the integer coalescing count "suppressedCount" is implicitly allowed on every type); a null value is
+    ///    skipped; every other value must have the declared kind and fit the maximum length.
     /// 3. Every string (attribute values and the typed text columns of the event) must pass the secret guard.
     /// 4. Write the canonical JSON with keys in ordinal order.
     /// </remarks>
@@ -201,7 +208,14 @@ public sealed class AuditEventTypeCatalog
         {
             if (!specs.TryGetValue(name, out var spec))
             {
-                throw Refused($"Attribute '{Safe(name)}' is not allowed for event type '{definition.EventType}'.");
+                // The coalescing count is allowed on every event type (build-platform-audit PA-F01): any record of an anonymous caller can be coalesced,
+                // and its summary row carries how many occurrences the window folded in. It is an integer, never text.
+                if (!string.Equals(name, SuppressedCountAttribute, StringComparison.Ordinal))
+                {
+                    throw Refused($"Attribute '{Safe(name)}' is not allowed for event type '{definition.EventType}'.");
+                }
+
+                spec = ImplicitSuppressedCount;
             }
 
             if (raw is null)

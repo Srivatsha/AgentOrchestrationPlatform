@@ -11,6 +11,7 @@
 //        AgentCatalogMakerCheckerException (the status the Registry also uses for its maker-checker refusal).
 //   428  AgentCatalogPreconditionRequiredException (publish without an If-Match header).
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 
@@ -113,6 +114,7 @@ public abstract class CatalogControllerBase : ControllerBase
         }
         catch (AgentCatalogMakerCheckerException ex)
         {
+            HttpContext.AuditFacts().Deny("MAKER_CHECKER"); // build-platform-audit (T2): the refusal's reason on the audited record
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
         }
         catch (AgentCatalogConflictException ex)

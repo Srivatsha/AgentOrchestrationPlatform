@@ -8,6 +8,7 @@
 // Decision: reviewers (Approver, Viewer) may comment, so commenting is gated by workflows.view and not
 // workflows.author; editing, deleting and resolving a comment keep their own author/owner rules in the store.
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
@@ -81,6 +82,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="workflowId">The workflow.</param>
     /// <param name="request">The comment.</param>
     /// <param name="ct">Propagates cancellation.</param>
+    [NotAudited("Studio collaboration comment (free text); kept with its own author and history in the Studio comment trail (GET workflows/{id}/audit); no security effect.")]
     [HttpPost("workflows/{workflowId:guid}/comments")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> AddComment(Guid workflowId, [FromBody] AddWorkflowCommentHttpRequest request, CancellationToken ct) =>
@@ -94,6 +96,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="commentId">The comment.</param>
     /// <param name="request">New text.</param>
     /// <param name="ct">Propagates cancellation.</param>
+    [NotAudited("Studio collaboration comment edit; kept in the Studio comment trail; no security effect.")]
     [HttpPut("comments/{commentId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> EditComment(Guid commentId, [FromBody] EditWorkflowCommentHttpRequest request, CancellationToken ct) =>
@@ -106,6 +109,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <summary>Deletes a comment (author only).</summary>
     /// <param name="commentId">The comment.</param>
     /// <param name="ct">Propagates cancellation.</param>
+    [NotAudited("Studio collaboration comment deletion (author only); kept in the Studio comment trail; no security effect.")]
     [HttpDelete("comments/{commentId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> DeleteComment(Guid commentId, CancellationToken ct) =>
@@ -120,6 +124,7 @@ public sealed class WorkflowStudioCollaborationController : ControllerBase
     /// <param name="commentId">The thread root.</param>
     /// <param name="request">Desired state.</param>
     /// <param name="ct">Propagates cancellation.</param>
+    [NotAudited("Studio collaboration comment resolution flag; kept in the Studio comment trail; no security effect.")]
     [HttpPut("comments/{commentId:guid}/resolution")]
     [Authorize(Policy = AuthorizationPolicyNames.CanViewWorkflow)]
     public Task<IActionResult> Resolve(Guid commentId, [FromBody] ResolveWorkflowCommentHttpRequest request, CancellationToken ct) =>

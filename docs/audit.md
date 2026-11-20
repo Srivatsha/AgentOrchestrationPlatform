@@ -1,8 +1,9 @@
 # Platform audit
 
-Status: built in `build-connector-credentials` part 1b (merged at `03c9da80`). It is used today on the
-**credential paths only** (Credential Broker, the Runner's secret delivery, platform secret reads). `build-platform-audit`
-moves the other components (approvals, publishing, membership, ...) onto the same component.
+Status: built in `build-connector-credentials` part 1b (merged at `03c9da80`) for the credential paths. `build-platform-audit`
+(branch `feat/platform-audit`, not yet merged; threat note `docs/architecture/threat-models/platform-audit.md`) moves every
+security-sensitive Platform API action onto it: see section 6a (event types), 6b (required versus best effort), 6c (legacy tables)
+and section 9 (filters, CSV export, CC-F08 field visibility).
 
 Owner requirement (2026-11-18): *"Make sure extensive audit logs are written. Capture the caller, called IP, machine name,
 caller identity and other additional fields."*
@@ -85,7 +86,9 @@ Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.
 production secret guard) and the shapes of the vault chunk: JWT, PEM block header, `Bearer`/`Basic` prefix, AWS access key,
 connection-string passwords and fragments (`Password=`, `Server=...;`), `password=`/`secret:`/`api_key=` assignments,
 `token=`, `sig=` parameters, base64 runs of 40+ characters, hex runs of 32+, vault path prefixes (`secret/data/`, `kv/data/`,
-`vault://`, `sys/leases/`, `database/creds/`, `credentials/<guid>-`), plus literal fragments from `Audit:ForbiddenFragments`
+`vault://`, `sys/leases/`, `database/creds/`, `credentials/<guid>-`), LLM provider key prefixes (`ProviderApiKey`, PA-F13: `sk-` plus
+16 or more of `[A-Za-z0-9_-]`, `AIza` plus 30 or more, `gsk_`, `xai-` and `hf_` plus 20 or more alphanumerics, each not preceded by a
+letter or digit, so `risk-...` or `task-...` identifiers still pass), plus literal fragments from `Audit:ForbiddenFragments`
 (set it to the configured vault path prefix). False positives are accepted: fix the call site, never loosen the guard. A regex
 timeout counts as a match. Network fields the *attacker* chooses (user agent) are **sanitized** (control characters removed,
 truncated), not guarded, so a hostile header cannot suppress its own audit row. Caller-chosen scope names in the Broker that are
@@ -131,7 +134,8 @@ derived values in the log line.
 * **Identity** (`ClientId`, `TokenId`, issuer, audience, tenant, user id, persona) is read only from claims the authentication
   already **validated**. An unauthenticated request is `Anonymous` with none of these.
 * **Called side** is this process: `Environment.MachineName`, process id, service name (`Audit:ServiceName` or the entry assembly)
-  and the informational version, and the listening address and path.
+  and the informational version, and the listening address and the matched **route template** (since `build-platform-audit`; a path
+  segment can carry a name such as an asset name; the raw path only when no endpoint matched).
 * `ServiceAccountId`: the Broker's authorization handler resolves the account and hands its id to the context through
   `HttpContext.Items[AuditHttpItems.ServiceAccountId]`; other hosts can do the same.
 * Outside HTTP (Runner, background services) build the context with `AuditCallerContextBuilder` (`ForSystem()`, `ForService(clientId, tenant, correlationId)`)
@@ -253,6 +257,128 @@ action was NOT applied.** The Granted record then states only that the request w
 the id: Granted with no later Denied or Error is applied; anything else is not. This applies to `connectors.connection.approved`, `connectors.test.requested`, `connectors.discovery.requested`
 (import by URL, sample request, relational Test and Discover jobs) and the `credentials.allowed-host.*` events.
 
+## 6a. Platform-wide audit (`build-platform-audit`)
+
+**How a route is audited.** Every security-sensitive route declares `[Audited("event.type")]` (minimal APIs: `.Audited("event.type")`,
+added before other endpoint filters); every other POST, PUT, PATCH or DELETE route declares `[NotAudited("reason")]`. The architecture
+test `PlatformAuditArchitectureTests` reads the real host's endpoints and fails on an undeclared mutating route, an unaudited sensitive
+GET (secret health, artifact download, audit export, LLM key views), an unregistered event type, or a change to the reviewed
+`[NotAudited]` list. The pipeline (`src/Audit/AgentPlatform.Audit.AspNetCore/EndpointAudit.cs`):
+
+1. a capture filter (global MVC action filter; minimal-API endpoint filter) marks the request as *reached* (authorization passed) and keeps
+   the arguments and the result;
+2. the action may add facts through `HttpContext.AuditFacts()` (created ids, a domain reason such as `MAKER_CHECKER`,
+   `LAST_PROJECT_OWNER`, `PROJECT_NOT_ACCESSIBLE`); a required action calls `HttpContext.RequireAuditAsync()` before its effect;
+3. `RequestAuditMiddleware` (before authentication) writes the declared event once: outcome from the final status (2xx/3xx Granted, 4xx
+   Denied, 5xx Error), reason from the facts, else the problem's machine-readable `code`, else the status (`VALIDATION_FAILED`,
+   `NOT_FOUND`, `CONFLICT`, ...); typed `ProjectId`, `WorkflowId`, `WorkflowVersionId`, `RunId` and the declared attributes from facts,
+   route values, arguments and the result (ids, integers, flags and enum names only; text, from the route or from a fact, only when it is an
+   identifier-safe token that passes the secret guard, otherwise `invalid`; a declared `...Sha256` attribute is the digest of the route
+   value). Only arguments bound from the route, query, body or form are read, never injected services, headers or special parameters;
+   an action can keep a typed column empty with `AuditFacts().Withhold(...)` (the CSV export does, so a filter never makes it look like a
+   project or run event). The event's tenant comes from a `tenantId` fact only (set by the action after it proved something, see the
+   webhook below), never from a request value. A component adapter that already wrote the declared type (connection wizard) is not
+   duplicated. An unhandled exception writes the event as Error `UNHANDLED_EXCEPTION`; a `BadHttpRequestException` writes it with the
+   exception's status (400: Denied `VALIDATION_FAILED`);
+4. every 401 and 403 not owned by a reached audited route is written as `access.authentication.failed` / `access.authorization.denied`,
+   coalesced per (source group, status, reason, route, principal) and queued off the request thread (`AuditDeferredQueue`, the
+   host-neutral form of the Broker's queue; same window and drop-oldest buffer as section 6, two lanes below). Reasons: `TokenMissing`,
+   `TokenInvalid`, `TokenExpired`, `WrongAudience`, `WrongIssuer`, `TokenSignatureInvalid`, `NotServiceToken`, `TenantUnresolved`,
+   `PrincipalUnresolved`, `WrongPrincipalKind`, `PermissionMissing`, `Forbidden` (a 403 returned by an unaudited action). When no endpoint
+   matched, the `route` attribute, the coalescing key and `CalledEndpoint` carry the fixed marker **`[unmatched]`**, never the path text
+   (a path is attacker text and can hold personal data);
+5. an `[Audited]` route that answers 4xx without being reached (a body or parameter that could not be bound) writes its **declared** event
+   as Denied with the status reason; one that completes unreached with 2xx or 5xx (metadata without the filter) writes
+   `platform.request.unaudited` and logs an Error, so a forgotten audit is visible (429 writes nothing);
+6. the first authenticated user request of each token id writes `access.session.first-seen` (deferred; at most 100,000 token ids are
+   remembered per process, then the set is cleared, so a token can be recorded twice).
+
+**Anonymous callers never write on the request thread.** Every record of a caller without a validated identity (a declared record of the
+webhook or the development token route, an unaudited fallback, an exception row) is queued through `AuditDeferredQueue`, keyed by source
+group, event type, outcome, reason and route template, and coalesced like the 401/403 rows: a flood of 200 wrong-secret webhook calls from
+one address is one row plus a summary with `suppressedCount`. A disabled development route (outside Development, no opt-in) writes nothing
+at all. **Two lanes and two budgets:** the anonymous lane (`Audit:BufferCapacity`, global cap `Audit:CoalesceMaxImmediatePerWindow`) and
+the authenticated lane (`Audit:AuthenticatedBufferCapacity`, default 1,000, own cap `Audit:AuthenticatedCoalesceMaxImmediatePerWindow`,
+default 500) for authenticated callers' 401/403 rows, `access.session.first-seen`, `AUDIT_WRITE_FAILED` rows and a proven webhook fire. An
+anonymous flood can neither evict authenticated items nor fold them into its `GlobalCapExceeded` summary.
+
+**Accepted limits of the authenticated lane (PA-F16).** A proven webhook fire's Granted row is deferred on the authenticated lane (the caller
+is still an Anonymous principal, threat T2), not written inline, so under a flood of that lane (drop-oldest at 1,000, cap 500 immediate rows
+per window) it can be dropped. An authenticated caller who floods their own 401/403 rows can likewise evict other callers' queued
+`access.session.first-seen` rows; the flooder stays identified in their own rows and summaries. Both are accepted; writing a proven fire
+inline, or keying the authenticated lane per principal, are the options if this changes.
+
+**Webhook tenant.** A webhook call is anonymous (the shared secret, not a token). A refused call has no tenant. Once the secret is proven,
+the record carries the trigger's tenant and workflow, derived server-side from the trigger, so a tenant Admin sees the fires of their own
+triggers; such a Granted record is keyed per request (separate fires are never folded together).
+
+**Persona at the time** is resolved for user callers through `IAuditPersonaResolver` (the Platform API implements it over the identity
+component). For a required action it is resolved before the effect (the record is written first). For a best-effort record it is
+resolved after the action, so an action that changes the caller's own personas (a self-revoke) records the personas the caller holds
+AFTERWARDS. Read such a row together with its `identity.persona.revoked` attributes (review finding PA-F11; accepted, not changed). Sign-in and token refresh happen in Keycloak; the platform records what it sees (first request of a token, `TokenExpired`
+401s, and the development token routes). **Sign-out has no backend route: it is a Keycloak event (its own event log), not recorded here.**
+
+| Category | Event types (attributes) |
+|---|---|
+| access | `access.authentication.failed` (method, route, suppressedCount), `access.authorization.denied` (method, route, permission, requiredKind, suppressedCount), `access.session.first-seen` (route is the template or `[unmatched]`) |
+| platform | `platform.request.unaudited` (method, route, status, declaredType) |
+| auth | `auth.dev-token.issued` (userId, tenantId), `auth.tenant.switched` (tenantId) (Development only) |
+| projects | `projects.project.created/updated/archived/restored`, `projects.member.added` (userId, personaRoleId; **required**), `projects.member.removed` (userId) |
+| identity | `identity.persona.assigned` (**required**), `identity.persona.revoked` (userId, personaRoleId) |
+| llm | `llm.provider-key.set` (**required**), `llm.provider-key.deleted`, `llm.project-key.set` (**required**), `llm.project-key.deleted` (providerId only, never the value), `llm.provider-key.viewed`, `llm.project-key.viewed`, `llm.route.created` (routeKind), `llm.route.updated/deleted` (routeKind, routeKey), `llm.settings.updated` |
+| secrets | `secrets.health.viewed` |
+| artifacts | `artifacts.artifact.downloaded` (artifactId; **required**), `artifacts.settings.updated` |
+| assets | `assets.asset.upserted` (assetId or nameSha256, isSecret, createOnly), `assets.asset.deleted` (assetId or nameSha256), `runner.asset.secret-bound` (assetId; tenant and run typed; the Runner's service client; **required**): never a value |
+| runs | `runs.run.started`, `runs.run.cancelled`, `runs.run.rerun` (newRunId) |
+| queues | `queues.queue.created` (queueId), `queues.item.added`, `queues.item.requeued` (queueId, itemId) |
+| catalog | `catalog.agent.created/draft-saved/archived` (agentId), `catalog.agent.published` (agentVersionId), `catalog.agent.settings-updated`, `catalog.agent-template.used` (templateId, agentId), `catalog.tool.created/draft-saved/archived/unarchived` (toolId), `catalog.tool.published` (toolVersionId), `catalog.connector-definition.created/draft-saved/archived` (definitionId), `.version-published/version-deprecated/version-archived` (definitionVersionId), `.imported` (variant), `.import-accepted` (jobId, definitionId), `catalog.connection.created/updated` (variant, connectionId), `.draft-saved` (variant, connectionId, revisionId), `.revision-activated` (revisionId), `.draft-discarded`, `.archived` (connectionId) |
+| connectors, credentials | the connection wizard's existing types (section 3) now also declare their routes |
+| workflows | `workflows.workflow.created/updated/deleted`, `workflows.version.draft-saved/restored`, `workflows.version.promoted`, `workflows.workflow.rolled-back` (environment), `workflows.trigger.created` (triggerId), `workflows.trigger.enabled-changed` (triggerId, enabled), `workflows.trigger.webhook-fired` (triggerId, fired), `workflows.trigger.fired` (triggerId; the trigger-scheduler service principal), `workflows.chat-session.created/shared/share-revoked` (sessionId, userId) |
+| approvals | `approvals.task.assigned` (taskId; the Runner's service principal), `approvals.task.resolved` (taskId, decision), `approvals.task.cancelled-for-run` (closed), `approvals.task.escalated` (taskId, recipients; system principal) |
+| audit | `audit.exported` (returned, truncated, filter codes; **required**) |
+
+`[NotAudited]` (reviewed): connector import preview (nothing stored), Workflow Studio chat (suggestions only), canvas layout (cosmetic),
+and the four Studio comment routes (free text kept in the Studio's own comment trail).
+
+**Asset identity (PA-F09).** Asset rows carry the asset **id**: an edit and a create are looked up after the write, a delete before it. Only
+when no asset exists (a create refused before anything was stored) does the row carry `nameSha256`, the unsalted SHA-256 of the name. A
+dictionary can reverse a low-entropy name from that digest; asset names are not secrets and tenant Admins can list them anyway, so this
+remaining case is accepted.
+
+**Reason codes added in review cycle 1.** `REQUIRED_NOT_PREWRITTEN`: a `Required` route succeeded without writing its record before the
+effect (the forgotten required write): the middleware logs an Error and writes the record afterwards with this reason, so the gap is visible
+in the trail. `AUDIT_WRITE_FAILED`: a required write failed (the action answered 503 and applied nothing); the middleware queues a deferred
+Error row of the declared type with this reason, best effort, so the failure is in the trail once the store is back (coalesced per type and
+principal).
+
+**Replay (T10).** No audit record is written from orchestration code. `approvals.task.assigned` is written by the Platform API when the
+Runner's activity calls `POST /internal/v1/approval-tasks`; if DTF retries that activity, a second row can be written for the same task
+id (the route itself is idempotent per run and node). Read duplicates by `taskId`.
+
+## 6b. Required versus best effort
+
+**Required (fail closed, written before the effect; a failure answers 503 and applies nothing):** persona assignment, project membership
+add and role change (`projects.member.added`), LLM provider key set or replace (tenant and project), artifact download, audit CSV
+export. When such an action is then refused, a second record under the same ids follows (Denied or Error), as in WA-F12 above.
+Service account permission changes have no route today (seeded by migrations only). Asset secret values are never returned by any
+Platform API route (write-only). **Secret asset reads (Runner, PA-F04):** the only read of a secret value is the Runner binding a secret
+Text asset into a run (`SqlAssetValueSource`, inside `ResolveAssetsActivity`, once per run before any node runs). It writes
+`runner.asset.secret-bound` (tenant, run, asset id; never the value or name) for every secret asset BEFORE the value is returned; when that
+write fails the lookup throws, the run ends with "Could not look up the assets" and no node receives the value. The record has no node id:
+the binding is one run-level snapshot. A `Required` route that forgets its pre-effect write is recorded with `REQUIRED_NOT_PREWRITTEN`
+(section 6a).
+**Best effort (written after the effect; a failure is logged, counted in `audit.write.failures`, and the answer is unchanged):** every
+other event and every denial.
+
+## 6c. Legacy tables (decision: bridge by dual write)
+
+`audit.AuditEvents` is the audit authority. `security.CredentialAuditLog` (unchanged), `artifacts.ArtifactAccessLog` (still written,
+next to `artifacts.artifact.downloaded`) and `registry.PromotionHistory` (the domain history of promotions, next to
+`workflows.version.promoted` and `workflows.workflow.rolled-back`) stay as domain views; no reader changes.
+
+**ADR 0005 machines (not built).** Machines a tenant registers will be the tenant's own and tenant-visible in the audit view; the
+platform's own hosts stay hidden from tenant Admins under CC-F08 (section 9).
+
 ## 7. Retention and purge
 
 `Audit:RetentionDays` (default **400**, minimum **30**: below 30 the host refuses to start, and the procedure refuses a cutoff
@@ -289,7 +415,19 @@ ship to a SIEM, point a collector at that file, or replace the `audit` target wi
   declared as `[AuthorizeCaller(PrincipalKind.User, "audit.read")]` like every other Admin route.
 * **Tenant isolation:** the tenant comes from the validated principal, never a parameter. The query always filters on that tenant id
   on the server: another tenant's rows and rows with no tenant are unreachable, whatever filters are sent.
-* Filters: `category`, `eventType`, `from`, `to` (UTC), `clientId`, `userId`, `outcome`, `runId`. Paging: newest first,
+* **Field visibility (owner decision CC-F08):** tenant Admins get the `TenantAuditEventHttpDto` projection, a separate type WITHOUT
+  `CalledMachine`, `CalledProcessId`, `CalledService`, `CalledServiceVersion`, `CalledEndpoint` and `TokenId`; `CallerHostReported`
+  only for service callers. The columns stay in the store and the SIEM file for platform operators (`IAuditReader`; no operator HTTP
+  route exists). `TokenIssuer` and `TokenAudience` are kept (owner question Q2 in the threat note).
+* **CSV export:** `GET /api/v1/audit/events/export`, the same permission, tenant filter and filters; at most 10,000 rows, newest first
+  (headers `X-Audit-Row-Cap` and `X-Audit-Truncated`); every cell quoted with doubled quotes, and a cell starting with `=`, `+`, `-`,
+  `@`, tab or carriage return prefixed with `'`. The export writes `audit.exported` (row count, truncation, filter codes) **before**
+  returning; if that write fails the answer is 503 with no rows. Its typed `ProjectId`, `RunId`, `WorkflowId` and `WorkflowVersionId`
+  columns stay empty (the filter ids are only in `filterProjectId`, `filterUserId`, `filterRunId`); `filterCategory` and `filterEventType`
+  are recorded only when they are identifier-safe tokens, otherwise as `invalid` (the same rule applies to `audit.read`). The cap is
+  `Audit:ExportRowCap` (default 10,000; a test host lowers it).
+* Filters: `category`, `eventType`, `from`, `to` (UTC), `clientId`, `userId`, `outcome`, `runId`, `projectId`, `principalType`
+  (User, Service, Anonymous). Paging: newest first,
   `pageSize` 1 to **200** (a larger value is clamped), opaque numeric `cursor`; the response has `items` and `nextCursor`.
   Every filter is a SQL parameter.
 * Reading is itself audited: `audit.read` with the number of rows returned, the filter category and event type, the reader's user id and
