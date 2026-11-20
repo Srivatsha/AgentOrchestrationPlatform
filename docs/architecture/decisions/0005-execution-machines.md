@@ -5,13 +5,14 @@
      that picks it up and executed there in one session, per-machine identity, triggers that name a machine, and the Console changes.
      ADR 0004 is reserved for deterministic agents (parked owner idea, 2026-11-19). -->
 
-- **Status:** Proposed. Owner decisions recorded 2026-11-19; open questions in section 6. Not scheduled: build after the AP milestone, next to `build-deployment-target`.
+- **Status:** Accepted in direction (owner, 2026-11-19): **option B, central orchestration** (section 3.4). Open questions in section 6. Not scheduled: build after the AP milestone, next to `build-deployment-target`. **The owner reviews the build design before any code is written** (section 7).
+- **Diagram:** option B, central orchestration (artifact "Central Orchestration, Option B", 2026-11-19).
 - **Source of truth (owner, 2026-11-19):** "Execution was built to run remote VMs, OCP, cloud serverless machines." "What is pools here. It should just be machines." "Agent runner should have access to all engines." "Workflow run request is picked by the runner. Workflow can have multiple agents, pick mail from mailbox, use browser to read the data based on mail, query db for reading and updating, create an excel or csv report. All should be taken care by the runner in that one logged in session."
 - **Related:** spec section 6 (Agent Runtime, `ISessionProvider`), section 7 (Agent Runner), ADR 0001 (engines, artifact store), ADR 0003 (secrets), `docs/network-isolation-design.md`, chunks `build-deployment-target` and `build-network-boundaries`.
 
 ## 1. Decision in one paragraph
 
-A **machine** is the only execution unit: a VM, a desktop or server, an OpenShift pod or a cloud container where one Agent Runner is installed. There are no pools. Every runner carries **every engine** (HTTP API, relational, documents and PDF, browser, mail, file output), so any machine can run any workflow. A run request names a machine or says "any machine". A runner **picks it up and runs the whole run there**: every agent, tool call and step, the sub-workflows and the resumes after approvals, in one run session on that machine. The run session holds the mailbox connection, the browser context, the database connections and a run workspace folder, and all of the run's agents share it until the run ends. Each machine has its own enrolled identity and can be revoked on its own.
+A **machine** is the only execution unit: a VM, a desktop or server, an OpenShift pod or a cloud container where one Agent Runner is installed. There are no pools. Every runner carries **every engine** (HTTP API, relational, documents and PDF, browser, mail, file output), so any machine can run any workflow. A run request names a machine or says "any machine". A runner **picks it up and the whole run is assigned to it**: every agent, tool call and step, the sub-workflows and the resumes after approvals execute on that machine, in one run session. The run session holds the mailbox connection, the browser context, the database connections and a run workspace folder, and all of the run's agents share it until the run ends. **Workflow logic and every platform database connection stay central** (option B): the orchestration runs in a central host, sends each step only to the run's machine, and machines reach the platform only through Platform API endpoints over outbound HTTPS. **No machine holds a SQL connection string.** Each machine has its own enrolled identity and can be revoked on its own.
 
 ## 2. Today (master, 2026-11-19)
 
@@ -43,22 +44,29 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
   - **Engine sessions** opened on first use and reused by later steps and agents: the mailbox connection, one browser context, and database connections.
   - **Credential leases**, from the Credential Broker per use (unchanged), revoked at step end.
 - Runs on the same machine are isolated from each other: their own workspace, browser context and connections, and no shared cookies or files.
+- **Parallel branches inside one run (F2):** fork/join branches and for-each iterations share the run's browser context, so two branches must never drive the same page. Each branch gets its own tab in the shared context, or browser steps of one run execute one at a time. The build design picks one and tests it.
+- **Today's gap this closes (F7):** on current master a run that keeps one browser session across steps breaks as soon as there are two runners, because the next step can land on another worker and the browser engine reports the session lost. Assigning the run to one machine fixes this.
 - Files a step produces (reports, downloads) are copied to the artifact store at step end, so the run's record does not depend on the machine's disk.
 - Alternative: dispatch each step to whichever machine is free (the previous recommendation). Rejected by the owner: the mailbox, browser and report steps share state that must stay together.
 
-**3.4 How a run reaches its machine.**
-- Each machine's runner serves **its own task hub**, named after the machine's key, in the same database schema.
-- A request for a named machine starts the orchestration directly in that machine's hub.
-- A request for "any machine" is written to a run-request table, and the first runner with free capacity claims it with a conditional update (the queues claim pattern), then starts the orchestration in its own hub.
-- Run history records `MachineId` and the task hub. Cancel, approval resolution and every other event go to that hub.
-- DTF replay then always runs on the pinned machine, and a sub-workflow runs in the same hub.
-- **To verify in the first spike:** that DurableTask.SqlServer serves several task hubs side by side in one schema with acceptable polling cost per hub. If it cannot, the fallback is one schema per machine.
+**3.4 Central orchestration; the run's steps execute on its machine (option B, owner 2026-11-19).**
+- **Machines never connect to the platform's SQL Server** (owner: "we cannot have sql connection strings lying in machines. it is not scalable. any change in db, requires deploying the runners in all machine"). Only central hosts hold platform connection strings.
+- **The orchestration host** runs the Durable Task workers centrally. Whether it runs inside the Platform API process or as a separate central host is a **configuration setting** (owner). It runs the workflow logic, timers, approvals, cancel and sub-workflows, and is the only orchestration code; machines carry none.
+- **Assignment:** a request for a named machine is assigned to it; a request for "any machine" is written to a run-request table and the first machine with a free slot claims it (conditional update, the queues claim pattern). Run history records `MachineId`.
+- **Step execution:** every activity that touches the outside world (engines, tool calls, agent tool loops, browser, mail, files) becomes a work item for the run's machine only. The runner long-polls a Platform API machine route (for example `/internal/v1/machines/me/work`), executes the step inside the run session it already holds, and posts the result. The orchestration waits on that result. This is a versioned orchestration change.
+- **The session is not reopened per step.** The run session lives on the machine from the run's start to its end; central sequencing only says "next step". Logins happen once per session, and again only after a wait (3.8).
+- **Everything else machines need goes through the Platform API**, authorised per machine and tenant: definitions and connection details, artifact upload and download, audit records, heartbeats and engine health.
+- **Credential Broker:** unchanged, a direct HTTPS call authenticated by the machine's own signed assertion (owner: fine). LLM calls stay on the LLM Gateway.
+- **Customer systems** (their databases, mail servers, portals, APIs) are reached from the machine by its engines; that is the point of running there.
+- **Why not hand the orchestration itself to the machine (option A, rejected):** it would put orchestration code and DTF versions on every machine, so every workflow-engine change would need every runner redeployed, a run moved to another machine would have to replay on the same runner version, and DTF would need a custom storage backend over HTTPS. Option B needs one central deploy for those changes; machines change only when an engine changes.
+- This replaces the per-machine task hubs of the earlier draft and removes the multi-hub spike.
 
 **3.5 Machine identity and enrolment.**
 - An Admin creates a machine in the Console and gets a **one-time enrolment token**, valid for a short time and for one use.
 - The runner generates its key pair on the machine and registers only the public key using that token. The private key never leaves the machine and is never shown.
-- Each machine is its own service account with the runner's `svc.*` set, bound to one tenant. The Credential Broker and the Platform API accept a token only from an enrolled, enabled machine, and only for runs pinned to that machine.
-- **Revoke** disables the account at once. Enrol, revoke, disable and every refused machine token are written to the audit trail through `IAuditWriter`.
+- Each machine is its own service account with the runner's `svc.*` set, bound to one tenant. The Credential Broker and the Platform API accept a token only from an enrolled, enabled machine, and only for work of runs assigned to that machine.
+- **Token validation changes (F5):** the Platform API trusts one service public key today and rotating it needs a coordinated restart. Per-machine keys need lookup by key id on every request, and revoke must take effect without a restart. This is a real authentication change, built and reviewed as one.
+- **Revoke** disables the account at once; with no SQL login on machines (3.4), revoking the token contains the machine completely. Enrol, revoke, disable and every refused machine token are written to the audit trail through `IAuditWriter`.
 - Today's shared `agent-runner` key remains only for a single-machine development setup.
 
 **3.6 Machine kinds.**
@@ -70,11 +78,13 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
 - Each machine has `MaxConcurrentRuns`: default 1 for a logged-in desktop session, and higher for headless servers and containers.
 - A machine with no free slot does not claim "any machine" requests. A run sent to a named, busy machine waits.
 - A waiting run uses one of the eight existing statuses (Pending) with a reason such as "Waiting for machine FIN-VM-01". No ninth status.
+- **A run waiting for an approval or a timer releases its slot (F3)**: its sessions are already closed (3.8). When it resumes it takes the next free slot on its own machine ahead of new runs.
+- **Claims survive a crash (F4):** each run request has a fixed orchestration instance id, so starting it again after a crash between claim and start is harmless, and a claim nobody started is released after a timeout.
 
 **3.8 Waits, restarts and offline machines.**
 - During an approval wait the run stays pinned to its machine, and its engine sessions are closed so nothing stays logged in.
 - **Resume:** the runner reopens what the next steps need (logging in again through Broker leases), so steps must not assume a page or connection survived a wait.
-- **Runner restart:** DTF replays from the last completed step on the same machine, and the run session is rebuilt the same way. The workspace is rebuilt from the artifact store.
+- **Runner restart:** the orchestration is central and unaffected; the step that was in flight is handed to the same machine again when it is back, and the run session is rebuilt the same way. The workspace is rebuilt from the artifact store.
 - **Offline machine:** its runs wait and show "Machine offline". An Admin can **move** a run that is waiting (Paused or Pending) to another machine. This needs a confirmation and is audited, and the run continues from its last completed step with a new session. A run that is mid-step is not moved.
 
 **3.9 Triggers name a machine.**
@@ -88,7 +98,7 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
 
 **3.11 Where a run ran is recorded.**
 - Run history and each step record the machine name.
-- Audit rows for runner actions name the machine, and its own name stays visible only to platform operators, never to tenant Admins (CC-F08).
+- Audit rows for runner actions name the machine. **Machines are the tenant's own** (an Admin registers them), so tenant Admins see their names; CC-F08 keeps only the platform's own hosts (Platform API, orchestration host, Broker) hidden from tenant Admins (F6).
 - Telemetry carries the machine name as a resource attribute, never in metric labels with run ids.
 
 ## 4. Console changes
@@ -114,24 +124,40 @@ A **machine** is the only execution unit: a VM, a desktop or server, an OpenShif
   - There are no routing rules to learn.
   - A run's whole story sits on one machine and in its record.
   - Revoking one machine does not affect the others.
+  - No machine holds a database login, so a database change or a workflow-engine change is a central deploy only.
+  - Machines need only outbound HTTPS, so VMs in customer networks and cloud containers work without opening the database.
 - **Cost:**
   - A run's speed is limited to one machine, and a busy machine makes runs wait.
-  - Every runner image is large, because it carries the browsers and the PDF worker.
-  - Many task hubs add polling load on SQL Server, to measure in the spike.
-- **Transport:** runners still connect directly to SQL Server, so a machine must be on a network that can reach it, with its own least-privilege SQL login. Machines outside that network need the relay in open question 6.1.
+  - Every runner image is large, because it carries the browsers and the PDF worker; ephemeral machines start slowly (minutes) for the same reason.
+  - Every step makes a round trip to the Platform API, which must scale out (it is stateless). The latency per step is small next to a step's own work.
+  - The Runner's direct reads of platform tables (about 8 files plus the stores it pulls in: definitions, connections, artifacts, audit, queues) move behind Platform API routes or into the central host.
+- **Transport:** machines talk only to the Platform API and the Credential Broker over outbound HTTPS. The orchestration host and SQL Server stay in the central trusted zone.
 
 ## 6. Open questions for the owner
 
-1. **Machines outside the trusted network** (a VM in a customer network, a public cloud container): allow direct SQL with a per-machine login and TLS, or add an outbound-only HTTPS relay so the runner never touches SQL Server? The relay is a larger build, and the recommendation is direct SQL first with the relay later.
-2. **Ephemeral machines and long waits:** keep the container alive while its run waits (simple, costs money), or end it and resume the run on a fresh container (needs move-on-resume, 3.8)?
-3. **Shared machines across tenants:** are machines always owned by one tenant, as proposed, or can the platform offer shared machines?
-4. **Navigation:** where does Machines live? Execution (beside Runs and Approvals) or Configure (beside Users and Models)? The recommendation is Execution.
-5. **Moving a run:** Admin only, as proposed, or also project Owners?
+1. **Machines outside the trusted network:** **decided (owner, 2026-11-19): machines never connect to SQL Server; they use Platform API endpoints only** (3.4).
+2. **Ephemeral machines and long waits:** keep the container alive while its run waits, or end it and resume on a fresh container? *Recommendation (awaiting the owner):* end it and resume on a fresh container. Waits close sessions anyway (3.8), and keeping containers alive through approvals that take days costs money. This needs move-on-resume to be automatic for ephemeral machines.
+3. **Shared machines across tenants:** *Recommendation (awaiting the owner):* one tenant only, as proposed. Shared machines would bring back cross-tenant residue (disk, browser cache) that the isolation work exists to prevent.
+4. **Navigation:** *Recommendation (awaiting the owner):* Configure, beside Users and Models. Machines are set up once like other tenant resources; Runs shows each run's machine and the dashboard shows live machine status.
+5. **Moving a run:** *Recommendation (awaiting the owner):* Admin only, as proposed. A move reruns from the last completed step on another machine, so its effects stay with one role.
 
 ## 7. Build order (proposed)
 
-1. **Now, small, independent:** fix decision 3.10 (environment from the run) on its own branch.
-2. **After the AP milestone, with `build-deployment-target`:** a spike for 3.4 (several task hubs in one schema), then `build-execution-machines`: registry, enrolment, per-machine identity, run requests and claims, run session, triggers and run requests with Run on, and the Console changes.
+1. **Now, small, independent:** fix decision 3.10 (environment from the run) on its own branch (F8: confirmed on master, `RegistrySubWorkflowVersionResolver` reads `ServedEnvironment`, default `Dev`). Versioned orchestration change; full AgentRunner suite.
+2. **After the AP milestone, with `build-deployment-target`: `build-execution-machines`.**
+   - **Design review with the owner first (owner, 2026-11-19).** Before any code, the Architect presents the build design for the owner's review: the machine work protocol and its routes, the orchestration host configuration (in-process or separate), the per-machine token validation (F5), the parallel-branch browser rule (F2), capacity and claim rules (F3, F4), which Runner table reads move behind which routes, and the migration path from today's shared-hub Runner. Building starts only after the owner approves that design.
+   - Then: registry, enrolment, per-machine identity, run requests and claims, central orchestration with machine work items, run session, triggers and run requests with Run on, and the Console changes.
 3. **Then `build-network-boundaries`** (already last), with per-machine egress rules.
+
+## 8. Review findings (coordinator, 2026-11-19)
+
+- **F1** Machines with SQL access undermine per-machine identity: **resolved by 3.4** (no SQL on machines).
+- **F2** Parallel branches in one shared browser context: rule in 3.3.
+- **F3** Waiting runs and capacity slots: rule in 3.7.
+- **F4** Crash between claim and start: rule in 3.7.
+- **F5** Per-machine key validation in the Platform API: noted in 3.5.
+- **F6** CC-F08 applies to platform hosts, not tenant machines: corrected in 3.11.
+- **F7** Today's multi-runner browser-session gap: noted in 3.3.
+- **F8** Sub-workflow environment bug: confirmed, scheduled in section 7 step 1.
 
 The AP chunks being built now (browser engine, email intake, connection wizard) follow one rule from today. Engine sessions are opened through a run-session object rather than held globally, and files go through the artifact store, so moving to section 3.3 is a wiring change, not a rewrite.
