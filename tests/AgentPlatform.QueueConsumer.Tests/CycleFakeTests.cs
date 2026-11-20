@@ -49,6 +49,12 @@ public sealed class CycleFakeTests
 
         public List<Guid> DiscardedRuns { get; } = new();
 
+        public List<(Guid Item, DateTime ClaimedAt)> ClaimTimes { get; } = new();
+
+        public bool StaleClaim { get; set; }
+
+        public bool RunsStayQueued { get; set; }
+
         public List<TriggeredRunStart> Starts { get; } = new();
 
         public List<QueueItemAuditRecord> Audit { get; } = new();
@@ -81,24 +87,16 @@ public sealed class CycleFakeTests
 
     private sealed class Scope_(Rig r) : IQueueConsumerScope
     {
-        public Task<T> RunAsync<T>(Guid tenantId, Func<QueueConsumerServices, Task<T>> work, CancellationToken ct) => work(new QueueConsumerServices(new Consumer_(r), new Ops_(r)));
+        public Task<T> RunAsync<T>(Guid tenantId, Func<QueueConsumerServices, Task<T>> work, CancellationToken ct) => work(new QueueConsumerServices(new Consumer_(), new Ops_(r)));
     }
 
-    private sealed class Consumer_(Rig r) : IQueueConsumer
+    private sealed class Consumer_ : IQueueConsumer
     {
         public Task<QueueItem?> ClaimNextAsync(Guid queueId, Guid consumerId, Guid tenantId) => throw new NotSupportedException();
 
-        public Task CompleteAsync(Guid itemId, Guid consumerId, string? outputJson)
-        {
-            r.Completed.Add((itemId, consumerId));
-            return Task.CompletedTask;
-        }
+        public Task CompleteAsync(Guid itemId, Guid consumerId, string? outputJson) => throw new NotSupportedException("the cycle must use the claim-tied operations");
 
-        public Task FailAsync(Guid itemId, Guid consumerId, string exceptionMessage)
-        {
-            r.Failed.Add((itemId, consumerId, exceptionMessage));
-            return Task.CompletedTask;
-        }
+        public Task FailAsync(Guid itemId, Guid consumerId, string exceptionMessage) => throw new NotSupportedException("the cycle must use the claim-tied operations");
     }
 
     private sealed class Ops_(Rig r) : IQueueConsumerOperations
@@ -114,10 +112,42 @@ public sealed class CycleFakeTests
             return Task.FromResult(r.Items.TryGetValue(queueId, out var q) && q.Count > 0 ? q.Dequeue() : null);
         }
 
-        public Task ReleaseClaimAsync(Guid itemId, Guid consumerId)
+        public Task ReleaseClaimAsync(Guid itemId, Guid consumerId) => throw new NotSupportedException("the cycle must use the claim-tied overload");
+
+        public Task<bool> ReleaseClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc)
         {
+            r.ClaimTimes.Add((itemId, claimedAtUtc));
+            if (r.StaleClaim)
+            {
+                return Task.FromResult(false);
+            }
+
             r.Released.Add((itemId, consumerId));
-            return Task.CompletedTask;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> CompleteClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string? outputJson)
+        {
+            r.ClaimTimes.Add((itemId, claimedAtUtc));
+            if (r.StaleClaim)
+            {
+                return Task.FromResult(false);
+            }
+
+            r.Completed.Add((itemId, consumerId));
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> FailClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string exceptionMessage)
+        {
+            r.ClaimTimes.Add((itemId, claimedAtUtc));
+            if (r.StaleClaim)
+            {
+                return Task.FromResult(false);
+            }
+
+            r.Failed.Add((itemId, consumerId, exceptionMessage));
+            return Task.FromResult(true);
         }
 
         public Task<QueueItemStatus?> GetItemStatusAsync(Guid itemId) => Task.FromResult<QueueItemStatus?>(r.StatusAfterFail);
@@ -148,6 +178,8 @@ public sealed class CycleFakeTests
         }
 
         public Task MarkCheckedAsync(Guid runId, DateTime at, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<bool> IsRunStillQueuedAsync(Guid runId, CancellationToken ct) => Task.FromResult(r.RunsStayQueued);
 
         public Task<bool> FailUndispatchedRunAsync(Guid runId, string c, string d, CancellationToken ct) => Task.FromResult(false);
     }
@@ -373,6 +405,76 @@ public sealed class CycleFakeTests
         Assert.Contains(rig.Audit, a => a.Event == QueueItemEvent.Deferred && a.ReasonCode == "AUDIT_UNAVAILABLE");
     }
 
+    /// <summary>NB1: a refusal's fail, a deferral's release and an outcome's complete/fail each pass the CLAIM TIME of the item (its StartedAt, the link's ClaimedAt), never a bare consumer id.</summary>
+    [Fact]
+    public async Task EveryItemWrite_CarriesTheClaimTime()
+    {
+        var (rig, _, queueId) = OneTrigger(2, 2);
+        var items = rig.Items[queueId].ToArray();
+        var first = true;
+        rig.StartFault = _ =>
+        {
+            var refuse = first;
+            first = false;
+            return refuse ? new RunPreDispatchRefusedException("X") : new RunQuotaExceededException("t");
+        };
+        var finished = new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":true}", null, null, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+        rig.Finished.Add(finished);
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Contains(rig.ClaimTimes, c => c.Item == items[0].ItemId && c.ClaimedAt == items[0].StartedAt.UtcDateTime);
+        Assert.Contains(rig.ClaimTimes, c => c.Item == items[1].ItemId && c.ClaimedAt == items[1].StartedAt.UtcDateTime);
+        Assert.Contains(rig.ClaimTimes, c => c.Item == finished.ItemId && c.ClaimedAt == finished.ClaimedAtUtc);
+    }
+
+    /// <summary>NB1: a stale claim (the item moved on) is a logged no-op: no exception breaks the cycle, nothing is audited as written, and the next item is still served.</summary>
+    [Fact]
+    public async Task StaleClaim_IsANoOp_NotAnException()
+    {
+        var (rig, _, _) = OneTrigger(2, 2);
+        rig.StartFault = _ => new RunQuotaExceededException("t");
+        rig.StaleClaim = true;
+        rig.Finished.Add(new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":true}", null, null, DateTime.UtcNow));
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Empty(rig.Completed);
+        Assert.Empty(rig.Released);
+        Assert.DoesNotContain(rig.Audit, a => a.Event is QueueItemEvent.Succeeded or QueueItemEvent.Deferred or QueueItemEvent.Failed);
+    }
+
+    /// <summary>NB2: when the start path's cancel did not take and the run is still Queued, a refusal leaves the claim and link alone (nothing failed, released or discarded) so the engine check fails the run later.</summary>
+    [Fact]
+    public async Task PreDispatchRefusal_WithRunStillQueued_LeavesTheClaimAndLink()
+    {
+        var (rig, _, _) = OneTrigger(2, 2);
+        rig.StartFault = _ => new RunPreDispatchRefusedException("ATTACHMENT_GRANT_REFUSED");
+        rig.RunsStayQueued = true;
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Empty(rig.Failed);
+        Assert.Empty(rig.Released);
+        Assert.Empty(rig.DiscardedRuns);
+        Assert.DoesNotContain(rig.Audit, a => a.Event is QueueItemEvent.Failed or QueueItemEvent.Deferred);
+    }
+
+    /// <summary>NB2: the same for a deferral: a still-Queued run keeps the claim and link in place.</summary>
+    [Fact]
+    public async Task PreDispatchDeferral_WithRunStillQueued_LeavesTheClaimAndLink()
+    {
+        var (rig, _, _) = OneTrigger(2, 2);
+        rig.StartFault = _ => new RunPreDispatchDeferredException("AUDIT_UNAVAILABLE");
+        rig.RunsStayQueued = true;
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Empty(rig.Released);
+        Assert.Empty(rig.DiscardedRuns);
+        Assert.DoesNotContain(rig.Audit, a => a.Event == QueueItemEvent.Deferred);
+    }
+
     /// <summary>A promoted-version refusal gives the claim back without a retry and stops THIS trigger, while another tenant's trigger is still served.</summary>
     [Fact]
     public async Task NotPromoted_ReleasesWithoutRetry_StopsThatTrigger_NotOtherTenants()
@@ -425,9 +527,9 @@ public sealed class CycleFakeTests
     {
         var rig = new Rig();
         var trigger = Guid.NewGuid();
-        var ok = new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":true}", null, null);
-        var bad = new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":false,\"OutputSummary\":\"nope\"}", null, null);
-        var cancelled = new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Cancelled", null, null, null);
+        var ok = new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":true}", null, null, DateTime.UtcNow);
+        var bad = new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":false,\"OutputSummary\":\"nope\"}", null, null, DateTime.UtcNow);
+        var cancelled = new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Cancelled", null, null, null, DateTime.UtcNow);
         rig.Finished.AddRange(new[] { ok, bad, cancelled });
         rig.StatusAfterFail = QueueItemStatus.Failed;
 
@@ -466,7 +568,7 @@ public sealed class CycleFakeTests
         var trigger = Guid.NewGuid();
         for (var i = 0; i < 5; i++)
         {
-            rig.Finished.Add(new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":true}", null, null));
+            rig.Finished.Add(new FinishedItemRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, trigger, Guid.NewGuid(), 1, Guid.NewGuid(), "Completed", "{\"Succeeded\":true}", null, null, DateTime.UtcNow));
         }
 
         await rig.Build(new QueueConsumerOptions { MaxOutcomesPerCycle = 2, MaxEngineChecksPerCycle = 3 }).RunCycleAsync(CancellationToken.None);

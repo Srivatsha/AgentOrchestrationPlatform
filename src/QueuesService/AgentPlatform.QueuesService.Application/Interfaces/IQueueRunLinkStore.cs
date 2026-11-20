@@ -45,6 +45,12 @@ public interface IQueueRunLinkStore
     /// <param name="cancellationToken">Cancels the write.</param>
     Task MarkCheckedAsync(Guid runId, DateTime checkedAtUtc, CancellationToken cancellationToken);
 
+    /// <summary>Tells whether the linked run row still exists in status Queued (it was inserted, nothing cancelled or dispatched it).</summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>True when the run is still Queued; false when it is any other status or has no row.</returns>
+    Task<bool> IsRunStillQueuedAsync(Guid runId, CancellationToken cancellationToken);
+
     /// <summary>Fails a run that never reached the engine (status Queued or Dispatched, no orchestration instance) so the item can be retried.</summary>
     /// <param name="runId">The run.</param>
     /// <param name="errorCategory">Recorded in execution.RunOutputs.ErrorCategory (for example Transient).</param>

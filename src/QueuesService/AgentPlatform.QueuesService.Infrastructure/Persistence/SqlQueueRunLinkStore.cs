@@ -4,7 +4,10 @@
 // one transaction with an update lock, and the whole component is a system-level reader (no ambient tenant) whose tenant comes from each item's own queue row.
 //
 // Every read joins the CURRENT CLAIM (item InProgress, ProcessedByConsumerId = the link's trigger, StartedAt = the link's ClaimedAt), so a link of an older claim or an item
-// already reconciled drops out of every query by itself, which is what makes the reconcile safe to repeat and safe under two workers.
+// already reconciled drops out of every query by itself, which is what makes the reconcile safe to repeat. What this does and does not give under TWO lease holders (a lease
+// hand-over): the READS are idempotent, but a worker that read a link just before losing the lease can still write afterwards. That late write cannot hit another worker's newer
+// claim, because every item write the cycle makes (complete, fail, release) carries the link's ClaimedAt in its WHERE (IQueueConsumerOperations.*ClaimAsync) and is a logged no-op
+// when the item has moved on. The one write here that is NOT claim-tied is FailUndispatchedRunAsync, which is keyed to the run id and guarded by status Queued/Dispatched.
 //
 // The one write outside the queues schema is FailUndispatchedRunAsync: a run that never reached the engine (a crash between the run row insert and the dispatch) has no
 // Runner to record its end, so the consumer records it Failed, guarded by status Queued/Dispatched, exactly like the Runner's own guarded write. Fixed text only.
@@ -99,7 +102,7 @@ WHERE l.RunId = @RunId AND NOT EXISTS (SELECT 1 FROM execution.RunHistory r WHER
     {
         var sql = $@"
 SELECT TOP (@Max) l.ItemId, i.QueueId, q.TenantId, q.ProjectId, l.TriggerId, t.WorkflowId, l.Attempt, l.RunId, rh.Status,
-       ro.OutputPayloadJson, ro.ErrorCategory, ro.ErrorDetail
+       ro.OutputPayloadJson, ro.ErrorCategory, ro.ErrorDetail, l.ClaimedAt
 FROM queues.QueueItemRuns l
 {ClaimJoin}
 JOIN registry.Triggers t ON t.TriggerId = l.TriggerId
@@ -127,7 +130,8 @@ ORDER BY rh.CompletedAt, l.StartedAt;";
                 reader.GetString(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
-                reader.IsDBNull(11) ? null : reader.GetString(11)));
+                reader.IsDBNull(11) ? null : reader.GetString(11),
+                DateTime.SpecifyKind(reader.GetDateTime(12), DateTimeKind.Utc)));
         }
 
         return rows;
@@ -204,6 +208,24 @@ SELECT @Changed;";
         command.Parameters.AddWithValue("@RunId", runId);
         command.Parameters.AddWithValue("@Category", errorCategory);
         command.Parameters.AddWithValue("@Detail", errorDetail);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Look for a run row of this run id whose status is still Queued and that a link names (a read only).
+    /// 2. True when it exists: the run holds a quota slot and nothing will dispatch it.
+    /// </remarks>
+    public async Task<bool> IsRunStillQueuedAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        const string sql = @"
+SELECT CASE WHEN EXISTS (SELECT 1 FROM execution.RunHistory rh JOIN queues.QueueItemRuns l ON l.RunId = rh.RunId
+                         WHERE rh.RunId = @RunId AND rh.Status = 'Queued') THEN 1 ELSE 0 END;";
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@RunId", runId);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
     }
 

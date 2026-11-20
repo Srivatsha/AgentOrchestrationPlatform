@@ -172,6 +172,48 @@ public sealed class QueueConsumerOperationsIntegrationTests
         Assert.Equal(QueueItemStatus.New, await consumer.GetItemStatusAsync(itemId));
     }
 
+    /// <summary>
+    /// NB1: the claim-tied writes. Claim, release, re-claim (a new StartedAt), then a LATE release, fail and complete carrying the OLD claim time change nothing (false, no exception, still
+    /// InProgress, no retry consumed); the same three with the CURRENT claim time work.
+    /// </summary>
+    [Fact]
+    public async Task ClaimTiedWrites_WithAStaleClaimTime_ChangeNothing()
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        var tenantId = await TestSupport.SeedTenantAsync(connection, $"QueuesService IT StaleClaim {Guid.NewGuid():N}");
+        var accountId = Guid.NewGuid();
+        var queueId = await TestSupport.SeedQueueAsync(connection, tenantId, $"Stale Claim Queue {Guid.NewGuid():N}");
+        var itemId = await TestSupport.SeedQueueItemAsync(connection, queueId);
+        var consumerId = Guid.NewGuid();
+        var consumer = Consumer(tenantId, accountId, new FakePermissionChecker(), new FakeServiceChecker(accountId));
+
+        var first = await consumer.ClaimNextWithinLimitAsync(queueId, consumerId, tenantId, 1);
+        Assert.True(await consumer.ReleaseClaimAsync(itemId, consumerId, first!.StartedAt.UtcDateTime));
+        await Task.Delay(20);
+        var second = await consumer.ClaimNextWithinLimitAsync(queueId, consumerId, tenantId, 1);
+        Assert.Equal(itemId, second!.ItemId);
+        Assert.NotEqual(first.StartedAt, second.StartedAt);
+        var stale = first.StartedAt.UtcDateTime;
+
+        Assert.False(await consumer.ReleaseClaimAsync(itemId, consumerId, stale));
+        Assert.False(await consumer.FailClaimAsync(itemId, consumerId, stale, "late"));
+        Assert.False(await consumer.CompleteClaimAsync(itemId, consumerId, stale, null));
+        var (status, retryCount, processedBy) = await TestSupport.ReadItemStateAsync(connection, itemId);
+        Assert.Equal((byte)2, status);
+        Assert.Equal(0, retryCount);
+        Assert.Equal(consumerId, processedBy);
+
+        var current = second.StartedAt.UtcDateTime;
+        Assert.True(await consumer.FailClaimAsync(itemId, consumerId, current, "real"));
+        var afterFail = await TestSupport.ReadItemStateAsync(connection, itemId);
+        Assert.Equal(1, afterFail.Item2);
+
+        var third = await consumer.ClaimNextWithinLimitAsync(queueId, consumerId, tenantId, 1);
+        Assert.True(await consumer.CompleteClaimAsync(itemId, consumerId, third!.StartedAt.UtcDateTime, null));
+        Assert.Equal((byte)3, (await TestSupport.ReadItemStateAsync(connection, itemId)).Item1);
+    }
+
     /// <summary>A service account holding svc.queues.consume may claim and complete; one that does not is refused; a user needs queues.manage.</summary>
     [Fact]
     public async Task ServicePrincipal_NeedsTheConsumePermission_AndUsersStillNeedQueuesManage()

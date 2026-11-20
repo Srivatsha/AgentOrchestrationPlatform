@@ -5,7 +5,9 @@
 //                                UPDATE happen under one application lock, so two workers can never both pass the check.
 //   * ReleaseClaimAsync          gives a claimed item back to New WITHOUT consuming a retry (used when the run could not start for a reason that is not the item's fault:
 //                                tenant quota full, workflow not promoted).
-//   * GetItemStatusAsync         the item's current status, for the audit row written after a Fail.
+//   * CompleteClaimAsync / FailClaimAsync / ReleaseClaimAsync(.., claimedAtUtc)   the same three writes tied to ONE claim (the claim time is in the WHERE), so a late write of a
+//                                worker that lost the lease cannot hit a newer claim of the same item by another worker. A stale write returns false and changes nothing.
+//   * GetItemStatusAsync        the item's current status, for the audit row written after a Fail.
 // The same permission rule as IQueueConsumer applies to every method: a user holding queues.manage, or a service principal holding svc.queues.consume.
 
 namespace AgentPlatform.QueuesService.Application.Interfaces;
@@ -37,6 +39,30 @@ public interface IQueueConsumerOperations
     /// <exception cref="Domain.Exceptions.QueueItemNotFoundException">No such item in the caller's tenant.</exception>
     /// <exception cref="Domain.Exceptions.QueueItemClaimMismatchException">The item is not InProgress under this consumer.</exception>
     Task ReleaseClaimAsync(Guid itemId, Guid consumerId);
+
+    /// <summary>Returns a claimed item to New like <see cref="ReleaseClaimAsync(Guid, Guid)"/>, but only while the item still carries THIS claim (same consumer and same claim time).</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="consumerId">The consumer that holds the claim.</param>
+    /// <param name="claimedAtUtc">The claim's time (the item's StartedAt as returned by the claim, the link's ClaimedAt).</param>
+    /// <returns>True when this call released the claim; false when the item no longer carries that claim (a stale write is a no-op, never an exception).</returns>
+    /// <remarks>Steps: one conditional UPDATE with StartedAt = claimedAtUtc in the WHERE; zero rows is a stale claim and changes nothing.</remarks>
+    Task<bool> ReleaseClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc);
+
+    /// <summary>Completes a claimed item like IQueueConsumer.CompleteAsync, but only while the item still carries THIS claim.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="consumerId">The consumer that holds the claim.</param>
+    /// <param name="claimedAtUtc">The claim's time (the link's ClaimedAt).</param>
+    /// <param name="outputJson">The recorded output, if any.</param>
+    /// <returns>True when this call completed the item; false when the claim is stale (nothing changed).</returns>
+    Task<bool> CompleteClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string? outputJson);
+
+    /// <summary>Fails a claimed item like IQueueConsumer.FailAsync (retry up to the queue's limit), but only while the item still carries THIS claim.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="consumerId">The consumer that holds the claim.</param>
+    /// <param name="claimedAtUtc">The claim's time (the link's ClaimedAt).</param>
+    /// <param name="exceptionMessage">The fixed error text stored on the item.</param>
+    /// <returns>True when this call failed the item; false when the claim is stale (nothing changed).</returns>
+    Task<bool> FailClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string exceptionMessage);
 
     /// <summary>Reads an item's current status.</summary>
     /// <param name="itemId">The item.</param>

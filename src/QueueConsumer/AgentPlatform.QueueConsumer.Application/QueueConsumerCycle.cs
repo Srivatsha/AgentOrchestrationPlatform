@@ -131,18 +131,29 @@ public sealed class QueueConsumerCycle
             var outcome = QueueOutcomeMapper.Map(run, _redact);
             try
             {
-                var willRetry = await _scope.RunAsync(run.TenantId, async services =>
+                var (applied, willRetry) = await _scope.RunAsync(run.TenantId, async services =>
                 {
                     if (outcome.Succeeded)
                     {
-                        await services.Consumer.CompleteAsync(run.ItemId, run.TriggerId, outcome.OutputJson).ConfigureAwait(false);
-                        return (bool?)null;
+                        var completed = await services.Operations.CompleteClaimAsync(run.ItemId, run.TriggerId, run.ClaimedAtUtc, outcome.OutputJson).ConfigureAwait(false);
+                        return (completed, (bool?)null);
                     }
 
-                    await services.Consumer.FailAsync(run.ItemId, run.TriggerId, outcome.FailureMessage!).ConfigureAwait(false);
+                    var failed = await services.Operations.FailClaimAsync(run.ItemId, run.TriggerId, run.ClaimedAtUtc, outcome.FailureMessage!).ConfigureAwait(false);
+                    if (!failed)
+                    {
+                        return (false, (bool?)null);
+                    }
+
                     var status = await services.Operations.GetItemStatusAsync(run.ItemId).ConfigureAwait(false);
-                    return (bool?)(status == QueueItemStatus.New);
+                    return (true, (bool?)(status == QueueItemStatus.New));
                 }, cancellationToken).ConfigureAwait(false);
+
+                if (!applied)
+                {
+                    _logger.LogInformation("Queue item {ItemId} no longer carries the claim of run {RunId}; its outcome was not written (stale claim).", run.ItemId, run.RunId);
+                    continue;
+                }
 
                 await _audit.RecordAsync(
                     new QueueItemAuditRecord(
@@ -332,15 +343,7 @@ public sealed class QueueConsumerCycle
         if (!QueueRunInput.TryBuild(item, attempt, _options.MaxPayloadBytes, out var input))
         {
             await _links.DiscardUnstartedAsync(runId, cancellationToken).ConfigureAwait(false);
-            var message = $"{QueueRunInput.PayloadTooLargeMessage} [attempt {attempt}]";
-            var willRetry = await _scope.RunAsync(trigger.TenantId, async services =>
-            {
-                await services.Consumer.FailAsync(item.ItemId, trigger.TriggerId, message).ConfigureAwait(false);
-                return await services.Operations.GetItemStatusAsync(item.ItemId).ConfigureAwait(false) == QueueItemStatus.New;
-            }, cancellationToken).ConfigureAwait(false);
-            await _audit.RecordAsync(
-                new QueueItemAuditRecord(QueueItemEvent.Failed, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, null, attempt, willRetry, "PAYLOAD_TOO_LARGE", null),
-                cancellationToken).ConfigureAwait(false);
+            await FailItemAsync(trigger, config, item, attempt, "PAYLOAD_TOO_LARGE", $"{QueueRunInput.PayloadTooLargeMessage} [attempt {attempt}]", cancellationToken).ConfigureAwait(false);
             return true;
         }
 
@@ -372,12 +375,22 @@ public sealed class QueueConsumerCycle
         catch (RunPreDispatchRefusedException refused)
         {
             // The pre-dispatch step (the email attachment grant) refused: the start path cancelled the unstarted run, so fail the item with the fixed code (a retry gets a new run and its own grant).
+            if (await RunStillQueuedAsync(item, runId, attempt, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
             await FailItemAsync(trigger, config, item, attempt, refused.ReasonCode, $"The run could not be prepared ({refused.ReasonCode}). [attempt {attempt}]", cancellationToken).ConfigureAwait(false);
             _logger.LogWarning("Queue item {ItemId} attempt {Attempt}: the run was not started because its pre-dispatch step refused ({ReasonCode}).", item.ItemId, attempt, refused.ReasonCode);
             return true;
         }
         catch (RunPreDispatchDeferredException deferred)
         {
+            if (await RunStillQueuedAsync(item, runId, attempt, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
             await DeferAsync(trigger, config, item, runId, attempt, deferred.ReasonCode, cancellationToken).ConfigureAwait(false);
             _logger.LogError("Queue item {ItemId} attempt {Attempt}: the run was not started because its pre-dispatch step could not complete ({ReasonCode}); the claim was given back without a retry.", item.ItemId, attempt, deferred.ReasonCode);
             return false;
@@ -420,25 +433,63 @@ public sealed class QueueConsumerCycle
     /// <remarks>Steps: fail the item through the consumer contract (it retries up to the queue's limit); read whether it went back to New; audit Failed with the reason code.</remarks>
     private async Task FailItemAsync(QueueTriggerInfo trigger, QueueTriggerConfig config, QueueItem item, int attempt, string reasonCode, string message, CancellationToken cancellationToken)
     {
+        var claimedAt = item.StartedAt.UtcDateTime;
         var willRetry = await _scope.RunAsync(trigger.TenantId, async services =>
         {
-            await services.Consumer.FailAsync(item.ItemId, trigger.TriggerId, message).ConfigureAwait(false);
+            if (!await services.Operations.FailClaimAsync(item.ItemId, trigger.TriggerId, claimedAt, message).ConfigureAwait(false))
+            {
+                return (bool?)null;
+            }
+
             return await services.Operations.GetItemStatusAsync(item.ItemId).ConfigureAwait(false) == QueueItemStatus.New;
         }, cancellationToken).ConfigureAwait(false);
+        if (willRetry is null)
+        {
+            _logger.LogInformation("Queue item {ItemId} no longer carries this claim; its failure ({ReasonCode}) was not written (stale claim).", item.ItemId, reasonCode);
+            return;
+        }
+
         await _audit.RecordAsync(
             new QueueItemAuditRecord(QueueItemEvent.Failed, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, null, attempt, willRetry, reasonCode, null),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Tells whether the run reserved for a claimed item is still Queued after its pre-dispatch step failed (the start path's cancel did not take).</summary>
+    /// <param name="item">The claimed item.</param>
+    /// <param name="runId">The reserved run id.</param>
+    /// <param name="attempt">The attempt number.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>True when the run is still Queued: the caller must leave the claim and the link in place.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Ask the link store whether the run row is still Queued. A Queued run holds a quota slot and nothing dispatches it, so releasing or failing the item now would orphan it.
+    /// 2. Still Queued: log and return true. The claim and the link stay; the engine check (step 2 of the cycle) finds the Queued run with no engine instance after RunCheckAfter and fails it,
+    ///    and the outcome step then retries the item.
+    /// 3. Otherwise (Cancelled, or no row) return false and the caller releases or fails the item.
+    /// </remarks>
+    private async Task<bool> RunStillQueuedAsync(QueueItem item, Guid runId, int attempt, CancellationToken cancellationToken)
+    {
+        if (!await _links.IsRunStillQueuedAsync(runId, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        _logger.LogError("Queue item {ItemId} attempt {Attempt}: the run {RunId} is still Queued after its pre-dispatch step failed (the cancel did not take); the claim and link stay and the engine check fails the undispatched run later.", item.ItemId, attempt, runId);
+        return true;
     }
 
     /// <summary>Gives a claimed item back to New without a retry and audits the deferral.</summary>
     private async Task DeferAsync(QueueTriggerInfo trigger, QueueTriggerConfig config, QueueItem item, Guid runId, int attempt, string reason, CancellationToken cancellationToken)
     {
         await _links.DiscardUnstartedAsync(runId, cancellationToken).ConfigureAwait(false);
-        await _scope.RunAsync(trigger.TenantId, async services =>
+        var claimedAt = item.StartedAt.UtcDateTime;
+        var released = await _scope.RunAsync(trigger.TenantId, services => services.Operations.ReleaseClaimAsync(item.ItemId, trigger.TriggerId, claimedAt), cancellationToken).ConfigureAwait(false);
+        if (!released)
         {
-            await services.Operations.ReleaseClaimAsync(item.ItemId, trigger.TriggerId).ConfigureAwait(false);
-            return true;
-        }, cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Queue item {ItemId} no longer carries this claim; its release ({Reason}) was not written (stale claim).", item.ItemId, reason);
+            return;
+        }
+
         await _audit.RecordAsync(
             new QueueItemAuditRecord(QueueItemEvent.Deferred, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, null, attempt, null, reason, null),
             cancellationToken).ConfigureAwait(false);

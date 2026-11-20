@@ -296,25 +296,49 @@ WHERE i.StatusId = @NewStatusId;";
     public async Task CompleteAsync(Guid itemId, Guid consumerId, string? outputJson)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
-        var now = _timeProvider.GetUtcNow().UtcDateTime;
 
-        var rowsAffected = await _db.QueueItems
-            .Where(i => i.ItemId == itemId
-                     && i.ProcessedByConsumerId == consumerId
-                     && i.StatusId == InProgressStatusId
-                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId))
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(i => i.StatusId, SuccessfulStatusId)
-                .SetProperty(i => i.OutputData, outputJson)
-                .SetProperty(i => i.EndedAt, now))
-            .ConfigureAwait(false);
-
-        if (rowsAffected == 1)
+        if (await CompleteCoreAsync(itemId, consumerId, null, outputJson).ConfigureAwait(false) == 1)
         {
             return;
         }
 
         await ThrowAppropriateClaimExceptionAsync(itemId, consumerId).ConfigureAwait(false);
+    }
+
+    /// <summary>The conditional completion UPDATE shared by CompleteAsync (any claim of the consumer) and CompleteClaimAsync (one claim, by its time).</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="consumerId">The claim holder.</param>
+    /// <param name="claimedAtUtc">When not null, the UPDATE also requires StartedAt to equal it (ties the write to one claim).</param>
+    /// <param name="outputJson">The output to record.</param>
+    /// <returns>The rows changed (0 or 1).</returns>
+    /// <remarks>Steps: build the predicate (item, holder, InProgress, queue visible to the tenant, optionally the claim time); run ONE ExecuteUpdateAsync.</remarks>
+    private async Task<int> CompleteCoreAsync(Guid itemId, Guid consumerId, DateTime? claimedAtUtc, string? outputJson)
+    {
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var query = _db.QueueItems
+            .Where(i => i.ItemId == itemId
+                     && i.ProcessedByConsumerId == consumerId
+                     && i.StatusId == InProgressStatusId
+                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId));
+        if (claimedAtUtc is { } claimed)
+        {
+            query = query.Where(i => i.StartedAt == claimed);
+        }
+
+        return await query
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(i => i.StatusId, SuccessfulStatusId)
+                .SetProperty(i => i.OutputData, outputJson)
+                .SetProperty(i => i.EndedAt, now))
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Steps: check the permission; run the shared completion UPDATE with the claim time in the WHERE; true when one row changed, false (nothing changed, no exception) for a stale claim.</remarks>
+    public async Task<bool> CompleteClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string? outputJson)
+    {
+        await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        return await CompleteCoreAsync(itemId, consumerId, claimedAtUtc, outputJson).ConfigureAwait(false) == 1;
     }
 
     /// <inheritdoc />
@@ -332,13 +356,44 @@ WHERE i.StatusId = @NewStatusId;";
     public async Task FailAsync(Guid itemId, Guid consumerId, string exceptionMessage)
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
-        var now = _timeProvider.GetUtcNow().UtcDateTime;
 
-        var rowsAffected = await _db.QueueItems
+        if (await FailCoreAsync(itemId, consumerId, null, exceptionMessage).ConfigureAwait(false) == 1)
+        {
+            return;
+        }
+
+        await ThrowAppropriateClaimExceptionAsync(itemId, consumerId).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Steps: check the permission; run the shared failure UPDATE with the claim time in the WHERE; true when one row changed, false (nothing changed, no exception) for a stale claim.</remarks>
+    public async Task<bool> FailClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string exceptionMessage)
+    {
+        await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        return await FailCoreAsync(itemId, consumerId, claimedAtUtc, exceptionMessage).ConfigureAwait(false) == 1;
+    }
+
+    /// <summary>The conditional failure UPDATE shared by FailAsync (any claim of the consumer) and FailClaimAsync (one claim, by its time).</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="consumerId">The claim holder.</param>
+    /// <param name="claimedAtUtc">When not null, the UPDATE also requires StartedAt to equal it.</param>
+    /// <param name="exceptionMessage">The error text to store.</param>
+    /// <returns>The rows changed (0 or 1).</returns>
+    /// <remarks>Steps: build the predicate (item, holder, InProgress, queue visible to the tenant, optionally the claim time); run ONE ExecuteUpdateAsync that increments RetryCount and requeues or fails.</remarks>
+    private async Task<int> FailCoreAsync(Guid itemId, Guid consumerId, DateTime? claimedAtUtc, string exceptionMessage)
+    {
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var query = _db.QueueItems
             .Where(i => i.ItemId == itemId
                      && i.ProcessedByConsumerId == consumerId
                      && i.StatusId == InProgressStatusId
-                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId))
+                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId));
+        if (claimedAtUtc is { } claimed)
+        {
+            query = query.Where(i => i.StartedAt == claimed);
+        }
+
+        return await query
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(i => i.RetryCount, i => i.RetryCount + 1)
                 .SetProperty(i => i.StatusId, i => (i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? NewStatusId : FailedStatusId)
@@ -347,13 +402,6 @@ WHERE i.StatusId = @NewStatusId;";
                 .SetProperty(i => i.EndedAt, i => (i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : now)
                 .SetProperty(i => i.ExceptionMessage, exceptionMessage))
             .ConfigureAwait(false);
-
-        if (rowsAffected == 1)
-        {
-            return;
-        }
-
-        await ThrowAppropriateClaimExceptionAsync(itemId, consumerId).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -546,24 +594,47 @@ COMMIT TRANSACTION;";
     {
         await EnsureCallerCanManageAsync().ConfigureAwait(false);
 
-        var rowsAffected = await _db.QueueItems
+        if (await ReleaseCoreAsync(itemId, consumerId, null).ConfigureAwait(false) == 1)
+        {
+            return;
+        }
+
+        await ThrowAppropriateClaimExceptionAsync(itemId, consumerId).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Steps: check the permission; run the shared release UPDATE with the claim time in the WHERE; true when one row changed, false (nothing changed, no exception) for a stale claim.</remarks>
+    public async Task<bool> ReleaseClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc)
+    {
+        await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        return await ReleaseCoreAsync(itemId, consumerId, claimedAtUtc).ConfigureAwait(false) == 1;
+    }
+
+    /// <summary>The conditional release UPDATE shared by both ReleaseClaimAsync overloads.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="consumerId">The claim holder.</param>
+    /// <param name="claimedAtUtc">When not null, the UPDATE also requires StartedAt to equal it.</param>
+    /// <returns>The rows changed (0 or 1).</returns>
+    /// <remarks>Steps: build the predicate (item, holder, InProgress, queue visible to the tenant, optionally the claim time); run ONE ExecuteUpdateAsync back to New, claim and times cleared, no retry consumed.</remarks>
+    private async Task<int> ReleaseCoreAsync(Guid itemId, Guid consumerId, DateTime? claimedAtUtc)
+    {
+        var query = _db.QueueItems
             .Where(i => i.ItemId == itemId
                      && i.ProcessedByConsumerId == consumerId
                      && i.StatusId == InProgressStatusId
-                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId))
+                     && _db.WorkQueues.Any(q => q.QueueId == i.QueueId));
+        if (claimedAtUtc is { } claimed)
+        {
+            query = query.Where(i => i.StartedAt == claimed);
+        }
+
+        return await query
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(i => i.StatusId, NewStatusId)
                 .SetProperty(i => i.ProcessedByConsumerId, (Guid?)null)
                 .SetProperty(i => i.StartedAt, (DateTime?)null)
                 .SetProperty(i => i.EndedAt, (DateTime?)null))
             .ConfigureAwait(false);
-
-        if (rowsAffected == 1)
-        {
-            return;
-        }
-
-        await ThrowAppropriateClaimExceptionAsync(itemId, consumerId).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

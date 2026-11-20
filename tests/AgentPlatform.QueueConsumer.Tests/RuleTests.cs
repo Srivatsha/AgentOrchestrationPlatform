@@ -20,7 +20,7 @@ public sealed class RuleTests
         new(Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.Parse("22222222-2222-2222-2222-222222222222"), 0, content, reference, 0, Guid.NewGuid(), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null);
 
     private static FinishedItemRun Run(string status, string? output = null, string? category = null, string? detail = null) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), 2, Guid.Parse("33333333-3333-3333-3333-333333333333"), status, output, category, detail);
+        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), 2, Guid.Parse("33333333-3333-3333-3333-333333333333"), status, output, category, detail, DateTime.UtcNow);
 
     /// <summary>The input carries the item block from the item's columns and the payload as a JSON value.</summary>
     [Fact]

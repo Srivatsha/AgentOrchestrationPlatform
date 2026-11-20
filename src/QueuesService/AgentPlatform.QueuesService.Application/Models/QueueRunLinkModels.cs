@@ -16,6 +16,7 @@ namespace AgentPlatform.QueuesService.Application.Models;
 /// <param name="OutputPayloadJson">The recorded run output, if any (for a failing terminal node: Succeeded=false and a summary).</param>
 /// <param name="ErrorCategory">execution.RunOutputs.ErrorCategory, if recorded.</param>
 /// <param name="ErrorDetail">execution.RunOutputs.ErrorDetail, if recorded.</param>
+/// <param name="ClaimedAtUtc">The claim's time (the link's ClaimedAt = the item's StartedAt); every write of the outcome is tied to it.</param>
 public sealed record FinishedItemRun(
     Guid ItemId,
     Guid QueueId,
@@ -28,7 +29,8 @@ public sealed record FinishedItemRun(
     string RunStatus,
     string? OutputPayloadJson,
     string? ErrorCategory,
-    string? ErrorDetail);
+    string? ErrorDetail,
+    DateTime ClaimedAtUtc);
 
 /// <summary>An InProgress queue item whose run is still active and old enough to ask the engine about.</summary>
 /// <param name="RunId">The run.</param>
