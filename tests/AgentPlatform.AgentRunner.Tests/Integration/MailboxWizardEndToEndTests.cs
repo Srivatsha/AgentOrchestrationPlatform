@@ -112,7 +112,7 @@ public sealed class MailboxWizardEndToEndTests
         var engines = new SqlRegisteredEngineSource(TestDatabase.ConnectionString());
         EngineManifestValidator validator = new ConnectorManifestValidator();
         var types = new ConnectionTypeCatalog(new IConnectionTypeRegistration[] { new RestConnectionTypeRegistration(), new MailboxConnectionTypeRegistration() });
-        var baseUrl = new BaseUrlPolicy(false, new HashSet<int> { 443 }, _ => true);
+        var baseUrl = new BaseUrlPolicy(false, true, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
         return new Caller(
             new ConnectionWizardService(new SqlConnectionWizardStore(TestDatabase.ConnectionString()), connections, engines, validator, types, baseUrl, guard, NullLogger<ConnectionWizardService>.Instance),
             new ConnectionApprovalService(new SqlConnectionApprovalStore(TestDatabase.ConnectionString()), connections, engines, validator, baseUrl, guard, NullLogger<ConnectionApprovalService>.Instance, new Audit()));

@@ -10,21 +10,22 @@ namespace AgentPlatform.AgentToolkit.Tests.Manifests;
 /// <summary>Base URL, credential pointer and parameter rules.</summary>
 public sealed class ConnectionRulesTests
 {
-    private static readonly BaseUrlPolicy Policy = new(false, new HashSet<int> { 443 }, host => host == "api.example.test" || host.EndsWith(".example.test", StringComparison.OrdinalIgnoreCase));
+    private static readonly BaseUrlPolicy Policy = new(false, false, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
 
-    /// <summary>C21: each unsafe base URL is refused with its own code.</summary>
+    /// <summary>C21 (reduced 2026-11-20: no host or port list): each unsafe base URL is refused with its own code; metadata, link-local and loopback targets are refused outside Development.</summary>
+    /// <param name="url">The URL.</param>
+    /// <param name="code">The expected refusal code.</param>
     [Theory]
     [InlineData("ftp://api.example.test/", "BASE_URL_SCHEME")]
     [InlineData("https://u:p@api.example.test/", "BASE_URL_USERINFO")]
     [InlineData("https://api.example.test/?a=1", "BASE_URL_QUERY")]
     [InlineData("https://api.example.test/#x", "BASE_URL_FRAGMENT")]
-    [InlineData("https://api.example.test:8080/", "BASE_URL_PORT")]
-    [InlineData("https://10.0.0.1/", "BASE_URL_PRIVATE_ADDRESS")]
     [InlineData("https://[::1]/", "BASE_URL_PRIVATE_ADDRESS")]
     [InlineData("https://169.254.169.254/", "BASE_URL_PRIVATE_ADDRESS")]
     [InlineData("https://127.0.0.1/", "BASE_URL_PRIVATE_ADDRESS")]
+    [InlineData("https://localhost/", "BASE_URL_PRIVATE_ADDRESS")]
+    [InlineData("https://metadata.google.internal/", "BASE_URL_PRIVATE_ADDRESS")]
     [InlineData("http://api.example.test/", "BASE_URL_SCHEME")]
-    [InlineData("https://evil.example.org/", "BASE_URL_HOST_NOT_ALLOWED")]
     [InlineData("api.example.test", "BASE_URL_INVALID")]
     [InlineData("", "BASE_URL_INVALID")]
     public void RefusesUnsafeBaseUrls(string url, string code)
@@ -34,13 +35,29 @@ public sealed class ConnectionRulesTests
         Assert.Equal(code, problem!.Value.Code);
     }
 
-    /// <summary>C21: a good https URL on an allowed host and port passes; http passes only when the platform allows it and the port is listed.</summary>
+    /// <summary>Private and intranet targets, any port and any host are accepted (no list); loopback only when the policy says Development; the platform's own endpoint is refused.</summary>
     [Fact]
-    public void AcceptsAllowedBaseUrls_AndHttpOnlyWhenEnabled()
+    public void AcceptsPrivateIntranetAnyPort_RefusesPlatformEndpoint_LoopbackOnlyInDevelopment()
+    {
+        Assert.Null(BaseUrlRule.Check("https://10.0.0.1/", Policy));
+        Assert.Null(BaseUrlRule.Check("https://192.168.5.5:8443/v1", Policy));
+        Assert.Null(BaseUrlRule.Check("https://intranet-erp/", Policy));
+        Assert.Null(BaseUrlRule.Check("https://evil.example.org:8080/", Policy));
+        var development = new BaseUrlPolicy(true, true, new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(new[] { "localhost:5000" }));
+        Assert.Null(BaseUrlRule.Check("http://localhost:8080/", development));
+        Assert.Null(BaseUrlRule.Check("http://127.0.0.1:8080/", development));
+        Assert.Equal("BASE_URL_PLATFORM_ENDPOINT", BaseUrlRule.Check("http://localhost:5000/", development)!.Value.Code);
+        Assert.Equal("BASE_URL_PLATFORM_ENDPOINT", BaseUrlRule.Check("http://127.0.0.1:5000/", development)!.Value.Code);
+        Assert.Equal("BASE_URL_PRIVATE_ADDRESS", BaseUrlRule.Check("http://169.254.169.254/", development)!.Value.Code);
+    }
+
+    /// <summary>C21: a good https URL passes; http passes only when the platform allows it.</summary>
+    [Fact]
+    public void AcceptsHttps_AndHttpOnlyWhenEnabled()
     {
         Assert.Null(BaseUrlRule.Check("https://api.example.test/v1/", Policy));
         Assert.Null(BaseUrlRule.Check("https://eu.example.test", Policy));
-        var insecure = new BaseUrlPolicy(true, new HashSet<int> { 443, 80 }, Policy.IsHostAllowed);
+        var insecure = new BaseUrlPolicy(true, false, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
         Assert.Null(BaseUrlRule.Check("http://api.example.test/", insecure));
     }
 

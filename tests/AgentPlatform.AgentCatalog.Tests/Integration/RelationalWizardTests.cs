@@ -81,7 +81,7 @@ internal static class RelationalWizardSupport
     public const string Server = "db1.example.test";
 
     /// <summary>The operator policy of the Platform API for these tests: one allowed server, Production rules (TLS required).</summary>
-    public static readonly DatabaseTargetPolicy TargetPolicy = new(new RelationalEngineOptions { AllowedServers = new List<string> { Server } }, "Production");
+    public static readonly DatabaseTargetPolicy TargetPolicy = new(new RelationalEngineOptions(), "Production");
 
     /// <summary>Builds the real services for a caller.</summary>
     public static RelActor Act(Guid tenantId, Guid userId, IEnumerable<string> codes, RecordingWizardAudit audit, RecordingRelationalAudit relAudit, bool engineRegistered = true)

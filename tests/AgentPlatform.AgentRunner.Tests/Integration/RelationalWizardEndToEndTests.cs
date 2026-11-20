@@ -95,11 +95,11 @@ public sealed class RelationalWizardEndToEndTests
         var connections = new SqlConnectionStore(TestDatabase.ConnectionString());
         var engines = new Engines();
         EngineManifestValidator validator = new ConnectorManifestValidator();
-        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost" } }, "Development");
+        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Development");
         var checker = new RelationalDetailsChecker(policy);
         var jobs = new SqlRelationalJobStore(TestDatabase.ConnectionString());
         var types = new ConnectionTypeCatalog(new IConnectionTypeRegistration[] { new RestConnectionTypeRegistration(), new SqlServerConnectionTypeRegistration() });
-        var baseUrl = new BaseUrlPolicy(false, new HashSet<int> { 443 }, _ => true);
+        var baseUrl = new BaseUrlPolicy(false, true, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
         var audit = new Audit();
         return new Caller(
             new ConnectionWizardService(new SqlConnectionWizardStore(TestDatabase.ConnectionString()), connections, engines, validator, types, baseUrl, guard, NullLogger<ConnectionWizardService>.Instance, checker, jobs),

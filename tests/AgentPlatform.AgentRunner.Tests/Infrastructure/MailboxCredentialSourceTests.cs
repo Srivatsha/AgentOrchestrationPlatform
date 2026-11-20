@@ -72,7 +72,7 @@ public sealed class MailboxCredentialSourceTests
     public async Task MailboxHostBindingTests_UnlistedServer_NoLeaseNoConnect()
     {
         var broker = new FakeBroker();
-        var hosts = new FakeHosts { Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed) };
+        var hosts = new FakeHosts { Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch) };
         var audit = new Audit();
         var result = await Source(broker, hosts, audit).AcquireAsync(Request(), CancellationToken.None);
         Assert.Null(result.Lease);
@@ -243,7 +243,7 @@ public sealed class MailboxCredentialSourceTests
 
     private sealed class FakeHosts : ICredentialHostPolicy
     {
-        public CredentialHostDecision Decision { get; set; } = CredentialHostDecision.Allowed(Guid.NewGuid());
+        public CredentialHostDecision Decision { get; set; } = CredentialHostDecision.Allowed;
 
         public List<CredentialHostQuery> Queries { get; } = new();
 

@@ -109,7 +109,7 @@ public sealed class BrokerDatabaseLoginSourceTests
 
     private sealed class FakeHosts : ICredentialHostPolicy
     {
-        public CredentialHostDecision Decision { get; set; } = CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed);
+        public CredentialHostDecision Decision { get; set; } = CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch);
 
         public List<CredentialHostQuery> Queries { get; } = new();
 
@@ -163,13 +163,13 @@ public sealed class BrokerDatabaseLoginSourceTests
     {
         targets = new FakeTargets();
         var broker = new FakeBroker();
-        var hosts = new FakeHosts { Decision = listed ? ListedDecision() : CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed) };
+        var hosts = new FakeHosts { Decision = listed ? ListedDecision() : CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch) };
         var audit = new FakeAudit();
         var log = new CapturingLogger<BrokerDatabaseLoginSource>();
         return (new BrokerDatabaseLoginSource(broker, broker, hosts, targets, audit, log), broker, hosts, audit, log);
     }
 
-    private static CredentialHostDecision ListedDecision() => CredentialHostDecision.Allowed(Guid.NewGuid());
+    private static CredentialHostDecision ListedDecision() => CredentialHostDecision.Allowed;
 
     private static DatabaseLoginRequest RunCall(string scope = "db-read", string server = "db1.example.test") =>
         new(Tenant, Guid.NewGuid(), Guid.NewGuid(), new DatabaseLoginPurpose.RunCall(Guid.NewGuid(), "node-1", Guid.NewGuid()), scope, server, 1433);
@@ -433,7 +433,7 @@ public sealed class BrokerDatabaseLoginSourceTests
     public async Task UnboundScope_EveryPurpose_NoLease(string purposeName)
     {
         var (source, broker, hosts, audit, _) = Build(listed: false);
-        hosts.Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted);
+        hosts.Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted);
         var request = purposeName switch
         {
             "RunCall" => RunCall(),

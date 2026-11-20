@@ -1,144 +1,130 @@
 // File: OutboundUrlAllowlistPolicyTests.cs
-// Real-DNS tests of the SSRF policy itself (not just the pure IP classifier) - this is the
-// security-critical component the chunk brief singled out for the hardest review, so it is
-// verified against real name resolution (api.github.com, localhost), not a faked resolver.
+// Tests of the HTTP outbound policy after the owner decision of 2026-11-20 (no host allow-list, no setting): the FIXED PROTECTIONS only. Verified with IP literals and localhost (which resolve
+// without a network): cloud metadata and link-local addresses are refused in every environment, loopback only in Development, the platform's own endpoints are refused, private and intranet
+// addresses are allowed, and a rejection log line never carries the URL's userinfo or query. The pure address matrix lives in CredentialHosts.Tests.FixedProtectionsTests; the classifier
+// wrapper is checked here too.
 
+using System.Net;
 using AgentPlatform.AgentToolkit.Domain.Exceptions;
-using AgentPlatform.AgentToolkit.Infrastructure.Options;
 using AgentPlatform.AgentToolkit.Infrastructure.Security;
 using AgentPlatform.AgentToolkit.Tests.TestDoubles;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace AgentPlatform.AgentToolkit.Tests.Security;
 
-/// <summary>Real-DNS tests of the SSRF allowlist policy — the security-critical component this chunk's brief singled out for the hardest review.</summary>
+/// <summary>Tests of the fixed-protection outbound policy.</summary>
 public sealed class OutboundUrlAllowlistPolicyTests
 {
-    /// <summary>Builds a policy configured with the given allowlist entries.</summary>
-    /// <param name="allowedHosts">The exact hostnames/suffix patterns to allow.</param>
-    /// <returns>A real <see cref="OutboundUrlAllowlistPolicy"/> instance.</returns>
-    private static OutboundUrlAllowlistPolicy BuildPolicy(params string[] allowedHosts) =>
-        new(Options.Create(new AgentToolkitOptions { AllowedHosts = allowedHosts }), NullLogger<OutboundUrlAllowlistPolicy>.Instance);
+    /// <summary>Builds a policy for an environment with optional platform endpoints.</summary>
+    /// <param name="development">True for the Development environment.</param>
+    /// <param name="platformEndpoints">Platform endpoint texts.</param>
+    /// <returns>A real policy.</returns>
+    private static OutboundUrlAllowlistPolicy BuildPolicy(bool development, params string[] platformEndpoints) =>
+        new(NullLogger<OutboundUrlAllowlistPolicy>.Instance, new DefaultNetworkAddressClassifier(development), new PlatformEndpointSet(platformEndpoints), development);
 
-    /// <summary>A public host on the allowlist, resolved via real DNS, is accepted.</summary>
-    [Fact]
-    public async Task ValidateUrlAsync_AllowlistedPublicHost_Succeeds()
-    {
-        var policy = BuildPolicy("api.github.com");
-
-        // Real DNS resolution against a real, stable public host - no exception means success.
-        await policy.ValidateUrlAsync(new Uri("https://api.github.com/zen"), CancellationToken.None);
-    }
-
-    /// <summary>A host not on the configured allowlist is rejected, even though it resolves fine.</summary>
-    [Fact]
-    public async Task ValidateUrlAsync_HostNotOnAllowlist_ThrowsUnauthorizedTarget()
-    {
-        var policy = BuildPolicy("api.github.com");
-
-        await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ValidateUrlAsync(new Uri("https://example.com/"), CancellationToken.None));
-    }
-
-    /// <summary>An empty (unconfigured) allowlist rejects every target — deny-by-default, never "allow everything not explicitly blocked."</summary>
-    [Fact]
-    public async Task ValidateUrlAsync_EmptyAllowlist_RejectsEverything_DenyByDefault()
-    {
-        var policy = BuildPolicy(); // no configured hosts at all
-
-        await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ValidateUrlAsync(new Uri("https://api.github.com/zen"), CancellationToken.None));
-    }
-
-    /// <summary>Any scheme other than http/https is rejected outright, closing off file://, ftp://, and similar schemes some HTTP stacks would otherwise still attempt.</summary>
+    /// <summary>Private and intranet literals are accepted (no list to be on) in every environment.</summary>
+    /// <param name="url">The URL.</param>
     [Theory]
-    [InlineData("ftp://api.github.com/")]
+    [InlineData("https://10.20.30.40/x")]
+    [InlineData("http://192.168.1.10:8080/x")]
+    [InlineData("https://203.0.113.9/x")]
+    public async Task ValidateUrlAsync_PrivateAndPublicLiterals_Succeed(string url)
+    {
+        await BuildPolicy(development: false).ValidateUrlAsync(new Uri(url), CancellationToken.None);
+        await BuildPolicy(development: true).ValidateUrlAsync(new Uri(url), CancellationToken.None);
+    }
+
+    /// <summary>Cloud metadata and link-local targets are refused in Development too.</summary>
+    /// <param name="url">The URL.</param>
+    [Theory]
+    [InlineData("http://169.254.169.254/latest/meta-data/")]
+    [InlineData("http://[fe80::1]/")]
+    [InlineData("http://100.100.100.200/")]
+    [InlineData("http://metadata.google.internal/")]
+    [InlineData("http://0.0.0.0/")]
+    public async Task ValidateUrlAsync_MetadataAndLinkLocal_RefusedInEveryEnvironment(string url)
+    {
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => BuildPolicy(development: false).ValidateUrlAsync(new Uri(url), CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => BuildPolicy(development: true).ValidateUrlAsync(new Uri(url), CancellationToken.None));
+    }
+
+    /// <summary>Loopback (the literal, the name and the IPv6 form) is refused outside Development and allowed in it.</summary>
+    /// <param name="url">The URL.</param>
+    [Theory]
+    [InlineData("http://127.0.0.1:9999/")]
+    [InlineData("http://localhost:9999/")]
+    [InlineData("http://[::1]:9999/")]
+    public async Task ValidateUrlAsync_Loopback_OnlyInDevelopment(string url)
+    {
+        var refused = await Assert.ThrowsAsync<UnauthorizedTargetException>(() => BuildPolicy(development: false).ValidateUrlAsync(new Uri(url), CancellationToken.None));
+        Assert.Equal(TargetRejectionReason.PrivateAddress, refused.Reason);
+        await BuildPolicy(development: true).ValidateUrlAsync(new Uri(url), CancellationToken.None);
+    }
+
+    /// <summary>The platform's own endpoints are refused even in Development (host and port, every loopback spelling); another port on the same host is not the endpoint.</summary>
+    [Fact]
+    public async Task ValidateUrlAsync_PlatformEndpoint_Refused()
+    {
+        var policy = BuildPolicy(development: true, "localhost:5000");
+
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => policy.ValidateUrlAsync(new Uri("http://localhost:5000/api"), CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => policy.ValidateUrlAsync(new Uri("http://127.0.0.1:5000/api"), CancellationToken.None));
+        await policy.ValidateUrlAsync(new Uri("http://localhost:5001/api"), CancellationToken.None);
+    }
+
+    /// <summary>Any scheme other than http/https is rejected outright.</summary>
+    /// <param name="url">The URL.</param>
+    [Theory]
+    [InlineData("ftp://10.0.0.5/")]
     [InlineData("file:///etc/passwd")]
-    public async Task ValidateUrlAsync_DisallowedScheme_ThrowsUnauthorizedTarget(string url)
-    {
-        var policy = BuildPolicy("api.github.com");
+    public async Task ValidateUrlAsync_DisallowedScheme_ThrowsUnauthorizedTarget(string url) =>
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => BuildPolicy(development: true).ValidateUrlAsync(new Uri(url), CancellationToken.None));
 
-        await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ValidateUrlAsync(new Uri(url), CancellationToken.None));
+    /// <summary>A URL carrying embedded userinfo is rejected.</summary>
+    [Fact]
+    public async Task ValidateUrlAsync_EmbeddedUserInfo_ThrowsUnauthorizedTarget() =>
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => BuildPolicy(development: true).ValidateUrlAsync(new Uri("https://user:pass@10.0.0.5/"), CancellationToken.None));
+
+    /// <summary>The last-mile method returns an allowed address for a private literal, refuses a metadata literal, a platform endpoint and an unresolvable name.</summary>
+    [Fact]
+    public async Task ResolveValidatedAddressAsync_LastMileRules()
+    {
+        var policy = BuildPolicy(development: false, "10.9.9.9:8443");
+
+        Assert.Equal(IPAddress.Parse("10.1.2.3"), await policy.ResolveValidatedAddressAsync("10.1.2.3", 443, CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => policy.ResolveValidatedAddressAsync("169.254.169.254", 80, CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => policy.ResolveValidatedAddressAsync("10.9.9.9", 8443, CancellationToken.None));
+        Assert.Equal(IPAddress.Parse("10.9.9.9"), await policy.ResolveValidatedAddressAsync("10.9.9.9", 443, CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => policy.ResolveValidatedAddressAsync("this-host-does-not-exist.invalid", 443, CancellationToken.None));
     }
 
-    /// <summary>A URL carrying embedded userinfo (user:pass@host) is rejected, closing off a classic trick for confusing a naive host check.</summary>
+    /// <summary>The default classifier is the fixed protections: metadata always, loopback only in Development, private allowed.</summary>
     [Fact]
-    public async Task ValidateUrlAsync_EmbeddedUserInfo_ThrowsUnauthorizedTarget()
+    public void DefaultClassifier_IsTheFixedProtections()
     {
-        var policy = BuildPolicy("api.github.com");
-
-        await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ValidateUrlAsync(new Uri("https://user:pass@api.github.com/"), CancellationToken.None));
-    }
-
-    /// <summary>The single most important SSRF regression case: allowlisting "localhost" by name must not grant access to loopback — IP classification is independent of the name allowlist.</summary>
-    [Fact]
-    public async Task ValidateUrlAsync_LoopbackHostAllowlistedByName_StillThrowsUnauthorizedTarget()
-    {
-        // The single most important SSRF regression case: an operator allowlisting "localhost"
-        // by name (an easy misconfiguration) must NOT grant access to loopback - the IP
-        // classification check is independent of, and cannot be overridden by, the name allowlist.
-        var policy = BuildPolicy("localhost");
-
-        await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ValidateUrlAsync(new Uri("http://localhost:9999/"), CancellationToken.None));
-    }
-
-    /// <summary>The last-mile resolution method returns a real, public IP address for an allowlisted public host.</summary>
-    [Fact]
-    public async Task ResolveValidatedAddressAsync_AllowlistedPublicHost_ReturnsAPublicAddress()
-    {
-        var policy = BuildPolicy("api.github.com");
-
-        var address = await policy.ResolveValidatedAddressAsync("api.github.com", CancellationToken.None);
-
-        Assert.False(PrivateNetworkClassifier.IsPrivateOrReserved(address));
-    }
-
-    /// <summary>The last-mile resolution method independently enforces the allowlist too — it must not rely on a caller having already checked it.</summary>
-    [Fact]
-    public async Task ResolveValidatedAddressAsync_HostNotOnAllowlist_ThrowsUnauthorizedTarget()
-    {
-        var policy = BuildPolicy("api.github.com");
-
-        await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ResolveValidatedAddressAsync("example.com", CancellationToken.None));
-    }
-
-    /// <summary>A host that fails DNS resolution entirely is rejected with a clear reason, not an unhandled exception.</summary>
-    [Fact]
-    public async Task ResolveValidatedAddressAsync_UnresolvableHost_ThrowsUnauthorizedTarget()
-    {
-        var policy = BuildPolicy("this-host-does-not-exist.invalid");
-
-        await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ResolveValidatedAddressAsync("this-host-does-not-exist.invalid", CancellationToken.None));
+        var production = new DefaultNetworkAddressClassifier(false);
+        var development = new DefaultNetworkAddressClassifier(true);
+        Assert.True(production.IsPrivateOrReserved(IPAddress.Parse("169.254.169.254")));
+        Assert.True(development.IsPrivateOrReserved(IPAddress.Parse("169.254.169.254")));
+        Assert.True(production.IsPrivateOrReserved(IPAddress.Loopback));
+        Assert.False(development.IsPrivateOrReserved(IPAddress.Loopback));
+        Assert.False(production.IsPrivateOrReserved(IPAddress.Parse("10.0.0.1")));
+        Assert.False(production.IsPrivateOrReserved(IPAddress.Parse("8.8.8.8")));
     }
 
     /// <summary>
-    /// Regression test for the security-agent review's blocking finding: a URL carrying embedded
-    /// userinfo credentials must never have those credentials appear in the rejection log line —
-    /// only the bare host may be logged. Failing this proves the exact secret-leakage bug that
-    /// shipped before the fix (Reject() was passed <c>targetUrl.ToString()</c> instead of
-    /// <c>targetUrl.Host</c>).
+    /// A URL carrying embedded userinfo credentials must never have those credentials appear in the rejection log line, only the bare host.
     /// </summary>
     [Fact]
     public async Task ValidateUrlAsync_EmbeddedUserInfo_NeverLogsTheCredentialsOrFullUrl()
     {
         var capturingLogger = new CapturingLogger<OutboundUrlAllowlistPolicy>();
-        var policy = new OutboundUrlAllowlistPolicy(
-            Options.Create(new AgentToolkitOptions { AllowedHosts = new[] { "api.github.com" } }),
-            capturingLogger);
+        var policy = new OutboundUrlAllowlistPolicy(capturingLogger, new DefaultNetworkAddressClassifier(false), PlatformEndpointSet.Empty, false);
 
-        // A distinctive, unmistakably-secret-looking username/password pair - distinct from any
-        // word that could plausibly appear in the policy's own static reason text (which does
-        // describe the generic shape "user:pass@host" in its wording), so this assertion can
-        // only pass if the actual injected credentials never reach the log.
         await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ValidateUrlAsync(new Uri("https://attacker-svc-83f1:supersecretpassword-XYZ9@api.github.com/"), CancellationToken.None));
+            () => policy.ValidateUrlAsync(new Uri("https://attacker-svc-83f1:supersecretpassword-XYZ9@10.0.0.5/"), CancellationToken.None));
 
         Assert.NotEmpty(capturingLogger.Messages);
         foreach (var message in capturingLogger.Messages)
@@ -148,21 +134,15 @@ public sealed class OutboundUrlAllowlistPolicyTests
         }
     }
 
-    /// <summary>
-    /// The same regression, for the allowlist-rejection path specifically (the most common real
-    /// rejection case, not just the attacker-crafted userinfo case): a rejected URL's query
-    /// string (which may carry API keys/tokens) must never appear in the log.
-    /// </summary>
+    /// <summary>A rejected URL's query string (which may carry API keys or tokens) never appears in the log.</summary>
     [Fact]
-    public async Task ValidateUrlAsync_HostNotOnAllowlist_NeverLogsQueryStringContent()
+    public async Task ValidateUrlAsync_RefusedTarget_NeverLogsQueryStringContent()
     {
         var capturingLogger = new CapturingLogger<OutboundUrlAllowlistPolicy>();
-        var policy = new OutboundUrlAllowlistPolicy(
-            Options.Create(new AgentToolkitOptions { AllowedHosts = new[] { "api.github.com" } }),
-            capturingLogger);
+        var policy = new OutboundUrlAllowlistPolicy(capturingLogger, new DefaultNetworkAddressClassifier(false), PlatformEndpointSet.Empty, false);
 
         await Assert.ThrowsAsync<UnauthorizedTargetException>(
-            () => policy.ValidateUrlAsync(new Uri("https://not-allowlisted.example.com/path?api_key=super-secret-token"), CancellationToken.None));
+            () => policy.ValidateUrlAsync(new Uri("http://169.254.169.254/path?api_key=super-secret-token"), CancellationToken.None));
 
         Assert.NotEmpty(capturingLogger.Messages);
         foreach (var message in capturingLogger.Messages)

@@ -281,7 +281,7 @@ public sealed class RuntimeHarness
         Registration = new BrowserEngineRegistration(Engine, Options, name => environment is not null && environment.TryGetValue(name, out var value) ? value : null, factory.CreateLogger<BrowserEngineRegistration>());
         Runtime = new BrowserToolRuntime(
             Catalog, Catalog, Attribution, Sessions, Registration, Evidence, Sink, Options, new BrowserEnvironment("Test"),
-            new BrowserOperatorHosts(new[] { "allowed.test", "other.test", ".sub.test" }), auditSeam, factory.CreateLogger<BrowserToolRuntime>(), Leaser, DeliveryAudit, Uploads);
+            AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty, auditSeam, factory.CreateLogger<BrowserToolRuntime>(), Leaser, DeliveryAudit, Uploads);
     }
 
     /// <summary>The options.</summary>

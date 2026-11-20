@@ -135,7 +135,7 @@ public sealed class ConnectorHostBindingRuntimeTests
         {
             Asked++;
             Hosts.Add(query.Host.Display);
-            return Task.FromResult(Asked <= _allowFirst ? CredentialHostDecision.Allowed(Guid.NewGuid()) : CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed));
+            return Task.FromResult(Asked <= _allowFirst ? CredentialHostDecision.Allowed : CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch));
         }
     }
 

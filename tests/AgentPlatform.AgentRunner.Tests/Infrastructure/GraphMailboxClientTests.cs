@@ -65,7 +65,7 @@ public sealed class GraphMailboxClientTests
     public void DisabledByDefault()
     {
         var options = new EmailIntakeOptions();
-        Assert.False(new GraphMailboxClientFactory(options, new MailboxTargetPolicy(options, "Development", _ => true)).Supports(MailboxProtocols.Graph));
+        Assert.False(new GraphMailboxClientFactory(options, new MailboxTargetPolicy(options, "Development")).Supports(MailboxProtocols.Graph));
     }
 
     private static Task<IMailboxClient> ConnectAsync(GraphStub stub)
@@ -75,7 +75,7 @@ public sealed class GraphMailboxClientTests
         options.Graph.BaseUrl = stub.BaseUrl + "v1.0";
         options.Graph.AuthorityUrl = stub.BaseUrl + "authority";
         options.Development.AllowLoopback = true;
-        var factory = new GraphMailboxClientFactory(options, new MailboxTargetPolicy(options, "Development", _ => true));
+        var factory = new GraphMailboxClientFactory(options, new MailboxTargetPolicy(options, "Development"));
         var credential = new MailboxCredential(new Dictionary<string, string> { ["tenantId"] = "contoso.example", ["clientId"] = "client", ["clientSecret"] = "Graph-MARKER-secret" });
         return factory.ConnectAsync(new MailboxTarget(MailboxProtocols.Graph, null, 443, null, Mailbox), credential, CancellationToken.None);
     }

@@ -19,7 +19,7 @@ namespace AgentPlatform.AgentToolkit.Tests.Definitions;
 /// <summary>Proposal builder, sample URL rule and import URL rule.</summary>
 public sealed class SampleRequestProposalBuilderTests
 {
-    private static readonly BaseUrlPolicy Policy = new(false, new HashSet<int> { 443 }, host => host == "api.example.test" || host == "specs.example.test");
+    private static readonly BaseUrlPolicy Policy = new(false, false, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
 
     /// <summary>Builds a proposal from a response body and returns it as JSON for assertions.</summary>
     private static JsonElement Build(string path, string body, string contentType = "application/json", bool truncated = false, string[]? scrub = null, string method = "GET") =>

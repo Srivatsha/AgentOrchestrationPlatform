@@ -12,7 +12,7 @@ namespace AgentPlatform.BrowserEngine.Tests.Unit;
 /// <summary>Normalisation, classification and policy decisions.</summary>
 public sealed class OutboundPolicyTests
 {
-    private static readonly BrowserAddressClassifier Classifier = new(address => new DefaultNetworkAddressClassifier().IsPrivateOrReserved(address));
+    private static readonly BrowserAddressClassifier Classifier = new(address => new DefaultNetworkAddressClassifier(false).IsPrivateOrReserved(address));
 
     /// <summary>BE-C08: IP-like hosts in any encoding are addresses, never names; look-alikes and trailing dots are normalised; garbage is invalid.</summary>
     [Theory]
@@ -83,34 +83,37 @@ public sealed class OutboundPolicyTests
     [InlineData("192.88.99.1")]
     [InlineData("127.0.0.1")]
     [InlineData("::1")]
-    [InlineData("10.0.0.5")]
-    [InlineData("172.16.0.1")]
-    [InlineData("192.168.1.1")]
     [InlineData("::ffff:127.0.0.1")]
     public void RefusesReservedAndEmbedded(string address) => Assert.True(Classifier.IsPrivateOrReserved(IPAddress.Parse(address)), address);
 
-    /// <summary>BE-C07: public IPv4 and IPv6 addresses (and a public one embedded in NAT64 or 6to4) are allowed.</summary>
+    /// <summary>BE-C07 (owner decision 2026-11-20): public AND private/intranet IPv4 and IPv6 addresses (and one embedded in NAT64 or 6to4) are allowed; only the fixed protections refuse.</summary>
     [Theory]
     [InlineData("93.184.216.34")]
     [InlineData("2606:2800:220:1::")]
     [InlineData("64:ff9b::5db8:d822")]
     [InlineData("2002:5db8:d822::1")]
-    public void AllowsPublic(string address) => Assert.False(Classifier.IsPrivateOrReserved(IPAddress.Parse(address)), address);
+    [InlineData("10.0.0.5")]
+    [InlineData("172.16.0.1")]
+    [InlineData("192.168.1.1")]
+    [InlineData("fc00::1")]
+    public void AllowsPublicAndPrivate(string address) => Assert.False(Classifier.IsPrivateOrReserved(IPAddress.Parse(address)), address);
 
-    /// <summary>Builds an egress policy for the policy tests.</summary>
-    private static BrowserEgressPolicy Policy(bool plain = false, int[]? ports = null, string[]? connection = null, string[]? @operator = null) =>
-        new(connection ?? new[] { "app.example.com", ".cdn.example.com" }, @operator ?? new[] { "app.example.com", ".cdn.example.com", "other.example.com" }, ports ?? new[] { 443 }, plain);
+    /// <summary>Builds an egress policy for the policy tests (no host lists exist: scheme, port, fixed protections and platform endpoints only).</summary>
+    private static BrowserEgressPolicy Policy(bool plain = false, int[]? ports = null, bool development = false, params string[] platformEndpoints) =>
+        new(ports ?? new[] { 443 }, plain, development, new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(platformEndpoints));
 
-    /// <summary>BE-C05: scheme, port, exact and suffix matching, wildcards, IP literals, both lists, and production refusing http.</summary>
+    /// <summary>BE-C05 (reduced): scheme, port, any ordinary host (no list), metadata and loopback refusals, address literals under the fixed rules, and production refusing http.</summary>
+    /// <param name="scheme">The scheme.</param>
+    /// <param name="host">The host.</param>
+    /// <param name="port">The port.</param>
+    /// <param name="allowed">Whether the request is allowed.</param>
+    /// <param name="reason">The refusal code.</param>
     [Theory]
     [InlineData("https", "app.example.com", 443, true, "")]
     [InlineData("https", "APP.example.com.", 443, true, "")]
-    [InlineData("https", "a.cdn.example.com", 443, true, "")]
-    [InlineData("https", "a.b.cdn.example.com", 443, true, "")]
-    [InlineData("https", "cdn.example.com", 443, false, "HOST_NOT_ALLOWED")]
-    [InlineData("https", "evil-cdn.example.com", 443, false, "HOST_NOT_ALLOWED")]
-    [InlineData("https", "other.example.com", 443, false, "HOST_NOT_ALLOWED")]
-    [InlineData("https", "app.example.com.evil.com", 443, false, "HOST_NOT_ALLOWED")]
+    [InlineData("https", "any.other-host.example.org", 443, true, "")]
+    [InlineData("https", "intranet-portal", 443, true, "")]
+    [InlineData("https", "10.0.0.5", 443, true, "")]
     [InlineData("https", "app.example.com", 22, false, "PORT")]
     [InlineData("https", "app.example.com", 25, false, "PORT")]
     [InlineData("https", "app.example.com", 1433, false, "PORT")]
@@ -122,6 +125,9 @@ public sealed class OutboundPolicyTests
     [InlineData("https", "127.0.0.1", 443, false, "IP_LITERAL")]
     [InlineData("https", "2130706433", 443, false, "IP_LITERAL")]
     [InlineData("https", "[::1]", 443, false, "IP_LITERAL")]
+    [InlineData("https", "169.254.169.254", 443, false, "IP_LITERAL")]
+    [InlineData("https", "localhost", 443, false, "HOST_NOT_ALLOWED")]
+    [InlineData("https", "metadata.google.internal", 443, false, "HOST_NOT_ALLOWED")]
     [InlineData("https", "", 443, false, "HOST_INVALID")]
     [InlineData("wss", "app.example.com", 443, true, "")]
     public void EgressPolicyDecisions(string scheme, string host, int port, bool allowed, string reason)
@@ -134,6 +140,19 @@ public sealed class OutboundPolicyTests
         }
     }
 
+    /// <summary>Loopback is allowed only in Development (D3); the platform's own endpoints are refused in every environment, in every loopback spelling.</summary>
+    [Fact]
+    public void LoopbackOnlyInDevelopment_PlatformEndpointsAlwaysRefused()
+    {
+        var development = Policy(plain: true, ports: new[] { 443, 7801, 5000 }, development: true, platformEndpoints: "localhost:5000");
+        Assert.True(development.Decide("http", "localhost", 7801).Allowed);
+        Assert.True(development.Decide("http", "127.0.0.1", 7801).Allowed);
+        Assert.Equal("PLATFORM_ENDPOINT", development.Decide("http", "localhost", 5000).Reason);
+        Assert.Equal("PLATFORM_ENDPOINT", development.Decide("http", "127.0.0.1", 5000).Reason);
+        Assert.False(Policy(plain: true, ports: new[] { 7801 }, development: false).Decide("http", "localhost", 7801).Allowed);
+        Assert.Equal("PLATFORM_ENDPOINT", Policy(platformEndpoints: "broker.corp.example:443").Decide("https", "broker.corp.example", 443).Reason);
+    }
+
     /// <summary>BE-C05: plain http and ws are allowed only when the environment says so, and then only on an allowed port.</summary>
     [Fact]
     public void PlainHttpOnlyInDevelopmentAndTest()
@@ -144,24 +163,12 @@ public sealed class OutboundPolicyTests
         Assert.Equal("SCHEME", Policy(plain: false, ports: new[] { 443, 80 }).Decide("http", "app.example.com", 80).Reason);
     }
 
-    /// <summary>BE-C05: a star entry never matches, an address entry never matches, and an empty list refuses everything.</summary>
-    [Fact]
-    public void WildcardsAddressesAndEmptyListsNeverMatch()
-    {
-        var star = Policy(connection: new[] { "*", "*.example.com", "app.*" }, @operator: new[] { "*", "app.example.com" });
-        Assert.False(star.Decide("https", "app.example.com", 443).Allowed);
-        var address = Policy(connection: new[] { "127.0.0.1", "app.example.com" }, @operator: new[] { "127.0.0.1", "app.example.com" });
-        Assert.Equal("IP_LITERAL", address.Decide("https", "127.0.0.1", 443).Reason);
-        Assert.False(Policy(connection: Array.Empty<string>()).Decide("https", "app.example.com", 443).Allowed);
-        Assert.False(Policy(@operator: Array.Empty<string>()).Decide("https", "app.example.com", 443).Allowed);
-    }
-
-    /// <summary>BE-C12: navigation targets are absolute http(s) URLs on allowed hosts with no userinfo; schemes like file, data, chrome, view-source, javascript and ftp are refused.</summary>
+    /// <summary>BE-C12: navigation targets are absolute http(s) URLs that pass the egress rules with no userinfo; schemes like file, data, chrome, view-source, javascript and ftp are refused.</summary>
     [Theory]
     [InlineData("https://app.example.com/page", true)]
     [InlineData("https://app.example.com:443/page?x=1#f", true)]
     [InlineData("http://app.example.com/page", false)]
-    [InlineData("https://other.example.com/", false)]
+    [InlineData("https://other.example.com/", true)]
     [InlineData("file:///C:/Windows/win.ini", false)]
     [InlineData("data:text/html,<p>x</p>", false)]
     [InlineData("chrome://settings", false)]
@@ -183,6 +190,7 @@ public sealed class OutboundPolicyTests
     [InlineData("data:text/html,x", false)]
     [InlineData("blob:https://app.example.com/1", false)]
     [InlineData("chrome-error://chromewebdata/", false)]
-    [InlineData("https://evil.com/", false)]
+    [InlineData("https://evil.com/", true)]
+    [InlineData("https://169.254.169.254/", false)]
     public void PageUrlAfterNavigation(string url, bool acceptable) => Assert.Equal(acceptable, BrowserNavigationRules.IsAcceptablePageUrl(url, Policy()));
 }

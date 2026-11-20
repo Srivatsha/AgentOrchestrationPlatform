@@ -114,7 +114,7 @@ public sealed class EndToEndPathTests
         var (maker, checker, author, approver) = (await UserAsync(), await UserAsync(), await UserAsync(), await UserAsync());
 
         var limits = new AgentCatalogLimits();
-        var policy = new BaseUrlPolicy(true, new HashSet<int> { 7801 }, host => host == "allowed.test");
+        var policy = new BaseUrlPolicy(true, true, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
         IConnectorDefinitionService Definitions(Guid user, params string[] codes) =>
             new ConnectorDefinitionService(new SqlConnectorDefinitionStore(connectionString), new SqlRegisteredEngineSource(connectionString), new ConnectorManifestValidator(), new ConnectorImporter(), Guard(tenant, user, codes), NullLogger<ConnectorDefinitionService>.Instance);
         IConnectionService Connections(Guid user, params string[] codes) =>
@@ -165,7 +165,7 @@ public sealed class EndToEndPathTests
         var registration = new BrowserEngineRegistration(_fixture.Engine!, harness.Options, _ => null, factory.CreateLogger<BrowserEngineRegistration>());
         var runtime = new BrowserToolRuntime(
             new SqlConnectorDefinitionStore(connectionString), new SqlConnectionStore(connectionString), new FakeAttribution(), harness.Service, registration, evidence, sink, harness.Options, new BrowserEnvironment("Test"),
-            new BrowserOperatorHosts(new[] { "allowed.test", "other.test" }), harness.Audit, factory.CreateLogger<BrowserToolRuntime>(), leaser, deliveries);
+            AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty, harness.Audit, factory.CreateLogger<BrowserToolRuntime>(), leaser, deliveries);
         var run = Guid.NewGuid();
         BrowserToolCall Call(ToolVersionDefinition v, string arguments) =>
             new(tenant, run, "node-1", v.ToolVersionId, v.EffectiveOperationKey!, v.ConnectorDefinitionVersionId, v.ConnectionId, v.CredentialTargetType, v.CredentialScopeName, v.FixedParametersJson, arguments, v.MaxRecordsPerCall);
