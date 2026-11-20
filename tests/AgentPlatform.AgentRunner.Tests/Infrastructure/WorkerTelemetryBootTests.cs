@@ -1,14 +1,15 @@
 // File: WorkerTelemetryBootTests.cs
 // build-opentelemetry: the Agent Runner Worker host composes and builds with no OTLP endpoint configured, whether the exporter is unset,
 // Null, File, or Otlp without an endpoint, and the SDK providers behind its one AddPlatformTelemetry call exist. The composition is the
-// Worker's own Program.cs sequence (generic host builder, AddPlatformTelemetry, AddAgentRunnerInfrastructureCore,
-// AddAgentRunnerWorkerHost); the host is built but not started, so no task hub work is claimed. (The replay tests additionally start the
+// Worker's own Program.cs sequence (generic host builder, AddPlatformTelemetry, AddPlatformAuditing, AddAgentRunnerInfrastructureCore,
+// AddAgentRunnerWorkerHost, AddRunnerAuditing; the audit port is required since build-platform-audit PA-F15); the host is built but not started, so no task hub work is claimed. (The replay tests additionally start the
 // real Worker executable with no Observability settings at all, which proves the process itself boots.)
 
 namespace AgentPlatform.AgentRunner.Tests.Infrastructure;
 
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
+using AgentPlatform.Audit.Infrastructure;
 using AgentPlatform.Observability.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,8 +37,10 @@ public sealed class WorkerTelemetryBootTests
         }
 
         builder.Services.AddPlatformTelemetry(builder.Configuration);
+        builder.Services.AddPlatformAuditing(builder.Configuration, "AgentRunner", "agent-runner-worker");
         builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration);
         builder.Services.AddAgentRunnerWorkerHost();
+        builder.Services.AddRunnerAuditing();
 
         using var host = builder.Build();
 
@@ -63,8 +66,10 @@ public sealed class WorkerTelemetryBootTests
         builder.Configuration["Observability:CaptureContent"] = "true";
         capture.Attach(builder.Services);
         builder.Services.AddPlatformTelemetry(builder.Configuration);
+        builder.Services.AddPlatformAuditing(builder.Configuration, "AgentRunner", "agent-runner-worker");
         builder.Services.AddAgentRunnerInfrastructureCore(builder.Configuration);
         builder.Services.AddAgentRunnerWorkerHost();
+        builder.Services.AddRunnerAuditing();
 
         using var host = builder.Build();
         // Start only the telemetry diagnostics: the real task hub worker is not started (no task hub work is claimed).

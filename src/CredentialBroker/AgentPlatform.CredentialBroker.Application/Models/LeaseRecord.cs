@@ -18,7 +18,9 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// <param name="ExpiresAt">The effective expiry: min(vault grant, requested TTL, Broker maximum). The reaper revokes unrevoked records past it.</param>
 /// <param name="RevokedAt">When the lease was revoked, or null while it is outstanding.</param>
 /// <param name="ConnectionTestId">The connection test a probe lease was issued for; null for a run lease.</param>
-/// <param name="RelationalJobId">The relational Test or Introspection job a probe lease was issued for (build-connection-wizard W31); null otherwise. Exactly one of RunId, ConnectionTestId and RelationalJobId is set.</param>
+/// <param name="RelationalJobId">The relational Test or Introspection job a probe lease was issued for (build-connection-wizard W31); null otherwise. Exactly one of RunId, ConnectionTestId, RelationalJobId, IntakeCycleId and MailboxJobId is set.</param>
+/// <param name="IntakeCycleId">The email intake cycle a probe lease was issued for (build-email-intake); null otherwise.</param>
+/// <param name="MailboxJobId">The mailbox Test or Discover job a probe lease was issued for (build-email-intake); null otherwise.</param>
 /// <param name="ReapAttempts">How many sweeps failed to close this record (CC-F05); used to order the reaper's batch and back off a record that keeps failing.</param>
 public sealed record LeaseRecord(
     Guid LeaseId,
@@ -32,4 +34,6 @@ public sealed record LeaseRecord(
     DateTimeOffset? RevokedAt,
     Guid? ConnectionTestId = null,
     int ReapAttempts = 0,
-    Guid? RelationalJobId = null);
+    Guid? RelationalJobId = null,
+    Guid? IntakeCycleId = null,
+    Guid? MailboxJobId = null);

@@ -26,11 +26,12 @@ export interface DerivedType {
 export function deriveType(engine: string | null | undefined, provider: string | null | undefined): DerivedType {
   if (engine === 'HttpApi') return { typeKey: 'rest-api', name: 'REST API', iconKey: 'rest-api' };
   if (engine === 'Relational' && /sql.?server|mssql/i.test(provider ?? '')) return { typeKey: 'sql-server', name: 'SQL Server', iconKey: 'sql-server' };
+  if (engine === 'Mailbox') return { typeKey: 'mailbox', name: 'Mailbox (email)', iconKey: 'mailbox' };
   return { typeKey: engine ?? 'unknown', name: engine ? `${engine}${provider && provider !== 'generic' ? ` (${provider})` : ''}` : 'Unknown', iconKey: 'generic' };
 }
 
 /** The display names of the type keys the Console knows. */
-const KEY_NAMES: Record<string, string> = { 'rest-api': 'REST API', 'sql-server': 'SQL Server' };
+const KEY_NAMES: Record<string, string> = { 'rest-api': 'REST API', 'sql-server': 'SQL Server', mailbox: 'Mailbox (email)' };
 
 /**
  * The type for a server-supplied type key.

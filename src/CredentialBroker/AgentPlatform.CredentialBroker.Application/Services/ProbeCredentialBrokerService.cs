@@ -16,7 +16,9 @@
 //   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease and issues nothing. A denial's
 //     audit write is best effort (the denial is returned regardless).
 //   - Bounded: the TTL is fixed at ProbeMaxTtl (never above MaxTtl, no caller input); one unrevoked lease per test and per job (filtered unique indexes back the checks); a per-tenant hourly probe cap;
-//     and probe leases count towards the tenant's hourly lease quota together with run grants.
+//     and probe leases count towards the tenant's hourly lease quota together with run grants. EI-R06: an email intake CYCLE lease has its own per-tenant hourly cap
+//     (IntakeCycleMaxPerTenantPerHour) and is counted neither in the probe cap nor in the quota, so polling intakes and wizard tests cannot starve each other.
+//   - EI-R01: a relational job, an intake cycle and a mailbox job lease carry the approved destination (server and port the host decision was made on).
 //   - security.CredentialAuditLog is NOT written for a probe: its RunId is a NOT NULL foreign key and a probe has no run. The platform audit (audit.AuditEvents, no foreign key) is the record:
 //     broker.probe.granted / denied / failed with the connectionTestId or relationalJobId attribute and RunId NULL.
 //   - The secret value never leaves this class except inside the returned lease; nothing here logs or audits a value.
@@ -37,6 +39,12 @@ using Microsoft.Extensions.Logging;
 /// <summary>Issues probe leases for claimed connection tests and claimed relational jobs.</summary>
 public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 {
+    /// <summary>The ceiling of an intake cycle lease (EI-C05): 10 minutes whatever the configuration says.</summary>
+    public static readonly TimeSpan IntakeCycleTtlCeiling = TimeSpan.FromMinutes(10);
+
+    /// <summary>A cycle row older than this cannot get a lease (EI-C05).</summary>
+    public static readonly TimeSpan IntakeCycleMaxAge = TimeSpan.FromMinutes(2);
+
     private const string RunningStatus = "Running";
 
     private readonly IProbeTestReader _tests;
@@ -49,6 +57,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ProbeCredentialBrokerService> _logger;
     private readonly IProbeRelationalJobReader? _relationalJobs;
+    private readonly IProbeIntakeReader? _intakes;
 
     /// <summary>Creates the service.</summary>
     /// <param name="tests">Reads the claimed test row and its revision's credential pointer and base URL.</param>
@@ -71,7 +80,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         CredentialBrokerPolicyOptions options,
         TimeProvider timeProvider,
         ILogger<ProbeCredentialBrokerService> logger,
-        IProbeRelationalJobReader? relationalJobs = null)
+        IProbeRelationalJobReader? relationalJobs = null,
+        IProbeIntakeReader? intakes = null)
     {
         _tests = tests;
         _hostPolicy = hostPolicy;
@@ -83,6 +93,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         _timeProvider = timeProvider;
         _logger = logger;
         _relationalJobs = relationalJobs;
+        _intakes = intakes;
     }
 
     /// <inheritdoc/>
@@ -96,13 +107,18 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var tenant = request.Caller.TenantId;
-        if ((request.ConnectionTestId is null) == (request.RelationalJobId is null) || request.ConnectionTestId == Guid.Empty || request.RelationalJobId == Guid.Empty)
+        var owners = new[] { request.ConnectionTestId, request.RelationalJobId, request.IntakeCycleId, request.MailboxJobId };
+        if (owners.Count(o => o is not null) != 1 || owners.Any(o => o == Guid.Empty))
         {
             await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, "InvalidRequest", null)).ConfigureAwait(false);
             throw new ArgumentException("A probe request names exactly one connection test or one relational job.", nameof(request));
         }
 
-        var subject = request.RelationalJobId is { } jobId
+        var subject = request.IntakeCycleId is { } cycleId
+            ? await ResolveIntakeAsync(request, cycleId, isJob: false, started).ConfigureAwait(false)
+            : request.MailboxJobId is { } mailboxJobId
+            ? await ResolveIntakeAsync(request, mailboxJobId, isJob: true, started).ConfigureAwait(false)
+            : request.RelationalJobId is { } jobId
             ? await ResolveRelationalJobAsync(request, jobId, started).ConfigureAwait(false)
             : await ResolveTestAsync(request, request.ConnectionTestId!.Value, started).ConfigureAwait(false);
 
@@ -116,7 +132,11 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         }
 
         // 2. One unrevoked lease per owner; the per-tenant probe cap; the tenant's hourly lease quota (run grants plus probe leases).
-        var outstanding = subject.RelationalJobId is { } ownedJob
+        var outstanding = subject.IntakeCycleId is { } ownedCycle
+            ? await _leaseStore.HasOutstandingIntakeLeaseAsync(ownedCycle, isMailboxJob: false).ConfigureAwait(false)
+            : subject.MailboxJobId is { } ownedMailboxJob
+            ? await _leaseStore.HasOutstandingIntakeLeaseAsync(ownedMailboxJob, isMailboxJob: true).ConfigureAwait(false)
+            : subject.RelationalJobId is { } ownedJob
             ? await _leaseStore.HasOutstandingRelationalJobLeaseAsync(ownedJob).ConfigureAwait(false)
             : await _leaseStore.HasOutstandingProbeLeaseAsync(subject.ConnectionTestId!.Value).ConfigureAwait(false);
         if (outstanding)
@@ -124,21 +144,36 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             throw await DenyAsync(request, started, CredentialDenyReason.ProbeLeaseOutstanding).ConfigureAwait(false);
         }
 
+        // EI-R06: an intake cycle lease counts against its OWN cap (IntakeCycleMaxPerTenantPerHour), not the wizard probe cap, and not the tenant's lease quota:
+        // polling intakes can then never exhaust the tests an Admin runs in the wizard (or the run grants), and a burst of wizard tests never stops intake.
         var windowStart = _timeProvider.GetUtcNow().AddHours(-1);
-        var probeCount = await _leaseStore.CountProbeLeasesAsync(tenant, windowStart).ConfigureAwait(false);
-        if (probeCount >= _options.ProbeMaxPerTenantPerHour)
+        if (subject.IntakeCycleId is not null)
         {
-            throw await DenyAsync(request, started, CredentialDenyReason.ProbeCapExceeded).ConfigureAwait(false);
+            var cycleCount = await _leaseStore.CountIntakeCycleLeasesAsync(tenant, windowStart).ConfigureAwait(false);
+            if (cycleCount >= _options.IntakeCycleMaxPerTenantPerHour)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.IntakeCapExceeded).ConfigureAwait(false);
+            }
         }
-
-        var quota = await _quotaReader.GetQuotaStatusAsync(tenant, windowStart).ConfigureAwait(false);
-        if (quota.MaxLeasesPerHour is not { } maxPerHour || quota.CurrentCountInWindow + probeCount >= maxPerHour)
+        else
         {
-            throw await DenyAsync(request, started, CredentialDenyReason.QuotaExceeded).ConfigureAwait(false);
+            var probeCount = await _leaseStore.CountProbeLeasesAsync(tenant, windowStart).ConfigureAwait(false);
+            if (probeCount >= _options.ProbeMaxPerTenantPerHour)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.ProbeCapExceeded).ConfigureAwait(false);
+            }
+
+            var quota = await _quotaReader.GetQuotaStatusAsync(tenant, windowStart).ConfigureAwait(false);
+            if (quota.MaxLeasesPerHour is not { } maxPerHour || quota.CurrentCountInWindow + probeCount >= maxPerHour)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.QuotaExceeded).ConfigureAwait(false);
+            }
         }
 
         // 3. Issue with the fixed probe TTL (never above the Broker maximum, never caller-chosen).
-        var ttl = _options.ProbeMaxTtl > _options.MaxTtl ? _options.MaxTtl : _options.ProbeMaxTtl;
+        // EI-C05: an intake cycle lease lives for the cycle budget (IntakeCycleTtl, clamped to 10 minutes and the Broker maximum); every other probe uses the probe TTL.
+        var wanted = subject.IntakeCycleId is not null ? (_options.IntakeCycleTtl > IntakeCycleTtlCeiling ? IntakeCycleTtlCeiling : _options.IntakeCycleTtl) : _options.ProbeMaxTtl;
+        var ttl = wanted > _options.MaxTtl ? _options.MaxTtl : wanted;
         if (ttl <= TimeSpan.Zero)
         {
             ttl = TimeSpan.FromSeconds(1);
@@ -157,9 +192,10 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             obtained.AssociateTenant(tenant);
             obtained.ClampExpiry(obtained.IssuedAt + ttl);
-            if (subject.Host is not null && subject.RelationalJobId is not null)
+            if (subject.Host is not null && (subject.RelationalJobId ?? subject.IntakeCycleId ?? subject.MailboxJobId) is not null)
             {
-                obtained.AssociateApprovedDestination(subject.Host.Name, subject.Host.Port); // WB-F01(b): the destination the decision was made on.
+                // WB-F01(b), EI-R01: the destination the decision was made on; the Runner compares it with the server it is about to dial.
+                obtained.AssociateApprovedDestination(subject.Host.Name, subject.Host.Port);
             }
 
             lease = obtained;
@@ -177,7 +213,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         }
 
         // 4. Record, then the required audit. Either failure revokes the backend lease and issues nothing.
-        var record = new LeaseRecord(lease.LeaseId, null, tenant, lease.Scope, lease.BackendLeaseId, request.Caller.ClientId, lease.IssuedAt, lease.ExpiresAt, null, subject.ConnectionTestId, 0, subject.RelationalJobId);
+        var record = new LeaseRecord(lease.LeaseId, null, tenant, lease.Scope, lease.BackendLeaseId, request.Caller.ClientId, lease.IssuedAt, lease.ExpiresAt, null, subject.ConnectionTestId, 0, subject.RelationalJobId, subject.IntakeCycleId, subject.MailboxJobId);
         try
         {
             await _leaseStore.AddAsync(record).ConfigureAwait(false);
@@ -191,7 +227,11 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             var lostRace = false;
             try
             {
-                lostRace = subject.RelationalJobId is { } raceJob
+                lostRace = subject.IntakeCycleId is { } raceCycle
+                    ? await _leaseStore.HasOutstandingIntakeLeaseAsync(raceCycle, isMailboxJob: false).ConfigureAwait(false)
+                    : subject.MailboxJobId is { } raceMailboxJob
+                    ? await _leaseStore.HasOutstandingIntakeLeaseAsync(raceMailboxJob, isMailboxJob: true).ConfigureAwait(false)
+                    : subject.RelationalJobId is { } raceJob
                     ? await _leaseStore.HasOutstandingRelationalJobLeaseAsync(raceJob).ConfigureAwait(false)
                     : await _leaseStore.HasOutstandingProbeLeaseAsync(subject.ConnectionTestId!.Value).ConfigureAwait(false);
             }
@@ -230,13 +270,14 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
     /// <summary>What step 1 resolves for either owner: the scope, the revision state, the destination, the purpose and which id owns the lease.</summary>
     private sealed record ProbeSubject(
-        CredentialScope Scope, CredentialRevisionState RevisionState, CredentialHost? Host, CredentialHostPurpose Purpose, Guid? ConnectionTestId, Guid? RelationalJobId)
+        CredentialScope Scope, CredentialRevisionState RevisionState, CredentialHost? Host, CredentialHostPurpose Purpose, Guid? ConnectionTestId, Guid? RelationalJobId,
+        Guid? IntakeCycleId = null, Guid? MailboxJobId = null)
     {
         /// <summary>The owning id (for log lines).</summary>
-        public Guid OwnerId => RelationalJobId ?? ConnectionTestId ?? Guid.Empty;
+        public Guid OwnerId => IntakeCycleId ?? MailboxJobId ?? RelationalJobId ?? ConnectionTestId ?? Guid.Empty;
 
         /// <summary>A label of the owner for log lines.</summary>
-        public string OwnerKind => RelationalJobId is null ? "connection test" : "relational job";
+        public string OwnerKind => IntakeCycleId is not null ? "intake cycle" : MailboxJobId is not null ? "mailbox job" : RelationalJobId is null ? "connection test" : "relational job";
     }
 
     /// <summary>Resolves a claimed connection test (the existing path, W8).</summary>
@@ -318,6 +359,48 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         return new ProbeSubject(scope, revisionState, host, purpose, null, jobId);
     }
 
+    /// <summary>Resolves an email intake cycle or mailbox job (build-email-intake EI-C05): every fact comes from rows the Broker reads itself.</summary>
+    /// <param name="request">The request.</param>
+    /// <param name="ownerId">The cycle id or the mailbox job id.</param>
+    /// <param name="isJob">True for a mailbox Test/Discover job.</param>
+    /// <param name="started">The start timestamp.</param>
+    /// <returns>The subject (purpose MailboxIntake; an unbound scope is refused by the host decision).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Unknown, foreign tenant, not Running: the single ProbeNotAvailable denial.
+    /// 2. A cycle: created within two minutes, its intake Running, its connection's ACTIVE revision (not archived). A job: its revision Draft or Active, the connection not archived.
+    /// 3. Target type Mailbox with a scope; the host is the details' server and port (IMAP; for a job, the job's own details snapshot, EI-R01) or graph.microsoft.com:443 (Graph).
+    /// </remarks>
+    private async Task<ProbeSubject> ResolveIntakeAsync(ProbeRequest request, Guid ownerId, bool isJob, long started)
+    {
+        var tenant = request.Caller.TenantId;
+        var row = _intakes is null ? null : isJob ? await _intakes.FindMailboxJobAsync(ownerId).ConfigureAwait(false) : await _intakes.FindCycleAsync(ownerId).ConfigureAwait(false);
+        var now = _timeProvider.GetUtcNow();
+        var revisionOk = isJob
+            ? row is { RevisionStatus: "Active" or "Draft", ConnectionArchived: false }
+            : row is { RevisionStatus: "Active", RevisionIsActivePointer: true, ConnectionArchived: false, IntakeStatus: "Running" } && now - row.CreatedAt <= IntakeCycleMaxAge;
+        if (row is null
+            || row.TenantId != tenant.Value
+            || !string.Equals(row.Status, RunningStatus, StringComparison.Ordinal)
+            || !revisionOk
+            || !string.Equals(row.TargetType, CredentialHostNormalizer.MailboxTargetType, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(row.ScopeName)
+            || row.ScopeName!.Length > 100)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.ProbeNotAvailable).ConfigureAwait(false);
+        }
+
+        var scope = new CredentialScope(row.TargetType!, row.ScopeName);
+        var revisionState = string.Equals(row.RevisionStatus, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
+        var host = row.Protocol switch
+        {
+            "imap" when row.ServerName is not null && row.ServerPort is { } port => CredentialHostNormalizer.FromServer(row.ServerName, port).Value,
+            "graph" => CredentialHostNormalizer.FromServer("graph.microsoft.com", 443).Value,
+            _ => null,
+        };
+        return new ProbeSubject(scope, revisionState, host, CredentialHostPurpose.MailboxIntake, null, null, isJob ? null : ownerId, isJob ? ownerId : null);
+    }
+
     /// <summary>Audits a denial (best effort) and builds the exception to throw.</summary>
     /// <param name="request">The request.</param>
     /// <param name="started">The Stopwatch timestamp taken when the call began.</param>
@@ -328,7 +411,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <returns>The exception (fixed text: it never names the test, the tenant, the scope or the host).</returns>
     private async Task<CredentialDeniedException> DenyAsync(ProbeRequest request, long started, CredentialDenyReason reason, CredentialScope? scope = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null)
     {
-        _logger.LogWarning("Probe lease denied for {OwnerId} ({Reason}).", request.RelationalJobId ?? request.ConnectionTestId, reason);
+        _logger.LogWarning("Probe lease denied for {OwnerId} ({Reason}).", request.IntakeCycleId ?? request.MailboxJobId ?? request.RelationalJobId ?? request.ConnectionTestId, reason);
         await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, reason.ToString(), scope, null, null, revisionState, hostPolicy)).ConfigureAwait(false);
         return new CredentialDeniedException(reason, "The probe credential request was denied.");
     }
@@ -350,6 +433,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         TenantId = request.Caller.TenantId,
         ConnectionTestId = request.ConnectionTestId,
         RelationalJobId = request.RelationalJobId,
+        IntakeCycleId = request.IntakeCycleId,
+        MailboxJobId = request.MailboxJobId,
         RevisionState = revisionState?.ToString(),
         HostPolicy = hostPolicy,
         Scope = scope,

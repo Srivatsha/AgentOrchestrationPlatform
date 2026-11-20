@@ -6,6 +6,8 @@
 // connectors.manage; publish connectors.publish with an If-Match header carrying the version's ETag. Tenant and user come only from the
 // validated token. This is a different surface from api/v1/connectors, which stays the read-only built-in catalog.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
@@ -48,6 +50,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <summary>Creates a definition and its first draft (a starter manifest when none is sent). 201 with definitionId and definitionVersionId.</summary>
     /// <param name="request">The identity fields and the optional manifest.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionCreated)]
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Create([FromBody] CreateConnectorDefinitionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -70,6 +73,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <param name="definitionId">The definition id.</param>
     /// <param name="request">The manifest.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionDraftSaved)]
     [HttpPut("{definitionId:guid}/draft")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> SaveDraft(Guid definitionId, [FromBody] SaveConnectorDraftHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -82,6 +86,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <summary>Kill switch: archives the definition and all of its versions (idempotent, single person).</summary>
     /// <param name="definitionId">The definition id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionArchived)]
     [HttpPost("{definitionId:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Archive(Guid definitionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -114,6 +119,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <remarks>Missing If-Match is 428, malformed 400, stale 409 (nothing changes).</remarks>
     /// <param name="definitionVersionId">The draft version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionVersionPublished)]
     [HttpPost("versions/{definitionVersionId:guid}/publish")]
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishConnectors)]
     public Task<IActionResult> Publish(Guid definitionVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -125,6 +131,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <summary>Deprecates a Published version: existing tools keep running, new tools cannot pin it.</summary>
     /// <param name="definitionVersionId">The version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionVersionDeprecated)]
     [HttpPost("versions/{definitionVersionId:guid}/deprecate")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> Deprecate(Guid definitionVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -136,6 +143,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <summary>Kill switch: archives one version (idempotent). Tools pinning it stop running and promotion is refused.</summary>
     /// <param name="definitionVersionId">The version id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionVersionArchived)]
     [HttpPost("versions/{definitionVersionId:guid}/archive")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> ArchiveVersion(Guid definitionVersionId, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -147,6 +155,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <summary>Imports an OpenAPI 3 document (JSON or YAML) as a draft. Offline; GET and HEAD only; the result passes the validator or the errors are returned.</summary>
     /// <param name="request">The file text and where it lands.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionImported, Variant = "openapi")]
     [HttpPost("import/openapi")]
     [ImportBodyLimit]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
@@ -156,6 +165,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <summary>Imports a Postman collection v2.1 as a draft. Scripts, auth values, examples and hosts are dropped.</summary>
     /// <param name="request">The file text and where it lands.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionImported, Variant = "postman")]
     [HttpPost("import/postman")]
     [ImportBodyLimit]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
@@ -165,6 +175,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <summary>Imports a platform manifest as a draft; any id, tenant, status or author in the file is ignored.</summary>
     /// <param name="request">The manifest (as Content text or Manifest object) and where it lands.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionImported, Variant = "manifest")]
     [HttpPost("import/manifest")]
     [ImportBodyLimit]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
@@ -177,6 +188,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// </summary>
     /// <param name="request">The format (openapi, postman or manifest) and the file text.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [NotAudited("Preview only: parses the submitted document and returns the would-be definition; nothing is stored or published.")]
     [HttpPost("import/preview")]
     [ImportBodyLimit]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
@@ -189,6 +201,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// </summary>
     /// <param name="request">The format (openapi or postman), the https link and optionally the connection.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("connectors.discovery.requested")]
     [HttpPost("import/url")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> ImportByUrl([FromBody] ImportByUrlHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -209,6 +222,7 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     /// <param name="jobId">The job id.</param>
     /// <param name="request">Where the draft lands (an existing definition, or the identity of a new one).</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.DefinitionImportAccepted)]
     [HttpPost("import/url/{jobId:guid}/accept")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> AcceptImport(Guid jobId, [FromBody] AcceptImportHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>

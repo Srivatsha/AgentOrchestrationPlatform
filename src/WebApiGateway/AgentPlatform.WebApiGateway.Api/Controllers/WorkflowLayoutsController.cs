@@ -4,6 +4,7 @@
 // Positions are kept out of the versioned graph document on purpose - see
 // 0021_Studio_WorkflowLayoutsSchemaAndTable.sql - so saving a layout never creates a workflow version.
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Contracts;
@@ -64,6 +65,7 @@ public sealed class WorkflowLayoutsController : ControllerBase
     /// <param name="request">The full layout.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>200 with the stored layout, 400 for a bad body, 404 if the workflow is not visible to this tenant.</returns>
+    [NotAudited("Canvas node positions only (cosmetic layout); no workflow definition, version, permission or credential changes.")]
     [HttpPut("{workflowId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Put(Guid workflowId, [FromBody] SaveWorkflowLayoutHttpRequest request, CancellationToken ct)

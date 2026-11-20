@@ -7,6 +7,8 @@
 //   POST api/v1/connections/{connectionId}/relational-jobs                             request a Test or Discover job { kind: "test" | "discover" } (connectors.manage), 202
 //   GET  api/v1/connections/{connectionId}/relational-jobs/{jobId}                     poll a job (agents.view): status, plain-language result, warnings, and the tick-box items of a finished Discover
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.PlatformApi.Security.Authorization;
@@ -41,6 +43,7 @@ public sealed class RelationalConnectionsController : CatalogControllerBase
     /// <param name="connectionId">The connection id.</param>
     /// <param name="request">The details (server, port, database, encryptMode, trustServerCertificate, readIntent, costGuardMode, costGuardLimit); there is no user or password member.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited(GatewayAuditEventTypes.ConnectionDraftSaved, Variant = "relational")]
     [HttpPut("api/v1/connections/{connectionId:guid}/draft/relational-details")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> PutDraftDetails(Guid connectionId, [FromBody] RelationalDetailsInput request, CancellationToken cancellationToken) => RunAsync(async () =>
@@ -50,6 +53,7 @@ public sealed class RelationalConnectionsController : CatalogControllerBase
     /// <param name="connectionId">The connection id.</param>
     /// <param name="request">The kind: test or discover.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    [Audited("connectors.discovery.requested")]
     [HttpPost("api/v1/connections/{connectionId:guid}/relational-jobs")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> RequestJob(Guid connectionId, [FromBody] RelationalJobHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>

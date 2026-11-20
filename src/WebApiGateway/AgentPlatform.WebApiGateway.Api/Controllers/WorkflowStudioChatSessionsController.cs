@@ -7,6 +7,8 @@
 // session CRUD/sharing, never the LLM-calling logic itself (see that controller's own Chat action
 // for how SessionId wires the two together).
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Interfaces;
@@ -64,6 +66,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     ///    through the project access policy (a missing, foreign or hidden project is the same 404).
     /// 4. Persist with the derived project; tenant and owner come from the validated token.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.ChatSessionCreated)]
     [HttpPost("")]
     [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Create([FromBody] CreateChatSessionHttpRequest request, CancellationToken ct)
@@ -131,6 +134,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="request">The user to grant access to.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>204 on success, 404 if the session does not exist for this tenant, 403 if the caller is not the session's owner.</returns>
+    [Audited(GatewayAuditEventTypes.ChatSessionShared)]
     [HttpPost("{sessionId:guid}/share")]
     [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> Share(Guid sessionId, [FromBody] ShareChatSessionHttpRequest request, CancellationToken ct)
@@ -156,6 +160,7 @@ public sealed class WorkflowStudioChatSessionsController : ControllerBase
     /// <param name="userId">The user whose access is being revoked.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>204 on success, 404 if the session does not exist for this tenant, 403 if the caller is not the session's owner.</returns>
+    [Audited(GatewayAuditEventTypes.ChatSessionShareRevoked)]
     [HttpDelete("{sessionId:guid}/share/{userId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanAuthorWorkflow)]
     public async Task<IActionResult> RevokeShare(Guid sessionId, Guid userId, CancellationToken ct)

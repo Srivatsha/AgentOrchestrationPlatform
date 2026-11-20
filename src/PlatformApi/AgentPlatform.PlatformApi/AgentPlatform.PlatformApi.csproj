@@ -41,6 +41,9 @@
     <ProjectReference Include="..\..\IdentityAccess\AgentPlatform.IdentityAccess.Infrastructure\AgentPlatform.IdentityAccess.Infrastructure.csproj" />
     <ProjectReference Include="..\..\ProjectsService\AgentPlatform.ProjectsService.Infrastructure\AgentPlatform.ProjectsService.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
+    <!-- build-email-intake: intake routes and the dispatcher (SQL stores only: no mail library, no mail egress, EI-C03). Coordination for the dispatcher lease. -->
+    <ProjectReference Include="..\..\EmailIntake\AgentPlatform.EmailIntake.Infrastructure\AgentPlatform.EmailIntake.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
     <!-- build-connection-wizard: allowed hosts per credential scope (Application for the audit port and DTOs; Infrastructure is composition-only, Program.cs). -->
     <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Application\AgentPlatform.CredentialHosts.Application.csproj" />
     <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Infrastructure\AgentPlatform.CredentialHosts.Infrastructure.csproj" />

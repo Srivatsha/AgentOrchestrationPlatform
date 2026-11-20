@@ -12,6 +12,7 @@ import { useState } from 'react';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button } from '@/shared/ui';
 import { ImportSpecPanel, type ImportedSpec } from './ImportSpecPanel';
+import { MailboxFoldersPanel } from './MailboxPanels';
 import { ManualPanel } from './ManualPanel';
 import { RelationalTablesPanel, type RelationalDiscoverState } from './RelationalTablesPanel';
 import { SampleRequestPanel } from './SampleRequestPanel';
@@ -69,6 +70,7 @@ export function DiscoverStep({
   const baseUrl = (values.baseUrl ?? '').trim();
   const scope = (values.scope ?? '').trim() || null;
   const hasTables = card.discover.some((o) => o.key === 'tables');
+  const hasFolders = card.engine === 'Mailbox' && card.discover.some((o) => o.key === 'folders');
   const options = card.discover.filter((o) => o.key !== 'tables');
   const unsupported = options.filter((o) => !KNOWN_PANELS.has(o.key));
 
@@ -81,6 +83,14 @@ export function DiscoverStep({
   function received(spec: ImportedSpec) {
     onImported({ manifestJson: spec.manifestJson, keep: new Set(manifestOperationRows(spec.manifestJson).map((r) => r.key)), warnings: spec.warnings, skipped: spec.skipped });
     setOpen(null);
+  }
+
+  if (hasFolders) {
+    return (
+      <div className="flex flex-col gap-4" data-testid="discover-step">
+        <MailboxFoldersPanel connectionId={connectionId} pollMs={pollMs} scopeName={values.scope} />
+      </div>
+    );
   }
 
   if (hasTables && onTables) {

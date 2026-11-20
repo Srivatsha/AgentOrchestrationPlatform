@@ -7,6 +7,8 @@
 // deleted, not merely left disabled, once a real IdP is wired in (JwtOptions.cs's header spells
 // out exactly what changes then).
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using Microsoft.AspNetCore.Authorization;
@@ -57,16 +59,20 @@ public sealed class DevAuthController : ControllerBase
     /// Steps:
     /// 1. Refuse to serve this endpoint at all (404, indistinguishable from a route that does not
     ///    exist) unless running in Development or explicitly opted into via configuration - a
-    ///    real production deployment must never expose an unauthenticated token mint.
+    ///    real production deployment must never expose an unauthenticated token mint. The disabled answer writes no audit row
+    ///    (the request is marked handled; build-platform-audit PA-F01).
     /// 2. Reject an empty user or tenant id as a 400.
     /// 3. Issue an identity-only token via DevTokenIssuer. Any role the caller sends is ignored:
     ///    the user's authority comes from its database personas on every request.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.DevTokenIssued)]
     [HttpPost("token")]
     public IActionResult IssueToken([FromBody] DevTokenHttpRequest request)
     {
         if (!IsEnabled())
         {
+            // build-platform-audit PA-F01: a disabled route writes NOTHING (an anonymous caller must not be able to append rows, even deferred ones).
+            HttpContext.AuditFacts().Handled = true;
             return NotFound();
         }
 

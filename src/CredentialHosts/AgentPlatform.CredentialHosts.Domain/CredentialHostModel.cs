@@ -44,6 +44,9 @@ public enum CredentialHostPurpose
 
     /// <summary>The wizard's credentialed test request (kind TestRequest: a GET or HEAD of a path under the base URL). A scope with no list NEVER delivers for this purpose (WA-F02).</summary>
     TestRequest = 5,
+
+    /// <summary>Email intake (build-email-intake EI-C05): a poll cycle or a mailbox Test/Discover job. A scope with no list NEVER delivers for this purpose (a new capability, nothing to stay compatible with).</summary>
+    MailboxIntake = 6,
 }
 
 /// <summary>The outcome class of a host decision.</summary>

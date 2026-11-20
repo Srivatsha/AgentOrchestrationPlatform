@@ -27,7 +27,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 ## Database
 - **Shared dev database:** `.\SRI` / `AgentPlatformDev`, using Windows auth and `TrustServerCertificate=True`. It is set in each host's `appsettings.Development.json` under `ConnectionStrings`; for example, the Gateway's keys are `Gateway` and `WorkflowRegistry`. The base `appsettings.json` files deliberately have no connection string.
-- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0058` on master (last is `0058`). Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
+- **Migrations:** DbUp scripts in `src/DataModel/AgentPlatform.DataModel.Migrations/Scripts/Schema`, `0001`–`0059` on master (last is `0059`). Apply them with `dotnet run --project src/DataModel/AgentPlatform.DataModel.Migrations -- --seed`; it is safe to re-run. Gaps in the numbering, such as 0022–0025, are expected.
 - **Schemas:**
   - `ref`: codes, including run status, approval status and environments
   - `tenancy`: tenants, users, roles, permissions and role-permission mappings
@@ -416,6 +416,18 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
 - **Tables (migration 0050):** `audit.AuditEvents` (hash-chained rows: caller, called side, target, outcome; no secret value, vault path, token or personal data), `audit.AuditPurgeAnchors`, and the governed procedure `audit.PurgeOldEvents` (`WITH EXECUTE AS OWNER`, run only by `audit_purge_role`, refuses a cutoff younger than 30 days, writes an anchor and its own `audit.purged` event). `app_role` has SELECT and INSERT on the events and SELECT on the anchors; UPDATE, DELETE and ALTER are denied. The legacy `security.CredentialAuditLog` is still written for run leases (dual write).
 - **Behaviour:** grants fail closed (no audit row, no credential, and the backend lease is revoked); denials are still returned if the audit write fails. Authentication failures are coalesced and written off the request thread. Retention `Audit:RetentionDays` default 400, minimum 30; the purge job is off by default (`Audit:PurgeEnabled`). Each row also goes to a structured NLog file (`logs/audit-<date>.jsonl`) for a SIEM.
 
+### Platform-wide audit (since `12b0d1e9`, chunk `build-platform-audit`)
+- **What changes:** every security-sensitive Platform API route is declared `[Audited("event.type")]` (minimal APIs: `.Audited(...)`) and every other mutating route `[NotAudited("reason")]`; the audited-endpoint pipeline (`Audit.AspNetCore/EndpointAudit.cs`: capture filter, `RequestAuditMiddleware`, `IEndpointAudit`) writes one record per request, Granted or Denied/Error with a fixed reason code. About 75 event types (projects, identity, llm, secrets, artifacts, assets, runs, queues, catalog, workflows, approvals, auth, access, platform); the full list is in `docs/audit.md` section 6.
+- **Every 401 and 403** is written as `access.authentication.failed` / `access.authorization.denied` with a reason (TokenMissing, TokenInvalid, TokenExpired, WrongAudience, PermissionMissing, WrongPrincipalKind, ...), coalesced and queued off the request thread (`AuditDeferredQueue`). The first request of each user token writes `access.session.first-seen`.
+- **Required (fail-closed) writes:** persona assignment, project membership add and role change, LLM provider key set (tenant and project), artifact download, audit CSV export: no record, no effect (503).
+- **Read API:** new filters `projectId` and `principalType`; `GET /api/v1/audit/events/export` (CSV, at most 10,000 rows, audited); tenant Admins no longer see our machine, process, service, version, internal endpoint or the token id (CC-F08).
+- **Background services:** the trigger scheduler writes `workflows.trigger.fired`; the SLA sweep writes `approvals.task.escalated` (system principal).
+- **Runner:** binding a secret asset into a run writes `runner.asset.secret-bound` (tenant, run, asset id) before the value is handed over; no record, no value (the run ends "Could not look up the assets").
+- **Review cycle 1 hardening:** anonymous callers (refused webhooks, the development token route) never write on the request thread: their rows are queued and coalesced; a disabled development route writes nothing. Unmatched paths are recorded as `[unmatched]`, never as path text. The deferred queue has two lanes, so an anonymous flood cannot evict authenticated callers' rows or their first-seen row. A `Required` route that forgets its pre-effect write is recorded with `REQUIRED_NOT_PREWRITTEN`; a failed required write leaves a deferred `AUDIT_WRITE_FAILED` row. A body that cannot be bound is a Denied declared row (`VALIDATION_FAILED`). Only route, query, body and form parameters are harvested; the export's typed columns stay empty and its free-text filters are recorded as `invalid`. Asset rows carry the asset id. A proven webhook fire carries the trigger's tenant. The export cap is `Audit:ExportRowCap` (default 10,000).
+- **Review cycle 2 hardening:** the audit secret guard also refuses LLM provider key prefixes (`sk-`, `AIza`, `gsk_`, `xai-`, `hf_`); the Runner's composition requires the secret-binding audit port, so a host without `AddRunnerAuditing` fails at start instead of handing out secret asset values unaudited.
+- **Accepted limits:** a proven webhook fire is deferred on the authenticated lane and can be dropped under a flood of that lane; an authenticated caller flooding their own 401/403 rows can evict other callers' first-seen rows (the flooder stays identified). See `docs/audit.md` 6a.
+- **No migration.** Not built: sign-out (a Keycloak event), a Console audit viewer.
+
 ### Credential Broker authentication, leases and probe (merged at `03c9da80`)
 - **Endpoints (Broker, service principals only):** `POST /credentials` (`svc.credentials.lease`), `POST /credentials/revoke` (`svc.credentials.revoke`), `POST /credentials/probe` (`svc.credentials.probe`, a run-less lease for a credentialed Test connection, Active revisions only). Every other route and every anonymous or user call is 401; a valid token without the permission is 403; a source with too many failed authentications gets 429.
 - **Tables (migrations 0049 and 0051):** `security.CredentialLeases` (one row per issued credential, written before the response; run id or connection test id, never both; no column holds the secret; after insert only `RevokedAt`, `ReapAttempts`, `NextReapAt` change). Permissions `svc.credentials.lease`, `.revoke` (0049) and `.probe` (0051) in `tenancy.ServicePermissions`, granted to `agent-runner` only. A hosted reaper revokes unrevoked leases past expiry (default sweep 1 minute, batch 100).
@@ -473,6 +485,115 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
 - **Known limits:** the Console has no screens for the SQL Server card yet; the demo lab still authenticates with integrated security unless the Broker holds its login (`scripts/dev-seed-connector-secret.ps1 -UserFromEnv -PasswordFromEnv` seeds one); the machine-name alias of the platform database is refused by the address policy before S1 sees it on this machine.
 - **Revision cycle 2 (security review WB-F01 to WB-F06, QA-B01 to QA-B09):** the Runner decides the host for Test and Discover leases too and binds the login to the server the Broker approved (the probe and run lease responses carry `approvedServer` and `approvedPort`; `LOGIN_HOST_MISMATCH` when they differ); a Relational scope with no allowed-hosts list delivers to nobody, for every purpose, Draft or Active (its warning in the scope list says so); the details of a Draft cannot be rewritten while a Test or Discover is open (409 `JOB_OPEN`, with trigger `TR_RelationalConnectionDetails_NoChangeWhileJobOpen` in migration 0055, edited in place, still provisional); the legacy connection routes refuse Relational definitions (409 `USE_CONNECTION_WIZARD`); `SqlRegisteredEngineSource` reports `Relational -> SqlServer`, so the sql-server card becomes available once a Runner registers the engine; disposing a login no longer blocks for the revoke (2 s bound). The job view has `hostDecision` (Listed, NotListed, NoAllowedHosts or Unknown) on a finished `LOGIN_REFUSED` job. A wizard save with `relational` details and the scope on an ACTIVE SQL Server connection creates the next Draft revision with its own details row (`PUT /api/v1/connections/{id}/wizard`).
 - **Tools over a SQL Server connection (revision cycle 2):** `SqlToolCatalogStore` now validates a pinned definition version with the engine-aware validator and the registered engines (`IRegisteredEngineSource`, read before the transaction), so `POST /api/v1/connections/{id}/draft-tools` and normal tool authoring work over an approved SQL Server connection. A Relational pin is stored like every definition-backed tool (connector `HttpApi`, operation `definition`; the Runner dispatches by the pinned version's engine); the input schema is derived from the declaration (`RelationalToolSchemaDeriver`: approved query parameters, the fixed read-table argument set with declared columns, none for describe-schema); fixed parameters are refused for Relational tools (`FIXED_PARAMETERS_INVALID`); the tool is published by a second person as usual.
+
+### Email intake (since `81405543`, chunk `build-email-intake`)
+
+**What it is.** A mailbox connection plus an intake. The Runner polls one folder and stores each message's allowed attachments in the artifact store. The Platform API then turns each stored message into a queue item or a workflow run, exactly once.
+- Threat model: `docs/architecture/threat-models/email-intake.md`, controls EI-C01 to EI-C49. The owner questions Q1 to Q7 are recorded there as Architect decisions, pending the owner.
+- Migration `0059_Intake_EmailIntake.sql` (provisionally `0056`; renumbered when master, with the browser engine's 0056-0058, was merged on 2026-11-20).
+
+**Components**
+- `src/EmailIntake/AgentPlatform.EmailIntake.Domain`: pure rules. Sanitisers, the attachment allow-list and magic bytes, the XLSX central-directory check, filename rules, filters, the payload, codes and limits.
+- `src/EmailIntake/AgentPlatform.EmailIntake.Application`: the ports (`IMailboxClient` and `IMailParser`), plus the cycle, job, route and dispatcher services.
+- `src/EmailIntake/AgentPlatform.EmailIntake.Infrastructure`: SQL stores, the worker, the dispatcher host service and audit. It holds no mail library.
+- `src/EmailIntake/AgentPlatform.EmailIntake.MailKit`: the **only** project that references MailKitLite/MimeKitLite (4.18.1, exact pin).
+- Mail egress lives only in the Runner (`AgentRunner.Infrastructure/EmailIntake`):
+  - the IMAP factory;
+  - the Graph client (**off by default, never tested against a real Microsoft 365 tenant**);
+  - `MailboxCredentialSource`.
+
+**Database**
+- `intake.Intakes`, `IntakeCycles`, `IntakeMailboxState`, `Messages` (the outbox, with the dispatch backoff `NextDispatchAt` and `DispatchAttempts`), `MessageAttachments`, `MessageArtifactGrants`, `TenantRateCounters` and `MailboxJobs` (with a snapshot of the revision's mailbox details, copied when the job is requested).
+- `connectors.MailboxConnectionDetails`.
+- `execution.RunHistory.IntakeMessageId`, unique when set (`UX_RunHistory_IntakeMessage`: one message starts at most one run).
+- `artifacts.Artifacts` changes: `RunId` is now nullable and `IntakeMessageId` is new, with exactly one of the two set. The content-type CHECK keeps the browser engine's five types (JSON, PNG, JPEG, zip, octet-stream) for every artifact and adds PDF, TIFF, CSV and XLSX for intake rows only (the canonical attachment types are PDF, PNG, JPEG, TIFF, CSV and XLSX); `ArtifactContentTypes` and the writer apply the same rule, and the download route names the file by type (`ArtifactContentTypes.Extension`).
+- `security.CredentialLeases` gains `IntakeCycleId` and `MailboxJobId`.
+- `intake.manage` permission (Admin only).
+- Service account `email-intake`, holding only `svc.queues.add-for-intake` and `svc.runs.start-for-intake`.
+
+**Runner**
+- `EmailIntakeWorker` takes a SQL lease per intake (`runner:email-intake:<intakeId>`) and runs one cycle. It polls no faster than every 60 seconds (default 120).
+- Each cycle:
+  1. Checks that the connection is still Active.
+  2. Takes one run-less Broker lease per cycle (`POST /credentials/probe {intakeCycleId}`, purpose `MailboxIntake`; an unbound scope is refused). The lease names the server and port the Broker approved; anything other than the server about to be dialled is refused `HOST_MISMATCH` (lease revoked, audited `ApprovedServerMismatch`). Intake cycle leases have their own Broker cap (`CredentialBrokerPolicy:IntakeCycleMaxPerTenantPerHour`, default 360), separate from the probe cap that wizard tests and mailbox jobs use (60).
+  3. Connects over TLS. It allows only implicit TLS or STARTTLS, and accepts a certificate pin only for a loopback server in Development.
+  4. Selects messages above the watermark that carry neither `$SwyftProcessed` nor `$SwyftRefused`.
+  5. Per message: claims it insert-first (with a claim token), downloads it through a capped stream, parses it with MIME caps, applies the attachment allow-list, stores the attachments as intake artifacts, and commits `Stored` with the audit written first.
+  6. Marks the message on the server with a keyword, or a keyword plus a move.
+- The lease is revoked on every path. A message that fails more than 3 attempts becomes `POISON`.
+- Tenant limits: 120 messages per minute and 500 MiB per hour.
+- `MailboxJobService` runs the Test and Discover jobs. A job dials the details snapshot stored on the job row, which is also what the Broker decides on, so editing the Draft after requesting a job cannot change where the credential goes.
+- Commits and settles of one intake take that intake's lock first, so two Runners that both think they hold the lease wait for each other instead of deadlocking.
+- Hourly, intake attachments that no stored message references are expired 24 hours after they were written (the artifact purge then deletes them).
+- Outside Development, `EmailIntake:Graph:BaseUrl` and `AuthorityUrl` must be `https://graph.microsoft.com` and `https://login.microsoftonline.com`.
+- Both are gated by `EmailIntake:Enabled`, which defaults to **false**. The Runner's Development settings turn it on.
+
+**Platform API**
+- `IntakeDispatcher` runs under the SQL lease `platformapi:intake-dispatcher` and is gated by `EmailIntake:Enabled`. It acts as `email-intake`, and the account's permission is re-checked for every message. It lists only Stored messages of **Running** intakes whose backoff has passed (a stopped or paused intake's backlog never fills a batch), **round-robin by tenant** (every tenant's oldest message comes before any tenant's second one, so one tenant's backlog never holds up the others). It re-reads the target and handles each message as follows:
+  - For a new run it first checks the tenant's run quota. A tenant at its quota waits: **all** of its workflow-bound Stored messages are deferred 60 s in one update, with no attempt counted and no audit record. Its queue-bound messages keep flowing, and other tenants are delivered.
+  - It writes `intake.message.delivery-attempted` (Granted, required) **before** delivering, naming the queue item or run id it is about to create; a failed write delivers nothing. `intake.message.delivered` Granted is written only once the message has really moved to `Delivered`. A failure after the attempt record is written as `intake.message.delivered` Error with its code.
+  - Queue target: inserts the queue item and marks the message `Delivered` in one transaction. The item's `Reference` is `email:<MessageId>`.
+  - Workflow target: starts one run per message. It looks the run up by message first, the unique index refuses a second run row, and the reservation `email-<MessageId>` is never released once a run row exists. If a run of the message exists but was never handed to the engine (the start failed after the run row was written), the starter claims and dispatches it before the message is marked `Delivered`. If that dispatch fails too, the message stays `Stored` and is retried.
+  - Failure: marks the message `Failed` (`TARGET_GONE`, `TARGET_PROJECT_MISMATCH`, `PERMISSION_REVOKED` or `NO_PROMOTED_VERSION`) and pauses the intake.
+  - Any other error affects only that message: it stays `Stored` and is retried after a backoff (30 s, doubling, at most 15 minutes).
+- Known limit (platform): nothing yet sweeps runs that an HTTP or trigger start left `Queued` (or `Dispatched` with no engine instance) after a failure between the insert and the dispatch. Intake repairs its own runs; a platform sweeper is a follow-up.
+- The Runner's tenant rate counters take a per-tenant application lock, so concurrent consumes never over-grant.
+- Housekeeping nulls `SenderAddress` after 30 days.
+- The details save and the mailbox job requests are audited (`connectors.mailbox-details.saved`; `connectors.test.requested` with kind `MailboxTest` or `MailboxDiscover`), Granted before the write and Denied with the code on a refusal.
+
+**API contract for the Console**
+
+All routes are user routes. A service principal is refused, and the tenant always comes from the caller. The project must exist in the caller's tenant (`IProjectReader`) and the caller must be a member or the tenant Admin (`IProjectAccessPolicy`). An unreachable or non-existent project, a foreign intake and a missing intake all return the same 404. The mailbox details and job routes are tenant-level, because connections belong to no project.
+
+| Route | Permission | Result |
+|---|---|---|
+| `GET /api/v1/projects/{projectId}/intakes` | `workflows.view` | `IntakeView[]` |
+| `POST /api/v1/projects/{projectId}/intakes` (body `IntakeWriteRequest`) | `intake.manage`, plus `queues.manage` for a queue target or `runs.start` for a workflow target | 201 `IntakeView`, created `Stopped` |
+| `GET .../intakes/{intakeId}` | `workflows.view` | `IntakeView` |
+| `PUT .../intakes/{intakeId}` | `intake.manage` | Stopped or Paused only; Running gives 409 `INTAKE_RUNNING` |
+| `DELETE .../intakes/{intakeId}` | `intake.manage` | 204; 409 `INTAKE_HAS_MESSAGES` if it has messages (stop it instead) |
+| `POST .../intakes/{intakeId}/start` | `intake.manage` | 409 `CONNECTION_NOT_ACTIVE` if the connection has no approved revision; 403 `TARGET_PERMISSION_MISSING` |
+| `POST .../intakes/{intakeId}/stop` | `intake.manage` | `IntakeView` |
+| `GET .../intakes/{intakeId}/messages?state=&take=` (1 to 200, default 50) | `workflows.view` | `IntakeMessageView[]` |
+| `GET /api/v1/connections/{id}/revisions/{revisionId}/mailbox-details` | `agents.view` | `MailboxDetails` |
+| `PUT /api/v1/connections/{id}/draft/mailbox-details` | `connectors.manage` | Draft revision only |
+| `POST /api/v1/connections/{id}/mailbox-jobs` (body `{ kind: "test" \| "discover" }`) | `connectors.manage` | 202 `MailboxJobView` |
+| `GET /api/v1/connections/{id}/mailbox-jobs/{jobId}` | `agents.view` | `MailboxJobView` |
+| `POST /api/v1/connections/wizard` (and `PUT .../wizard/{id}`) with `typeKey: "mailbox"` and `mailbox` | `connectors.manage` | the wizard save (see Wizard card below) |
+
+Error shapes:
+- 400 is a validation problem keyed by field, with stable codes such as `FOLDER_INVALID`, `POLL_INTERVAL_INVALID`, `TARGET_NOT_IN_PROJECT`, `TARGET_SHARED_NOT_ALLOWED` and `CONNECTION_INVALID`.
+- 409 and 403 return `detail` set to the code.
+
+DTOs, all camelCase:
+- **`IntakeWriteRequest`** `{ name, connectionId, folder, processedAction: "Keyword" | "Move", moveFolder?, fromFilter? (address or @domain), subjectContains?, hasAttachment?, pollIntervalSeconds? (60 to 86400, default 120), maxMessagesPerCycle? (1 to 50, default 50), allowedKinds? (pdf, png, jpeg, tiff, csv, xlsx), targetKind: "Queue" | "Workflow", targetQueueId?, targetWorkflowId? }`
+- **`IntakeView`** `{ intakeId, projectId, name, connectionId, status: Stopped | Running | Paused, pausedReason, folder, processedAction, moveFolder, fromFilter, subjectContains, hasAttachment, pollIntervalSeconds, maxMessagesPerCycle, allowedKinds[], targetKind, targetId, createdAt, updatedAt, lastCycle: { startedAt, completedAt, resultCode, listed, stored, refused, skipped } | null }`
+- **`IntakeMessageView`** `{ messageId, state: Claimed | Stored | Delivered | Refused | Skipped | Failed, reasonCode, senderDomain, receivedAt, createdAt, sizeBytes, attachmentsAccepted, attachmentsRefused, queueItemId, runId }`. It never carries a subject, body, address or filename.
+- **`MailboxDetails`** `{ protocol: "imap" | "graph", server, port (993 default), security: "implicitTls" | "startTls", mailboxAddress (Graph) }`
+- **`MailboxJobView`** `{ jobId, kind: Test | Discover, status: Pending | Running | Completed | Expired, resultCode, keywordsSupported, moveSupported, folders[] }`
+
+**Queue item and run payload.** The payload is fixed at `schemaVersion` 1: `{ source: "email", untrusted: true, schemaVersion, intakeId, messageId, from: { address, domain }, subject, receivedAt, messageIdHeaderSha256, possibleDuplicate, senderAuthentication: { status, dmarc, spf, dkim }, bodyText (at most 32,000 characters), bodyTruncated, bodyFromHtml, attachments: [{ artifactId, fileName, contentType, sizeBytes, sha256 }], refusedAttachments: [{ fileName, reason, sizeBytes }] }`. The Console must show every field as plain text, with no HTML and no links.
+
+**Wizard card.** The `mailbox` type (`MailboxConnectionTypeRegistration`) is available exactly when a Runner has reported the Mailbox engine with `imap`; otherwise "coming soon".
+- **Engine report:** the Runner's `MailboxConnectorCatalog` writes connector type `Mailbox` with two internal operations that are its providers: `imap` Available with `EmailIntake:Enabled`, `graph` Available only with `EmailIntake:Graph:Enabled` too, otherwise Planned. `SqlRegisteredEngineSource` reads Mailbox's providers from those rows. No tool can pick them (internal) or run them (no runtime).
+- **Save:** the body adds `mailbox: { protocol: "imap" | "graph", server, port, security, mailboxAddress }` (no secret member) and `credentialScopeName` (target type `Mailbox`). One transaction writes the owned definition (engine `Mailbox`, provider = protocol, icon `mail`, manifest with no operations), its Draft version, the Draft revision (`mailbox:details`, no parameters) and the details row. Codes: `DETAILS_REQUIRED`, `SERVER_INVALID`, `PORT_INVALID`, `SECURITY_INVALID`, `MAILBOX_INVALID`, `PROTOCOL_INVALID`, `PROTOCOL_NOT_AVAILABLE` (graph not reported), `MANIFEST_INVALID` with `OPERATIONS_NOT_ALLOWED` or `AUTH_INVALID`.
+- **Approval:** the details are revision content (in the revision hash and the approver's diff); submitting needs the details and a credential scope (`CREDENTIAL_REQUIRED`); a protocol other than the definition's provider is `PROTOCOL_MISMATCH` (create a new connection to switch protocol). The ONE approval needs a second person, as for every connection.
+- `PUT .../draft/mailbox-details` and the mailbox jobs accept only a connection whose definition engine is `Mailbox`; a details save makes the caller the revision's author (a contributor).
+
+**Console screens**
+- **Wizard, Mailbox (email) card:** `wizard/mailboxAdapter.ts` plugs into the per-type adapter seam. Details (IMAP server, port, implicit TLS or STARTTLS, mailbox login by name, no secret field), Test and Discover through the mailbox jobs (`useMailboxJob`, `MailboxPanels.tsx`, wording in `mailboxMessages.ts`), Review without a "Will read" row. The `mail` and `mailbox` icon keys are in `typeIcons.tsx`.
+- **Mailbox connection page:** Details tab (`MailboxDetailsSection.tsx`, editable on the Draft, frozen otherwise), Test tab, and an **Email intake** tab (`connectors/intake/`: `EmailIntakeTab`, `IntakeFormDialog`, `IntakeMessagesTable`, rules and wording in `intakeModel.ts`). The project comes from the `projectId` URL parameter, with a picker. Start, Stop (confirmed), Edit, Delete (confirmed) and New intake need `intake.manage`.
+- **Email as text:** `features/runs/queues/QueueItemEmailView.tsx` (shown in the run input on the run detail page). Plain text only; its test reads the source and refuses any HTML sink.
+- **Client:** `IIntakeClient` and `HttpIntakeClient` (`shared/api`), registered as `intakeClient`.
+
+**Known limits**
+- The Console has the Mailbox card, the Email intake tab and the email text view (below). Microsoft 365 is not offered in the Console: the card does not say whether Graph is available, so the protocol is fixed to IMAP there and the page says Microsoft 365 is not available yet. No server route returns a queue item's content, so the email view is shown in the run input (run detail) and not yet in the queue item list.
+- Switching a mailbox connection between IMAP and Graph needs a new connection (the provider is fixed on the owned definition).
+- No queue consumer writes `MessageArtifactGrants` yet (the Runner role may insert them: migration 0059 revokes the draft script's INSERT deny).
+- The demo lab's smtp4dev serves plaintext IMAP, which intake refuses. Use `scripts/email-test-server.ps1` (GreenMail with IMAPS on 127.0.0.1:6893).
+- The XLSX check trusts the sizes declared in the archive (R-E4).
+- `untrusted:true` is a label only; enforcement is Q4.
+- `intake.manage` is Admin only, and a tenant Admin reaches every project. Delegating it to a non-Admin persona would need the target permission checked in the intake's project, not only at tenant level (threat model EI-C39 note).
 
 ### Console (frontend/console)
 - **Connector credentials in Agent Hub (merged at `03c9da80`):** the connection form states the credential scope rule (letters, digits and inner hyphens, 1 to 40 characters, bound to the tenant) and that the secret lives in the vault; a fixed parameter that collides with the credential's name is shown as an error; the `databaseLogin` auth type is listed (the HTTP engine refuses it); Test connection words a 401 or 403 differently for a Draft revision (tested without the credential, so expected) and an Active one (the credential was rejected); help pages `connections.md` and `agent-hub.md` updated. There is no audit viewer screen yet (the Admin audit API below has no Console page).

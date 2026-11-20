@@ -12,6 +12,7 @@
 //   * draft tools from the Review step (409 CONNECTION_NOT_APPROVED before approval, 201 after, 404 for a project the caller cannot reach);
 //   * QA-B01: the engine source is PINNED to a fixed set for the part A contract tests (REST registered, Relational not) so no test depends on what an earlier suite registered in the shared database;
 //     the sql-server card is "available" once the Relational engine is registered (a pinned source, and the REAL SqlRegisteredEngineSource over registry rows this test inserts and removes) and "comingSoon" when it is not.
+//     The Mailbox wizard test (build-email-intake) pins HttpApi plus Mailbox with the imap provider, so it also does not depend on what the shared database has registered.
 //   * W16 PlatformApiNeverFetches: the Platform API host holds no HTTP client for the engine and none of the new services depends on one.
 
 using System.Net;
@@ -40,14 +41,20 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     private readonly PrincipalKindHttpTests.PlatformFactory _fixture;
     private PersonaTenant _tenant = null!;
 
-    /// <summary>A fixed set of registered engines (HttpApi always; Relational with the SqlServer provider on request).</summary>
+    /// <summary>A fixed set of registered engines (HttpApi always; Relational with the SqlServer provider, and Mailbox with the imap provider, on request).</summary>
     private sealed class PinnedEngines : IRegisteredEngineSource
     {
         private readonly bool _relational;
+        private readonly bool _mailbox;
 
         /// <summary>Creates the source.</summary>
         /// <param name="relational">True registers Relational with the SqlServer provider.</param>
-        public PinnedEngines(bool relational) => _relational = relational;
+        /// <param name="mailbox">True registers Mailbox with the imap provider (what a Runner with EmailIntake:Enabled reports).</param>
+        public PinnedEngines(bool relational, bool mailbox = false)
+        {
+            _relational = relational;
+            _mailbox = mailbox;
+        }
 
         /// <inheritdoc/>
         public Task<RegisteredEngines> GetAsync(CancellationToken cancellationToken)
@@ -58,6 +65,11 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
                 map["Relational"] = new HashSet<string> { "SqlServer" };
             }
 
+            if (_mailbox)
+            {
+                map["Mailbox"] = new HashSet<string> { "imap" };
+            }
+
             return Task.FromResult(new RegisteredEngines(map));
         }
     }
@@ -65,10 +77,11 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     /// <summary>Replaces the host's engine source with a pinned one.</summary>
     /// <param name="services">The host's service collection.</param>
     /// <param name="relational">Whether the Relational engine is registered.</param>
-    private static void PinEngines(IServiceCollection services, bool relational)
+    /// <param name="mailbox">Whether the Mailbox engine (imap) is registered.</param>
+    private static void PinEngines(IServiceCollection services, bool relational, bool mailbox = false)
     {
         services.RemoveAll<IRegisteredEngineSource>();
-        services.AddScoped<IRegisteredEngineSource>(_ => new PinnedEngines(relational));
+        services.AddScoped<IRegisteredEngineSource>(_ => new PinnedEngines(relational, mailbox));
     }
 
     /// <summary>Creates the class over a host whose allow-list names the reserved test host.</summary>
@@ -94,9 +107,11 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     public Task DisposeAsync() => Task.CompletedTask;
 
     /// <summary>A client of the real host signed in as the given user (dev token).</summary>
-    private async Task<HttpClient> ClientForAsync(Guid userId)
+    /// <param name="userId">The user.</param>
+    /// <param name="factory">The host to call (the class host when null).</param>
+    private async Task<HttpClient> ClientForAsync(Guid userId, WebApplicationFactory<Program>? factory = null)
     {
-        var client = _factory.CreateClient();
+        var client = (factory ?? _factory).CreateClient();
         var response = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(userId, _tenant.TenantId));
         response.EnsureSuccessStatusCode();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await response.Content.ReadFromJsonAsync<DevTokenHttpResponse>())!.AccessToken);
@@ -105,10 +120,11 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     }
 
     /// <summary>Two Admin clients of the tenant: the seeded one and a new second person.</summary>
-    private async Task<(HttpClient Maker, HttpClient Checker, Guid CheckerId)> AdminsAsync()
+    /// <param name="factory">The host to call (the class host when null).</param>
+    private async Task<(HttpClient Maker, HttpClient Checker, Guid CheckerId)> AdminsAsync(WebApplicationFactory<Program>? factory = null)
     {
         var second = await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin");
-        return (await ClientForAsync(_tenant.Users["Admin"]), await ClientForAsync(second), second);
+        return (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(second, factory), second);
     }
 
     /// <summary>Reads a response body as JSON.</summary>
@@ -198,7 +214,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         var cards = (await JsonAsync(await viewer.GetAsync("/api/v1/connection-types"))).EnumerateArray().ToList();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/connection-types")).StatusCode);
-        Assert.Equal(new[] { "sql-server", "postgresql", "oracle", "mongodb", "amazon-s3", "azure-blob", "upload-file", "rest-api", "mcp" }, cards.Select(c => c.GetProperty("typeKey").GetString()).ToArray());
+        Assert.Equal(new[] { "sql-server", "postgresql", "oracle", "mongodb", "amazon-s3", "azure-blob", "upload-file", "rest-api", "mcp", "mailbox" }, cards.Select(c => c.GetProperty("typeKey").GetString()).ToArray()); // build-email-intake: the mailbox card (coming soon until the Mailbox engine is registered)
         Assert.All(cards, c => Assert.False(string.IsNullOrEmpty(c.GetProperty("iconKey").GetString())));
         var rest = cards.Single(c => c.GetProperty("typeKey").GetString() == "rest-api");
         Assert.Equal("available", rest.GetProperty("status").GetString());
@@ -209,7 +225,8 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.DoesNotContain(fields, f => f.GetProperty("name").GetString()!.Contains("password", StringComparison.OrdinalIgnoreCase) || f.GetProperty("name").GetString()!.Contains("secret", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(new[] { "sampleRequest", "importSpec", "manual" }, rest.GetProperty("discover").EnumerateArray().Select(d => d.GetProperty("key").GetString()).ToArray());
         Assert.Equal("testRequest", rest.GetProperty("test").GetProperty("kind").GetString());
-        foreach (var soon in cards.Where(c => c.GetProperty("typeKey").GetString() != "rest-api"))
+        // build-email-intake: the mailbox card is "comingSoon" here because the pinned part A source registers no Mailbox engine (MailboxWizard_OverHttp pins one and sees it available).
+        foreach (var soon in cards.Where(c => c.GetProperty("typeKey").GetString() is not "rest-api"))
         {
             Assert.Equal("comingSoon", soon.GetProperty("status").GetString());
             Assert.Equal(JsonValueKind.Null, soon.GetProperty("formSchema").ValueKind);
@@ -358,11 +375,116 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Equal("Approved", latest.GetProperty("submission").GetProperty("status").GetString());
 
         var rows = await AuditAsync(_tenant.TenantId, "connectors.connection.%");
-        Assert.Contains(rows, r => r.EventType == "connectors.connection.submitted" && r.Outcome == "Granted" && r.Attributes.Contains(echo.manifestSha256!, StringComparison.Ordinal));
+        // build-platform-audit QA-07: the submit route is [Audited] AND its adapter writes the same type; exactly one row, never a duplicate.
+        var submittedRow = Assert.Single(rows, r => r.EventType == "connectors.connection.submitted" && r.Attributes.Contains(echo.manifestSha256!, StringComparison.Ordinal));
+        Assert.Equal("Granted", submittedRow.Outcome);
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "MAKER_CHECKER");
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "SUBMISSION_STALE");
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Granted" && r.Attributes.Contains(echo.revisionSha256!, StringComparison.Ordinal));
         Assert.DoesNotContain(rows, r => r.Attributes.Contains("https://", StringComparison.Ordinal));
+    }
+
+    /// <summary>build-email-intake deliverable 1 over HTTP: with the Mailbox engine registered (a host pinned to HttpApi plus Mailbox/imap) the card is available; the wizard save (type mailbox, details, scope) is 201 with the details
+    /// stored on the Draft revision; a plaintext security is 400; the author cannot approve (403 MAKER_CHECKER); a second Admin approves (204) and the revision is Active.</summary>
+    [Fact]
+    public async Task MailboxWizard_OverHttp()
+    {
+        using var mailboxHost = _fixture.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
+                ["Connectors:AllowedPorts:0"] = "443",
+            }));
+            builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
+        });
+        var (maker, checker, _) = await AdminsAsync(mailboxHost);
+        var cards = (await JsonAsync(await maker.GetAsync("/api/v1/connection-types"))).EnumerateArray().ToList();
+        var card = cards.Single(c => c.GetProperty("typeKey").GetString() == "mailbox");
+        Assert.Equal("available", card.GetProperty("status").GetString());
+        Assert.DoesNotContain(card.GetProperty("formSchema").GetProperty("fields").EnumerateArray(), f => f.GetProperty("name").GetString()!.Contains("password", StringComparison.OrdinalIgnoreCase));
+
+        var plaintext = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "mailbox", name = "mb-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+            mailbox = new { protocol = "imap", server = "imap.example.test", port = 143, security = "none" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, plaintext.StatusCode);
+
+        var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "mailbox", name = "mb-" + Guid.NewGuid().ToString("N")[..10], description = "Supplier invoices", credentialScopeName = "mailbox-intake",
+            mailbox = new { protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls" },
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await JsonAsync(response);
+        var connectionId = body.GetProperty("connectionId").GetGuid();
+        var revisionId = body.GetProperty("revisionId").GetGuid();
+        var details = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/revisions/{revisionId}/mailbox-details"));
+        Assert.Equal("imap.example.test", details.GetProperty("server").GetString());
+        Assert.Equal("implicitTls", details.GetProperty("security").GetString());
+
+        var submitted = await maker.PostAsync($"/api/v1/connections/{connectionId}/submit", null);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        var etag = viewResponse.Headers.ETag!.Tag;
+        var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+        Assert.Contains(view.GetProperty("revision").EnumerateArray(), c => c.GetProperty("field").GetString() == "server");
+
+        var own = await maker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.Forbidden, own.StatusCode);
+        Assert.Equal("MAKER_CHECKER", Code(await JsonAsync(own)));
+        var approved = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionRevisions WHERE RevisionId = @R AND Status = N'Active';", ("@R", revisionId)));
+    }
+
+    /// <summary>EI-R07, EI-R04 over HTTP: a THIRD Admin who saves the Draft's mailbox details through PUT .../draft/mailbox-details becomes a contributor: after the maker
+    /// submits, that third person's approval is refused 403 MAKER_CHECKER, and a fourth person (neither maker nor contributor) approves. The save is audited
+    /// connectors.mailbox-details.saved Granted and the Test request connectors.test.requested (kind MailboxTest).</summary>
+    [Fact]
+    public async Task MailboxDetails_ThirdPersonSave_ThenRefusedAsApprover()
+    {
+        using var mailboxHost = _fixture.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
+                ["Connectors:AllowedPorts:0"] = "443",
+            }));
+            builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
+        });
+        var (maker, checker, _) = await AdminsAsync(mailboxHost);
+        using var third = await ClientForAsync(await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin"), mailboxHost);
+        var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "mailbox", name = "mb3-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+            mailbox = new { protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls" },
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var connectionId = (await JsonAsync(response)).GetProperty("connectionId").GetGuid();
+
+        var saved = await third.PutAsJsonAsync($"/api/v1/connections/{connectionId}/draft/mailbox-details", new { protocol = "imap", server = "imap2.example.test", port = 993, security = "implicitTls" });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await maker.PostAsJsonAsync($"/api/v1/connections/{connectionId}/mailbox-jobs", new { kind = "test" })).StatusCode);
+
+        var submitted = await maker.PostAsync($"/api/v1/connections/{connectionId}/submit", null);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        var etag = viewResponse.Headers.ETag!.Tag;
+        var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+
+        var byContributor = await third.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.Forbidden, byContributor.StatusCode);
+        Assert.Equal("MAKER_CHECKER", Code(await JsonAsync(byContributor)));
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo))).StatusCode);
+
+        Assert.Contains(await AuditAsync(_tenant.TenantId, "connectors.mailbox-details.saved"), r => r.Outcome == "Granted" && r.Attributes.Contains("imap2.example.test:993", StringComparison.Ordinal));
+        Assert.Contains(await AuditAsync(_tenant.TenantId, "connectors.test.requested"), r => r.Outcome == "Granted" && r.Attributes.Contains("MailboxTest", StringComparison.Ordinal));
     }
 
     /// <summary>W19 server side over HTTP: the credential line follows the scope's allowed hosts: before any list the scope is unbound ("no allowed hosts set (legacy)"), after a host is added by one Admin and approved by another it says "on the allowed list"; a withdrawn submission is 204 and then not approvable.</summary>

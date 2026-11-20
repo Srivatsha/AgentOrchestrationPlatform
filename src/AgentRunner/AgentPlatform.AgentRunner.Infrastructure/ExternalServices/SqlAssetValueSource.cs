@@ -13,6 +13,11 @@
 //
 // A03: asset names reach SQL only as SqlParameters (@n0, @n1, ...); the IN-list is built from
 // parameter NAMES, never from the names themselves.
+//
+// AUDIT (build-platform-audit PA-F04): every SECRET Text asset that wins the lookup is recorded as runner.asset.secret-bound (tenant, run, asset id;
+// never the value or the name) through IAssetSecretBindingAudit BEFORE the result is returned. The write is required: when it fails the lookup throws,
+// so the value never reaches the run (the activity fails and the run ends with "Could not look up the assets"). Hand-built sources without an audit port (some tests)
+// record nothing; the DI composition (AddAgentRunnerInfrastructureCore) REQUIRES the port (PA-F15).
 
 using System.Globalization;
 using System.Text;
@@ -38,19 +43,34 @@ public sealed class SqlAssetValueSource : IAssetValueSource
 
     private readonly string _connectionString;
     private readonly ILogger<SqlAssetValueSource> _logger;
+    private readonly IAssetSecretBindingAudit? _audit;
 
     /// <summary>Creates the source over the shared platform database.</summary>
     /// <param name="connectionString">Connection string of the database holding assets.Assets and registry.WorkflowDefinitions.</param>
     /// <param name="logger">Logger (names and counts only - never values).</param>
-    public SqlAssetValueSource(string connectionString, ILogger<SqlAssetValueSource> logger)
+    /// <param name="audit">Writes the required runner.asset.secret-bound record of each secret binding (the Worker passes it); null records nothing.</param>
+    public SqlAssetValueSource(string connectionString, ILogger<SqlAssetValueSource> logger, IAssetSecretBindingAudit? audit = null)
     {
         _connectionString = connectionString;
         _logger = logger;
+        _audit = audit;
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyDictionary<string, AssetBindingValue>> ResolveAsync(
-        Guid tenantId, Guid? workflowId, IReadOnlyCollection<string> names, CancellationToken cancellationToken)
+    public Task<IReadOnlyDictionary<string, AssetBindingValue>> ResolveAsync(
+        Guid tenantId, Guid? workflowId, IReadOnlyCollection<string> names, CancellationToken cancellationToken) =>
+        ResolveForRunAsync(tenantId, workflowId, null, names, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Every name starts as Missing; too many names throw.
+    /// 2. One parameterized SELECT; project rows win over tenant rows.
+    /// 3. PA-F04: for every winning SECRET Text asset, write runner.asset.secret-bound (tenant, run, asset id) BEFORE returning; a failure propagates and
+    ///    no value is returned.
+    /// </remarks>
+    public async Task<IReadOnlyDictionary<string, AssetBindingValue>> ResolveForRunAsync(
+        Guid tenantId, Guid? workflowId, Guid? runId, IReadOnlyCollection<string> names, CancellationToken cancellationToken)
     {
         var result = names.ToDictionary(n => n, _ => new AssetBindingValue(AssetBindingKind.Missing, null), StringComparer.Ordinal);
         if (names.Count == 0)
@@ -77,14 +97,14 @@ public sealed class SqlAssetValueSource : IAssetValueSource
         }
 
         command.CommandText =
-            "SELECT a.Name, a.ProjectId, a.AssetTypeId, a.TextValue, a.IntegerValue, a.BoolValue, a.JsonValue, a.IsSecret " +
+            "SELECT a.Name, a.ProjectId, a.AssetTypeId, a.TextValue, a.IntegerValue, a.BoolValue, a.JsonValue, a.IsSecret, a.AssetId " +
             "FROM assets.Assets a " +
             "WHERE a.TenantId = @TenantId AND a.Name IN (" + parameterNames + ") " +
             "AND (a.ProjectId IS NULL OR a.ProjectId = (SELECT wd.ProjectId FROM registry.WorkflowDefinitions wd WHERE wd.WorkflowId = @WorkflowId AND wd.TenantId = @TenantId));";
         command.Parameters.AddWithValue("@TenantId", tenantId);
         command.Parameters.AddWithValue("@WorkflowId", (object?)workflowId ?? DBNull.Value);
 
-        var winners = new Dictionary<string, (bool IsProject, AssetBindingValue Value)>(StringComparer.Ordinal);
+        var winners = new Dictionary<string, (bool IsProject, AssetBindingValue Value, Guid AssetId)>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -104,7 +124,15 @@ public sealed class SqlAssetValueSource : IAssetValueSource
 
             if (!winners.TryGetValue(name, out var existing) || (isProject && !existing.IsProject))
             {
-                winners[name] = (isProject, value);
+                winners[name] = (isProject, value, reader.GetGuid(8));
+            }
+        }
+
+        if (_audit is not null)
+        {
+            foreach (var winner in winners.Values.Where(w => w.Value.IsSecret && w.Value.Kind == AssetBindingKind.Value).OrderBy(w => w.AssetId))
+            {
+                await _audit.RecordBoundAsync(new AssetSecretBinding(tenantId, runId, winner.AssetId), cancellationToken).ConfigureAwait(false);
             }
         }
 

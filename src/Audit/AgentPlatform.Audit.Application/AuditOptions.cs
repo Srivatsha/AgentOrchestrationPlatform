@@ -43,8 +43,26 @@ public sealed class AuditOptions
     /// </summary>
     public int CoalesceMaxImmediatePerWindow { get; set; } = 100;
 
-    /// <summary>Gets or sets the capacity of the in-memory buffer of the background sink.</summary>
+    /// <summary>Gets or sets the capacity of the in-memory buffer of the background sink (and of the ANONYMOUS lane of the deferred queue).</summary>
     public int BufferCapacity { get; set; } = 1000;
+
+    /// <summary>
+    /// Gets or sets the capacity of the AUTHENTICATED lane of the deferred queue (build-platform-audit, PA-F05): the first-seen session rows and the 401/403 rows
+    /// of authenticated callers have their own buffer, so an anonymous flood can never evict them.
+    /// </summary>
+    public int AuthenticatedBufferCapacity { get; set; } = 1000;
+
+    /// <summary>
+    /// Gets or sets the global per-window cap of IMMEDIATE rows of the authenticated lane (PA-F05), separate from <see cref="CoalesceMaxImmediatePerWindow"/>,
+    /// which the anonymous lane uses. 0 disables the cap. Default 500.
+    /// </summary>
+    public int AuthenticatedCoalesceMaxImmediatePerWindow { get; set; } = 500;
+
+    /// <summary>The production row cap of one audit CSV export.</summary>
+    public const int DefaultExportRowCap = 10_000;
+
+    /// <summary>Gets or sets the most rows one audit CSV export returns (default 10,000; a test host lowers it to prove the cap cheaply).</summary>
+    public int ExportRowCap { get; set; } = DefaultExportRowCap;
 
     /// <summary>Gets or sets the delay before the buffer pump retries after a failed write, in milliseconds.</summary>
     public int BufferRetryDelayMs { get; set; } = 5000;
@@ -78,12 +96,13 @@ public sealed class AuditOptions
             throw new InvalidOperationException("Audit:ChainId must be positive.");
         }
 
-        if (PurgeIntervalMinutes <= 0 || CoalesceWindowSeconds <= 0 || BufferCapacity <= 0 || BufferRetryDelayMs <= 0 || ChainLockTimeoutMs <= 0)
+        if (PurgeIntervalMinutes <= 0 || CoalesceWindowSeconds <= 0 || BufferCapacity <= 0 || AuthenticatedBufferCapacity <= 0 || BufferRetryDelayMs <= 0
+            || ChainLockTimeoutMs <= 0 || ExportRowCap <= 0)
         {
-            throw new InvalidOperationException("Audit interval, window, capacity and timeout settings must be positive.");
+            throw new InvalidOperationException("Audit interval, window, capacity, export cap and timeout settings must be positive.");
         }
 
-        if (CoalesceMaxImmediatePerWindow < 0)
+        if (CoalesceMaxImmediatePerWindow < 0 || AuthenticatedCoalesceMaxImmediatePerWindow < 0)
         {
             throw new InvalidOperationException("Audit:CoalesceMaxImmediatePerWindow must not be negative (0 disables the cap).");
         }

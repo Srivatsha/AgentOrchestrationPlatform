@@ -12,6 +12,8 @@
 
 namespace AgentPlatform.WorkflowRegistry.Api.Auth;
 
+using AgentPlatform.Audit.Application;
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
@@ -82,7 +84,15 @@ public sealed class ProjectAccessFilter : IEndpointFilter
             _logger.LogWarning(
                 "Registry access denied: user {UserId} is not a member of project {ProjectId} (tenant {TenantId}); answered 404.",
                 userId.Value, projectId, _tenant.Current.Value);
+
+            // build-platform-audit (T2): an audited route records the refusal as PROJECT_NOT_ACCESSIBLE; the answer stays the identical 404.
+            http.AuditFacts().Set("projectId", projectId).Deny(AuditReasonCodes.ProjectNotAccessible);
             return Results.NotFound();
+        }
+
+        if (project.ProjectId is { } reachable)
+        {
+            http.AuditFacts().Set("projectId", reachable);
         }
 
         return await next(context).ConfigureAwait(false);

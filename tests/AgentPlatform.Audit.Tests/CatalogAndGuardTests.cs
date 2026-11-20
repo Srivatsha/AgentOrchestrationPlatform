@@ -77,11 +77,47 @@ public sealed class CatalogAndGuardTests
     [InlineData("vault://kv/payments")]
     [InlineData("credentials/6f1c1a52-6a43-4d52-a2f7-1a9b0f7d11aa/http-api/x")]
     [InlineData("https://x.example/?sig=abc")]
+    [InlineData("sk-proj-AbCdEfGhIjKlMnOpQrStUvWx")]
+    [InlineData("sk-abcdefghijklmnop")]
+    [InlineData("AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz012345")]
+    [InlineData("gsk_AbCdEfGhIjKlMnOpQrSt")]
+    [InlineData("xai-AbCdEfGhIjKlMnOpQrSt")]
+    [InlineData("hf_AbCdEfGhIjKlMnOpQrSt")]
     public void SecretShapedValues_AreRefused(string value)
     {
         var ex = Refusal(Event(attributes: ("note", value)));
         Assert.DoesNotContain(value, ex.Message, StringComparison.Ordinal);
         Assert.Contains("note", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>PA-F13: every LLM provider key prefix is caught by the ProviderApiKey rule itself, not only by a long-run rule.</summary>
+    /// <param name="value">A short provider-key-shaped value.</param>
+    [Theory]
+    [InlineData("sk-proj-AbCdEfGhIjKlMnOpQrStUvWx")]
+    [InlineData("sk-ant-api03-AbCdEfGhIjKl")]
+    [InlineData("route/sk-abcdefghijklmnop")]
+    [InlineData("AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz012345")]
+    [InlineData("gsk_AbCdEfGhIjKlMnOpQrSt")]
+    [InlineData("xai-AbCdEfGhIjKlMnOpQrSt")]
+    [InlineData("hf_AbCdEfGhIjKlMnOpQrSt")]
+    public void ProviderKeyPrefixes_MatchTheProviderApiKeyRule(string value)
+    {
+        Assert.Equal("ProviderApiKey", AuditSecretGuard.Default.FindMatch(value));
+    }
+
+    /// <summary>PA-F13: identifiers that merely contain the prefixes inside a word, or are too short to be a key, still pass.</summary>
+    /// <param name="value">A legitimate identifier.</param>
+    [Theory]
+    [InlineData("risk-assessment-workflow-v2")]
+    [InlineData("task-queue-invoice-exceptions")]
+    [InlineData("desk-approvals-routing")]
+    [InlineData("sk-short")]
+    [InlineData("hf_model")]
+    [InlineData("xai-grok")]
+    [InlineData("openai-primary")]
+    public void ProviderKeyPrefixes_InsideWordsOrShort_Pass(string value)
+    {
+        Assert.Null(AuditSecretGuard.Default.FindMatch(value));
     }
 
     /// <summary>The typed text columns are guarded too, and a configured extra fragment (a vault path prefix) is refused.</summary>

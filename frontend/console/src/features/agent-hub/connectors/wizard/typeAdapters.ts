@@ -6,8 +6,12 @@
  * they are checked, and how a saved details record maps back to form values. Those facts live in ONE adapter per engine,
  * found by `adapterFor(card)`, so the wizard has no `if (sql-server)` scattered through it and the document, file and MCP
  * engines plug in by adding an adapter here. The REST (HttpApi) type has no adapter: it uses the generic mapping.
+ * Updated 2026-11-20 (build-email-intake): the adapter is generic over its details record (SQL Server's `RelationalDetails`,
+ * the mailbox's `MailboxDetails`), and carries the few wording facts the wizard needs per engine (the Details note, the
+ * credential noun, the Review note and whether Review lists "what it will read"); the mailbox adapter is registered here.
  */
-import type { ConnectionTypeCard, RelationalDetails, WizardSaveInput } from '@/shared/api/IConnectionWizardClient';
+import type { ConnectionTypeCard, WizardSaveInput } from '@/shared/api/IConnectionWizardClient';
+import { mailboxAdapter } from './mailboxAdapter';
 import { relationalAdapter } from './relationalAdapter';
 import type { DetailsValues } from './wizardModel';
 
@@ -17,8 +21,8 @@ export interface DiscoverySelection {
   keys: string[];
 }
 
-/** What one data engine adds to the generic wizard. */
-export interface ConnectionTypeAdapter {
+/** What one data engine adds to the generic wizard. `D` is the engine's typed details record. */
+export interface ConnectionTypeAdapter<D = unknown> {
   /** The engine name the card declares (`card.engine`). */
   engine: string;
   /** The credential scope target type the picker lists and the save names. */
@@ -34,22 +38,34 @@ export interface ConnectionTypeAdapter {
   /** The type-specific members of the save body (everything except name, description and the credential). */
   toSaveBody(values: DetailsValues, discovery: DiscoverySelection | null): Partial<WizardSaveInput>;
   /** The typed details of the form values (for the details API). */
-  toDetails(values: DetailsValues): RelationalDetails;
+  toDetails(values: DetailsValues): D;
   /** Form values for a stored details record. */
-  fromDetails(details: RelationalDetails): DetailsValues;
+  fromDetails(details: D): DetailsValues;
   /** The field names a saved connection's Details tab edits (the rest are fixed after the first save). */
   detailFieldNames: readonly string[];
   /** Summary rows for the Review step, in plain words. */
   reviewRows(values: DetailsValues): [string, string][];
+  /** The credential in words for the Review step, such as "database login" (default). */
+  credentialNoun?: string;
+  /** Replaces the Details step's read-only note when the engine does more than read (a mailbox marks messages), or null for no note. */
+  detailsNote?: string | null;
+  /** Replaces the Review step's "Tools come after approval" notice (title and text), or null for none. */
+  reviewNote?: { title: string; text: string } | null;
+  /** True when Review has no "Will read" row (the engine's items are not tables or operations). */
+  hidesReads?: boolean;
 }
 
-const ADAPTERS: readonly ConnectionTypeAdapter[] = [relationalAdapter];
+/** An adapter whose details type is not known to the caller (the wizard's generic steps). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyConnectionTypeAdapter = ConnectionTypeAdapter<any>;
+
+const ADAPTERS: readonly AnyConnectionTypeAdapter[] = [relationalAdapter, mailboxAdapter];
 
 /**
  * Finds the adapter of a card's engine.
  * @param card The chosen type card (or null).
  * @returns The adapter, or null for a type that uses the generic (HTTP) mapping.
  */
-export function adapterFor(card: Pick<ConnectionTypeCard, 'engine'> | null | undefined): ConnectionTypeAdapter | null {
+export function adapterFor(card: Pick<ConnectionTypeCard, 'engine'> | null | undefined): AnyConnectionTypeAdapter | null {
   return (card?.engine && ADAPTERS.find((a) => a.engine === card.engine)) || null;
 }

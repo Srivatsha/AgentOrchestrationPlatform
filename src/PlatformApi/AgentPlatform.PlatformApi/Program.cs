@@ -72,6 +72,13 @@ builder.Services.AddPlatformTelemetry(builder.Configuration);
 // adapter reports first reads, version changes and key-set refresh outcomes by secret NAME. The Admin read API is GET /api/v1/audit/events (audit.read).
 builder.Services.AddPlatformAuditing(builder.Configuration, "Gateway", "platform-api");
 builder.Services.AddAuditAspNetCore();
+
+// build-platform-audit: every [Audited] endpoint writes its declared record (granted and denied), every 401 and 403 is written coalesced through the
+// deferred background queue (never on the request thread), and an [Audited] endpoint that completes without its audit pipeline writes
+// platform.request.unaudited. The persona names at the time come from the identity component. Each component's event types are registered below.
+builder.Services.AddAuditDeferredQueue();
+builder.Services.AddRequestAudit();
+builder.Services.AddScoped<AgentPlatform.Audit.Application.IAuditPersonaResolver, AgentPlatform.PlatformApi.PlatformAuditPersonaResolver>();
 builder.Services.AddSecretsAuditing();
 builder.Services.AddPlatformSecrets(builder.Configuration, builder.Environment);
 
@@ -142,6 +149,14 @@ builder.Services.AddCredentialHostListManagement(
         ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."),
     builder.Configuration);
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.ConnectionWizardAuditEventTypes>();
+
+// build-platform-audit: the event types of every audited route family (Gateway controllers, Registry and Approvals minimal APIs, the audit export).
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.GatewayAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WorkflowRegistry.Api.Audit.RegistryAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.ApprovalsHitl.Api.Audit.ApprovalsAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.Audit.Api.AuditApiEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.PlatformHostAuditEventTypes>();
+builder.Services.AddSingleton<AgentPlatform.ApprovalsHitl.Application.Interfaces.IApprovalEscalationAudit, AgentPlatform.PlatformApi.ApprovalEscalationAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialHostAudit, AgentPlatform.PlatformApi.CredentialHostAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.IConnectorTestAudit, AgentPlatform.PlatformApi.ConnectorTestAuditAdapter>();
 builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardAudit, AgentPlatform.PlatformApi.ConnectionWizardAuditAdapter>();
@@ -180,7 +195,24 @@ builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IR
     sp => new AgentPlatform.WebApiGateway.Infrastructure.Persistence.SqlRunStatusRepairStore(
         sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway") ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required.")));
 builder.Services.AddScoped<AgentPlatform.QueueConsumer.Application.IRunEngineRecovery, AgentPlatform.PlatformApi.EngineRunRecoveryAdapter>();
+builder.Services.AddScoped<AgentPlatform.QueueConsumer.Application.IQueueItemRunStartHook, QueueEmailArtifactGrantHook>(); // email attachment grant before dispatch (QC26 to QC31)
 builder.Services.AddQueueConsumer(builder.Configuration);
+
+// build-email-intake: the intake routes (project-scoped user routes through IProjectAccessPolicy) and the dispatcher that turns stored messages into queue items or
+// runs as the email-intake SERVICE ACCOUNT (database-checked per message, idempotent by email:<MessageId>), under the SQL lease platformapi:intake-dispatcher and
+// gated by EmailIntake:Enabled (default false). No mail library, mail server or Broker is reached from this host (EI-C03).
+AgentPlatform.EmailIntake.Infrastructure.EmailIntakeServiceCollectionExtensions.AddEmailIntakePlatformApi(
+    builder.Services, builder.Configuration, builder.Environment.EnvironmentName,
+    sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway") ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."));
+Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(builder.Services, sp => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway") ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required.")));
+builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeCallerContext, PlatformIntakeCallerContext>();
+builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeServicePermission, IntakeServicePermission>();
+builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeRunStarter, InProcessIntakeRunStarter>();
+if (AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AreBackgroundServicesEnabled(builder.Configuration))
+{
+    builder.Services.AddHostedService<AgentPlatform.EmailIntake.Infrastructure.IntakeDispatcherHostedService>(); // a background service like the others: off with BackgroundServices:Enabled=false
+}
 
 // Background services (BackgroundServices:Enabled, default true): the trigger scheduler (formerly the Registry Worker) and the
 // SLA escalation sweep (formerly the Approvals Worker). Each runs under its own SQL lease, so with several API instances
@@ -244,6 +276,9 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 
 // CORS must run before authentication so a preflight OPTIONS request (no Authorization header) is answered correctly.
 app.UseCors(BrowserClientsCorsPolicy);
+
+// build-platform-audit: before authentication, so the 401 and 403 answers of every later stage are seen and audited (coalesced, deferred).
+app.UseRequestAudit();
 
 app.UseAuthentication();
 

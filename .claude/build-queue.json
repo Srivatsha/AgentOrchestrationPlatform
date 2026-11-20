@@ -21,28 +21,22 @@
         "build-starter-agents (phase 1)",
         "build-data-engine-relational",
         "build-connection-wizard",
-        "build-browser-engine"
+        "build-browser-engine",
+        "build-platform-audit",
+        "build-email-intake"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
     {
       "step": 2,
-      "label": "Platform-wide audit",
+      "label": "Destination simplification (urgent)",
       "chunks": [
-        "build-platform-audit"
+        "build-destination-simplification"
       ],
-      "note": "Starts now (owner hold lifted: the connection wizard and the browser engine merged 2026-11-20). Moves every security-sensitive action onto the shared audit component (merged 03c9da80), including gateway 403s. Tenant Admins see caller identity, IP and user agent, not our machine, process or endpoints (CC-F08, owner 2026-11-19)."
+      "note": "Owner, 2026-11-20: queued immediately (\"I cannot test this\"). Approving a connection approves its host; one Outbound setting replaces the per-engine server lists; destinations per environment with export and import; browser engine adopts the shared host policy. Runs now beside the queue consumer; before the AP lab workflow phase."
     },
     {
       "step": 3,
-      "label": "Email intake",
-      "chunks": [
-        "build-email-intake"
-      ],
-      "note": "Running (branch feat/email-intake, based on the wizard branch; merges master after the wizard merge). Its mailbox connection plugs into the connection wizard. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
-    },
-    {
-      "step": 4,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -50,7 +44,7 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 5,
+      "step": 4,
       "label": "Queue consumer (narrowed)",
       "chunks": [
         "build-queue-consumer"
@@ -58,7 +52,7 @@
       "note": "Unfrozen and narrowed by the owner, 2026-11-20. Queue trigger: one run per item, item outcome from the run, retries, concurrency limit within quotas, crash recovery, minimal Studio option, one start-run seam reused later by ADR 0005. Starts when email intake or the platform audit finishes; must land before the AP lab workflow phase."
     },
     {
-      "step": 6,
+      "step": 5,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -66,7 +60,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 7,
+      "step": 6,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -76,7 +70,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 8,
+      "step": 7,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"

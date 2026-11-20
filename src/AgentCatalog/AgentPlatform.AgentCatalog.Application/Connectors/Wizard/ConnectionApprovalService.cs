@@ -289,6 +289,29 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         var relational = string.Equals(manifestVersion.Engine, "Relational", StringComparison.Ordinal);
         var problems = _checker.Check(manifestVersion.ManifestJson, ConnectionHashes.ContentOf(bundle.Revision), scopeAllowed, manifestVersion.Engine);
+        if (string.Equals(manifestVersion.Engine, MailboxConnectionTypeRegistration.EngineType, StringComparison.Ordinal))
+        {
+            // build-email-intake: the mailbox details are revision content (stored with the revision, covered by its hash); the provider they name must be registered
+            // (graph only when a Runner enables it), and a mailbox cannot be read without its vault login, so the credential scope is required here.
+            if (bundle.MailboxDetails is null)
+            {
+                problems.Add(new ValidationDetail("DETAILS_REQUIRED", "$.mailbox", "The mailbox details are required."));
+            }
+            else
+            {
+                problems.AddRange(MailboxDetailsChecker.CheckRecord(bundle.MailboxDetails));
+                if (!string.Equals(bundle.MailboxDetails.Protocol, manifestVersion.Provider, StringComparison.Ordinal))
+                {
+                    problems.Add(new ValidationDetail("PROTOCOL_MISMATCH", "$.mailbox.protocol", "The mailbox protocol must equal the connection's provider; create a new connection to change the protocol."));
+                }
+            }
+
+            if (bundle.Revision.CredentialScopeName is null)
+            {
+                problems.Add(new ValidationDetail("CREDENTIAL_REQUIRED", "$.credentialScopeName", "Pick the mailbox login (a credential scope of target type Mailbox) before submitting."));
+            }
+        }
+
         if (relational)
         {
             // build-connection-wizard part B: the typed details are part of the revision content: they must exist, pass the engine's target policy, and at least one real operation must be chosen.
@@ -317,7 +340,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     private static SubmissionHashes HashesOf(SubmissionBundle bundle)
     {
         var version = bundle.DraftVersion ?? bundle.PublishedVersion;
-        return new SubmissionHashes(version is null ? new string('0', 64) : ConnectionHashes.Manifest(version.ManifestJson), ConnectionHashes.Revision(ConnectionHashes.ContentOf(bundle.Revision), bundle.RelationalDetails));
+        return new SubmissionHashes(version is null ? new string('0', 64) : ConnectionHashes.Manifest(version.ManifestJson), ConnectionHashes.Revision(ConnectionHashes.ContentOf(bundle.Revision), bundle.RelationalDetails, bundle.MailboxDetails));
     }
 
     /// <summary>Builds the approver's view from a bundle.</summary>
@@ -337,8 +360,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
                 && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
         return new SubmissionView(
-            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails),
-            await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
+            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails),
+            await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken, bundle.MailboxDetails).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
             NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList());
     }
 
@@ -347,7 +370,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         bundle.PersonNames is not null && bundle.PersonNames.TryGetValue(userId, out var name) ? name : "Unknown user";
 
     /// <summary>The credential line: which host the credential would go to once the revision is Active, and whether the scope's allowed-hosts list permits it.</summary>
-    private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, RelationalDetailsRecord? relational, CancellationToken cancellationToken)
+    /// <remarks>Steps: no credential pair is "noCredential"; the host is the relational server, the IMAP server (mailbox; Graph has no customer host to list here), or the base URL's host; the allowed-hosts policy decides the status.</remarks>
+    private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, RelationalDetailsRecord? relational, CancellationToken cancellationToken, MailboxDetailsRecord? mailbox = null)
     {
         if (revision.CredentialScopeName is null || revision.CredentialTargetType is null)
         {
@@ -356,6 +380,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         var host = relational is not null
             ? CredentialHostNormalizer.FromServer(relational.Server, relational.Port).Value
+            : mailbox is not null
+            ? (mailbox.Server is null ? null : CredentialHostNormalizer.FromServer(mailbox.Server, mailbox.Port).Value)
             : Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
         if (host is null)
         {
@@ -540,7 +566,11 @@ public static class RevisionDiffBuilder
     /// <returns>The changes (baseUrl as host and port plus path, credentialScope, parameters, maxRecordsPerCall).</returns>
     /// <param name="relational">The submitted revision's relational details, or null.</param>
     /// <param name="activeRelational">The Active revision's relational details, or null.</param>
-    public static IReadOnlyList<RevisionChange> Build(ConnectionRevisionRecord revision, ConnectionRevisionRecord? active, RelationalDetailsRecord? relational = null, RelationalDetailsRecord? activeRelational = null)
+    /// <param name="mailbox">The submitted revision's mailbox details, or null.</param>
+    /// <param name="activeMailbox">The Active revision's mailbox details, or null.</param>
+    public static IReadOnlyList<RevisionChange> Build(
+        ConnectionRevisionRecord revision, ConnectionRevisionRecord? active, RelationalDetailsRecord? relational = null, RelationalDetailsRecord? activeRelational = null,
+        MailboxDetailsRecord? mailbox = null, MailboxDetailsRecord? activeMailbox = null)
     {
         var changes = new List<RevisionChange>();
         void Add(string field, string? before, string? after)
@@ -566,6 +596,16 @@ public static class RevisionDiffBuilder
             Add("readIntent", activeRelational?.ReadIntent.ToString(), relational.ReadIntent.ToString());
             Add("costGuardMode", activeRelational?.CostGuardMode, relational.CostGuardMode);
             Add("costGuardLimit", activeRelational?.CostGuardLimit?.ToString(), relational.CostGuardLimit?.ToString());
+        }
+
+        if (mailbox is not null)
+        {
+            // build-email-intake: every mailbox detail that changes (the server the vault login goes to is revision content).
+            Add("protocol", activeMailbox?.Protocol, mailbox.Protocol);
+            Add("server", activeMailbox?.Server, mailbox.Server);
+            Add("port", activeMailbox?.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), mailbox.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Add("security", activeMailbox?.Security, mailbox.Security);
+            Add("mailboxAddress", activeMailbox?.MailboxAddress, mailbox.MailboxAddress);
         }
 
         return changes;

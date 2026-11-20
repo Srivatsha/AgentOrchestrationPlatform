@@ -79,6 +79,8 @@ public sealed class WorkflowRunService : IWorkflowRunService
     ///    slot: enforce the active-run quota.
     /// 3. Still inside the gate: construct a new WorkflowRun in Queued status and persist it, along
     ///    with its input payload.
+    /// 3b. When the caller supplied a pre-dispatch contributor (in-process callers only), run it now: the row exists and nothing is dispatched yet. If it throws, cancel the
+    ///    still-Queued run (best effort) and rethrow, so a failed contributor means no run started.
     /// 4. Dispatch a Durable Task Framework orchestration instance for it, keyed by RunId.
     /// 5. Return the RunId - dispatch is fire-and-forget from the caller's perspective.
     /// </remarks>
@@ -88,8 +90,8 @@ public sealed class WorkflowRunService : IWorkflowRunService
             .ResolvePromotedVersionAsync(request.WorkflowId, _servedEnvironment)
             .ConfigureAwait(false);
 
-        var runId = request.RunId is { } reserved ? new RunId(reserved) : RunId.New();
-        var run = new WorkflowRun(runId, tenantId, workflowVersionId, request.TriggerId, request.RerunOfRunId, request.StartedByUserId);
+        var runId = request.PresetRunId is { } preset && preset != Guid.Empty ? new RunId(preset) : RunId.New();
+        var run = new WorkflowRun(runId, tenantId, workflowVersionId, request.TriggerId, request.RerunOfRunId, request.StartedByUserId) { IntakeMessageId = request.IntakeMessageId };
 
         await _quotaGuard.ReconcileIfAtCapacityAsync(tenantId).ConfigureAwait(false);
 
@@ -102,6 +104,19 @@ public sealed class WorkflowRunService : IWorkflowRunService
         _logger.LogInformation(
             "Starting run {RunId} for tenant {TenantId}, workflow version {WorkflowVersionId}.",
             runId, tenantId, workflowVersionId);
+
+        if (request.PreDispatch is { } contributor)
+        {
+            try
+            {
+                await contributor.BeforeDispatchAsync(new RunPreDispatchContext(tenantId.Value, runId.Value, request.WorkflowId.Value), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                await CancelUnstartedAsync(runId).ConfigureAwait(false);
+                throw;
+            }
+        }
 
         // Cancellation race (section 22): the claim is one conditional UPDATE (Queued -> Dispatched,
         // unless a cancel request exists). If a canceller got there first the run is already
@@ -125,6 +140,21 @@ public sealed class WorkflowRunService : IWorkflowRunService
         }
 
         return runId;
+    }
+
+    /// <summary>Cancels a run that was inserted but must not be dispatched (a pre-dispatch contributor failed). Best effort: a failure is logged and never hides the original error.</summary>
+    /// <param name="runId">The Queued run.</param>
+    /// <returns>A task that completes when the attempt was made.</returns>
+    private async Task CancelUnstartedAsync(RunId runId)
+    {
+        try
+        {
+            await _repository.TryCancelQueuedAsync(runId, DateTime.UtcNow).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Run {RunId} could not be cancelled after its pre-dispatch step failed ({FailureType}); it stays Queued and is never dispatched.", runId, ex.GetType().Name);
+        }
     }
 
     /// <inheritdoc />

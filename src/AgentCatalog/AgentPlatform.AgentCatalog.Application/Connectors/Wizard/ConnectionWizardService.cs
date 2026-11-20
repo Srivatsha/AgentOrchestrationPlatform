@@ -6,6 +6,9 @@
 // here: that is the ONE approval of ConnectionApprovalService (maker-checker, a second person with connectors.publish who is neither a contributor nor the submitter).
 // Tenant and user come only from the validated caller (C1). A legacy definition (not owned by the connection) is never edited from here (409 DEFINITION_NOT_OWNED, decided in the
 // store under the connection lock). A type whose engine is not registered cannot be saved (400 CONNECTION_TYPE_NOT_AVAILABLE).
+// Mailbox (build-email-intake): the details (protocol, server, port, security, Graph mailbox) are checked with the shared mailbox rules and written with the Draft revision in
+// the same transaction; the chosen protocol is the definition's provider and must be one a Runner registered (graph only when the Runner enables it); the manifest declares
+// no operations; the revision has no base URL or parameters and its credential target type is Mailbox.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -109,6 +112,7 @@ public sealed class ConnectionWizardService : IConnectionWizardService
         var descriptor = registration.Descriptor;
         var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
         var relational = string.Equals(descriptor.Engine, RelationalConstants.EngineType, StringComparison.Ordinal);
+        var mailbox = string.Equals(descriptor.Engine, MailboxConnectionTypeRegistration.EngineType, StringComparison.Ordinal);
         if (registration.RequiresRegisteredEngine && !EngineRegistered(registered, descriptor.Engine, descriptor.Provider))
         {
             throw new AgentCatalogValidationException("CONNECTION_TYPE_NOT_AVAILABLE", "That connection type is not available yet; choose one that is not marked 'coming soon'.");
@@ -139,20 +143,42 @@ public sealed class ConnectionWizardService : IConnectionWizardService
             }
         }
 
+        MailboxDetailsRecord? mailboxDetails = null;
+        var provider = descriptor.Provider;
+        if (mailbox)
+        {
+            // build-email-intake: typed details (shape here; the Runner applies the operator's server list and the Broker the scope's allowed hosts). The protocol is the provider.
+            var (checkedMailbox, mailboxProblems) = MailboxDetailsChecker.Check(request.Mailbox);
+            if (checkedMailbox is null)
+            {
+                throw new AgentCatalogValidationException("CONNECTION_INVALID", mailboxProblems);
+            }
+
+            if (!EngineRegistered(registered, descriptor.Engine, checkedMailbox.Protocol))
+            {
+                throw new AgentCatalogValidationException(
+                    "CONNECTION_INVALID", new List<ValidationDetail> { new("PROTOCOL_NOT_AVAILABLE", "$.mailbox.protocol", "That mailbox protocol is not enabled on this platform.") });
+            }
+
+            mailboxDetails = checkedMailbox;
+            provider = checkedMailbox.Protocol;
+        }
+
         var manifest = string.IsNullOrWhiteSpace(request.ManifestJson)
-            ? registration.BuildManifest(new ConnectionManifestInput(request.Name.Trim(), request.Description, request.Auth, request.Operations ?? Array.Empty<WizardOperation>(), proposal, selected))
+            ? registration.BuildManifest(new ConnectionManifestInput(
+                request.Name.Trim(), request.Description, request.Auth, request.Operations ?? Array.Empty<WizardOperation>(), proposal, selected, mailbox ? provider : null))
             : request.ManifestJson;
-        var result = _validator.Validate(manifest, registered, descriptor.Engine, descriptor.Provider);
+        var result = _validator.Validate(manifest, registered, descriptor.Engine, provider);
         if (!result.IsValid)
         {
             throw new AgentCatalogValidationException("MANIFEST_INVALID", result.Errors.Take(100).Select(e => new ValidationDetail(e.Code, e.Path, e.Message)).ToList());
         }
 
-        var defaultTarget = relational ? RelationalConstants.EngineType : CredentialPointerRule.HttpApiTargetType;
+        var defaultTarget = mailbox ? MailboxConnectionTypeRegistration.EngineType : relational ? RelationalConstants.EngineType : CredentialPointerRule.HttpApiTargetType;
         var target = string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : (string.IsNullOrWhiteSpace(request.CredentialTargetType) ? defaultTarget : request.CredentialTargetType.Trim());
         var content = new ConnectionRevisionContent(
-            relational ? "relational:details" : (request.BaseUrl ?? string.Empty).Trim(),
-            relational || string.IsNullOrWhiteSpace(request.ParametersJson) ? "{}" : request.ParametersJson,
+            mailbox ? "mailbox:details" : relational ? "relational:details" : (request.BaseUrl ?? string.Empty).Trim(),
+            relational || mailbox || string.IsNullOrWhiteSpace(request.ParametersJson) ? "{}" : request.ParametersJson,
             target,
             string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : request.CredentialScopeName.Trim(),
             request.MaxRecordsPerCall ?? ConnectorLimits.MaxRecordsPerCall);
@@ -166,10 +192,10 @@ public sealed class ConnectionWizardService : IConnectionWizardService
 
         var name = request.Name.Trim();
         var newDefinition = request.ConnectionId is null
-            ? new NewDefinition(DefinitionKey(name), descriptor.Engine, descriptor.Provider, name, request.Description ?? string.Empty, "http")
+            ? new NewDefinition(DefinitionKey(name), descriptor.Engine, provider, name, request.Description ?? string.Empty, mailbox ? "mail" : "http")
             : null;
         var saved = await _store.SaveDraftAsync(
-            tenantId, userId, new WizardSaveCommand(request.ConnectionId, name, request.Description ?? string.Empty, newDefinition, descriptor.Engine, descriptor.Provider, manifest, content, relationalDetails), cancellationToken).ConfigureAwait(false);
+            tenantId, userId, new WizardSaveCommand(request.ConnectionId, name, request.Description ?? string.Empty, newDefinition, descriptor.Engine, provider, manifest, content, relationalDetails, mailboxDetails), cancellationToken).ConfigureAwait(false);
         _logger.LogInformation(
             "Connection wizard: {Action} connection {ConnectionId} (revision {RevisionId}, definition {DefinitionId}) by {UserId} in tenant {TenantId}.",
             saved.Created ? "created" : "saved", saved.ConnectionId, saved.RevisionId, saved.DefinitionId, userId, tenantId);

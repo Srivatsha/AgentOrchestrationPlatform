@@ -7,6 +7,8 @@
 // ITenantContextAccessor.Current being populated. Every route also carries a permission policy
 // (RequirePermission): reads need workflows.view, create/update/save-draft/delete need workflows.author.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WorkflowRegistry.Api.Audit;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
@@ -31,12 +33,12 @@ public static class WorkflowDefinitionEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapWorkflowDefinitionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/workflows", CreateAsync).RequirePermission(RegistryPermissions.Author);
+        app.MapPost("/api/v1/workflows", CreateAsync).Audited(RegistryAuditEventTypes.WorkflowCreated).RequirePermission(RegistryPermissions.Author);
         app.MapGet("/api/v1/workflows", ListAsync).RequirePermission(RegistryPermissions.View);
         app.MapGet("/api/v1/workflows/{workflowId:guid}", GetAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
-        app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
-        app.MapDelete("/api/v1/workflows/{workflowId:guid}", DeleteAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPut("/api/v1/workflows/{workflowId:guid}", UpdateAsync).Audited(RegistryAuditEventTypes.WorkflowUpdated).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapDelete("/api/v1/workflows/{workflowId:guid}", DeleteAsync).Audited(RegistryAuditEventTypes.WorkflowDeleted).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/draft", SaveDraftAsync).Audited(RegistryAuditEventTypes.VersionSaved).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/draft", GetLatestDraftGraphAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promoted", GetPromotedGraphAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
         app.MapWorkflowVersionEndpoints();

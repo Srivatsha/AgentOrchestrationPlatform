@@ -43,6 +43,24 @@ public sealed record ArtifactKey
         return new ArtifactKey($"tenant/{tenantId:D}/project/{project}/run/{runId:D}/step/{nodeKey:D}/{artifactId:D}.bin");
     }
 
+    /// <summary>Builds the key of an email attachment owned by an intake message (build-email-intake Q1): <c>tenant/{t}/project/{p}/intake/{messageId}/{artifactId}.bin</c>.</summary>
+    /// <param name="tenantId">The tenant, from the intake's own row.</param>
+    /// <param name="projectId">The intake's project (an intake always has one).</param>
+    /// <param name="messageId">The intake message.</param>
+    /// <param name="artifactId">The artifact id.</param>
+    /// <returns>The key.</returns>
+    /// <exception cref="ArgumentException">When a Guid is empty or the project is missing.</exception>
+    /// <remarks>Steps: refuse any empty segment (and a missing project); format every segment as a lower-case "D" Guid.</remarks>
+    public static ArtifactKey ForIntake(Guid tenantId, Guid? projectId, Guid messageId, Guid artifactId)
+    {
+        if (tenantId == Guid.Empty || projectId is null || projectId == Guid.Empty || messageId == Guid.Empty || artifactId == Guid.Empty)
+        {
+            throw new ArgumentException("Every artifact key segment must be a non-empty Guid.");
+        }
+
+        return new ArtifactKey($"tenant/{tenantId:D}/project/{projectId.Value:D}/intake/{messageId:D}/{artifactId:D}.bin");
+    }
+
     /// <inheritdoc/>
     public override string ToString() => RelativePath;
 }

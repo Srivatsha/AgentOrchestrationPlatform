@@ -19,6 +19,12 @@ public sealed class CredentialLeaseRecord
     /// <summary>The relational job a probe lease was issued for (no foreign key, see migration 0055); null otherwise.</summary>
     public Guid? RelationalJobId { get; set; }
 
+    /// <summary>The email intake cycle of a probe lease (build-email-intake), or null.</summary>
+    public Guid? IntakeCycleId { get; set; }
+
+    /// <summary>The mailbox job of a probe lease (build-email-intake), or null.</summary>
+    public Guid? MailboxJobId { get; set; }
+
     /// <summary>The run's tenant (FK to tenancy.Tenants).</summary>
     public Guid TenantId { get; set; }
 

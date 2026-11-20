@@ -71,7 +71,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
     ///    every downstream adapter that needs to create or query orchestration instances
     ///    (DurableTaskWorkflowEventPublisher) as well as by the worker-host half below.
     /// 3. Register this component's own pure Application services (IEdgeConditionEvaluator,
-    ///    IGraphInterpreter) and its real IWorkflowGraphSource (RegistryWorkflowGraphSource).
+    ///    IGraphInterpreter) and its real IWorkflowGraphSource (RegistryWorkflowGraphSource), and the
+    ///    asset source, which requires IAssetSecretBindingAudit (AddRunnerAuditing) when it is resolved.
     /// 4. Compose Agent Runtime's real collaborators (ICredentialBrokerClient, capacity governor)
     ///    plus this chunk's own new "HttpApi" ISessionProvider (HttpApiSessionProvider) - see that
     ///    file's own header for why this is a NEW ISessionProvider, not an edit to Agent Runtime.
@@ -114,8 +115,15 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 connectionString,
                 sp.GetRequiredService<IOptions<AgentRunnerOptions>>(),
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistrySubWorkflowVersionResolver>>()));
+        // build-platform-audit PA-F04: the audit port comes from AddRunnerAuditing (the Worker calls it); with it, every secret asset binding is recorded
+        // before the value is handed over, and a failed record stops the binding. PA-F15: the port is REQUIRED here, so a host that composes this
+        // core without AddPlatformAuditing + AddRunnerAuditing fails to resolve the asset source (and the DTF worker) instead of handing out secret
+        // values unaudited.
         services.AddSingleton<IAssetValueSource>(sp =>
-            new SqlAssetValueSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>()));
+            new SqlAssetValueSource(
+                connectionString,
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlAssetValueSource>>(),
+                sp.GetRequiredService<IAssetSecretBindingAudit>()));
         services.AddSingleton<IRunStatusRecorder>(_ => new SqlRunStatusRecorder(connectionString));
         services.AddSingleton<IWorkflowGraphSource>(sp =>
             new RegistryWorkflowGraphSource(connectionString, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryWorkflowGraphSource>>()));
@@ -171,6 +179,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BrokerDatabaseLoginSource>>());
         });
         AgentPlatform.RelationalEngine.Infrastructure.DependencyInjection.RelationalEngineServiceCollectionExtensions.AddRelationalEngine(services, configuration); // build-data-engine-relational: the Relational engine (its own extension).
+        // build-email-intake: the intake cycle, mailbox jobs and their stores (the hosted services are added by AddAgentRunnerWorkerHost; EmailIntake:Enabled gates them), and
+        // the Broker-backed mailbox credential source (run-less lease per cycle or job, host decision first, exact shape, delivery audit, revoke on dispose).
+        AgentPlatform.AgentRunner.Infrastructure.EmailIntake.EmailIntakeRunnerComposition.AddEmailIntakeRunner(services, configuration, environmentName, connectionString);
 
         AgentPlatform.BrowserEngine.Infrastructure.DependencyInjection.BrowserEngineServiceCollectionExtensions.AddBrowserEngine(services, configuration); // build-browser-engine: the Browser engine (its own extension).
 
@@ -386,6 +397,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // build-connection-wizard part B (W40): relational Test and Discover jobs are claimed here, never in the Platform API (a host with no platform connection string has no job store: the worker idles).
         services.AddSingleton<RelationalJobWorker>();
         services.AddHostedService<RelationalJobHostedService>();
+        // build-email-intake: the intake worker (SQL lease per intake) and the mailbox Test/Discover jobs; both idle unless EmailIntake:Enabled is true.
+        services.AddHostedService<AgentPlatform.EmailIntake.Infrastructure.EmailIntakeHostedService>();
+        services.AddHostedService<AgentPlatform.EmailIntake.Infrastructure.MailboxJobHostedService>();
         services.AddHostedService<SpecImportHostedService>();
         services.AddHostedService<ArtifactPurgeHostedService>();
         services.AddHostedService<ArtifactStoreStatusLogger>();

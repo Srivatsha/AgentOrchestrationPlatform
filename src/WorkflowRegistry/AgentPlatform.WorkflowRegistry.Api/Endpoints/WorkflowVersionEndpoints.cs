@@ -6,6 +6,8 @@
 // Registered from MapWorkflowDefinitionEndpoints so Program.cs needs no change. Reads need
 // workflows.view and restore needs workflows.author (RequirePermission).
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WorkflowRegistry.Api.Audit;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
@@ -27,7 +29,7 @@ public static class WorkflowVersionEndpoints
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions", ListAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/head", GetHeadAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}", GetAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/restore", RestoreAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/restore", RestoreAsync).Audited(RegistryAuditEventTypes.VersionRestored).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
         app.MapGet("/api/v1/workflows/{workflowId:guid}/promotions", GetPromotionOverviewAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
         app.MapGet("/api/v1/workflows/{workflowId:guid}/versions/{versionId:guid}/promotion-check", GetPromotionCheckAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
         return app;

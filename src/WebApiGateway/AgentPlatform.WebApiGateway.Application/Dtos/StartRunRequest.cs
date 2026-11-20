@@ -23,12 +23,17 @@ namespace AgentPlatform.WebApiGateway.Application.Dtos;
 /// through verbatim to the orchestration.</param>
 /// <param name="RerunOfRunId">The run this one repeats, when started through run-again; null otherwise.</param>
 /// <param name="StartedByUserId">The authenticated user who started the run, from the validated sub claim (never a body field); null for a trigger-started run. Recorded in execution.RunHistory.StartedByUserId for LLM usage attribution.</param>
+/// <param name="IntakeMessageId">The email intake message the run was started for (build-email-intake Q1: recorded on the run row before the orchestration is scheduled, so the run may read that message's attachments); null otherwise.</param>
 /// <param name="TriggerId">The trigger that started the run, when a verified trigger caller did; null for a user-started run.</param>
-/// <param name="RunId">A run id the IN-PROCESS caller reserved beforehand (the queue consumer writes the item-to-run link first, so a crash after the start cannot lose it); null lets the service generate one. No HTTP route sets it.</param>
+/// <param name="PreDispatch">An optional in-process hook run after the run row exists and before the run is dispatched (build-queue-consumer: the email attachment grant); null for every HTTP path. Never bound from a request body; only TriggeredRunStarter sets it (architecture test).</param>
+/// <param name="PresetRunId">The id the new run gets, chosen by an in-process caller that has already recorded it (the email intake dispatcher writes its delivery audit
+/// naming the run before starting it); null (every HTTP path) for a fresh id. Never bound from a request body.</param>
 public sealed record StartRunRequest(
     Domain.ValueObjects.WorkflowId WorkflowId,
     string InputPayloadJson,
     Guid? RerunOfRunId = null,
     Guid? StartedByUserId = null,
     Guid? TriggerId = null,
-    Guid? RunId = null);
+    Guid? IntakeMessageId = null,
+    Guid? PresetRunId = null,
+    Interfaces.IRunPreDispatchContributor? PreDispatch = null);

@@ -4,6 +4,7 @@
 // artifact SQL rows. The artifacts themselves are written with the real Runner-side writer (the Platform API cannot write: C49). The key ring is random
 // per test process (an environment variable read by the host while it registers services): no key is committed.
 
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -223,6 +224,45 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         Assert.DoesNotContain("wrapped", text, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>EI-C40 (ArtifactDownloadTests.IntakeArtifact_AttachmentDispositionNosniff): an email attachment artifact (owned by an intake message, RunId NULL) downloads for a
+    /// project member with its canonical sniffed type (application/pdf), still ONLY as an attachment named by the artifact id (never the sender's file name) with nosniff, no-store
+    /// and the sandbox policy, and the exact stored bytes; a non-member gets the common 404.</summary>
+    [Fact]
+    public async Task ArtifactDownloadTests_IntakeArtifact_AttachmentDispositionNosniff()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var admin = _tenant.Users["Admin"];
+        var (definition, connection, revision, queue, intake, message) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await ExecAsync(
+            @"INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, CONCAT(N'mb-', LOWER(LEFT(CONVERT(NVARCHAR(36), @D), 8))), N'Mailbox', N'imap', N'Mailbox', N'mail', @U);
+              INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, CONCAT(N'inbox-', LEFT(CONVERT(NVARCHAR(36), @C), 8)), @U);
+              INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'mailbox:details', N'Mailbox', N'mailbox-intake', @U);
+              INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'q-', LEFT(CONVERT(NVARCHAR(36), @Q), 8)));
+              INSERT INTO intake.Intakes (IntakeId, TenantId, ProjectId, ConnectionId, Name, Status, Folder, ProcessedAction, TargetKind, TargetQueueId, CreatedBy) VALUES (@I, @T, @P, @C, CONCAT(N'intake-', LEFT(CONVERT(NVARCHAR(36), @I), 8)), N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @U);
+              INSERT INTO intake.Messages (MessageId, TenantId, ProjectId, IntakeId, UidValidity, Uid, State, ContentSha256, SenderDomain, SizeBytes, PayloadJson, StoredAt) VALUES (@M, @T, @P, @I, 1, 1, N'Stored', REPLICATE('a', 64), N'supplier.example', 10, N'{}', SYSUTCDATETIME());",
+            ("@D", definition), ("@C", connection), ("@R", revision), ("@Q", queue), ("@I", intake), ("@M", message), ("@T", _tenant.TenantId), ("@P", seeded.ProjectId), ("@U", admin));
+        var pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n% intake download\n%%EOF\n");
+        var written = await Writer().WriteAsync(new ArtifactWriteRequest(_tenant.TenantId, seeded.ProjectId, Guid.Empty, Guid.NewGuid(), null, 0, pdf, "application/pdf", message), default);
+        var id = written.ArtifactId ?? throw new InvalidOperationException("The intake artifact was not written: " + written.UnavailableCode);
+        await AddMemberAsync(seeded.ProjectId, _tenant.Users["Author"], "Author");
+
+        using var author = await _tenant.ClientAsync(_factory, "Author");
+        var response = await author.GetAsync($"/api/v1/artifacts/{id}/content");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/pdf", response.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", response.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal($"\"artifact-{id:D}.pdf\"", response.Content.Headers.ContentDisposition.FileName);
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+        Assert.Equal("sandbox", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal(pdf, await response.Content.ReadAsByteArrayAsync());
+        Assert.Equal("null", await ScalarAsync("SELECT ISNULL(CONVERT(NVARCHAR(36), RunId), N'null') FROM artifacts.Artifacts WHERE ArtifactId = @A;", ("@A", id)));
+
+        using var outsider = await _tenant.ClientAsync(_factory, "Project Owner");
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/v1/artifacts/{id}/content")).StatusCode);
+    }
+
     /// <summary>C47: a Viewer is 403 even as a member; a non-member, a foreign tenant, a random id, a Pending, a Deleted and an expired artifact all answer the same 404; a project-less artifact is Admin only.</summary>
     [Fact]
     public async Task Download_EveryUnreachableCase_IsTheSame404()
@@ -387,6 +427,106 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    /// <summary>build-platform-audit (T5, T11): a download writes the REQUIRED platform record first (artifacts.artifact.downloaded with the artifact and project);
+    /// when that record cannot be written the answer is 503, no content is sent and no Granted legacy row is written.</summary>
+    [Fact]
+    public async Task Download_WritesTheRequiredPlatformRecord_AndFailsClosedWithoutIt()
+    {
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var id = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "PLATFORM-AUDIT-MARKER");
+        using (var admin = await _tenant.ClientAsync(_factory, "Admin"))
+        {
+            Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/v1/artifacts/{id}/content")).StatusCode);
+        }
+
+        var granted = Assert.Single(await AuditRows.QueryAsync("EventType = 'artifacts.artifact.downloaded' AND Attributes LIKE @a", ("@a", "%" + id.ToString() + "%")));
+        Assert.Equal(("Granted", (Guid?)seeded.ProjectId), (granted.Outcome, granted.ProjectId));
+
+        var second = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "PLATFORM-AUDIT-MARKER-2");
+        using var failing = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.Replace(ServiceDescriptor.Singleton<AgentPlatform.Audit.Application.IAuditStore>(sp =>
+            new SelectivelyFailingAuditStore(ActivatorUtilities.CreateInstance<AgentPlatform.Audit.Infrastructure.SqlAuditStore>(sp), new[] { "artifacts.artifact.downloaded" })))));
+        using var failingAdmin = await _tenant.ClientAsync(failing, "Admin");
+        var response = await failingAdmin.GetAsync($"/api/v1/artifacts/{second}/content");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("PLATFORM-AUDIT-MARKER-2", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM artifacts.ArtifactAccessLog WHERE ArtifactId = @A AND Outcome = N'Granted'", ("@A", second)));
+    }
+
+    /// <summary>
+    /// build-platform-audit PA-F03, PA-F12, QA-05: EVERY endpoint declared [Audited(Required = true)], read from the host's EndpointDataSource (not a hand-written
+    /// list), answers 503 and applies nothing when its record cannot be written; each failure leaves a deferred Error row AUDIT_WRITE_FAILED of its type.
+    /// A Required endpoint without a scenario here fails the test, so a new one cannot skip this proof. llm.project-key.set is among them (QA-05).
+    /// </summary>
+    [Fact]
+    public async Task EveryRequiredEndpoint_Answers503_AndAppliesNothing_WhenItsRecordCannotBeWritten()
+    {
+        var required = _factory.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Select(e => (Endpoint: e, Audited: e.Metadata.GetMetadata<AgentPlatform.Audit.AspNetCore.IAuditedEndpointMetadata>()))
+            .Where(x => x.Audited is { Required: true })
+            .SelectMany(x => (x.Endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IHttpMethodMetadata>()?.HttpMethods ?? new List<string>())
+                .Select(m => (Key: PlatformRoutes.Normalize(m, x.Endpoint.RoutePattern.RawText ?? string.Empty), x.Audited!.EventType)))
+            .ToList();
+
+        var seeded = await SeedProjectAndRunAsync(_tenant);
+        var artifact = await WriteArtifactAsync(_tenant, seeded, seeded.ProjectId, "REQUIRED-SWEEP-MARKER");
+        var author = await PersonaTenant.ScalarGuidAsync("SELECT RoleId FROM tenancy.Roles WHERE Name = 'Author'");
+        var target = _tenant.Users[PersonaTenant.None];
+
+        // One scenario per Required route: the request that would succeed, and the proof that nothing was applied.
+        var scenarios = new Dictionary<string, (Func<HttpClient, Task<HttpResponseMessage>> Send, Func<HttpResponseMessage, Task> NothingApplied)>(StringComparer.Ordinal)
+        {
+            ["PUT api/v1/llm/provider-keys/{}"] = (
+                c => c.PutAsJsonAsync("/api/v1/llm/provider-keys/openai", new { apiKey = "sk-proj-" + new string('q', 48) }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM llm.TenantProviderKeys WHERE TenantId = @T", ("@T", _tenant.TenantId)))),
+            ["PUT api/v1/projects/{}/llm/provider-keys/{}"] = (
+                c => c.PutAsJsonAsync($"/api/v1/projects/{seeded.ProjectId}/llm/provider-keys/anthropic", new { apiKey = "sk-ant-" + new string('r', 48) }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM llm.ProjectProviderKeys WHERE TenantId = @T", ("@T", _tenant.TenantId)))),
+            ["POST api/v1/personas/assign"] = (
+                c => c.PostAsJsonAsync("/api/v1/personas/assign", new { userId = target, personaRoleId = author }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM tenancy.TenantUserRoles WHERE UserId = @U AND RoleId = @R", ("@U", target), ("@R", author)))),
+            ["POST api/v1/projects/{}/members"] = (
+                c => c.PostAsJsonAsync($"/api/v1/projects/{seeded.ProjectId}/members", new { userId = target, personaRoleId = author }),
+                async _ => Assert.Equal(0L, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM projects.ProjectMembers WHERE ProjectId = @P AND UserId = @U", ("@P", seeded.ProjectId), ("@U", target)))),
+            ["GET api/v1/audit/events/export"] = (
+                c => c.GetAsync("/api/v1/audit/events/export"),
+                async r => Assert.DoesNotContain("Sequence", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
+            ["GET api/v1/artifacts/{}/content"] = (
+                c => c.GetAsync($"/api/v1/artifacts/{artifact}/content"),
+                async r => Assert.DoesNotContain("REQUIRED-SWEEP-MARKER", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
+        };
+
+        Assert.True(required.Count >= 6, "Expected the Required endpoints, found " + required.Count);
+        var missing = required.Select(r => r.Key).Where(k => !scenarios.ContainsKey(k)).ToList();
+        Assert.True(missing.Count == 0, "Required endpoints without a fail-closed scenario: " + string.Join(", ", missing));
+        Assert.Contains(required, r => r.EventType == "llm.project-key.set");
+
+        // Only GRANTED appends of the Required types fail: the pre-effect write fails (503), and the deferred Error row AUDIT_WRITE_FAILED can still be stored.
+        var failingTypes = required.Select(r => r.EventType).Distinct().ToArray();
+        using var failing = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.Replace(ServiceDescriptor.Singleton<AgentPlatform.Audit.Application.IAuditStore>(sp =>
+            new SelectivelyFailingAuditStore(ActivatorUtilities.CreateInstance<AgentPlatform.Audit.Infrastructure.SqlAuditStore>(sp), failingTypes, grantedOnly: true)))));
+        var marker = "required-sweep/" + Guid.NewGuid().ToString("N");
+        using var admin = await _tenant.ClientAsync(failing, "Admin");
+        admin.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", marker);
+        foreach (var (key, eventType) in required)
+        {
+            var (send, nothingApplied) = scenarios[key];
+            using var response = await send(admin);
+            Assert.True(response.StatusCode == HttpStatusCode.ServiceUnavailable, $"{key} answered {(int)response.StatusCode}, expected 503");
+            await nothingApplied(response);
+        }
+
+        await AuditQueueProbe.WaitIdleAsync(failing.Services);
+        var rows = await AuditRows.WaitAsync(marker, r => failingTypes.All(t => r.Any(x => x.EventType == t && x.ReasonCode == "AUDIT_WRITE_FAILED")));
+        Assert.All(failingTypes, t =>
+        {
+            var row = Assert.Single(rows, r => r.EventType == t && r.ReasonCode == "AUDIT_WRITE_FAILED");
+            Assert.Equal("Error", row.Outcome);
+        });
+        Assert.DoesNotContain(rows, r => failingTypes.Contains(r.EventType) && r.Outcome == "Granted");
     }
 
     /// <summary>C50 settings: the Admin sets the retention (204) and reads it back; 0 and 366 are 400; a non-Admin is 403; another tenant's setting is unaffected.</summary>

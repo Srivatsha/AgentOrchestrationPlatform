@@ -343,7 +343,10 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
         // SQL Server: the typed details are part of the revision content, so the bundle (and its hash) carries them (null for other engines).
         var details = await SqlRelationalDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
         var activeDetails = active is null ? null : await SqlRelationalDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, active.RevisionId, cancellationToken).ConfigureAwait(false);
-        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names, details, activeDetails);
+        // Mailbox (build-email-intake): the same for the mailbox details (null for other engines).
+        var mailbox = await SqlMailboxDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
+        var activeMailbox = active is null ? null : await SqlMailboxDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, active.RevisionId, cancellationToken).ConfigureAwait(false);
+        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names, details, activeDetails, mailbox, activeMailbox);
     }
 
     /// <summary>Reads one submission of the tenant.</summary>

@@ -6,6 +6,8 @@
 // issuer they must be deleted when a real IdP's acting-tenant mechanism replaces them. The route
 // prefix is excluded from tenant resolution in Program.cs, so neither action reads an ambient tenant.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WebApiGateway.Api.Audit;
 using System.Security.Claims;
 using AgentPlatform.WebApiGateway.Api.Auth;
 using AgentPlatform.WebApiGateway.Api.Contracts;
@@ -85,11 +87,14 @@ public sealed class DevTenantController : ControllerBase
     /// 4. Issue an identity-only token for the user and the new tenant; authority is read from the
     ///    new tenant's database personas on every request.
     /// </remarks>
+    [Audited(GatewayAuditEventTypes.TenantSwitched)]
     [HttpPost("switch-tenant")]
     public async Task<IActionResult> SwitchTenant([FromBody] DevSwitchTenantHttpRequest request, CancellationToken ct)
     {
         if (!DevEndpointGate.IsEnabled(_environment, _configuration))
         {
+            // build-platform-audit PA-F01: a disabled dev route writes nothing (as if it were not mapped).
+            HttpContext.AuditFacts().Handled = true;
             return NotFound();
         }
 

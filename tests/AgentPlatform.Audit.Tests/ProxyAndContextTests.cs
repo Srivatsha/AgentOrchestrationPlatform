@@ -142,11 +142,17 @@ public sealed class ProxyAndContextTests
         Assert.DoesNotContain("a@b.example", context.ToString(), StringComparison.Ordinal);
     }
 
-    /// <summary>The called side is this process, the endpoint is the listening address and path with no query string, the user agent has no control characters.</summary>
+    /// <summary>The called side is this process, the endpoint is the listening address and the matched route template with no query string, the user
+    /// agent has no control characters; with no matched endpoint the path is the fixed marker, never the path text (PA-F02).</summary>
     [Fact]
     public void CalledSide_IsThisProcess_AndTheEndpointHasNoQuery()
     {
-        var context = Factory().Build(Http("203.0.113.9", path: "/credentials", query: "?token=abc123456789"));
+        var unmatched = Factory().Build(Http("203.0.113.9", path: "/zz/alice.smith@example.com", query: "?token=abc123456789"));
+        Assert.Equal("https://10.0.0.5:8443/[unmatched]", unmatched.CalledEndpoint);
+
+        var http = Http("203.0.113.9", path: "/credentials", query: "?token=abc123456789");
+        http.SetEndpoint(new Microsoft.AspNetCore.Routing.RouteEndpoint(_ => Task.CompletedTask, Microsoft.AspNetCore.Routing.Patterns.RoutePatternFactory.Parse("/credentials"), 0, EndpointMetadataCollection.Empty, "credentials"));
+        var context = Factory().Build(http);
         Assert.Equal("host-a", context.CalledMachine);
         Assert.Equal(77, context.CalledProcessId);
         Assert.Equal("test-service", context.CalledService);

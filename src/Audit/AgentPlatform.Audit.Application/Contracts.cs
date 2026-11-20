@@ -90,6 +90,12 @@ public sealed record AuditQuery
     /// <summary>Gets the run id filter.</summary>
     public Guid? RunId { get; init; }
 
+    /// <summary>Gets the project id filter (build-platform-audit).</summary>
+    public Guid? ProjectId { get; init; }
+
+    /// <summary>Gets the caller principal type filter (build-platform-audit).</summary>
+    public AuditPrincipalType? PrincipalType { get; init; }
+
     /// <summary>Gets the cursor: only rows with a sequence below this are returned (newest first).</summary>
     public long? BeforeSequence { get; init; }
 

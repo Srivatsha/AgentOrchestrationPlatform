@@ -22,7 +22,7 @@ function guardText(d: RelationalDetails): string {
 }
 
 /** The SQL Server adapter. */
-export const relationalAdapter: ConnectionTypeAdapter = {
+export const relationalAdapter: ConnectionTypeAdapter<RelationalDetails> = {
   engine: 'Relational',
   scopeTargetType: 'Relational',
   noScopeLabel: 'None (choose a login before Test)',

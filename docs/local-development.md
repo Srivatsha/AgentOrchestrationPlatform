@@ -99,6 +99,16 @@ lists the scripts it applied, or says "Up to date". Skip that with `-SkipMigrati
 (Bash: `SKIP_MIGRATIONS=true`). With `-Vault` it refuses to start against a dev vault that
 restarted empty, and names the seed and import scripts to run first.
 
+It then pre-approves the local and demo-lab hosts in the credential scopes' allowed-hosts lists
+of the dev tenant (`scripts\dev-allow-hosts.ps1`): `localhost:1433` and `localhost:6633` for
+`Relational` scopes, and the lab ERP API (6610) and supplier portal (6620) on `localhost` and
+`127.0.0.1` for `HttpApi` and `Browser` scopes. This is how a SQL Server connection to your
+local instance works without a second Admin approving the host (server `localhost\SRI`, port
+1433). It runs only against `AgentPlatformDev` or `AgentPlatformOwnerTest` on a local instance.
+Skip it with `-SkipDevHosts`, and remove the entries with `scripts\dev-allow-hosts.ps1 -Remove`.
+Any other host still goes through the normal add-and-approve path. Run the script by hand with
+`-Database AgentPlatformOwnerTest` for side-port testing, or `-ExtraHosts` to add more.
+
 To run a worktree beside the owner's services, use the optional side-port parameters
 (defaults stay 5000, 8443 and 5173-5180 on `AgentPlatformDev` when omitted):
 `-ApiPort`, `-CredentialBrokerPort`, `-ConsolePort <n>` (starts Vite with
@@ -303,6 +313,21 @@ dotnet test tests/AgentPlatform.<Component>.Tests
 Re-run the migration command after pulling new migrations, the same as for `AgentPlatformDev`.
 
 To make sure no live test is silently skipped, set `AGENTPLATFORM_REQUIRE_LIVE=1`. The Relational engine live tests and the demo-lab proof normally skip, with a reason, when SQL Server `.\SRI` or sysadmin rights are missing; with the switch a missing server fails them instead.
+
+### Email intake test server (build-email-intake)
+
+**For the tests.** The `[IMAP]` tests in `tests/AgentPlatform.EmailIntake.Tests` start their own GreenMail container:
+- Container `email-intake-greenmail-test`, IMAPS on `127.0.0.1:6894` and SMTP on `127.0.0.1:6826`.
+- They need Docker Desktop to be running. If Docker is not available, those tests report **Skipped** with the reason.
+
+**For a local Runner.** Run `scripts\email-test-server.ps1`. It starts container `email-intake-greenmail` with IMAPS on `127.0.0.1:6893` and SMTP on `127.0.0.1:6825`.
+- The certificate and passwords are generated into the git-ignored `scripts/.email-test-server/`.
+- The script prints the certificate pin. Put it in `EmailIntake:Development:PinnedSpkiSha256`.
+- Stop the server with `-Action stop`.
+
+The Runner polls only when `EmailIntake:Enabled` is true. The Runner's `appsettings.Development.json` sets it, and also allows the loopback server on port 6893.
+
+The demo lab's smtp4dev serves plaintext IMAP, which intake refuses by design (EI-C09).
 
 ## The Browser engine: installing Chromium, enabling it, testing it
 

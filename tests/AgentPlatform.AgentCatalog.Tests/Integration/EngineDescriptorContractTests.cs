@@ -33,7 +33,7 @@ public sealed class EngineDescriptorContractTests
     [Fact]
     public void FormSchemasDeclareNoSecretFields()
     {
-        var catalog = Catalog(new RestConnectionTypeRegistration());
+        var catalog = Catalog(new RestConnectionTypeRegistration(), new MailboxConnectionTypeRegistration()); // build-email-intake EI-C01: the mailbox form too
 
         foreach (var registration in catalog.Registrations)
         {

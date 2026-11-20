@@ -7,6 +7,8 @@
 // trigger from build-data-model-migrations is the third. Both routes require workflows.promote
 // (RequirePermission); maker-checker is still enforced by the promotion service for a permitted promoter.
 
+using AgentPlatform.Audit.AspNetCore;
+using AgentPlatform.WorkflowRegistry.Api.Audit;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
@@ -29,8 +31,8 @@ public static class PromotionEndpoints
     /// <returns>The same <paramref name="app"/>, for chaining.</returns>
     public static IEndpointRouteBuilder MapPromotionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/v1/workflows/versions/{versionId:guid}/promote", PromoteAsync).RequirePermission(RegistryPermissions.Promote).RequireProjectAccess();
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/rollback", RollbackAsync).RequirePermission(RegistryPermissions.Promote).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/versions/{versionId:guid}/promote", PromoteAsync).Audited(RegistryAuditEventTypes.VersionPromoted).RequirePermission(RegistryPermissions.Promote).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/rollback", RollbackAsync).Audited(RegistryAuditEventTypes.WorkflowRolledBack).RequirePermission(RegistryPermissions.Promote).RequireProjectAccess();
 
         return app;
     }
@@ -51,6 +53,8 @@ public static class PromotionEndpoints
         {
             return Results.Unauthorized();
         }
+
+        RegistryAuditEventTypes.RecordEnvironment(http, request.Environment); // build-platform-audit: a fixed code, never free text
 
         EnvironmentName env;
         try
@@ -98,6 +102,8 @@ public static class PromotionEndpoints
         {
             return Results.Unauthorized();
         }
+
+        RegistryAuditEventTypes.RecordEnvironment(http, request.Environment); // build-platform-audit: a fixed code, never free text
 
         EnvironmentName env;
         try

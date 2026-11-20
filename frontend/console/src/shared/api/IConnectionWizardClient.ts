@@ -9,6 +9,7 @@
  * an `ApiError` (a maker-checker refusal is a 403 with code `MAKER_CHECKER`).
  */
 import type { ConnectionTest } from './IConnectorFrameworkClient';
+import type { MailboxDetails } from './IIntakeClient';
 
 /** The three groups of the Type step, in display order. */
 export type ConnectionTypeGroup = 'Databases' | 'Files and storage' | 'Services';
@@ -78,6 +79,8 @@ export interface WizardSaveInput {
   manifest?: unknown;
   /** SQL Server: the connection details (no user or password member exists). */
   relational?: RelationalDetails;
+  /** Mailbox: the connection details (no secret member exists; the login is a scope NAME). */
+  mailbox?: MailboxDetails;
   /** SQL Server: the finished Discover job and the operation keys ticked; sent only on the save after Discover. */
   discovery?: { jobId: string; keys: string[] };
 }

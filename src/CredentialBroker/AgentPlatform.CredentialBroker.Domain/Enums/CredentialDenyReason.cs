@@ -65,4 +65,7 @@ public enum CredentialDenyReason
     /// all of them (and the same caller-facing text), so the answer is no oracle for another tenant's connection ids.
     /// </summary>
     ConnectionScopeMismatch,
+
+    /// <summary>build-email-intake EI-R06: the tenant reached its per-hour cap of email intake CYCLE leases (separate from the probe cap, so intakes and wizard tests cannot starve each other).</summary>
+    IntakeCapExceeded,
 }

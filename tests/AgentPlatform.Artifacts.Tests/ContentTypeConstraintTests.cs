@@ -2,6 +2,7 @@
 // build-browser-engine part 2, BE-C38: the artifact content types are exactly five (migration 0055), enforced in SQL AND by the writer. Against the real stack (Local backend,
 // real envelope encryption, real SQL rows): the five types round trip; text/html, image/svg+xml and friends are refused by SQL (error 547) even by a plain INSERT that bypasses
 // the writer; the writer refuses an unknown type and an image or zip whose bytes do not start like one; the metadata carries the stored type.
+// build-email-intake (migration 0059): the four email attachment types (PDF, TIFF, CSV, XLSX) are allowed for an intake-owned row only, so SQL and the writer refuse them on a run row.
 
 using AgentPlatform.Artifacts.Application.Interfaces;
 using AgentPlatform.Artifacts.Domain;
@@ -68,8 +69,12 @@ public sealed class ContentTypeConstraintTests
         Assert.Empty(Directory.EnumerateFiles(stack.Root, "*.bin", SearchOption.AllDirectories));
     }
 
-    /// <summary>SQL refuses everything but the five types, including a plain INSERT that bypasses the writer.</summary>
+    /// <summary>SQL refuses everything but the five types on a run row (the intake-only types included), even through a plain INSERT that bypasses the writer.</summary>
     [Theory]
+    [InlineData("application/pdf")]
+    [InlineData("image/tiff")]
+    [InlineData("text/csv")]
+    [InlineData("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
     [InlineData("text/html")]
     [InlineData("image/svg+xml")]
     [InlineData("application/xhtml+xml")]
@@ -84,7 +89,7 @@ public sealed class ContentTypeConstraintTests
         Assert.Equal(547, error.Number);
     }
 
-    /// <summary>The writer refuses an unknown type and bytes that do not match the declared image or zip type; nothing is stored.</summary>
+    /// <summary>The writer refuses an unknown type, an intake-only type on a run artifact, and bytes that do not match the declared image or zip type; nothing is stored.</summary>
     [Fact]
     public async Task WriterRefusesUnknownTypeAndWrongSignature()
     {
@@ -92,7 +97,12 @@ public sealed class ContentTypeConstraintTests
         var scope = await ArtifactTestSupport.NewScopeAsync();
         var html = System.Text.Encoding.UTF8.GetBytes("<html></html>");
 
-        foreach (var (type, bytes) in new[] { ("text/html", html), (ArtifactContentTypes.Png, html), (ArtifactContentTypes.Jpeg, html), (ArtifactContentTypes.Zip, html) })
+        var pdf = System.Text.Encoding.ASCII.GetBytes("%PDF-1.4 %%EOF");
+        foreach (var (type, bytes) in new[]
+        {
+            ("text/html", html), (ArtifactContentTypes.Png, html), (ArtifactContentTypes.Jpeg, html), (ArtifactContentTypes.Zip, html),
+            (ArtifactContentTypes.Pdf, pdf), (ArtifactContentTypes.Csv, System.Text.Encoding.UTF8.GetBytes("a,b;1,2")), (ArtifactContentTypes.Tiff, new byte[] { 0x49, 0x49, 0x2A, 0x00, 0x08 }), (ArtifactContentTypes.Xlsx, Zip),
+        })
         {
             var written = await stack.Writer().WriteAsync(new ArtifactWriteRequest(scope.TenantId, scope.ProjectId, scope.RunId, Guid.NewGuid(), null, 0, bytes, type), default);
             Assert.Null(written.ArtifactId);

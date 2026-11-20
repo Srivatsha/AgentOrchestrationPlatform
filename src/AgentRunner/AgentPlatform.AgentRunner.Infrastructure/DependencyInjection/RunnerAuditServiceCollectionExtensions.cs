@@ -23,6 +23,10 @@ public static class RunnerAuditServiceCollectionExtensions
         services.AddSingleton<IConnectorSecretDeliveryAudit, ConnectorSecretDeliveryAudit>();
         services.AddSingleton<IConnectorFetchAudit, ConnectorFetchAudit>();
 
+        // build-platform-audit PA-F04: the required record of a secret asset bound into a run (SqlAssetValueSource writes it before handing the value over).
+        services.AddSingleton<IAuditEventTypeProvider, AssetSecretBindingAuditEventTypes>();
+        services.AddSingleton<IAssetSecretBindingAudit, AssetSecretBindingAudit>();
+
         // build-connection-wizard part B: the relational login delivery event and the engine's own usage events go to the platform audit (the structured-log recorder stays as a forward target).
         services.AddSingleton<IAuditEventTypeProvider, RelationalRunnerAuditEventTypes>();
         services.TryAddSingleton<AgentPlatform.RelationalEngine.Infrastructure.Usage.LoggingRelationalUsageRecorder>();

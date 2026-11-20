@@ -24,4 +24,17 @@ public interface IAssetValueSource
     /// <param name="names">Asset names to look up.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     Task<IReadOnlyDictionary<string, AssetBindingValue>> ResolveAsync(Guid tenantId, Guid? workflowId, IReadOnlyCollection<string> names, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Resolves the names for one run (build-platform-audit PA-F04): an implementation that hands out secret values audits each secret binding with this run
+    /// id BEFORE returning it, and throws when it cannot. The default ignores the run id (sources that hold no secrets).
+    /// </summary>
+    /// <param name="tenantId">The workflow's tenant.</param>
+    /// <param name="workflowId">The running workflow, or null.</param>
+    /// <param name="runId">The run the values are bound into.</param>
+    /// <param name="names">Asset names to look up.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The values by name.</returns>
+    Task<IReadOnlyDictionary<string, AssetBindingValue>> ResolveForRunAsync(Guid tenantId, Guid? workflowId, Guid? runId, IReadOnlyCollection<string> names, CancellationToken cancellationToken) =>
+        ResolveAsync(tenantId, workflowId, names, cancellationToken);
 }

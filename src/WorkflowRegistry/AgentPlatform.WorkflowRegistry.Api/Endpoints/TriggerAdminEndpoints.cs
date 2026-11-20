@@ -17,6 +17,7 @@
 // The webhook shared secret is generated server-side and returned exactly once, in the create
 // response body; it is never logged here and never retrievable again (only its hash is stored).
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.WorkflowRegistry.Api.Auth;
 using AgentPlatform.WorkflowRegistry.Api.Contracts;
@@ -36,10 +37,10 @@ public static class TriggerAdminEndpoints
     public static IEndpointRouteBuilder MapTriggerAdminEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/workflows/{workflowId:guid}/triggers", ListAsync).RequirePermission(RegistryPermissions.View).RequireProjectAccess();
-        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
-        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}", UpdateAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
-        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
-        app.MapDelete("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}", DeleteAsync).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPost("/api/v1/workflows/{workflowId:guid}/triggers", CreateAsync).Audited(TriggerAuditEventTypes.Created).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}", UpdateAsync).Audited(TriggerAuditEventTypes.Updated).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapPut("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}/enabled", SetEnabledAsync).Audited(TriggerAuditEventTypes.Enabled).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
+        app.MapDelete("/api/v1/workflows/{workflowId:guid}/triggers/{triggerId:guid}", DeleteAsync).Audited(TriggerAuditEventTypes.Deleted).RequirePermission(RegistryPermissions.Author).RequireProjectAccess();
         return app;
     }
 
@@ -65,7 +66,7 @@ public static class TriggerAdminEndpoints
     /// 3. Apply and write the required Granted audit row inside ONE database transaction (RunAtomicallyAsync): if the Granted write fails the change is rolled back and the route answers 500; a refusal gets its (best effort) Denied row.
     /// </remarks>
     private static async Task<IResult> CreateAsync(
-        Guid workflowId, CreateTriggerHttpRequest request, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
+        Guid workflowId, CreateTriggerHttpRequest request, HttpContext http, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
     {
         var wf = new WorkflowId(workflowId);
         var isQueue = string.Equals(request.Type, "Queue", StringComparison.OrdinalIgnoreCase);
@@ -85,7 +86,7 @@ public static class TriggerAdminEndpoints
             {
                 if (request.QueueId is not { } queueId || queueId == Guid.Empty)
                 {
-                    await RefuseAsync(audit, tenant, projects, TriggerChange.Created, "INVALID", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
+                    await RefuseAsync(http, audit, tenant, projects, TriggerChange.Created, "INVALID", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
                     return Results.Problem(title: "A Queue trigger needs a queueId.", statusCode: StatusCodes.Status400BadRequest);
                 }
 
@@ -93,7 +94,7 @@ public static class TriggerAdminEndpoints
             }
             else
             {
-                await RefuseAsync(audit, tenant, projects, TriggerChange.Created, "INVALID_TYPE", workflowId, null, null, null, null, ct).ConfigureAwait(false);
+                await RefuseAsync(http, audit, tenant, projects, TriggerChange.Created, "INVALID_TYPE", workflowId, null, null, null, null, ct).ConfigureAwait(false);
                 return Results.Problem(title: "Trigger type must be 'Cron', 'Webhook' or 'Queue'.", statusCode: StatusCodes.Status400BadRequest);
             }
 
@@ -104,30 +105,31 @@ public static class TriggerAdminEndpoints
                 await GrantAsync(audit, tenant, projects, TriggerChange.Created, workflowId, made.Trigger, token).ConfigureAwait(false);
                 return made;
             }, ct).ConfigureAwait(false);
+            http.AuditFacts().Handled = true;
             return Results.Created(
                 $"/api/v1/workflows/{workflowId}/triggers",
                 new CreatedTriggerHttpResponse { Trigger = ToResponse(created.Trigger), WebhookSecret = created.WebhookSecret });
         }
         catch (ArgumentException ex)
         {
-            await RefuseAsync(audit, tenant, projects, TriggerChange.Created, ex is TriggerLimitAboveCeilingException ? "LIMIT_ABOVE_CEILING" : "INVALID", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, TriggerChange.Created, ex is TriggerLimitAboveCeilingException ? "LIMIT_ABOVE_CEILING" : "INVALID", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status400BadRequest);
         }
         catch (WorkflowNotFoundException ex)
         {
-            await RefuseAsync(audit, tenant, projects, TriggerChange.Created, "WORKFLOW_NOT_FOUND", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, TriggerChange.Created, "WORKFLOW_NOT_FOUND", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
         catch (QueueTargetNotFoundException ex)
         {
-            await RefuseAsync(audit, tenant, projects, TriggerChange.Created, "QUEUE_NOT_FOUND", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, TriggerChange.Created, "QUEUE_NOT_FOUND", workflowId, null, typeName, request.QueueId, request.MaxConcurrency, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
     }
 
     /// <summary>Handles changing a Queue trigger's concurrency limit.</summary>
     private static async Task<IResult> UpdateAsync(
-        Guid workflowId, Guid triggerId, UpdateQueueTriggerHttpRequest request, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
+        Guid workflowId, Guid triggerId, UpdateQueueTriggerHttpRequest request, HttpContext http, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
     {
         try
         {
@@ -141,9 +143,10 @@ public static class TriggerAdminEndpoints
 
                 return changed;
             }, ct).ConfigureAwait(false);
+            http.AuditFacts().Handled = updated is not null;
             if (updated is null)
             {
-                await RefuseAsync(audit, tenant, projects, TriggerChange.Updated, "TRIGGER_NOT_FOUND", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
+                await RefuseAsync(http, audit, tenant, projects, TriggerChange.Updated, "TRIGGER_NOT_FOUND", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
                 return Results.Problem(title: "No such queue trigger on this workflow.", statusCode: StatusCodes.Status404NotFound);
             }
 
@@ -151,24 +154,24 @@ public static class TriggerAdminEndpoints
         }
         catch (ArgumentException ex)
         {
-            await RefuseAsync(audit, tenant, projects, TriggerChange.Updated, ex is TriggerLimitAboveCeilingException ? "LIMIT_ABOVE_CEILING" : "INVALID", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, TriggerChange.Updated, ex is TriggerLimitAboveCeilingException ? "LIMIT_ABOVE_CEILING" : "INVALID", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status400BadRequest);
         }
         catch (WorkflowNotFoundException ex)
         {
-            await RefuseAsync(audit, tenant, projects, TriggerChange.Updated, "WORKFLOW_NOT_FOUND", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, TriggerChange.Updated, "WORKFLOW_NOT_FOUND", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
         catch (QueueTargetNotFoundException ex)
         {
-            await RefuseAsync(audit, tenant, projects, TriggerChange.Updated, "QUEUE_NOT_FOUND", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, TriggerChange.Updated, "QUEUE_NOT_FOUND", workflowId, triggerId, "Queue", null, request.MaxConcurrency, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
     }
 
     /// <summary>Handles enabling or disabling a trigger.</summary>
     private static async Task<IResult> SetEnabledAsync(
-        Guid workflowId, Guid triggerId, SetTriggerEnabledHttpRequest request, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
+        Guid workflowId, Guid triggerId, SetTriggerEnabledHttpRequest request, HttpContext http, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
     {
         var change = request.Enabled ? TriggerChange.Enabled : TriggerChange.Disabled;
         try
@@ -183,9 +186,10 @@ public static class TriggerAdminEndpoints
 
                 return changed;
             }, ct).ConfigureAwait(false);
+            http.AuditFacts().Handled = updated is not null;
             if (updated is null)
             {
-                await RefuseAsync(audit, tenant, projects, change, "TRIGGER_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
+                await RefuseAsync(http, audit, tenant, projects, change, "TRIGGER_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
                 return Results.Problem(title: "No such trigger on this workflow.", statusCode: StatusCodes.Status404NotFound);
             }
 
@@ -193,19 +197,19 @@ public static class TriggerAdminEndpoints
         }
         catch (WorkflowNotFoundException ex)
         {
-            await RefuseAsync(audit, tenant, projects, change, "WORKFLOW_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, change, "WORKFLOW_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
         catch (QueueTargetNotFoundException ex)
         {
-            await RefuseAsync(audit, tenant, projects, change, "QUEUE_NOT_FOUND", workflowId, triggerId, "Queue", null, null, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, change, "QUEUE_NOT_FOUND", workflowId, triggerId, "Queue", null, null, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
     }
 
     /// <summary>Handles deleting a trigger (soft delete; every trigger type).</summary>
     private static async Task<IResult> DeleteAsync(
-        Guid workflowId, Guid triggerId, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
+        Guid workflowId, Guid triggerId, HttpContext http, ITriggerAdminService service, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, CancellationToken ct)
     {
         try
         {
@@ -219,9 +223,10 @@ public static class TriggerAdminEndpoints
 
                 return removed;
             }, ct).ConfigureAwait(false);
+            http.AuditFacts().Handled = deleted is not null;
             if (deleted is null)
             {
-                await RefuseAsync(audit, tenant, projects, TriggerChange.Deleted, "TRIGGER_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
+                await RefuseAsync(http, audit, tenant, projects, TriggerChange.Deleted, "TRIGGER_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
                 return Results.Problem(title: "No such trigger on this workflow.", statusCode: StatusCodes.Status404NotFound);
             }
 
@@ -229,7 +234,7 @@ public static class TriggerAdminEndpoints
         }
         catch (WorkflowNotFoundException ex)
         {
-            await RefuseAsync(audit, tenant, projects, TriggerChange.Deleted, "WORKFLOW_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
+            await RefuseAsync(http, audit, tenant, projects, TriggerChange.Deleted, "WORKFLOW_NOT_FOUND", workflowId, triggerId, null, null, null, ct).ConfigureAwait(false);
             return Results.Problem(title: ex.Message, statusCode: StatusCodes.Status404NotFound);
         }
     }
@@ -245,12 +250,13 @@ public static class TriggerAdminEndpoints
 
     /// <summary>Audits a refused change with a fixed reason code.</summary>
     private static async Task RefuseAsync(
-        ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, TriggerChange change, string reason, Guid workflowId, Guid? triggerId, string? triggerType, Guid? queueId, int? maxConcurrency, CancellationToken ct)
+        HttpContext http, ITriggerAudit audit, ITenantContextAccessor tenant, IWorkflowProjectLookup projects, TriggerChange change, string reason, Guid workflowId, Guid? triggerId, string? triggerType, Guid? queueId, int? maxConcurrency, CancellationToken ct)
     {
         var project = await projects.OfWorkflowAsync(new WorkflowId(workflowId), ct).ConfigureAwait(false);
         await audit.RecordAsync(
             new TriggerAuditRecord(change, false, reason, tenant.Current.Value, workflowId, project.ProjectId, triggerId, triggerType, queueId, maxConcurrency),
             ct).ConfigureAwait(false);
+        http.AuditFacts().Handled = true;
     }
 
     /// <summary>Maps a trigger to its response. An explicit field list, so a new secret-bearing field can never leak by default.</summary>

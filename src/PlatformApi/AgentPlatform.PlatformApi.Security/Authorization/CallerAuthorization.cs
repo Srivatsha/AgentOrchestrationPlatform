@@ -5,9 +5,12 @@
 //   - a person route refuses a service principal and a service (internal) route refuses a user principal, and
 //   - the permission is answered by IPrincipalPermissionChecker (personas for users, the service permission set for services).
 // Anything not declared falls to a deny-by-default fallback policy (OWASP A05).
+// build-platform-audit (T2): every refusal stashes its fixed reason (PrincipalUnresolved, WrongPrincipalKind, PermissionMissing), the permission
+// and the required kind in the request items; the request audit middleware writes the coalesced 403 row from them.
 
 namespace AgentPlatform.PlatformApi.Security.Authorization;
 
+using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.IdentityAccess.Application.Interfaces;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.PlatformApi.Security.Principals;
@@ -126,18 +129,22 @@ public sealed class CallerAuthorizationHandler : AuthorizationHandler<CallerRequ
     /// 3. A user route declared authenticated-only succeeds for a user principal.
     /// 4. Otherwise ask IPrincipalPermissionChecker for the declared code and succeed when granted.
     /// 5. Log the denial (kind, id, tenant, code; never token contents) and leave the requirement unmet.
+    /// Every refusal path first stashes its reason code for the audited 403 row (build-platform-audit).
     /// </remarks>
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, CallerRequirement requirement)
     {
         var principal = _principal.Current;
+        var http = context.Resource as HttpContext;
         if (principal is null)
         {
+            http?.StashAccessFailure("PrincipalUnresolved", requirement.PermissionCode);
             _logger.LogWarning("Authorization denied: no caller principal could be resolved for the authenticated request.");
             return;
         }
 
         if (principal.Kind != requirement.Kind)
         {
+            http?.StashAccessFailure("WrongPrincipalKind", requirement.PermissionCode, requirement.Kind.ToString());
             _logger.LogWarning(
                 "Authorization denied: a {ActualKind} principal called a route that accepts {RequiredKind} callers only (tenant {TenantId}, caller {Caller}).",
                 principal.Kind, requirement.Kind, principal.TenantId, Describe(principal));
@@ -161,6 +168,7 @@ public sealed class CallerAuthorizationHandler : AuthorizationHandler<CallerRequ
             return;
         }
 
+        http?.StashAccessFailure("PermissionMissing", requirement.PermissionCode);
         _logger.LogWarning(
             "Permission {PermissionCode} denied for {Kind} caller {Caller} in tenant {TenantId}.",
             requirement.PermissionCode, principal.Kind, Describe(principal), principal.TenantId);
