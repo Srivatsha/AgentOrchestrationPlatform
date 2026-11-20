@@ -7,9 +7,9 @@
 # What it does, in order:
 #   1. Refuses to run unless the database is AgentPlatformDev or AgentPlatformOwnerTest on a LOCAL instance (".", "(local)",
 #      "localhost" or this machine's name, with an optional \instance). It never touches any other database or server.
-#   2. Finds the tenant (default "Acme Corp", the dev seed tenant) and two of its users: the adder (a user holding the Admin
+#   2. Finds the tenant (default "Dev Tenant", the main dev tenant; pass -TenantName for another) and two of its users: the adder (a user holding the Admin
 #      persona) and a different user as approver, because the table refuses an entry approved by the person who added it.
-#   3. For every credential scope in registry.AllowedCredentialScopes whose target type has a default host list below, inserts
+#   3. For each scope named in -Scopes (default invoke and db-read) that is in registry.AllowedCredentialScopes and whose target type has a default host list below, inserts
 #      each missing (host, port) entry as Pending and then approves it, the same two-step path the table's trigger enforces.
 #      The first approved entry binds the scope, as in the product. Existing entries are left alone; a Pending one is approved.
 #   4. Prints what it added. Re-running is a no-op.
@@ -18,7 +18,7 @@
 # rows are recognisable by their adder and approver (the two dev users this script picks) and their AddedAt time.
 #
 # Usage:
-#   scripts\dev-allow-hosts.ps1                                  # AgentPlatformDev on .\SRI, tenant Acme Corp
+#   scripts\dev-allow-hosts.ps1                                  # AgentPlatformDev on .\SRI, tenant Dev Tenant
 #   scripts\dev-allow-hosts.ps1 -Database AgentPlatformOwnerTest
 #   scripts\dev-allow-hosts.ps1 -ExtraHosts 'Relational/db-read=sqlbox:1433','HttpApi/invoke=localhost:8080'
 #   scripts\dev-allow-hosts.ps1 -Remove                          # removes the entries this script's default list would add
@@ -33,7 +33,10 @@ param(
     [string]$Database = 'AgentPlatformDev',
 
     # The tenant whose lists are seeded.
-    [string]$TenantName = 'Acme Corp',
+    [string]$TenantName = 'Dev Tenant',
+
+    # The scopes the default host list applies to (test runs leave random scope names in the catalog; those are never seeded).
+    [string[]]$Scopes = @('invoke', 'db-read'),
 
     # More entries as 'TargetType/ScopeName=host:port'.
     [string[]]$ExtraHosts = @(),
@@ -81,6 +84,8 @@ foreach ($extra in $ExtraHosts) {
     $rows.Add("(N'$($Matches.type)', N'$($Matches.scope)', N'$($Matches.host)', $p)")
 }
 
+foreach ($s in $Scopes) { if ($s -notmatch '^[a-z0-9][a-z0-9.-]{0,39}$') { throw "Refused: scope '$s' is not a valid scope name." } }
+$defaultScopeList = ($Scopes | ForEach-Object { "N'$_'" }) -join ', '
 $values = $rows -join ",`n        "
 $action = if ($Remove) { 'REMOVE' } else { 'ADD' }
 
@@ -103,7 +108,7 @@ SELECT v.TargetType, s.ScopeName, v.HostName, v.Port
 FROM (VALUES
         $values
      ) AS v (TargetType, Scope, HostName, Port)
-JOIN registry.AllowedCredentialScopes s ON s.TargetType = v.TargetType AND (v.Scope IS NULL OR s.ScopeName = v.Scope);
+JOIN registry.AllowedCredentialScopes s ON s.TargetType = v.TargetType AND ((v.Scope IS NULL AND s.ScopeName IN ($defaultScopeList)) OR s.ScopeName = v.Scope);
 
 BEGIN TRANSACTION;
 IF N'$action' = N'REMOVE'
