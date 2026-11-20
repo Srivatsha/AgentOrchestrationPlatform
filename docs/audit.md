@@ -86,7 +86,9 @@ Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.
 production secret guard) and the shapes of the vault chunk: JWT, PEM block header, `Bearer`/`Basic` prefix, AWS access key,
 connection-string passwords and fragments (`Password=`, `Server=...;`), `password=`/`secret:`/`api_key=` assignments,
 `token=`, `sig=` parameters, base64 runs of 40+ characters, hex runs of 32+, vault path prefixes (`secret/data/`, `kv/data/`,
-`vault://`, `sys/leases/`, `database/creds/`, `credentials/<guid>-`), plus literal fragments from `Audit:ForbiddenFragments`
+`vault://`, `sys/leases/`, `database/creds/`, `credentials/<guid>-`), LLM provider key prefixes (`ProviderApiKey`, PA-F13: `sk-` plus
+16 or more of `[A-Za-z0-9_-]`, `AIza` plus 30 or more, `gsk_`, `xai-` and `hf_` plus 20 or more alphanumerics, each not preceded by a
+letter or digit, so `risk-...` or `task-...` identifiers still pass), plus literal fragments from `Audit:ForbiddenFragments`
 (set it to the configured vault path prefix). False positives are accepted: fix the call site, never loosen the guard. A regex
 timeout counts as a match. Network fields the *attacker* chooses (user agent) are **sanitized** (control characters removed,
 truncated), not guarded, so a hostile header cannot suppress its own audit row. Caller-chosen scope names in the Broker that are
@@ -299,6 +301,12 @@ at all. **Two lanes and two budgets:** the anonymous lane (`Audit:BufferCapacity
 the authenticated lane (`Audit:AuthenticatedBufferCapacity`, default 1,000, own cap `Audit:AuthenticatedCoalesceMaxImmediatePerWindow`,
 default 500) for authenticated callers' 401/403 rows, `access.session.first-seen`, `AUDIT_WRITE_FAILED` rows and a proven webhook fire. An
 anonymous flood can neither evict authenticated items nor fold them into its `GlobalCapExceeded` summary.
+
+**Accepted limits of the authenticated lane (PA-F16).** A proven webhook fire's Granted row is deferred on the authenticated lane (the caller
+is still an Anonymous principal, threat T2), not written inline, so under a flood of that lane (drop-oldest at 1,000, cap 500 immediate rows
+per window) it can be dropped. An authenticated caller who floods their own 401/403 rows can likewise evict other callers' queued
+`access.session.first-seen` rows; the flooder stays identified in their own rows and summaries. Both are accepted; writing a proven fire
+inline, or keying the authenticated lane per principal, are the options if this changes.
 
 **Webhook tenant.** A webhook call is anonymous (the shared secret, not a token). A refused call has no tenant. Once the secret is proven,
 the record carries the trigger's tenant and workflow, derived server-side from the trigger, so a tenant Admin sees the fires of their own

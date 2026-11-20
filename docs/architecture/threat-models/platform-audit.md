@@ -175,6 +175,20 @@ Tests run at `89bb4e94` on `AgentPlatformAudit`, all passing: `AgentPlatform.Aud
 Regressions checked: no `src/CredentialBroker` or migration changes, so the Broker, append-only permissions and hash chain are unchanged; authentication
 changes are doc comments only; 401/403/404 answers are unchanged (the dev routes still answer 404 when disabled).
 
+**Status after revision cycle 2** (Backend Dev (audit), 2026-11-20; fixes and tests in `ee3d2b11`; the Security Engineer's text above is unchanged):
+
+| # | Status | Fix | Test |
+|---|---|---|---|
+| PA-F13 | Fixed in `ee3d2b11` | `ProviderApiKey` rule added to `AuditSecretGuard.Patterns` (tightening only, same 250 ms timeout, a timeout still refuses): `sk-`, `AIza`, `gsk_`, `xai-`, `hf_` prefixes, not preceded by a letter or digit | `CatalogAndGuardTests.ProviderKeyPrefixes_MatchTheProviderApiKeyRule` (each prefix, the rule itself, not a long-run rule); `ProviderKeyPrefixes_InsideWordsOrShort_Pass` (`risk-...`, `task-...`, `desk-...`, `sk-short`, `hf_model`, `xai-grok`); `SecretShapedValues_AreRefused` (six new cases); `PlatformAuditHttpTests.NoSecretOrPersonalData_ReachesTheNewRows` (route key `sk-proj-` plus 24 characters recorded as `"routeKey":"invalid"`). Audit, CredentialBroker and the audit Gateway classes pass, so no real event type refuses a legitimate value |
+| PA-F14 | Fixed in `ee3d2b11` | `///` restored on `RequestAuditMiddleware` and `RequestAuditExtensions`; no other `////` or `// <summary>` in the branch's changed files | n/a |
+| PA-F15 | Fixed in `ee3d2b11` | `AddAgentRunnerInfrastructureCore` resolves `IAssetSecretBindingAudit` with `GetRequiredService`: a composition without `AddRunnerAuditing` cannot resolve `IAssetValueSource` or the DTF `TaskHubWorker`, so the Worker fails at start instead of handing out values unaudited. The Worker boot tests that enumerate hosted services now compose `AddPlatformAuditing` and `AddRunnerAuditing` as `Program.cs` does | `RunnerAssetAuditCompositionTests.WorkerComposition_AssetSource_AuditsTheSecretBinding` (Program.cs order; `ResolveForRunAsync` of a seeded secret asset writes exactly one `runner.asset.secret-bound` row, Service principal, asset id, never the value or the name); `CompositionWithoutTheAuditPort_FailsToResolve` (`IAssetValueSource` and `TaskHubWorker` throw, naming the port) |
+| PA-F16 | Accepted, documented in `docs/audit.md` 6a ("Accepted limits of the authenticated lane") | n/a | n/a |
+
+QA items in the same commit: QA-12 `FirstSeen_IsOncePerTokenId` closes every coalescing window before reading and asserts one first-seen row and no
+summary row (it fails with `TryMarkFirst` disabled, checked locally and not committed); QA-14 `ResolveAssetsRunIdTests` (`<guid>`, `<guid>:w1`,
+non-GUID, empty, null); QA-15 `EveryAuditedUserRoute_WritesItsDeclaredEvent_WhenReached` drains the deferred queue before looking for the fallback
+row; the xUnit2031 warning in `PermissionMissing_403_IsAudited_WithThePermission` is gone.
+
 ## 9. Owner questions
 
 - **Q1:** `CallerHostReported` for today's platform-run Runners names a platform host. The brief shows it to tenant Admins; ADR 0005 hides platform hosts. Built as the brief says; confirm or hide it until tenant machines exist.
