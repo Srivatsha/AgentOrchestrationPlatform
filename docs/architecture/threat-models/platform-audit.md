@@ -140,6 +140,41 @@ Deviations accepted:
 Conditional:
 - **Asset secret reads (PA-F04):** acceptable only as a tracked ledger follow-up with owner sign-off. (Superseded: built in revision cycle 1, see the status table.)
 
+### Re-review 1
+
+Security Engineer re-review of `89bb4e94` (diff `92083e14..89bb4e94`), 2026-11-20. Verdict: **clear** (no blocking findings). PA-F01 to PA-F10 and
+PA-F12 are closed; PA-F11 is accepted as documented. New findings PA-F13 to PA-F16 are hardening or documentation items and can be follow-ups.
+
+| # | Verdict | Evidence |
+|---|---|---|
+| PA-F01 | Closed | `RequestAuditMiddleware.WriteOrQueueAsync`: an Anonymous caller's declared, fallback, `BadHttpRequestException` and exception records are all enqueued (key `anonymous|source group|type|outcome|reason|route template`); only a validated identity appends inline. Dev token and tenant switch set `Handled` before `NotFound()`. `suppressedCount` on every type (`287aea14`) does not weaken the allow-list: it is accepted only as an Integer, and `EndpointAuditEventBuilder.BuildAsync` skips the name, so no route, body or fact value can fill it; only server code (the coalescer) sets it. |
+| PA-F02 | Closed | `RouteOf` and `CalledEndpoint` use `[unmatched]`; the raw-path branch is gone. |
+| PA-F03 | Closed | `Required && !PreWritten && status < 400` logs an Error and writes `REQUIRED_NOT_PREWRITTEN`; the fail-closed test enumerates `EndpointDataSource` and fails on a Required route without a scenario. Every Required route is authenticated, so no anonymous caller can reach an inline required write. |
+| PA-F04 | Closed | `SqlAssetValueSource.ResolveForRunAsync` appends `runner.asset.secret-bound` for every winning secret Text asset before returning; an append failure throws, the activity fails and `WorkflowOrchestration` ends the run before `WalkAsync`. `IAssetReader` (the only other value reader) has no consumer in any host. No node id: accepted, since the lookup is one snapshot before any node runs, so a node id would be wrong. Replay: the run id is derived inside the activity, so no orchestration input or step changed and no versioning is needed; DTF replay reuses the recorded result, and only a re-executed activity writes a second row (over-recording, the safe direction). See PA-F15. |
+| PA-F05 | Closed | Two lanes (`AuditDeferredLanes.IsAnonymous`), separate capacities, coalescers and caps. An anonymous event can reach the authenticated lane only with a tenant, and only the webhook sets a `tenantId` fact, after the secret is proven. |
+| PA-F06 | Closed | `BadHttpRequestException` mapped to its status; an unreached declared 4xx is the declared Denied event; the fallback is for 2xx/5xx only. |
+| PA-F07 | Closed | MVC binding-source filter; minimal-API `HarvestMask` (attributes, special types, `IServiceProviderIsService`); export `Withhold`. String arguments are still never harvested (`IsScalarType`: Guid, int, long, bool, enum). |
+| PA-F08 | Closed | Fact text goes through `IdentifierSafe` and the guard; `audit.read` uses `SafeFilterText`, and its filters are exact-match, so a guard refusal there cannot hide a read that returned rows. |
+| PA-F09 | Closed | `assetId` wherever an asset exists; the digest only for a refused create. |
+| PA-F10 | Closed | `NoteProvenTenantAsync` runs only after the secret check and derives tenant and workflow from the trigger server-side; `BuildAsync` takes the tenant only from that fact (the only `Set("tenantId")` in `src`). |
+| PA-F11 | Accepted | Documented in `docs/audit.md` 6a. |
+| PA-F12 | Closed | `QueueAuditWriteFailedAsync` queues an Error `AUDIT_WRITE_FAILED` row to the authenticated lane. |
+
+New findings:
+
+| # | Severity | Where | Finding | Fix | Test |
+|---|---|---|---|---|---|
+| PA-F13 | Low (hardening) | `AuditSecretGuard.Patterns` | The guard has no rule for LLM provider key prefixes. The only path for caller-chosen text into a row is a route value, or a fact echoing one, that is identifier-safe (`^[A-Za-z0-9._:-]+$`) and within the attribute's MaxLength (`routeKey` 100, `providerId` 64). Body strings are never harvested, and key set routes take the key in the body. Real formats checked: OpenAI `sk-proj-`/`sk-svcacct-`/`sk-admin-` (over 100 characters, usually holding `_`) and Anthropic `sk-ant-api03-` (about 108 characters) become `invalid`; legacy `sk-` plus 48 characters, Cohere and xAI hit `LongBase64Run`; Azure and hex keys hit `LongHexRun`; `gsk_` and `hf_` fail the identifier check. Not covered: Mistral-style 32-character alphanumeric keys, Google `AIza` keys (39 characters, often without `_`) and short `sk-` values are recorded verbatim, and are loggable (the SIEM line), if a caller types one into the URL segment of an audited route (for example `PUT /api/v1/llm/routes/Alias/{routeKey}` or `.../provider-keys/{providerId}`). No platform flow puts a key in a URL, and such a URL already reaches proxy logs, so this is not blocking. | Add a `ProviderApiKey` rule (tightening, allowed): `(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,})`. | Restore the short input (`sk-proj-` plus 24 characters) in `NoSecretOrPersonalData_ReachesTheNewRows` and assert `"routeKey":"invalid"`; add guard unit cases per prefix. |
+| PA-F14 | Info (documentation) | `EndpointAudit.cs:896` (`//// <summary>` on `RequestAuditMiddleware`) and `:1238` (`// <summary>` on `RequestAuditExtensions`) | Two class doc comments were broken in `a838605e` (they were `///`), so they are no longer XML documentation. | Restore `///`. | n/a |
+| PA-F15 | Low (hardening) | `AgentRunnerInfrastructureServiceCollectionExtensions.cs:119-123` | `SqlAssetValueSource` gets the audit port through `GetService` (optional). A host that composes the Runner infrastructure without `AddRunnerAuditing` hands out secret values unaudited: it fails open through composition. The Worker (`Program.cs:52`) does register it, so nothing is exposed today. `AssetSecretBindingAuditTests` build the source by hand, so they do not prove the Worker wiring. | Use `GetRequiredService` outside tests, or fail at startup when the port is missing. | A composition test over the Worker's registrations asserts that the resolved `IAssetValueSource` holds a non-null audit port. |
+| PA-F16 | Info | `WriteOrQueueAsync` (proven webhook), authenticated lane | A proven webhook fire's Granted row is now deferred and lossy (authenticated lane: drop-oldest at 1,000, cap 500 per window), where before it was inline. This follows T2 (the principal is still Anonymous). Separately, an authenticated caller who floods their own 401/403 rows can evict other callers' first-seen rows from the authenticated lane; the flooder is identified in their own rows. | Accept, or write a proven fire inline (the secret is proven). Optionally key the authenticated lane per principal. | n/a |
+
+Tests run at `89bb4e94` on `AgentPlatformAudit`, all passing: `AgentPlatform.Audit.Tests` 76/76; `AgentPlatform.WebApiGateway.Tests` filtered to
+`PlatformAudit*`, `RequestAuditPipelineTests`, `ArtifactRoutesHttpTests`, `AuditExportHttpTests`, `PlatformHostAuditTests` and `ConnectionWizardHttpTests`
+87/87; `AssetSecretBindingAuditTests` 2/2 (no Broker needed); `SlaMonitorSweepAuditTests` 3/3. The full AgentRunner suite was not run (per the brief).
+Regressions checked: no `src/CredentialBroker` or migration changes, so the Broker, append-only permissions and hash chain are unchanged; authentication
+changes are doc comments only; 401/403/404 answers are unchanged (the dev routes still answer 404 when disabled).
+
 ## 9. Owner questions
 
 - **Q1:** `CallerHostReported` for today's platform-run Runners names a platform host. The brief shows it to tenant Admins; ADR 0005 hides platform hosts. Built as the brief says; confirm or hide it until tenant machines exist.
