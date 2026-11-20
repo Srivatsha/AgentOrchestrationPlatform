@@ -9,6 +9,14 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-20: Email intake, review fixes cycle 2 (branch `feat/email-intake`, not merged; `f128f4a7`)
+Chunk `build-email-intake`, revision cycle 2 of 2. Findings EI-R11 to EI-R14 and QA-N1 to QA-N4 (threat model section 12.3 has each resolution). No migration change.
+- **Fair dispatch across tenants (EI-R11):** the outbox is listed round-robin by tenant. A tenant at its run quota has all of its workflow-bound Stored messages deferred in one update, so a large backlog in one tenant can no longer stop delivery for the others.
+- **No undispatched runs behind Delivered messages (EI-R12):** if a run of the message exists but never reached the engine, the intake run starter claims and dispatches it before the message is marked Delivered. If that dispatch fails too, the message stays Stored and is retried. Platform follow-up: there is still no sweeper for runs that HTTP or trigger starts leave undispatched.
+- **Audit (EI-R13):** the quota is checked before any record is written, so a waiting tenant writes nothing. The record before delivery is now `intake.message.delivery-attempted`, and `intake.message.delivered` Granted is written only after a real delivery.
+- **Rate counters (QA-N4):** the Runner's per-tenant counters take an application lock, so concurrent first consumes of a window neither race nor over-grant.
+- **Tests:** a 650-message backlog at quota against one other tenant, fairness without a quota, round-robin order, no audit while waiting, quota hit at start, the backoff rule and two failures in the database, the real starter at quota and with undispatched runs (on the real Platform API host), host composition of the intake seams, cycle and dispatcher running together on 20 GreenMail invoices, and 20 concurrent rate consumes.
+
 ## 2026-11-20: Email intake, review fixes cycle 1 (branch `feat/email-intake`, not merged; `db4ccfd9`)
 Chunk `build-email-intake`, revision cycle 1 of 2. Findings EI-R01 to EI-R10 and QA-B1 to QA-L5 (threat model section 12 has each resolution).
 - **Mailbox credentials go only where the Broker decided (EI-R01):** intake cycle and mailbox job leases carry the approved server and port; the Runner refuses anything else (`HOST_MISMATCH`, lease revoked, audited `ApprovedServerMismatch`). Mailbox jobs store a snapshot of the revision's details when they are requested, and both the Runner and the Broker use it.
