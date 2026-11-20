@@ -32,6 +32,12 @@ description: Tier 10 (owner, urgent UX) — make the Console simple: plain-langu
 4. **Navigation check:** walk the left nav and the Agent Hub tabs; remove duplicates and dead ends; every page has a one-line purpose and a clear primary action. Report anything that needs an owner decision instead of changing the nav structure (owner nav decisions in `CLAUDE.md` stand).
 5. **Help and docs:** update the help pages for the screens touched (Agent Hub, agents, tools, connections), `docs/platform-status.md` and `docs/implementation-log.md` ("not yet merged" sections), and the test guide entry.
 
+## Parts (owner, 2026-11-20)
+- **Part 1 (merged):** theme, left nav, underline tabs and the agent page from the approved mockup (scratchpad agent-editor-mockup-light.html), plus agent rename with the ID unchanged.
+- **Part 2a:** every detail page (tool, connection and wizard copy, workflow, run, project, user) in the agent page's layout: breadcrumb, white header with status chip and actions, attached underline tabs, form plus Details card, no floating bar or banner.
+- **Part 2b:** every list page (Agent Hub lists, Runs, Approvals, Projects, Users, Personas, Models, Environments, Dashboard) with a white page header (title, purpose, primary action) and white table cards; the navigation check; help pages.
+- Open owner decision: unique agent names within a project (needs a migration).
+
 ## Definition of done
 - Before and after screenshots (light and dark) of the agent editor, tool editor, a connection page and the dashboard, attached to the report.
 - Every starter template's output schema opens in the field list, edits round-trip to identical JSON, and switching Form and JSON loses nothing (tests).
