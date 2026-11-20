@@ -11,8 +11,12 @@ namespace AgentPlatform.CredentialBroker.Api.Contracts;
 /// <param name="RunId">The run this request is made on behalf of.</param>
 /// <param name="TargetType">The kind of external system the scope applies to.</param>
 /// <param name="ScopeName">The named permission level being requested.</param>
+/// <param name="ConnectionId">
+/// build-connection-wizard: the connection whose Active revision the credential is for. The Broker loads it in the token's tenant, requires its credential pair to equal the
+/// requested scope, and derives the destination host from that revision row (a host is never accepted from the request). Required when the scope has an allowed-hosts list.
+/// </param>
 /// <param name="RequestedTtlSeconds">
 /// An optional caller-requested TTL in seconds. <see langword="null"/> means "use the
 /// component's configured default." Always clamped server-side to the configured hard maximum.
 /// </param>
-public sealed record CredentialRequestContract(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds);
+public sealed record CredentialRequestContract(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds, Guid? ConnectionId = null);

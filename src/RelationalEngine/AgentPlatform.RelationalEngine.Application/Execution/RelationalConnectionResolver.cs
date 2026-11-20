@@ -83,7 +83,7 @@ public sealed class RelationalConnectionResolver
             return new ResolvedConnection(ResolutionStage.TargetRefused, null, null, targetProblem);
         }
 
-        var login = await _logins.ResolveAsync(new DatabaseLoginRequest(tenantId, connectionId, revisionId, purpose, scopeName), cancellationToken).ConfigureAwait(false);
+        var login = await _logins.ResolveAsync(new DatabaseLoginRequest(tenantId, connectionId, revisionId, purpose, scopeName, details.Server, details.Port), cancellationToken).ConfigureAwait(false);
         return login.IsOk
             ? new ResolvedConnection(ResolutionStage.Resolved, details, login.Login, null)
             : new ResolvedConnection(ResolutionStage.LoginRefused, null, null, login.RefusalCode ?? RelationalErrorCodes.LoginRefused);

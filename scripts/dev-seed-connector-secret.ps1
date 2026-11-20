@@ -12,6 +12,12 @@
 # The JSON member names are the contract of docs: apiKey (or value) for an apiKey placement, token for bearer, username and password for basic and for
 # database-login. A plain, non-JSON text arrives as {"value": text}.
 #
+# Database login (build-connection-wizard part B, the SQL Server wizard type): give -DatabaseLoginFromEnv with the names of two environment variables, one holding the
+# user name and one the password. The Broker serves them as the exactly-two-member secret { "username", "password" } for target type Relational (the Runner refuses any other shape):
+#   $env:LAB_SQL_USER = 'demolab_reader'; $env:LAB_SQL_PASSWORD = '<the lab reader password>'
+#   .\scripts\dev-seed-connector-secret.ps1 -TenantId <your tenant id> -TargetType Relational -ScopeName db-read -UserFromEnv LAB_SQL_USER -PasswordFromEnv LAB_SQL_PASSWORD
+# The scope (Relational, db-read) is in registry.AllowedCredentialScopes (migration 0055); an Admin pair must also add the server to the scope's allowed-hosts list before a Draft can be tested.
+#
 # Example (the AP demo lab's ERP API, header X-Api-Key; the key is in demo-lab\.local\demolab.env as DEMOLAB_ERP_API_KEY):
 #   $env:DEMOLAB_ERP_API_KEY = '<the key>'
 #   .\scripts\dev-seed-connector-secret.ps1 -TenantId <your tenant id> -ApiKeyFromEnv DEMOLAB_ERP_API_KEY
@@ -23,11 +29,19 @@ param(
     [string]$TargetType = "HttpApi",
     [string]$ScopeName = "invoke",
     [string]$FieldsJson,
-    [string]$ApiKeyFromEnv
+    [string]$ApiKeyFromEnv,
+    [string]$UserFromEnv,
+    [string]$PasswordFromEnv
 )
 
 $ErrorActionPreference = "Stop"
 
+if (-not $FieldsJson -and $UserFromEnv -and $PasswordFromEnv) {
+    $dbUser = [Environment]::GetEnvironmentVariable($UserFromEnv)
+    $dbPassword = [Environment]::GetEnvironmentVariable($PasswordFromEnv)
+    if ([string]::IsNullOrWhiteSpace($dbUser) -or [string]::IsNullOrWhiteSpace($dbPassword)) { throw "The environment variables $UserFromEnv and $PasswordFromEnv must both be set." }
+    $FieldsJson = (@{ username = $dbUser; password = $dbPassword } | ConvertTo-Json -Compress)
+}
 if (-not $FieldsJson) {
     if (-not $ApiKeyFromEnv) { throw "Give -FieldsJson '{`"apiKey`":`"...`"}' or -ApiKeyFromEnv <name of an environment variable that holds the key>." }
     $key = [Environment]::GetEnvironmentVariable($ApiKeyFromEnv)

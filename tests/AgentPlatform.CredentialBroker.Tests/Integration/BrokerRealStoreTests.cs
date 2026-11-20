@@ -39,8 +39,13 @@ public sealed class BrokerRealStoreTests
                 : $@"Server=.\SRI;Database={database};Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=5;")
             .Options);
 
-    private static PolicyEvaluatorService Evaluator(CredentialBrokerDbContext db) =>
-        new(new EfRunHistoryReader(db), new EfCredentialScopeAuthorizationReader(db), new EfTenantCredentialQuotaReader(db), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
+    private static PolicyEvaluatorService Evaluator(CredentialBrokerDbContext db)
+    {
+        var hosts = new AgentPlatform.CredentialHosts.Application.CredentialHostPolicy(
+            new AgentPlatform.CredentialHosts.Infrastructure.SqlCredentialHostListReader(() => TestDatabase.ConnectionString(), NullLogger<AgentPlatform.CredentialHosts.Infrastructure.SqlCredentialHostListReader>.Instance),
+            NullLogger<AgentPlatform.CredentialHosts.Application.CredentialHostPolicy>.Instance);
+        return new(new EfRunHistoryReader(db), new EfCredentialScopeAuthorizationReader(db), new EfTenantCredentialQuotaReader(db), hosts, hosts, new EfRunLeaseConnectionReader(db), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
+    }
 
     /// <summary>An audit logger that really writes, except that it fails for the rows a predicate selects.</summary>
     private sealed class SelectivelyFailingAudit : IAuditLogger

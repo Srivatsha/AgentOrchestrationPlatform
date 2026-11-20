@@ -1,0 +1,290 @@
+/**
+ * File: ApprovalPanel.tsx
+ * Added 2026-11-19 (build-connection-wizard). The approver's view of a connection submitted through the wizard: ONE
+ * approval covers both the generated definition and the connection's revision. It shows what the approver is deciding on
+ * (design 5.5): the generated definition as a diff (every operation with its method and whether it is added, removed or
+ * changed, and the auth type before and after), the revision differences against the Active revision, the credential
+ * line ("Credential <scope> will be sent to <host:port>: ..." with its allowed-list status as words), the contributors,
+ * and the two hashes that Approve echoes back with the view's row version as If-Match. The submitter and every
+ * contributor are refused by the server (403 MAKER_CHECKER) and the panel says so in plain words. Approve is offered
+ * only to holders of `connectors.publish` and only for a Pending submission that has not changed since it was submitted.
+ * Updated 2026-11-19 (revision 1): contributors are shown by display name (from `contributorNames`), with the short user id
+ * beside a name that is "Unknown user" or shared by two people; an older server without names falls back to the short id.
+ * Updated 2026-11-19 (part B): a SQL Server connection's details (server, port, database, encryption, read intent, cost limit) appear in
+ * the settings table in plain words, and a notable change (the cost limit set to Off or Custom, the server certificate trusted
+ * without checks) is highlighted with a word as well as a tint and explained above the table.
+ */
+import { contributorLabels } from './wizardModel';
+import { useState } from 'react';
+import { useClients } from '@/shared/api/ClientProvider';
+import type { OperationDiff, SubmissionView } from '@/shared/api/IConnectionWizardClient';
+import { Alert, Button, JsonView } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { HubLoadNotice } from '../../HubParts';
+import { useHubLoad } from '../../useHubLoad';
+import { FailureAlert, FrameworkStatusChip, describeFrameworkFailure, formatWhen, type FrameworkFailure } from '../connectorDisplay';
+import { useConnectorAccess } from '../useConnectorAccess';
+
+/** The plain sentence for a maker-checker refusal of the one approval. */
+export const MAKER_CHECKER_APPROVAL_MESSAGE =
+  'You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.';
+
+/** The mark and word for each kind of operation change, so a change is never colour alone. */
+const CHANGE_LABEL: Record<string, string> = { added: '+ added', removed: '- removed', changed: '~ changed', unchanged: 'unchanged' };
+
+/** Row tint of a change. */
+const CHANGE_CLASS: Record<string, string> = { added: 'bg-success-tint', removed: 'bg-danger-tint', changed: 'bg-warning-tint', unchanged: '' };
+
+/** Plain wording of a revision field name. */
+const FIELD_LABEL: Record<string, string> = {
+  baseUrl: 'Base URL',
+  credentialScope: 'Credential scope',
+  parameters: 'Parameters',
+  maxRecordsPerCall: 'Records per call',
+  server: 'Server',
+  port: 'Port',
+  database: 'Database',
+  encryptMode: 'Encryption',
+  trustServerCertificate: 'Trust the server certificate (Development only)',
+  readIntent: 'Read from a read-only replica',
+  costGuardMode: 'Query cost limit',
+  costGuardLimit: 'Custom cost limit',
+};
+
+/** Words a stored value of a relational detail (the server sends booleans as True or False). */
+function plainValue(field: string, value: string | null): string | null {
+  if (value === null) return null;
+  if (field === 'trustServerCertificate' || field === 'readIntent') return /^true$/i.test(value) ? 'Yes' : 'No';
+  if (field === 'costGuardMode') return value === 'Off' ? 'Off (no limit)' : value === 'Custom' ? 'Custom' : 'Default';
+  return value;
+}
+
+/**
+ * Says whether a changed setting is one the approver should look at twice.
+ * @param c The changed field.
+ * @returns A sentence when the cost limit becomes Off or Custom, or the server certificate becomes trusted; otherwise null.
+ */
+function notableChange(c: { field: string; after: string | null }): string | null {
+  if (c.field === 'costGuardMode' && c.after === 'Off') return 'The query cost limit is turned Off: the platform will no longer refuse very expensive queries on this connection.';
+  if (c.field === 'costGuardMode' && c.after === 'Custom') return 'The query cost limit is set to a custom value instead of the platform default.';
+  if (c.field === 'trustServerCertificate' && c.after !== null && /^true$/i.test(c.after)) return 'The server certificate is trusted without checks.';
+  return null;
+}
+
+/**
+ * One operation row of the diff.
+ * @param props The operation diff.
+ * @returns A table row with the method, the path, and the change as a word and a mark.
+ */
+function OperationRow({ op }: { op: OperationDiff }) {
+  return (
+    <tr className={CHANGE_CLASS[op.change] ?? ''} data-change={op.change}>
+      <td className="font-mono text-xs">{op.key}</td>
+      <td className="font-mono text-xs">{op.method}</td>
+      <td className="font-mono text-xs">{op.path}</td>
+      <td className="text-xs">{CHANGE_LABEL[op.change] ?? op.change}</td>
+    </tr>
+  );
+}
+
+/**
+ * The credential line with its status as words.
+ * @param props The view.
+ * @returns A tone-matched alert: info when the host is listed or no credential is used, warning otherwise.
+ */
+function CredentialLineView({ view }: { view: SubmissionView }) {
+  const ok = view.credential.hostStatus === 'listed' || view.credential.hostStatus === 'noCredential';
+  return (
+    <div data-testid="credential-line" data-host-status={view.credential.hostStatus}>
+      <Alert tone={ok ? 'info' : 'warning'} title={ok ? 'Credential' : view.credential.hostStatus === 'notListed' ? 'Credential host is not on the allowed list' : 'No allowed hosts set (legacy)'}>
+        {view.credential.text}
+      </Alert>
+    </div>
+  );
+}
+
+/**
+ * The approval panel of one connection.
+ * @param props The connection id and an optional callback after an approval or withdrawal (the page reloads).
+ * @returns Nothing when the connection never had a submission; else the review view with its actions.
+ * @remarks
+ * Steps:
+ * 1. Read the newest submission as the review view.
+ * 2. Show the definition diff, the revision diff, the credential line, the contributors and the hashes.
+ * 3. Approve (publish permission, Pending, not changed since) asks to confirm and sends the view's row version and hashes; a 409 means what was shown is no longer what is stored, so it asks the approver to reload.
+ * 4. Withdraw (manage permission, Pending) asks to confirm.
+ */
+export function ApprovalPanel({ connectionId, onChanged }: { connectionId: string; onChanged?(): void }) {
+  const { connectionWizardClient } = useClients();
+  const access = useConnectorAccess();
+  const { state, reload } = useHubLoad(() => connectionWizardClient.getLatestSubmission(connectionId), [connectionWizardClient, connectionId]);
+  const [pending, setPending] = useState<'approve' | 'withdraw' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<FrameworkFailure | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  if (state.status !== 'ready') return <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="the approval" onRetry={reload} />;
+  const view = state.data;
+  if (!view) return null;
+  const isPending = view.submission.status === 'Pending';
+
+  /** Runs the approve or withdraw call. */
+  async function run(kind: 'approve' | 'withdraw') {
+    if (!view) return;
+    setPending(null);
+    setBusy(true);
+    setFailure(null);
+    try {
+      if (kind === 'approve') {
+        await connectionWizardClient.approve(view.submission.submissionId, { rowVersion: view.revisionRowVersion, manifestSha256: view.manifestSha256, revisionSha256: view.revisionSha256 });
+        setNotice('Approved. The connection is active and its definition is published.');
+      } else {
+        await connectionWizardClient.withdraw(view.submission.submissionId);
+        setNotice('The submission was withdrawn. The connection stays a draft.');
+      }
+      reload();
+      onChanged?.();
+    } catch (e) {
+      setFailure(describeFrameworkFailure(e, kind === 'approve' ? 'approve this connection' : 'withdraw this submission', MAKER_CHECKER_APPROVAL_MESSAGE));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label="Approval" className="flex flex-col gap-3 rounded-md border border-line bg-surface p-4" data-testid="approval-panel">
+      <header className="flex flex-wrap items-center gap-2">
+        <h3 className="font-display text-lg font-semibold text-ink">Approval</h3>
+        <FrameworkStatusChip status={view.submission.status === 'Pending' ? 'Draft' : view.submission.status === 'Approved' ? 'Active' : view.submission.status} />
+        <span className="text-xs text-ink-muted">{`Submission ${view.submission.status}, submitted ${formatWhen(view.submission.submittedAt)}`}</span>
+      </header>
+      {notice && <Alert tone="success">{notice}</Alert>}
+      {failure && <FailureAlert failure={failure} onReload={reload} />}
+      {view.changedSinceSubmitted && isPending && (
+        <Alert tone="warning" title="Changed since it was submitted">
+          The draft was edited after it was submitted. The submitter must submit it again before it can be approved.
+        </Alert>
+      )}
+
+      <div className="flex flex-col gap-1" data-testid="definition-diff">
+        <h4 className="text-sm font-semibold text-ink">
+          {view.definition.kind === 'new' ? 'Generated definition (new)' : view.definition.kind === 'none' ? 'Generated definition (not changed)' : 'Generated definition (changes)'}
+        </h4>
+        <p className="text-xs text-ink-muted">{`Sign-in type: ${view.definition.authBefore ? `${view.definition.authBefore} to ` : ''}${view.definition.authAfter ?? 'none'}`}</p>
+        <div className="overflow-x-auto rounded-md border border-line">
+          <table className="data-table">
+            <caption className="sr-only">Operations of the generated definition</caption>
+            <thead>
+              <tr>
+                <th scope="col">Key</th>
+                <th scope="col">Method</th>
+                <th scope="col">Path</th>
+                <th scope="col">Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.definition.operations.map((o) => (
+                <OperationRow key={o.key} op={o} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <details>
+          <summary className="cursor-pointer text-xs text-ink-soft">Show the whole generated definition</summary>
+          <JsonView value={view.definition.manifestJson} label="Generated definition" testId="approval-manifest" maxHeightClass="max-h-64" />
+        </details>
+      </div>
+
+      <div className="flex flex-col gap-1" data-testid="revision-diff">
+        <h4 className="text-sm font-semibold text-ink">Connection settings</h4>
+        {view.revision.some((c) => notableChange(c) !== null) && (
+          <div data-testid="notable-changes">
+            <Alert tone="warning" title="Notable change to check before approving">
+              <ul className="list-disc pl-5">
+                {view.revision.flatMap((c) => {
+                  const text = notableChange(c);
+                  return text ? [<li key={c.field}>{text}</li>] : [];
+                })}
+              </ul>
+            </Alert>
+          </div>
+        )}
+        {view.revision.length === 0 ? (
+          <p className="text-sm text-ink-soft">No setting differs from the Active revision.</p>
+        ) : (
+          <table className="data-table">
+            <caption className="sr-only">Connection settings that changed</caption>
+            <thead>
+              <tr>
+                <th scope="col">Setting</th>
+                <th scope="col">Now</th>
+                <th scope="col">After approval</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.revision.map((c) => (
+                <tr key={c.field} className={notableChange(c) ? 'bg-warning-tint' : ''} data-notable={notableChange(c) ? 'true' : undefined}>
+                  <td>
+                    {FIELD_LABEL[c.field] ?? c.field}
+                    {notableChange(c) && <span className="ml-1 text-xs font-semibold text-ink">(notable)</span>}
+                  </td>
+                  <td className="break-all font-mono text-xs">{plainValue(c.field, c.before) ?? <span className="font-sans text-ink-muted">None</span>}</td>
+                  <td className="break-all font-mono text-xs">{plainValue(c.field, c.after) ?? <span className="font-sans text-ink-muted">None</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <CredentialLineView view={view} />
+
+      <div data-testid="contributors" className="text-sm">
+        <h4 className="text-sm font-semibold text-ink">Who worked on this</h4>
+        <p className="text-xs text-ink-muted">Everyone who saved any part of it, and the person who submitted it. None of them can approve it.</p>
+        <ul className="mt-1 flex flex-wrap gap-2">
+          {contributorLabels(view).map((p) => (
+            <li key={p.userId} className="rounded-sm bg-surface-2 px-2 py-0.5 text-xs text-ink-soft">
+              <span className="font-medium text-ink">{p.name}</span>
+              {p.showId && <span className="ml-1 font-mono text-ink-muted">{p.shortId}</span>}
+              {p.submitted ? ' (submitted)' : ''}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <p className="break-all font-mono text-xs text-ink-muted" data-testid="approval-hashes">{`Definition ${view.manifestSha256.slice(0, 16)}...  Settings ${view.revisionSha256.slice(0, 16)}...`}</p>
+
+      {isPending && (
+        <div className="flex flex-wrap items-center gap-2">
+          {access.canPublish && (
+            <Button variant="primary" disabled={busy || view.changedSinceSubmitted} onClick={() => setPending('approve')}>
+              Approve
+            </Button>
+          )}
+          {access.canManage && (
+            <Button variant="danger-text" disabled={busy} onClick={() => setPending('withdraw')}>
+              Withdraw
+            </Button>
+          )}
+          {!access.canPublish && <span className="text-xs text-ink-muted">Approving needs permission to publish connectors.</span>}
+        </div>
+      )}
+
+      {pending && (
+        <ConfirmDialog
+          title={pending === 'approve' ? 'Approve this connection' : 'Withdraw this submission'}
+          confirmLabel={pending === 'approve' ? 'Approve' : 'Withdraw'}
+          tone={pending === 'approve' ? 'default' : 'danger'}
+          busy={busy}
+          onCancel={() => setPending(null)}
+          onConfirm={() => void run(pending)}
+        >
+          {pending === 'approve'
+            ? 'This publishes the generated definition and makes this connection active in one step. Tools can use it afterwards. You are approving exactly what is shown here.'
+            : 'The submission is withdrawn and the connection stays a draft. It can be submitted again.'}
+        </ConfirmDialog>
+      )}
+    </section>
+  );
+}

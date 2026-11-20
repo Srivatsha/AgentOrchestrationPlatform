@@ -21,6 +21,8 @@ namespace AgentPlatform.AgentRunner.Application.Interfaces;
 /// <param name="Delivered">True when the credential was applied to the outgoing request; false when delivery failed or was refused.</param>
 /// <param name="ReasonCode">A fixed machine-readable reason for a failed delivery (for example LeaseDenied, PlacementFailed); null when delivered.</param>
 /// <param name="Placement">Where the credential was applied: header, query or basic. Null when unknown.</param>
+/// <param name="HostPolicy">build-connection-wizard: Listed, NoListLegacyAllow, or the refusal code (HostNotListed, NoListDraft, ListUnavailable, HostBindingMismatch...) of the allowed-hosts decision; null when none was made.</param>
+/// <param name="Host">build-connection-wizard: the normalised destination (host and port) the decision was made for, never a URL, path or query; null when none.</param>
 /// <param name="ConnectionTestId">The claimed connection test whose probe the credential was delivered to (build-connector-credentials part 3); null for a run's call. Recorded as an attribute.</param>
 public sealed record ConnectorSecretDelivery(
     Guid TenantId,
@@ -33,7 +35,9 @@ public sealed record ConnectorSecretDelivery(
     bool Delivered,
     string? ReasonCode = null,
     string? Placement = null,
-    Guid? ConnectionTestId = null);
+    Guid? ConnectionTestId = null,
+    string? HostPolicy = null,
+    string? Host = null);
 
 /// <summary>Records secret deliveries in the platform audit.</summary>
 public interface IConnectorSecretDeliveryAudit

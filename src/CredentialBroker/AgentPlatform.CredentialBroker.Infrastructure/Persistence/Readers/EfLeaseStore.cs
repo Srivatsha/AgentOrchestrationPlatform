@@ -39,6 +39,7 @@ public sealed class EfLeaseStore : ILeaseStore
             LeaseId = record.LeaseId,
             RunId = record.RunId?.Value,
             ConnectionTestId = record.ConnectionTestId,
+            RelationalJobId = record.RelationalJobId,
             TenantId = record.TenantId.Value,
             TargetType = record.Scope.TargetType,
             ScopeName = record.Scope.ScopeName,
@@ -111,12 +112,17 @@ public sealed class EfLeaseStore : ILeaseStore
         _db.CredentialLeases.AsNoTracking().AnyAsync(r => r.ConnectionTestId == connectionTestId && r.RevokedAt == null);
 
     /// <inheritdoc/>
-    /// <remarks>Steps: count the tenant's rows that carry a ConnectionTestId and were issued at or after the window start (revoked or not).</remarks>
+    /// <remarks>Steps: one EXISTS query on RelationalJobId with RevokedAt null (backed by the filtered unique index UX_CredentialLeases_OpenRelationalJob).</remarks>
+    public Task<bool> HasOutstandingRelationalJobLeaseAsync(Guid relationalJobId) =>
+        _db.CredentialLeases.AsNoTracking().AnyAsync(r => r.RelationalJobId == relationalJobId && r.RevokedAt == null);
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: count the tenant's rows that carry a ConnectionTestId or a RelationalJobId and were issued at or after the window start (revoked or not).</remarks>
     public Task<int> CountProbeLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
     {
         var from = windowStart.UtcDateTime;
         var tenant = tenantId.Value;
-        return _db.CredentialLeases.AsNoTracking().CountAsync(r => r.TenantId == tenant && r.ConnectionTestId != null && r.IssuedAt >= from);
+        return _db.CredentialLeases.AsNoTracking().CountAsync(r => r.TenantId == tenant && (r.ConnectionTestId != null || r.RelationalJobId != null) && r.IssuedAt >= from);
     }
 
     /// <summary>Maps an EF row to the Application record (DATETIME2 values come back Unspecified; they are UTC by construction).</summary>
@@ -133,5 +139,6 @@ public sealed class EfLeaseStore : ILeaseStore
         new DateTimeOffset(DateTime.SpecifyKind(row.ExpiresAt, DateTimeKind.Utc)),
         row.RevokedAt is { } revoked ? new DateTimeOffset(DateTime.SpecifyKind(revoked, DateTimeKind.Utc)) : null,
         row.ConnectionTestId,
-        row.ReapAttempts);
+        row.ReapAttempts,
+        row.RelationalJobId);
 }

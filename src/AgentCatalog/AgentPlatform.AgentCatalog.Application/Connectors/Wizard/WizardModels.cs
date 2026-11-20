@@ -1,0 +1,286 @@
+// File: WizardModels.cs
+// The records and the persistence PORTS of the connection wizard's authoring side (build-connection-wizard part A2):
+//   * the one-transaction SAVE of an owned definition, its Draft version and the connection's Draft revision (IConnectionWizardStore);
+//   * the ONE APPROVAL: submissions with their content hashes, the locked approval transaction, the withdraw and the read model with the generated definition diff, the revision
+//     diff, the credential host line and the contributors (IConnectionApprovalStore);
+//   * import by URL: the job rows the Runner claims (ISpecImportStore);
+//   * the audit port of the wizard's Platform API events (IConnectionWizardAudit).
+// The records are also the JSON bodies of the Gateway routes, so none holds a secret: a revision holds a base URL, parameters and a credential target and scope NAME only.
+
+using System.Text.Json;
+
+namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
+
+/// <summary>What the wizard saves: the connection facts and the Discover choices (or an explicit manifest).</summary>
+/// <param name="ConnectionId">The connection to update, or null to create one.</param>
+/// <param name="TypeKey">The connection type key (rest-api).</param>
+/// <param name="Name">The connection name (tenant-unique); also the display name of the generated definition.</param>
+/// <param name="Description">The description.</param>
+/// <param name="BaseUrl">The base URL (C21).</param>
+/// <param name="CredentialTargetType">HttpApi when a credential is picked, else null.</param>
+/// <param name="CredentialScopeName">The picked credential scope NAME, or null.</param>
+/// <param name="MaxRecordsPerCall">The record cap, or null for 1,000.</param>
+/// <param name="ParametersJson">Connection parameters as JSON text, or null for {}.</param>
+/// <param name="Auth">The manifest auth block chosen in Details (type and placement), or null for none.</param>
+/// <param name="Operations">The operations ticked in Discover; empty is allowed while the user is still on Details.</param>
+/// <param name="ManifestJson">An explicit manifest (an import result or an Advanced edit) used INSTEAD of generating one from <paramref name="Operations"/>; null to generate.</param>
+/// <param name="Relational">SQL Server (relational engine): the connection details (server, port, database, encryption, cost guard). BaseUrl, parameters and record cap do not apply. No secret member exists.</param>
+/// <param name="DiscoverySelection">SQL Server: the completed Discover job and the operation keys the user ticked; the manifest is generated from that job's proposal.</param>
+public sealed record WizardSaveRequest(
+    Guid? ConnectionId, string TypeKey, string Name, string? Description, string BaseUrl, string? CredentialTargetType, string? CredentialScopeName,
+    int? MaxRecordsPerCall, string? ParametersJson, JsonElement? Auth, IReadOnlyList<WizardOperation>? Operations, string? ManifestJson,
+    RelationalDetailsInput? Relational = null, RelationalDiscoverySelection? DiscoverySelection = null);
+
+/// <summary>What a wizard save returns.</summary>
+/// <param name="ConnectionId">The connection.</param>
+/// <param name="RevisionId">Its Draft revision.</param>
+/// <param name="DefinitionId">The owned definition.</param>
+/// <param name="DefinitionVersionId">The Draft definition version, or null when the definition did not change (the published manifest already matches).</param>
+/// <param name="RevisionRowVersion">The Draft revision's concurrency token.</param>
+/// <param name="Created">True when the call created the connection.</param>
+public sealed record WizardSaveResult(Guid ConnectionId, Guid RevisionId, Guid DefinitionId, Guid? DefinitionVersionId, string RevisionRowVersion, bool Created);
+
+/// <summary>What the service hands the store for one transactional save (already validated).</summary>
+/// <param name="ConnectionId">The connection to update, or null to create one.</param>
+/// <param name="Name">The trimmed name.</param>
+/// <param name="Description">The description (never null).</param>
+/// <param name="NewDefinition">The identity of the definition to create (only when <paramref name="ConnectionId"/> is null).</param>
+/// <param name="Engine">The engine type the manifest declares (an owned definition keeps the engine it was created with: a mismatch is a conflict).</param>
+/// <param name="Provider">The provider the manifest declares.</param>
+/// <param name="ManifestJson">The validated manifest.</param>
+/// <param name="Content">The validated revision content.</param>
+/// <param name="RelationalDetails">SQL Server: the validated details written to the revision in the same transaction (null for other engines).</param>
+public sealed record WizardSaveCommand(
+    Guid? ConnectionId, string Name, string Description, NewDefinition? NewDefinition, string Engine, string Provider, string ManifestJson, ConnectionRevisionContent Content,
+    RelationalDetailsRecord? RelationalDetails = null);
+
+/// <summary>Persistence of the wizard save: one SQL transaction over definition, version, connection and revision.</summary>
+public interface IConnectionWizardStore
+{
+    /// <summary>
+    /// In ONE transaction: for a new connection insert the definition, its first Draft version, the connection, its first Draft revision and set the definition's owner; for an
+    /// existing one lock the connection, require that its definition is OWNED by it (else conflict DEFINITION_NOT_OWNED), update the name and description, save the owned Draft
+    /// version (or insert the next one) when the manifest differs from the published one, and save the Draft revision. A taken name or key is a conflict; anything that fails
+    /// rolls the whole save back.
+    /// </summary>
+    Task<WizardSaveResult> SaveDraftAsync(Guid tenantId, Guid userId, WizardSaveCommand command, CancellationToken cancellationToken);
+}
+
+/// <summary>One approval request of a connection.</summary>
+/// <param name="SubmissionId">The submission.</param>
+/// <param name="ConnectionId">The connection.</param>
+/// <param name="RevisionId">The Draft revision submitted.</param>
+/// <param name="DefinitionVersionId">The owned definition's Draft version submitted, or null when the definition did not change.</param>
+/// <param name="ManifestSha256">SHA-256 of the manifest that will be in force after approval.</param>
+/// <param name="RevisionSha256">SHA-256 of the canonical revision content.</param>
+/// <param name="SubmittedBy">The submitter.</param>
+/// <param name="SubmittedAt">When.</param>
+/// <param name="Status">Pending, Approved, Superseded or Withdrawn.</param>
+/// <param name="DecidedBy">The approver, the withdrawing user, or (Superseded) the submitter.</param>
+/// <param name="DecidedAt">When decided.</param>
+public sealed record SubmissionRecord(
+    Guid SubmissionId, Guid ConnectionId, Guid RevisionId, Guid? DefinitionVersionId, string ManifestSha256, string RevisionSha256, Guid SubmittedBy, DateTime SubmittedAt,
+    string Status, Guid? DecidedBy, DateTime? DecidedAt);
+
+/// <summary>The rows a submission, its approval and its read model are computed from, read together.</summary>
+/// <param name="Submission">The submission, or null when computing a NEW submission (no row yet).</param>
+/// <param name="Connection">The connection.</param>
+/// <param name="Revision">The Draft revision (or the submitted one).</param>
+/// <param name="ActiveRevision">The connection's Active revision, or null.</param>
+/// <param name="DraftVersion">The owned definition's Draft version, or null.</param>
+/// <param name="PublishedVersion">The owned definition's newest Published version, or null.</param>
+/// <param name="Contributors">Every user who saved any part of the Draft revision.</param>
+/// <param name="DefinitionOwned">True when the connection's definition is owned by this connection.</param>
+/// <param name="PersonNames">Display names (never e-mail addresses) of the submitter and the contributors who belong to the caller's tenant, by user id; null when not read.</param>
+/// <param name="RelationalDetails">The relational details of <paramref name="Revision"/> (part of the revision content and of its hash), or null for a non-relational connection.</param>
+/// <param name="ActiveRelationalDetails">The relational details of <paramref name="ActiveRevision"/>, for the approver's diff, or null.</param>
+public sealed record SubmissionBundle(
+    SubmissionRecord? Submission, ConnectionSummary Connection, ConnectionRevisionRecord Revision, ConnectionRevisionRecord? ActiveRevision,
+    DefinitionVersionRecord? DraftVersion, DefinitionVersionRecord? PublishedVersion, IReadOnlyList<Guid> Contributors, bool DefinitionOwned,
+    IReadOnlyDictionary<Guid, string>? PersonNames = null, RelationalDetailsRecord? RelationalDetails = null, RelationalDetailsRecord? ActiveRelationalDetails = null);
+
+/// <summary>A person in the approver's view: the user id and the display name.</summary>
+/// <param name="UserId">The user id.</param>
+/// <param name="DisplayName">The display name; "Unknown user" when the person is no longer in the tenant.</param>
+public sealed record PersonRef(Guid UserId, string DisplayName);
+
+/// <summary>The hashes of a bundle's content.</summary>
+/// <param name="ManifestSha256">Of the manifest in force after approval.</param>
+/// <param name="RevisionSha256">Of the canonical revision content.</param>
+public sealed record SubmissionHashes(string ManifestSha256, string RevisionSha256);
+
+/// <summary>Persistence of submissions and the atomic approval.</summary>
+public interface IConnectionApprovalStore
+{
+    /// <summary>Reads the bundle of the connection's current Draft (no submission), or null when the connection is missing, foreign, or has no Draft revision.</summary>
+    Task<SubmissionBundle?> ReadDraftBundleAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>Reads the bundle of one submission (tenant filtered), or null.</summary>
+    Task<SubmissionBundle?> ReadSubmissionBundleAsync(Guid tenantId, Guid submissionId, CancellationToken cancellationToken);
+
+    /// <summary>The newest submission of the connection (any status), or null.</summary>
+    Task<Guid?> FindLatestSubmissionIdAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Under the connection lock: re-read the Draft bundle, require the definition to be owned (DEFINITION_NOT_OWNED), no Pending submission (SUBMISSION_ALREADY_PENDING) and that
+    /// <paramref name="verify"/> still accepts the locked rows (the hashes the caller audited), then insert the Pending submission.
+    /// </summary>
+    Task<SubmissionRecord> InsertSubmissionAsync(Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// ONE transaction: lock the connection, then the definition version, then the revision; compare the revision row version (stale conflict); run <paramref name="validate"/> over
+    /// the locked rows (it throws on any refusal); then publish the definition version (when the submission names one), supersede the old Active revision, activate the revision,
+    /// move the pointer and mark the submission Approved by <paramref name="approverId"/>.
+    /// </summary>
+    Task ApproveAsync(Guid tenantId, Guid approverId, Guid submissionId, byte[] expectedRowVersion, Action<SubmissionBundle> validate, CancellationToken cancellationToken);
+
+    /// <summary>Marks a Pending submission Withdrawn by <paramref name="userId"/>. Not found when missing or foreign; conflict when it is not Pending.</summary>
+    Task WithdrawAsync(Guid tenantId, Guid userId, Guid submissionId, CancellationToken cancellationToken);
+}
+
+/// <summary>One operation of a generated definition, for the diff.</summary>
+/// <param name="Key">The operation key.</param>
+/// <param name="Method">GET or HEAD.</param>
+/// <param name="Path">The path template.</param>
+/// <param name="Change">added, removed, changed or unchanged.</param>
+public sealed record OperationDiff(string Key, string Method, string Path, string Change);
+
+/// <summary>The generated definition as the approver sees it: the whole manifest when new, otherwise the difference against the current Published version.</summary>
+/// <param name="Kind">new (no Published version yet), changed, unchanged (the Draft equals the Published one) or none (the definition did not change).</param>
+/// <param name="AuthBefore">The auth type of the Published version, or null.</param>
+/// <param name="AuthAfter">The auth type that will be in force.</param>
+/// <param name="Operations">Every operation with its change, removed ones included (their methods shown).</param>
+/// <param name="ManifestJson">The manifest that will be in force (the Draft's, or the Published one).</param>
+public sealed record DefinitionDiff(string Kind, string? AuthBefore, string? AuthAfter, IReadOnlyList<OperationDiff> Operations, string ManifestJson);
+
+/// <summary>One changed field of a revision.</summary>
+/// <param name="Field">baseUrl, credentialScope, parameters or maxRecordsPerCall.</param>
+/// <param name="Before">The Active revision's value, or null when there is none.</param>
+/// <param name="After">The submitted value.</param>
+public sealed record RevisionChange(string Field, string? Before, string? After);
+
+/// <summary>The line about the credential the approver reads.</summary>
+/// <param name="Scope">The credential scope name, or null for none.</param>
+/// <param name="Host">The host and port the credential would be sent to.</param>
+/// <param name="HostStatus">listed, notListed, noAllowedHosts (legacy: an Active connection still receives it) or noCredential.</param>
+/// <param name="Text">The sentence the Console shows.</param>
+public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text);
+
+/// <summary>The approver's view of one submission.</summary>
+/// <param name="Submission">The submission.</param>
+/// <param name="ChangedSinceSubmitted">True when the current Draft no longer hashes to what was submitted (the submission is Superseded or about to be).</param>
+/// <param name="Definition">The generated definition diff.</param>
+/// <param name="Revision">The revision differences against the Active revision (every field when there is none).</param>
+/// <param name="Credential">The credential host line.</param>
+/// <param name="Contributors">User ids of everyone who saved any part, plus the submitter.</param>
+/// <param name="ManifestSha256">The manifest hash the approver must echo.</param>
+/// <param name="RevisionSha256">The revision hash the approver must echo.</param>
+/// <param name="RevisionRowVersion">The Draft revision's token (the If-Match of the approval).</param>
+/// <param name="SubmitterName">The submitter's display name.</param>
+/// <param name="ContributorNames">The same people as <paramref name="Contributors"/>, in the same order, with display names.</param>
+public sealed record SubmissionView(
+    SubmissionRecord Submission, bool ChangedSinceSubmitted, DefinitionDiff Definition, IReadOnlyList<RevisionChange> Revision, CredentialLine Credential,
+    IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion,
+    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null);
+
+/// <summary>What the approver sends back: the two hashes of what they were shown.</summary>
+/// <param name="ManifestSha256">The manifest hash.</param>
+/// <param name="RevisionSha256">The revision hash.</param>
+public sealed record ApprovalEcho(string? ManifestSha256, string? RevisionSha256);
+
+/// <summary>The kind of wizard event the audit port records.</summary>
+public enum WizardAuditAction
+{
+    /// <summary>A sample request or an import by URL was requested (connectors.discovery.requested).</summary>
+    DiscoveryRequested,
+
+    /// <summary>A connection was submitted for approval (connectors.connection.submitted).</summary>
+    Submitted,
+
+    /// <summary>A submission was approved, or the approval was refused (connectors.connection.approved).</summary>
+    Approved,
+
+    /// <summary>A submission was withdrawn (connectors.connection.submission-withdrawn).</summary>
+    Withdrawn,
+
+    /// <summary>Draft tools were generated from a connection's operations (connectors.connection.tools-generated).</summary>
+    ToolsGenerated,
+}
+
+/// <summary>The facts of one wizard event. Ids, hashes, a host and fixed codes only: never a URL path or query, a secret or a token.</summary>
+/// <param name="Action">Which event.</param>
+/// <param name="Outcome">Granted, Denied (a refusal with its code) or Error (the change failed after its Granted record).</param>
+/// <param name="ReasonCode">The refusal or failure code; null when granted.</param>
+/// <param name="TenantId">The caller's tenant.</param>
+/// <param name="ConnectionId">The connection, when known.</param>
+/// <param name="RevisionId">The revision, when known.</param>
+/// <param name="DefinitionVersionId">The definition version, when known.</param>
+/// <param name="SubmissionId">The submission, when known.</param>
+/// <param name="JobId">The import job or test, when known.</param>
+/// <param name="ManifestSha256">The manifest hash, when known.</param>
+/// <param name="RevisionSha256">The revision hash, when known.</param>
+/// <param name="Kind">For discovery: SampleRequest or ImportByUrl.</param>
+/// <param name="Host">For discovery: the host (and port) only.</param>
+/// <param name="Count">For tools generated: how many.</param>
+public sealed record WizardAuditEvent(
+    WizardAuditAction Action, WizardAuditOutcome Outcome, string? ReasonCode, Guid TenantId, Guid? ConnectionId = null, Guid? RevisionId = null, Guid? DefinitionVersionId = null,
+    Guid? SubmissionId = null, Guid? JobId = null, string? ManifestSha256 = null, string? RevisionSha256 = null, string? Kind = null, string? Host = null, int? Count = null);
+
+/// <summary>The outcome of an audited wizard action.</summary>
+public enum WizardAuditOutcome
+{
+    /// <summary>The action was allowed and applied.</summary>
+    Granted,
+
+    /// <summary>The action was refused.</summary>
+    Denied,
+
+    /// <summary>The action was allowed but failed to apply.</summary>
+    Error,
+}
+
+/// <summary>Writes the audit records of the wizard's Platform API events (implemented by the host over the shared audit writer).</summary>
+public interface IConnectionWizardAudit
+{
+    /// <summary>Records one event.</summary>
+    /// <param name="auditEvent">The facts.</param>
+    /// <param name="required">True: a failed write throws, so the caller applies nothing. False: a failed write is logged and swallowed.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task that completes when the record is durable.</returns>
+    Task RecordAsync(WizardAuditEvent auditEvent, bool required, CancellationToken cancellationToken);
+}
+
+/// <summary>A request to fetch a spec by URL.</summary>
+/// <param name="Format">openapi or postman.</param>
+/// <param name="Url">The https link.</param>
+/// <param name="ConnectionId">The connection the import is for, or null for a standalone definition import.</param>
+public sealed record SpecImportRequest(string Format, string Url, Guid? ConnectionId);
+
+/// <summary>An import job as the API shows it.</summary>
+/// <param name="JobId">The job.</param>
+/// <param name="Status">Pending, Running, Completed, Failed or Expired.</param>
+/// <param name="RequestedAt">When.</param>
+/// <param name="CompletedAt">When finished.</param>
+/// <param name="OutcomeCode">OK or the refusal code (IMPORT_TOO_LARGE, IMPORT_CONTENT_TYPE, REDIRECT_NOT_FOLLOWED, HOST_NOT_ALLOWED, ...).</param>
+/// <param name="ManifestJson">The proposed manifest of a Completed job, or null.</param>
+/// <param name="Title">The document title, or null.</param>
+/// <param name="ServerUrl">The server URL the document names (a hint), or null.</param>
+/// <param name="AuthType">The auth scheme type found (values dropped), or null.</param>
+/// <param name="Warnings">Notes from the importer.</param>
+/// <param name="Skipped">Operations the importer did not keep.</param>
+public sealed record SpecImportJobView(
+    Guid JobId, string Status, DateTime RequestedAt, DateTime? CompletedAt, string? OutcomeCode, string? ManifestJson, string? Title, string? ServerUrl, string? AuthType,
+    IReadOnlyList<string> Warnings, IReadOnlyList<ImportSkipped> Skipped);
+
+/// <summary>Persistence of import jobs (the Platform API inserts and reads; the Runner claims and completes).</summary>
+public interface ISpecImportStore
+{
+    /// <summary>Inserts a Pending job under the id the service already audited (WA-F09: the required audit record is written before the row exists) after the limits: one open job per user (conflict), 10 per user per 10 minutes and 30 per tenant per hour (rate limited). Also deletes rows older than 24 hours and stale open rows.</summary>
+    Task<Guid> InsertAsync(Guid tenantId, Guid userId, SpecImportRequest request, Guid jobId, CancellationToken cancellationToken);
+
+    /// <summary>Reads a job of the tenant AND requester (a job of another user is the same not-found), or null.</summary>
+    Task<SpecImportJobView?> FindAsync(Guid tenantId, Guid userId, Guid jobId, CancellationToken cancellationToken);
+
+    /// <summary>Deletes a job of the tenant and requester (after its proposal was turned into a Draft).</summary>
+    Task DeleteAsync(Guid tenantId, Guid userId, Guid jobId, CancellationToken cancellationToken);
+}

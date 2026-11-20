@@ -1,17 +1,24 @@
 // File: ProbeCredentialBrokerService.cs
-// The run-less PROBE lease (build-connector-credentials part 3): the credential of one claimed "Test connection". A connection test has no run, so the
-// run-bound ICredentialBroker cannot serve it; this is a separate, tightly bounded path (own route, own permission, own TTL ceiling, own cap).
+// The run-less PROBE lease (build-connector-credentials part 3; build-connection-wizard W8 and, for relational jobs, W31): the credential of one claimed "Test connection" OR of one claimed
+// relational Test or Introspection job. A connection test or a relational job has no run, so the run-bound ICredentialBroker cannot serve it; this is a separate, tightly bounded path
+// (own route, own permission, own TTL ceiling, own cap).
 //
 // Properties this file is load-bearing for:
-//   - Everything is derived server-side from the claimed ConnectionTests row: the tenant must equal the token's tenant, the row must be Running (claimed, not
-//     finished) on an Active revision only (CC-F02: a Draft is probed without a credential), and the target type and scope name come from that revision. The request carries the test id and nothing else.
-//   - ONE denial for an unknown, foreign, unclaimed, finished or scope-less test (ProbeNotAvailable): no oracle for another tenant's test ids.
-//   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease
-//     and issues nothing. A denial's audit write is best effort (the denial is returned regardless).
-//   - Bounded: the TTL is fixed at ProbeMaxTtl (never above MaxTtl, no caller input); one unrevoked lease per test (a filtered unique index backs the check);
-//     a per-tenant hourly probe cap; and probe leases count towards the tenant's hourly lease quota together with run grants.
-//   - security.CredentialAuditLog is NOT written for a probe: its RunId is a NOT NULL foreign key and a probe has no run. The platform audit
-//     (audit.AuditEvents, no foreign key) is the record: broker.probe.granted / denied / failed with the connectionTestId attribute and RunId NULL.
+//   - Everything is derived server-side from the claimed row (connectors.ConnectionTests, or connectors.RelationalIntrospectionJobs for a relational job): the tenant must equal the token's
+//     tenant, the row must be Running (claimed, not finished), and the target type, scope name AND DESTINATION HOST come from that row's revision (for a relational job, from the revision's
+//     relational details: server and port). The request carries ONE id (test or job) and nothing else; both or neither is a malformed request (400, audited).
+//   - Host binding: the destination host is put to ICredentialHostPolicy. An ACTIVE revision is granted when its host is on a bound scope's list, or its scope has no list (NoListLegacyAllow,
+//     audited as such; only for a Reachability test). A DRAFT revision is granted ONLY when its host is on a BOUND scope's list (listed hosts were approved by a second person); otherwise
+//     HostNotAllowed. A test row's kind must be one of the three known kinds and its method GET or HEAD. A relational job must be a Test or Introspection job; a Relational scope with NO list delivers to
+//     nobody, Draft or Active (WB-F02: relational logins are new, there is no legacy behaviour to keep). The lease response carries the normalised server and port the decision was made on
+//     (ApprovedServer / ApprovedPort, WB-F01(b)) so the Runner can compare them with its own read before it dials.
+//   - ONE denial for an unknown, foreign, unclaimed, finished or scope-less test or job (ProbeNotAvailable): no oracle for another tenant's ids.
+//   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease and issues nothing. A denial's
+//     audit write is best effort (the denial is returned regardless).
+//   - Bounded: the TTL is fixed at ProbeMaxTtl (never above MaxTtl, no caller input); one unrevoked lease per test and per job (filtered unique indexes back the checks); a per-tenant hourly probe cap;
+//     and probe leases count towards the tenant's hourly lease quota together with run grants.
+//   - security.CredentialAuditLog is NOT written for a probe: its RunId is a NOT NULL foreign key and a probe has no run. The platform audit (audit.AuditEvents, no foreign key) is the record:
+//     broker.probe.granted / denied / failed with the connectionTestId or relationalJobId attribute and RunId NULL.
 //   - The secret value never leaves this class except inside the returned lease; nothing here logs or audits a value.
 
 namespace AgentPlatform.CredentialBroker.Application.Services;
@@ -23,15 +30,17 @@ using AgentPlatform.CredentialBroker.Domain.Entities;
 using AgentPlatform.CredentialBroker.Domain.Enums;
 using AgentPlatform.CredentialBroker.Domain.Exceptions;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
+using AgentPlatform.CredentialHosts.Domain;
 
 using Microsoft.Extensions.Logging;
 
-/// <summary>Issues probe leases for claimed connection tests.</summary>
+/// <summary>Issues probe leases for claimed connection tests and claimed relational jobs.</summary>
 public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 {
     private const string RunningStatus = "Running";
 
     private readonly IProbeTestReader _tests;
+    private readonly ICredentialHostPolicy _hostPolicy;
     private readonly ISecretBackend _secretBackend;
     private readonly ILeaseStore _leaseStore;
     private readonly ITenantCredentialQuotaReader _quotaReader;
@@ -39,9 +48,11 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     private readonly CredentialBrokerPolicyOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ProbeCredentialBrokerService> _logger;
+    private readonly IProbeRelationalJobReader? _relationalJobs;
 
     /// <summary>Creates the service.</summary>
-    /// <param name="tests">Reads the claimed test row and its revision's credential pointer.</param>
+    /// <param name="tests">Reads the claimed test row and its revision's credential pointer and base URL.</param>
+    /// <param name="hostPolicy">Decides whether the revision's host may receive the credential (allowed hosts per scope).</param>
     /// <param name="secretBackend">Issues and revokes the secret.</param>
     /// <param name="leaseStore">Persists the lease record and answers the outstanding-lease and cap questions.</param>
     /// <param name="quotaReader">The tenant's hourly lease ceiling and its run-grant count.</param>
@@ -49,17 +60,21 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="options">The TTL ceiling and the probe cap.</param>
     /// <param name="timeProvider">The clock (tests control it).</param>
     /// <param name="logger">Logs refusals and failures (ids and exception types only).</param>
+    /// <param name="relationalJobs">Reads a claimed relational job and its revision's details (W31); null on a host that serves no relational jobs (every relational request is then denied as not available).</param>
     public ProbeCredentialBrokerService(
         IProbeTestReader tests,
+        ICredentialHostPolicy hostPolicy,
         ISecretBackend secretBackend,
         ILeaseStore leaseStore,
         ITenantCredentialQuotaReader quotaReader,
         IBrokerAuditTrail auditTrail,
         CredentialBrokerPolicyOptions options,
         TimeProvider timeProvider,
-        ILogger<ProbeCredentialBrokerService> logger)
+        ILogger<ProbeCredentialBrokerService> logger,
+        IProbeRelationalJobReader? relationalJobs = null)
     {
         _tests = tests;
+        _hostPolicy = hostPolicy;
         _secretBackend = secretBackend;
         _leaseStore = leaseStore;
         _quotaReader = quotaReader;
@@ -67,35 +82,44 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         _options = options;
         _timeProvider = timeProvider;
         _logger = logger;
+        _relationalJobs = relationalJobs;
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// Steps: see <see cref="IProbeCredentialBroker.RequestProbeAsync"/>; each numbered step is enforced below in that order.
+    /// 0. Exactly one of the two ids must be given (else a malformed request, audited, ArgumentException).
+    /// 1. Resolve the claimed row (test or relational job) to the scope, revision state, destination host and host-decision purpose; one denial for anything not eligible.
+    /// 2. Host binding, one open lease per owner, the per-tenant probe cap and the hourly quota; then issue, record and audit (shared by both owners).
     /// </remarks>
     public async Task<CredentialLease> RequestProbeAsync(ProbeRequest request)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var tenant = request.Caller.TenantId;
-
-        // 1. The claimed row, derived server-side. Unknown, foreign, unclaimed, finished, wrong revision state or no scope: one answer.
-        var test = await _tests.FindAsync(request.ConnectionTestId).ConfigureAwait(false);
-        if (test is null
-            || test.TenantId != tenant.Value
-            || !string.Equals(test.Status, RunningStatus, StringComparison.Ordinal)
-            || !string.Equals(test.RevisionStatus, "Active", StringComparison.Ordinal)
-            || string.IsNullOrWhiteSpace(test.TargetType)
-            || string.IsNullOrWhiteSpace(test.ScopeName)
-            || test.TargetType!.Length > 50
-            || test.ScopeName!.Length > 100)
+        if ((request.ConnectionTestId is null) == (request.RelationalJobId is null) || request.ConnectionTestId == Guid.Empty || request.RelationalJobId == Guid.Empty)
         {
-            throw await DenyAsync(request, started, CredentialDenyReason.ProbeNotAvailable).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, "InvalidRequest", null)).ConfigureAwait(false);
+            throw new ArgumentException("A probe request names exactly one connection test or one relational job.", nameof(request));
         }
 
-        var scope = new CredentialScope(test.TargetType, test.ScopeName);
+        var subject = request.RelationalJobId is { } jobId
+            ? await ResolveRelationalJobAsync(request, jobId, started).ConfigureAwait(false)
+            : await ResolveTestAsync(request, request.ConnectionTestId!.Value, started).ConfigureAwait(false);
 
-        // 2. One unrevoked lease per test; the per-tenant probe cap; the tenant's hourly lease quota (run grants plus probe leases).
-        if (await _leaseStore.HasOutstandingProbeLeaseAsync(request.ConnectionTestId).ConfigureAwait(false))
+        // 1b. Host binding (W8, W31): the destination is the row's own revision (never the request).
+        var decision = subject.Host is null
+            ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
+            : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenant.Value, subject.Scope.TargetType, subject.Scope.ScopeName, subject.Host, subject.RevisionState, subject.Purpose), CancellationToken.None).ConfigureAwait(false);
+        if (!decision.MayDeliver)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, subject.Scope, subject.RevisionState, decision.ReasonCode ?? "Refused").ConfigureAwait(false);
+        }
+
+        // 2. One unrevoked lease per owner; the per-tenant probe cap; the tenant's hourly lease quota (run grants plus probe leases).
+        var outstanding = subject.RelationalJobId is { } ownedJob
+            ? await _leaseStore.HasOutstandingRelationalJobLeaseAsync(ownedJob).ConfigureAwait(false)
+            : await _leaseStore.HasOutstandingProbeLeaseAsync(subject.ConnectionTestId!.Value).ConfigureAwait(false);
+        if (outstanding)
         {
             throw await DenyAsync(request, started, CredentialDenyReason.ProbeLeaseOutstanding).ConfigureAwait(false);
         }
@@ -120,6 +144,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             ttl = TimeSpan.FromSeconds(1);
         }
 
+        var scope = subject.Scope;
         CredentialLease lease;
         CredentialLease? obtained = null;
         try
@@ -132,11 +157,16 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             obtained.AssociateTenant(tenant);
             obtained.ClampExpiry(obtained.IssuedAt + ttl);
+            if (subject.Host is not null && subject.RelationalJobId is not null)
+            {
+                obtained.AssociateApprovedDestination(subject.Host.Name, subject.Host.Port); // WB-F01(b): the destination the decision was made on.
+            }
+
             lease = obtained;
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "The secret backend did not issue a probe credential for test {TestId} ({FailureType}).", request.ConnectionTestId, ex.GetType().Name);
+            _logger.LogWarning(ex, "The secret backend did not issue a probe credential for {OwnerKind} {OwnerId} ({FailureType}).", subject.OwnerKind, subject.OwnerId, ex.GetType().Name);
             if (obtained is not null)
             {
                 await RevokeBackendQuietlyAsync(obtained).ConfigureAwait(false);
@@ -147,26 +177,45 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         }
 
         // 4. Record, then the required audit. Either failure revokes the backend lease and issues nothing.
-        var record = new LeaseRecord(lease.LeaseId, null, tenant, lease.Scope, lease.BackendLeaseId, request.Caller.ClientId, lease.IssuedAt, lease.ExpiresAt, null, request.ConnectionTestId);
+        var record = new LeaseRecord(lease.LeaseId, null, tenant, lease.Scope, lease.BackendLeaseId, request.Caller.ClientId, lease.IssuedAt, lease.ExpiresAt, null, subject.ConnectionTestId, 0, subject.RelationalJobId);
         try
         {
             await _leaseStore.AddAsync(record).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "The probe lease record {LeaseId} (test {TestId}) could not be written ({FailureType}); revoking the backend lease and issuing nothing.", lease.LeaseId, request.ConnectionTestId, ex.GetType().Name);
+            _logger.LogError(ex, "The probe lease record {LeaseId} ({OwnerKind} {OwnerId}) could not be written ({FailureType}); revoking the backend lease and issuing nothing.", lease.LeaseId, subject.OwnerKind, subject.OwnerId, ex.GetType().Name);
             await RevokeBackendQuietlyAsync(lease).ConfigureAwait(false);
+
+            // A concurrent request for the same owner won the race the filtered unique index backs: the loser is a normal denial (ProbeLeaseOutstanding), not an issuance failure (QA-B09).
+            var lostRace = false;
+            try
+            {
+                lostRace = subject.RelationalJobId is { } raceJob
+                    ? await _leaseStore.HasOutstandingRelationalJobLeaseAsync(raceJob).ConfigureAwait(false)
+                    : await _leaseStore.HasOutstandingProbeLeaseAsync(subject.ConnectionTestId!.Value).ConfigureAwait(false);
+            }
+            catch (Exception probeEx)
+            {
+                _logger.LogWarning("The outstanding-lease check after a failed probe lease write also failed ({FailureType}).", probeEx.GetType().Name);
+            }
+
+            if (lostRace)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.ProbeLeaseOutstanding).ConfigureAwait(false);
+            }
+
             await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "RecordWriteFailed", scope, lease)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
         try
         {
-            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl), required: true).ConfigureAwait(false);
+            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl, subject.RevisionState, decision.HostPolicy), required: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "The probe grant audit write for lease {LeaseId} (test {TestId}) failed ({FailureType}); revoking the lease and issuing nothing.", lease.LeaseId, request.ConnectionTestId, ex.GetType().Name);
+            _logger.LogError(ex, "The probe grant audit write for lease {LeaseId} ({OwnerKind} {OwnerId}) failed ({FailureType}); revoking the lease and issuing nothing.", lease.LeaseId, subject.OwnerKind, subject.OwnerId, ex.GetType().Name);
             if (await RevokeBackendQuietlyAsync(lease).ConfigureAwait(false))
             {
                 await MarkRevokedQuietlyAsync(lease.LeaseId).ConfigureAwait(false);
@@ -179,15 +228,108 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         return lease;
     }
 
+    /// <summary>What step 1 resolves for either owner: the scope, the revision state, the destination, the purpose and which id owns the lease.</summary>
+    private sealed record ProbeSubject(
+        CredentialScope Scope, CredentialRevisionState RevisionState, CredentialHost? Host, CredentialHostPurpose Purpose, Guid? ConnectionTestId, Guid? RelationalJobId)
+    {
+        /// <summary>The owning id (for log lines).</summary>
+        public Guid OwnerId => RelationalJobId ?? ConnectionTestId ?? Guid.Empty;
+
+        /// <summary>A label of the owner for log lines.</summary>
+        public string OwnerKind => RelationalJobId is null ? "connection test" : "relational job";
+    }
+
+    /// <summary>Resolves a claimed connection test (the existing path, W8).</summary>
+    /// <remarks>Steps: read the row; one denial for unknown, foreign, unclaimed, finished, wrong revision state or no scope; then the kind and method checks, the host from the revision's base URL and the purpose from the kind.</remarks>
+    private async Task<ProbeSubject> ResolveTestAsync(ProbeRequest request, Guid testId, long started)
+    {
+        var tenant = request.Caller.TenantId;
+        var test = await _tests.FindAsync(testId).ConfigureAwait(false);
+        if (test is null
+            || test.TenantId != tenant.Value
+            || !string.Equals(test.Status, RunningStatus, StringComparison.Ordinal)
+            || !(string.Equals(test.RevisionStatus, "Active", StringComparison.Ordinal) || string.Equals(test.RevisionStatus, "Draft", StringComparison.Ordinal))
+            || string.IsNullOrWhiteSpace(test.TargetType)
+            || string.IsNullOrWhiteSpace(test.ScopeName)
+            || test.TargetType!.Length > 50
+            || test.ScopeName!.Length > 100)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.ProbeNotAvailable).ConfigureAwait(false);
+        }
+
+        var scope = new CredentialScope(test.TargetType, test.ScopeName);
+        var revisionState = string.Equals(test.RevisionStatus, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
+
+        // The kind and method are the row's own; the host is the revision row's own base URL: nothing here comes from the request.
+        var kindOk = test.Kind is "Reachability" or "TestRequest" or "SampleRequest";
+        var methodOk = test.RequestMethod is "GET" or "HEAD" || (test.RequestMethod is null && test.Kind == "Reachability");
+        if (!kindOk || !methodOk)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, scope, revisionState, "TestNotPermitted").ConfigureAwait(false);
+        }
+
+        var host = Uri.TryCreate(test.RevisionBaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value : null;
+        // WA-F02: SampleRequest and TestRequest are new capabilities: a scope with no allowed-hosts list never delivers for them, even on an Active revision (decision table row 4).
+        // Only the Reachability probe keeps the legacy no-list behaviour for an Active revision.
+        // WA-F10: every known kind is mapped explicitly; an unknown kind never reaches here (refused above) and would be refused again here rather than defaulting to a reachability test.
+        CredentialHostPurpose? purpose = test.Kind switch
+        {
+            "Reachability" => CredentialHostPurpose.ConnectionTest,
+            "SampleRequest" => CredentialHostPurpose.SampleRequest,
+            "TestRequest" => CredentialHostPurpose.TestRequest,
+            _ => null,
+        };
+        if (purpose is null)
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, scope, revisionState, "TestNotPermitted").ConfigureAwait(false);
+        }
+
+        return new ProbeSubject(scope, revisionState, host, purpose.Value, testId, null);
+    }
+
+    /// <summary>Resolves a claimed relational job (W31).</summary>
+    /// <remarks>
+    /// Steps: read the job joined to its revision and that revision's relational details; one denial (ProbeNotAvailable) for unknown, foreign (tenant differs from the token's), not Running, a revision that
+    /// is neither Draft nor Active, a target type other than Relational, no scope, or no details; the host is the details' server and port normalised by CredentialHostNormalizer.FromServer; the
+    /// purpose is Introspection for an introspection job and ConnectionTest for a test job (an unbound Relational scope is refused for every purpose: WB-F02, see the file header).
+    /// </remarks>
+    private async Task<ProbeSubject> ResolveRelationalJobAsync(ProbeRequest request, Guid jobId, long started)
+    {
+        var tenant = request.Caller.TenantId;
+        var job = _relationalJobs is null ? null : await _relationalJobs.FindAsync(jobId).ConfigureAwait(false);
+        if (job is null
+            || job.TenantId != tenant.Value
+            || !string.Equals(job.Status, RunningStatus, StringComparison.Ordinal)
+            || !(string.Equals(job.RevisionStatus, "Active", StringComparison.Ordinal) || string.Equals(job.RevisionStatus, "Draft", StringComparison.Ordinal))
+            || !string.Equals(job.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(job.ScopeName)
+            || job.ScopeName!.Length > 100
+            || job.ServerName is null
+            || job.ServerPort is null
+            || job.JobKind is not ("Test" or "Introspection"))
+        {
+            throw await DenyAsync(request, started, CredentialDenyReason.ProbeNotAvailable).ConfigureAwait(false);
+        }
+
+        var scope = new CredentialScope(job.TargetType!, job.ScopeName);
+        var revisionState = string.Equals(job.RevisionStatus, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
+        var host = CredentialHostNormalizer.FromServer(job.ServerName, job.ServerPort.Value).Value;
+        var purpose = job.JobKind == "Introspection" ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest;
+        return new ProbeSubject(scope, revisionState, host, purpose, null, jobId);
+    }
+
     /// <summary>Audits a denial (best effort) and builds the exception to throw.</summary>
     /// <param name="request">The request.</param>
     /// <param name="started">The Stopwatch timestamp taken when the call began.</param>
     /// <param name="reason">The deny reason.</param>
-    /// <returns>The exception (fixed text: it never names the test, the tenant or the scope).</returns>
-    private async Task<CredentialDeniedException> DenyAsync(ProbeRequest request, long started, CredentialDenyReason reason)
+    /// <param name="scope">The scope read from the revision, for a host refusal (the row passed its tenant and state checks by then); null for a ProbeNotAvailable denial.</param>
+    /// <param name="revisionState">The revision state, for a host refusal.</param>
+    /// <param name="hostPolicy">The host decision's reason code, for a host refusal.</param>
+    /// <returns>The exception (fixed text: it never names the test, the tenant, the scope or the host).</returns>
+    private async Task<CredentialDeniedException> DenyAsync(ProbeRequest request, long started, CredentialDenyReason reason, CredentialScope? scope = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null)
     {
-        _logger.LogWarning("Probe lease denied for test {TestId} ({Reason}).", request.ConnectionTestId, reason);
-        await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, reason.ToString(), null)).ConfigureAwait(false);
+        _logger.LogWarning("Probe lease denied for {OwnerId} ({Reason}).", request.RelationalJobId ?? request.ConnectionTestId, reason);
+        await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, reason.ToString(), scope, null, null, revisionState, hostPolicy)).ConfigureAwait(false);
         return new CredentialDeniedException(reason, "The probe credential request was denied.");
     }
 
@@ -199,12 +341,17 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="scope">The scope derived from the row (null for a denial: the request supplies none and the row is not trusted for a denied caller).</param>
     /// <param name="lease">The issued lease when there is one.</param>
     /// <param name="requestedTtl">The TTL applied.</param>
+    /// <param name="revisionState">Draft or Active (host decisions only).</param>
+    /// <param name="hostPolicy">Listed, NoListLegacyAllow or the refusal code (host decisions only).</param>
     /// <returns>The entry.</returns>
-    private static BrokerAuditEntry Entry(BrokerAuditKind kind, ProbeRequest request, long started, string? reason, CredentialScope? scope, CredentialLease? lease = null, TimeSpan? requestedTtl = null) => new()
+    private static BrokerAuditEntry Entry(BrokerAuditKind kind, ProbeRequest request, long started, string? reason, CredentialScope? scope, CredentialLease? lease = null, TimeSpan? requestedTtl = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null) => new()
     {
         Kind = kind,
         TenantId = request.Caller.TenantId,
         ConnectionTestId = request.ConnectionTestId,
+        RelationalJobId = request.RelationalJobId,
+        RevisionState = revisionState?.ToString(),
+        HostPolicy = hostPolicy,
         Scope = scope,
         LeaseId = lease?.LeaseId,
         ReasonCode = reason,

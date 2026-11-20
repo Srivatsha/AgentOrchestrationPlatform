@@ -22,6 +22,7 @@ using AgentPlatform.Audit.SecretsAdapter;
 using AgentPlatform.CredentialBroker.Api.Authentication;
 using AgentPlatform.CredentialBroker.Api.Endpoints;
 using AgentPlatform.CredentialBroker.Infrastructure.DependencyInjection;
+using AgentPlatform.CredentialHosts.Infrastructure;
 using AgentPlatform.Observability.OpenTelemetry;
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
@@ -66,6 +67,11 @@ builder.Services.AddSecretsAuditing();
 
 builder.Services.AddBrokerSecretStore(builder.Configuration, builder.Environment);
 builder.Services.AddCredentialBroker(builder.Configuration, builder.Environment);
+
+// build-connection-wizard (allowed hosts per credential scope): the host decision service reads the lists with the Broker's own platform connection string, resolved at use time
+// (after the vault overlay, and after any test host override). The Broker only READS the lists (runner_restrictions denies writes).
+builder.Services.AddCredentialHostPolicy(sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("CredentialBrokerDatabase")
+    ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;");
 
 // build-connector-credentials: the Broker authenticates every caller (a Runner service token with the Broker's own audience, mapped to an active
 // tenancy.ServiceAccounts row holding svc.credentials.lease or svc.credentials.revoke). Registered after the secret store so the Runner's public key

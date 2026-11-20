@@ -59,7 +59,8 @@ public sealed class AgentTemplateServiceTests
             id => Assert.Equal(AgentTemplateStatus.Available, list.Single(t => t.TemplateId == id).Status));
         var fetcher = list.Single(t => t.TemplateId == "data-fetcher");
         Assert.Equal(AgentTemplateStatus.Planned, fetcher.Status);
-        Assert.Equal(new[] { "Relational", "Files" }, fetcher.MissingEngines);
+        // QA-B01: whether Relational is registered depends on what the shared database holds (the Relational composition tests register it), so only the genuinely planned engine is asserted.
+        Assert.Contains("Files", fetcher.MissingEngines);
         var navigator = list.Single(t => t.TemplateId == "web-navigator");
         Assert.Equal(AgentTemplateStatus.Planned, navigator.Status);
         Assert.Equal(new[] { "Browser" }, navigator.MissingEngines);
@@ -178,7 +179,7 @@ public sealed class AgentTemplateServiceTests
 
     /// <summary>A Planned template is refused naming the missing engines, and nothing is created.</summary>
     [Theory]
-    [InlineData("data-fetcher", "Relational")]
+    [InlineData("data-fetcher", "Files")] // Files is genuinely planned; Relational may or may not be registered in a shared database (QA-B01)
     [InlineData("web-navigator", "Browser")]
     public async Task Use_PlannedTemplate_IsRefusedAndCreatesNothing(string id, string missingEngine)
     {

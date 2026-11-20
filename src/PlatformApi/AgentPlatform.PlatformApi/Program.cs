@@ -19,6 +19,7 @@ using AgentPlatform.ApprovalsHitl.Api.Auth;
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.Audit.Infrastructure;
 using AgentPlatform.Audit.SecretsAdapter;
+using AgentPlatform.CredentialHosts.Infrastructure;
 using AgentPlatform.ApprovalsHitl.Api.Endpoints;
 using AgentPlatform.ApprovalsHitl.Infrastructure.DependencyInjection;
 using AgentPlatform.Artifacts.Infrastructure;
@@ -132,6 +133,18 @@ builder.Services.AddCors(options =>
 builder.Services.AddApprovalsHitl(builder.Configuration);
 builder.Services.AddApprovalsHitlDurableTaskPublisher(builder.Configuration);
 builder.Services.AddWebApiGatewayCore(builder.Configuration);
+
+// build-connection-wizard (allowed hosts per credential scope): the host decision service and the Admin list management over the host's primary connection, resolved at use time
+// (after the vault overlay). The audit seams are implemented over the shared audit writer in this host (ConnectionWizardAudit.cs); the event types are registered here.
+builder.Services.AddCredentialHostListManagement(
+    sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway")
+        ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."),
+    builder.Configuration);
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.ConnectionWizardAuditEventTypes>();
+builder.Services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialHostAudit, AgentPlatform.PlatformApi.CredentialHostAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.IConnectorTestAudit, AgentPlatform.PlatformApi.ConnectorTestAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionWizardAudit, AgentPlatform.PlatformApi.ConnectionWizardAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalWizardAudit, AgentPlatform.PlatformApi.RelationalWizardAuditAdapter>();
 
 // The artifact store, READ-ONLY (build-connector-framework C49): a read-only backend reader, the metadata reader, the content reader, the audit log and
 // the retention setting. No writer, deleter or purge exists in this host's provider. A configured backend with a missing or invalid active key stops

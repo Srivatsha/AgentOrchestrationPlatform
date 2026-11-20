@@ -101,6 +101,21 @@ public static class RelationalErrorCodes
     /// <summary>DNS did not answer for the configured host (R32).</summary>
     public const string DnsFailed = "DNS_FAILED";
 
+    /// <summary>The target database is one of the platform's own databases, decided by the server's identity after login (S1, W35).</summary>
+    public const string TargetIsPlatform = "TARGET_IS_PLATFORM";
+
+    /// <summary>The platform fingerprint could not be read, so every relational connection is refused until it can (S1, fail closed).</summary>
+    public const string PlatformIdentityUnavailable = "PLATFORM_IDENTITY_UNAVAILABLE";
+
+    /// <summary>The post-login identity query failed or returned no row, so the connection was refused (S1).</summary>
+    public const string PlatformIdentityCheckFailed = "PLATFORM_IDENTITY_CHECK_FAILED";
+
+    /// <summary>The login was bound to a different server than the details name (W32).</summary>
+    public const string LoginHostMismatch = "LOGIN_HOST_MISMATCH";
+
+    /// <summary>The server refused the statement because its estimated cost is above the query cost limit (S3, error 8649).</summary>
+    public const string DbQueryTooExpensive = "DB_QUERY_TOO_EXPENSIVE";
+
     /// <summary>Gets the fixed model-safe text of a code.</summary>
     /// <param name="code">A code from this class.</param>
     /// <returns>Fixed text; never a value.</returns>
@@ -119,7 +134,7 @@ public static class RelationalErrorCodes
         TlsNotAllowed => "This connection's encryption settings are not allowed here, so nothing was run.",
         LoginNotConfigured => "No database login is configured for this connection, so nothing was run.",
         LoginSourceUnavailable => "The database login source is not available here, so nothing was run.",
-        LoginRefused => "The database login was refused, so nothing was run.",
+        LoginRefused => "The database login was refused, so nothing was run. Check that the credential scope exists and that an Admin has allowed this server for it.",
         DbLoginFailed => "The database rejected the login.",
         DbUnreachable => "The database server could not be reached.",
         DbTlsFailed => "A secure connection to the database could not be established.",
@@ -136,6 +151,11 @@ public static class RelationalErrorCodes
         UsageRecordFailed => "The usage record could not be written, so the result was withheld.",
         ProviderNotImplemented => "The database provider has no implementation yet, so nothing was run.",
         DnsFailed => "The database host name could not be resolved.",
+        TargetIsPlatform => "This connection's database server is not allowed by the platform, so nothing was run.",
+        PlatformIdentityUnavailable => "The platform could not verify the database target, so nothing was run.",
+        PlatformIdentityCheckFailed => "The platform could not verify the database target, so nothing was run.",
+        LoginHostMismatch => "The database login is not valid for this server, so nothing was run.",
+        DbQueryTooExpensive => "The database estimated this query as too expensive to run, so nothing was returned.",
         _ => "The database call failed.",
     };
 

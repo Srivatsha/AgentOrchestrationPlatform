@@ -21,4 +21,21 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// component's default." Whatever is supplied here is clamped to the configured hard maximum
 /// by <c>CredentialBrokerService</c> - a caller cannot request its way past the ceiling.
 /// </param>
-public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, BrokerCaller Caller, TimeSpan? RequestedTtl = null);
+/// <param name="ConnectionId">
+/// build-connection-wizard (W9): the connection whose revision the credential is for. The Broker loads it IN THE TOKEN'S TENANT, takes its Active revision, requires the
+/// revision's (target type, scope) to equal <paramref name="Scope"/> and derives the destination host from that revision row. Required for a scope that has an allowed-hosts
+/// list; optional (legacy) for one that has none.
+/// </param>
+public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, BrokerCaller Caller, TimeSpan? RequestedTtl = null, Guid? ConnectionId = null);
+
+/// <summary>
+/// What the Broker reads about a connection's ACTIVE revision for a run lease (build-connection-wizard W9): the credential pair and the destination host, from the rows
+/// themselves. Read-only.
+/// </summary>
+/// <param name="ConnectionId">The connection.</param>
+/// <param name="TargetType">The Active revision's credential target type, or null when it has none.</param>
+/// <param name="ScopeName">The Active revision's credential scope name, or null when it has none.</param>
+/// <param name="BaseUrl">The Active revision's base URL (HTTP connections).</param>
+/// <param name="ServerName">The relational details' server of that revision, when it has details (relational connections); otherwise null.</param>
+/// <param name="ServerPort">The relational details' port, when it has details.</param>
+public sealed record RunLeaseConnection(Guid ConnectionId, string? TargetType, string? ScopeName, string BaseUrl, string? ServerName = null, int? ServerPort = null);

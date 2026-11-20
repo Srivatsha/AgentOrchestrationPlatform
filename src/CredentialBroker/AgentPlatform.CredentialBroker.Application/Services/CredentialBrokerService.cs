@@ -127,7 +127,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
             }
 
             // The platform audit record has no foreign key, so it holds EVERY deny reason, RunNotFound included.
-            await TryTrailAsync(Entry(BrokerAuditKind.LeaseDenied, request, started, decision.DenyReason.ToString())).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseDenied, request, started, decision.DenyReason.ToString(), hostPolicy: decision.HostPolicy)).ConfigureAwait(false);
             throw new CredentialDeniedException(decision.DenyReason, decision.ReasonText);
         }
 
@@ -166,6 +166,10 @@ public sealed class CredentialBrokerService : ICredentialBroker
         // broker associates the lease with its requesting run exactly once, before either the
         // record write or the audit write below can observe it.
         lease.AssociateRun(request.RunId);
+        if (decision.ApprovedHost is not null && decision.ApprovedPort is { } approvedPort)
+        {
+            lease.AssociateApprovedDestination(decision.ApprovedHost, approvedPort); // WB-F01(b): returned in the response so the Runner compares it with its own read.
+        }
 
         var record = new LeaseRecord(
             lease.LeaseId, request.RunId, request.Caller.TenantId, lease.Scope, lease.BackendLeaseId, request.Caller.ClientId, lease.IssuedAt, lease.ExpiresAt, RevokedAt: null);
@@ -189,7 +193,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
             await _auditLogger.RecordAsync(CredentialAuditEntry.ForIssuance(request.RunId, request.Scope, decision.ReasonText, lease.IssuedAt, lease.ExpiresAt)).ConfigureAwait(false);
 
             // The platform audit record joins the fail-closed contract: required, so a failed write falls into the catch below and issues nothing.
-            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.LeaseGranted, request, started, null, lease), required: true).ConfigureAwait(false);
+            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.LeaseGranted, request, started, null, lease, decision.HostPolicy), required: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -239,13 +243,13 @@ public sealed class CredentialBrokerService : ICredentialBroker
                 await TryAuditAsync(CredentialAuditEntry.ForDenial(foreignRun, record.Scope, "Revoke refused: the lease is not the caller's.")).ConfigureAwait(false);
             }
 
-            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "LeaseNotOwned", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.RevokeDenied, TenantId = request.Caller.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "LeaseNotOwned", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.NotFound;
         }
 
         if (record.RevokedAt is not null)
         {
-            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "AlreadyRevoked", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+            await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = "AlreadyRevoked", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
             return RevokeOutcome.Revoked;
         }
 
@@ -276,7 +280,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
             await _auditLogger.RecordAsync(CredentialAuditEntry.ForRevocation(revokedRun, record.Scope, revokedAt, outcomeText)).ConfigureAwait(false);
         }
 
-        await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = backendRevoked ? "Revoked" : "BackendRevokeFailed", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
+        await TryTrailAsync(new BrokerAuditEntry { Kind = BrokerAuditKind.LeaseRevoked, TenantId = record.TenantId, RunId = record.RunId, ConnectionTestId = record.ConnectionTestId, RelationalJobId = record.RelationalJobId, Scope = record.Scope, LeaseId = record.LeaseId, ReasonCode = backendRevoked ? "Revoked" : "BackendRevokeFailed", Duration = System.Diagnostics.Stopwatch.GetElapsedTime(started) }).ConfigureAwait(false);
 
         if (backendRevoked)
         {
@@ -356,14 +360,17 @@ public sealed class CredentialBrokerService : ICredentialBroker
     /// <param name="started">The Stopwatch timestamp taken when the call began.</param>
     /// <param name="reason">The reason code, or null.</param>
     /// <param name="lease">The issued lease when there is one (lease id and granted TTL).</param>
+    /// <param name="hostPolicy">The host policy outcome of the decision (Listed, NoListLegacyAllow or a refusal code), or null.</param>
     /// <returns>The entry.</returns>
-    private static BrokerAuditEntry Entry(BrokerAuditKind kind, CredentialRequest request, long started, string? reason, CredentialLease? lease = null) => new()
+    private static BrokerAuditEntry Entry(BrokerAuditKind kind, CredentialRequest request, long started, string? reason, CredentialLease? lease = null, string? hostPolicy = null) => new()
     {
         Kind = kind,
         TenantId = request.Caller.TenantId,
         RunId = request.RunId,
         Scope = request.Scope,
         LeaseId = lease?.LeaseId,
+        ConnectionId = request.ConnectionId,
+        HostPolicy = hostPolicy,
         ReasonCode = reason,
         RequestedTtl = request.RequestedTtl,
         GrantedTtl = lease is null ? null : lease.ExpiresAt - lease.IssuedAt,

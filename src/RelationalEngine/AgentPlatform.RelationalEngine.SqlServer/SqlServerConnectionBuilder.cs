@@ -48,7 +48,7 @@ internal static class SqlServerConnectionBuilder
         var host = backslash >= 0 ? details.Server[..backslash] : details.Server;
         var instance = backslash >= 0 ? details.Server[(backslash + 1)..] : string.Empty;
         var dataSource = backslash >= 0
-            ? (sharedMemory ? $"lpc:{host}\\{instance}" : $"tcp:{address}\\{instance}")
+            ? (sharedMemory ? $"lpc:{(IPAddress.TryParse(host, out _) ? "localhost" : host)}\\{instance}" : $"tcp:{address}\\{instance}")
             : $"tcp:{address},{details.Port}";
         var builder = new SqlConnectionStringBuilder
         {

@@ -29,6 +29,10 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// issued. When <see langword="false"/>, no recording is started at all - matching §6's "if the
 /// target's policy requires it" qualifier.
 /// </param>
+/// <param name="ConnectionId">
+/// build-connection-wizard: the connector connection whose Active revision the credential is for (HttpApi). The Credential Broker loads it in the token's tenant and derives the
+/// destination host from it; it is required when the scope has an allowed-hosts list. Null for every other target type.
+/// </param>
 /// <param name="Properties">
 /// Target-type-specific connection details (e.g. <c>"Host"</c>/<c>"Port"</c> for a TCP-style
 /// target). Never a place for raw credential material - the actual secret is obtained
@@ -41,4 +45,5 @@ public sealed record SessionRequest(
     string ScopeName,
     TimeSpan? RequestedCredentialTtl,
     bool RecordingRequired,
-    IReadOnlyDictionary<string, string> Properties);
+    IReadOnlyDictionary<string, string> Properties,
+    Guid? ConnectionId = null);

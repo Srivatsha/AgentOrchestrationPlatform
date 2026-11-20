@@ -57,6 +57,9 @@ public static class DefinitionRunCodes
 
     /// <summary>The upstream could not be reached.</summary>
     public const string ConnectFailed = "CONNECT_FAILED";
+
+    /// <summary>build-connection-wizard: the credential would have gone to a host that is not on its scope's allowed-hosts list (or the list could not be read): nothing was sent.</summary>
+    public const string CredentialHostNotAllowed = "CREDENTIAL_HOST_NOT_ALLOWED";
 }
 
 /// <summary>The outcome of building a request.</summary>
@@ -403,6 +406,7 @@ public static class DefinitionRequestBuilder
         return false;
     }
 
+    /// <summary>URL-decodes a path or query part; text that is not valid percent-encoding is returned unchanged.</summary>
     private static string SafeUnescape(string text)
     {
         try
@@ -415,6 +419,7 @@ public static class DefinitionRequestBuilder
         }
     }
 
+    /// <summary>Builds a refused build result with a code and a fixed message (never the input).</summary>
     private static DefinitionRequestBuildResult Refuse(string code, string message) => new(null, code, message);
 
     /// <summary>Renders one argument as text for its declared type, or returns null when the JSON value does not match the type.</summary>

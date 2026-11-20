@@ -45,5 +45,7 @@ internal sealed class OnlyThisLease : ILeaseStore
 
     public Task<bool> HasOutstandingProbeLeaseAsync(Guid connectionTestId) => _inner.HasOutstandingProbeLeaseAsync(connectionTestId);
 
+    public Task<bool> HasOutstandingRelationalJobLeaseAsync(Guid relationalJobId) => _inner.HasOutstandingRelationalJobLeaseAsync(relationalJobId);
+
     public Task<int> CountProbeLeasesAsync(TenantId tenantId, DateTimeOffset windowStart) => _inner.CountProbeLeasesAsync(tenantId, windowStart);
 }

@@ -6,6 +6,9 @@
  * message when the author is refused because a second person must publish), Deprecate, Archive (confirmed), Export
  * (a JSON download) and Import into this definition. Destructive actions ask for confirmation. Operations here are read
  * only: the screen has no side effect control. Names and descriptions are plain text (C16).
+ * Updated 2026-11-19 (revision 1): a definition the connection wizard generated belongs to one connection and the server refuses
+ * legacy saves and imports into it (409 USE_CONNECTION_WIZARD), so for such a definition this screen is read-only: no draft
+ * editor, no "Import into this definition", and a note that points to the connection's wizard and Advanced tab.
  */
 import { useMemo, useRef, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -16,7 +19,7 @@ import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
 import { DiffText, VersionCompare } from '../VersionCompare';
 import { diffLines } from '../versionDiff';
-import { ConnectorIcon, FailureAlert, FrameworkStatusChip, MAKER_CHECKER_MESSAGE, describeFrameworkFailure, formatWhen, type FrameworkFailure } from './connectorDisplay';
+import { ConnectorIcon, FailureAlert, FrameworkStatusChip, MAKER_CHECKER_MESSAGE, USE_CONNECTION_WIZARD_MESSAGE, describeFrameworkFailure, formatWhen, type FrameworkFailure } from './connectorDisplay';
 import { DefinitionDraftEditor } from './DefinitionDraftEditor';
 import { ImportDialog } from './ImportDialog';
 import { saveJsonText } from './saveFile';
@@ -44,7 +47,7 @@ function pretty(text: string): string {
  * @returns Loading, error or forbidden notice, or the diff (a sentence when the manifests are identical).
  * @remarks Steps: read both versions; pretty-print both manifests; diff by line; show added and removed lines with a + or - mark.
  */
-function ManifestDiff({ fromId, toId }: { fromId: string; toId: string }) {
+export function ManifestDiff({ fromId, toId }: { fromId: string; toId: string }) {
   const { connectorDefinitionsClient } = useClients();
   const { state, reload } = useHubLoad(async () => Promise.all([connectorDefinitionsClient.getVersion(fromId), connectorDefinitionsClient.getVersion(toId)]), [connectorDefinitionsClient, fromId, toId]);
   if (state.status !== 'ready') return <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="the manifests" onRetry={reload} />;
@@ -64,7 +67,7 @@ function ManifestDiff({ fromId, toId }: { fromId: string; toId: string }) {
  * @param props The version id.
  * @returns The manifest as formatted JSON, or a load notice.
  */
-function ManifestViewer({ versionId }: { versionId: string }) {
+export function ManifestViewer({ versionId }: { versionId: string }) {
   const { connectorDefinitionsClient } = useClients();
   const { state, reload } = useHubLoad(() => connectorDefinitionsClient.getVersion(versionId), [connectorDefinitionsClient, versionId]);
   if (state.status !== 'ready') return <HubLoadNotice loading={state.status === 'loading'} error={state.status === 'error' ? state.error : null} noun="this version" onRetry={reload} />;
@@ -143,7 +146,8 @@ function DetailBody({ detail, onChanged, onFailure }: { detail: DefinitionDetail
   const imported = useRef(false);
   const draft = versions.find((v) => v.status === 'Draft');
   const working = draft ?? versions[0];
-  const readOnly = !access.canManage || definition.isArchived;
+  const owned = !!definition.ownerConnectionId;
+  const readOnly = !access.canManage || definition.isArchived || owned;
 
   /** Runs one version action, reporting the outcome to the page. */
   async function run(action: () => Promise<void>, done: string, what: string, maker?: string) {
@@ -228,7 +232,7 @@ function DetailBody({ detail, onChanged, onFailure }: { detail: DefinitionDetail
         </div>
         {access.canManage && !definition.isArchived && (
           <div className="flex gap-2">
-            <Button onClick={() => setImporting(true)}>Import into this definition</Button>
+            {!owned && <Button onClick={() => setImporting(true)}>Import into this definition</Button>}
             <Button variant="danger-text" onClick={() => setPending({ kind: 'archive-definition' })} disabled={busy}>
               Archive definition
             </Button>
@@ -236,8 +240,9 @@ function DetailBody({ detail, onChanged, onFailure }: { detail: DefinitionDetail
         )}
       </header>
 
+      {owned && !definition.isArchived && <ReadOnlyNote>{USE_CONNECTION_WIZARD_MESSAGE}</ReadOnlyNote>}
       {definition.isArchived && <ReadOnlyNote>This definition is archived. It cannot be edited or used by new connections.</ReadOnlyNote>}
-      {!definition.isArchived && !access.canManage && <ReadOnlyNote>You can view this definition, but changing it needs permission to manage connectors.</ReadOnlyNote>}
+      {!definition.isArchived && !access.canManage && !owned && <ReadOnlyNote>You can view this definition, but changing it needs permission to manage connectors.</ReadOnlyNote>}
 
       {working && !definition.isArchived && (
         <DefinitionDraftEditor

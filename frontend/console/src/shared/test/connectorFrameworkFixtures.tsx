@@ -24,6 +24,17 @@ import type {
 } from '@/shared/api/IConnectorFrameworkClient';
 import type { Clients } from '@/shared/api/ClientProvider';
 import { renderHub } from './agentHubFixtures';
+import type { IConnectionWizardClient, ICredentialScopesClient } from '@/shared/api/IConnectionWizardClient';
+
+/** Hooks the wizard fakes in without an import cycle (connectionWizardFixtures imports this file). */
+let wizardFake: () => IConnectionWizardClient = () => ({}) as IConnectionWizardClient;
+let scopesFake: () => ICredentialScopesClient = () => ({}) as ICredentialScopesClient;
+
+/** Registers the default wizard and scopes fakes used by `renderFramework` (called by connectionWizardFixtures). */
+export function registerWizardFakes(wizard: () => IConnectionWizardClient, scopes: () => ICredentialScopesClient): void {
+  wizardFake = wizard;
+  scopesFake = scopes;
+}
 
 export const DEF_ID = 'aaaaaaaa-0000-0000-0000-000000000001';
 export const DEF_V1 = 'bbbbbbbb-0000-0000-0000-000000000001';
@@ -137,6 +148,9 @@ export const CONNECTION: ConnectionSummary = {
   createdAt: '2026-11-12T09:00:00Z',
   isArchived: false,
   rowVersion: '00000000000000C1',
+  typeKey: 'rest-api',
+  target: 'https://api.example.com/v1',
+  toolCount: 3,
 };
 
 /** Builds a revision. The credential fields hold names only. */
@@ -216,6 +230,6 @@ export function renderFramework(ui: ReactElement, options: { codes?: readonly st
   return renderHub(ui, {
     codes: options.codes,
     url: options.url,
-    clients: { connectorDefinitionsClient: fakeDefinitionsClient(), connectionsClient: fakeConnectionsClient(), artifactClient: fakeArtifactClient(), ...options.clients },
+    clients: { connectorDefinitionsClient: fakeDefinitionsClient(), connectionsClient: fakeConnectionsClient(), artifactClient: fakeArtifactClient(), connectionWizardClient: wizardFake(), credentialScopesClient: scopesFake(), ...options.clients },
   });
 }

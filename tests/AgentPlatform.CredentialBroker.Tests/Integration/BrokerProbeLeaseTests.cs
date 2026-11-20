@@ -61,9 +61,12 @@ public static class ProbeTestData
     /// <param name="tenantId">The tenant that owns the connection.</param>
     /// <param name="status">Pending, Running, Completed or Expired.</param>
     /// <param name="scope">The revision's credential scope, or null for none.</param>
-    /// <param name="revisionStatus">Active (the default: only an Active revision is leased a credential, CC-F02), Draft or Discarded.</param>
+    /// <param name="revisionStatus">Active (the default), Draft or Discarded. A Draft is leased a credential only on a listed host of a bound scope (build-connection-wizard W8).</param>
+    /// <param name="baseUrl">The revision's base URL: the host the credential would be sent to.</param>
+    /// <param name="kind">The test row's kind: Reachability, TestRequest or SampleRequest.</param>
+    /// <param name="requestMethod">The test row's method (GET or HEAD), or null.</param>
     /// <returns>The test id.</returns>
-    public static async Task<Guid> SeedTestAsync(Guid tenantId, string status = "Running", CredentialScope? scope = default, string revisionStatus = "Active")
+    public static async Task<Guid> SeedTestAsync(Guid tenantId, string status = "Running", CredentialScope? scope = default, string revisionStatus = "Active", string baseUrl = "https://example.test/v1", string kind = "Reachability", string? requestMethod = null)
     {
         var effective = scope ?? Scope;
         var definitionId = Guid.NewGuid();
@@ -75,8 +78,8 @@ public static class ProbeTestData
             ("@D", definitionId), ("@T", tenantId), ("@K", "p" + definitionId.ToString("N")[..12]), ("@U", DevUserId));
         await Exec(connection, "INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
             ("@C", connectionId), ("@T", tenantId), ("@D", definitionId), ("@N", "probe-" + connectionId.ToString("N")), ("@U", DevUserId));
-        await Exec(connection, "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'https://example.test/v1', @TT, @S, 1000, @A);",
-            ("@R", revisionId), ("@C", connectionId), ("@T", tenantId), ("@TT", scope is null && status == "NoScope" ? DBNull.Value : effective.TargetType), ("@S", scope is null && status == "NoScope" ? DBNull.Value : effective.ScopeName), ("@A", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', @B, @TT, @S, 1000, @A);",
+            ("@R", revisionId), ("@C", connectionId), ("@T", tenantId), ("@B", baseUrl), ("@TT", scope is null && status == "NoScope" ? DBNull.Value : effective.TargetType), ("@S", scope is null && status == "NoScope" ? DBNull.Value : effective.ScopeName), ("@A", DevUserId));
         if (revisionStatus == "Active")
         {
             await Exec(connection, "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @C, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@R", revisionId), ("@C", CheckerUserId));
@@ -87,8 +90,8 @@ public static class ProbeTestData
             await Exec(connection, "UPDATE connectors.ConnectionRevisions SET Status = N'Discarded' WHERE RevisionId = @R;", ("@R", revisionId));
         }
 
-        await Exec(connection, "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy) VALUES (@I, @T, @C, @R, @U);",
-            ("@I", testId), ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@U", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Kind, RequestMethod) VALUES (@I, @T, @C, @R, @U, @K, @M);",
+            ("@I", testId), ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@U", DevUserId), ("@K", kind), ("@M", (object?)requestMethod ?? DBNull.Value));
         if (status is "Running" or "Completed" or "NoScope")
         {
             await Exec(connection, "UPDATE connectors.ConnectionTests SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N'probe-test' WHERE TestId = @I;", ("@I", testId));
@@ -328,14 +331,13 @@ public sealed class BrokerProbeLeaseTests : IClassFixture<BrokerProbeFixture>
         Assert.Single(await ByTestAsync(unknown, "broker.probe.denied"));
     }
 
-    /// <summary>An unclaimed (Pending), finished (Completed or Expired), scope-less, discarded-revision or DRAFT-revision row (CC-F02: a credential is leased only for an Active revision) is denied with the same answer as an unknown id.</summary>
+    /// <summary>An unclaimed (Pending), finished (Completed or Expired), scope-less or discarded-revision row is denied with the same answer as an unknown id (a DRAFT revision is decided by host binding: see BrokerProbeHostBindingTests).</summary>
     [Theory]
     [InlineData("Pending")]
     [InlineData("Completed")]
     [InlineData("Expired")]
     [InlineData("NoScope")]
     [InlineData("DiscardedRevision")]
-    [InlineData("DraftRevision")]
     public async Task UnclaimedFinishedOrScopelessRow_IsDeniedIdentically(string kind)
     {
         var testId = await ProbeTestData.SeedTestAsync(_f.TenantA.TenantId, kind is "DiscardedRevision" or "DraftRevision" ? "Running" : kind, revisionStatus: kind switch { "DiscardedRevision" => "Discarded", "DraftRevision" => "Draft", _ => "Active" });
@@ -489,13 +491,13 @@ public sealed class BrokerProbeServiceTests
     {
         var tenant = new TenantId(Guid.NewGuid());
         var testId = Guid.NewGuid();
-        var reader = new FakeTestReader { Snapshot = new ProbeTestSnapshot(testId, tenant.Value, "Running", "Active", "HttpApi", "probe-key") };
+        var reader = new FakeTestReader { Snapshot = new ProbeTestSnapshot(testId, tenant.Value, "Running", "Active", "HttpApi", "probe-key", "Reachability", null, "https://api.example.com/v1") };
         var backend = new FakeSecretBackend();
         var store = new FakeLeaseStore();
         var quota = new FakeTenantCredentialQuotaReader();
         quota.SetStatus(tenant, new TenantCredentialQuotaStatus(quotaMax, runCount));
         var trail = new FakeBrokerAuditTrail();
-        var service = new ProbeCredentialBrokerService(reader, backend, store, quota, trail, options, TimeProvider.System, NullLogger<ProbeCredentialBrokerService>.Instance);
+        var service = new ProbeCredentialBrokerService(reader, new FakeHostPolicy(), backend, store, quota, trail, options, TimeProvider.System, NullLogger<ProbeCredentialBrokerService>.Instance);
         return (service, backend, store, trail, reader, tenant, testId);
     }
 
@@ -521,21 +523,25 @@ public sealed class BrokerProbeServiceTests
         _ = backend;
     }
 
-    /// <summary>CC-F02 at the service level: a Draft (or any non-Active) revision is denied exactly like an unknown test, nothing is issued and a denial is audited.</summary>
+    /// <summary>
+    /// CC-F02 superseded by host binding (W8): a revision that is neither Active nor Draft is denied exactly like an unknown test; a Draft on an unlisted host or a scope with no
+    /// list is denied HostNotAllowed (the intent of CC-F02 is kept: such a Draft still gets no credential); nothing is issued either way and a denial is audited.
+    /// </summary>
     [Theory]
-    [InlineData("Draft")]
-    [InlineData("Superseded")]
-    public async Task NonActiveRevision_IsDenied_AndNothingIsIssued(string revisionStatus)
+    [InlineData("Superseded", "ProbeNotAvailable")]
+    [InlineData("Discarded", "ProbeNotAvailable")]
+    [InlineData("Draft", "HostNotAllowed")]
+    public async Task DraftWithoutListedHost_IsDenied(string revisionStatus, string expectedReason)
     {
         var (service, backend, store, trail, reader, tenant, testId) = Build(new CredentialBrokerPolicyOptions());
-        reader.Snapshot = new ProbeTestSnapshot(testId, tenant.Value, "Running", revisionStatus, "HttpApi", "probe-key");
+        reader.Snapshot = new ProbeTestSnapshot(testId, tenant.Value, "Running", revisionStatus, "HttpApi", "probe-key", "Reachability", null, "https://api.example.com/v1");
 
         var denied = await Assert.ThrowsAsync<CredentialDeniedException>(() => service.RequestProbeAsync(new ProbeRequest(testId, new BrokerCaller("agent-runner", tenant))));
 
-        Assert.Equal(CredentialDenyReason.ProbeNotAvailable, denied.Reason);
+        Assert.Equal(Enum.Parse<CredentialDenyReason>(expectedReason), denied.Reason);
         Assert.Equal(0, backend.IssueCallCount);
         Assert.Empty(store.Records);
-        Assert.Contains(trail.Entries, e => e.Entry.Kind == BrokerAuditKind.ProbeDenied && e.Entry.ReasonCode == "ProbeNotAvailable");
+        Assert.Contains(trail.Entries, e => e.Entry.Kind == BrokerAuditKind.ProbeDenied && e.Entry.ReasonCode == expectedReason);
     }
 
     /// <summary>The per-tenant hourly probe cap denies once it is reached, whatever the lease quota.</summary>
@@ -546,7 +552,7 @@ public sealed class BrokerProbeServiceTests
         var caller = new BrokerCaller("agent-runner", tenant);
         await service.RequestProbeAsync(new ProbeRequest(testId, caller));
         var second = Guid.NewGuid();
-        reader.Snapshot = new ProbeTestSnapshot(second, tenant.Value, "Running", "Active", "HttpApi", "probe-key");
+        reader.Snapshot = new ProbeTestSnapshot(second, tenant.Value, "Running", "Active", "HttpApi", "probe-key", "Reachability", null, "https://api.example.com/v1");
 
         var denied = await Assert.ThrowsAsync<CredentialDeniedException>(() => service.RequestProbeAsync(new ProbeRequest(second, caller)));
 

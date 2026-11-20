@@ -4,10 +4,12 @@
 //   * the options (configuration section "RelationalEngine"; every value can only LOWER a platform maximum; the server and port allow-lists are deny by default);
 //   * the host environment (from IHostEnvironment, else the configuration key "environment", else the safe value Production) and the target policy built
 //     from the options plus the platform's own database endpoints taken from the ConnectionStrings section (refused whatever the allow-list says, R30);
+//   * the platform fingerprint source (S1: the real SqlPlatformFingerprintSource over every ConnectionStrings:* value, fail closed when unreadable) handed to the provider;
 //   * the SqlServer provider adapter (the only place the adapter project is named; the driver itself is referenced only by that project);
 //   * the fail-closed read-only validator, the not-configured details reader and the Development integrated-security login source, each with TryAdd so
-//     the real validator, the SQL details reader (Data Dev) and the Broker login source (build-connector-credentials) replace them; EXACTLY ONE login
-//     source is resolved per host and a failure never falls through to another (R35);
+//     the real validator, the SQL details reader (Data Dev) and the Broker login source replace them; EXACTLY ONE login source is resolved per host and a failure
+//     never falls through to another (R35). The Runner composes BrokerDatabaseLoginSource BEFORE this call in every environment except Development with the
+//     AllowIntegratedSecurity opt-in (W34); this method's TryAdd of the integrated source is therefore only what a Development opt-in host ends up with;
 //   * the resolver, concurrency limiter, usage recorder, test and discovery services, the wizard descriptor and registry, and RelationalToolRuntime;
 //   * a startup check that stops the host when integrated security is enabled outside Development (R35);
 //   * a decorator over IConnectorRegistry that REPORTS the connector type "Relational" so the catalog writes its rows as Available only for a Runner that
@@ -63,11 +65,16 @@ public static class RelationalEngineServiceCollectionExtensions
                 AllowedServers = configured.AllowedServers,
                 AllowedPorts = configured.AllowedPorts,
                 PlatformEndpoints = configured.PlatformEndpoints.Concat(PlatformEndpointParser.FromConnectionStrings(configuration)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                QueryCostLimit = configured.QueryCostLimit,
             };
             return new DatabaseTargetPolicy(withPlatformEndpoints, sp.GetRequiredService<RelationalEnvironment>().Name);
         });
 
-        services.AddSingleton<IRelationalProvider, SqlServerRelationalProvider>();
+        services.TryAddSingleton<IPlatformFingerprintSource>(sp => new SqlPlatformFingerprintSource(
+            configuration.GetSection("ConnectionStrings").GetChildren().Select(c => c.Value ?? string.Empty),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlPlatformFingerprintSource>>()));
+        services.AddSingleton<IRelationalProvider>(sp => new SqlServerRelationalProvider(
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlServerRelationalProvider>>(), new SystemHostAddressResolver(), sp.GetRequiredService<IPlatformFingerprintSource>()));
         services.AddSingleton<IRelationalProviderRegistry, RelationalProviderRegistry>();
         services.TryAddSingleton<IReadOnlyStatementValidator, AllowListStatementValidator>();
         // The SQL details reader and job result store need the platform database; without a connection string (a host that composes the engine for tests) the
@@ -76,10 +83,12 @@ public static class RelationalEngineServiceCollectionExtensions
         if (string.IsNullOrWhiteSpace(platformConnectionString))
         {
             services.TryAddSingleton<IRelationalConnectionDetailsReader, NotConfiguredConnectionDetailsReader>();
+            services.TryAddSingleton<IRelationalLoginTargetReader, NotConfiguredLoginTargetReader>();
         }
         else
         {
             services.TryAddSingleton<IRelationalConnectionDetailsReader>(_ => new SqlRelationalConnectionDetailsReader(platformConnectionString));
+            services.TryAddSingleton<IRelationalLoginTargetReader>(_ => new SqlRelationalLoginTargetReader(platformConnectionString)); // WB-F01(a): the login source own read for its host decision.
             services.TryAddSingleton<IRelationalJobResultStore>(_ => new SqlRelationalJobResultStore(platformConnectionString));
         }
 

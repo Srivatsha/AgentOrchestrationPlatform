@@ -60,6 +60,9 @@ public sealed record BrokerAuditEntry
     /// <summary>Gets the connection test a probe event (or the revoke or reap of a probe lease) concerns. Recorded as the <c>connectionTestId</c> attribute; no foreign key.</summary>
     public Guid? ConnectionTestId { get; init; }
 
+    /// <summary>The relational job a probe lease belongs to (build-connection-wizard W31); recorded as the relationalJobId attribute.</summary>
+    public Guid? RelationalJobId { get; init; }
+
     /// <summary>Gets the scope.</summary>
     public CredentialScope? Scope { get; init; }
 
@@ -68,6 +71,15 @@ public sealed record BrokerAuditEntry
 
     /// <summary>Gets the machine-readable reason (a <c>CredentialDenyReason</c> name or a fixed failure code).</summary>
     public string? ReasonCode { get; init; }
+
+    /// <summary>Gets the connection a run lease was for (build-connection-wizard W9). Recorded as the <c>connectionId</c> attribute.</summary>
+    public Guid? ConnectionId { get; init; }
+
+    /// <summary>Gets the state of the revision whose host was decided (Draft or Active). Recorded as the <c>revisionState</c> attribute of a probe event.</summary>
+    public string? RevisionState { get; init; }
+
+    /// <summary>Gets the host policy outcome (Listed, NoListLegacyAllow, or the refusal code such as HostNotListed). Recorded as the <c>hostPolicy</c> attribute.</summary>
+    public string? HostPolicy { get; init; }
 
     /// <summary>Gets the TTL the caller asked for.</summary>
     public TimeSpan? RequestedTtl { get; init; }

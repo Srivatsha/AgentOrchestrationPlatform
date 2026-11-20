@@ -36,18 +36,28 @@ public sealed class EfProbeTestReader : IProbeTestReader
         public string? TargetType { get; set; }
 
         public string? ScopeName { get; set; }
+
+        public string Kind { get; set; } = "Reachability";
+
+        public string? RequestMethod { get; set; }
+
+        public string? RevisionBaseUrl { get; set; }
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: select the test joined to its revision on (ConnectionId, RevisionId) by the test id parameter; map the first row or return null.</remarks>
+    /// <remarks>
+    /// Steps: select the test joined to its revision on (ConnectionId, RevisionId) by the test id parameter, with the row's own kind and method and the revision's own base URL
+    /// (the destination the host policy decides on: never anything from the request); map the first row or return null.
+    /// </remarks>
     public async Task<ProbeTestSnapshot?> FindAsync(Guid testId)
     {
         var rows = await _db.Database.SqlQuery<Row>($@"
-SELECT t.TestId AS TestId, t.TenantId AS TenantId, t.Status AS Status, r.Status AS RevisionStatus, r.CredentialTargetType AS TargetType, r.CredentialScopeName AS ScopeName
+SELECT t.TestId AS TestId, t.TenantId AS TenantId, t.Status AS Status, r.Status AS RevisionStatus, r.CredentialTargetType AS TargetType, r.CredentialScopeName AS ScopeName,
+       t.Kind AS Kind, t.RequestMethod AS RequestMethod, r.BaseUrl AS RevisionBaseUrl
 FROM connectors.ConnectionTests t
 JOIN connectors.ConnectionRevisions r ON r.ConnectionId = t.ConnectionId AND r.RevisionId = t.RevisionId
 WHERE t.TestId = {testId}").ToListAsync().ConfigureAwait(false);
         var row = rows.FirstOrDefault();
-        return row is null ? null : new ProbeTestSnapshot(row.TestId, row.TenantId, row.Status, row.RevisionStatus, row.TargetType, row.ScopeName);
+        return row is null ? null : new ProbeTestSnapshot(row.TestId, row.TenantId, row.Status, row.RevisionStatus, row.TargetType, row.ScopeName, row.Kind, row.RequestMethod, row.RevisionBaseUrl);
     }
 }

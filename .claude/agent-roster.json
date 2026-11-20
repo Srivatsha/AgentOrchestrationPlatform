@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-19T07:30:47.740Z",
+  "lastUpdated": "2026-11-20T01:36:35.051Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -473,6 +473,12 @@
       "tier": "10",
       "status": "Completed",
       "assignedAgent": "Backend Architect (relational)"
+    },
+    {
+      "id": "build-connection-wizard",
+      "tier": "10",
+      "status": "Completed",
+      "assignedAgent": "Frontend Architect (wizard)"
     }
   ],
   "agents": [
@@ -2653,6 +2659,108 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-19T05:20:00.000Z"
+    },
+    {
+      "name": "Frontend Architect (wizard)",
+      "type": "architect",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T13:26:36.878Z",
+      "completedAt": "2026-11-20T01:36:35.051Z"
+    },
+    {
+      "name": "Security Architect (wizard)",
+      "type": "security-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T13:26:59.493Z",
+      "completedAt": "2026-11-20T01:36:34.934Z"
+    },
+    {
+      "name": "Security Architect (wizard)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Online",
+      "startedAt": "2026-11-19T13:46:37.140Z"
+    },
+    {
+      "name": "Backend Dev (wizard)",
+      "type": "middleware-api-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Offline",
+      "startedAt": "2026-11-19T13:46:37.251Z"
+    },
+    {
+      "name": "UI Dev (wizard)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Offline",
+      "startedAt": "2026-11-19T16:33:39.389Z"
+    },
+    {
+      "name": "Security Engineer (wizard)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Online",
+      "startedAt": "2026-11-19T17:07:00.769Z"
+    },
+    {
+      "name": "QA Engineer (wizard)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Offline",
+      "startedAt": "2026-11-19T17:24:18.120Z"
+    },
+    {
+      "name": "Data Dev (wizard)",
+      "type": "data-engineer-agent",
+      "chunk": "build-browser-engine",
+      "presence": "build-connection-wizard",
+      "status": "Offline",
+      "startedAt": "2026-11-19T19:57:35.411Z"
+    },
+    {
+      "name": "Security Engineer (wizard)",
+      "type": "security-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Part B signed off",
+      "startedAt": "2026-11-19T22:49:45.875Z",
+      "completedAt": "2026-11-20T00:57:01.099Z"
+    },
+    {
+      "name": "QA Engineer (wizard)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T22:49:45.989Z",
+      "completedAt": "2026-11-20T01:28:44.712Z"
+    },
+    {
+      "name": "Data Dev (wizard)",
+      "type": "data-engineer-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Revision cycle 2 delivered",
+      "startedAt": "2026-11-19T23:02:01.264Z",
+      "completedAt": "2026-11-20T00:30:28.805Z"
+    },
+    {
+      "name": "UI Dev (wizard)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-20T00:30:29.705Z",
+      "completedAt": "2026-11-20T00:48:27.953Z"
     }
   ]
 }

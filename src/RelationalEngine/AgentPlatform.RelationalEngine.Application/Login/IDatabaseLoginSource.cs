@@ -32,7 +32,9 @@ public abstract record DatabaseLoginPurpose
 /// <param name="Purpose">Why the login is needed.</param>
 /// <param name="ScopeName">The credential scope name pinned by the tool version (C19), so a Broker-backed source can resolve (tenant, connection, scope) to a login per step and release it by
 /// disposing the returned login; null for jobs (test, introspection), where the source reads the scope from the revision. It comes from the pinned tool version, never from model arguments (R26).</param>
-public sealed record DatabaseLoginRequest(Guid TenantId, Guid ConnectionId, Guid RevisionId, DatabaseLoginPurpose Purpose, string? ScopeName = null);
+/// <param name="Server">The server of the revision's details (from the details row, never from a model argument), so a server-bound source can decide the host policy and stamp the login (W32); null when the caller has none.</param>
+/// <param name="Port">The port of the revision's details.</param>
+public sealed record DatabaseLoginRequest(Guid TenantId, Guid ConnectionId, Guid RevisionId, DatabaseLoginPurpose Purpose, string? ScopeName = null, string? Server = null, int? Port = null);
 
 /// <summary>The answer: a login, or a refusal code.</summary>
 public sealed class DatabaseLoginResult

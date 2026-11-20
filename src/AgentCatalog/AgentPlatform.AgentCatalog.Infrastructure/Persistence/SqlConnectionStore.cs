@@ -7,6 +7,7 @@
 // The test request only inserts a Pending row of ids: this store never reaches a data source (C27). Parameterized SQL only.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using Microsoft.Data.SqlClient;
 
@@ -15,12 +16,18 @@ namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 /// <summary>Connection persistence over SQL Server.</summary>
 public sealed class SqlConnectionStore : IConnectionStore
 {
-    private const string RevisionSelect = @"
+    internal const string RevisionSelect = @"
         SELECT r.RevisionId, r.ConnectionId, r.RevisionNumber, r.Status, r.BaseUrl, r.ParametersJson, r.CredentialTargetType, r.CredentialScopeName,
                r.MaxRecordsPerCall, r.AuthoredBy, r.AuthoredAt, r.ActivatedBy, r.ActivatedAt, r.[RowVersion]
         FROM connectors.ConnectionRevisions r ";
 
     private const int MaxTestsPerMinute = 10;
+
+    /// <summary>build-connection-wizard W11: the most tests one requesting user may start in a rolling 10 minutes.</summary>
+    private const int MaxTestsPerUserPerTenMinutes = 10;
+
+    /// <summary>build-connection-wizard W11: the most tests one connection may receive in a rolling hour.</summary>
+    private const int MaxTestsPerConnectionPerHour = 20;
     private readonly string _connectionString;
 
     /// <summary>Creates the store.</summary>
@@ -262,6 +269,14 @@ public sealed class SqlConnectionStore : IConnectionStore
     /// 3. Insert the Pending row: ids and the requester only. The Runner claims it (part 2).
     /// </remarks>
     public Task<ConnectionTestRecord> InsertTestAsync(Guid tenantId, Guid userId, Guid connectionId, Guid? revisionId, CancellationToken cancellationToken) =>
+        InsertTestAsync(tenantId, userId, connectionId, revisionId, ConnectionTestSpec.Reachability, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps: as the method above, and, under the same tenant applock: no more than 10 tests by this REQUESTING USER in the last 10 minutes and no more than 20 of this CONNECTION in
+    /// the last hour (429 with code TEST_RATE_LIMITED, build-connection-wizard W11); the Pending row carries the kind, method and path (nothing else from the request).
+    /// </remarks>
+    public Task<ConnectionTestRecord> InsertTestAsync(Guid tenantId, Guid userId, Guid connectionId, Guid? revisionId, ConnectionTestSpec spec, CancellationToken cancellationToken) =>
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             var activeRevisionId = await LockConnectionAsync(connection, transaction, tenantId, connectionId, requireActive: true, cancellationToken).ConfigureAwait(false);
@@ -318,17 +333,53 @@ public sealed class SqlConnectionStore : IConnectionStore
                 }
             }
 
-            var testId = Guid.NewGuid();
+            await using (var perUser = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT COUNT(*) FROM connectors.ConnectionTests WHERE RequestedBy = @U AND RequestedAt > DATEADD(MINUTE, -10, SYSUTCDATETIME());", ("@U", userId)))
+            {
+                if (Convert.ToInt32(await perUser.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) >= MaxTestsPerUserPerTenMinutes)
+                {
+                    throw new ConnectorRateLimitedException("TEST_RATE_LIMITED");
+                }
+            }
+
+            await using (var perConnection = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT COUNT(*) FROM connectors.ConnectionTests WHERE ConnectionId = @C AND RequestedAt > DATEADD(HOUR, -1, SYSUTCDATETIME());", ("@C", connectionId)))
+            {
+                if (Convert.ToInt32(await perConnection.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) >= MaxTestsPerConnectionPerHour)
+                {
+                    throw new ConnectorRateLimitedException("TEST_RATE_LIMITED");
+                }
+            }
+
+            var testId = spec.TestId ?? Guid.NewGuid();
             await using (var insert = SqlCatalogSupport.Command(
                 connection, transaction,
-                "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy) VALUES (@I, @T, @C, @R, @U);",
-                ("@I", testId), ("@T", tenantId), ("@C", connectionId), ("@R", target), ("@U", userId)))
+                "INSERT INTO connectors.ConnectionTests (TestId, TenantId, ConnectionId, RevisionId, RequestedBy, Kind, RequestMethod, RequestPath) VALUES (@I, @T, @C, @R, @U, @K, @M, @P);",
+                ("@I", testId), ("@T", tenantId), ("@C", connectionId), ("@R", target), ("@U", userId), ("@K", spec.Kind), ("@M", spec.Method), ("@P", spec.Path)))
             {
                 await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             return await ReadTestAsync(connection, transaction, tenantId, connectionId, testId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         }, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task DeletePendingTestAsync(Guid tenantId, Guid testId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+            await using var command = SqlCatalogSupport.Command(
+                connection, null, "DELETE FROM connectors.ConnectionTests WHERE TestId = @I AND TenantId = @T AND Status = N'Pending';", ("@I", testId), ("@T", tenantId));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlException)
+        {
+            // Best effort: the caller is already failing; a row the Runner claimed meanwhile is left to complete (and to audit its own delivery).
+        }
+    }
 
     /// <inheritdoc />
     public async Task<ConnectionTestRecord?> FindTestAsync(Guid tenantId, Guid connectionId, Guid testId, CancellationToken cancellationToken)
@@ -374,7 +425,7 @@ public sealed class SqlConnectionStore : IConnectionStore
     }
 
     /// <summary>Reads one revision in the tenant.</summary>
-    private static async Task<ConnectionRevisionRecord?> ReadRevisionAsync(SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
+    internal static async Task<ConnectionRevisionRecord?> ReadRevisionAsync(SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
     {
         await using var command = SqlCatalogSupport.Command(connection, transaction, RevisionSelect + "WHERE r.RevisionId = @R AND r.TenantId = @T;", ("@R", revisionId), ("@T", tenantId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -382,7 +433,7 @@ public sealed class SqlConnectionStore : IConnectionStore
     }
 
     /// <summary>Maps one row of <see cref="RevisionSelect"/>.</summary>
-    private static ConnectionRevisionRecord MapRevision(SqlDataReader reader) => new(
+    internal static ConnectionRevisionRecord MapRevision(SqlDataReader reader) => new(
         reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2), reader.GetString(3), reader.GetString(4), reader.GetString(5),
         reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetInt32(8), reader.GetGuid(9), reader.GetDateTime(10),
         reader.IsDBNull(11) ? null : reader.GetGuid(11), reader.IsDBNull(12) ? null : reader.GetDateTime(12), SqlConnectorSupport.Token(reader, 13));
@@ -392,37 +443,86 @@ public sealed class SqlConnectionStore : IConnectionStore
     {
         await using var command = SqlCatalogSupport.Command(
             connection, transaction,
-            @"SELECT TestId, ConnectionId, RevisionId, Status, RequestedAt, CompletedAt, ResultCode, HttpStatus, ElapsedMs
+            @"SELECT TestId, ConnectionId, RevisionId, Status, RequestedAt, CompletedAt, ResultCode, HttpStatus, ElapsedMs, Kind, CredentialMode, PreviewJson, ProposalJson
               FROM connectors.ConnectionTests WHERE TestId = @I AND ConnectionId = @C AND TenantId = @T;",
             ("@I", testId), ("@C", connectionId), ("@T", tenantId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
             ? new ConnectionTestRecord(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetDateTime(4), reader.IsDBNull(5) ? null : reader.GetDateTime(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.IsDBNull(8) ? null : reader.GetInt32(8))
+                reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11), null, reader.IsDBNull(12) ? null : reader.GetString(12))
             : null;
     }
 
     /// <summary>Reads connection summaries matching a constant WHERE fragment (the tenant filter is always applied).</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="extraWhere">A constant SQL fragment starting with AND (never caller text).</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="parameters">The parameters of the statement.</param>
+    /// <returns>The summaries ordered by name.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. One statement joins the definition (engine, provider, owner), picks the connection's newest Active-else-Draft revision, its relational details when present, and counts the
+    ///    non-archived tools whose versions are pinned to the connection (tenant filtered on the tool).
+    /// 2. In code: the type key comes from engine and provider; the target is the base URL's host (port only when not the scheme default) or server[:port]/database. Nothing else of the URL or details is shown.
+    /// </remarks>
     private static async Task<IReadOnlyList<ConnectionSummary>> ReadSummariesAsync(
+        SqlConnection connection, string extraWhere, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    {
+        // The statement is read-only and idempotent: a deadlock victim (this read touches more tables than before, so it can meet a writer in the other order) is simply run again, up to three times.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await ReadSummariesOnceAsync(connection, extraWhere, cancellationToken, parameters).ConfigureAwait(false);
+            }
+            catch (SqlException ex) when (attempt < 3 && ex.Number == 1205)
+            {
+                continue;
+            }
+        }
+    }
+
+    /// <summary>Runs the summaries statement once (see <see cref="ReadSummariesAsync"/>).</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="extraWhere">A constant SQL fragment starting with AND.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="parameters">The parameters of the statement.</param>
+    /// <returns>The summaries ordered by name.</returns>
+    private static async Task<IReadOnlyList<ConnectionSummary>> ReadSummariesOnceAsync(
         SqlConnection connection, string extraWhere, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
         await using var command = SqlCatalogSupport.Command(
             connection, null,
-            @"SELECT c.ConnectionId, c.DefinitionId, d.[Key], c.Name, c.Description, c.ActiveRevisionId, c.CreatedAt, c.ArchivedAt, c.[RowVersion]
+            @"SELECT c.ConnectionId, c.DefinitionId, d.[Key], c.Name, c.Description, c.ActiveRevisionId, c.CreatedAt, c.ArchivedAt, c.[RowVersion],
+                     CASE WHEN d.OwnerConnectionId = c.ConnectionId THEN 1 ELSE 0 END,
+                     d.EngineType, d.Provider, rv.BaseUrl, rd.ServerName, rd.Port, rd.DatabaseName,
+                     (SELECT COUNT(DISTINCT t.ToolId) FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
+                      WHERE tv.ConnectionId = c.ConnectionId AND t.TenantId = c.TenantId AND t.ArchivedAt IS NULL)
               FROM connectors.Connections c
               INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = c.DefinitionId AND d.TenantId = c.TenantId
+              OUTER APPLY (SELECT TOP 1 r.RevisionId, r.BaseUrl FROM connectors.ConnectionRevisions r
+                           WHERE r.ConnectionId = c.ConnectionId AND r.TenantId = c.TenantId AND r.Status IN (N'Active', N'Draft')
+                           ORDER BY CASE r.Status WHEN N'Active' THEN 0 ELSE 1 END, r.RevisionNumber DESC) rv
+              LEFT JOIN connectors.RelationalConnectionDetails rd ON rd.RevisionId = rv.RevisionId AND rd.ConnectionId = c.ConnectionId AND rd.TenantId = c.TenantId
               WHERE c.TenantId = @T" + extraWhere + " ORDER BY c.Name;",
             parameters);
         var list = new List<ConnectionSummary>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            var engine = reader.GetString(10);
+            var target = reader.IsDBNull(13)
+                ? ConnectionTypeKeys.HostTarget(reader.IsDBNull(12) ? null : reader.GetString(12))
+                : ConnectionTypeKeys.DatabaseTarget(reader.GetString(13), reader.GetInt32(14), reader.GetString(15));
             list.Add(new ConnectionSummary(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetGuid(5),
-                reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8)));
+                reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8), reader.GetInt32(9) == 1,
+                ConnectionTypeKeys.For(engine, reader.GetString(11)), target, reader.GetInt32(16)));
         }
 
         return list;
     }
 }
+

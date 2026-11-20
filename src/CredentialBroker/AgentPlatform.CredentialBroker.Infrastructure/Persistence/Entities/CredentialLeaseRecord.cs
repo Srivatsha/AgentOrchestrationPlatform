@@ -16,6 +16,9 @@ public sealed class CredentialLeaseRecord
     /// <summary>The connection test a probe lease was issued for (no foreign key, see migration 0051); null for a run lease.</summary>
     public Guid? ConnectionTestId { get; set; }
 
+    /// <summary>The relational job a probe lease was issued for (no foreign key, see migration 0055); null otherwise.</summary>
+    public Guid? RelationalJobId { get; set; }
+
     /// <summary>The run's tenant (FK to tenancy.Tenants).</summary>
     public Guid TenantId { get; set; }
 

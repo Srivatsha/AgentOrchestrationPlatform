@@ -42,6 +42,8 @@
     <ProjectReference Include="..\..\AssetsService\AgentPlatform.AssetsService.Application\AgentPlatform.AssetsService.Application.csproj" />
     <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
     <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <!-- build-connection-wizard: allowed hosts per credential scope (the Admin routes call the list service; Infrastructure is composed by the host only). -->
+    <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Application\AgentPlatform.CredentialHosts.Application.csproj" />
     <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Application\AgentPlatform.Artifacts.Application.csproj" />
     <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Domain\AgentPlatform.Artifacts.Domain.csproj" />
     <ProjectReference Include="..\..\LlmGateway\AgentPlatform.LlmGateway.Application\AgentPlatform.LlmGateway.Application.csproj" />

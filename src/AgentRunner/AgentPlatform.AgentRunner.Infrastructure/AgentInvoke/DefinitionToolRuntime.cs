@@ -23,6 +23,7 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Application.Manifests;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging;
 using ICredentialSessionHandle = AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialSessionHandle;
 using ISessionProvider = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider;
@@ -94,6 +95,7 @@ public sealed partial class DefinitionToolRuntime
     private readonly ISessionProvider _sessions;
     private readonly BaseUrlPolicy _baseUrlPolicy;
     private readonly IConnectorSecretDeliveryAudit? _audit;
+    private readonly ICredentialHostPolicy? _hostPolicy;
     private readonly ILogger<DefinitionToolRuntime> _logger;
     private readonly AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? _relational;
 
@@ -121,13 +123,16 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="logger">Logger (ids, host, counts, codes).</param>
     /// <param name="audit">Records every secret delivery (and refusal) in the platform audit. When absent no credential is ever delivered: a tool whose connector needs one is refused (no secret reaches a connector without a record).</param>
     /// <param name="relational">The Relational engine runtime (build-data-engine-relational); null when this host does not compose it.</param>
+    /// <param name="hostPolicy">The allowed-hosts policy (build-connection-wizard W10). When absent, a call that needs a credential is refused (CREDENTIAL_HOST_NOT_ALLOWED): a credential is never sent without a host decision.</param>
     public DefinitionToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, ConnectorManifestValidator validator, IConnectorRegistry registry,
         IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, ILogger<DefinitionToolRuntime> logger,
         IConnectorSecretDeliveryAudit? audit = null,
-        AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null)
+        AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null,
+        ICredentialHostPolicy? hostPolicy = null)
     {
         _audit = audit;
+        _hostPolicy = hostPolicy;
         _relational = relational;
         _baseUrlPolicy = baseUrlPolicy;
         _definitions = definitions;
@@ -253,6 +258,9 @@ public sealed partial class DefinitionToolRuntime
         var needsCredential = !string.Equals(auth.Type, "none", StringComparison.Ordinal);
         var connectorLabel = "definition:" + version.DefinitionId.ToString("D"); // hyphenated: a 32-digit hex run would trip the audit secret guard
         var scopeLabel = tool.CredentialScopeName ?? "none";
+        CredentialHostGuard? hostGuard = null;
+        string? hostPolicyText = null;
+        string? hostText = null;
         if (needsCredential)
         {
             if (tool.FixedParametersJson is { } fixedJson && FixedNamesCredential(fixedJson, auth))
@@ -275,6 +283,23 @@ public sealed partial class DefinitionToolRuntime
             {
                 return DefinitionToolOutcome.Refuse(CredentialAuditFailed, "No audit record can be written for this credential, so nothing was run.");
             }
+
+            // Allowed hosts (build-connection-wizard W10): decided on the FINAL request URL, after argument validation and URL assembly, BEFORE any session or lease is opened.
+            // A refusal sends nothing and requests no credential; the withheld credential is audited. The same guard decides again for every page (C33) inside the engine.
+            var guardedUri = new Uri(built.Url!);
+            hostGuard = _hostPolicy is null ? null : new CredentialHostGuard(_hostPolicy, call.TenantId, tool.CredentialTargetType!, tool.CredentialScopeName!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall);
+            var (decidedHost, decision) = hostGuard is null
+                ? (null, CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable))
+                : await hostGuard.DecideAsync(guardedUri, cancellationToken).ConfigureAwait(false);
+            if (!decision.MayDeliver)
+            {
+                await RecordDeliveryAsync(call, connectorLabel, scopeLabel, null, false, decision.ReasonCode ?? "HostNotListed", auth.PlacementIn ?? auth.Type, false, cancellationToken, "Refused", decidedHost?.Display).ConfigureAwait(false);
+                _logger.LogWarning("Node {NodeId}: the credential of definition tool {ToolName} is not allowed to go to its host ({Reason}); nothing was sent.", call.NodeId, tool.ToolName, decision.ReasonCode);
+                return DefinitionToolOutcome.Refuse(DefinitionRunCodes.CredentialHostNotAllowed, "This tool's credential is not allowed to be sent to the connection's host, so nothing was run.");
+            }
+
+            hostPolicyText = decision.HostPolicy;
+            hostText = decidedHost?.Display;
         }
 
         IRuntimeSessionHandle? session = null;
@@ -289,7 +314,7 @@ public sealed partial class DefinitionToolRuntime
                     // The Broker token is minted for exactly the run's tenant (the scope below), never from anything the model or a client supplied.
                     using var tenantScope = ServiceCallScope.ForTenant(call.TenantId);
                     session = await _sessions.OpenAsync(
-                        new SessionRequest(new RunId(call.RunId), call.NodeId, tool.CredentialTargetType!, tool.CredentialScopeName!, TimeSpan.FromSeconds(timeout) + LeaseMargin, false, new Dictionary<string, string>()),
+                        new SessionRequest(new RunId(call.RunId), call.NodeId, tool.CredentialTargetType!, tool.CredentialScopeName!, TimeSpan.FromSeconds(timeout) + LeaseMargin, false, new Dictionary<string, string>(), pin.ConnectionId),
                         cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -307,13 +332,13 @@ public sealed partial class DefinitionToolRuntime
 
             if (needsCredential)
             {
-                var delivered = await DeliverCredentialAsync(call, session, auth, connectorLabel, scopeLabel, cancellationToken).ConfigureAwait(false);
+                var delivered = await DeliverCredentialAsync(call, session, auth, connectorLabel, scopeLabel, hostPolicyText, hostText, cancellationToken).ConfigureAwait(false);
                 if (delivered.Failure is not null)
                 {
                     return delivered.Failure;
                 }
 
-                engineRequest = engineRequest with { Credential = delivered.Credential };
+                engineRequest = engineRequest with { Credential = delivered.Credential, HostGuard = hostGuard };
                 scrubValues = delivered.Credential!.ScrubValues();
             }
 
@@ -374,6 +399,8 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="auth">The manifest's auth block.</param>
     /// <param name="connectorLabel">The audit label of the connector.</param>
     /// <param name="scopeLabel">The credential scope name.</param>
+    /// <param name="hostPolicy">The allowed-hosts outcome of the call (Listed or NoListLegacyAllow), recorded with the delivery.</param>
+    /// <param name="host">The normalised destination the decision was made for, recorded with the delivery.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The credential, or the outcome that refuses the call.</returns>
     /// <remarks>
@@ -382,14 +409,14 @@ public sealed partial class DefinitionToolRuntime
     /// 2. Build the credential for the placement; a missing field is audited as an error and refused. The revealed copy of the fields is cleared at once.
     /// 3. Write the delivery audit record with required = true: if the write fails, nothing is sent and the caller's finally revokes the lease.
     /// </remarks>
-    private async Task<Delivery> DeliverCredentialAsync(DefinitionToolCall call, IRuntimeSessionHandle? session, ManifestAuth auth, string connectorLabel, string scopeLabel, CancellationToken cancellationToken)
+    private async Task<Delivery> DeliverCredentialAsync(DefinitionToolCall call, IRuntimeSessionHandle? session, ManifestAuth auth, string connectorLabel, string scopeLabel, string? hostPolicy, string? host, CancellationToken cancellationToken)
     {
         var carrier = session as ICredentialSessionHandle;
         var placementLabel = auth.PlacementIn ?? auth.Type;
         var fields = carrier?.LeasedSecret?.Reveal();
         if (fields is null || fields.Count == 0)
         {
-            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier?.LeaseId, false, "NoSecretDelivered", placementLabel, false, cancellationToken).ConfigureAwait(false);
+            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier?.LeaseId, false, "NoSecretDelivered", placementLabel, false, cancellationToken, hostPolicy, host).ConfigureAwait(false);
             return new Delivery(null, new DefinitionToolOutcome(null, "credential_unavailable", "The credential for this tool could not be checked out.", false));
         }
 
@@ -405,13 +432,13 @@ public sealed partial class DefinitionToolRuntime
 
         if (!created.IsOk || created.Credential is null)
         {
-            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, false, created.FailureCode == ConnectorCredentialResult.PlacementNotSupported ? "PlacementUnsupported" : "SecretFieldMissing", placementLabel, false, cancellationToken).ConfigureAwait(false);
+            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, false, created.FailureCode == ConnectorCredentialResult.PlacementNotSupported ? "PlacementUnsupported" : "SecretFieldMissing", placementLabel, false, cancellationToken, hostPolicy, host).ConfigureAwait(false);
             return new Delivery(null, new DefinitionToolOutcome(null, "credential_unavailable", "The credential for this tool does not fit this connector's authentication, so nothing was run.", false));
         }
 
         try
         {
-            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, true, null, KindLabel(created.Credential.Kind), true, cancellationToken).ConfigureAwait(false);
+            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, true, null, KindLabel(created.Credential.Kind), true, cancellationToken, hostPolicy, host).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -432,10 +459,12 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="placement">The placement label.</param>
     /// <param name="required">True when a failed write must throw.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    private Task RecordDeliveryAsync(DefinitionToolCall call, string connectorLabel, string scopeLabel, Guid? leaseId, bool delivered, string? reason, string? placement, bool required, CancellationToken cancellationToken) =>
+    /// <param name="hostPolicy">The allowed-hosts outcome (Listed, NoListLegacyAllow or Refused), or null.</param>
+    /// <param name="host">The normalised destination, or null.</param>
+    private Task RecordDeliveryAsync(DefinitionToolCall call, string connectorLabel, string scopeLabel, Guid? leaseId, bool delivered, string? reason, string? placement, bool required, CancellationToken cancellationToken, string? hostPolicy = null, string? host = null) =>
         _audit is null
             ? Task.CompletedTask
-            : _audit.RecordAsync(new ConnectorSecretDelivery(call.TenantId, call.RunId, call.NodeId, connectorLabel, "http-api", scopeLabel, leaseId, delivered, reason, placement), required, cancellationToken);
+            : _audit.RecordAsync(new ConnectorSecretDelivery(call.TenantId, call.RunId, call.NodeId, connectorLabel, "http-api", scopeLabel, leaseId, delivered, reason, placement, HostPolicy: hostPolicy, Host: host), required, cancellationToken);
 
     /// <summary>The audit label of a credential placement.</summary>
     /// <param name="kind">The credential kind.</param>

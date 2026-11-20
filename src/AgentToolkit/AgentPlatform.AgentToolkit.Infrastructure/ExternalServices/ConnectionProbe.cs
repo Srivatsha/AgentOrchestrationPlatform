@@ -7,6 +7,8 @@
 //      CONNECT_FAILED, TLS_FAILED, TIMEOUT, REDIRECT_NOT_FOLLOWED (3xx), HTTP_STATUS (any other non-2xx), OK.
 // The response is never read beyond a 64 KiB drain and nothing the upstream sent is kept: the result is a code, the HTTP status number and the elapsed
 // milliseconds. No exception text, banner, header, body or resolved address leaves this class.
+// build-connection-wizard (W11 to W13): SendAsync also sends a validated TEST REQUEST path (GET or HEAD only) under the same rules, binds the credential to the final URL's host (the
+// connect callback asserts it), treats EVERY 3xx as REDIRECT_NOT_FOLLOWED (same host included; the Location header is never read) and builds a bounded type-skeleton preview.
 // build-connector-credentials part 2: the probe accepts an OPTIONAL credential (a ConnectorCredential the caller leased through the Broker for this test) and
 // applies it with the very placement code a real call uses; the answers stay generic: OK, HTTP_STATUS with 401 or 403 (the target rejected the credential),
 // or CONNECT_FAILED, TLS_FAILED, TIMEOUT, DNS_FAILED (unreachable). The probe does not lease: the Runner's test worker leases the credential from the Broker's
@@ -19,6 +21,7 @@ using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using AgentPlatform.AgentToolkit.Domain.Exceptions;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentToolkit.Infrastructure.ExternalServices;
@@ -28,6 +31,22 @@ namespace AgentPlatform.AgentToolkit.Infrastructure.ExternalServices;
 /// <param name="HttpStatus">The status code, or null when no response arrived.</param>
 /// <param name="ElapsedMs">Elapsed milliseconds.</param>
 public sealed record ProbeResult(string ResultCode, int? HttpStatus, int ElapsedMs);
+
+/// <summary>What the probe sends (build-connection-wizard): the base URL (rules re-checked), the final URL under it, GET or HEAD, an optional bound credential and whether to build a preview.</summary>
+/// <param name="BaseUrl">The revision's base URL.</param>
+/// <param name="FinalUrl">The URL requested: the base URL itself (reachability) or base URL plus the validated test path.</param>
+/// <param name="Method">GET or HEAD; anything else is refused before any socket.</param>
+/// <param name="Credential">The leased credential, or null for an unauthenticated request.</param>
+/// <param name="ReadPreview">True to read up to 64 KiB of the body and build the type-skeleton preview (a GET test request or sample request).</param>
+/// <param name="SamplePath">For a SAMPLE request: the validated path and query RELATIVE to the base URL; when set, the probe also builds the operation proposal (structure only). Null otherwise.</param>
+public sealed record ProbeSend(string BaseUrl, string FinalUrl, HttpMethod Method, ConnectorCredential? Credential, bool ReadPreview, string? SamplePath = null);
+
+/// <summary>The probe's answer: the generic result and the bounded preview (null when none was built).</summary>
+/// <param name="Result">The generic code, status and elapsed time.</param>
+/// <param name="PreviewJson">The type skeleton or type-and-length text (at most 512 characters, valid JSON), or null.</param>
+/// <param name="ProposalJson">The operation proposal of a sample request (method, path template, parameter names and types, response schema; no values), or null.</param>
+/// <param name="BytesRead">The number of body bytes read (at most 64 KiB), for the fetch audit record.</param>
+public sealed record ProbeOutcome(ProbeResult Result, string? PreviewJson, string? ProposalJson = null, int BytesRead = 0);
 
 /// <summary>Probes a connection's base URL for reachability.</summary>
 public sealed class ConnectionProbe
@@ -63,32 +82,103 @@ public sealed class ConnectionProbe
     /// The credential leased for this probe (build-connector-credentials), applied to the one GET by the same placement code a real call uses, or null for the
     /// unauthenticated probe. A 401 or 403 from the target comes back as HTTP_STATUS with that status: the credential was rejected. Never a body, header or value.
     /// </param>
-    public async Task<ProbeResult> ProbeAsync(string baseUrl, CancellationToken cancellationToken, ConnectorCredential? credential = null)
+    /// <remarks>Steps: the reachability case of <see cref="SendAsync"/>: one GET of the base URL itself, the credential (when any) bound to the base URL's own host, nothing read beyond the drain.</remarks>
+    public async Task<ProbeResult> ProbeAsync(string baseUrl, CancellationToken cancellationToken, ConnectorCredential? credential = null) =>
+        (await SendAsync(new ProbeSend(baseUrl, baseUrl, HttpMethod.Get, credential, ReadPreview: false), cancellationToken).ConfigureAwait(false)).Result;
+
+    /// <summary>Sends the ONE probe request (build-connection-wizard: reachability, test request or sample request) under the outbound rules.</summary>
+    /// <param name="send">What to send.</param>
+    /// <param name="cancellationToken">Cancellation of the whole worker.</param>
+    /// <returns>The generic result and, when asked, the bounded response preview.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Re-check the base URL rules (C21: scheme, port, userinfo, private literal, host allow-list) and require the final URL to be under that base URL (origin and base path).
+    /// 2. Pre-flight the egress policy (DNS and the private-address rule), then one request with redirects off, no proxy, no cookies, the credential applied by the placement code a real call uses
+    ///    and BOUND to the final URL's host (the connect callback asserts it). Only GET and HEAD are ever sent; the 10 second budget covers everything.
+    /// 3. EVERY 3xx is REDIRECT_NOT_FOLLOWED, same host included: the Location header is never read into any field or log.
+    /// 4. The body is read through a 64 KiB bound for a preview (or drained up to 64 KiB), JSON bodies become a type skeleton, and nothing else of the response is kept.
+    /// </remarks>
+    public async Task<ProbeOutcome> SendAsync(ProbeSend send, CancellationToken cancellationToken)
     {
         var clock = Stopwatch.StartNew();
-        ProbeResult Done(string code, int? status = null) => new(code, status, (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds));
+        var bytesRead = 0;
+        ProbeOutcome Done(string code, int? status = null, string? preview = null, string? proposal = null) => new(new ProbeResult(code, status, (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds)), preview, proposal, bytesRead);
 
-        var rule = BaseUrlRule.Check(baseUrl, _baseUrlPolicy);
+        var rule = BaseUrlRule.Check(send.BaseUrl, _baseUrlPolicy);
         if (rule is { } failed)
         {
             return Done(failed.Code == "BASE_URL_PRIVATE_ADDRESS" ? "PRIVATE_ADDRESS" : "HOST_NOT_ALLOWED");
         }
 
-        var uri = new Uri(baseUrl);
+        if (send.Method != HttpMethod.Get && send.Method != HttpMethod.Head)
+        {
+            return Done("CONNECT_FAILED");
+        }
+
+        if (!string.Equals(send.BaseUrl, send.FinalUrl, StringComparison.Ordinal) && DefinitionRequestBuilder.OriginCheck(send.BaseUrl, send.FinalUrl) is not null)
+        {
+            return Done("CONNECT_FAILED");
+        }
+
+        var uri = new Uri(send.FinalUrl);
+        CredentialHost? boundHost = null;
+        if (send.Credential is not null)
+        {
+            boundHost = CredentialHostNormalizer.FromUrl(uri).Value;
+            if (boundHost is null)
+            {
+                return Done("CONNECT_FAILED");
+            }
+        }
+
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(_timeout);
         try
         {
             await _policy.ValidateUrlAsync(uri, budget.Token).ConfigureAwait(false);
-            using var message = new HttpRequestMessage(HttpMethod.Get, credential?.ApplyToUri(uri) ?? uri);
+            using var message = new HttpRequestMessage(send.Method, send.Credential?.ApplyToUri(uri) ?? uri);
             message.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
-            credential.ApplyHeaders(message);
+            send.Credential.ApplyHeaders(message);
+            if (boundHost is not null)
+            {
+                message.Options.Set(ConnectorRequestOptions.CredentialBoundHost, boundHost);
+            }
+
             using var response = await _clients.CreateClient(HttpDefinitionEngine.HttpClientName)
                 .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
-            await DrainAsync(response, budget.Token).ConfigureAwait(false);
             var status = (int)response.StatusCode;
+            if (status is >= 300 and < 400)
+            {
+                _logger.LogInformation("Connection probe: host {Host} answered {Status}.", uri.IdnHost, status);
+                return Done("REDIRECT_NOT_FOLLOWED", status);
+            }
+
+            string? preview = null;
+            string? proposal = null;
+            if (send.ReadPreview && send.Method == HttpMethod.Get)
+            {
+                await using var stream = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
+                var (data, truncated) = await TestResponsePreview.ReadBoundedAsync(stream, TestResponsePreview.MaxBodyBytes, budget.Token).ConfigureAwait(false);
+                bytesRead = data.Length;
+                var scrub = send.Credential?.ScrubValues() ?? Array.Empty<string>();
+                preview = TestResponsePreview.Build(data, truncated, response.Content.Headers.ContentType?.MediaType, scrub);
+                if (send.SamplePath is not null)
+                {
+                    // A non-success answer (the API's own 401, say) still gives the method, path and parameters, but no response shape.
+                    proposal = SampleRequestProposalBuilder.Build("GET", send.SamplePath, response.IsSuccessStatusCode ? data : Array.Empty<byte>(), truncated, response.Content.Headers.ContentType?.MediaType, scrub);
+                }
+            }
+            else
+            {
+                await DrainAsync(response, budget.Token).ConfigureAwait(false);
+                if (send.SamplePath is not null)
+                {
+                    proposal = SampleRequestProposalBuilder.Build("HEAD", send.SamplePath, ReadOnlySpan<byte>.Empty, false, null, Array.Empty<string>());
+                }
+            }
+
             _logger.LogInformation("Connection probe: host {Host} answered {Status}.", uri.IdnHost, status);
-            return status is >= 300 and < 400 ? Done("REDIRECT_NOT_FOLLOWED", status) : response.IsSuccessStatusCode ? Done("OK", status) : Done("HTTP_STATUS", status);
+            return response.IsSuccessStatusCode ? Done("OK", status, preview, proposal) : Done("HTTP_STATUS", status, preview, proposal);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

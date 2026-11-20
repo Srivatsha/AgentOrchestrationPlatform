@@ -77,7 +77,7 @@ services.AddSingleton<IAuditEventTypeProvider, MyAuditEventTypes>();     // or s
 
 The catalog is assembled once from the built-in types (`audit.purged`, `audit.read`) plus every registered provider.
 Re-registering an identical definition is a no-op; a different shape under the same name is refused at start-up.
-Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`).
+Registered today: Broker (`broker.*`, see section 6), Runner (`runner.connector.secret-delivered`), secrets (`secrets.*`), audit (`audit.*`), and (connection wizard part A1, Platform API) `credentials.allowed-host.added|approved|removed` and `connectors.test.requested`, and (part A2) `connectors.discovery.requested` (kind, connection, job, host only), `connectors.connection.submitted|approved|submission-withdrawn` (ids and the manifest and revision digests), `connectors.connection.tools-generated`, and from the Runner `runner.connector.fetch-completed` (kind, job, host only, bytes read, `credentialUsed`).
 
 ### The secret-shaped guard
 
@@ -201,7 +201,7 @@ and `SELECT` on `audit.AuditPurgeAnchors`. `UPDATE`, `DELETE` and `ALTER` (the `
 | `broker.lease.revoke-denied` | unknown or foreign lease | Denied; LeaseNotFound or LeaseNotOwned (the HTTP answer is one 404). |
 | `broker.lease.reaped` | the reaper closed an expired lease | Granted; system principal `system:credential-broker`. |
 | `broker.probe.granted` | a run-less probe lease was issued for a claimed connection test (`POST /credentials/probe`) | Granted; lease id, granted TTL, vault **provider name**; attribute `connectionTestId`; `RunId` NULL. **Required** write: a failed write revokes the backend lease, closes the record and issues nothing. |
-| `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished, scope-less or Draft-revision test: one reason, one HTTP answer; a credential is leased only for an Active revision), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
+| `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished, scope-less or discarded-revision test: one reason, one HTTP answer), `HostNotAllowed` (the revision's host is not on a bound scope's allowed-hosts list, or a Draft on a scope with no list; attributes `revisionState` and `hostPolicy` carry the refusal code), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
 | `broker.probe.failed` | probe issuance failed after policy | Error; BackendFailed, RecordWriteFailed, AuditWriteFailed. |
 | `broker.auth.failed` | authentication or authorization failure | Denied; TokenMissing, TokenInvalid, TokenExpired, WrongAudience, UserToken, PermissionMissing, AccountInactive, AccountUnknown. |
 
@@ -243,6 +243,15 @@ The legacy narrow table is **kept and still written**, next to `audit.AuditEvent
 FK-bound Run history reports use it; it is the cheap, safe choice. It is **the legacy narrow view** and `build-platform-audit`
 retires it. The two differ on purpose: the legacy table cannot hold a RunNotFound denial (its `RunId` is a foreign key) and has no caller
 fields. A compatibility view was not built because the legacy table is *written*, not just read, by the Broker.
+
+### Reading a Granted record that is followed by a Denied or Error record (WA-F12)
+
+Some actions write their **Granted** record BEFORE they take a lock or change anything (a required write: if it cannot be written, nothing is applied). When the action then loses a race or is
+refused under the lock, a second record follows with the SAME id attributes (for example the same `submissionId`, `testId`, `jobId` or `entryId`): **Denied** (a refusal such as
+`SUBMISSION_STALE`, `MAKER_CHECKER`, `TEST_RATE_LIMITED`, `JOB_ALREADY_OPEN`) or **Error** (a failure). **A Granted record followed by a Denied or Error record under the same id means the
+action was NOT applied.** The Granted record then states only that the request was accepted for processing and recorded first. To decide whether an action took effect, read the LAST record for
+the id: Granted with no later Denied or Error is applied; anything else is not. This applies to `connectors.connection.approved`, `connectors.test.requested`, `connectors.discovery.requested`
+(import by URL, sample request, relational Test and Discover jobs) and the `credentials.allowed-host.*` events.
 
 ## 7. Retention and purge
 

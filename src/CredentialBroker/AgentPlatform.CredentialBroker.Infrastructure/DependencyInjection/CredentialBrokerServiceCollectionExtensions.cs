@@ -72,6 +72,8 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddScoped<IAuditLogger, EfCredentialAuditLogger>();
         services.AddScoped<ILeaseStore, EfLeaseStore>();
         services.AddScoped<IProbeTestReader, EfProbeTestReader>();
+        services.AddScoped<IProbeRelationalJobReader, EfProbeRelationalJobReader>();
+        services.AddScoped<IRunLeaseConnectionReader, EfRunLeaseConnectionReader>(); // build-connection-wizard W9: the host of a run lease comes from the connection's Active revision row
         services.AddScoped<IServicePrincipalReader, EfServicePrincipalReader>();
 
         // Platform audit (build-connector-credentials part 1b): the Broker's event types are registered here, in its own composition; the host must also

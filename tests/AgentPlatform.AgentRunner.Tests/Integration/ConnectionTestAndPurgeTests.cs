@@ -32,6 +32,7 @@ public sealed class ConnectionTestWorkersCollection
 [Collection("ConnectionTestWorkers")]
 public sealed class ConnectionTestAndPurgeTests
 {
+    /// <summary>The real connection store of the test database.</summary>
     private static SqlConnectionStore Store() => new(SqlTestSupport.ConnectionString);
 
     private static async Task<(Guid ConnectionId, Guid RevisionId)> AddConnectionAsync(DefinitionRig rig, string baseUrl, bool activate = true)
@@ -53,11 +54,13 @@ public sealed class ConnectionTestAndPurgeTests
         return (connectionId, revisionId);
     }
 
+    /// <summary>Reads a test row's status, result code and HTTP status.</summary>
     private static async Task<(string Status, string? Code, int? HttpStatus)> TestRowAsync(Guid testId) =>
         (await ScalarAsync("SELECT Status FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId)),
          await ScalarAsync("SELECT ResultCode FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId)) is { Length: > 0 } code ? code : null,
          int.TryParse(await ScalarAsync("SELECT HttpStatus FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId)), out var status) ? status : null);
 
+    /// <summary>Requests a test through the store the Platform API uses and returns its id.</summary>
     private static async Task<Guid> RequestAsync(DefinitionRig rig, Guid connectionId, Guid revisionId) =>
         (await Store().InsertTestAsync(rig.World.TenantId, rig.Checker, connectionId, revisionId, default)).TestId;
 
@@ -115,6 +118,33 @@ public sealed class ConnectionTestAndPurgeTests
         Assert.Equal(("Completed", "HTTP_STATUS", 404), await TestRowAsync(notFoundTest));
         Assert.Equal(("Completed", "REDIRECT_NOT_FOLLOWED", 302), await TestRowAsync(redirectTest));
         Assert.Empty(second.Requests);
+    }
+
+    /// <summary>C28 (QA-A04, every redirect status 301, 302, 303, 307, 308): the reachability probe never follows a redirect: REDIRECT_NOT_FOLLOWED with the status number, and the second host saw nothing.</summary>
+    /// <param name="status">The redirect status the target answers.</param>
+    [Theory]
+    [InlineData(301)]
+    [InlineData(302)]
+    [InlineData(303)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task Worker_RefusesEveryRedirectStatus(int status)
+    {
+        await using var second = LoopbackServer.Json("{}");
+        await using var rig = await CreateAsync((c, _) =>
+        {
+            c.Response.StatusCode = status;
+            c.Response.RedirectLocation = second.Origin + "/";
+            return Task.CompletedTask;
+        });
+        var redirect = await AddConnectionAsync(rig, $"{rig.Server.Origin}/redirect");
+        var test = await RequestAsync(rig, redirect.ConnectionId, redirect.RevisionId);
+
+        await rig.Provider.GetRequiredService<ConnectionTestWorker>().RunOnceAsync(default);
+
+        Assert.Equal(("Completed", "REDIRECT_NOT_FOLLOWED", status), await TestRowAsync(test));
+        Assert.Empty(second.Requests);
+        Assert.Single(rig.Server.Requests);
     }
 
     /// <summary>C28: a host off the allow-list and a private literal address are refused with their codes and no socket is opened; a slow upstream is TIMEOUT.</summary>

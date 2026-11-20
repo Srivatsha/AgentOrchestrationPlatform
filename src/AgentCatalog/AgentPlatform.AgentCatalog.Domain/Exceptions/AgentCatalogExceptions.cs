@@ -70,6 +70,14 @@ public sealed class AgentCatalogConflictException : Exception
     /// <summary>Creates the exception.</summary>
     /// <param name="message">What clashed.</param>
     public AgentCatalogConflictException(string message) : base(message) { }
+
+    /// <summary>Creates the exception with a stable machine-readable code (the problem body carries it as "code"), e.g. DEFINITION_NOT_OWNED, USE_CONNECTION_APPROVAL, SUBMISSION_STALE.</summary>
+    /// <param name="code">The stable code.</param>
+    /// <param name="message">What clashed (fixed text, never a submitted value).</param>
+    public AgentCatalogConflictException(string code, string message) : base(message) => Code = code;
+
+    /// <summary>The stable code, or null for an ordinary conflict.</summary>
+    public string? Code { get; }
 }
 
 /// <summary>The author tried to publish a version that needs an independent checker.</summary>
@@ -109,6 +117,13 @@ public sealed class ConnectorMakerCheckerException : Exception
 /// <summary>A per-tenant rate limit was hit (test connection, C29): HTTP 429.</summary>
 public sealed class ConnectorRateLimitedException : Exception
 {
-    /// <summary>Creates the exception.</summary>
+    /// <summary>Creates the exception (the per-tenant limit, no code).</summary>
     public ConnectorRateLimitedException() : base("Too many requests; try again in a minute.") { }
+
+    /// <summary>Creates the exception for a limit that has a stable code (build-connection-wizard W11: the per-user and per-connection test limits, code TEST_RATE_LIMITED).</summary>
+    /// <param name="code">The stable code.</param>
+    public ConnectorRateLimitedException(string code) : base("Too many tests were requested; try again later.") => Code = code;
+
+    /// <summary>The stable code of the limit that was hit, or null for the per-tenant limit.</summary>
+    public string? Code { get; }
 }

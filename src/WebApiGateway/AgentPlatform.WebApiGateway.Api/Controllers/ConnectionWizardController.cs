@@ -1,0 +1,173 @@
+// File: ConnectionWizardController.cs
+// HTTP entry points of the connection wizard's authoring side (build-connection-wizard part A2). No business logic here: every action calls an application service
+// (IConnectionWizardService, IConnectionApprovalService, IConnectionDraftToolService) and CatalogControllerBase turns its exceptions into status codes. Routes:
+//   GET   api/v1/connection-types                                   the cards of the Type step: key, name, group, icon key, available or comingSoon, form schema, test, discover (agents.view)
+//   POST  api/v1/connections/wizard                                 create: owned definition + Draft version + connection + Draft revision in ONE transaction (connectors.manage), 201
+//   PUT   api/v1/connections/{connectionId}/wizard                  update the same (connectors.manage); 409 DEFINITION_NOT_OWNED for a legacy shared definition
+//   POST  api/v1/connections/{connectionId}/submit                  submit for the ONE approval (connectors.manage), 201 with the submission
+//   GET   api/v1/connections/{connectionId}/submission              the newest submission's review view (agents.view), 404 when none
+//   GET   api/v1/connections/submissions/{submissionId}             the review view: generated definition diff, revision diff, credential line, contributors, hashes; ETag = revision token
+//   POST  api/v1/connections/submissions/{submissionId}/approve     approve (connectors.publish) with If-Match and the echoed hashes; 403 MAKER_CHECKER, 409 SUBMISSION_STALE
+//   POST  api/v1/connections/submissions/{submissionId}/withdraw    withdraw a Pending submission (connectors.manage)
+//   POST  api/v1/connections/{connectionId}/draft-tools             generate draft tools for the chosen operations (tools.manage; project access through IProjectAccessPolicy, same 404)
+// Tenant and user come only from the validated token. A missing and a foreign id return the same 404.
+
+using System.Text.Json;
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
+using AgentPlatform.IdentityAccess.Application.Models;
+using AgentPlatform.PlatformApi.Security.Authorization;
+using AgentPlatform.WebApiGateway.Api.Auth;
+using AgentPlatform.WebApiGateway.Api.Contracts;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AgentPlatform.WebApiGateway.Api.Controllers;
+
+/// <summary>Connection types, the wizard save, the one approval and draft tools.</summary>
+[ApiController]
+[AuthorizeCaller(PrincipalKind.User)]
+public sealed class ConnectionWizardController : CatalogControllerBase
+{
+    private readonly IConnectionWizardService _wizard;
+    private readonly IConnectionApprovalService _approvals;
+    private readonly IConnectionDraftToolService _tools;
+    private readonly CallerProjectAccess _projectAccess;
+
+    /// <summary>Creates the controller.</summary>
+    /// <param name="wizard">The wizard save and the type list.</param>
+    /// <param name="approvals">Submit, approve, withdraw and read.</param>
+    /// <param name="tools">Draft tool generation.</param>
+    /// <param name="projectAccess">The caller's project access (the one IProjectAccessPolicy seam).</param>
+    public ConnectionWizardController(IConnectionWizardService wizard, IConnectionApprovalService approvals, IConnectionDraftToolService tools, CallerProjectAccess projectAccess)
+    {
+        _wizard = wizard;
+        _approvals = approvals;
+        _tools = tools;
+        _projectAccess = projectAccess;
+    }
+
+    /// <summary>Lists the connection types (the wizard's Type cards): available ones with their Details form schema, Test behaviour and Discover options, and "comingSoon" ones.</summary>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpGet("api/v1/connection-types")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> ListTypes(CancellationToken cancellationToken) => RunAsync(async () =>
+        Ok(await _wizard.ListTypesAsync(cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>Creates a connection with its owned definition, Draft version and Draft revision in one transaction. Nothing is usable until a second person approves the submission. 201.</summary>
+    /// <param name="request">The connection facts and the Discover choices.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("api/v1/connections/wizard")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> Create([FromBody] SaveWizardConnectionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var saved = await _wizard.SaveDraftAsync(ToSave(null, request), cancellationToken).ConfigureAwait(false);
+        return Created($"/api/v1/connections/{saved.ConnectionId}", saved);
+    });
+
+    /// <summary>Saves the wizard's connection again (Draft revision and owned Draft definition version). A save after a submission supersedes it. 200; 409 DEFINITION_NOT_OWNED for a legacy definition.</summary>
+    /// <param name="connectionId">The connection id.</param>
+    /// <param name="request">The connection facts and the Discover choices.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPut("api/v1/connections/{connectionId:guid}/wizard")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> Update(Guid connectionId, [FromBody] SaveWizardConnectionHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
+        Ok(await _wizard.SaveDraftAsync(ToSave(connectionId, request), cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>Submits the connection's Draft for the one approval: records the hashes of the manifest and the revision. 201.</summary>
+    /// <param name="connectionId">The connection id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("api/v1/connections/{connectionId:guid}/submit")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> Submit(Guid connectionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var submission = await _approvals.SubmitAsync(connectionId, cancellationToken).ConfigureAwait(false);
+        return Created($"/api/v1/connections/submissions/{submission.SubmissionId}", submission);
+    });
+
+    /// <summary>Reads the connection's newest submission as the review view (any status). 404 when it never had one.</summary>
+    /// <param name="connectionId">The connection id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpGet("api/v1/connections/{connectionId:guid}/submission")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> GetLatest(Guid connectionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var view = await _approvals.GetLatestAsync(connectionId, cancellationToken).ConfigureAwait(false);
+        SetVersionETag(view.RevisionRowVersion);
+        return Ok(view);
+    });
+
+    /// <summary>Reads a submission as the review view and sets the ETag (the token the approval must send as If-Match).</summary>
+    /// <param name="submissionId">The submission id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpGet("api/v1/connections/submissions/{submissionId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanViewAgent)]
+    public Task<IActionResult> Get(Guid submissionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var view = await _approvals.GetAsync(submissionId, cancellationToken).ConfigureAwait(false);
+        SetVersionETag(view.RevisionRowVersion);
+        return Ok(view);
+    });
+
+    /// <summary>
+    /// Approves a submission: connectors.publish, If-Match (the view's ETag) and the two echoed hashes. The caller must be neither the submitter nor a contributor (403 MAKER_CHECKER). Publishes
+    /// the definition version and activates the revision in one transaction. 204; 409 SUBMISSION_STALE when what was shown is not what is stored; 428 without If-Match.
+    /// </summary>
+    /// <param name="submissionId">The submission id.</param>
+    /// <param name="request">The echoed hashes.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("api/v1/connections/submissions/{submissionId:guid}/approve")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanPublishConnectors)]
+    public Task<IActionResult> Approve(Guid submissionId, [FromBody] ApproveSubmissionHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        await _approvals.ApproveAsync(submissionId, ReadIfMatchToken(), new ApprovalEcho(request?.ManifestSha256, request?.RevisionSha256), cancellationToken).ConfigureAwait(false);
+        return NoContent();
+    });
+
+    /// <summary>Withdraws a Pending submission (any connectors.manage holder; it only narrows).</summary>
+    /// <param name="submissionId">The submission id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("api/v1/connections/submissions/{submissionId:guid}/withdraw")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> Withdraw(Guid submissionId, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        await _approvals.WithdrawAsync(submissionId, cancellationToken).ConfigureAwait(false);
+        return NoContent();
+    });
+
+    /// <summary>Generates draft tools for the chosen operations of an approved connection. 201 with the tools; 409 CONNECTION_NOT_APPROVED before approval; 404 for a project the caller cannot reach.</summary>
+    /// <param name="connectionId">The connection id.</param>
+    /// <param name="request">The project and operation keys.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <remarks>Steps: a named project must be reachable by the caller through the one project access policy (otherwise the same 404 as a missing project), then the service creates the drafts.</remarks>
+    [HttpPost("api/v1/connections/{connectionId:guid}/draft-tools")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageTool)]
+    public Task<IActionResult> GenerateTools(Guid connectionId, [FromBody] GenerateDraftToolsHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        if (!await _projectAccess.CanAccessAsync(request?.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem();
+        }
+
+        var tools = await _tools.GenerateAsync(connectionId, new DraftToolsRequest(request?.ProjectId, request?.OperationKeys), cancellationToken).ConfigureAwait(false);
+        return Created($"/api/v1/connections/{connectionId}", tools);
+    });
+
+    /// <summary>Maps the body to the service request (parameters and manifest sent as an object or as text).</summary>
+    private static WizardSaveRequest ToSave(Guid? connectionId, SaveWizardConnectionHttpRequest r) => new(
+        connectionId, r.TypeKey ?? string.Empty, r.Name ?? string.Empty, r.Description, r.BaseUrl ?? string.Empty, r.CredentialTargetType, r.CredentialScopeName, r.MaxRecordsPerCall,
+        Text(r.Parameters), r.Auth is { ValueKind: JsonValueKind.Object } auth ? auth : null,
+        r.Operations?.Select(o => new WizardOperation(
+            o.Key ?? string.Empty, o.DisplayName ?? string.Empty, o.Category, o.Description, o.Method ?? string.Empty, o.Path ?? string.Empty, o.RecordsPath,
+            o.Parameters?.Select(p => new WizardParameter(p.Name ?? string.Empty, p.In ?? string.Empty, p.Type ?? "string", p.Required ?? false)).ToList())).ToList(),
+        Text(r.Manifest),
+        r.Relational, r.Discovery is { JobId: { } jobId } discovery ? new RelationalDiscoverySelection(jobId, discovery.Keys ?? new List<string>()) : null);
+
+    /// <summary>Reads a manifest sent as a JSON object or as JSON text; null when none was sent.</summary>
+    private static string? Text(JsonElement? element) => element switch
+    {
+        null => null,
+        { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => null,
+        { ValueKind: JsonValueKind.String } text => text.GetString(),
+        { } value => value.GetRawText(),
+    };
+}

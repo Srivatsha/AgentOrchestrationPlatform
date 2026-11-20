@@ -35,6 +35,12 @@ public sealed record SaveConnectorDraftHttpRequest(JsonElement? Manifest);
 public sealed record ConnectorImportHttpRequest(
     string? Content, JsonElement? Manifest, Guid? DefinitionId, string? Key, string? DisplayName, string? Description, string? IconKey);
 
+/// <summary>A preview-only file import (build-connection-wizard): the format and the file text; nothing is stored.</summary>
+/// <param name="Format">openapi, postman or manifest.</param>
+/// <param name="Content">The file text (at most 2 MiB).</param>
+/// <param name="Manifest">For a manifest preview only: the manifest as a JSON object instead of Content.</param>
+public sealed record ConnectorImportPreviewHttpRequest(string? Format, string? Content, JsonElement? Manifest);
+
 /// <summary>Create a connection with its first Draft revision.</summary>
 /// <param name="DefinitionId">The definition to bind.</param>
 /// <param name="Name">Tenant-unique name.</param>
@@ -61,6 +67,38 @@ public sealed record UpdateConnectionHttpRequest(string? Name, string? Descripti
 public sealed record SaveConnectionRevisionHttpRequest(
     string? BaseUrl, JsonElement? Parameters, string? CredentialTargetType, string? CredentialScopeName, int? MaxRecordsPerCall);
 
-/// <summary>Request a connection test. Ids only: the revision to test (Draft or Active); omit for the Active one.</summary>
+/// <summary>Request a connection test. Ids, a kind and a read-only request path: the revision to test (Draft or Active; omit for the Active one) and, for a test request, GET or HEAD of a path under the base URL.</summary>
 /// <param name="RevisionId">The revision to test.</param>
-public sealed record RequestConnectionTestHttpRequest(Guid? RevisionId);
+/// <param name="Kind">reachability (the default: the base URL itself), testRequest (base URL plus <paramref name="Path"/>) or sampleRequest (a pasted <paramref name="Url"/> under the base URL; the Runner proposes an operation).</param>
+/// <param name="Method">GET (the default) or HEAD; anything else is refused (TEST_METHOD_NOT_ALLOWED).</param>
+/// <param name="Path">For testRequest: the path (and optional query) under the base URL. Never a secret: a secret-like query name or value is refused (TEST_PATH_INVALID).</param>
+/// <param name="Url">For sampleRequest: the pasted URL, which must be under the Draft revision's base URL (SAMPLE_URL_NOT_UNDER_BASE_URL); a secret in it is refused (TEST_PATH_INVALID).</param>
+public sealed record RequestConnectionTestHttpRequest(Guid? RevisionId, string? Kind = null, string? Method = null, string? Path = null, string? Url = null);
+
+/// <summary>Add an allowed host to a credential scope. The tenant and the requester come from the token, never this body.</summary>
+/// <param name="Host">The host text: a name, an IP literal, <c>host:port</c> or (HttpApi and Browser only) <c>*.suffix</c>.</param>
+/// <param name="Port">An explicit port, or null for the target type's default (443; 1433 for a database).</param>
+public sealed record AddAllowedHostHttpRequest(string? Host, int? Port);
+
+/// <summary>One allowed-host entry (Pending until a different person approves it).</summary>
+/// <param name="EntryId">The entry id.</param>
+/// <param name="Host">The normalised host or <c>*.suffix</c> pattern.</param>
+/// <param name="Port">The explicit port.</param>
+/// <param name="IsWildcard">True for a wildcard entry (the Console shows a warning for it).</param>
+/// <param name="Status">Pending or Active.</param>
+/// <param name="AddedBy">The user who added it.</param>
+/// <param name="AddedAt">When it was added (UTC).</param>
+/// <param name="ApprovedBy">The approver, once Active.</param>
+/// <param name="ApprovedAt">When it was approved (UTC).</param>
+/// <param name="RowVersion">The token an approve or remove sends as If-Match.</param>
+public sealed record AllowedHostEntryDto(
+    Guid EntryId, string Host, int Port, bool IsWildcard, string Status, Guid AddedBy, DateTime AddedAt, Guid? ApprovedBy, DateTime? ApprovedAt, string RowVersion);
+
+/// <summary>One catalog credential scope with this tenant's allowed-hosts state (what the credential picker and the Admin screen read).</summary>
+/// <param name="TargetType">The target type.</param>
+/// <param name="ScopeName">The scope name.</param>
+/// <param name="IsBound">True once a host was approved: only listed hosts receive the credential. False is the "no allowed hosts set" state.</param>
+/// <param name="Warning">The warning text for a scope with no allowed hosts set; null when bound.</param>
+/// <param name="ActiveConnectionCount">Active connection revisions of this tenant that use the scope.</param>
+/// <param name="AllowedHosts">The Pending and Active entries.</param>
+public sealed record CredentialScopeDto(string TargetType, string ScopeName, bool IsBound, string? Warning, int ActiveConnectionCount, IReadOnlyList<AllowedHostEntryDto> AllowedHosts);

@@ -45,6 +45,8 @@
     <ProjectReference Include="..\..\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Application\AgentPlatform.Coordination.Application.csproj" />
     <ProjectReference Include="..\..\Secrets\AgentPlatform.Secrets.Application\AgentPlatform.Secrets.Application.csproj" />
+    <!-- build-connection-wizard: allowed hosts per credential scope (the host decision service the Runner composes). -->
+    <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Infrastructure\AgentPlatform.CredentialHosts.Infrastructure.csproj" />
     <!-- build-connector-credentials part 1b: the shared platform audit seams (the Runner writes secret-delivery events through IAuditWriter). -->
     <ProjectReference Include="..\..\Audit\AgentPlatform.Audit.Application\AgentPlatform.Audit.Application.csproj" />
     <ProjectReference Include="..\..\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />

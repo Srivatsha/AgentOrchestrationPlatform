@@ -7,6 +7,7 @@
 // validated token. This is a different surface from api/v1/connectors, which stays the read-only built-in catalog.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
+using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.PlatformApi.Security.Authorization;
@@ -25,10 +26,16 @@ namespace AgentPlatform.WebApiGateway.Api.Controllers;
 public sealed class ConnectorDefinitionsController : CatalogControllerBase
 {
     private readonly IConnectorDefinitionService _service;
+    private readonly ISpecImportService _imports;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="service">The definition service.</param>
-    public ConnectorDefinitionsController(IConnectorDefinitionService service) => _service = service;
+    /// <param name="imports">Import by URL (job rows for the Runner; this host never fetches).</param>
+    public ConnectorDefinitionsController(IConnectorDefinitionService service, ISpecImportService imports)
+    {
+        _service = service;
+        _imports = imports;
+    }
 
     /// <summary>Lists the tenant's definitions; <c>includeArchived=true</c> also needs connectors.manage.</summary>
     /// <param name="includeArchived">True to include archived definitions.</param>
@@ -163,6 +170,49 @@ public sealed class ConnectorDefinitionsController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> ImportManifest([FromBody] ConnectorImportHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
         Ok(await _service.ImportManifestAsync(request.Content ?? ManifestText(request.Manifest) ?? string.Empty, Target(request), cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>
+    /// Previews a file import WITHOUT storing anything (the wizard's file import): the same importer and limits as the import routes above, then the proposal (manifest, connection hint, skipped
+    /// operations, warnings). No definition, version or job is created. Audited as a discovery request (kind ImportFile). 400 IMPORT_FORMAT_INVALID, IMPORT_TOO_LARGE, a parser code or MANIFEST_INVALID.
+    /// </summary>
+    /// <param name="request">The format (openapi, postman or manifest) and the file text.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("import/preview")]
+    [ImportBodyLimit]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> PreviewImport([FromBody] ConnectorImportPreviewHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
+        Ok(await _imports.PreviewFileAsync(request.Format ?? string.Empty, request.Content ?? ManifestText(request.Manifest) ?? string.Empty, cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>
+    /// Queues an import of a spec BY URL for the Runner (this host never fetches). 202 with the Pending job. 400 IMPORT_URL_INVALID, IMPORT_URL_SIGNED (a signed or credentialed link) or IMPORT_FORMAT_INVALID;
+    /// 409 IMPORT_ALREADY_OPEN; 429 IMPORT_RATE_LIMITED. Every request and refusal is audited (host only).
+    /// </summary>
+    /// <param name="request">The format (openapi or postman), the https link and optionally the connection.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("import/url")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> ImportByUrl([FromBody] ImportByUrlHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var job = await _imports.RequestAsync(new SpecImportRequest(request.Format ?? string.Empty, request.Url ?? string.Empty, request.ConnectionId), cancellationToken).ConfigureAwait(false);
+        return Accepted($"/api/v1/connector-definitions/import/url/{job.JobId}", job);
+    });
+
+    /// <summary>Reads the caller's own import job: status, outcome code and, once Completed, the proposed manifest, the importer's hint, warnings and skipped operations. Another user's job is a 404.</summary>
+    /// <param name="jobId">The job id.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpGet("import/url/{jobId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> GetImportJob(Guid jobId, CancellationToken cancellationToken) => RunAsync(async () =>
+        Ok(await _imports.GetAsync(jobId, cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>Turns a Completed import job into a Draft definition version AS THE REQUESTING USER (the same validator and author rules as a file import) and removes the job.</summary>
+    /// <param name="jobId">The job id.</param>
+    /// <param name="request">Where the draft lands (an existing definition, or the identity of a new one).</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpPost("import/url/{jobId:guid}/accept")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
+    public Task<IActionResult> AcceptImport(Guid jobId, [FromBody] AcceptImportHttpRequest? request, CancellationToken cancellationToken) => RunAsync(async () =>
+        Ok(await _imports.AcceptAsync(jobId, new ImportTarget(request?.DefinitionId, request?.Key, request?.DisplayName, request?.Description, request?.IconKey), cancellationToken).ConfigureAwait(false)));
 
     /// <summary>Maps the import body to the import target (the destination fields only).</summary>
     private static ImportTarget Target(ConnectorImportHttpRequest r) => new(r.DefinitionId, r.Key, r.DisplayName, r.Description, r.IconKey);

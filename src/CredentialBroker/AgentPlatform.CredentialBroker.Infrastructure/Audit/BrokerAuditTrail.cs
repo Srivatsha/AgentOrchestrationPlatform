@@ -69,15 +69,15 @@ public sealed class BrokerAuditEventTypes : IAuditEventTypeProvider
     /// <inheritdoc/>
     public IEnumerable<AuditEventTypeDefinition> Definitions { get; } = new[]
     {
-        AuditEventTypeDefinition.Of(LeaseGranted, Category),
-        AuditEventTypeDefinition.Of(LeaseDenied, Category),
-        AuditEventTypeDefinition.Of(LeaseFailed, Category),
-        AuditEventTypeDefinition.Of(LeaseRevoked, Category, AuditAttributeSpec.Identifier("connectionTestId")),
-        AuditEventTypeDefinition.Of(RevokeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId")),
-        AuditEventTypeDefinition.Of(LeaseReaped, Category, AuditAttributeSpec.Identifier("connectionTestId")),
-        AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
-        AuditEventTypeDefinition.Of(ProbeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
-        AuditEventTypeDefinition.Of(ProbeFailed, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
+        AuditEventTypeDefinition.Of(LeaseGranted, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
+        AuditEventTypeDefinition.Of(LeaseDenied, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
+        AuditEventTypeDefinition.Of(LeaseFailed, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true)),
+        AuditEventTypeDefinition.Of(LeaseRevoked, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId")),
+        AuditEventTypeDefinition.Of(RevokeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId")),
+        AuditEventTypeDefinition.Of(LeaseReaped, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId")),
+        AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
+        AuditEventTypeDefinition.Of(ProbeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
+        AuditEventTypeDefinition.Of(ProbeFailed, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true)),
         AuditEventTypeDefinition.Of(
             AuthFailed,
             Category,
@@ -147,7 +147,7 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
             VaultProvider = entry.Kind is BrokerAuditKind.LeaseGranted or BrokerAuditKind.ProbeGranted ? _options.VaultProvider : null,
             DurationMs = entry.Duration is { } d ? (int)Math.Min(int.MaxValue, d.TotalMilliseconds) : null,
             Caller = _context.Current,
-            Attributes = entry.ConnectionTestId is { } testId ? new Dictionary<string, object?> { ["connectionTestId"] = testId } : new Dictionary<string, object?>(),
+            Attributes = Attributes(entry, type),
         };
 
         try
@@ -192,6 +192,46 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
         return Task.CompletedTask;
     }
 
+    /// <summary>Builds the event's attribute bag: only attributes the event type declares (the writer refuses an undeclared one).</summary>
+    /// <param name="entry">The entry.</param>
+    /// <param name="type">The mapped event type.</param>
+    /// <returns>The attributes.</returns>
+    /// <remarks>
+    /// Steps: connectionTestId for the probe and revoke events that carry one; connectionId and hostPolicy for run-lease grants and denials (build-connection-wizard W9);
+    /// revisionState and hostPolicy for probe grants and denials (W8). Values are ids and fixed codes, never a host, URL or secret.
+    /// </remarks>
+    private static Dictionary<string, object?> Attributes(BrokerAuditEntry entry, string type)
+    {
+        var attributes = new Dictionary<string, object?>();
+        if (entry.ConnectionTestId is { } testId)
+        {
+            attributes["connectionTestId"] = testId;
+        }
+
+        if (entry.RelationalJobId is { } relationalJobId)
+        {
+            attributes["relationalJobId"] = relationalJobId;
+        }
+
+        if (type is BrokerAuditEventTypes.LeaseGranted or BrokerAuditEventTypes.LeaseDenied or BrokerAuditEventTypes.LeaseFailed && entry.ConnectionId is { } connectionId)
+        {
+            attributes["connectionId"] = connectionId;
+        }
+
+        if (type is BrokerAuditEventTypes.LeaseGranted or BrokerAuditEventTypes.LeaseDenied or BrokerAuditEventTypes.ProbeGranted or BrokerAuditEventTypes.ProbeDenied && entry.HostPolicy is { } hostPolicy)
+        {
+            attributes["hostPolicy"] = hostPolicy;
+        }
+
+        if (type is BrokerAuditEventTypes.ProbeGranted or BrokerAuditEventTypes.ProbeDenied && entry.RevisionState is { } revisionState)
+        {
+            attributes["revisionState"] = revisionState;
+        }
+
+        return attributes;
+    }
+
+    /// <summary>Maps a Broker audit kind to its platform event type and outcome (a revoke that failed at the backend is Error).</summary>
     private static (string Type, AuditOutcome Outcome) Map(BrokerAuditEntry entry) => entry.Kind switch
     {
         BrokerAuditKind.LeaseGranted => (BrokerAuditEventTypes.LeaseGranted, AuditOutcome.Granted),
@@ -205,8 +245,10 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
         _ => (BrokerAuditEventTypes.LeaseReaped, AuditOutcome.Granted),
     };
 
+    /// <summary>Rounds a time span to whole seconds (never negative), or null when there is none.</summary>
     private static int? Seconds(TimeSpan? value) => value is { } v ? (int)Math.Clamp(Math.Round(v.TotalSeconds), 0, int.MaxValue) : null;
 
+    /// <summary>Cuts text to at most the given number of characters.</summary>
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];
 
     /// <summary>Replaces caller-chosen text that looks like a secret with a fixed marker, so the request can still be audited.</summary>

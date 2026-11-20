@@ -1,6 +1,8 @@
 # Import an API description
 
-**Import** (Agent Hub > Connectors > Definitions) turns an API description you already have into a draft definition. You can upload a file or paste text. The limit is exactly 2 MiB (2,097,152 characters of text). The page refuses a larger file or text before it is sent, and the server refuses it too.
+In the [Add a connection](/help/add-a-connection) wizard, the Discover step's **Import a spec** reads an OpenAPI or Postman description from a file or from a **link** and lets you tick the operations to keep; no definition screen is involved. A link is fetched by the platform's test runner only, from hosts the platform allows, with no redirects and no credential; signed links are refused (upload the file instead).
+
+The standalone **Import** (Agent Hub > Connectors > Advanced: Definitions) turns an API description you already have into a draft definition. You can upload a file or paste text. The limit is exactly 2 MiB (2,097,152 characters of text). The page refuses a larger file or text before it is sent, and the server refuses it too.
 
 ## Supported formats
 

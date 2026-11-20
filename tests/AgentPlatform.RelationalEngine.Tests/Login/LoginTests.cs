@@ -55,7 +55,7 @@ public sealed class LoginTests
         var stringMembers = type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(m => (m is PropertyInfo p && p.PropertyType == typeof(string)) || (m is MethodInfo mi && mi.ReturnType == typeof(string) && !mi.IsSpecialName))
             .Select(m => m.Name).OrderBy(n => n).ToArray();
-        Assert.Equal(new[] { "CredentialVersion", "ToString", "UserName" }, stringMembers);
+        Assert.Equal(new[] { "BoundServer", "CredentialVersion", "ToString", "UserName" }, stringMembers);
     }
 
     /// <summary>The password is available only to the consumer as a span, and Dispose zeroes the buffer (R36).</summary>

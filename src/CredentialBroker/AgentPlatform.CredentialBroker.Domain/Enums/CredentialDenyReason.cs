@@ -50,4 +50,19 @@ public enum CredentialDenyReason
 
     /// <summary>The tenant reached its small per-hour cap of probe leases.</summary>
     ProbeCapExceeded,
+
+    /// <summary>
+    /// build-connection-wizard (W8, W9): the host the credential would be sent to (read by the Broker from the connection revision row, never from the request) is not
+    /// on the scope's allowed-hosts list, or the scope has no list and the revision is a Draft. The caller-facing text is the one fixed denial text.
+    /// </summary>
+    HostNotAllowed,
+
+    /// <summary>A run lease asked for a scope that HAS an allowed-hosts list without naming the connection whose host the credential is for.</summary>
+    HostBindingRequired,
+
+    /// <summary>
+    /// A run lease named a connection that is unknown, in another tenant, archived, without an Active revision, or whose credential pair is not the requested scope. One reason for
+    /// all of them (and the same caller-facing text), so the answer is no oracle for another tenant's connection ids.
+    /// </summary>
+    ConnectionScopeMismatch,
 }

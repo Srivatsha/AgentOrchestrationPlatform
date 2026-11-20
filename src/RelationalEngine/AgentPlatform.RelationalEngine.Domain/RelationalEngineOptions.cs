@@ -32,6 +32,13 @@ public sealed class RelationalEngineOptions
     /// <summary>Opt-in for the Development-only integrated-security login source (R35). Refused outside Development at start and per call.</summary>
     public bool AllowIntegratedSecurity { get; set; }
 
+    /// <summary>Operator default of the query cost guard (S3, R22); 1 to 100, default 100. A connection may be Custom (1 to 10,000) or Off only through an approved revision.</summary>
+    public int? QueryCostLimit { get; set; }
+
+    /// <summary>The effective operator default cost limit.</summary>
+    /// <returns>The limit, clamped.</returns>
+    public int EffectiveQueryCostLimit() => RelationalLimits.ClampQueryCostLimit(QueryCostLimit);
+
     /// <summary>The effective command timeout.</summary>
     /// <returns>Seconds, clamped.</returns>
     public int EffectiveTimeoutSeconds() => RelationalLimits.ClampTimeoutSeconds(CommandTimeoutSeconds);

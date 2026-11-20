@@ -9,9 +9,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { ConnectionRevisionRecord, ConnectionTest } from '@/shared/api/IConnectorFrameworkClient';
-import { Alert, Button } from '@/shared/ui';
+import { Button } from '@/shared/ui';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from './connectorDisplay';
-import { describeTestOutcome, describeTestProgress, isTerminal } from './connectionTestMessages';
+import { isTerminal } from './connectionTestMessages';
+import { DraftTestResult } from './wizard/DraftTestResult';
 import { useConnectorAccess } from './useConnectorAccess';
 
 /**
@@ -25,11 +26,12 @@ import { useConnectorAccess } from './useConnectorAccess';
  * 3. Show progress words while Pending or Running, then the outcome: success, a plain explanation of the failure code, or expired.
  */
 export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: { connectionId: string; revisions: readonly ConnectionRevisionRecord[]; pollMs?: number }) {
-  const { connectionsClient } = useClients();
+  const { connectionsClient, connectionWizardClient } = useClients();
   const access = useConnectorAccess();
   const testable = revisions.filter((r) => r.status === 'Active' || r.status === 'Draft');
   const preferred = testable.find((r) => r.status === 'Active') ?? testable[0];
   const [revisionId, setRevisionId] = useState(preferred?.revisionId ?? '');
+  const [path, setPath] = useState('');
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const [starting, setStarting] = useState(false);
@@ -68,7 +70,10 @@ export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: 
     setTest(null);
     setStarting(true);
     try {
-      const requested = await connectionsClient.requestTest(connectionId, revisionId || undefined);
+      const requested =
+        path.trim() === ''
+          ? await connectionsClient.requestTest(connectionId, revisionId || undefined)
+          : await connectionWizardClient.requestTest(connectionId, { revisionId: revisionId || undefined, kind: 'testRequest', method: 'GET', path: path.trim() });
       if (alive.current) setTest(requested);
     } catch (e) {
       if (alive.current) setFailure(describeFrameworkFailure(e, 'request a test'));
@@ -77,7 +82,7 @@ export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: 
     }
   }
 
-  const outcome = test && isTerminal(test) ? describeTestOutcome(test, revisions.find((r) => r.revisionId === test.revisionId)?.status) : null;
+  const testedRevision = test ? revisions.find((r) => r.revisionId === test.revisionId) : undefined;
 
   return (
     <section aria-label="Test connection" className="flex flex-col gap-3">
@@ -97,6 +102,14 @@ export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: 
             </select>
           </div>
           {access.canManage && (
+            <div>
+              <label className="field-label" htmlFor="test-path">
+                Test request path (optional)
+              </label>
+              <input id="test-path" className="field-input" value={path} placeholder="/health" onChange={(e) => setPath(e.target.value)} />
+            </div>
+          )}
+          {access.canManage && (
             <Button variant="primary" disabled={starting || (test !== null && !isTerminal(test))} onClick={() => void start()}>
               Test connection
             </Button>
@@ -104,20 +117,9 @@ export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: 
         </div>
       )}
       {!access.canManage && <p className="text-xs text-ink-muted">Testing needs permission to manage connectors.</p>}
-      <p className="text-xs text-ink-muted">The test only checks that the server is reachable from the platform. It runs as a short job and does not change anything.</p>
+      <p className="text-xs text-ink-muted">The test only checks that the server is reachable from the platform, or sends one read-only GET to the path above. It runs as a short job and does not change anything. A credential is sent only to a host on its scope's allowed list.</p>
       {failure && <FailureAlert failure={failure} />}
-      {test && !isTerminal(test) && (
-        <p role="status" className="text-sm text-ink-soft" data-testid="test-progress">
-          {describeTestProgress(test)}
-        </p>
-      )}
-      {outcome && (
-        <div data-testid="test-outcome" data-tone={outcome.tone}>
-          <Alert tone={outcome.tone === 'success' ? 'success' : outcome.tone === 'expired' ? 'warning' : 'danger'} title={outcome.title}>
-            {outcome.message}
-          </Alert>
-        </div>
-      )}
+      <DraftTestResult test={test} scope={testedRevision?.credentialScopeName} revisionStatus={testedRevision?.status} />
     </section>
   );
 }

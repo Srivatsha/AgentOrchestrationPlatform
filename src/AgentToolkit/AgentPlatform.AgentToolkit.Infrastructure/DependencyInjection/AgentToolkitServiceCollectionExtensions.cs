@@ -18,6 +18,7 @@ using AgentPlatform.AgentToolkit.Infrastructure.ExternalServices;
 using AgentPlatform.AgentToolkit.Infrastructure.Options;
 using AgentPlatform.AgentToolkit.Infrastructure.Persistence;
 using AgentPlatform.AgentToolkit.Infrastructure.Registry;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -169,8 +170,12 @@ public static class AgentToolkitServiceCollectionExtensions
                 // No traceparent, tracestate or baggage goes to a tenant-defined endpoint: the platform's trace ids stay inside the platform (the manifest
                 // validator already forbids those names as static headers).
                 ActivityHeadersPropagator = null,
+                // build-connection-wizard W10: when a credential is attached the engine bound it to a host in the request's options; the callback asserts the socket's
+                // destination IS that host before anything is resolved.
                 ConnectCallback = (context, ct) =>
-                    new ValueTask<Stream>(ConnectToValidatedAddressAsync(allowlistPolicy, context.DnsEndPoint.Host, context.DnsEndPoint.Port, ct))
+                    new ValueTask<Stream>(ConnectToValidatedAddressAsync(
+                        allowlistPolicy, context.DnsEndPoint.Host, context.DnsEndPoint.Port, ct,
+                        context.InitialRequestMessage is { } initial && initial.Options.TryGetValue(ConnectorRequestOptions.CredentialBoundHost, out var bound) ? bound : null))
             };
         }
 
@@ -191,10 +196,13 @@ public static class AgentToolkitServiceCollectionExtensions
     /// <param name="host">The target hostname, as the HTTP stack is about to connect to it.</param>
     /// <param name="port">The target port.</param>
     /// <param name="ct">Cancellation for both the re-validation and the socket connect.</param>
+    /// <param name="boundHost">The host a credential attached to the request was bound to (build-connection-wizard W10), or null when the request carries no credential.</param>
     /// <returns>An open, connected <see cref="Stream"/> the HTTP stack can use for this request.</returns>
     /// <exception cref="Domain.Exceptions.UnauthorizedTargetException">Thrown when the last-mile re-validation rejects the target — the socket is never opened in that case.</exception>
     /// <remarks>
     /// Steps:
+    /// 0. When the request carries a credential, its destination must equal the host the credential was bound to (name compared ordinally, case-insensitively; port exact).
+    ///    A mismatch throws HostBindingMismatch BEFORE any DNS lookup: no resolution, no socket.
     /// 1. Resolve-and-validate the target host via
     ///    <see cref="IOutboundUrlAllowlistPolicy.ResolveValidatedAddressAsync"/> — this performs a
     ///    fresh DNS lookup right here, not a cached/earlier one.
@@ -204,8 +212,15 @@ public static class AgentToolkitServiceCollectionExtensions
     /// 3. On any failure, dispose the socket before rethrowing, so a rejected/failed connect
     ///    attempt never leaks a socket handle.
     /// </remarks>
-    internal static async Task<Stream> ConnectToValidatedAddressAsync(IOutboundUrlAllowlistPolicy allowlistPolicy, string host, int port, CancellationToken ct)
+    internal static async Task<Stream> ConnectToValidatedAddressAsync(IOutboundUrlAllowlistPolicy allowlistPolicy, string host, int port, CancellationToken ct, CredentialHost? boundHost = null)
     {
+        if (boundHost is not null
+            && (port != boundHost.Port || !string.Equals(host.Trim('[', ']'), boundHost.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            // The exception carries no host: the bound host and the actual destination stay out of every message.
+            throw new Domain.Exceptions.UnauthorizedTargetException("credential-bound-host", "the destination is not the host the credential was bound to", Domain.Exceptions.TargetRejectionReason.HostBindingMismatch);
+        }
+
         var validatedAddress = await allowlistPolicy.ResolveValidatedAddressAsync(host, ct).ConfigureAwait(false);
 
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };

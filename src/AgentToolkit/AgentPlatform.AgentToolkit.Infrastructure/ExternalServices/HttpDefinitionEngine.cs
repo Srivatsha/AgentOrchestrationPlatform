@@ -21,6 +21,7 @@ using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.AgentToolkit.Domain.Exceptions;
 using AgentPlatform.AgentToolkit.Infrastructure.Options;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Polly;
@@ -273,6 +274,33 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
     {
         var uri = new Uri(url);
         await _policy.ValidateUrlAsync(uri, token).ConfigureAwait(false);
+
+        // build-connection-wizard W10: with a credential attached, the allowed-hosts decision is made again for THIS page's destination (every page, C33) before any slot, socket or
+        // header; the host it names is bound to the message so the connect callback can assert it. No guard with a credential still binds to the URL's own host, and an
+        // un-normalisable destination is refused: a credential is never sent without a bound host.
+        CredentialHost? boundHost = null;
+        if (request.Credential is not null)
+        {
+            if (request.HostGuard is { } guard)
+            {
+                var (host, decision) = await guard.DecideAsync(uri, token).ConfigureAwait(false);
+                if (!decision.MayDeliver || host is null)
+                {
+                    return new PageOutcome((DefinitionRunCodes.CredentialHostNotAllowed, "The credential is not allowed to be sent to this host."), 0, null, null, 0);
+                }
+
+                boundHost = host;
+            }
+            else
+            {
+                boundHost = CredentialHostNormalizer.FromUrl(uri).Value;
+                if (boundHost is null)
+                {
+                    return new PageOutcome((DefinitionRunCodes.CredentialHostNotAllowed, "The credential is not allowed to be sent to this host."), 0, null, null, 0);
+                }
+            }
+        }
+
         var hostKey = uri.IdnHost + ":" + uri.Port;
         if (!_resilience.TryAcquire(request.ScopeKey, hostKey, request.RequestsPerMinute ?? HttpEngineResilience.PlatformRequestsPerMinute))
         {
@@ -293,6 +321,11 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
             message.Headers.TryAddWithoutValidation("Accept", "application/json");
             message.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
             request.Credential.ApplyHeaders(message);
+            if (boundHost is not null)
+            {
+                message.Options.Set(ConnectorRequestOptions.CredentialBoundHost, boundHost);
+            }
+
             return await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);
 
@@ -444,5 +477,6 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
         return null;
     }
 
+    /// <summary>The host of a URL for logs and audit (IDN form), or "unknown"; never the path or query.</summary>
     private static string HostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.IdnHost : "unknown";
 }

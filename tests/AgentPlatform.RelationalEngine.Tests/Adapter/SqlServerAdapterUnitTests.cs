@@ -362,8 +362,8 @@ public sealed class SqlServerAdapterUnitTests
     public void SessionBatchIsFixed()
     {
         Assert.Equal(
-            "SET NOCOUNT ON; SET XACT_ABORT ON; SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET IMPLICIT_TRANSACTIONS OFF; SET LOCK_TIMEOUT 2000; SET TRANSACTION ISOLATION LEVEL READ COMMITTED;",
-            SqlServerCallSession.SessionSettingsBatch(2000));
+            "SET NOCOUNT ON; SET XACT_ABORT ON; SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET IMPLICIT_TRANSACTIONS OFF; SET LOCK_TIMEOUT 2000; SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET QUERY_GOVERNOR_COST_LIMIT 100;",
+            SqlServerCallSession.SessionSettingsBatch(2000, 100));
     }
 
     /// <summary>R12: the adapter holds no way to end a transaction except rolling back (source scan of the adapter folder for the end-of-transaction call names).</summary>

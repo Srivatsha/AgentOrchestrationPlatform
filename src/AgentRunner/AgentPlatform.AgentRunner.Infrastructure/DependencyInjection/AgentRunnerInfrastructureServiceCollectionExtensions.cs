@@ -17,6 +17,7 @@
 //     asserted equal in this chunk's own integration test so a future edit cannot silently drift.
 namespace AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 
+using AgentPlatform.CredentialHosts.Infrastructure;
 using Polly;
 using AgentPlatform.AgentHarness.Application.Interfaces;
 using AgentPlatform.AgentHarness.Infrastructure.DependencyInjection;
@@ -149,6 +150,26 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         services.AddAgentToolkit(configuration, connectionString);
         services.AddDocumentReading(configuration); // build-pdf-document-reading: the Documents/read_document runtime (its own extension).
+        // build-connection-wizard part B (W34): EXACTLY ONE relational login source per host. The Broker-leased SQL login is the source in every environment; the Windows integrated source replaces it
+        // ONLY when the environment is exactly Development AND RelationalEngine:AllowIntegratedSecurity is true. A failure of the chosen source never falls through to the other.
+        services.AddSingleton<AgentPlatform.RelationalEngine.Application.Login.IDatabaseLoginSource>(sp =>
+        {
+            var environment = sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production";
+            var integrated = string.Equals(environment, "Development", StringComparison.Ordinal) && configuration.GetValue<bool>("RelationalEngine:AllowIntegratedSecurity");
+            if (integrated)
+            {
+                return Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<AgentPlatform.RelationalEngine.Infrastructure.Login.IntegratedSecurityLoginSource>(sp);
+            }
+
+            var leases = sp.GetRequiredService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>();
+            return new BrokerDatabaseLoginSource(
+                leases,
+                leases as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient ?? throw new InvalidOperationException("The Broker client does not support probe leases."),
+                sp.GetRequiredService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>(),
+                sp.GetRequiredService<AgentPlatform.RelationalEngine.Application.Details.IRelationalLoginTargetReader>(),
+                sp.GetService<IDatabaseLoginDeliveryAudit>() ?? new UnavailableDatabaseLoginDeliveryAudit(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BrokerDatabaseLoginSource>>());
+        });
         AgentPlatform.RelationalEngine.Infrastructure.DependencyInjection.RelationalEngineServiceCollectionExtensions.AddRelationalEngine(services, configuration); // build-data-engine-relational: the Relational engine (its own extension).
 
         services.AddObservability(configuration);
@@ -227,6 +248,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddArtifactsForRunner(configuration, connectionString, environmentName);
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink, RunnerArtifactSink>();
         services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
+        // build-connection-wizard (allowed hosts per credential scope): the Runner's host decision service over its own platform connection string. The Runner only READS the
+        // lists (runner_restrictions denies writes); DefinitionToolRuntime asks it before any lease and for every page, the connection test worker before the probe lease.
+        services.AddCredentialHostPolicy(connectionString);
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.DefinitionToolRuntime>();
 
         // Test connection (D11), in the execution zone: the probe, the claim worker and the artifact purge's lease.
@@ -239,7 +263,18 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             sp.GetService<AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator>(),
             // build-connector-credentials part 3: the run-less probe lease rides the same typed Broker client (token handler, timeout, breaker) as the run leases.
             sp.GetService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>() as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient,
-            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>()));
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>(),
+            sp.GetService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>(),
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorFetchAudit>()));
+        // build-connection-wizard (5.4): import a spec by URL is fetched HERE, never by the Platform API (C27); no credential is ever attached.
+        services.AddSingleton(sp => new SpecImportWorker(
+            connectionString,
+            sp.GetRequiredService<System.Net.Http.IHttpClientFactory>(),
+            sp.GetRequiredService<AgentPlatform.AgentToolkit.Application.Interfaces.IOutboundUrlAllowlistPolicy>(),
+            sp.GetRequiredService<AgentPlatform.AgentToolkit.Application.Manifests.BaseUrlPolicy>(),
+            sp.GetRequiredService<AgentPlatform.AgentToolkit.Application.Manifests.IConnectorImporter>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SpecImportWorker>>(),
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorFetchAudit>()));
         AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AddCoordinationLeaseTiming(services, configuration);
         services.AddSingleton<AgentPlatform.Coordination.Application.IDistributedLeaseFactory>(_ => new AgentPlatform.Coordination.Infrastructure.SqlDistributedLeaseFactory(connectionString));
         // Agent contracts (ADR 0002): the shared JSON Schema validator (one stateless BCL implementation) and the pure data.transform node.
@@ -342,6 +377,10 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         // Connection tests are claimed here, never in the Platform API; the artifact purge runs under a SQL lease (one instance at a time).
         services.AddHostedService<ConnectionTestHostedService>();
+        // build-connection-wizard part B (W40): relational Test and Discover jobs are claimed here, never in the Platform API (a host with no platform connection string has no job store: the worker idles).
+        services.AddSingleton<RelationalJobWorker>();
+        services.AddHostedService<RelationalJobHostedService>();
+        services.AddHostedService<SpecImportHostedService>();
         services.AddHostedService<ArtifactPurgeHostedService>();
         services.AddHostedService<ArtifactStoreStatusLogger>();
 

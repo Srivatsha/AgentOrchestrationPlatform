@@ -22,6 +22,9 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
     /// <summary>The category.</summary>
     public const string Category = "credentials";
 
+    /// <summary>The category of the wizard fetch event (build-connection-wizard).</summary>
+    public const string ConnectorsCategory = "connectors";
+
     /// <summary>A connector credential was delivered to (or refused for) a connector call.</summary>
     public const string SecretDelivered = "runner.connector.secret-delivered";
 
@@ -33,7 +36,18 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
             Category,
             AuditAttributeSpec.Text("connectorId", 100, loggable: true),
             AuditAttributeSpec.Text("placement", 20, loggable: true),
-            AuditAttributeSpec.Identifier("connectionTestId", loggable: true)),
+            AuditAttributeSpec.Identifier("connectionTestId", loggable: true),
+            AuditAttributeSpec.Text("hostPolicy", 30, loggable: true),
+            AuditAttributeSpec.Text("host", 260, loggable: true)),
+        // build-connection-wizard (5.4, 7): a sample request or an import by URL finished in the Runner.
+        AuditEventTypeDefinition.Of(
+            ConnectorFetchAudit.EventType,
+            ConnectorsCategory,
+            AuditAttributeSpec.Text("kind", 20, loggable: true),
+            AuditAttributeSpec.Identifier("jobId", loggable: true),
+            AuditAttributeSpec.Text("host", 260, loggable: true),
+            AuditAttributeSpec.Integer("bytesRead", loggable: true),
+            AuditAttributeSpec.Flag("credentialUsed", loggable: true)),
     };
 }
 
@@ -43,18 +57,21 @@ public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
     private readonly IAuditWriter _writer;
     private readonly AuditCallerContextBuilder _contexts;
     private readonly string _clientId;
+    private readonly AuditEventTypeCatalog _catalog;
     private readonly ILogger<ConnectorSecretDeliveryAudit> _logger;
 
     /// <summary>Creates the helper.</summary>
     /// <param name="writer">The shared audit writer.</param>
     /// <param name="contexts">Builds the explicit caller context (no HTTP request exists in the worker).</param>
     /// <param name="serviceAuth">The Runner's service-auth settings (the registered client id).</param>
+    /// <param name="catalog">The audit event catalog, whose secret guard screens the destination text.</param>
     /// <param name="logger">Logs a failed best-effort write (event type and exception type only).</param>
-    public ConnectorSecretDeliveryAudit(IAuditWriter writer, AuditCallerContextBuilder contexts, IOptions<ServiceAuthOptions> serviceAuth, ILogger<ConnectorSecretDeliveryAudit> logger)
+    public ConnectorSecretDeliveryAudit(IAuditWriter writer, AuditCallerContextBuilder contexts, IOptions<ServiceAuthOptions> serviceAuth, AuditEventTypeCatalog catalog, ILogger<ConnectorSecretDeliveryAudit> logger)
     {
         _writer = writer;
         _contexts = contexts;
         _clientId = serviceAuth.Value.ClientId;
+        _catalog = catalog;
         _logger = logger;
     }
 
@@ -71,6 +88,17 @@ public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
         if (delivery.ConnectionTestId is { } testId)
         {
             attributes["connectionTestId"] = testId;
+        }
+
+        if (delivery.HostPolicy is { } hostPolicy)
+        {
+            attributes["hostPolicy"] = hostPolicy;
+        }
+
+        if (delivery.Host is { } host)
+        {
+            // The destination is a normalised host and port; if the audit secret guard would flag it, a fixed marker is recorded instead (the delivery is still audited).
+            attributes["host"] = _catalog.Guard.FindMatch(host) is not null ? "[withheld: secret-shaped]" : host;
         }
 
         var auditEvent = new AuditEvent

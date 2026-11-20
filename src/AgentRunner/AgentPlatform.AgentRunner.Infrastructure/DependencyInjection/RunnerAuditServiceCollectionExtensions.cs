@@ -9,6 +9,7 @@ using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.Audit.Domain;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 /// <summary>Registers the Runner's audit pieces.</summary>
 public static class RunnerAuditServiceCollectionExtensions
@@ -20,6 +21,20 @@ public static class RunnerAuditServiceCollectionExtensions
     {
         services.AddSingleton<IAuditEventTypeProvider, RunnerAuditEventTypes>();
         services.AddSingleton<IConnectorSecretDeliveryAudit, ConnectorSecretDeliveryAudit>();
+        services.AddSingleton<IConnectorFetchAudit, ConnectorFetchAudit>();
+
+        // build-connection-wizard part B: the relational login delivery event and the engine's own usage events go to the platform audit (the structured-log recorder stays as a forward target).
+        services.AddSingleton<IAuditEventTypeProvider, RelationalRunnerAuditEventTypes>();
+        services.TryAddSingleton<AgentPlatform.RelationalEngine.Infrastructure.Usage.LoggingRelationalUsageRecorder>();
+        services.AddSingleton(sp => new RelationalRunnerAudit(
+            sp.GetRequiredService<AgentPlatform.Audit.Application.IAuditWriter>(),
+            sp.GetRequiredService<AgentPlatform.Audit.Application.AuditCallerContextBuilder>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ServiceAuthOptions>>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RelationalRunnerAudit>>(),
+            sp.GetRequiredService<AgentPlatform.RelationalEngine.Infrastructure.Usage.LoggingRelationalUsageRecorder>()));
+        services.AddSingleton<IDatabaseLoginDeliveryAudit>(sp => sp.GetRequiredService<RelationalRunnerAudit>());
+        services.RemoveAll<AgentPlatform.RelationalEngine.Application.Usage.IRelationalUsageRecorder>();
+        services.AddSingleton<AgentPlatform.RelationalEngine.Application.Usage.IRelationalUsageRecorder>(sp => sp.GetRequiredService<RelationalRunnerAudit>());
         return services;
     }
 }

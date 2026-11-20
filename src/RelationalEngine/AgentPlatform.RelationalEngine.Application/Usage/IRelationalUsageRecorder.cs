@@ -28,8 +28,15 @@ public static class RelationalAuditActions
     /// <summary>A login source refused.</summary>
     public const string LoginRefused = "relational.login.refused";
 
-    /// <summary>The target policy refused a server or address.</summary>
+    /// <summary>The target policy refused a server or address, the target was one of the platform's own databases (S1), or a login was bound to another server (W32).</summary>
     public const string TargetRefused = "relational.target.refused";
+
+    /// <summary>Gets whether a failure code is a target refusal that belongs under <see cref="TargetRefused"/> in the audit trail (S1, W32).</summary>
+    /// <param name="code">A code from RelationalErrorCodes.</param>
+    /// <returns>True for TARGET_IS_PLATFORM, PLATFORM_IDENTITY_UNAVAILABLE, PLATFORM_IDENTITY_CHECK_FAILED and LOGIN_HOST_MISMATCH.</returns>
+    public static bool IsTargetRefusalCode(string code) =>
+        code is Domain.RelationalErrorCodes.TargetIsPlatform or Domain.RelationalErrorCodes.PlatformIdentityUnavailable
+            or Domain.RelationalErrorCodes.PlatformIdentityCheckFailed or Domain.RelationalErrorCodes.LoginHostMismatch;
 }
 
 /// <summary>One usage or audit record. Ids, counts and codes only; see the file header for what it never holds.</summary>

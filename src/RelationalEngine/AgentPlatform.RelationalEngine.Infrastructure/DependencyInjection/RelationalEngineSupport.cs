@@ -20,6 +20,14 @@ public sealed class NotConfiguredConnectionDetailsReader : IRelationalConnection
     public Task<ConnectionDetails?> FindAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken) => Task.FromResult<ConnectionDetails?>(null);
 }
 
+/// <summary>The default login target reader: knows no connection (a login source that needs it then refuses every job login).</summary>
+public sealed class NotConfiguredLoginTargetReader : IRelationalLoginTargetReader
+{
+    /// <inheritdoc/>
+    /// <remarks>Always returns null.</remarks>
+    public Task<RelationalLoginTarget?> FindAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken) => Task.FromResult<RelationalLoginTarget?>(null);
+}
+
 /// <summary>Stops the host at start when integrated security is enabled outside Development (R35).</summary>
 public sealed class RelationalEngineStartupCheck : IHostedService
 {

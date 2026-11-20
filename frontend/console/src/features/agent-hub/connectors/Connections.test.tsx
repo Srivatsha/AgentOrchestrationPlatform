@@ -61,12 +61,12 @@ describe('ConnectionsSection', () => {
   it('hides New connection from a viewer', async () => {
     mount(fakeConnectionsClient(), VIEW);
     await screen.findByText('Orders production');
-    expect(screen.queryByRole('button', { name: 'New connection' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New connection from a definition' })).not.toBeInTheDocument();
   });
 
   it('states the vault note and the scope name rule, and refuses a bad scope name before sending', async () => {
     const { client } = mount(fakeConnectionsClient(), MANAGE);
-    fireEvent.click(await screen.findByRole('button', { name: 'New connection' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New connection from a definition' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/The secret lives in the vault, never here. This only names the credential scope. Scope names are bound to your tenant./)).toBeInTheDocument();
     expect(within(dialog).getByText('Letters, digits and inner hyphens, 1 to 40 characters.')).toBeInTheDocument();
@@ -79,7 +79,7 @@ describe('ConnectionsSection', () => {
 
   it('creates a connection from a published definition, sending names only and the cap', async () => {
     const { client, onOpen } = mount(fakeConnectionsClient(), MANAGE);
-    fireEvent.click(await screen.findByRole('button', { name: 'New connection' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New connection from a definition' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog.querySelector('input[type="password"]')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create connection' }));
@@ -112,7 +112,7 @@ describe('ConnectionsSection', () => {
 
   it('refuses a cap above 1,000, a missing required parameter and a half-filled credential before sending', async () => {
     const { client } = mount(fakeConnectionsClient(), MANAGE);
-    fireEvent.click(await screen.findByRole('button', { name: 'New connection' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New connection from a definition' }));
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByRole('option', { name: 'Orders API (orders_api)' });
     fireEvent.change(within(dialog).getByLabelText('Definition'), { target: { value: DEF_ID } });

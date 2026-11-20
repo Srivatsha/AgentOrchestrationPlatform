@@ -1,22 +1,31 @@
 // File: ConnectionTestWorker.cs
-// The Runner side of "test connection" (build-connector-framework D11; controls C27, C28, C29). The Platform API only INSERTS a Pending row holding ids
-// (tenant, connection, revision, requester) and later reads the row; it never opens a socket to a data source. THIS worker, in the execution zone:
-//   1. sweeps: a Running claim older than 2 minutes becomes Expired; finished rows older than 30 days are deleted;
+// The Runner side of "test connection" (build-connector-framework D11; controls C27, C28, C29) and of the credentialed TEST REQUEST of the connection wizard
+// (build-connection-wizard, deliverable 7; threat model connection-wizard.md 5.3; controls W11 to W14). The Platform API only INSERTS a Pending row holding ids
+// (tenant, connection, revision, requester, kind, method, path) and later reads the row; it never opens a socket to a data source. THIS worker, in the execution zone:
+//   1. sweeps: a Running claim older than 2 minutes becomes Expired; finished rows older than 30 days are deleted; an expired row's request path is cleared;
 //   2. claims the oldest Pending row with UPDLOCK, READPAST (two Runner instances never claim the same row) and marks it Running;
-//   3. RELOADS everything from the ids and the claimed row's tenant (the connection and its revision; nothing in the row is trusted but the ids);
-//   4. runs the reachability probe (egress policy, DNS, TLS, one GET with redirects off, allowed ports only), authenticated with the connection's credential
-//      when its connector manifest declares one (build-connector-credentials part 3, below);
-//   5. writes only a generic result code, the HTTP status and the elapsed time (the columns of migration 0045 allow nothing else).
+//   3. RELOADS everything from the ids and the claimed row's tenant (the connection and its revision; nothing in the row is trusted but the ids, the kind, the method and the
+//      path, and the path is validated again here);
+//   4. sends ONE request: the base URL itself (reachability) or base URL plus the validated path (test request), GET or HEAD only, through the outbound rules, with EVERY
+//      redirect refused, authenticated with the connection's credential when its connector manifest declares one AND the allowed-hosts rule permits (below);
+//   5. writes only a generic result code, the HTTP status, the elapsed time, the credential mode and a bounded type-skeleton preview (the columns of migrations 0045 and 0053
+//      allow nothing else), and clears the request path.
 // A connection or revision that is archived, discarded or gone completes the row as Expired.
 //
-// Credentialed test (part 3). When the connector manifest's auth type is not "none" and the revision names a credential scope, the worker leases the
-// credential from the Credential Broker's RUN-LESS probe route (POST /credentials/probe: the claimed test id and nothing else; the Broker derives tenant, target
-// type and scope from the claimed row), applies it to the one GET by the placement code a real call uses, ALWAYS revokes the lease in a finally, and writes the
-// Runner-side delivery audit record (required) BEFORE anything is sent. The result stays one of the existing generic codes: OK, HTTP_STATUS 401/403 (the target
-// rejected the credential), the unreachable codes; any problem on the credential path (lease denied or failed, a placement this engine cannot apply such as
-// database-login, a missing secret field, an audit write that failed, an unreadable manifest) is the same generic CONNECT_FAILED with no status, with a reason
-// code only in the platform audit. No body, header, secret or exception text reaches the result, the logs or the row. A manifest with auth "none", or a revision
-// with no credential scope, is probed unauthenticated, exactly as before (a scope-less revision of a credentialed connector then shows the target's own 401).
+// Sample request (build-connection-wizard part A2, control W15): a row of Kind SampleRequest is the same one GET or HEAD under the same rules (Draft credential only on a listed host, every redirect
+// refused), and the probe also builds a PROPOSAL of an operation (method, path template, parameter names and types, a schema of types: SampleRequestProposalBuilder; no value of the URL or the
+// response) which is written to ProposalJson with the other result columns. The request path is cleared with the row, and runner.connector.fetch-completed records the finished fetch (host only).
+//
+// Credentialed test. When the connector manifest's auth type is not "none" and the revision names a credential scope, the worker FIRST asks the allowed-hosts policy about the
+// FINAL URL's host (purpose ConnectionTest, state from the revision: Draft or Active). Allowed (a listed host, or an Active revision on a scope with no list), it leases the
+// credential from the Credential Broker's RUN-LESS probe route (POST /credentials/probe: the claimed test id and nothing else; the Broker derives tenant, scope, revision state
+// AND the host from the claimed row and decides again), applies it to the one request by the placement code a real call uses, binds it to the host (the connect callback
+// asserts it), ALWAYS revokes the lease in a finally, and writes the Runner-side delivery audit record (required) BEFORE anything is sent. Refused (an unlisted host, a Draft on a
+// scope with no list, an unreadable list), it sends the request WITHOUT the credential, records CredentialMode HostNotAllowed (or NoAllowedHosts for a Draft on an unbound scope)
+// and writes the required delivery audit with Outcome Error and the refusal code; the Console then shows "This host is not allowed for credential <scope>; ask an Admin to allow it."
+// Any other problem on the credential path (lease denied or failed, a placement this engine cannot apply such as database-login, a missing secret field, an audit write that failed,
+// an unreadable manifest) is the generic CONNECT_FAILED with no status and CredentialMode CredentialFailed, with a reason code only in the platform audit. No body, header, secret,
+// Location value or exception text reaches the result, the logs or the row.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentRunner.Application.Interfaces;
@@ -28,6 +37,7 @@ using AgentPlatform.AgentToolkit.Application.Definitions;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using AgentPlatform.AgentToolkit.Infrastructure.ExternalServices;
 using AgentPlatform.Coordination.Infrastructure;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -45,16 +55,20 @@ public sealed class ConnectionTestWorker
     private readonly ConnectorManifestValidator? _validator;
     private readonly IProbeCredentialBrokerClient? _probeLeases;
     private readonly IConnectorSecretDeliveryAudit? _audit;
+    private readonly ICredentialHostPolicy? _hostPolicy;
+    private readonly IConnectorFetchAudit? _fetchAudit;
     private readonly string _instance = "runner-" + Environment.MachineName + "-" + Guid.NewGuid().ToString("N")[..8];
 
     /// <summary>Creates the worker.</summary>
     /// <param name="connectionString">The platform database connection string.</param>
     /// <param name="connections">Reads connections and revisions by id and tenant.</param>
-    /// <param name="probe">The reachability probe.</param>
+    /// <param name="probe">The probe (reachability and test request).</param>
     /// <param name="logger">Logger (ids and codes only).</param>
     /// <param name="validator">Validates the connector manifest to read its auth block. Null (with <paramref name="probeLeases"/>) means no credential wiring: every probe is unauthenticated.</param>
     /// <param name="probeLeases">Leases and revokes the run-less probe credential at the Broker. Null means no credential wiring.</param>
     /// <param name="audit">Records the delivery of the credential (required write). Null with a credentialed manifest means the probe fails closed (CONNECT_FAILED).</param>
+    /// <param name="hostPolicy">The allowed-hosts policy. Null with a credentialed manifest and scope means the host is refused (the test runs without the credential): a credential is never leased without a host decision.</param>
+    /// <param name="fetchAudit">Records the finished sample request in the platform audit (runner.connector.fetch-completed). Null skips it.</param>
     public ConnectionTestWorker(
         string connectionString,
         IConnectionStore connections,
@@ -62,8 +76,11 @@ public sealed class ConnectionTestWorker
         ILogger<ConnectionTestWorker> logger,
         ConnectorManifestValidator? validator = null,
         IProbeCredentialBrokerClient? probeLeases = null,
-        IConnectorSecretDeliveryAudit? audit = null)
+        IConnectorSecretDeliveryAudit? audit = null,
+        ICredentialHostPolicy? hostPolicy = null,
+        IConnectorFetchAudit? fetchAudit = null)
     {
+        _fetchAudit = fetchAudit;
         _connectionString = connectionString;
         _connections = connections;
         _probe = probe;
@@ -71,6 +88,7 @@ public sealed class ConnectionTestWorker
         _validator = validator;
         _probeLeases = probeLeases;
         _audit = audit;
+        _hostPolicy = hostPolicy;
     }
 
     /// <summary>The identifier this instance writes to ClaimedBy.</summary>
@@ -92,14 +110,24 @@ public sealed class ConnectionTestWorker
         return done;
     }
 
-    /// <summary>One claimed test: ids only.</summary>
+    /// <summary>One claimed test: ids, the kind, the method and the (not yet trusted) request path.</summary>
     /// <param name="TestId">The test.</param>
     /// <param name="TenantId">The row's tenant.</param>
     /// <param name="ConnectionId">The connection.</param>
     /// <param name="RevisionId">The revision to test.</param>
-    public sealed record Claim(Guid TestId, Guid TenantId, Guid ConnectionId, Guid RevisionId);
+    /// <param name="Kind">Reachability, TestRequest or SampleRequest.</param>
+    /// <param name="Method">GET or HEAD, or null.</param>
+    /// <param name="Path">The request path and query for a test request; validated again before use.</param>
+    public sealed record Claim(Guid TestId, Guid TenantId, Guid ConnectionId, Guid RevisionId, string Kind = "Reachability", string? Method = null, string? Path = null);
 
-    /// <summary>Expires stale claims and deletes old finished rows (C29).</summary>
+    /// <summary>The finished test: the generic probe result, what was done about the credential, and the preview.</summary>
+    /// <param name="Result">Code, status and elapsed time.</param>
+    /// <param name="CredentialMode">NotNeeded, Used, NoScope, HostNotAllowed, NoAllowedHosts or CredentialFailed.</param>
+    /// <param name="PreviewJson">The type-skeleton preview, or null.</param>
+    /// <param name="ProposalJson">The operation proposal of a sample request, or null.</param>
+    private sealed record TestOutcome(ProbeResult Result, string CredentialMode, string? PreviewJson = null, string? ProposalJson = null, int BytesRead = 0);
+
+    /// <summary>Expires stale claims and deletes old finished rows (C29); an expired row's request path is cleared.</summary>
     /// <param name="cancellationToken">Cancellation.</param>
     public async Task SweepAsync(CancellationToken cancellationToken)
     {
@@ -107,7 +135,7 @@ public sealed class ConnectionTestWorker
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = @"
-UPDATE connectors.ConnectionTests SET Status = N'Expired', CompletedAt = SYSUTCDATETIME()
+UPDATE connectors.ConnectionTests SET Status = N'Expired', CompletedAt = SYSUTCDATETIME(), RequestPath = NULL
 WHERE Status = N'Running' AND ClaimedAt < DATEADD(MINUTE, -2, SYSUTCDATETIME());
 DELETE FROM connectors.ConnectionTests WHERE Status IN (N'Completed', N'Expired') AND RequestedAt < DATEADD(DAY, -30, SYSUTCDATETIME());";
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -124,25 +152,27 @@ DELETE FROM connectors.ConnectionTests WHERE Status IN (N'Completed', N'Expired'
         await using var command = connection.CreateCommand();
         command.CommandText = @"
 ;WITH next AS (
-    SELECT TOP (1) TestId, TenantId, ConnectionId, RevisionId, Status, ClaimedAt, ClaimedBy
+    SELECT TOP (1) TestId, TenantId, ConnectionId, RevisionId, Status, ClaimedAt, ClaimedBy, Kind, RequestMethod, RequestPath
     FROM connectors.ConnectionTests WITH (UPDLOCK, READPAST, ROWLOCK)
     WHERE Status = N'Pending' AND (@Only IS NULL OR TenantId = @Only) ORDER BY RequestedAt)
 UPDATE next SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = @Who
-OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId;";
+OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId, inserted.Kind, inserted.RequestMethod, inserted.RequestPath;";
         command.Parameters.AddWithValue("@Who", _instance);
         command.Parameters.AddWithValue("@Only", (object?)onlyTenantId ?? DBNull.Value);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? new Claim(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3)) : null;
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new Claim(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6))
+            : null;
     }
 
-    /// <summary>Reloads the connection and revision from the ids, probes, and writes the generic result.</summary>
-    /// <param name="claim">The claimed row's ids.</param>
+    /// <summary>Reloads the connection and revision from the ids, runs the one request, and writes the generic result.</summary>
+    /// <param name="claim">The claimed row's ids, kind, method and path.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <remarks>
     /// Steps:
     /// 1. Load the connection by id AND the row's tenant; an archived or missing connection, or a revision that is not Draft or Active, expires the test.
-    /// 2. Probe the revision's base URL (the Runner's own copy of the row, never text from the request), with the leased credential when the manifest needs one.
-    /// 3. Write Completed with only the result code, the HTTP status and the elapsed milliseconds.
+    /// 2. Run the test (see <see cref="RunTestAsync"/>): the target, the credential decision, the one request.
+    /// 3. Write Completed with only the result code, the HTTP status, the elapsed milliseconds, the credential mode and the preview, and clear the request path.
     /// </remarks>
     public async Task CompleteAsync(Claim claim, CancellationToken cancellationToken)
     {
@@ -154,53 +184,81 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
             return;
         }
 
-        ProbeResult result;
+        TestOutcome outcome;
         try
         {
-            result = await ProbeWithCredentialAsync(claim, detail, revision, cancellationToken).ConfigureAwait(false);
+            outcome = await RunTestAsync(claim, detail, revision, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Type only: the exception of a credentialed probe could carry request text, so nothing but its type is logged.
             _logger.LogWarning("Connection test {TestId} failed unexpectedly ({FailureType}).", claim.TestId, ex.GetType().Name);
-            result = new ProbeResult("CONNECT_FAILED", null, 0);
+            outcome = new TestOutcome(CredentialPathFailed(), "CredentialFailed");
         }
 
-        _logger.LogInformation("Connection test {TestId} finished with {Code}.", claim.TestId, result.ResultCode);
-        await WriteAsync(claim.TestId, result, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Connection test {TestId} finished with {Code} (credential mode {Mode}).", claim.TestId, outcome.Result.ResultCode, outcome.CredentialMode);
+        await WriteAsync(claim.TestId, outcome, cancellationToken).ConfigureAwait(false);
+        if (_fetchAudit is not null && string.Equals(claim.Kind, "SampleRequest", StringComparison.Ordinal))
+        {
+            // build-connection-wizard: the sample request is an outbound fetch made for the wizard; record it (host only, result code, bytes, whether a credential was attached).
+            var host = Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value?.Display : null;
+            await _fetchAudit.RecordAsync(new ConnectorFetchCompleted(claim.TenantId, "SampleRequest", claim.TestId, host, outcome.Result.ResultCode, outcome.BytesRead, string.Equals(outcome.CredentialMode, "Used", StringComparison.Ordinal)), cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The generic result of any problem on the credential path (no status, no text).</summary>
     private static ProbeResult CredentialPathFailed() => new("CONNECT_FAILED", null, 0);
 
-    /// <summary>Probes the revision, leasing the credential first when the connector manifest asks for one.</summary>
-    /// <param name="claim">The claimed test (ids only).</param>
+    /// <summary>Runs the one request of a claimed test: builds and validates the target, decides about the credential, sends.</summary>
+    /// <param name="claim">The claimed test.</param>
     /// <param name="detail">The reloaded connection.</param>
     /// <param name="revision">The reloaded revision.</param>
     /// <param name="cancellationToken">Cancellation of the worker.</param>
-    /// <returns>The generic result.</returns>
+    /// <returns>The outcome.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. No credential wiring (no validator or probe client): the unauthenticated probe of before.
-    /// 2. Read the connection's connector manifest (the newest non-archived version of its definition), validate it, and take its auth block. An unreadable
-    ///    manifest fails closed (the credential is never silently dropped). Auth type none, a revision without a credential scope, or a revision that is not Active (a Draft has had no maker-checker review, CC-F02): unauthenticated probe, no lease requested.
-    /// 3. A placement this engine cannot apply (database-login) is refused before any lease: audited (best effort), CONNECT_FAILED.
-    /// 4. Lease the probe credential for the claimed test inside a ServiceCallScope for the row's tenant. A denial or failure is audited and is CONNECT_FAILED.
-    /// 5. From here the lease is revoked in a finally on every path. Build the credential for the placement (the revealed field copy is cleared at once);
-    ///    a missing field is audited and CONNECT_FAILED. Write the delivery audit with required = true BEFORE the request: a failed write sends nothing.
-    /// 6. Probe with the credential and return its generic result.
+    /// 1. Target: the base URL for a reachability test; for a test request the base URL plus the path, which must pass the test path rule AGAIN here and stay under the base URL
+    ///    (origin and base path); GET or HEAD only. Anything else is CONNECT_FAILED with nothing sent.
+    /// 2. No credential wiring (no validator or probe client): the unauthenticated request.
+    /// 3. Read and validate the connection's connector manifest (an unreadable one fails closed). Auth type none: unauthenticated (NotNeeded). No credential scope on the revision: unauthenticated (NoScope).
+    /// 4. A placement this engine cannot apply (database-login) is refused before any lease: audited, CredentialFailed. No audit sink: fail closed.
+    /// 5. Allowed hosts: ask the policy about the final URL's host. A refusal sends the request WITHOUT the credential (HostNotAllowed, or NoAllowedHosts for a Draft on an unbound scope) after
+    ///    the required delivery audit (Outcome Error and the reason code).
+    /// 6. Allowed: lease the probe credential, build it for the placement (the revealed copy is cleared at once), write the required delivery audit BEFORE the request, send with the
+    ///    credential bound to the host, and revoke the lease in a finally on every path.
     /// </remarks>
-    private async Task<ProbeResult> ProbeWithCredentialAsync(Claim claim, ConnectionDetail detail, ConnectionRevisionRecord revision, CancellationToken cancellationToken)
+    private async Task<TestOutcome> RunTestAsync(Claim claim, ConnectionDetail detail, ConnectionRevisionRecord revision, CancellationToken cancellationToken)
     {
+        var readPreview = !string.Equals(claim.Kind, "Reachability", StringComparison.Ordinal);
+        var method = string.Equals(claim.Method, "HEAD", StringComparison.Ordinal) ? HttpMethod.Head : HttpMethod.Get;
+        string finalUrl;
+        if (!readPreview)
+        {
+            finalUrl = revision.BaseUrl;
+        }
+        else
+        {
+            if ((claim.Method is not null && claim.Method is not ("GET" or "HEAD")) || TestRequestPathRule.Check(claim.Path) is not null)
+            {
+                return new TestOutcome(CredentialPathFailed(), "NotNeeded");
+            }
+
+            finalUrl = revision.BaseUrl.TrimEnd('/') + claim.Path;
+            if (DefinitionRequestBuilder.OriginCheck(revision.BaseUrl, finalUrl) is not null)
+            {
+                return new TestOutcome(CredentialPathFailed(), "NotNeeded");
+            }
+        }
+
         if (_validator is null || _probeLeases is null)
         {
-            return await _probe.ProbeAsync(revision.BaseUrl, cancellationToken).ConfigureAwait(false);
+            return await SendAsync(claim, revision, finalUrl, method, null, readPreview, "NotNeeded", cancellationToken).ConfigureAwait(false);
         }
 
         var version = await _connections.FindSchemaVersionAsync(claim.TenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
         if (version is null)
         {
-            return CredentialPathFailed();
+            return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
         }
 
         var registered = new RegisteredEngines(new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
@@ -211,28 +269,76 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         if (!validation.IsValid || validation.Manifest is null)
         {
             _logger.LogWarning("Connection test {TestId}: the connector manifest could not be read; the test fails closed.", claim.TestId);
-            return CredentialPathFailed();
+            return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
         }
 
         var auth = validation.Manifest.Auth;
-        // CC-F02: a credential is leased only for an ACTIVE (published, maker-checked) revision. A Draft is probed without one: the target's own 401 shows as HTTP_STATUS 401.
-        if (string.Equals(auth.Type, "none", StringComparison.Ordinal) || revision.CredentialTargetType is null || revision.CredentialScopeName is null
-            || !string.Equals(revision.Status, "Active", StringComparison.Ordinal))
+        // WA-F05: the Runner repeats the Platform API's path rule INCLUDING the credential parameter name (an apiKey in the query), before any credential can be leased.
+        if (readPreview && TestRequestPathRule.Check(claim.Path, string.Equals(auth.PlacementIn, "query", StringComparison.Ordinal) ? auth.PlacementName : null) is not null)
         {
-            return await _probe.ProbeAsync(revision.BaseUrl, cancellationToken).ConfigureAwait(false);
+            return new TestOutcome(CredentialPathFailed(), "NotNeeded");
+        }
+
+        if (string.Equals(auth.Type, "none", StringComparison.Ordinal))
+        {
+            return await SendAsync(claim, revision, finalUrl, method, null, readPreview, "NotNeeded", cancellationToken).ConfigureAwait(false);
+        }
+
+        if (revision.CredentialTargetType is null || revision.CredentialScopeName is null)
+        {
+            // A scope-less revision of a credentialed connector shows the target's own 401: the test says so (NoScope).
+            return await SendAsync(claim, revision, finalUrl, method, null, readPreview, "NoScope", cancellationToken).ConfigureAwait(false);
         }
 
         var placement = auth.PlacementIn ?? auth.Type;
         if (!ConnectorCredential.IsSupported(auth))
         {
-            await RecordDeliveryAsync(claim, detail, revision, null, false, "PlacementUnsupported", placement, required: false, cancellationToken).ConfigureAwait(false);
-            return CredentialPathFailed();
+            await RecordDeliveryAsync(claim, detail, revision, null, false, "PlacementUnsupported", placement, required: false, null, null, cancellationToken).ConfigureAwait(false);
+            return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
         }
 
         if (_audit is null)
         {
             _logger.LogError("Connection test {TestId}: no audit sink is configured for credential delivery; the test fails closed.", claim.TestId);
-            return CredentialPathFailed();
+            return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
+        }
+
+        // Allowed hosts (W12): decided on the FINAL URL's host BEFORE any lease. No policy is a refusal (ListUnavailable), never an allow.
+        var uri = new Uri(finalUrl);
+        var host = CredentialHostNormalizer.FromUrl(uri).Value;
+        // WA-F10: every known kind is mapped explicitly; an unknown kind is refused (no credential), never treated as a reachability test.
+        CredentialHostPurpose? purpose = claim.Kind switch
+        {
+            "Reachability" => CredentialHostPurpose.ConnectionTest,
+            "SampleRequest" => CredentialHostPurpose.SampleRequest,
+            "TestRequest" => CredentialHostPurpose.TestRequest,
+            _ => null,
+        };
+        var decision = host is null || purpose is null
+            ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
+            : _hostPolicy is null
+                ? CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable)
+                : await _hostPolicy.EvaluateAsync(
+                    new CredentialHostQuery(
+                        claim.TenantId, revision.CredentialTargetType, revision.CredentialScopeName, host,
+                        string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft,
+                        // WA-F02: SampleRequest and TestRequest never get a credential from an unbound scope, even on an Active revision; only Reachability keeps the legacy no-list behaviour.
+                        purpose!.Value),
+                    cancellationToken).ConfigureAwait(false);
+        if (!decision.MayDeliver)
+        {
+            var mode = decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts" : "HostNotAllowed";
+            try
+            {
+                await RecordDeliveryAsync(claim, detail, revision, null, false, decision.ReasonCode ?? "HostNotListed", placement, required: true, "Refused", host?.Display, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError("Connection test {TestId}: the refused-delivery audit record could not be written ({FailureType}); nothing was sent.", claim.TestId, ex.GetType().Name);
+                return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
+            }
+
+            return await SendAsync(claim, revision, finalUrl, method, null, readPreview, mode, cancellationToken).ConfigureAwait(false);
         }
 
         ProbeCredentialLease lease;
@@ -244,8 +350,8 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning("Connection test {TestId}: the probe credential could not be leased ({FailureType}).", claim.TestId, ex.GetType().Name);
-            await RecordDeliveryAsync(claim, detail, revision, null, false, ex is CredentialCheckoutDeniedException ? "LeaseDenied" : "LeaseFailed", placement, required: false, cancellationToken).ConfigureAwait(false);
-            return CredentialPathFailed();
+            await RecordDeliveryAsync(claim, detail, revision, null, false, ex is CredentialCheckoutDeniedException ? "LeaseDenied" : "LeaseFailed", placement, required: false, decision.HostPolicy, host?.Display, cancellationToken).ConfigureAwait(false);
+            return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
         }
 
         try
@@ -253,8 +359,8 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
             var fields = lease.Secret?.Reveal();
             if (fields is null || fields.Count == 0)
             {
-                await RecordDeliveryAsync(claim, detail, revision, lease.LeaseId, false, "NoSecretDelivered", placement, required: false, cancellationToken).ConfigureAwait(false);
-                return CredentialPathFailed();
+                await RecordDeliveryAsync(claim, detail, revision, lease.LeaseId, false, "NoSecretDelivered", placement, required: false, decision.HostPolicy, host?.Display, cancellationToken).ConfigureAwait(false);
+                return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
             }
 
             ConnectorCredentialResult created;
@@ -269,23 +375,21 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
 
             if (!created.IsOk || created.Credential is null)
             {
-                await RecordDeliveryAsync(claim, detail, revision, lease.LeaseId, false, "SecretFieldMissing", placement, required: false, cancellationToken).ConfigureAwait(false);
-                return CredentialPathFailed();
+                await RecordDeliveryAsync(claim, detail, revision, lease.LeaseId, false, "SecretFieldMissing", placement, required: false, decision.HostPolicy, host?.Display, cancellationToken).ConfigureAwait(false);
+                return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
             }
 
             try
             {
-                await RecordDeliveryAsync(claim, detail, revision, lease.LeaseId, true, null, placement, required: true, cancellationToken).ConfigureAwait(false);
+                await RecordDeliveryAsync(claim, detail, revision, lease.LeaseId, true, null, placement, required: true, decision.HostPolicy, host?.Display, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError("Connection test {TestId}: the credential delivery audit record could not be written ({FailureType}); nothing was sent.", claim.TestId, ex.GetType().Name);
-                return CredentialPathFailed();
+                return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
             }
 
-            // The probe's answer is a code, the status number and the elapsed time: it carries no text, so there is nothing for the SecretScrubber to clean;
-            // the credential's exact values are never put in a message here (see ScrubValues for the engines that return text).
-            return await _probe.ProbeAsync(revision.BaseUrl, cancellationToken, created.Credential).ConfigureAwait(false);
+            return await SendAsync(claim, revision, finalUrl, method, created.Credential, readPreview, "Used", cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -303,39 +407,60 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         }
     }
 
-    /// <summary>Writes the Runner-side delivery audit record of the probe (ids, names and placement only; never a value).</summary>
+    /// <summary>Sends the one request and wraps the answer with the credential mode.</summary>
+    private async Task<TestOutcome> SendAsync(Claim claim, ConnectionRevisionRecord revision, string finalUrl, HttpMethod method, ConnectorCredential? credential, bool readPreview, string mode, CancellationToken cancellationToken)
+    {
+        // A sample request also asks for the operation proposal (structure only, built inside the probe); the path it sees is the validated one RELATIVE to the base URL.
+        var samplePath = string.Equals(claim.Kind, "SampleRequest", StringComparison.Ordinal) ? claim.Path : null;
+        var outcome = await _probe.SendAsync(new ProbeSend(revision.BaseUrl, finalUrl, method, credential, readPreview, samplePath), cancellationToken).ConfigureAwait(false);
+        return new TestOutcome(outcome.Result, mode, outcome.PreviewJson, outcome.ProposalJson, outcome.BytesRead);
+    }
+
+    /// <summary>Writes the Runner-side delivery audit record of the test (ids, names, the placement and the normalised destination only; never a value).</summary>
     /// <param name="claim">The claimed test.</param>
     /// <param name="detail">The connection.</param>
     /// <param name="revision">The revision (its scope name is the label).</param>
     /// <param name="leaseId">The lease id, when one was obtained.</param>
-    /// <param name="delivered">True when the credential was applied to the probe.</param>
-    /// <param name="reason">The fixed reason code of a failed delivery.</param>
+    /// <param name="delivered">True when the credential was applied to the request.</param>
+    /// <param name="reason">The fixed reason code of a failed or refused delivery.</param>
     /// <param name="placement">The placement label.</param>
     /// <param name="required">True: a failed write throws.</param>
+    /// <param name="hostPolicy">Listed, NoListLegacyAllow or Refused.</param>
+    /// <param name="host">The normalised destination, or null.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    private Task RecordDeliveryAsync(Claim claim, ConnectionDetail detail, ConnectionRevisionRecord revision, Guid? leaseId, bool delivered, string? reason, string placement, bool required, CancellationToken cancellationToken) =>
+    private Task RecordDeliveryAsync(Claim claim, ConnectionDetail detail, ConnectionRevisionRecord revision, Guid? leaseId, bool delivered, string? reason, string placement, bool required, string? hostPolicy, string? host, CancellationToken cancellationToken) =>
         _audit is null
             ? Task.CompletedTask
             : _audit.RecordAsync(
                 new ConnectorSecretDelivery(
-                    claim.TenantId, null, "connection-test", "connection:" + detail.Connection.ConnectionId.ToString("D"), "http-api", revision.CredentialScopeName ?? "none", leaseId, delivered, reason, placement, claim.TestId),
+                    claim.TenantId, null, "connection-test", "connection:" + detail.Connection.ConnectionId.ToString("D"), "http-api", revision.CredentialScopeName ?? "none", leaseId, delivered, reason, placement, claim.TestId, hostPolicy, host),
                 required,
                 cancellationToken);
 
-    private async Task WriteAsync(Guid testId, ProbeResult? result, CancellationToken cancellationToken)
+    /// <summary>Writes the end of a test row.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. With no outcome the Running row becomes Expired.
+    /// 2. With an outcome it becomes Completed with the result code, status, elapsed time, credential mode, response preview and proposal; the request path is cleared either way.
+    /// 3. Only a row that is still Running is touched.
+    /// </remarks>
+    private async Task WriteAsync(Guid testId, TestOutcome? outcome, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = result is null
-            ? "UPDATE connectors.ConnectionTests SET Status = N'Expired', CompletedAt = SYSUTCDATETIME() WHERE TestId = @I AND Status = N'Running';"
-            : "UPDATE connectors.ConnectionTests SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), ResultCode = @C, HttpStatus = @S, ElapsedMs = @E WHERE TestId = @I AND Status = N'Running';";
+        command.CommandText = outcome is null
+            ? "UPDATE connectors.ConnectionTests SET Status = N'Expired', CompletedAt = SYSUTCDATETIME(), RequestPath = NULL WHERE TestId = @I AND Status = N'Running';"
+            : "UPDATE connectors.ConnectionTests SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), ResultCode = @C, HttpStatus = @S, ElapsedMs = @E, CredentialMode = @M, PreviewJson = @P, ProposalJson = @PR, RequestPath = NULL WHERE TestId = @I AND Status = N'Running';";
         command.Parameters.AddWithValue("@I", testId);
-        if (result is not null)
+        if (outcome is not null)
         {
-            command.Parameters.AddWithValue("@C", result.ResultCode);
-            command.Parameters.AddWithValue("@S", (object?)result.HttpStatus ?? DBNull.Value);
-            command.Parameters.AddWithValue("@E", result.ElapsedMs);
+            command.Parameters.AddWithValue("@C", outcome.Result.ResultCode);
+            command.Parameters.AddWithValue("@S", (object?)outcome.Result.HttpStatus ?? DBNull.Value);
+            command.Parameters.AddWithValue("@E", outcome.Result.ElapsedMs);
+            command.Parameters.AddWithValue("@M", outcome.CredentialMode);
+            command.Parameters.AddWithValue("@P", (object?)outcome.PreviewJson ?? DBNull.Value);
+            command.Parameters.AddWithValue("@PR", (object?)outcome.ProposalJson ?? DBNull.Value);
         }
 
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

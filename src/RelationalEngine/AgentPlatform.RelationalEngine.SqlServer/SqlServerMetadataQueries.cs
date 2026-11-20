@@ -9,7 +9,7 @@ namespace AgentPlatform.RelationalEngine.SqlServer;
 /// <summary>The constant statements.</summary>
 internal static class SqlServerMetadataQueries
 {
-    /// <summary>The live columns of one declared object (R8 schema-drift check and R17 describe): name, type name, nullability, in column order. Filtered by bound schema and name and by OBJECT_ID of the bound quoted two-part name; tables and views only.</summary>
+    /// <summary>The live columns of one declared object (R8 schema-drift check and R17 describe): name, type name, nullability, in column order. Filtered by bound schema and name and by OBJECT_ID of the bound quoted two-part name; tables and views only. S2 runtime backstop (W36): a Microsoft-shipped or system-schema object yields no rows, so a declared system object is SCHEMA_DRIFT and nothing is read.</summary>
     public const string ObjectColumns = @"
 SELECT c.name, ty.name AS type_name, c.is_nullable
 FROM sys.objects o
@@ -17,6 +17,7 @@ JOIN sys.schemas s ON s.schema_id = o.schema_id
 JOIN sys.columns c ON c.object_id = o.object_id
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id
 WHERE o.object_id = OBJECT_ID(@twoPartName) AND s.name = @schema AND o.name = @object AND o.type IN ('U', 'V')
+  AND o.object_id > 0 AND o.is_ms_shipped = 0 AND s.name NOT IN (N'sys', N'INFORMATION_SCHEMA')
 ORDER BY c.column_id;";
 
     /// <summary>Introspection: tables and views the login can see, with their readable-or-not columns and a primary-key flag, bounded by a bound TOP and ordered for stable output. Metadata views only; system schemas excluded.</summary>
@@ -40,6 +41,13 @@ LEFT JOIN (
     WHERE i.is_primary_key = 1
 ) pk ON pk.object_id = c.object_id AND pk.column_id = c.column_id
 ORDER BY objs.schema_name, objs.object_name, c.column_id;";
+
+    /// <summary>The fixed post-login identity query of the platform-database guard (S1, W35). Engine-authored constant, run before anything else on a new connection; it names no caller text. SERVERPROPERTY needs no permission and a login always sees its current database's sys.databases row.</summary>
+    public const string PlatformIdentity = @"
+SELECT CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')) AS MachineName,
+       CONVERT(nvarchar(128), ISNULL(SERVERPROPERTY('InstanceName'), N'MSSQLSERVER')) AS InstanceName,
+       d.service_broker_guid AS DatabaseGuid, d.group_database_id AS GroupDatabaseId, DB_NAME() AS DatabaseName
+FROM sys.databases AS d WHERE d.database_id = DB_ID();";
 
     /// <summary>Write-right detection (R41): role membership, database-wide permission checks, a COUNT of objects with object-level write permission, the server-level CONTROL check and a COUNT of other user databases the login can reach. Returns numbers only, never object names; attempts and creates nothing.</summary>
     public const string WriteRights = @"

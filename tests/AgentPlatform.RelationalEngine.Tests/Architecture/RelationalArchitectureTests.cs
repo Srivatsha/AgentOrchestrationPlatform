@@ -121,7 +121,10 @@ public sealed class RelationalArchitectureTests
         }
 
         Assert.True(seen.Count > 10, "the graph walk found " + seen.Count + " projects");
-        Assert.DoesNotContain(seen, n => n.StartsWith(Engine, StringComparison.Ordinal));
+        // build-connection-wizard part B (W38): the Platform API references the engine's PURE projects (Application: validators and form; Domain: target policy) and never the SqlServer
+        // adapter, the Infrastructure composition or the SQL driver through them (R40). The Platform API cannot connect to a customer database.
+        Assert.DoesNotContain(seen, n => n.StartsWith(Engine, StringComparison.Ordinal) && n != Engine + ".Application" && n != Engine + ".Domain");
+        Assert.DoesNotContain(seen, n => n == Engine + ".SqlServer" || n == Engine + ".Infrastructure");
         Assert.DoesNotContain(seen, n => n == "AgentPlatform.AgentRunner.Infrastructure" || n == "AgentPlatform.AgentRunner.Worker");
     }
 

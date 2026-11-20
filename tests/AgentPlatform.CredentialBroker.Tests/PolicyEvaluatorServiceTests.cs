@@ -61,7 +61,17 @@ public sealed class PolicyEvaluatorServiceTests
     /// <param name="quotaReader">The fake tenant-quota reader.</param>
     private static PolicyEvaluatorService BuildEvaluator(
         FakeRunHistoryReader runReader, FakeCredentialScopeAuthorizationReader scopeReader, FakeTenantCredentialQuotaReader quotaReader) =>
-        new(runReader, scopeReader, quotaReader, TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
+        BuildEvaluator(runReader, scopeReader, quotaReader, new FakeHostPolicy(), new FakeRunLeaseConnectionReader());
+
+    /// <summary>Builds a <see cref="PolicyEvaluatorService"/> with explicit host-binding fakes (an unbound scope behaves as before allowed hosts existed).</summary>
+    /// <param name="runReader">The fake run-history reader.</param>
+    /// <param name="scopeReader">The fake scope-authorization reader.</param>
+    /// <param name="quotaReader">The fake tenant-quota reader.</param>
+    /// <param name="hosts">The fake host policy and binding reader.</param>
+    /// <param name="connections">The fake connection reader.</param>
+    private static PolicyEvaluatorService BuildEvaluator(
+        FakeRunHistoryReader runReader, FakeCredentialScopeAuthorizationReader scopeReader, FakeTenantCredentialQuotaReader quotaReader, FakeHostPolicy hosts, FakeRunLeaseConnectionReader connections) =>
+        new(runReader, scopeReader, quotaReader, hosts, hosts, connections, TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
 
     /// <summary>Deny reason 1a: the RunId does not correspond to any known run at all (distinct from "found but not Running").</summary>
     [Fact]

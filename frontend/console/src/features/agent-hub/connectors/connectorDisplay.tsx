@@ -17,6 +17,9 @@ import { describeCatalogFailure, type CatalogFailure } from '../publishErrors';
 /** The sentence shown when the author tries to publish or activate their own work. */
 export const MAKER_CHECKER_MESSAGE = 'Another person with publish rights must publish this version.';
 
+/** The sentence shown when a legacy definition screen tries to change a definition the connection wizard owns (409 USE_CONNECTION_WIZARD). */
+export const USE_CONNECTION_WIZARD_MESSAGE = "This definition belongs to a connection, so it cannot be changed here. Change it in that connection's wizard, or read it on the connection's Advanced tab.";
+
 /** The same rule for a connection revision. */
 export const MAKER_CHECKER_REVISION_MESSAGE = 'Another person with publish rights must activate this revision.';
 
@@ -102,6 +105,26 @@ export interface FrameworkFailure extends CatalogFailure {
   readonly problems: readonly { path: string; message: string }[];
 }
 
+/** Plain wording of the stable validation codes of the SQL Server wizard (a code the map does not know keeps the server's own text). */
+export const RELATIONAL_CODE_WORDS: Record<string, string> = {
+  SERVER_INVALID: 'The server name is not valid. Use a host name or IP address with no path, port or credentials in it.',
+  DATABASE_INVALID: 'The database name is not valid.',
+  PORT_INVALID: 'The port must be a whole number from 1 to 65535.',
+  ENCRYPT_MODE_INVALID: 'Choose Mandatory or Strict encryption (Optional is allowed in Development only).',
+  COST_GUARD_INVALID: 'The query cost limit must be Default, Custom or Off.',
+  COST_GUARD_LIMIT_INVALID: 'A custom cost limit must be a whole number from 1 to 10,000; Default and Off carry none.',
+  LITERAL_SECRET: 'A password or key was found in the details. Never type a secret here: pick the login by name; its password stays in the vault.',
+  SERVER_NOT_ALLOWED: "This server is not on the platform's allowed server list. Ask an administrator to allow it.",
+  TLS_NOT_ALLOWED: 'This encryption setting is not allowed here. Use Mandatory or Strict encryption.',
+  DISCOVERY_REQUIRED: 'Choose at least one table or view in Discover before submitting.',
+  DISCOVERY_SELECTION_INVALID: 'The tables and views chosen no longer match the last discovery. Run Discover again and tick them again.',
+  NO_DRAFT_REVISION: 'There is no draft revision to change. Details are frozen once a revision is submitted or approved.',
+  JOB_OPEN: 'Wait for the running test or discovery to finish, then save again.',
+  NOT_RELATIONAL: 'This connection is not a SQL Server connection.',
+  DETAILS_FROZEN: 'These details are frozen because the revision was submitted or approved. They can no longer be changed.',
+  DEFINITION_NOT_OWNED: 'This connection uses a shared definition, so it cannot be changed from the wizard.',
+};
+
 /**
  * Words a failed connector or connection write.
  * @param error Whatever the client rejected with.
@@ -121,15 +144,18 @@ export function describeFrameworkFailure(error: unknown, action: string, maker: 
     if (error.code === 'MAKER_CHECKER') return { kind: 'maker-checker', message: maker, reload: false, problems: none };
     if (error.code === 'SCOPE_NAME_INVALID') return { ...describeCatalogFailure(error, action), problems: none };
     if (error.code === 'IMPORT_TOO_COMPLEX') return { kind: 'validation', message: 'That file is too complex to import: it is nested too deeply or has too many items or references. Nothing was imported. Split it or remove what is not needed.', reload: false, problems: none };
+    if (error.code === 'USE_CONNECTION_WIZARD') return { kind: 'conflict', message: USE_CONNECTION_WIZARD_MESSAGE, reload: false, problems: none };
+    if (error.code && error.status === 409 && RELATIONAL_CODE_WORDS[error.code]) return { kind: 'conflict', message: RELATIONAL_CODE_WORDS[error.code], reload: false, problems: none };
     if (error.status === 413) return { kind: 'validation', message: 'That file is larger than 2 MiB, so nothing was imported. Split it or remove what is not needed.', reload: false, problems: none };
     if (error.status === 429) return { kind: 'unknown', message: 'Too many requests just now. Wait a minute and try again.', reload: false, problems: none };
     if (error.status === 409 && /test/i.test(action)) return { kind: 'conflict', message: 'A test for this connection is already running. Wait for it to finish.', reload: false, problems: none };
+    if (error.errors.length > 0 && error.errors.every((e) => e.code === 'DISCOVERY_REQUIRED')) return { kind: 'validation', message: RELATIONAL_CODE_WORDS.DISCOVERY_REQUIRED, reload: false, problems: none };
     if (error.errors.length > 0) {
       return {
         kind: 'validation',
         message: `The server did not accept this: ${error.errors.length} problem${error.errors.length === 1 ? '' : 's'} found. Nothing was saved.`,
         reload: false,
-        problems: error.errors.map((e) => ({ path: e.path, message: e.message })),
+        problems: error.errors.map((e) => ({ path: e.path, message: RELATIONAL_CODE_WORDS[e.code] ?? e.message })),
       };
     }
   }
