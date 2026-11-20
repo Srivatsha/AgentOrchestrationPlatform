@@ -20,6 +20,9 @@
  * you save", "Draft v2 · waiting for approval by someone else"), with a sticky Save draft / Publish bar whose buttons have real
  * enabled, disabled-with-reason and busy states. Schemas are a field list (every starter template opens in it); the same schema
  * as JSON text sits under Advanced. Version history, comparison, the per-version schemas and where-used are collapsed sections.
+ * Updated 2026-11-20 (owner, polish, revision 1): the editor is a flex column that fills the page area: the back link and notices on
+ * top, ONE scrolling EditorBody (header, status, tabs, panels, collapsed sections), and the compact action bar as the last non-sticky
+ * child below it, so the bar reserves its own space and never covers content (layout contract in StickyActionBar.tsx).
  * Every permission check, the maker-checker handling, the publish confirmation and the archive confirmation are unchanged.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -29,7 +32,7 @@ import { SchemaEditor, SchemaJsonField, type SchemaProblem } from '@/shared/sche
 import { schemaTextProblem } from '@/shared/schema/schemaForm';
 import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionDefinition } from '@/shared/api/IAgentCatalogClient';
 import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
-import { Alert, Button, CollapsibleSection, GuardedButton, ReadOnlyNote, Section, StatusLine, StickyActionBar, Tabs, publishBlockedReason, saveBlockedReason, versionStatus, type TabDef } from '@/shared/ui';
+import { Alert, Button, CollapsibleSection, EditorBody, GuardedButton, ReadOnlyNote, Section, StatusLine, StickyActionBar, Tabs, publishBlockedReason, saveBlockedReason, versionStatus, type TabDef } from '@/shared/ui';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { IconArchive, IconArrowLeft } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill } from './HubParts';
@@ -154,8 +157,8 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
   const [failure, setFailure] = useState<CatalogFailure | null>(null);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div>
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex-none">
         <button
           type="button"
           aria-label="Back to agents"
@@ -392,7 +395,8 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <EditorBody>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-xl font-semibold text-ink">{agent.name}</h2>
@@ -715,6 +719,8 @@ function AgentFormBody({ detail, onChanged, onFailure, onArchived }: { detail: A
       <CollapsibleSection title="Where this agent is used" label="Where used">
         <AgentUsagePanel agentId={agent.agentId} />
       </CollapsibleSection>
+
+      </EditorBody>
 
       {showBar && (
         <StickyActionBar label="Agent actions" note={dirty ? 'You have unsaved changes.' : undefined}>

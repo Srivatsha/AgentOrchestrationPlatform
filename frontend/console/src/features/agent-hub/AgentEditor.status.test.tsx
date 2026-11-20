@@ -44,6 +44,12 @@ describe('AgentEditor status line and sticky actions', () => {
     expect(publish).toBeDisabled();
     expect(publish).toHaveAccessibleDescription(/Nothing to publish yet/);
     expect(screen.queryByText(/There is no draft to publish/)).toBeNull();
+    // The bar reserves its own space: not sticky, fixed or absolute, and OUTSIDE the scrolling body (the body is its previous sibling).
+    expect(bar.className).not.toMatch(/\b(sticky|fixed|absolute)\b/);
+    const body = bar.previousElementSibling as HTMLElement;
+    expect(body).toHaveAttribute('data-editor-body', 'true');
+    expect(body.contains(bar)).toBe(false);
+    expect(body.className).toMatch(/\boverflow-y-auto\b/);
     expect(screen.queryByText(/Next draft \(copy of version/)).toBeNull();
   });
 

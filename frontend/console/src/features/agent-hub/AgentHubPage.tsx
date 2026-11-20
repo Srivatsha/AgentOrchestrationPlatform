@@ -3,6 +3,8 @@
  * Added 2026-11-13 (build-library-console). Build > Agent Hub: where agents, tools, connectors and node types
  * live. Four tabs held in the URL (`?tab=agents|tools|connectors|node-types`); opening an agent, a tool or a connector
  * puts its id in the URL too (`?agent=`, `?tool=` or `?connector=`), so it can be linked to and survives a reload.
+ * Updated 2026-11-20 (polish, revision 1): while an agent is open the page root, the Tabs wrapper and the panel form a bounded flex
+ * column (AppShell `<main>` scrolls, the root is `h-full`), so the agent editor can scroll its own body above a non-overlaying action bar.
  * Updated 2026-11-19 (build-starter-agents): a Templates tab (after Agents) shows the shipped agent templates and the Use template flow.
  * Updated 2026-11-18 (build-connector-framework): the Connectors tab is `ConnectorsHub`: the built-in catalog plus tenant
  * connector definitions and connections (`?section=definitions|connections`, with `?definition=` and `?connection=`).
@@ -60,16 +62,17 @@ export function AgentHubPage() {
 
   const agentId = params.get('agent');
   const toolId = params.get('tool');
+  const fillAgent = Boolean(agentId) && (params.get('tab') ?? 'agents') === 'agents';
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
         help="agent-hub"
         title="Agent Hub"
         subtitle="The agents, tools, connectors and node types your workflows are built from."
         actions={<ProjectDropdown />}
       />
-      <Tabs label="Agent Hub sections" tabs={TABS} urlParam="tab">
+      <Tabs label="Agent Hub sections" tabs={TABS} urlParam="tab" className={fillAgent ? 'flex min-h-0 flex-1 flex-col' : undefined} panelClassName={fillAgent ? 'flex min-h-0 flex-1 flex-col pt-4' : undefined}>
         {(active) => (
           <>
             {active === 'agents' &&
