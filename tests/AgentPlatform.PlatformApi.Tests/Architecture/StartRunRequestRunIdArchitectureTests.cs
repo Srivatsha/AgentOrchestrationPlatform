@@ -131,6 +131,40 @@ public sealed class StartRunRequestRunIdArchitectureTests
         Assert.Empty(offenders);
     }
 
+    /// <summary>
+    /// The scan above only sees <c>new StartRunRequest(</c>. This one also flags any ASSIGNMENT to PresetRunId or PreDispatch (an object initializer, or a <c>with { ... }</c> copy of an existing request)
+    /// outside the files that may set them: the declaring record (StartRunRequest.cs), the start-seam request (ITriggeredRunStarter.cs, where it is a default parameter), TriggeredRunStarter.cs, and
+    /// for PresetRunId only the email intake starter (IntakeHostAdapters.cs).
+    /// </summary>
+    [Fact]
+    public void NoOneAssignsPresetRunIdOrPreDispatch_OutsideTheAllowedFiles()
+    {
+        var allowedForBoth = new[] { "StartRunRequest.cs", "ITriggeredRunStarter.cs", AllowedFile };
+        var offenders = new List<string>();
+        var filesScanned = 0;
+        foreach (var file in Directory.EnumerateFiles(SrcRoot(), "*.cs", SearchOption.AllDirectories)
+                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                                 && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                                 && !f.Contains($"{Path.DirectorySeparatorChar}Skeleton{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
+        {
+            filesScanned++;
+            var name = Path.GetFileName(file);
+            var text = File.ReadAllText(file);
+            foreach (Match m in Regex.Matches(text, @"\b(PreDispatch|PresetRunId)\s*=(?![=>])"))
+            {
+                var allowed = allowedForBoth.Contains(name, StringComparer.Ordinal)
+                              || (m.Groups[1].Value == "PresetRunId" && string.Equals(name, IntakeStarterFile, StringComparison.Ordinal));
+                if (!allowed)
+                {
+                    offenders.Add($"{Path.GetRelativePath(SrcRoot(), file)} ({m.Groups[1].Value} =)");
+                }
+            }
+        }
+
+        Assert.True(filesScanned > 100, "the scan must see the real source tree");
+        Assert.Empty(offenders);
+    }
+
     /// <summary>The Application request still carries the optional RunId (so the scan above is looking at the right thing).</summary>
     [Fact]
     public void StartRunRequest_StillCarriesTheReservedRunId()

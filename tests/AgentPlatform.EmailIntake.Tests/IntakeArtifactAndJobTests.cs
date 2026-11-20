@@ -152,16 +152,16 @@ INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, Revisio
 /// <summary>Migration 0059 grants.</summary>
 public sealed class IntakeGrantMigrationTests
 {
-    /// <summary>The Runner role may INSERT intake.MessageArtifactGrants (no DENY INSERT, even on a database that ran the draft script); UPDATE and DELETE are denied.</summary>
+    /// <summary>The Runner role may NOT write intake.MessageArtifactGrants: INSERT (denied by migration 0060: the Platform API queue consumer is the only writer), UPDATE and DELETE are all denied.</summary>
     [Fact]
-    public async Task RunnerMayInsertArtifactGrants_UpdateDeleteDenied()
+    public async Task RunnerMayNotWriteArtifactGrants_InsertUpdateDeleteDenied()
     {
         var denies = await IntakeHarness.ScalarAsync<string>(
             @"SELECT ISNULL(STRING_AGG(p.permission_name, N',') WITHIN GROUP (ORDER BY p.permission_name), N'') FROM sys.database_permissions p
               JOIN sys.database_principals r ON r.principal_id = p.grantee_principal_id
               WHERE p.major_id = OBJECT_ID(N'intake.MessageArtifactGrants') AND r.name = N'runner_restrictions' AND p.state_desc = N'DENY';");
         var roleExists = await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM sys.database_principals WHERE name = N'runner_restrictions';");
-        Assert.Equal(roleExists == 0 ? string.Empty : "DELETE,UPDATE", denies);
+        Assert.Equal(roleExists == 0 ? string.Empty : "DELETE,INSERT,UPDATE", denies);
     }
 }
 

@@ -252,12 +252,17 @@ public sealed class QueueTriggerRoutesHostTests : IClassFixture<QueueTriggerRout
         /// <summary>Gets or sets whether Granted trigger events fail.</summary>
         public static volatile bool Fail;
 
+        /// <summary>Gets or sets whether the failure is the production writer's <see cref="AuditWriteException"/> (answered 503 by the capture filter) rather than an unhandled exception (500).</summary>
+        public static volatile bool AsAuditWriteException;
+
         /// <inheritdoc />
         public Task AppendAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
             if (Fail && auditEvent.Outcome == AuditOutcome.Granted && auditEvent.EventType.StartsWith("triggers.trigger.", StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("The audit store is unavailable (test).");
+                throw AsAuditWriteException
+                    ? new AuditWriteException(AuditWriteFailure.StoreFailure, "The audit event could not be written.", new InvalidOperationException("The audit store is unavailable (test)."))
+                    : new InvalidOperationException("The audit store is unavailable (test).");
             }
 
             return _inner.AppendAsync(auditEvent, cancellationToken);
@@ -313,6 +318,43 @@ public sealed class QueueTriggerRoutesHostTests : IClassFixture<QueueTriggerRout
     {
         using var scope = factory.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<QueueConsumerCycle>().RunCycleAsync(CancellationToken.None);
+    }
+
+    /// <summary>
+    /// QC20 with the PRODUCTION failure type: the real audit writer throws AuditWriteException, which the capture filter answers 503 (not 500). Create, change, enable/disable and delete each
+    /// answer 503 and leave the trigger exactly as it was (the change and its Granted row share one transaction, so the rollback is proven by the unchanged row and the absent Granted rows).
+    /// </summary>
+    [Fact]
+    public async Task AllRoutes_WhenTheGrantedAuditWriteThrowsAuditWriteException_Answer503_AndRollBack()
+    {
+        using var failing = FailingAuditHost();
+        using var admin = ClientFor(_adminId, failing);
+        using var created = await admin.PostAsync(Triggers, Json(new { type = "Queue", queueId = _queueId, maxConcurrency = 2 }));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var triggerId = JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("trigger").GetProperty("triggerId").GetGuid();
+        var before = await TriggerRowAsync(triggerId);
+
+        FailingGrantedTriggerAuditWriter.AsAuditWriteException = true;
+        FailingGrantedTriggerAuditWriter.Fail = true;
+        try
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await StatusOfAsync(() => admin.PostAsync(Triggers, Json(new { type = "Queue", queueId = _queueId }))));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await StatusOfAsync(() => admin.PutAsync($"{Triggers}/{triggerId}", Json(new { maxConcurrency = 1 }))));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await StatusOfAsync(() => admin.PutAsync($"{Triggers}/{triggerId}/enabled", Json(new { enabled = false }))));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await StatusOfAsync(() => admin.DeleteAsync($"{Triggers}/{triggerId}")));
+        }
+        finally
+        {
+            FailingGrantedTriggerAuditWriter.Fail = false;
+            FailingGrantedTriggerAuditWriter.AsAuditWriteException = false;
+        }
+
+        Assert.Equal(before, await TriggerRowAsync(triggerId));
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM registry.Triggers WHERE WorkflowId = @W;", ("@W", _workflowId)));
+        Assert.Equal(1, await AuditAsync("triggers.trigger.created", "Granted"));
+        Assert.Equal(0, await AuditAsync("triggers.trigger.updated", "Granted"));
+        Assert.Equal(0, await AuditAsync("triggers.trigger.disabled", "Granted"));
+        Assert.Equal(0, await AuditAsync("triggers.trigger.deleted", "Granted"));
     }
 
     /// <summary>QC20: a failed Granted audit write on CREATE answers 500, leaves no trigger behind, and a worker cycle claims nothing.</summary>

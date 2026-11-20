@@ -30,8 +30,9 @@
 --   5. intake.MessageArtifactGrants is written by the Platform API host (the queue consumer runs in it), through the app_role schema grant on intake (0059).
 --      Nobody edits or deletes a grant: platform_api_restrictions gets DENY UPDATE, DELETE here (mirroring runner_restrictions in 0059; the rows go away only
 --      through ON DELETE CASCADE when their message is deleted, which is not a permission check on the grants table).
---      Note on 0059: its comment calls the Runner the writer of grants; since this chunk the writer is the Platform API consumer, and the Runner's INSERT right stays only
---      because runner_restrictions never denied it after the REVOKE in 0059.
+--      Note on 0059: its comment calls the Runner the writer of grants; since this chunk the writer is the Platform API consumer, so runner_restrictions also gets
+--      DENY INSERT here (the Runner never inserts a grant: nothing in the Runner calls the grant store). DENY is idempotent, so a database that already journaled this script
+--      gets the same statement applied by hand.
 
 IF OBJECT_ID('queues.QueueItemRuns') IS NULL
 BEGIN
@@ -99,5 +100,11 @@ GO
 IF DATABASE_PRINCIPAL_ID('platform_api_restrictions') IS NOT NULL
 BEGIN
     DENY UPDATE, DELETE ON intake.MessageArtifactGrants TO platform_api_restrictions;
+END
+GO
+
+IF DATABASE_PRINCIPAL_ID('runner_restrictions') IS NOT NULL
+BEGIN
+    DENY INSERT ON intake.MessageArtifactGrants TO runner_restrictions;
 END
 GO
