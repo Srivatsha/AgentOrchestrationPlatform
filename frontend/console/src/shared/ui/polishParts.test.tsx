@@ -116,7 +116,17 @@ describe('GuardedButton and StickyActionBar', () => {
     );
     const group = screen.getByRole('group', { name: 'Agent actions' });
     expect(group).toHaveTextContent('You have unsaved changes.');
-    expect(group.className).toContain('sticky');
+    // The wrapper keeps the bar on screen AND reserves its own space (margin above, padding below, opaque backdrop), so it never covers the last section.
+    const wrapper = group.parentElement as HTMLElement;
+    expect(wrapper.className).toContain('sticky');
+    expect(wrapper).toHaveAttribute('data-reserves-space', 'true');
+    expect(wrapper.className).toMatch(/\bmt-4\b/);
+    expect(wrapper.className).toMatch(/\bpb-4\b/);
+  });
+
+  it('a long disabled reason wraps instead of widening the bar', () => {
+    render(<GuardedButton disabledReason="A rather long reason that has to wrap onto several lines inside the bar">Publish</GuardedButton>);
+    expect(screen.getByText(/A rather long reason/).className).toContain('break-words');
   });
 });
 

@@ -5,6 +5,9 @@
  * not "faded": ENABLED, DISABLED with the reason written out beside it (and tied to the button with aria-describedby, so a
  * screen reader hears why), and BUSY (disabled, aria-busy, a spinner and a "Saving..." label). The permission and maker-checker
  * rules stay where they were: this component only shows a state it is given, it decides nothing and the server still re-checks.
+ * Updated 2026-11-20 (owner, polish): the bar sits IN the page flow inside a wrapper that reserves its own space (top margin, bottom
+ * padding, an opaque page-colour backdrop), so the last section always ends above it and is never hidden; while scrolling it still
+ * stays on screen. Long disabled-reasons wrap (`break-words`) instead of widening the bar.
  */
 import { useId, type ReactNode } from 'react';
 import { Button, type ButtonProps } from './Button';
@@ -12,13 +15,15 @@ import { Button, type ButtonProps } from './Button';
 /**
  * The sticky bar.
  * @param props `label` the accessible name of the group of actions, `children` the buttons, `note` an optional line shown at the left (for example the unsaved-changes hint).
- * @returns A group pinned to the bottom of the scrolling area, on a raised surface with a visible top edge.
+ * @returns A group pinned to the bottom of the scrolling area, on a raised surface with a visible edge, inside a space-reserving wrapper.
  */
 export function StickyActionBar({ label, children, note }: { label: string; children: ReactNode; note?: ReactNode }) {
   return (
-    <div role="group" aria-label={label} className="sticky bottom-0 z-10 -mx-1 mt-2 flex flex-wrap items-start gap-3 rounded-lg border border-control-border bg-surface px-4 py-2 shadow-md">
-      {note && <div className="mr-auto min-w-40 self-center text-sm text-ink-soft">{note}</div>}
-      <div className="ml-auto flex flex-wrap items-start gap-3">{children}</div>
+    <div data-reserves-space="true" className="sticky bottom-0 z-10 -mx-1 mt-4 bg-bg pb-4 pt-2">
+      <div role="group" aria-label={label} className="flex flex-wrap items-start gap-3 rounded-lg border border-control-border bg-surface px-4 py-2 shadow-md">
+        {note && <div className="mr-auto min-w-40 self-center text-sm text-ink-soft">{note}</div>}
+        <div className="ml-auto flex min-w-0 flex-wrap items-start gap-3">{children}</div>
+      </div>
     </div>
   );
 }
@@ -53,7 +58,7 @@ export function GuardedButton({ busy = false, busyLabel, disabledReason, childre
         {busy && busyLabel ? busyLabel : children}
       </Button>
       {reason && (
-        <span id={reasonId} className="text-xs text-ink-soft">
+        <span id={reasonId} className="break-words text-xs text-ink-soft">
           {reason}
         </span>
       )}
