@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-19",
+  "updated": "2026-11-20",
   "steps": [
     {
       "step": 1,
@@ -19,7 +19,9 @@
         "build-agent-contracts",
         "build-connector-credentials",
         "build-starter-agents (phase 1)",
-        "build-data-engine-relational"
+        "build-data-engine-relational",
+        "build-connection-wizard",
+        "build-browser-engine"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
@@ -29,34 +31,18 @@
       "chunks": [
         "build-platform-audit"
       ],
-      "note": "HELD (owner, 2026-11-19): starts when the connection wizard or the browser engine finishes. Moves every security-sensitive action onto the shared audit component (merged 03c9da80). Tenant Admins see caller identity, IP and user agent, not our machine, process or endpoints (CC-F08, owner 2026-11-19)."
+      "note": "Starts now (owner hold lifted: the connection wizard and the browser engine merged 2026-11-20). Moves every security-sensitive action onto the shared audit component (merged 03c9da80), including gateway 403s. Tenant Admins see caller identity, IP and user agent, not our machine, process or endpoints (CC-F08, owner 2026-11-19)."
     },
     {
       "step": 3,
-      "label": "Connection wizard",
-      "chunks": [
-        "build-connection-wizard"
-      ],
-      "note": "Next (owner, 2026-11-19). One Add connection flow with product icons; REST and SQL Server first. Adds credentialed Draft tests bound to each credential scope's allowed hosts (owner decision) and the relational wiring (vault-delivered SQL login, authoring, connection details, S1 to S3). Part A (wizard, plug-in contract, REST, Draft tests) may be approved before part B (relational)."
-    },
-    {
-      "step": 4,
       "label": "Email intake",
       "chunks": [
         "build-email-intake"
       ],
-      "note": "PDF reading merged bb3d7c58. Its mailbox connection plugs into the connection wizard, so it branches from feat/connection-wizard and merges after it. Running since 2026-11-19 (branch feat/email-intake). AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
+      "note": "Running (branch feat/email-intake, based on the wizard branch; merges master after the wizard merge). Its mailbox connection plugs into the connection wizard. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
-      "step": 5,
-      "label": "Browser engine",
-      "chunks": [
-        "build-browser-engine"
-      ],
-      "note": "Built on feat/browser-engine (head e6305c53); awaiting owner merge approval. Security finding N5 (frame-origin race in the secure-text check) accepted by the owner as a tracked follow-up, 2026-11-19. AP milestone: supplier portal downloads. Secure text is typed only on hosts on the credential scope's allowed list once the wizard lands it; until then only the connection's own start host."
-    },
-    {
-      "step": 6,
+      "step": 4,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -64,7 +50,7 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 7,
+      "step": 5,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -72,7 +58,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 8,
+      "step": 6,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -82,7 +68,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 9,
+      "step": 7,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
