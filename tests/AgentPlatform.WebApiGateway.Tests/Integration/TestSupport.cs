@@ -49,12 +49,20 @@ public static class TestSupport
     /// own DurableTaskSchemaEnsureHostedService; the plain DI container below never starts hosted
     /// services, so it must do it explicitly before the first dispatch.
     /// </summary>
-    private static void EnsureDtfSchema()
+    /// <remarks>
+    /// Steps (build-test-stability): (1) run once per test process, not once per test: every call took the provider's database-wide schema lock,
+    /// where it queued behind other suites' schema creates and timed out after 30 s ("Execution Timeout Expired"); (2) take the cross-process
+    /// DtfSchemaGate so it waits in managed code instead of on a SQL timeout.
+    /// </remarks>
+    private static void EnsureDtfSchema() => _ = DtfSchemaEnsured.Value;
+
+    private static readonly Lazy<bool> DtfSchemaEnsured = new(() =>
     {
         var service = new DurableTask.SqlServer.SqlOrchestrationService(
             new DurableTask.SqlServer.SqlOrchestrationServiceSettings(ConnectionString, "AgentPlatformGatewayTests", DtfSchemaName));
-        service.CreateIfNotExistsAsync().GetAwaiter().GetResult();
-    }
+        DtfSchemaGate.RunAsync(() => service.CreateIfNotExistsAsync()).GetAwaiter().GetResult();
+        return true;
+    }, LazyThreadSafetyMode.PublicationOnly); // PublicationOnly: a failed attempt is not cached, the next test tries again (the call is idempotent).
 
     /// <summary>
     /// Builds the real production DI container (AddMultiTenancy + AddWorkflowRegistry +

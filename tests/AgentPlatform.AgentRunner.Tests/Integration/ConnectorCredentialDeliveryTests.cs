@@ -135,7 +135,7 @@ public sealed class ConnectorCredentialDeliveryTests
     /// <summary>Registers the real shared audit and the Runner's delivery helper, then the given session provider, in the rig's container.</summary>
     private static Action<IServiceCollection> Compose(LeasingSessionProvider sessions, Action<IServiceCollection>? more = null) => services =>
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString(), ["Audit:ChainLockTimeoutMs"] = "25000" }).Build();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
         services.AddRunnerAuditing();

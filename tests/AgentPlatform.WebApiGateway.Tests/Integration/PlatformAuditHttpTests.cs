@@ -76,8 +76,13 @@ public static class AuditRows
             "CONCAT_WS('|', Category, EventType, ReasonCode, CorrelationId, TraceId, NodeId, ClientId, PersonaAtTime, TokenId, TokenIssuer, TokenAudience, CallerIp, ForwardedFor, " +
             "CallerHostReported, UserAgent, CalledMachine, CalledService, CalledServiceVersion, CalledEndpoint, TargetSystem, TargetType, ScopeName, [Role], VaultProvider, Attributes), " +
             "WorkflowVersionId, UserId, ClientId, CalledEndpoint " +
+            // CommandTimeout 120 (build-test-stability): the audit chain has one writer at a time and many test hosts and suites append to it, so this scan (a plain
+            // committed read, which waits for rows another writer has inserted but not committed) waited behind in-flight appends past the 30 s default.
             $"FROM audit.AuditEvents WHERE {where} ORDER BY Sequence",
-            connection);
+            connection)
+        {
+            CommandTimeout = 120,
+        };
         foreach (var (name, value) in parameters)
         {
             command.Parameters.AddWithValue(name, value);

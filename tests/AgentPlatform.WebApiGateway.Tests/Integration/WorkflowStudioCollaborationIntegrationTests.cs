@@ -42,6 +42,7 @@ public sealed class WorkflowStudioCollaborationIntegrationTests : IAsyncLifetime
         await c.OpenAsync();
         await using var cmd = c.CreateCommand();
         cmd.CommandText = sql;
+        cmd.CommandTimeout = 120; // build-test-stability: the 30 s default expired on the loaded shared database (the Audit test's seed inserts).
         foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v);
         await cmd.ExecuteNonQueryAsync();
     }

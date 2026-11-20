@@ -29,7 +29,7 @@ public sealed class BrowserAuditTests
     /// <summary>Builds the Runner audit composition (AddPlatformAuditing and AddRunnerAuditing) over the test database.</summary>
     private static ServiceProvider Build()
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString(), ["Audit:ChainLockTimeoutMs"] = "25000" }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddOptions<ServiceAuthOptions>().Configure(o => o.ClientId = "agent-runner");

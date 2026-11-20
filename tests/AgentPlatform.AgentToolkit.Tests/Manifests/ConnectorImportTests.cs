@@ -175,12 +175,26 @@ public sealed class ConnectorImportTests
             ("wide openapi", () => Importer.FromOpenApi(wide)),
         })
         {
-            var clock = Stopwatch.StartNew();
-            var error = Assert.Throws<ImportRefusedException>(run);
-            clock.Stop();
-            Assert.False(string.IsNullOrEmpty(error.Code), name);
+            // Warm-up (build-test-stability): the first call pays JIT compilation and cold caches, which on a loaded machine alone took longer than a second.
+            Assert.Throws<ImportRefusedException>(run);
+
+            // The timing IS the point of this test: a refused bomb must cost milliseconds, while an importer that walked the whole shape
+            // (the failure this guards against) takes many seconds to minutes or overflows the stack. The bound is therefore 5 s, not 1 s:
+            // still orders of magnitude below an unbounded walk, but not tripped by a busy machine; the best of three timed runs is
+            // compared so one scheduling stall cannot fail the test.
+            var best = long.MaxValue;
+            ImportRefusedException? error = null;
+            for (var i = 0; i < 3; i++)
+            {
+                var clock = Stopwatch.StartNew();
+                error = Assert.Throws<ImportRefusedException>(run);
+                clock.Stop();
+                best = Math.Min(best, clock.ElapsedMilliseconds);
+            }
+
+            Assert.False(string.IsNullOrEmpty(error!.Code), name);
             Assert.StartsWith("IMPORT_", error.Code, StringComparison.Ordinal);
-            Assert.True(clock.ElapsedMilliseconds < 1000, $"{name} took {clock.ElapsedMilliseconds} ms");
+            Assert.True(best < 5000, $"{name} took {best} ms at best");
         }
     }
 

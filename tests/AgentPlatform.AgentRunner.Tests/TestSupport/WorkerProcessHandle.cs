@@ -183,6 +183,8 @@ public sealed class WorkerProcessHandle : IAsyncDisposable
     /// <summary>Waits until the CURRENT instance's own listening/ready signal (its DTF worker-started log line, tagged with this instance's own number) appears, or throws on timeout - never satisfied by a still-buffered line from a prior, already-killed instance (see this file's own header).</summary>
     public async Task WaitUntilReadyAsync(TimeSpan timeout)
     {
+        // Bound raised to the loaded-machine floor: process start-up (runtime load, DI, SQL connect) took over 30 s while other suites ran.
+        timeout = LoadedMachine.Bound(timeout);
         var readyTag = $"[instance {Volatile.Read(ref _instanceNumber)}] ";
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)

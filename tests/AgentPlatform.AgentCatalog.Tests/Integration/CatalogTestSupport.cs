@@ -40,35 +40,65 @@ internal static class CatalogTestSupport
     /// <summary>The row version a publish sends when the caller cannot see the version (a foreign or missing id): well formed, never current.</summary>
     public const string UnknownRowVersion = "0000000000000000";
 
-    /// <summary>Runs a non-query statement.</summary>
-    public static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
+    /// <summary>
+    /// Runs a database step again when SQL Server chose it as a deadlock victim (1205) or it hit its command timeout (-2), up to four attempts.
+    /// Steps: (1) run the step; (2) on 1205 or a timeout, wait a growing delay and run it again; (3) any other error, and the fourth failure, go through.
+    /// Safe for the single autocommit statements the helpers run: a victim or timed-out statement was rolled back whole, so nothing is applied twice.
+    /// (build-test-stability: the catalog classes that arrange rows on the shared test database were deadlock victims, or timed out, when other suites
+    /// and branches wrote to the same tables at the same time; nothing in their subject is about those arrange statements.)
+    /// </summary>
+    /// <typeparam name="T">The step's result.</typeparam>
+    /// <param name="step">The statement to run.</param>
+    /// <returns>The step's result.</returns>
+    public static async Task<T> RetryOnContentionAsync<T>(Func<Task<T>> step)
     {
-        await using var connection = new SqlConnection(ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
+        for (var attempt = 1; ; attempt++)
         {
-            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            try
+            {
+                return await step();
+            }
+            catch (SqlException ex) when (attempt < 4 && (ex.Number == 1205 || ex.Number == -2))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt));
+            }
         }
-
-        await command.ExecuteNonQueryAsync();
     }
 
-    /// <summary>Runs a single-value query and returns the value converted to a long.</summary>
-    public static async Task<long> ScalarAsync(string sql, params (string Name, object? Value)[] parameters)
-    {
-        await using var connection = new SqlConnection(ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
+    /// <summary>Runs a non-query statement (retried on deadlock or timeout, see <see cref="RetryOnContentionAsync{T}"/>).</summary>
+    public static Task ExecAsync(string sql, params (string Name, object? Value)[] parameters) =>
+        RetryOnContentionAsync(async () =>
         {
-            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        }
+            await using var connection = new SqlConnection(ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = 120;
+            foreach (var (name, value) in parameters)
+            {
+                command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            }
 
-        return Convert.ToInt64(await command.ExecuteScalarAsync());
-    }
+            await command.ExecuteNonQueryAsync();
+            return 0;
+        });
+
+    /// <summary>Runs a single-value query and returns the value converted to a long (retried on deadlock or timeout, see <see cref="RetryOnContentionAsync{T}"/>).</summary>
+    public static Task<long> ScalarAsync(string sql, params (string Name, object? Value)[] parameters) =>
+        RetryOnContentionAsync(async () =>
+        {
+            await using var connection = new SqlConnection(ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = 120;
+            foreach (var (name, value) in parameters)
+            {
+                command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            }
+
+            return Convert.ToInt64(await command.ExecuteScalarAsync());
+        });
 
     /// <summary>Creates a throwaway tenant and the connector row the tests rely on.</summary>
     public static async Task<Guid> CreateTenantAsync()

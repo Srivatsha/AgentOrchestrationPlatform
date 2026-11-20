@@ -47,7 +47,7 @@ public sealed class SampleRequestRunnerTests
     /// <summary>Registers the real platform audit components for the Runner on the test database.</summary>
     private static Action<IServiceCollection> RealAudit() => services =>
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString(), ["Audit:ChainLockTimeoutMs"] = "25000" }).Build();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
         services.AddRunnerAuditing();
@@ -238,7 +238,7 @@ public sealed class SpecImportByUrlTests
     /// <summary>Registers the real platform audit components for the Runner on the test database.</summary>
     private static Action<IServiceCollection> RealAudit() => services =>
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString(), ["Audit:ChainLockTimeoutMs"] = "25000" }).Build();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
         services.AddRunnerAuditing();

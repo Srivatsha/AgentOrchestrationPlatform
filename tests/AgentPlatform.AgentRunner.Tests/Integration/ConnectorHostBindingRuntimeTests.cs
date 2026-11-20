@@ -47,7 +47,7 @@ public sealed class ConnectorHostBindingRuntimeTests
 
     private static Action<IServiceCollection> RunnerAudit() => services =>
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString(), ["Audit:ChainLockTimeoutMs"] = "25000" }).Build();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
         services.AddRunnerAuditing();
