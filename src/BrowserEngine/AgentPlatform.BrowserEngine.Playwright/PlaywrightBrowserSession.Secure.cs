@@ -50,15 +50,17 @@ internal sealed partial class PlaywrightBrowserSession
         var owner = await handle.OwnerFrameAsync().ConfigureAwait(false);
         var checkedPage = owner?.Page ?? page;
         var facts = await ReadSecureFactsAsync(handle, owner, checkedPage).ConfigureAwait(false);
-        var hostAllowed = false;
+        var allowedOrigin = (string?)null;
         if (facts is not null && BrowserUrlNormaliser.TryNormaliseUrl(facts.TopUrl, out var topUrl) && topUrl.Host.Kind == HostKind.Name)
         {
-            hostAllowed = await command.Context.HostAllowedAsync(topUrl.Host.Text, ct).ConfigureAwait(false); // asked at the moment of typing, fails closed on any doubt
+            // Fixed protection D4, asked at the moment of typing with the page's current origin (scheme, host, port); fails closed on any doubt.
+            var pageOrigin = SecureTextGuard.OriginOf(topUrl);
+            allowedOrigin = await command.Context.OriginAllowedAsync(pageOrigin, ct).ConfigureAwait(false) ? pageOrigin : null;
         }
 
         var refusal = facts is null
             ? BrowserErrorCodes.SecureTextFrameNotAllowed
-            : SecureTextGuard.Decide(facts, command.Field, _ => hostAllowed, command.Context.AllowPlainHttp, out _);
+            : SecureTextGuard.Decide(facts, command.Field, origin => allowedOrigin is not null && string.Equals(origin, allowedOrigin, StringComparison.Ordinal), command.Context.AllowPlainHttp, out _);
         var host = HostOf(checkedPage.Url);
         if (refusal is not null)
         {

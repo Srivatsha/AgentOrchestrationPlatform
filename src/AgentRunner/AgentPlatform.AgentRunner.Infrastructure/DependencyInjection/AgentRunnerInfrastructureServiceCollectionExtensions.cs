@@ -262,7 +262,8 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<RunnerArtifactSink>();
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IResultArtifactSink>(sp => sp.GetRequiredService<RunnerArtifactSink>());
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Definitions.IBinaryArtifactSink>(sp => sp.GetRequiredService<RunnerArtifactSink>());
-        services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.ISecureValueLeaser, BrokerSecureValueLeaser>(); // build-browser-engine: secure text leases (BE-C22)
+        services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.ISecureValueLeaser, BrokerSecureValueLeaser>(); // build-browser-engine: secure text leases (BE-C22), bound to the browser connection
+        services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.ICredentialAssetResolver>(_ => new SqlCredentialAssetResolver(connectionString)); // build-destination-simplification: secure text types a Credential asset
         services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.IBrowserUploadResolver, RunnerBrowserUploadResolver>(); // build-browser-engine: uploads only from this run's artifacts (BE-C43)
         services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
         // build-destination-simplification (binding rule): the Runner's host decision service over its own platform connection string. It reads connection revisions only (a credential

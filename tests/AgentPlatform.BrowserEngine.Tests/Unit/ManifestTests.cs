@@ -75,7 +75,8 @@ public sealed class ManifestTests
         }
     }
 
-    /// <summary>The schemas of the Available operations carry the part 2 extensions: an optional sessionId on every operation that acts on an existing session, the secure reference's field, and the upload target.</summary>
+    /// <summary>The schemas of the Available operations carry the part 2 extensions: an optional sessionId on every operation that acts on an existing session, the secure reference's field
+    /// and its Credential asset (build-destination-simplification), and the upload target.</summary>
     [Fact]
     public void AvailableSchemasCarryTheDocumentedExtensions()
     {
@@ -89,6 +90,10 @@ public sealed class ManifestTests
 
         var typeInto = JsonNode.Parse(Browser().Operations.Single(o => o.OperationKey == "type_into").InputSchemaJson)!;
         Assert.Equal(new[] { "username", "password" }, typeInto["properties"]!["secureTextRef"]!["properties"]!["field"]!["enum"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        var secureRef = typeInto["properties"]!["secureTextRef"]!;
+        Assert.Equal(new[] { "credentialAsset", "field" }, secureRef["properties"]!.AsObject().Select(p => p.Key).ToArray()); // a Credential asset, no scope name (deliverable 4)
+        Assert.Equal(new[] { "credentialAsset" }, secureRef["required"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        Assert.False(secureRef["additionalProperties"]!.GetValue<bool>());
         var upload = JsonNode.Parse(Browser().Operations.Single(o => o.OperationKey == "upload_file").InputSchemaJson)!;
         Assert.NotNull(upload["properties"]!["target"]);
         Assert.NotNull(upload["$defs"]!["target"]);
@@ -102,8 +107,8 @@ public sealed class ManifestTests
         properties.Remove("sessionId");
         if (key == "type_into")
         {
-            properties["secureTextRef"]!["properties"]!.AsObject().Remove("field");
-            properties["secureTextRef"]!["description"] = seed["properties"]!["secureTextRef"]!["description"]!.DeepClone();
+            // build-destination-simplification deliverable 4: the reference names a Credential asset (credentialAsset) instead of a scope, so the whole reference is the documented change
+            properties["secureTextRef"] = seed["properties"]!["secureTextRef"]!.DeepClone();
         }
 
         if (key == "upload_file")

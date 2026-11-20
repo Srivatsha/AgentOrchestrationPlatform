@@ -98,11 +98,11 @@ public sealed class OutboundPolicyTests
     [InlineData("fc00::1")]
     public void AllowsPublicAndPrivate(string address) => Assert.False(Classifier.IsPrivateOrReserved(IPAddress.Parse(address)), address);
 
-    /// <summary>Builds an egress policy for the policy tests (no host lists exist: scheme, port, fixed protections and platform endpoints only).</summary>
-    private static BrowserEgressPolicy Policy(bool plain = false, int[]? ports = null, bool development = false, params string[] platformEndpoints) =>
-        new(ports ?? new[] { 443 }, plain, development, new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(platformEndpoints));
+    /// <summary>Builds an egress policy for the policy tests (no host or port lists exist: scheme, fixed protections and platform endpoints only).</summary>
+    private static BrowserEgressPolicy Policy(bool plain = false, bool development = false, params string[] platformEndpoints) =>
+        new(plain, development, new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(platformEndpoints));
 
-    /// <summary>BE-C05 (reduced): scheme, port, any ordinary host (no list), metadata and loopback refusals, address literals under the fixed rules, and production refusing http.</summary>
+    /// <summary>BE-C05 (reduced): scheme, any port 1-65535 (the BrowserEngine:AllowedPorts list is retired), any ordinary host (no list), metadata and loopback refusals, address literals under the fixed rules, and production refusing http.</summary>
     /// <param name="scheme">The scheme.</param>
     /// <param name="host">The host.</param>
     /// <param name="port">The port.</param>
@@ -114,10 +114,12 @@ public sealed class OutboundPolicyTests
     [InlineData("https", "any.other-host.example.org", 443, true, "")]
     [InlineData("https", "intranet-portal", 443, true, "")]
     [InlineData("https", "10.0.0.5", 443, true, "")]
-    [InlineData("https", "app.example.com", 22, false, "PORT")]
-    [InlineData("https", "app.example.com", 25, false, "PORT")]
-    [InlineData("https", "app.example.com", 1433, false, "PORT")]
-    [InlineData("https", "app.example.com", 8443, false, "PORT")]
+    [InlineData("https", "app.example.com", 22, true, "")]
+    [InlineData("https", "app.example.com", 25, true, "")]
+    [InlineData("https", "app.example.com", 1433, true, "")]
+    [InlineData("https", "app.example.com", 8443, true, "")]
+    [InlineData("https", "app.example.com", 0, false, "PORT")]
+    [InlineData("https", "app.example.com", 65536, false, "PORT")]
     [InlineData("http", "app.example.com", 443, false, "SCHEME")]
     [InlineData("ws", "app.example.com", 443, false, "SCHEME")]
     [InlineData("ftp", "app.example.com", 443, false, "SCHEME")]
@@ -144,23 +146,23 @@ public sealed class OutboundPolicyTests
     [Fact]
     public void LoopbackOnlyInDevelopment_PlatformEndpointsAlwaysRefused()
     {
-        var development = Policy(plain: true, ports: new[] { 443, 7801, 5000 }, development: true, platformEndpoints: "localhost:5000");
+        var development = Policy(plain: true, development: true, platformEndpoints: "localhost:5000");
         Assert.True(development.Decide("http", "localhost", 7801).Allowed);
         Assert.True(development.Decide("http", "127.0.0.1", 7801).Allowed);
         Assert.Equal("PLATFORM_ENDPOINT", development.Decide("http", "localhost", 5000).Reason);
         Assert.Equal("PLATFORM_ENDPOINT", development.Decide("http", "127.0.0.1", 5000).Reason);
-        Assert.False(Policy(plain: true, ports: new[] { 7801 }, development: false).Decide("http", "localhost", 7801).Allowed);
+        Assert.False(Policy(plain: true, development: false).Decide("http", "localhost", 7801).Allowed);
         Assert.Equal("PLATFORM_ENDPOINT", Policy(platformEndpoints: "broker.corp.example:443").Decide("https", "broker.corp.example", 443).Reason);
     }
 
-    /// <summary>BE-C05: plain http and ws are allowed only when the environment says so, and then only on an allowed port.</summary>
+    /// <summary>BE-C05: plain http and ws are allowed only when the environment says so; there is no port list (any port 1-65535).</summary>
     [Fact]
     public void PlainHttpOnlyInDevelopmentAndTest()
     {
-        Assert.True(Policy(plain: true, ports: new[] { 443, 80 }).Decide("http", "app.example.com", 80).Allowed);
-        Assert.True(Policy(plain: true, ports: new[] { 443, 80 }).Decide("ws", "app.example.com", 80).Allowed);
-        Assert.False(Policy(plain: true).Decide("http", "app.example.com", 80).Allowed);
-        Assert.Equal("SCHEME", Policy(plain: false, ports: new[] { 443, 80 }).Decide("http", "app.example.com", 80).Reason);
+        Assert.True(Policy(plain: true).Decide("http", "app.example.com", 80).Allowed);
+        Assert.True(Policy(plain: true).Decide("ws", "app.example.com", 80).Allowed);
+        Assert.True(Policy(plain: true).Decide("http", "app.example.com", 8080).Allowed);
+        Assert.Equal("SCHEME", Policy(plain: false).Decide("http", "app.example.com", 80).Reason);
     }
 
     /// <summary>BE-C12: navigation targets are absolute http(s) URLs that pass the egress rules with no userinfo; schemes like file, data, chrome, view-source, javascript and ftp are refused.</summary>

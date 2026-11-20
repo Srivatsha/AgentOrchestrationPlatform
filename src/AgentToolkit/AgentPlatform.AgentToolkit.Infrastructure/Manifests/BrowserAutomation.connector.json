@@ -1089,10 +1089,10 @@
       "key": "type_into",
       "displayName": "Type into",
       "category": "Element interaction",
-      "description": "Types text into an input element. The text is supplied EITHER as \"text\" (a literal, non-secret value) OR as \"secureTextRef\" (a credential scope reference resolved by the platform at run time, so no secret is stored in the workflow). A literal secret must never be passed as \"text\". Exactly one of the two must be present.",
+      "description": "Types text into an input element. The text is supplied EITHER as \"text\" (a literal, non-secret value) OR as \"secureTextRef\" (a Credential asset the tool author fixes, resolved from the vault by the platform at run time, so no secret is stored in the workflow). A literal secret must never be passed as \"text\". Exactly one of the two must be present.",
       "sideEffect": "Write",
       "risk": "Normal",
-      "credentialScopeHint": "Credential scope referenced by secureTextRef (secure text only; never a literal secret)",
+      "credentialScopeHint": "Credential asset referenced by secureTextRef (secure text only; never a literal secret)",
       "status": "Available",
       "minConnectorVersion": "1.0.0",
       "sortOrder": 140,
@@ -1210,14 +1210,15 @@
           "secureTextRef": {
             "type": "object",
             "required": [
-              "credentialScope"
+              "credentialAsset"
             ],
             "additionalProperties": false,
-            "description": "Fixed by the tool author, never by the model: names the credential scope (the same one the connection pins) whose value is typed. The value is fetched when the step runs and is never shown.",
+            "description": "Fixed by the tool author, never by the model: names the Credential asset (in the tool's project or the shared assets, pointing at the connection's credential) whose value is typed. The value is fetched from the vault when the step runs, typed only on the connection's own site, and never shown.",
             "properties": {
-              "credentialScope": {
+              "credentialAsset": {
                 "type": "string",
-                "description": "Name of the credential scope holding the secret text."
+                "maxLength": 200,
+                "description": "Name of the Credential asset whose secret is typed."
               },
               "field": {
                 "type": "string",

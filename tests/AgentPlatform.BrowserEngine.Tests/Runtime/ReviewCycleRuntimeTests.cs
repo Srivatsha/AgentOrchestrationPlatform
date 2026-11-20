@@ -19,15 +19,16 @@ namespace AgentPlatform.BrowserEngine.Tests.Runtime;
 public sealed class ReviewCycleRuntimeTests
 {
     private const string Scope = "portal-login";
-    private const string FixedSecure = "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}";
+    private const string FixedSecure = "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\",\"field\":\"password\"}}";
     private const string Target = "{\"strictSelector\":\"#pw\"}";
 
-    /// <summary>Builds a harness whose connection pins the Browser target type and the test scope.</summary>
+    /// <summary>Builds a harness whose connection pins the Browser target type and the test scope, with a shared Credential asset pointing at that pair.</summary>
     private static RuntimeHarness Harness()
     {
         var h = new RuntimeHarness();
         h.Catalog.TargetType = "Browser";
         h.Catalog.Scope = Scope;
+        h.Assets.Add(h.Catalog.TenantId, Guid.Empty, "Portal login", "Browser", Scope);
         return h;
     }
 

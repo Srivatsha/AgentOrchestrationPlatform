@@ -1,7 +1,8 @@
 // File: SecureTextUnitTests.cs
 // build-browser-engine part 2, pure tests (no browser, no database) for the secure text decisions and holders:
-//   BE-C19/BE-C20  SecureTextGuardTests: the pure decision over page facts (host, scheme, frame origins, element kinds);
-//   BE-C19         HostGateTests: the interim start-host source and the ONE seam the wizard's credential-host policy plugs into (exact match, no subdomain, fail closed);
+//   BE-C19/BE-C20  SecureTextGuardTests: the pure decision over page facts (origin, scheme, frame origins, element kinds);
+//   BE-C19 / D4    ApprovedOriginTests: the ONE origin a secret may be typed on is the browser connection Active revision's start-URL origin (scheme, host, port; exact; no
+//                  subdomain, other port or other scheme; fails closed on an unusable start URL). It replaces the interim start-host gate (build-destination-simplification).
 //   BE-C22         SecretTextTests / BrowserSessionStateTests.SessionTypeHoldsNoStringOfSecretShape: the holder prints as a marker, cannot be serialised, clears; no session, registry,
 //                  outcome or context type has a field that can hold a typed value;
 //   BE-C27         DriverEnvironmentTests: the debug variables are stripped from the environment the driver inherits;
@@ -27,9 +28,12 @@ public sealed class SecureTextUnitTests
     private static SecureTextPageFacts Facts(string url = "https://allowed.test/login", string origin = "https://allowed.test", string[]? frames = null, string? elementOrigin = null, string tag = "input", string type = "password", bool editable = false, bool disabled = false, bool hidden = false) =>
         new(url, frames ?? new[] { origin }, elementOrigin ?? origin, tag, type, editable, disabled, hidden);
 
-    /// <summary>Runs the pure guard decision with a gate that allows one host.</summary>
-    private static string? Decide(SecureTextPageFacts facts, string field = "password", bool plainHttp = false, string allowed = "allowed.test") =>
-        SecureTextGuard.Decide(facts, field, host => host == allowed, plainHttp, out _);
+    /// <summary>Runs the pure guard decision with the approved origin of one start URL (fixed protection D4).</summary>
+    private static string? Decide(SecureTextPageFacts facts, string field = "password", bool plainHttp = false, string startUrl = "https://allowed.test/start")
+    {
+        var approved = SecureTextOrigin.TryFromStartUrl(startUrl, out var origin) ? origin : null;
+        return SecureTextGuard.Decide(facts, field, o => approved is not null && o == approved, plainHttp, out _);
+    }
 
     /// <summary>BE-C19, BE-C20: the pure decision over page facts.</summary>
     [Fact]
@@ -41,10 +45,12 @@ public sealed class SecureTextUnitTests
         Assert.Null(Decide(Facts(type: ""), "username"));
         Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "https://other.test/")));
         Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "http://allowed.test/", origin: "http://allowed.test")));   // plain http outside Development and Test
-        Assert.Null(Decide(Facts(url: "http://allowed.test:7801/", origin: "http://allowed.test:7801"), plainHttp: true));
+        Assert.Null(Decide(Facts(url: "http://allowed.test:7801/", origin: "http://allowed.test:7801"), plainHttp: true, startUrl: "http://allowed.test:7801/login"));
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "https://allowed.test:8443/", origin: "https://allowed.test:8443")));      // same host, other port
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "http://allowed.test/", origin: "http://allowed.test"), plainHttp: true)); // same host, other scheme
         Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "about:blank")));
         Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "https://127.0.0.1/")));
-        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "https://sub.allowed.test/")));                           // exact host only
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, Decide(Facts(url: "https://sub.allowed.test/")));                           // exact origin only
         Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, Decide(Facts(frames: new[] { "https://frame.test", "https://allowed.test" })));
         Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, Decide(Facts(frames: new[] { "null", "https://allowed.test" })));
         Assert.Equal(BrowserErrorCodes.SecureTextFrameNotAllowed, Decide(Facts(elementOrigin: "null")));
@@ -57,17 +63,24 @@ public sealed class SecureTextUnitTests
         Assert.Equal(BrowserErrorCodes.SecureTextTargetNotAllowed, Decide(Facts(hidden: true)));
     }
 
-    /// <summary>BE-C19: the interim source allows exactly the start host; the seam fails closed on an empty host and never matches a subdomain or a suffix.</summary>
+    /// <summary>BE-C19, fixed protection D4: the approved origin is exactly the start URL's scheme, host and port (default port omitted, IDN-normalised); a start URL that is not an
+    /// http(s) URL with a name host gives no origin, so nothing can be typed on such a connection.</summary>
     [Fact]
-    public void StartHostGateIsExactAndFailsClosed()
+    public void ApprovedOriginIsTheStartUrlOriginAndFailsClosed()
     {
-        var gate = new ConnectionStartHostGate("allowed.test");
-        var tenant = Guid.NewGuid();
-        Assert.True(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", "allowed.test", default).Result);
-        Assert.False(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", "sub.allowed.test", default).Result);
-        Assert.False(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", "allowed.test.evil.test", default).Result);
-        Assert.False(gate.IsAllowedAsync(tenant, Guid.NewGuid(), "scope", string.Empty, default).Result);
-        Assert.False(new ConnectionStartHostGate(string.Empty).IsAllowedAsync(tenant, Guid.NewGuid(), "scope", string.Empty, default).Result);
+        Assert.True(SecureTextOrigin.TryFromStartUrl("https://Allowed.Test./start?x=1", out var origin));
+        Assert.Equal("https://allowed.test", origin);
+        Assert.True(SecureTextOrigin.TryFromStartUrl("https://allowed.test:443/", out origin));
+        Assert.Equal("https://allowed.test", origin);
+        Assert.True(SecureTextOrigin.TryFromStartUrl("https://allowed.test:8443/", out origin));
+        Assert.Equal("https://allowed.test:8443", origin);
+        Assert.True(SecureTextOrigin.TryFromStartUrl("http://allowed.test:7801/login", out origin));
+        Assert.Equal("http://allowed.test:7801", origin);
+        Assert.False(SecureTextOrigin.TryFromStartUrl(null, out _));
+        Assert.False(SecureTextOrigin.TryFromStartUrl(string.Empty, out _));
+        Assert.False(SecureTextOrigin.TryFromStartUrl("https://127.0.0.1/", out _));
+        Assert.False(SecureTextOrigin.TryFromStartUrl("ftp://allowed.test/", out _));
+        Assert.False(SecureTextOrigin.TryFromStartUrl("https://user:pw@allowed.test/", out _));
         Assert.True(BrowserConnectionSettings.TryParse("https://Allowed.Test./start", "{}", out var settings));
         Assert.Equal("allowed.test", settings.StartHost); // IDN-normalised, lower case, no trailing dot
     }
@@ -92,7 +105,7 @@ public sealed class SecureTextUnitTests
     private static BrowserTarget SecureTarget() => new(Array.Empty<string>(), TargetKind.Css, "#pw", null);
 
     /// <summary>A context whose callbacks do nothing, for the holder tests.</summary>
-    private static SecureTextContext Context() => new() { HostAllowedAsync = (_, _) => Task.FromResult(false), BeforeTypingAsync = (_, _) => Task.CompletedTask, RefusedAsync = (_, _, _) => Task.CompletedTask };
+    private static SecureTextContext Context() => new() { OriginAllowedAsync = (_, _) => Task.FromResult(false), BeforeTypingAsync = (_, _) => Task.CompletedTask, RefusedAsync = (_, _, _) => Task.CompletedTask };
 
     /// <summary>BE-C22: no session, registry, outcome or context type has a field that can hold a typed value: the only strings are fixed labels, and the only secret holder is SecretText.</summary>
     [Fact]

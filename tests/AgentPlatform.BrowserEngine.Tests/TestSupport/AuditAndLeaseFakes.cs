@@ -70,6 +70,33 @@ public sealed class RecordingAudit : IBrowserSessionAudit
     }
 
     /// <inheritdoc/>
+    public Task SecureTextAssetResolvedAsync(BrowserAuditContext context, CredentialAssetPointer asset, CancellationToken cancellationToken)
+    {
+        if (FailRequired)
+        {
+            throw new InvalidOperationException("injected audit failure");
+        }
+
+        Add("secure_text.asset_resolved", asset.AssetId.ToString("N")[..8] + "|" + asset.ScopeName);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public Task SecureTextLeaseGrantedAsync(BrowserAuditContext context, CredentialAssetPointer asset, CancellationToken cancellationToken)
+    {
+        if (FailRequired || FailLeaseGranted)
+        {
+            throw new InvalidOperationException("injected audit failure");
+        }
+
+        Add("secure_text.lease_granted", asset.AssetId.ToString("N")[..8] + "|" + asset.ScopeName + "|" + context.ConnectionId.ToString("N")[..8]);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Gets or sets whether only the lease-granted audit throws (so the lease is taken and must still be revoked).</summary>
+    public bool FailLeaseGranted { get; set; }
+
+    /// <inheritdoc/>
     public Task SecureTextUsedAsync(BrowserAuditContext context, string scopeName, SecureTextFacts facts, CancellationToken cancellationToken)
     {
         if (FailRequired)
@@ -167,8 +194,14 @@ public sealed class FakeLeaser : ISecureValueLeaser
     /// <summary>The scope names asked for.</summary>
     public ConcurrentBag<string> Scopes { get; } = new();
 
+    /// <summary>The browser connection ids the leases named (the Broker binds a lease to that connection's Active revision).</summary>
+    public ConcurrentBag<Guid> Connections { get; } = new();
+
+    /// <summary>The asset ids the leases were for.</summary>
+    public ConcurrentBag<Guid> Assets { get; } = new();
+
     /// <inheritdoc/>
-    public Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, string scopeName, TimeSpan timeToLive, CancellationToken cancellationToken)
+    public Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, Guid connectionId, CredentialAssetPointer asset, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         if (Fail)
         {
@@ -177,7 +210,9 @@ public sealed class FakeLeaser : ISecureValueLeaser
 
         Interlocked.Increment(ref _leased);
         Tenants.Add(tenantId);
-        Scopes.Add(scopeName);
+        Scopes.Add(asset.ScopeName);
+        Connections.Add(connectionId);
+        Assets.Add(asset.AssetId);
         return Task.FromResult<ISecureValueLease>(new Lease(this));
     }
 
@@ -197,6 +232,55 @@ public sealed class FakeLeaser : ISecureValueLeaser
             Interlocked.Increment(ref _owner._revoked);
             return ValueTask.CompletedTask;
         }
+    }
+}
+
+/// <summary>A Credential asset resolver over a fixed table of (tenant, project or shared, name) rows, with the platform's precedence: the run's project row wins over the shared row.</summary>
+public sealed class FakeAssets : ICredentialAssetResolver
+{
+    private readonly ConcurrentDictionary<(Guid Tenant, Guid Project, string Name), CredentialAssetPointer?> _rows = new();
+
+    /// <summary>Every lookup made: tenant, project and name (the project is the run's, never the model's).</summary>
+    public ConcurrentQueue<(Guid Tenant, Guid Project, string Name)> Lookups { get; } = new();
+
+    /// <summary>Gets or sets whether a lookup throws (a database failure).</summary>
+    public bool Fail { get; set; }
+
+    /// <summary>Adds a Credential asset row; <paramref name="projectId"/> Guid.Empty is a shared (tenant) asset.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="projectId">The project, or Guid.Empty for shared.</param>
+    /// <param name="name">The asset name.</param>
+    /// <param name="targetType">The pointer's target type.</param>
+    /// <param name="scopeName">The pointer's scope name.</param>
+    /// <returns>The pointer.</returns>
+    public CredentialAssetPointer Add(Guid tenantId, Guid projectId, string name, string targetType, string scopeName)
+    {
+        var pointer = new CredentialAssetPointer(Guid.NewGuid(), targetType, scopeName);
+        _rows[(tenantId, projectId, name)] = pointer;
+        return pointer;
+    }
+
+    /// <summary>Adds a row of another asset type under the name (resolves to nothing: not a Credential asset).</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="projectId">The project, or Guid.Empty for shared.</param>
+    /// <param name="name">The asset name.</param>
+    public void AddNonCredential(Guid tenantId, Guid projectId, string name) => _rows[(tenantId, projectId, name)] = null;
+
+    /// <inheritdoc/>
+    public Task<CredentialAssetPointer?> ResolveAsync(Guid tenantId, Guid projectId, string assetName, CancellationToken cancellationToken)
+    {
+        Lookups.Enqueue((tenantId, projectId, assetName));
+        if (Fail)
+        {
+            throw new InvalidOperationException("injected asset read failure");
+        }
+
+        if (projectId != Guid.Empty && _rows.TryGetValue((tenantId, projectId, assetName), out var projectRow))
+        {
+            return Task.FromResult(projectRow);
+        }
+
+        return Task.FromResult(_rows.TryGetValue((tenantId, Guid.Empty, assetName), out var shared) ? shared : null);
     }
 }
 

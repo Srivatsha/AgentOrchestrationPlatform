@@ -1,8 +1,13 @@
 // File: SecureTextRuntimeTests.cs
 // build-browser-engine part 2, runtime level (the REAL BrowserToolRuntime, session service, registry and binder over a fake engine, no browser): the controls that live in the runtime
 // and its seams.
-//   BE-C18  SecureTextArgumentTests.FixedScopeMustEqualToolScope / ModelCannotSupplySecureTextRef / OnlyTypeIntoResolvesSecureText (nothing leased)
-//   BE-C21  the delivery audit and the secure-text audit are REQUIRED and written before the engine types; a failing audit means nothing typed; a refusal is audited
+//   BE-C18  (asset model, build-destination-simplification deliverable 4) the fixed Credential asset is resolved for the run's tenant and project and must point at the tool's
+//           credential pair; another project's asset, a non-Credential asset and a missing one are SECURE_TEXT_ASSET_NOT_FOUND; the retired scope shape is SECURE_TEXT_ASSET_REQUIRED;
+//           a model-supplied asset is refused; only type_into resolves secure text (nothing leased in every refusal)
+//   BE-C19  (fixed protection D4) the page origin must equal the Active revision's start-URL origin: before the lease (no lease) and at the moment of typing (lease revoked);
+//           a connection without an Active revision is refused before anything; the lease names the browser connection (the Broker binds it to that revision)
+//   BE-C21  asset resolved, lease granted, the delivery audit and the secure-text audit are REQUIRED and written in that order before the engine types; a failing audit means
+//           nothing typed (and the lease revoked); a refusal is audited with its code
 //   BE-C22  SecureTextLeaseTests.LeaseRevokedAtStepEnd on success, engine refusal, failure and cancellation; a failed lease is a refusal and nothing runs
 //   BE-C23  the output of a secure step is {succeeded, untrusted} only
 //   BE-C24  the marker secret appears in no outcome, audit record, delivery record, log line or stored artifact
@@ -24,15 +29,21 @@ namespace AgentPlatform.BrowserEngine.Tests.Runtime;
 public sealed class SecureTextRuntimeTests
 {
     private const string Scope = "portal-login";
-    private const string FixedSecure = "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}";
+    private const string Asset = "Portal login";
+    private const string FixedSecure = "{\"secureTextRef\":{\"credentialAsset\":\"" + Asset + "\",\"field\":\"password\"}}";
     private const string Target = "{\"strictSelector\":\"#pw\"}";
 
-    /// <summary>Builds a runtime harness whose connection pins the Browser target type and the test scope, optionally with an engine handler and a free-memory figure.</summary>
-    private static RuntimeHarness Harness(Func<BrowserCommand, BrowserCommandResult>? handler = null, long freeMemory = long.MaxValue)
+    /// <summary>Builds a runtime harness whose connection pins the Browser target type and the test scope, with a SHARED Credential asset pointing at that pair (unless told not to),
+    /// optionally with an engine handler and a free-memory figure.</summary>
+    private static RuntimeHarness Harness(Func<BrowserCommand, BrowserCommandResult>? handler = null, long freeMemory = long.MaxValue, bool sharedAsset = true)
     {
         var h = new RuntimeHarness(freeMemoryMegabytes: freeMemory);
         h.Catalog.TargetType = "Browser";
         h.Catalog.Scope = Scope;
+        if (sharedAsset)
+        {
+            h.Assets.Add(h.Catalog.TenantId, Guid.Empty, Asset, "Browser", Scope);
+        }
         if (handler is not null)
         {
             h.Fake.Handler = handler;
@@ -66,34 +77,200 @@ public sealed class SecureTextRuntimeTests
         return BrowserCommandResult.Ok(new JsonObject { ["succeeded"] = true, ["finalUrl"] = "http://allowed.test:7801/", ["title"] = "t" });
     };
 
-    /// <summary>BE-C18: the fixed scope must equal the tool version's pinned scope; a mismatch is refused and audited, nothing is leased, nothing runs.</summary>
+    /// <summary>BE-C18 (asset model): the Credential asset must point at the tool's pinned credential pair; an asset pointing at another scope is refused SECURE_TEXT_SCOPE_MISMATCH and audited, nothing is leased, nothing runs.</summary>
     [Fact]
-    public async Task FixedScopeMustEqualToolScope()
+    public async Task AssetMustPointAtTheToolsCredential()
     {
-        var h = Harness(EngineLike(new List<string>()));
+        var h = Harness(EngineLike(new List<string>()), sharedAsset: false);
+        h.Assets.Add(h.Catalog.TenantId, Guid.Empty, Asset, "Browser", "another-scope");
         await h.OpenAsync();
         var launches = h.Fake.Sessions[0].Commands.Count;
 
-        var call = h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: "{\"secureTextRef\":{\"credentialScope\":\"another-scope\"}}");
-        var outcome = await RunAsync(h, call);
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
 
         Assert.True(outcome.Refused);
         Assert.Equal(BrowserErrorCodes.SecureTextScopeMismatch, outcome.ErrorCode);
         Assert.Equal(0, h.Leaser.Leased);
         Assert.Equal(launches, h.Fake.Sessions[0].Commands.Count);
-        Assert.Contains(h.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.Contains(BrowserErrorCodes.SecureTextScopeMismatch, StringComparison.Ordinal));
+        Assert.Contains(h.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextScopeMismatch, StringComparison.Ordinal));
+        Assert.DoesNotContain("secure_text.asset_resolved", h.Audit.Names);
     }
 
-    /// <summary>BE-C18: a model argument carrying secureTextRef is refused whatever the tool fixes; nothing is leased.</summary>
+    /// <summary>BE-C18 (asset model): an asset that exists only in ANOTHER project, a missing asset and an asset of another type are one answer, SECURE_TEXT_ASSET_NOT_FOUND; nothing is leased.</summary>
+    [Fact]
+    public async Task AssetFromAnotherProjectMissingOrNotCredentialIsNotFound()
+    {
+        var h = Harness(EngineLike(new List<string>()), sharedAsset: false);
+        h.Assets.Add(h.Catalog.TenantId, Guid.NewGuid(), Asset, "Browser", Scope);            // another project of the same tenant
+        h.Assets.Add(Guid.NewGuid(), Guid.Empty, Asset, "Browser", Scope);                    // another tenant's shared asset
+        h.Assets.AddNonCredential(h.Catalog.TenantId, h.Attribution.ProjectId, "Text asset"); // the run's project, but a Text asset
+        await h.OpenAsync();
+
+        foreach (var name in new[] { Asset, "Missing asset", "Text asset" })
+        {
+            var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: "{\"secureTextRef\":{\"credentialAsset\":\"" + name + "\"}}"));
+            Assert.True(outcome.Refused, name);
+            Assert.Equal(BrowserErrorCodes.SecureTextAssetNotFound, outcome.ErrorCode);
+        }
+
+        Assert.Equal(0, h.Leaser.Leased);
+        Assert.All(h.Assets.Lookups, l => Assert.Equal((h.Catalog.TenantId, h.Attribution.ProjectId), (l.Tenant, l.Project))); // always the run's tenant and project
+        Assert.Equal(3, h.Audit.Events.Count(e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextAssetNotFound, StringComparison.Ordinal)));
+    }
+
+    /// <summary>BE-C18 (asset model): the run's project asset wins over the shared asset of the same name (the platform's precedence), and the lease is for the winner.</summary>
+    [Fact]
+    public async Task ProjectAssetWinsOverTheSharedOne()
+    {
+        var h = Harness(EngineLike(new List<string>()), sharedAsset: false);
+        h.Assets.Add(h.Catalog.TenantId, Guid.Empty, Asset, "Browser", "another-scope"); // a shared asset that would be refused
+        var winner = h.Assets.Add(h.Catalog.TenantId, h.Attribution.ProjectId, Asset, "Browser", Scope);
+        await h.OpenAsync();
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+
+        Assert.True(outcome.IsOk, outcome.ErrorCode);
+        Assert.Equal(winner.AssetId, h.Leaser.Assets.Single());
+    }
+
+    /// <summary>Backward compatibility: a stored tool that still names a credential scope is refused SECURE_TEXT_ASSET_REQUIRED ("pick a Credential asset"); it is not mapped; nothing is looked up or leased.</summary>
+    [Fact]
+    public async Task StoredScopeReferenceIsRefusedNotMapped()
+    {
+        var h = Harness(EngineLike(new List<string>()));
+        await h.OpenAsync();
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}"));
+
+        Assert.True(outcome.Refused);
+        Assert.Equal(BrowserErrorCodes.SecureTextAssetRequired, outcome.ErrorCode);
+        Assert.Contains("Credential asset", outcome.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(h.Assets.Lookups);
+        Assert.Equal(0, h.Leaser.Leased);
+    }
+
+    /// <summary>D4: a page on another origin (other host, port or scheme) is refused before any lease; the approved origin is the Active revision's start-URL origin.</summary>
+    [Theory]
+    [InlineData("http://evil.test:7801/login")]
+    [InlineData("http://allowed.test:7802/login")]
+    [InlineData("http://sub.allowed.test:7801/login")]
+    [InlineData("about:blank")]
+    public async Task WrongOriginIsRefusedBeforeTheLease(string pageUrl)
+    {
+        var h = Harness(EngineLike(new List<string>()));
+        await h.OpenAsync();
+        h.Fake.Sessions[0].CurrentUrl = pageUrl;
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+
+        Assert.True(outcome.Refused);
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, outcome.ErrorCode);
+        Assert.Equal(0, h.Leaser.Leased);
+        Assert.Contains(h.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextHostNotAllowed, StringComparison.Ordinal));
+    }
+
+    /// <summary>D4 at the moment of typing: the engine asks the origin callback with the page's current origin; any origin but the start-URL origin is refused, nothing is typed and the lease is revoked.</summary>
+    [Fact]
+    public async Task WrongOriginAtTheMomentOfTypingIsRefusedAndTheLeaseRevoked()
+    {
+        var order = new List<string>();
+        var asked = new List<(string Origin, bool Allowed)>();
+        var h = Harness(command =>
+        {
+            if (command is SecureTypeCommand secure)
+            {
+                foreach (var origin in new[] { "http://allowed.test:7801", "https://allowed.test:7801", "http://allowed.test", "http://evil.test:7801" })
+                {
+                    asked.Add((origin, secure.Context.OriginAllowedAsync(origin, CancellationToken.None).GetAwaiter().GetResult()));
+                }
+
+                secure.Context.RefusedAsync(BrowserErrorCodes.SecureTextHostNotAllowed, "evil.test", CancellationToken.None).GetAwaiter().GetResult();
+                secure.Secret.Clear();
+                return BrowserCommandResult.Fail(BrowserErrorCodes.SecureTextHostNotAllowed);
+            }
+
+            return EngineLike(order)(command);
+        });
+        await h.OpenAsync();
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+
+        Assert.Equal(new[] { true, false, false, false }, asked.Select(a => a.Allowed).ToArray()); // exactly the start-URL origin (scheme, host and port)
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, outcome.ErrorCode);
+        Assert.Empty(order);
+        Assert.Equal((1, 1), (h.Leaser.Leased, h.Leaser.Revoked));
+        Assert.DoesNotContain("secure_text.used", h.Audit.Names);
+    }
+
+    /// <summary>A connection without an Active revision is refused before anything (CONNECTION_NOT_FOUND): no asset lookup, no lease.</summary>
+    [Fact]
+    public async Task ConnectionWithoutActiveRevisionIsRefused()
+    {
+        var h = Harness(EngineLike(new List<string>()));
+        await h.OpenAsync();
+        h.Catalog.NoActiveRevision = true;
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+
+        Assert.True(outcome.Refused);
+        Assert.Equal(BrowserErrorCodes.ConnectionNotFound, outcome.ErrorCode);
+        Assert.Empty(h.Assets.Lookups);
+        Assert.Equal(0, h.Leaser.Leased);
+    }
+
+    /// <summary>BE-C21 (asset model): the asset-resolved audit is REQUIRED (a failure refuses BROWSER_AUDIT_FAILED before any lease), and so is the lease-granted audit (a failure revokes the lease, nothing typed).</summary>
+    [Fact]
+    public async Task AssetAndLeaseAuditsAreRequired()
+    {
+        var order = new List<string>();
+        var h = Harness(EngineLike(order));
+        await h.OpenAsync();
+
+        h.Audit.FailLeaseGranted = true;
+        var leaseAudit = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+        Assert.Equal(BrowserErrorCodes.AuditFailed, leaseAudit.ErrorCode);
+        Assert.Equal((1, 1), (h.Leaser.Leased, h.Leaser.Revoked)); // leased, then revoked because the record could not be written
+        Assert.Empty(order);
+
+        h.Audit.FailLeaseGranted = false;
+        h.Audit.FailRequired = true;
+        var assetAudit = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+        Assert.Equal(BrowserErrorCodes.AuditFailed, assetAudit.ErrorCode);
+        Assert.Equal((1, 1), (h.Leaser.Leased, h.Leaser.Revoked)); // nothing more was leased
+        Assert.Empty(order);
+    }
+
+    /// <summary>A failing asset read is CREDENTIAL_UNAVAILABLE (fixed text, no exception detail) and nothing is leased.</summary>
+    [Fact]
+    public async Task AssetReadFailureIsARefusal()
+    {
+        var h = Harness(EngineLike(new List<string>()));
+        await h.OpenAsync();
+        h.Assets.Fail = true;
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+
+        Assert.True(outcome.Refused);
+        Assert.Equal(BrowserErrorCodes.CredentialUnavailable, outcome.ErrorCode);
+        Assert.DoesNotContain("injected", outcome.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(0, h.Leaser.Leased);
+    }
+
+    /// <summary>BE-C18: a model argument carrying secureTextRef (a Credential asset) is refused whatever the tool fixes; the model can neither supply nor override the asset; nothing is leased.</summary>
     [Fact]
     public async Task ModelCannotSupplySecureTextRef()
     {
         var h = Harness(EngineLike(new List<string>()));
         await h.OpenAsync();
 
-        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + ",\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}", fixedParameters: FixedSecure));
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + ",\"secureTextRef\":{\"credentialAsset\":\"Other asset\"}}", fixedParameters: FixedSecure));
 
         Assert.Equal(BrowserErrorCodes.InvalidArguments, outcome.ErrorCode);
+        Assert.Equal(0, h.Leaser.Leased);
+        Assert.Empty(h.Assets.Lookups); // the model-supplied asset is never even looked up
+
+        var alone = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + ",\"secureTextRef\":{\"credentialAsset\":\"" + Asset + "\"}}"));
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, alone.ErrorCode); // and a tool without a fixed reference cannot get one from the model
         Assert.Equal(0, h.Leaser.Leased);
     }
 
@@ -145,6 +322,11 @@ public sealed class SecureTextRuntimeTests
         Assert.Equal(1, h.Leaser.Leased);
         Assert.Equal(1, h.Leaser.Revoked);
         Assert.Equal(h.Catalog.TenantId, h.Leaser.Tenants.Single());
+        Assert.Equal(h.Catalog.ConnectionId, h.Leaser.Connections.Single()); // the lease names the browser connection (the Broker binds it to its Active revision)
+        Assert.Equal(Scope, h.Leaser.Scopes.Single());
+        Assert.Equal((h.Catalog.TenantId, h.Attribution.ProjectId, Asset), h.Assets.Lookups.Single()); // resolved for the run's tenant and project
+        var names = h.Audit.Names.Where(n => n.StartsWith("secure_text.", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(new[] { "secure_text.asset_resolved", "secure_text.lease_granted", "secure_text.used" }, names);
         foreach (var sink in new[] { outcome.ResultJson!, h.Audit.Text, string.Join('\n', h.DeliveryAudit.Records.Select(r => r.Delivery.ToString())), h.Logs.Text, string.Join('\n', h.Evidence.Artifacts.Select(a => Convert.ToBase64String(a.Content))) })
         {
             Assert.DoesNotContain(h.Leaser.Marker, sink, StringComparison.Ordinal);
@@ -394,7 +576,7 @@ public sealed class SecureTextRuntimeTests
         Assert.Contains(h.Audit.ClosedRecords, r => r.Reason == "connectionChanged");
     }
 
-    /// <summary>F2 (typing): a revision switched between the lease and the moment of typing is caught in the host-allowed callback: nothing is typed, the step is refused CONNECTION_CHANGED (not retryable), the refusal is audited with that reason, the session is closed and the lease is revoked.</summary>
+    /// <summary>F2 (typing): a revision switched between the lease and the moment of typing is caught in the origin callback: nothing is typed, the step is refused CONNECTION_CHANGED (not retryable), the refusal is audited with that reason, the session is closed and the lease is revoked.</summary>
     [Fact]
     public async Task RevisionSwitchedBetweenLeaseAndTypingRefusesAndTypesNothing()
     {
@@ -406,7 +588,7 @@ public sealed class SecureTextRuntimeTests
             {
                 Assert.Equal(1, holder!.Leaser.Leased); // the lease exists already
                 holder.Catalog.RevisionId = Guid.NewGuid(); // the revision is switched after the lease, before typing
-                if (!secure.Context.HostAllowedAsync("allowed.test", CancellationToken.None).GetAwaiter().GetResult()) // asked at the moment of typing, like the engine does
+                if (!secure.Context.OriginAllowedAsync("http://allowed.test:7801", CancellationToken.None).GetAwaiter().GetResult()) // asked at the moment of typing, like the engine does
                 {
                     secure.Context.RefusedAsync(BrowserErrorCodes.SecureTextHostNotAllowed, "allowed.test", CancellationToken.None).GetAwaiter().GetResult();
                     secure.Secret.Clear();

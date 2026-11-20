@@ -3,8 +3,9 @@
 // touched, so a refusal here means nothing was sent to a browser. Rules, each enforced here:
 //   * the JSON is a bounded object (64 KiB, depth 8); the tool's fixed parameters are merged OVER the model's arguments (the model cannot override a fixed value);
 //   * only the keys of the operation's schema are accepted (additionalProperties is false), plus the runtime-level optional "sessionId" which is removed first;
-//   * "secureTextRef" is accepted from nowhere in this release: for type_into it is refused SECURE_TEXT_NOT_AVAILABLE (part 2 builds it), for every other operation it is
-//     refused invalid_arguments and no lease is ever resolved (BE-C28);
+//   * "secureTextRef" is accepted ONLY from the tool's fixed parameters and only for type_into, as { credentialAsset, field } (a Credential asset name, build-destination-simplification
+//     deliverable 4); one in the model's arguments is refused invalid_arguments before anything is merged (the model can neither supply nor override the asset, BE-C18); the retired
+//     { credentialScope } shape is refused SECURE_TEXT_ASSET_REQUIRED; for every other operation it is refused invalid_arguments and no lease is ever resolved (BE-C28);
 //   * targets are strictSelector only; fuzzySelector, anchor and image are refused TARGET_KIND_NOT_SUPPORTED (BE-C50); frames are written in the selector (BrowserTarget);
 //   * open_browser: attachIfRunning is refused BROWSER_ATTACH_NOT_SUPPORTED, edge and firefox BROWSER_NOT_SUPPORTED, incognito is accepted and has no effect (every session is
 //     already isolated, BE-C13, BE-C45);
@@ -135,13 +136,19 @@ public static class BrowserArgumentBinder
             args.Remove("sessionId");
         }
 
-        (string Scope, string Field)? secureRef = null;
+        (string Asset, string Field)? secureRef = null;
         if (args.TryGetPropertyValue("secureTextRef", out var secureNode))
         {
             // BE-C28: only type_into resolves a secure reference, and it carries no literal text beside it.
-            if (operationKey != "type_into" || args.ContainsKey("text") || !TryReadSecureRef(secureNode, out var parsedRef))
+            if (operationKey != "type_into" || args.ContainsKey("text"))
             {
                 return BoundBrowserCall.Refuse(BrowserErrorCodes.InvalidArguments);
+            }
+
+            var read = TryReadSecureRef(secureNode, out var parsedRef);
+            if (read is not null)
+            {
+                return BoundBrowserCall.Refuse(read);
             }
 
             secureRef = parsedRef;
@@ -164,28 +171,47 @@ public static class BrowserArgumentBinder
         return bound with { SessionId = sessionId };
     }
 
-    /// <summary>Reads the fixed secure reference: an object with credentialScope (a string) and an optional field (username or password).</summary>
-    private static bool TryReadSecureRef(JsonNode? node, out (string Scope, string Field) secureRef)
+    /// <summary>Reads the fixed secure reference: an object with credentialAsset (a Credential asset name) and an optional field (username or password).</summary>
+    /// <param name="node">The secureTextRef value.</param>
+    /// <param name="secureRef">The asset name and field when the reference is well formed.</param>
+    /// <returns>Null when well formed; SECURE_TEXT_ASSET_REQUIRED for the retired credentialScope shape (or no usable asset name); invalid_arguments for anything else.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Not an object: invalid_arguments. A credentialScope key (the retired shape of a stored tool): SECURE_TEXT_ASSET_REQUIRED, never mapped to an asset.
+    /// 2. Only credentialAsset and field are accepted; credentialAsset must be a non-blank name of at most 200 characters without control characters.
+    /// 3. field defaults to password and is username or password.
+    /// </remarks>
+    private static string? TryReadSecureRef(JsonNode? node, out (string Asset, string Field) secureRef)
     {
         secureRef = default;
-        if (node is not JsonObject obj || obj.Any(p => p.Key is not ("credentialScope" or "field")))
+        if (node is not JsonObject obj)
         {
-            return false;
+            return BrowserErrorCodes.InvalidArguments;
         }
 
-        if (obj["credentialScope"] is not JsonValue scopeValue || !scopeValue.TryGetValue<string>(out var scope) || string.IsNullOrWhiteSpace(scope) || scope.Length > 100)
+        if (obj.ContainsKey("credentialScope"))
         {
-            return false;
+            return BrowserErrorCodes.SecureTextAssetRequired;
+        }
+
+        if (obj.Any(p => p.Key is not ("credentialAsset" or "field")))
+        {
+            return BrowserErrorCodes.InvalidArguments;
+        }
+
+        if (obj["credentialAsset"] is not JsonValue assetValue || !assetValue.TryGetValue<string>(out var asset) || string.IsNullOrWhiteSpace(asset) || asset.Length > 200 || asset.Any(char.IsControl))
+        {
+            return BrowserErrorCodes.SecureTextAssetRequired;
         }
 
         var field = "password";
         if (obj["field"] is { } fieldNode && !(fieldNode is JsonValue fieldValue && fieldValue.TryGetValue<string>(out field!) && field is "username" or "password"))
         {
-            return false;
+            return BrowserErrorCodes.InvalidArguments;
         }
 
-        secureRef = (scope, field);
-        return true;
+        secureRef = (asset, field);
+        return null;
     }
 
     /// <summary>Binds the operation-specific values.</summary>
@@ -262,7 +288,7 @@ public static class BrowserArgumentBinder
 
                     if (r.SecureRef is { } secure)
                     {
-                        return r.OkSecure(new SecureTextRequest(target!, secure.Scope, secure.Field, r.Timeout(), r.Wait()));
+                        return r.OkSecure(new SecureTextRequest(target!, secure.Asset, secure.Field, r.Timeout(), r.Wait()));
                     }
 
                     var text = r.RequiredString("text", MaxTextLength, allowEmpty: true);
@@ -440,8 +466,8 @@ public static class BrowserArgumentBinder
             return BoundBrowserCall.Refuse(code);
         }
 
-        /// <summary>The fixed secure reference (credential scope and field) of a type_into step, or null.</summary>
-        public (string Scope, string Field)? SecureRef { get; init; }
+        /// <summary>The fixed secure reference (Credential asset name and field) of a type_into step, or null.</summary>
+        public (string Asset, string Field)? SecureRef { get; init; }
 
         /// <summary>Wraps a secure text request as a success.</summary>
         public BoundBrowserCall OkSecure(SecureTextRequest request) => Error is null ? new BoundBrowserCall(null, null, null, null, request) : BoundBrowserCall.Refuse(Error);

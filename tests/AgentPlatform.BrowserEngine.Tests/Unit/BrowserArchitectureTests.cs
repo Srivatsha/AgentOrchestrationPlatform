@@ -109,7 +109,8 @@ public sealed class BrowserArchitectureTests
         Assert.Equal(new[] { "AgentPlatform.AgentRunner.Infrastructure" }, composers);
     }
 
-    /// <summary>The layers hold: Domain references nothing, Application only Domain, and Infrastructure does not name the package.</summary>
+    /// <summary>The layers hold: Domain references nothing, Application only Domain projects (its own, and the ONE shared pure rules project CredentialHosts.Domain with the fixed
+    /// destination protections, build-destination-simplification, which itself references nothing), and Infrastructure does not name the package.</summary>
     [Fact]
     public void LayersHold()
     {
@@ -117,9 +118,14 @@ public sealed class BrowserArchitectureTests
         var domain = Path.Combine(folder, "AgentPlatform.BrowserEngine.Domain", "AgentPlatform.BrowserEngine.Domain.csproj");
         var application = Path.Combine(folder, "AgentPlatform.BrowserEngine.Application", "AgentPlatform.BrowserEngine.Application.csproj");
         var infrastructure = Path.Combine(folder, "AgentPlatform.BrowserEngine.Infrastructure", "AgentPlatform.BrowserEngine.Infrastructure.csproj");
+        var sharedRules = Path.Combine(Root, "src", "CredentialHosts", "AgentPlatform.CredentialHosts.Domain", "AgentPlatform.CredentialHosts.Domain.csproj");
         Assert.Empty(References(domain));
         Assert.Empty(Packages(domain));
-        Assert.Equal(new[] { Path.GetFullPath(Path.GetDirectoryName(domain)!) }, References(application).Select(r => Path.GetDirectoryName(r)!).ToArray());
+        Assert.Empty(References(sharedRules));
+        Assert.Empty(Packages(sharedRules));
+        Assert.Equal(
+            new[] { Path.GetFullPath(Path.GetDirectoryName(domain)!), Path.GetFullPath(Path.GetDirectoryName(sharedRules)!) }.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray(),
+            References(application).Select(r => Path.GetDirectoryName(r)!).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray());
         Assert.DoesNotContain(Packages(infrastructure), p => p.Contains("Playwright", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(Packages(application), p => p.Contains("Playwright", StringComparison.OrdinalIgnoreCase));
     }

@@ -2,9 +2,11 @@
 // build-browser-engine part 2, the usable path END TO END against the real database and a real Chromium (no public internet):
 //   1. a Browser definition is created and published through the real connector services (maker-checker), and a Browser connection with a start URL, outbound hosts, a Browser credential
 //      scope and evidence settings is created and activated by a second person;
-//   2. browser tools are saved, published and pinned to it through the real catalog writer (open_browser, a secure type_into with the scope fixed by the author, get_text, get_page_url);
+//   2. browser tools are saved, published and pinned to it through the real catalog writer (open_browser, a secure type_into with a shared Credential ASSET fixed by the author,
+//      checked by the store against assets.Assets; get_text, get_page_url);
 //   3. the published tool versions are read back from the catalog and run through the REAL BrowserToolRuntime, which loads the tool version, the connection and its active revision from
-//      the same database, against the local test site: the session opens, the secure value is leased from the Broker double, typed on the allowed page, and a read-back is refused.
+//      the same database, against the local test site: the session opens, the Credential asset is resolved from assets.Assets by the Runner's real
+//      SQL resolver, the secure value is leased from the Broker double naming the browser connection, typed on the start-URL origin, and a read-back is refused.
 // This test starts at the runtime (it needs no Runner composition). The Runner tool binding layer above the runtime (PinnedToolBinding to DefinitionToolRuntime.RunBrowserAsync) is covered
 // by AgentRunner.Tests BrowserDispatchTests (the outcome mapping, the Retryable flag and the ids, over a fake IBrowserToolRuntime) and by MarkerSweepTests here (PinnedToolBinding over the
 // REAL runtime and Chromium). Everything the run reads comes from rows the services wrote a moment earlier.
@@ -134,7 +136,8 @@ public sealed class EndToEndPathTests
         var checkerConnections = Connections(checker, checkerCodes);
         await checkerConnections.ActivateRevisionAsync(connection.RevisionId, (await checkerConnections.GetRevisionAsync(connection.RevisionId, default)).RowVersion, default);
 
-        // 2. tools: open, secure type, read, url
+        // 2. tools: open, secure type (a shared Credential asset pointing at the connection's scope), read, url
+        await ExecAsync("INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@T, NULL, N'Portal login', 5, N'Browser', @S);", ("@T", tenant), ("@S", Scope));
         var authorWriter = Tools(author, "agents.view", "tools.manage");
         var approverWriter = Tools(approver, "agents.view", "tools.publish");
         async Task<ToolVersionDefinition> PublishedAsync(string key, string? fixedJson)
@@ -150,7 +153,7 @@ public sealed class EndToEndPathTests
         }
 
         var open = await PublishedAsync("open_browser", "{\"url\":\"http://allowed.test:7801/login\"}");
-        var secure = await PublishedAsync("type_into", "{\"target\":{\"strictSelector\":\"#pw\"},\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}");
+        var secure = await PublishedAsync("type_into", "{\"target\":{\"strictSelector\":\"#pw\"},\"secureTextRef\":{\"credentialAsset\":\"Portal login\",\"field\":\"password\"}}");
         var read = await PublishedAsync("get_text", null);
         var currentUrl = await PublishedAsync("get_page_url", null);
         Assert.DoesNotContain("secureTextRef", secure.InputSchemaJson, StringComparison.Ordinal);
@@ -165,7 +168,8 @@ public sealed class EndToEndPathTests
         var registration = new BrowserEngineRegistration(_fixture.Engine!, harness.Options, _ => null, factory.CreateLogger<BrowserEngineRegistration>());
         var runtime = new BrowserToolRuntime(
             new SqlConnectorDefinitionStore(connectionString), new SqlConnectionStore(connectionString), new FakeAttribution(), harness.Service, registration, evidence, sink, harness.Options, new BrowserEnvironment("Test"),
-            AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty, harness.Audit, factory.CreateLogger<BrowserToolRuntime>(), leaser, deliveries);
+            AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty, harness.Audit, factory.CreateLogger<BrowserToolRuntime>(), leaser, deliveries,
+            assets: new AgentPlatform.AgentRunner.Infrastructure.ExternalServices.SqlCredentialAssetResolver(connectionString));
         var run = Guid.NewGuid();
         BrowserToolCall Call(ToolVersionDefinition v, string arguments) =>
             new(tenant, run, "node-1", v.ToolVersionId, v.EffectiveOperationKey!, v.ConnectorDefinitionVersionId, v.ConnectionId, v.CredentialTargetType, v.CredentialScopeName, v.FixedParametersJson, arguments, v.MaxRecordsPerCall);
@@ -178,6 +182,8 @@ public sealed class EndToEndPathTests
         var typed = await runtime.RunAsync(Call(secure, "{\"sessionId\":\"" + handle + "\"}"), default);
         Assert.True(typed.IsOk, typed.ErrorCode + typed.ErrorMessage);
         Assert.Equal(1, leaser.Revoked);
+        Assert.Equal(connection.ConnectionId, leaser.Connections.Single()); // the lease names the browser connection (the Broker binds it to its Active revision)
+        Assert.Equal(new[] { "secure_text.asset_resolved", "secure_text.lease_granted", "secure_text.used" }, harness.Audit.Names.Where(n => n.StartsWith("secure_text.", StringComparison.Ordinal)).ToArray());
         Assert.Contains(harness.Audit.Events, e => e.Event == "secure_text.used");
         Assert.True(deliveries.Records.Single(r => r.Delivery.Delivered).Required);
         var before = harness.Site.Hits("input-allowed.test");

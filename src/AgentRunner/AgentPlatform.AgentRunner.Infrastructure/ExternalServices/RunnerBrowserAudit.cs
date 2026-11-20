@@ -1,10 +1,12 @@
 // File: RunnerBrowserAudit.cs
 // NOTE: the audit catalog allows only lower-case letters, digits, dots and dashes in an event type, so the two secure text events are browser.secure-text.used and
 // browser.secure-text.refused (the threat model section 10 wrote them with an underscore).
-// The Runner's platform audit for the Browser engine (build-browser-engine part 2; BE-C21, BE-C36, BE-C43, BE-C56; threat model section 10; docs/audit.md). It registers the six event
+// The Runner's platform audit for the Browser engine (build-browser-engine part 2; BE-C21, BE-C36, BE-C43, BE-C56; threat model section 10; docs/audit.md). It registers the event
 // types the engine writes and implements IBrowserSessionAudit over IAuditWriter (and IAuditCoalescingWriter for outbound refusals):
 //   browser.session.opened      Granted   REQUIRED, before the handle is returned
 //   browser.session.closed      Granted   best effort, every close, with the fixed reason
+//   browser.secure-text.asset-resolved  Granted   REQUIRED, the step's Credential asset was resolved for the run's tenant and project (asset id; build-destination-simplification)
+//   browser.secure-text.lease-granted   Granted   REQUIRED, the Broker leased the asset's scope bound to the browser connection (asset id, connection, revision; never a lease id)
 //   browser.secure-text.used    Granted   REQUIRED, before the first character is typed
 //   browser.secure-text.refused Denied    best effort, every refusal, with the reason code
 //   browser.file.uploaded       Granted   REQUIRED, before the files are set (data leaves the platform)
@@ -41,6 +43,12 @@ public sealed class BrowserAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A secure typing was refused.</summary>
     public const string SecureTextRefused = "browser.secure-text.refused";
 
+    /// <summary>The Credential asset of a secure typing step was resolved.</summary>
+    public const string SecureTextAssetResolved = "browser.secure-text.asset-resolved";
+
+    /// <summary>The Broker granted the lease of a secure typing step, bound to the browser connection.</summary>
+    public const string SecureTextLeaseGranted = "browser.secure-text.lease-granted";
+
     /// <summary>Files were attached to a page from the artifact store.</summary>
     public const string FileUploaded = "browser.file.uploaded";
 
@@ -57,6 +65,8 @@ public sealed class BrowserAuditEventTypes : IAuditEventTypeProvider
         AuditEventTypeDefinition.Of(SessionClosed, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("handlePrefix", 8, true), AuditAttributeSpec.Text("reason", 20, true), AuditAttributeSpec.Integer("durationMs", true), AuditAttributeSpec.Integer("pageCount", true), AuditAttributeSpec.Integer("refusedRequestCount", true)),
         AuditEventTypeDefinition.Of(SecureTextUsed, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("fieldKind", 20, true), AuditAttributeSpec.Integer("frameDepth", true)),
         AuditEventTypeDefinition.Of(SecureTextRefused, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
+        AuditEventTypeDefinition.Of(SecureTextAssetResolved, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true)),
+        AuditEventTypeDefinition.Of(SecureTextLeaseGranted, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true)),
         AuditEventTypeDefinition.Of(FileUploaded, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Integer("fileCount", true), AuditAttributeSpec.Integer("totalBytes", true), AuditAttributeSpec.Text("targetHost", 253, true)),
         AuditEventTypeDefinition.Of(DownloadStored, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("artifactId", true), AuditAttributeSpec.Integer("sizeBytes", true), AuditAttributeSpec.Text("sourceHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
         AuditEventTypeDefinition.Of(OutboundRefused, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("handlePrefix", 8, true), AuditAttributeSpec.Text("host", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true), AuditAttributeSpec.Integer("count", true)),
@@ -100,6 +110,20 @@ public sealed class RunnerBrowserAudit : IBrowserSessionAudit
             new BrowserAuditContext(record.TenantId, record.ProjectId, record.RunId, "session", record.ConnectionId, Guid.Empty), BrowserAuditEventTypes.SessionClosed, AuditOutcome.Granted, null, null,
             new Dictionary<string, object?> { ["connectionId"] = record.ConnectionId, ["handlePrefix"] = record.HandlePrefix, ["reason"] = record.Reason, ["durationMs"] = (int)Math.Min(record.DurationMs, int.MaxValue), ["pageCount"] = record.PageCount, ["refusedRequestCount"] = (int)Math.Min(record.RefusedRequestCount, int.MaxValue) },
             required: false, CancellationToken.None);
+
+    /// <inheritdoc/>
+    public Task SecureTextAssetResolvedAsync(BrowserAuditContext context, AgentPlatform.BrowserEngine.Application.Execution.CredentialAssetPointer asset, CancellationToken cancellationToken) =>
+        AppendAsync(
+            context, BrowserAuditEventTypes.SecureTextAssetResolved, AuditOutcome.Granted, null, asset.ScopeName,
+            new Dictionary<string, object?> { ["connectionId"] = context.ConnectionId, ["revisionId"] = context.RevisionId, ["assetId"] = asset.AssetId },
+            required: true, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task SecureTextLeaseGrantedAsync(BrowserAuditContext context, AgentPlatform.BrowserEngine.Application.Execution.CredentialAssetPointer asset, CancellationToken cancellationToken) =>
+        AppendAsync(
+            context, BrowserAuditEventTypes.SecureTextLeaseGranted, AuditOutcome.Granted, null, asset.ScopeName,
+            new Dictionary<string, object?> { ["connectionId"] = context.ConnectionId, ["revisionId"] = context.RevisionId, ["assetId"] = asset.AssetId },
+            required: true, cancellationToken);
 
     /// <inheritdoc/>
     public Task SecureTextUsedAsync(BrowserAuditContext context, string scopeName, SecureTextFacts facts, CancellationToken cancellationToken) =>

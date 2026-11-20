@@ -156,7 +156,6 @@ public static class LiveSupport
         Enabled = true,
         BrowsersPath = BrowsersPath,
         WorkRoot = workRoot,
-        AllowedPorts = new[] { 7801, 7802, 7803 },
         MaxSessionsPerRunner = 4,
         MaxSessionsPerTenant = 4,
         MaxSessionsPerRun = 4,
@@ -237,6 +236,6 @@ public static class TestPolicy
     public static BrowserEgressPolicy Create(IEnumerable<string>? hosts = null)
     {
         _ = hosts;
-        return new BrowserEgressPolicy(new[] { 7801, 7802, 7803 }, allowPlainHttp: true, isDevelopment: true);
+        return new BrowserEgressPolicy(allowPlainHttp: true, isDevelopment: true);
     }
 }

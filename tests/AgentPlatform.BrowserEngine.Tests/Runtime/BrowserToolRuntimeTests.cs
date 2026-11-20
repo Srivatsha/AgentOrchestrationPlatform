@@ -138,7 +138,7 @@ public sealed class BrowserToolRuntimeTests
     public async Task ArgumentRefusalsHappenBeforeLaunch()
     {
         var h = new RuntimeHarness();
-        Assert.Equal(BrowserErrorCodes.OutboundBlocked, (await Run(h, h.Call("open_browser", "{\"url\":\"http://blocked.test:7801/\"}"))).ErrorCode);
+        Assert.Equal(BrowserErrorCodes.OutboundBlocked, (await Run(h, h.Call("open_browser", "{\"url\":\"http://metadata.google.internal:7801/\"}"))).ErrorCode); // a fixed protection (there is no host list)
         Assert.Equal(BrowserErrorCodes.OutboundBlocked, (await Run(h, h.Call("open_browser", "{\"url\":\"file:///C:/Windows/win.ini\"}"))).ErrorCode);
         Assert.Equal(BrowserErrorCodes.OutboundBlocked, (await Run(h, h.Call("open_browser", "{\"url\":\"http://127.0.0.1:7801/\"}"))).ErrorCode);
         Assert.Equal(BrowserErrorCodes.OutboundBlocked, (await Run(h, h.Call("open_browser", "{\"url\":\"http://u:p@allowed.test:7801/\"}"))).ErrorCode);
@@ -218,7 +218,7 @@ public sealed class BrowserToolRuntimeTests
     [Fact]
     public async Task BusyBeforeLaunchIsRetryable()
     {
-        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, MaxSessionsPerRun = 1, MaxSessionsPerTenant = 1, MaxSessionsPerRunner = 1 });
+        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, MaxSessionsPerRun = 1, MaxSessionsPerTenant = 1, MaxSessionsPerRunner = 1 });
         await h.OpenAsync();
         var second = await Run(h, h.Call("open_browser", OpenArguments));
         Assert.Equal(BrowserErrorCodes.Busy, second.ErrorCode);
@@ -276,7 +276,7 @@ public sealed class BrowserToolRuntimeTests
     [Fact]
     public async Task IdleAndLifetimeExpiry()
     {
-        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, IdleTimeoutSeconds = 5, MaxLifetimeSeconds = 60 });
+        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, IdleTimeoutSeconds = 5, MaxLifetimeSeconds = 60 });
         await h.OpenAsync();
         Assert.Equal(0, await h.Sessions.ReapExpiredAsync(DateTime.UtcNow));
         Assert.Equal(1, await h.Sessions.ReapExpiredAsync(DateTime.UtcNow.AddSeconds(30)));

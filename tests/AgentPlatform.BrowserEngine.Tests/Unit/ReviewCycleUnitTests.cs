@@ -137,7 +137,7 @@ public sealed class ReviewCycleUnitTests
     public void FilesystemRootIsNeverAWorkRoot()
     {
         var root = Path.GetPathRoot(Path.GetTempPath())!;
-        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = root, AllowedPorts = o.AllowedPorts });
+        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = root });
 
         Assert.Throws<InvalidOperationException>(() => h.Sessions.PurgeWorkRoot());
     }

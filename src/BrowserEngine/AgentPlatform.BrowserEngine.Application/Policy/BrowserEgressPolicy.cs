@@ -1,13 +1,13 @@
 // File: BrowserEgressPolicy.cs
 // The pure per-request outbound decision of a browser session (BE-C05), simplified to the FIXED PROTECTIONS (owner decision 2026-11-20; build-destination-simplification): the connection's
-// outbound host list and the operator's AgentToolkit:AllowedHosts list are RETIRED (a host that still carries the key logs once that it is no longer used). It is applied by the per-session
-// egress proxy to EVERY CONNECT and EVERY absolute-form request (so every redirect hop, frame, subresource, worker, WebSocket, popup and download is checked), and by the route layer as a second
-// layer (no DNS here). A request is allowed only when ALL of these hold:
+// outbound host list, the operator's AgentToolkit:AllowedHosts list and the engine's BrowserEngine:AllowedPorts list are RETIRED (a host that still carries a key logs once that it is no
+// longer used). It is applied by the per-session egress proxy to EVERY CONNECT and EVERY absolute-form request (so every redirect hop, frame, subresource, worker, WebSocket, popup and download
+// is checked), and by the route layer as a second layer (no DNS here). A request is allowed only when ALL of these hold:
 //   * the scheme is https or wss; http and ws only when the environment is exactly Development or Test;
-//   * the port is in the engine's allowed ports (default 443);
+//   * the port is 1 to 65535 (no port list: network egress is the enterprise network's job);
 //   * the host normalises (IP shorthand and IDNA are refused, BE-C08), is not a cloud metadata or link-local name or literal, is a loopback name or literal only in Development, and is not one of
 //     the platform's own endpoints. Private and intranet names and addresses are allowed; the proxy judges every RESOLVED address again at connect time (DNS rebinding).
-// The secure-text rule (a secret is typed only on the connection's own start origin) is separate and unchanged. Refusals carry a fixed reason code only; nothing here sees a path, a query or a header.
+// The secure-text rule (a secret is typed only on the connection's own start origin, fixed protection D4) is separate (SecureTextGuard). Refusals carry a fixed reason code only; nothing here sees a path, a query or a header.
 
 using System.Net;
 using AgentPlatform.CredentialHosts.Domain;
@@ -35,19 +35,16 @@ public sealed record BrowserEgressDecision(bool Allowed, string? Reason, string 
 /// <summary>The outbound decision of one session.</summary>
 public sealed class BrowserEgressPolicy
 {
-    private readonly HashSet<int> _ports;
     private readonly bool _allowPlainHttp;
     private readonly bool _isDevelopment;
     private readonly PlatformEndpointSet _platformEndpoints;
 
-    /// <summary>Creates the policy.</summary>
-    /// <param name="allowedPorts">The destination ports a page may reach.</param>
+    /// <summary>Creates the policy (fixed protections only; there is no host or port list).</summary>
     /// <param name="allowPlainHttp">True only in Development and Test.</param>
     /// <param name="isDevelopment">True only when the host environment is exactly Development (loopback is then allowed).</param>
     /// <param name="platformEndpoints">The platform's own endpoints, which a page may never reach (null means none known).</param>
-    public BrowserEgressPolicy(IEnumerable<int> allowedPorts, bool allowPlainHttp, bool isDevelopment, PlatformEndpointSet? platformEndpoints = null)
+    public BrowserEgressPolicy(bool allowPlainHttp, bool isDevelopment, PlatformEndpointSet? platformEndpoints = null)
     {
-        _ports = new HashSet<int>(allowedPorts);
         _allowPlainHttp = allowPlainHttp;
         _isDevelopment = isDevelopment;
         _platformEndpoints = platformEndpoints ?? PlatformEndpointSet.Empty;
@@ -65,7 +62,7 @@ public sealed class BrowserEgressPolicy
     /// Steps:
     /// 1. Scheme: https and wss always; http and ws only when plain http is allowed; anything else is refused SCHEME.
     /// 2. Normalise the host (BE-C08): invalid is HOST_INVALID.
-    /// 3. Port must be allowed (PORT).
+    /// 3. Port must be 1 to 65535 (PORT); there is no port list.
     /// 4. An address (in any encoding) must pass the fixed address rules (IP_LITERAL when refused); a name must not be a metadata name, and a loopback name only in Development (HOST_NOT_ALLOWED).
     /// 5. The platform's own endpoints are refused whatever the host is (PLATFORM_ENDPOINT).
     /// </remarks>
@@ -84,7 +81,7 @@ public sealed class BrowserEgressPolicy
             return BrowserEgressDecision.Refuse("HOST_INVALID", string.Empty);
         }
 
-        if (!_ports.Contains(port))
+        if (port is < 1 or > 65535)
         {
             return BrowserEgressDecision.Refuse("PORT", normalised.Text);
         }

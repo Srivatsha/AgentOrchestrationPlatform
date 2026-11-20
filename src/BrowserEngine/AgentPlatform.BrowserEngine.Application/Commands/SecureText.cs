@@ -1,8 +1,9 @@
 // File: SecureText.cs
 // The types that carry a SECURE TEXT step from the runtime to the engine (build-browser-engine part 2; BE-C18..BE-C24, BE-C28). The secure value is never a string field of a
 // record or an argument: it lives in a SecretText, a small holder that prints as a fixed marker, cannot be serialised, and is cleared after use. The command carries
-// the callbacks the engine must call at the right moments of the normative order (threat model 7.3): the host decision, the REQUIRED audit before typing, and the audit of a
-// refusal. Nothing here logs; nothing here has a ToString that reveals the value.
+// the callbacks the engine must call at the right moments of the normative order (threat model 7.3): the ORIGIN decision (fixed protection D4, build-destination-simplification:
+// the page origin must equal the browser connection Active revision's start-URL origin), the REQUIRED audit before typing, and the audit of a refusal. The step names a Credential
+// ASSET (deliverable 4), never a scope or a value. Nothing here logs; nothing here has a ToString that reveals the value.
 
 using System.Text.Json.Serialization;
 
@@ -48,8 +49,11 @@ public sealed record SecureTextFacts(string TargetHost, string FieldKind, int Fr
 /// <summary>The callbacks of one secure typing step.</summary>
 public sealed class SecureTextContext
 {
-    /// <summary>Gets the decision of the allowed-host source for a normalised host (the seam ISecureTextHostGate behind it); asked once, at the moment of typing, with the page's current host.</summary>
-    public required Func<string, CancellationToken, Task<bool>> HostAllowedAsync { get; init; }
+    /// <summary>
+    /// Gets the origin decision (fixed protection D4): asked once, at the moment of typing, with the top-level page's origin (scheme://host[:port], the default port omitted, as
+    /// SecureTextGuard.OriginOf builds it). True only when it equals the origin of the browser connection Active revision's start URL and that revision is still the active one.
+    /// </summary>
+    public required Func<string, CancellationToken, Task<bool>> OriginAllowedAsync { get; init; }
 
     /// <summary>Gets whether plain http is accepted (Development and Test only).</summary>
     public bool AllowPlainHttp { get; init; }
@@ -63,11 +67,11 @@ public sealed class SecureTextContext
 
 /// <summary>What the argument binder produced for a type_into step with a fixed secure reference (no value yet).</summary>
 /// <param name="Target">The target element.</param>
-/// <param name="CredentialScope">The scope the author fixed.</param>
+/// <param name="CredentialAsset">The Credential asset name the author fixed (never from the model).</param>
 /// <param name="Field">username or password.</param>
 /// <param name="TimeoutMs">The time budget.</param>
 /// <param name="Wait">The page-load wait after typing.</param>
-public sealed record SecureTextRequest(BrowserTarget Target, string CredentialScope, string Field, int TimeoutMs, LoadWait Wait);
+public sealed record SecureTextRequest(BrowserTarget Target, string CredentialAsset, string Field, int TimeoutMs, LoadWait Wait);
 
 /// <summary>Types a secure value into an element, after the checks of threat model 7.3 steps 2 to 7.</summary>
 /// <param name="Target">The target.</param>

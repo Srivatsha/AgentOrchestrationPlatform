@@ -1,7 +1,8 @@
 // File: IBrowserSessionAudit.cs
 // The audit seam of the Browser engine (BE-C21, BE-C43, BE-C36, BE-C56; threat model section 10). The engine calls it at the points where the audit events belong; the Runner's
 // implementation writes them through IAuditWriter (src/Audit): OPENED before the handle is returned (REQUIRED: a failure closes the session and fails the step), CLOSED on every
-// close with the fixed reason (best effort), SECURE TEXT USED before the first character is typed (REQUIRED: a failure means nothing is typed), SECURE TEXT REFUSED on every
+// close with the fixed reason (best effort), SECURE TEXT ASSET RESOLVED and LEASE GRANTED (REQUIRED, build-destination-simplification deliverable 4: the Credential asset and the
+// Broker lease bound to the browser connection), SECURE TEXT USED before the first character is typed (REQUIRED: a failure means nothing is typed), SECURE TEXT REFUSED on every
 // refusal (best effort), FILE UPLOADED before the files are set (REQUIRED: data leaves the platform), DOWNLOAD STORED after the store (best effort) and OUTBOUND REFUSED once per
 // session and host (coalesced, best effort). No record carries a value, a URL path or query, a selector, a lease id, a vault path or a key id; the handle only by its first
 // 8 characters. The logging implementation in this project keeps the same facts as operational log lines for hosts that compose no audit writer.
@@ -62,6 +63,20 @@ public interface IBrowserSessionAudit
     /// <param name="record">The facts.</param>
     /// <returns>A task that completes when the record is written or given up on.</returns>
     Task ClosedAsync(BrowserSessionClosed record);
+
+    /// <summary>Records that the step's Credential asset was resolved for the run's tenant and project (deliverable 4). REQUIRED: a thrown failure refuses the step before any lease.</summary>
+    /// <param name="context">Who and where.</param>
+    /// <param name="asset">The asset id and the scope it points at (never a value, a vault path or a key id).</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task that completes when the record is durably written.</returns>
+    Task SecureTextAssetResolvedAsync(BrowserAuditContext context, Execution.CredentialAssetPointer asset, CancellationToken cancellationToken);
+
+    /// <summary>Records that the Broker granted the lease for the step, bound to the browser connection (deliverable 4). REQUIRED: a thrown failure revokes the lease and nothing is typed.</summary>
+    /// <param name="context">Who and where.</param>
+    /// <param name="asset">The asset id and the scope it points at (never a value, a lease id, a vault path or a key id).</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task that completes when the record is durably written.</returns>
+    Task SecureTextLeaseGrantedAsync(BrowserAuditContext context, Execution.CredentialAssetPointer asset, CancellationToken cancellationToken);
 
     /// <summary>Records a secure typing BEFORE it happens. REQUIRED: a thrown failure refuses the step and nothing is typed.</summary>
     /// <param name="context">Who and where.</param>

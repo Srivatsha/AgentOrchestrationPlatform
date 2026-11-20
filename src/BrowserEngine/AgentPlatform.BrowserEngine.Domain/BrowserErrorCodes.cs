@@ -83,7 +83,7 @@ public static class BrowserErrorCodes
     /// <summary>The session's audit record could not be written (part 2).</summary>
     public const string AuditFailed = "BROWSER_AUDIT_FAILED";
 
-    /// <summary>The page the secure value would be typed into is not on the allowed host list, is not https, or could not be read (BE-C19).</summary>
+    /// <summary>The page the secure value would be typed into is not on the browser connection's own approved origin (scheme, host and port of the Active revision's start URL), is not https, or could not be read (BE-C19, fixed protection D4).</summary>
     public const string SecureTextHostNotAllowed = "SECURE_TEXT_HOST_NOT_ALLOWED";
 
     /// <summary>The element is in a frame of another or an opaque origin (BE-C19).</summary>
@@ -92,8 +92,14 @@ public static class BrowserErrorCodes
     /// <summary>The element is not a password input (password field) or a text-like input (username field) (BE-C20).</summary>
     public const string SecureTextTargetNotAllowed = "SECURE_TEXT_TARGET_NOT_ALLOWED";
 
-    /// <summary>The fixed secure reference does not name the tool's pinned credential scope (BE-C18).</summary>
+    /// <summary>The Credential asset of the secure reference does not point at the tool's pinned credential pair (target type and scope of the connection's Active revision) (BE-C18).</summary>
     public const string SecureTextScopeMismatch = "SECURE_TEXT_SCOPE_MISMATCH";
+
+    /// <summary>The fixed secure reference names a credential scope (the retired shape) instead of a Credential asset; nothing was typed (build-destination-simplification, deliverable 4).</summary>
+    public const string SecureTextAssetRequired = "SECURE_TEXT_ASSET_REQUIRED";
+
+    /// <summary>The Credential asset named by the secure reference was not found for the run's tenant and project (missing, another project's, or not a Credential asset: one answer).</summary>
+    public const string SecureTextAssetNotFound = "SECURE_TEXT_ASSET_NOT_FOUND";
 
     /// <summary>The credential for a secure text step could not be checked out; nothing was typed.</summary>
     public const string CredentialUnavailable = "CREDENTIAL_UNAVAILABLE";
@@ -133,10 +139,12 @@ public static class BrowserErrorCodes
         UploadNotAvailable => "File upload is not available in this release, so nothing was sent.",
         ScreenshotFailed => "The screenshot could not be taken.",
         AuditFailed => "The browser session could not be recorded in the audit trail, so nothing was run.",
-        SecureTextHostNotAllowed => "The secure value is not typed into this page: its address is not on the allowed list for this credential. Nothing was typed.",
+        SecureTextHostNotAllowed => "The secure value is typed only on the browser connection's own site (the origin of its start address, over https). This page is not that site, so nothing was typed.",
         SecureTextFrameNotAllowed => "The secure value is not typed into a frame from another origin. Nothing was typed.",
         SecureTextTargetNotAllowed => "The secure value is not typed into this kind of field. Nothing was typed.",
-        SecureTextScopeMismatch => "This tool's secure text does not name its connection's credential scope, so nothing was run.",
+        SecureTextScopeMismatch => "This tool's Credential asset does not point at its connection's credential, so nothing was typed.",
+        SecureTextAssetRequired => "This tool's secure text names a credential scope instead of a Credential asset. Pick a Credential asset in the tool and publish a new version; nothing was typed.",
+        SecureTextAssetNotFound => "The Credential asset this tool types was not found for this run's project, so nothing was typed.",
         CredentialUnavailable => "The credential for this tool could not be checked out, so nothing was typed.",
         UploadNotFound => "A file to upload was not found among this run's stored files, so nothing was sent.",
         DownloadTooLarge => "A download was larger than the limit and was discarded.",

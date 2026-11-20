@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 var engine = new PlaywrightBrowserEngine(new BrowserEngineOptions { BrowsersPath = args[0], WorkRoot = args[1] }, new BrowserEnvironment("Test"), NullLogger<PlaywrightBrowserEngine>.Instance);
 var profile = Path.Combine(args[1], "p" + Guid.NewGuid().ToString("N"));
-var policy = new BrowserEgressPolicy(new[] { 443 }, false, false);
+var policy = new BrowserEgressPolicy(false, false);
 var request = new BrowserLaunchRequest("probe", profile, "127.0.0.1", 9, "u", "p", BrowserKind.Chromium, false, false, policy, new EgressObserver(), 4);
 await using var session = await engine.LaunchAsync(request, CancellationToken.None);
 File.WriteAllText(args[2], profile + "|" + BrowserProcessJob.IsActive);
