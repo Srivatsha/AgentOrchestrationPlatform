@@ -42,7 +42,16 @@ using Xunit;
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
+/// <summary>Runs alone: every other Runner host that starts writes the Mailbox providers Planned (EmailIntake off), which would flip the card mid-test.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class MailboxCatalogStateCollection
+{
+    /// <summary>The collection name.</summary>
+    public const string Name = "MailboxCatalogState";
+}
+
 /// <summary>The wizard to Broker to Runner to GreenMail to queue proof for a mailbox connection.</summary>
+[Collection(MailboxCatalogStateCollection.Name)]
 public sealed class MailboxWizardEndToEndTests
 {
     private const string Scope = "mailbox-intake";
@@ -287,7 +296,7 @@ public sealed class MailboxWizardEndToEndTests
 
             // 6. The dispatcher (the Platform API's, here over its real store) turns the stored message into ONE queue item with reference email:<MessageId>.
             var dispatcher = new IntakeDispatcherService(
-                new SqlIntakeDispatchStore(() => TestDatabase.ConnectionString()), new NoRuns(), new AllowAll(), provider.GetRequiredService<IIntakeAudit>(), NullLogger<IntakeDispatcherService>.Instance);
+                new OneIntakeStore(intake.IntakeId), new NoRuns(), new AllowAll(), provider.GetRequiredService<IIntakeAudit>(), NullLogger<IntakeDispatcherService>.Instance);
             while (await dispatcher.DispatchOnceAsync(50, _ => Task.FromResult(true), default) > 0)
             {
             }
@@ -335,6 +344,28 @@ public sealed class MailboxWizardEndToEndTests
                 Directory.Delete(artifactRoot, true);
             }
         }
+    }
+
+    /// <summary>The real dispatch store limited to this test's intake, so the pass never delivers (or stops early on) other tests' stored messages in the shared database.</summary>
+    private sealed class OneIntakeStore : IIntakeDispatchStore
+    {
+        private readonly SqlIntakeDispatchStore _inner = new(() => TestDatabase.ConnectionString());
+        private readonly Guid _intakeId;
+
+        public OneIntakeStore(Guid intakeId) => _intakeId = intakeId;
+
+        public async Task<IReadOnlyList<DispatchCandidate>> ListStoredAsync(int take, CancellationToken cancellationToken) =>
+            (await _inner.ListStoredAsync(int.MaxValue / 2, cancellationToken)).Where(c => c.IntakeId == _intakeId).Take(take).ToList();
+
+        public Task<DispatchTarget?> GetTargetAsync(Guid tenantId, Guid intakeId, CancellationToken cancellationToken) => _inner.GetTargetAsync(tenantId, intakeId, cancellationToken);
+
+        public Task<Guid?> DeliverToQueueAsync(Guid messageId, Guid queueId, string reference, string payloadJson, CancellationToken cancellationToken) =>
+            _inner.DeliverToQueueAsync(messageId, queueId, reference, payloadJson, cancellationToken);
+
+        public Task<bool> MarkDeliveredRunAsync(Guid messageId, Guid runId, CancellationToken cancellationToken) => _inner.MarkDeliveredRunAsync(messageId, runId, cancellationToken);
+
+        public Task MarkFailedAndPauseAsync(Guid messageId, Guid tenantId, Guid intakeId, string reason, CancellationToken cancellationToken) =>
+            _inner.MarkFailedAndPauseAsync(messageId, tenantId, intakeId, reason, cancellationToken);
     }
 
     /// <summary>The dispatcher's run starter; a queue target never starts a run.</summary>

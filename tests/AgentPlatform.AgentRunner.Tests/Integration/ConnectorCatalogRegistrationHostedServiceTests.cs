@@ -121,15 +121,16 @@ public sealed class ConnectorCatalogRegistrationHostedServiceTests
 
         Assert.Equal(ConnectorCatalogRegistrationState.Failed, service.State);
         Assert.Equal(2, log.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("HttpApi") && e.Message.Contains("retrying")));
-        // One Error per shipped connector (HttpApi, Documents and Relational), each after its own bounded attempts.
+        // One Error per shipped connector (HttpApi, Documents, Relational and Mailbox), each after its own bounded attempts.
         Assert.Equal(2, log.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("Documents") && e.Message.Contains("retrying")));
         Assert.Equal(2, log.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("Relational") && e.Message.Contains("retrying")));
         var errors = log.Entries.Where(e => e.Level == LogLevel.Error).ToList();
-        Assert.Equal(3, errors.Count);
+        Assert.Equal(4, errors.Count);
         Assert.All(errors, error => Assert.Contains("after 3 attempts", error.Message));
         Assert.Contains(errors, error => error.Message.Contains("HttpApi"));
         Assert.Contains(errors, error => error.Message.Contains("Documents"));
         Assert.Contains(errors, error => error.Message.Contains("Relational"));
+        Assert.Contains(errors, error => error.Message.Contains("Mailbox")); // build-email-intake: the Mailbox engine report is a fourth catalog connector
         Assert.Empty(service.Results);
     }
 
@@ -146,13 +147,14 @@ public sealed class ConnectorCatalogRegistrationHostedServiceTests
 
         Assert.Equal(ConnectorCatalogRegistrationState.Failed, service.State);
         Assert.Empty(log.Entries.Where(e => e.Level == LogLevel.Warning));
-        // All shipped manifests (HttpApi, Documents and Relational) name a type this registry cannot construct: one Error each, no retries.
+        // All shipped manifests (HttpApi, Documents, Relational and the Runner's Mailbox report) name a type this registry cannot construct: one Error each, no retries.
         var errors = log.Entries.Where(e => e.Level == LogLevel.Error).ToList();
-        Assert.Equal(3, errors.Count);
+        Assert.Equal(4, errors.Count);
         Assert.All(errors, error => Assert.Contains("no runtime registration", error.Message));
         Assert.Contains(errors, error => error.Message.Contains("HttpApi"));
         Assert.Contains(errors, error => error.Message.Contains("Documents"));
         Assert.Contains(errors, error => error.Message.Contains("Relational"));
+        Assert.Contains(errors, error => error.Message.Contains("Mailbox")); // build-email-intake: the Mailbox engine report is a fourth catalog connector
         Assert.Empty(service.Results);
     }
 
@@ -166,12 +168,13 @@ public sealed class ConnectorCatalogRegistrationHostedServiceTests
         await service.StartAsync(CancellationToken.None);
 
         Assert.Equal(ConnectorCatalogRegistrationState.Failed, service.State);
-        // All runtime connector types the Runner reports (HttpApi, Documents from AddDocumentReading, Relational from AddRelationalEngine) have no manifest here: one Error each.
+        // All runtime connector types the Runner reports (HttpApi, Documents from AddDocumentReading, Relational from AddRelationalEngine, Mailbox from AddEmailIntakeRunner) have no manifest here: one Error each.
         var errors = log.Entries.Where(e => e.Level == LogLevel.Error).ToList();
-        Assert.Equal(3, errors.Count);
+        Assert.Equal(4, errors.Count);
         Assert.All(errors, error => Assert.Contains("has no manifest", error.Message));
         Assert.Contains(errors, error => error.Message.Contains("HttpApi"));
         Assert.Contains(errors, error => error.Message.Contains("Documents"));
         Assert.Contains(errors, error => error.Message.Contains("Relational"));
+        Assert.Contains(errors, error => error.Message.Contains("Mailbox")); // build-email-intake: the Mailbox engine report is a fourth catalog connector
     }
 }
