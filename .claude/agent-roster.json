@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-20T00:30:29.705Z",
+  "lastUpdated": "2026-11-20T00:48:28.064Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -2728,10 +2728,9 @@
       "name": "Security Engineer (wizard)",
       "type": "security-agent",
       "chunk": "build-connection-wizard",
-      "presence": "Offline",
-      "status": "Part B review: Needs Revision",
-      "startedAt": "2026-11-19T22:49:45.875Z",
-      "completedAt": "2026-11-19T22:49:45.875Z"
+      "presence": "Online",
+      "status": "Re-reviewing part B",
+      "startedAt": "2026-11-19T22:49:45.875Z"
     },
     {
       "name": "QA Engineer (wizard)",
@@ -2755,9 +2754,10 @@
       "name": "UI Dev (wizard)",
       "type": "ui-ux-ax-agent",
       "chunk": "build-connection-wizard",
-      "presence": "Online",
-      "status": "Revision cycle 2",
-      "startedAt": "2026-11-20T00:30:29.705Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-20T00:30:29.705Z",
+      "completedAt": "2026-11-20T00:48:27.953Z"
     }
   ]
 }
