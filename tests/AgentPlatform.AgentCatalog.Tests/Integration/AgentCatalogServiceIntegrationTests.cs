@@ -46,6 +46,60 @@ public sealed class AgentCatalogServiceIntegrationTests
     private static Task<Guid> NewAgentAsync(Actor actor, Guid? projectId = null) =>
         actor.Agents.CreateAgentAsync(new CreateAgentRequest(projectId, "Agent " + Guid.NewGuid().ToString("N")[..8], "d"), default);
 
+    /// <summary>UpdateAgentAsync on the real writer and store: trims and stores the new name and description, never changes the id, project, owner or
+    /// versions, keeps a null field, clears an empty description, treats an unchanged or empty update as a no-op that succeeds, and refuses a bad name.</summary>
+    [Fact]
+    public async Task UpdateAgent_RenamesAndEdits_KeepsIdentity_NoOpSucceeds_AndValidates()
+    {
+        var (tenantId, admin, author, _) = await NewTenantAsync();
+        var agentId = await NewAgentAsync(author);
+        var versionId = await author.Agents.SaveDraftVersionAsync(agentId, AgentDraft(), default);
+        var before = (await author.AgentReader.GetAgentAsync(tenantId, agentId, default))!;
+
+        await author.Agents.UpdateAgentAsync(agentId, "  Invoice Triage  ", "  Sorts invoices  ", default);
+        var after = (await author.AgentReader.GetAgentAsync(tenantId, agentId, default))!;
+        Assert.Equal("Invoice Triage", after.Agent.Name);
+        Assert.Equal("Sorts invoices", after.Agent.Description);
+        Assert.Equal(before.Agent.AgentId, after.Agent.AgentId);
+        Assert.Equal(before.Agent.ProjectId, after.Agent.ProjectId);
+        Assert.Equal(before.Agent.OwnerUserId, after.Agent.OwnerUserId);
+        Assert.Equal(before.Agent.CreatedAt, after.Agent.CreatedAt);
+        Assert.Equal(versionId, Assert.Single(after.Versions).AgentVersionId);
+
+        await author.Agents.UpdateAgentAsync(agentId, "Invoice Triage", "Sorts invoices", default);
+        await author.Agents.UpdateAgentAsync(agentId, null, null, default);
+        await author.Agents.UpdateAgentAsync(agentId, "Renamed only", null, default);
+        var renamedOnly = (await author.AgentReader.GetAgentAsync(tenantId, agentId, default))!.Agent;
+        Assert.Equal("Renamed only", renamedOnly.Name);
+        Assert.Equal("Sorts invoices", renamedOnly.Description);
+
+        await author.Agents.UpdateAgentAsync(agentId, null, "", default);
+        Assert.Null((await author.AgentReader.GetAgentAsync(tenantId, agentId, default))!.Agent.Description);
+
+        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.UpdateAgentAsync(agentId, "   ", null, default));
+        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.UpdateAgentAsync(agentId, new string('n', 201), null, default));
+        await Assert.ThrowsAsync<AgentCatalogValidationException>(() => author.Agents.UpdateAgentAsync(agentId, null, new string('d', 1001), default));
+        Assert.Equal("Renamed only", (await admin.AgentReader.GetAgentAsync(tenantId, agentId, default))!.Agent.Name);
+    }
+
+    /// <summary>UpdateAgentAsync refuses an archived agent (conflict), another tenant's or a missing agent (not found), and a caller without agents.manage.</summary>
+    [Fact]
+    public async Task UpdateAgent_Refusals_ArchivedForeignMissingAndUnauthorized()
+    {
+        var (tenantId, admin, _, _) = await NewTenantAsync();
+        var (_, adminB, _, _) = await NewTenantAsync();
+        var agentId = await NewAgentAsync(admin);
+        var viewer = ActAs(tenantId, await CreateUserAsync(), new[] { "agents.view" });
+
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => adminB.Agents.UpdateAgentAsync(agentId, "stolen", null, default));
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => admin.Agents.UpdateAgentAsync(Guid.NewGuid(), "x", null, default));
+        await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Agents.UpdateAgentAsync(agentId, "nope", null, default));
+        Assert.NotEqual("stolen", (await admin.AgentReader.GetAgentAsync(tenantId, agentId, default))!.Agent.Name);
+
+        await admin.Agents.ArchiveAgentAsync(agentId, default);
+        await Assert.ThrowsAsync<AgentCatalogConflictException>(() => admin.Agents.UpdateAgentAsync(agentId, "after archive", null, default));
+    }
+
     /// <summary>Create, draft, self-publish a read-only version, then read it back with every field.</summary>
     [Fact]
     public async Task GoldenPath_ReadOnlyAgent_SelfPublishAndReadBack()
