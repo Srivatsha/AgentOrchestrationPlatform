@@ -356,19 +356,18 @@ public sealed class RelationalWizardEndToEndTests
             }
 
             // 5b. QA-B05: a run through the REAL DTF orchestration and a tool.run node: a published tool pinned to the generated definition and the connection reads the WhoAmI view as the vault login.
-            // The catalog's tool authoring (SqlToolCatalogStore.ResolvePinAsync) validates a pinned definition as an HTTP manifest only, so a tool over a RELATIONAL definition cannot be authored through the
-            // API yet (reported as a finding). The Runner path does support it (a definition-backed tool whose pinned definition has engine Relational: DefinitionToolRuntime.Relational.cs), so the
-            // published tool version is arranged with SQL that satisfies every table constraint (CK_ToolVersions_DefinitionBinding: connector HttpApi, operation 'definition', all three pin columns).
-            var toolId = await world.Author.Tools.CreateToolAsync(new AgentPlatform.AgentCatalog.Application.Models.CreateToolRequest(null, "who_" + Guid.NewGuid().ToString("N")[..8], "Reads who the lab thinks is asking."), default);
-            var toolVersionId = Guid.NewGuid();
-            await DefinitionRig.ExecAsync(
-                @"INSERT INTO agents.ToolVersions (ToolVersionId, ToolId, VersionNumber, Status, ConnectorType, ConnectorOperationKey, ConnectorDefinitionVersionId, ConnectionId, DefinitionOperationKey,
-                      OperationConfigJson, InputSchemaJson, SideEffect, CredentialTargetType, CredentialScopeName, AuthoredBy)
-                  SELECT @V, t.ToolId, 1, N'Draft', N'HttpApi', N'definition', @D, @C, @K, N'{}', N'{""type"":""object"",""properties"":{}}', N'ReadOnly', N'Relational', N'db-read', @A
-                  FROM agents.Tools t WHERE t.ToolId = @T;
-                  UPDATE tv SET Status = N'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description
-                  FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",
-                ("@V", toolVersionId), ("@D", final.DefinitionVersionId!.Value), ("@C", final.ConnectionId), ("@K", whoAmI), ("@A", world.Author.UserId), ("@P", world.Approver.UserId), ("@T", toolId));
+            // The tool is authored through the REAL catalog path (revision cycle 2): the wizard's draft-tools service creates the draft over the approved SQL Server connection (the tool store validates the
+            // Relational pin with the engine-aware validator and derives the schema), and a SECOND person publishes it through the normal tool maker-checker. No SQL arrangement.
+            var authorCodes = new[] { "agents.view", "agents.manage", "tools.manage" };
+            var toolEngines = new Engines();
+            var authorTools = AgentInvokeTestSupport.ActAs(world.TenantId, world.Author.UserId, authorCodes, toolEngines);
+            var draftGuard = new CatalogCallerGuard(new FixedTenant(world.TenantId), new FixedCaller(world.Author.UserId), new FixedPermissions(authorCodes), NullLogger<CatalogCallerGuard>.Instance);
+            var draftService = new ConnectionDraftToolService(new SqlConnectionStore(TestDatabase.ConnectionString()), new SqlConnectorDefinitionStore(TestDatabase.ConnectionString()), authorTools.Tools, draftGuard, NullLogger<ConnectionDraftToolService>.Instance);
+            var drafted = (await draftService.GenerateAsync(final.ConnectionId, new DraftToolsRequest(null, new[] { whoAmI }), default)).Single();
+            var toolId = drafted.ToolId;
+            var toolVersionId = drafted.ToolVersionId;
+            var draftRowVersion = (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { toolVersionId }, default)).Single().RowVersion;
+            await world.Approver.Tools.PublishVersionAsync(toolVersionId, draftRowVersion, default);
             var node = N("who", "tool.run", ("ToolId", toolId.ToString()), ("ToolVersionId", toolVersionId.ToString()), ("Arguments", "{}"));
             var dtfRunId = Guid.NewGuid();
             Guid dtfVersionId;

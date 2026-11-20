@@ -170,11 +170,12 @@ internal static class CatalogTestSupport
     /// <param name="userId">The caller's user id.</param>
     /// <param name="codes">The permission codes the caller holds.</param>
     /// <param name="limits">Optional limits; defaults apply when null.</param>
-    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes, AgentCatalogLimits? limits = null)
+    /// <param name="engines">A stand-in engine source for the tool store's pin validation (so a test does not depend on which engines a Runner registered in a shared database); null uses the real catalog source.</param>
+    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes, AgentCatalogLimits? limits = null, AgentPlatform.AgentCatalog.Application.Connectors.IRegisteredEngineSource? engines = null)
     {
         limits ??= new AgentCatalogLimits();
         var agentStore = new SqlAgentCatalogStore(ConnectionString);
-        var toolStore = new SqlToolCatalogStore(ConnectionString);
+        var toolStore = new SqlToolCatalogStore(ConnectionString, engines);
         var validation = new CatalogValidation(limits);
         var projects = new SqlProjectValidator(tenantId);
         var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);

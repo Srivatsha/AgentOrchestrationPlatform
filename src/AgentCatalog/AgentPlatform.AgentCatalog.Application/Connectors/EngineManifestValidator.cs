@@ -80,6 +80,34 @@ public sealed class EngineManifestValidator
         return new EngineManifestResult(errors);
     }
 
+    /// <summary>Parses a Relational manifest into its operation model (the same parse and rules as <see cref="Validate"/>), for callers that need the declared operations (tool pinning).</summary>
+    /// <param name="manifestJson">The manifest text.</param>
+    /// <param name="engines">The engines and providers the platform has registered (C7).</param>
+    /// <returns>The parsed manifest, or null when the manifest is not a Relational one or does not validate.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Return null for anything that is not a Relational manifest.
+    /// 2. Parse with the registered providers and the statement validator; return the model only when there are no errors.
+    /// </remarks>
+    public RelationalManifest? ParseRelational(string manifestJson, RegisteredEngines engines)
+    {
+        ArgumentNullException.ThrowIfNull(manifestJson);
+        ArgumentNullException.ThrowIfNull(engines);
+        if (!IsRelationalManifest(manifestJson))
+        {
+            return null;
+        }
+
+        var providers = engines.ProvidersByEngine.TryGetValue(RelationalConstants.EngineType, out var set) ? set : new HashSet<string>(StringComparer.Ordinal);
+        var parsed = RelationalManifestParser.Parse(manifestJson, providers, _statements);
+        return parsed.IsValid ? parsed.Manifest : null;
+    }
+
+    /// <summary>Tells whether a manifest names engine Relational.</summary>
+    /// <param name="manifestJson">The manifest text.</param>
+    /// <returns>True when the manifest's "engine" is Relational.</returns>
+    public static bool IsRelationalManifest(string manifestJson) => IsRelational(manifestJson, null);
+
     /// <summary>Decides whether a manifest is a Relational one.</summary>
     /// <param name="manifestJson">The manifest text.</param>
     /// <param name="definitionEngine">The definition's engine, or null.</param>
