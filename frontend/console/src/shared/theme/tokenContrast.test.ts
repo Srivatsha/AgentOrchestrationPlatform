@@ -62,6 +62,14 @@ describe.each([
     }
   });
 
+  it('tabs: the selected page tab label (accent-ink on accent, also on accent-hover) and the unselected / hovered / section tab labels are at least 4.5:1', () => {
+    expect(ratio(t['accent-ink'], t['accent']), 'selected page tab').toBeGreaterThanOrEqual(4.5);
+    expect(ratio(t['accent-ink'], t['accent-hover']), 'selected page tab, hovered').toBeGreaterThanOrEqual(4.5);
+    expect(ratio(t['ink-soft'], t['surface-2']), 'unselected page tab on the track').toBeGreaterThanOrEqual(4.5);
+    expect(ratio(t['ink'], t['surface']), 'hovered page tab, selected section tab').toBeGreaterThanOrEqual(4.5);
+    expect(ratio(t['ink-soft'], t['bg']), 'unselected section tab').toBeGreaterThanOrEqual(4.5);
+  });
+
   it('the border of every form control, secondary button and checkbox is at least 3:1 on every surface', () => {
     for (const surface of SURFACES) expect(ratio(t['control-border'], t[surface]), `control-border on ${surface}`).toBeGreaterThanOrEqual(3);
   });

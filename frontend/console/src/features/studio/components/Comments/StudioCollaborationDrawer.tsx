@@ -55,6 +55,7 @@ export function StudioCollaborationDrawer(props: StudioCollaborationDrawerProps)
     <section className="max-h-[50%] overflow-y-auto border-t border-line bg-surface-2 p-3" aria-label="Comments and activity" data-testid="collaboration-drawer">
       <div className="mb-3 flex items-start gap-2">
         <Tabs
+          variant="section"
           label="Comments and activity views"
           className="min-w-0 flex-1"
           tabs={[

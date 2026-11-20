@@ -22,6 +22,16 @@ function Search() {
   return <div data-testid="search">{useLocation().search}</div>;
 }
 
+describe('Tabs variants', () => {
+  it('defaults to the page variant and passes the section variant through as data-variant (the look lives in index.css)', () => {
+    const { unmount } = render(<Tabs label="Page tabs" tabs={TABS} />);
+    expect(screen.getByRole('tablist', { name: 'Page tabs' })).toHaveAttribute('data-variant', 'page');
+    unmount();
+    render(<Tabs label="Inner tabs" tabs={TABS} variant="section" />);
+    expect(screen.getByRole('tablist', { name: 'Inner tabs' })).toHaveAttribute('data-variant', 'section');
+  });
+});
+
 describe('Tabs', () => {
   it('renders a labelled tablist with the first tab selected and only it in the tab order', () => {
     render(<Tabs label="Sections" tabs={TABS} />);

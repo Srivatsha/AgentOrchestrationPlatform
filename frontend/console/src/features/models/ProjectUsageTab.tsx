@@ -24,6 +24,7 @@ export function ProjectUsageTab({ projectId }: { projectId: string }) {
   return (
     <div className="flex flex-col gap-3">
       <Tabs
+        variant="section"
         label="Usage grouping"
         tabs={[
           { id: 'model', label: 'By model' },

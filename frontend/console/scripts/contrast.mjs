@@ -43,6 +43,8 @@ const pairs = [];
 for (const b of SURF) for (const f of ['ink', 'ink-soft', 'ink-muted']) pairs.push([f, b, 4.5, 'text']);
 pairs.push(['ink', 'accent-wash', 4.5, 'text on selected nav fill'], ['ink-soft', 'accent-wash', 4.5, 'text']);
 pairs.push(['accent-ink', 'accent', 4.5, 'primary button label']);
+// Tabs (build-console-polish): the selected page tab is accent-ink on accent (and on accent-hover when hovered); unselected tabs sit on the surface-2 track and fill with surface on hover.
+pairs.push(['accent-ink', 'accent-hover', 4.5, 'selected page tab, hovered'], ['ink-soft', 'surface-2', 4.5, 'unselected page tab on its track'], ['ink', 'surface', 4.5, 'hovered page tab / selected section tab']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint']) pairs.push(['accent', b, 4.5, 'accent as link / small text']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint', 'accent-wash']) pairs.push(['accent-text', b, 4.5, 'accent text, active tab, selected nav']);
 for (const s of ['success', 'danger', 'warning', 'info']) {
