@@ -890,3 +890,111 @@ Tests run (`AgentPlatformWizard`, `-nodeReuse:false`):
 - The targeted server suites (AgentRunner relational and host binding, CredentialBroker, AgentCatalog relational, connection, tool and legacy-route filters, CredentialHosts, WebApiGateway wizard) were still running at hand-back, and I have no result for them. The Architect should take their counts from the builder's run or re-run them, together with the full AgentRunner suite.
 
 **Verdict: sign off for part B.** WB-F01 is closed by (a), (b) and (c) together, and WB-F02 to WB-F05 are closed. WB-F06 is residual risk, and WB-F07 to WB-F09 are follow-ups. As in section 11.6, this sign-off does not replace the full AgentRunner suite required before merge.
+
+## 13. Final security sign-off (Security Architect, 2026-11-19)
+
+Scope: `feat/connection-wizard` at `812baaee` (worktree `C:\wt\wizard`), read against this model (175a5e6e) and the reviews in sections 11 and 12. I read
+the code where the design was refined: `CredentialHostRules.Decide` (rows 4 and 4b), the three kind-to-purpose mappings (Platform API advisory,
+Runner `ConnectionTestWorker`, Broker `ProbeCredentialBrokerService`), the Broker run-lease host binding (`PolicyEvaluatorService.EvaluateHostBindingAsync`),
+the relational job probe path, the HTTP engine's per-page host decision and the connect-callback binding (`HttpDefinitionEngine`,
+`AgentToolkitServiceCollectionExtensions`), the platform-list check (`ConfigurationCredentialHostPlatformList`), the tool pin branch
+(`SqlToolCatalogStore.ResolvePinAsync`), the import limiter composition and `docs/audit.md`. I also read the browser engine's planned adapter
+(`C:\wt\browser`, `SecureTextGuard.cs` and its threat model 7.4) against the Domain contract.
+
+### 13.1 Tests run (`AgentPlatformWizard`, `-nodeReuse:false`, `dotnet build-server shutdown` afterwards)
+
+- CredentialHosts full suite: 116/116.
+- CredentialBroker (HostBinding, Relational, ProbeLease, PolicyEvaluator): 60/60. The ERROR lines in the output are the one-open-lease race losers
+  (ids and exception type only, no secret).
+- AgentCatalog (ConnectionApproval, OwnedDefinitionLegacyRoute, RelationalJob, RelationalDraftTool): 36/36.
+- AgentRunner `BrokerDatabaseLoginSourceTests` (fakes, no Broker port): 30/30.
+- Presence check of the test names in section 6: every named control test exists, except two that were renamed and are covered by other tests:
+  W33 `LeasedPasswordAuthenticates_MarkerNowhere` is `RelationalWizardEndToEndTests.WizardCreatedConnection_TestsAndDiscoversWithAVaultLogin_AndARunReadsThroughIt`
+  (the marker search of section 12.3), and W19 `showsCredentialHostLine` is `ApprovalPanel.test.tsx` (`credential-line`, listed and not-listed cases).
+- Not re-run by me: the full AgentRunner suite (the Architect ran it at this head: 842/844, the two failures passed in isolation), the
+  RelationalEngine and [LAB] suites (section 12.4: 698/698 and the Broker-leased lab login, lab databases and logins dropped), WebApiGateway, the
+  Runner HTTP suites that need the shared Broker port 8843, and the Console suite (section 12.6: 269/269 in the connectors scope).
+
+### 13.2 Section 10 sign-off conditions
+
+| Condition | Status | Evidence |
+|---|---|---|
+| W1-W23 named tests present and passing on `AgentPlatformWizard` | **Met** | Names present (13.1); suites green in 11.4, 11.6 and 13.1. |
+| Inherited CC-22..CC-27, CC-31, CC-35, C2, C4, C8, C18, C21, C27-C29, C31, C33 still pass | **Met** | AgentToolkit, AgentCatalog, Broker and Runner suites green (11.6, 12.4); full AgentRunner 842/844 with both failures passing alone (Architect). |
+| Full AgentRunner suite, and the Broker, Audit, WebApiGateway, AgentCatalog, AgentToolkit and CredentialHosts suites pass | **Met, with a recorded exception** | The AgentRunner run is the Architect's (842/844 as above). AgentCatalog 719/721 and the one Gateway template test fail only on `AgentTemplate*` tests that expect Relational to be unregistered. That breakage comes from master's relational merge (`25ec83f2`), not from this chunk. It still has to be fixed on master or here before the merge gate (owner: Backend Architect). |
+| Q1-Q3 recorded in the ledger with the owner's answer or as open | **Met** | The ledger row records them as open. Q4 and Q5 are added below. |
+| Part B: W29-W40 | **Met** | 12.3, 12.4 and 12.6. W32 holds only because of the WB-F01 fix: the Runner decides on its own read, the Broker returns the server it decided on, and the bound server is stamped from the Broker's answer. |
+| R-controls touched (R10, R12, R13, R30-R40, R42-R47) | **Met** | RelationalEngine 698/698 live (12.4). R45 is closed by the marker search. |
+| RelationalEngine suite and the [LAB] proof with a Broker-leased login; throwaway lab database and logins dropped | **Met** | 12.4. |
+
+### 13.3 Brief security Definition of Done
+
+| DoD item | Status | Where it holds |
+|---|---|---|
+| A Draft test gets the credential only for a listed host, with a plain message otherwise | **Met** | Row 3 of `Decide` (an unbound Draft is refused) and the bound list (row 2). The Runner decides before the lease and the Broker decides again from the revision row. The test then runs without the credential and the Console shows the exact text of 5.3 (W12, W22). |
+| Redirects and other hosts refused | **Met** | Every 3xx is `REDIRECT_NOT_FOLLOWED` (QA-A04 theories over 301-308), `AllowAutoRedirect = false`, and the connect callback asserts the bound host. |
+| Only Admins change the list, under a two-person rule | **Met** | `credentials.hosts.manage` is Admin only. A new entry is Pending; the approver must differ from the adder (code check plus the SQL CHECK); the binding cannot be removed by `app_role`; Runner and Broker only read (W5, W6). |
+| Every attempt audited | **Met** | Request, list change, probe, lease and delivery are audited, both granted and refused (W7, W14). The Granted-then-Denied/Error shape is documented in `docs/audit.md`. |
+| At run time no credential reaches a host off its list | **Met** (with WS-F01 below as hardening) | HTTP: a decision on every page URL before the lease, the bound host in the message options, and the connect-callback assertion before DNS. Broker run lease: host taken from the named connection's Active revision. Relational: the Runner decides on its own read, and the Broker-approved server must equal the dialled server (`LOGIN_HOST_MISMATCH`). |
+| Sample request and import by URL run in the Runner only, under the outbound rules | **Met** | The Platform API only inserts rows (`NoDataSourceEgress`). The Runner re-applies the URL rule, the outbound allow-list, the private-address block and the connect callback. No redirects, no proxy, no decompression, and size and time bounds apply. An import never carries a credential. |
+| One approval by a second person; the author is refused | **Met** | The submitter and every contributor are refused, including authors of an owned Draft version (WA-F01 closed). Hashes are recomputed under locks. SQL backstops 50494 and 50495 apply, and the legacy routes refuse owned and Relational objects (W18, WB-F03). |
+| SQL Server connection tests and discovers with a vault-delivered login, and a run reads through it | **Met** | `RelationalWizardEndToEndTests.WizardCreatedConnection_TestsAndDiscoversWithAVaultLogin_AndARunReadsThroughIt` (Broker-leased lab login, 12.4). |
+| S1 platform-database guard, S2 system objects, S3 cost guard | **Met** | 12.3 (S1 identity query first after open and fail closed; S2 shared rule plus runtime backstop; S3 default 100, and Off only through a second-person approval). Residual R-W9. |
+
+### 13.4 Architect decisions: ratified or challenged
+
+| Decision | Verdict | Note |
+|---|---|---|
+| WA-F02: `testRequest` and `sampleRequest` get no credential on an unbound scope, even when Active. Only Active reachability, introspection and run calls keep `NoListLegacyAllow` for HttpApi | **Ratified** | This is the model's own reasoning (no legacy behaviour to keep). It is tighter than 5.1.4 as written, and 13.7 records it as Q4 so the owner can confirm. All three mappings now name every kind and refuse an unknown one (WA-F10 closed), so a fourth kind cannot fall through to legacy allow. |
+| WB-F02: an unbound Relational scope refuses every purpose | **Ratified** | This supersedes 5.1.4 for `Relational`. The Broker also refuses a Relational run lease without `ConnectionId` (`HostBindingRequired`). The seeded `('Relational','db-read')` delivers nothing until an Admin pair lists a server. WS-F01 is a hardening gap in how the Broker recognises `Relational`. Recorded as Q5. |
+| Audit shape: Granted, then Denied or Error under the same id, means not applied | **Ratified** | This is the audit-before-response order: it can over-record and never under-record. `docs/audit.md` now carries the note (WA-F12 closed). |
+| Draft tools only after approval | **Ratified** | Stricter than the brief; project access is checked with the same 404 before generation. |
+| Relational tool pins stored as connector HttpApi plus operation `definition`, with the Runner dispatching on the pinned version's engine | **Ratified, with WB-F07 as a follow-up** | The runtime branches on the definition's `Engine` column (`DefinitionToolRuntime.cs:177`), so a Relational version never reaches the HTTP engine. The pin still branches on the manifest text (`SqlToolCatalogStore.cs:557`). The two agree only because publishing refuses `ENGINE_MISMATCH` and an engine cannot change. Branch the pin on the column as well. |
+| Migrations 0053-0055 edited in place while unmerged | **Ratified** | The scripts are unmerged and idempotent (`OBJECT_ID` guards, `CREATE OR ALTER`, guarded grants). Any database that ran an earlier text, including the owner's `AgentPlatformOwnerTest` if it was migrated from this branch, needs its journal rows for 0053-0055 deleted and the tool re-run. A database left on the old 0054 fails closed. **Collision:** `feat/browser-engine` also uses 0053-0055. Whichever branch merges second renumbers to the next free numbers when it finishes. Because DbUp journals by script name, a renamed script runs again on databases that already applied it under the old name, so each script must stay re-runnable after the rename. Check this on a copy before merging. |
+| Builder deviations (11.2, 12.2, `docs/architecture/relational-engine-shared-edits.md`) | **Ratified as the Security Engineer judged them** | No deviation widens credential delivery. The integrated login source stays Development-only and opt-in, and shared-memory transport is Development-only and loopback-only. |
+
+### 13.5 Browser engine contract (record)
+
+The Domain contract is what `SecureTextGuard`'s planned adapter needs: `ICredentialHostPolicy.EvaluateAsync(CredentialHostQuery)` with
+`TargetType = "Browser"` (`CredentialHostNormalizer.BrowserTargetType`, equal to `BrowserConstants.CredentialTargetType`),
+`CredentialRevisionState.Active`, `CredentialHostPurpose.BrowserSecureText`, and the page's top-level URL through `CredentialHostNormalizer.FromUrl`.
+An unbound scope is refused (`NoListNotPermitted`, or `NoListDraft` for a Draft), a bound scope with no matching entry is refused (`HostNotListed`),
+and an unreadable list is refused (`ListUnavailable`). Deliver only on `MayDeliver`. This matches the browser model's 7.4 ("an empty or unavailable list
+refuses"). Points the adoption must carry:
+- The match includes the **port**. `FromUrl` fills the scheme default, so a page on `:7801` needs an entry with `:7801`, while the interim start-host
+  source compares the host only.
+- The list allows a **one-label wildcard** for `Browser`, but the interim source matches exactly. The adapter should decide explicitly whether to accept
+  wildcard matches for secure text; my recommendation is to refuse them (exact entries only) until the owner asks otherwise.
+- Entries need a catalog row `('Browser', <scope>)` in `registry.AllowedCredentialScopes` (FK). An Admin adds them against the same platform list
+  (`AgentToolkit:AllowedHosts`, `Connectors:AllowedPorts`) that the browser engine already uses.
+- The frame-origin and same-handle checks of BE-C19 stay in `SecureTextGuard`; the host policy replaces only the host source.
+- The scope's target type must be passed as the exact constant (see WS-F01).
+
+### 13.6 New finding, residual risks and follow-ups
+
+| Id | Severity | Blocking | Finding | Fix | Owner |
+|---|---|---|---|---|---|
+| WS-F01 | Low | no | **A case variant of `Relational` bypasses row 4b on the no-connection run lease.** `PolicyEvaluatorService.cs:156` and `CredentialHostRules.cs:128` recognise Relational with an ordinal comparison, while the other checks ignore case: the workflow scope declaration check (EF over a CI column), the binding reader (`COLLATE Latin1_General_CI_AS`, WA-F03) and the vault path (`StoreBackedSecretBackend` lower-cases). A caller holding `svc.credentials.lease` for a Running run whose workflow declares `Relational/db-read` can ask for `relational/db-read` with no `ConnectionId`. On an unbound scope that request reaches `NoListLegacyAllow`, and the same SQL login is issued with no host decision. The honest Runner always sends the constant (`BrokerDatabaseLoginSource`), and stored revisions are ordinal `Relational` (`ConnectionContentChecker`), so this needs a compromised Runner or a stolen Runner service key (the R-W3 class). Even so, it breaks the WB-F02 guarantee that an unbound Relational scope delivers to nobody. Found by code read, not proven by a test. | In the Broker, compare the target type with `OrdinalIgnoreCase` in `EvaluateHostBindingAsync`, or refuse any target type that is not ordinal-equal to its catalog value. Do the same in `Decide`. Test: `BrokerRelationalRunLeaseTests.CaseVariantTargetType_WithoutConnection_Refused`. Recommended before merge (a two-line change); otherwise it is the first follow-up. | Backend Dev |
+| WB-F07 | Info | no | Tool pin branches on the manifest text | Branch on the definition's `EngineType` | Data Dev |
+| WB-F08 | Info | no | Trigger 50474: UPDATE only, column collation | Cover DELETE; compare with a binary collation | Data Dev |
+| WB-F09 | Info | no | `hostDecision` shows today's list | Help text "today's list" | UI Dev |
+| WA-F11 | closed | - | `ImportRateLimiter` is composed for file import and preview. It counts in memory per Platform API process, so a scaled-out API multiplies the limit. | Move it to SQL when the API scales out | Backend Architect |
+| Template tests | - | merge gate | `AgentTemplate*` tests expect Relational to be unregistered (master breakage from `25ec83f2`) | Update the tests on master or here | Backend Architect |
+
+Residual risks accepted at sign-off: R-W1 to R-W3 and R-W5 to R-W9 as written in section 8. R-W4 holds as amended (HttpApi unbound Active
+reachability and run calls only; unbound Relational delivers to nobody for an honest Runner, and for any caller once WS-F01 is fixed). The S3 cost
+guard is an estimate (R-W8).
+
+### 13.7 Owner questions still open
+
+- **Q1** Two-person rule on allowed-host additions: built as designed; owner confirmation open.
+- **Q2** Connections and credential scopes are tenant-level, so "allowed to use the scope" means tenant Admin plus the catalog; project scoping would
+  be a spec change. Open.
+- **Q3** Browser secure text refused on a scope with no list (the browser branch's interim start-host source until adoption). Open.
+- **Q4** (WA-F02) Test and sample requests get no credential on an unbound scope even when Active. Architect decision built; owner confirmation open.
+- **Q5** (WB-F02) An unbound Relational scope refuses every purpose, so an Admin pair must list the server before any SQL login is issued. Architect
+  decision built; owner confirmation open.
+
+**Verdict: signed off** for `build-connection-wizard` (parts A and B). This model has no blocking finding. WS-F01 is Low hardening, recommended
+before merge. The merge gates outside this review remain: the full AgentRunner suite (done by the Architect), the `AgentTemplate*` tests broken
+by master, migration renumbering against `feat/browser-engine`, and journal resets on databases that ran the earlier 0053-0055 texts.
