@@ -83,7 +83,9 @@ public sealed class LlmSettingsController : LlmControllerBase
     [HttpPost("routes")]
     public Task<IActionResult> CreateRoute([FromBody] CreateRouteHttpRequest request, CancellationToken ct) => AdminOnlyAsync(async () =>
     {
-        var saved = await _routing.CreateAsync(TenantId, NormalizeKind(request.RouteKind ?? string.Empty), request.RouteKey ?? string.Empty, ToChain(request.Chain), UserId, ct).ConfigureAwait(false);
+        // build-platform-audit: the route kind as a fixed code (body strings are never harvested; a fact is identifier-checked, PA-F08).
+        HttpContext.AuditFacts().Set("routeKind", NormalizeKind(request.RouteKind ?? string.Empty));
+        var saved =await _routing.CreateAsync(TenantId, NormalizeKind(request.RouteKind ?? string.Empty), request.RouteKey ?? string.Empty, ToChain(request.Chain), UserId, ct).ConfigureAwait(false);
         return Created($"/api/v1/llm/routes/{saved.RouteKind}/{saved.RouteKey}", ToResponse(saved));
     });
 
