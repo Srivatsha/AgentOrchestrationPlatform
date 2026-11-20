@@ -82,6 +82,9 @@ export default {
         xl: 'var(--text-xl)',
         '2xl': 'var(--text-2xl)',
         brand: 'var(--text-brand)',
+        'nav-heading': 'var(--text-nav-heading)',
+        'nav-item': 'var(--text-nav-item)',
+        'page-title': 'var(--text-page-title)',
       },
       borderRadius: {
         sm: 'var(--radius-sm)',
