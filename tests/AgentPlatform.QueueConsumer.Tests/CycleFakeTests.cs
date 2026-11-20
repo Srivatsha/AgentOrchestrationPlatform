@@ -67,9 +67,11 @@ public sealed class CycleFakeTests
 
         public QueueItemStatus StatusAfterFail { get; set; } = QueueItemStatus.New;
 
+        public IQueueItemRunStartHook? Hook { get; set; }
+
         public QueueConsumerCycle Build(QueueConsumerOptions? options = null) => new(
             new Triggers_(this), new Scope_(this), new Links_(this), new Recovery_(), new Targets_(this), new Starter_(this), new Engine_(), new Audit_(this),
-            TimeProvider.System, options ?? new QueueConsumerOptions(), NullLogger<QueueConsumerCycle>.Instance);
+            TimeProvider.System, options ?? new QueueConsumerOptions(), NullLogger<QueueConsumerCycle>.Instance, null, Hook);
     }
 
     private sealed class Triggers_(Rig r) : IQueueTriggerSource
@@ -286,6 +288,89 @@ public sealed class CycleFakeTests
         Assert.Equal(rig.Starts[0].ReservedRunId, rig.DiscardedRuns[0]);
         Assert.Contains(rig.Audit, a => a.Event == QueueItemEvent.Deferred && a.ReasonCode == "QUOTA_EXCEEDED");
         Assert.DoesNotContain(rig.Starts, s => s.TriggerId == second.TriggerId);
+    }
+
+    private sealed class RecordingHook : IQueueItemRunStartHook
+    {
+        public List<QueueItemRunContext> Contexts { get; } = new();
+
+        public IRunPreDispatchContributor? ForItem(QueueItemRunContext context)
+        {
+            Contexts.Add(context);
+            return new NoopContributor();
+        }
+    }
+
+    private sealed class NoopContributor : IRunPreDispatchContributor
+    {
+        public Task BeforeDispatchAsync(RunPreDispatchContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    /// <summary>The start hook is asked once per started item with ids only (tenant, queue's project, queue, item, trigger, workflow, attempt) and its contributor travels on the start (QC26).</summary>
+    [Fact]
+    public async Task StartHook_IsAskedPerItem_AndItsContributorTravelsOnTheStart()
+    {
+        var project = Guid.NewGuid();
+        var (rig, trigger, queueId) = OneTrigger(2, 2, projectId: project);
+        var hook = new RecordingHook();
+        rig.Hook = hook;
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(2, hook.Contexts.Count);
+        Assert.All(hook.Contexts, c => Assert.Equal((trigger.TenantId, (Guid?)project, queueId, trigger.TriggerId, trigger.WorkflowId), (c.TenantId, c.ProjectId, c.QueueId, c.TriggerId, c.WorkflowId)));
+        Assert.Equal(2, hook.Contexts.Select(c => c.ItemId).Distinct().Count());
+        Assert.Equal(2, rig.Starts.Count);
+        Assert.All(rig.Starts, s => Assert.IsType<NoopContributor>(s.PreDispatch));
+    }
+
+    /// <summary>With no hook registered the start carries no contributor (every non-email deployment behaves as before).</summary>
+    [Fact]
+    public async Task NoHook_StartsCarryNoContributor()
+    {
+        var (rig, _, _) = OneTrigger(1, 1);
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Null(Assert.Single(rig.Starts).PreDispatch);
+    }
+
+    /// <summary>A pre-dispatch REFUSAL (the grant could not stand) fails the item with the fixed message and audits Failed with the reason code; the cycle goes on with the next item (QC28).</summary>
+    [Fact]
+    public async Task PreDispatchRefusal_FailsTheItemWithTheReasonCode_AndAuditsIt()
+    {
+        var (rig, _, _) = OneTrigger(2, 2);
+        var first = true;
+        rig.StartFault = _ =>
+        {
+            var refuse = first;
+            first = false;
+            return refuse ? new RunPreDispatchRefusedException("ATTACHMENT_GRANT_REFUSED") : null;
+        };
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(2, rig.Starts.Count);
+        var failed = Assert.Single(rig.Failed);
+        Assert.Contains("ATTACHMENT_GRANT_REFUSED", failed.Message, StringComparison.Ordinal);
+        Assert.Empty(rig.Released);
+        Assert.Contains(rig.Audit, a => a.Event == QueueItemEvent.Failed && a.ReasonCode == "ATTACHMENT_GRANT_REFUSED" && a.RunId is null);
+        Assert.Contains(rig.Audit, a => a.Event == QueueItemEvent.RunStarted);
+    }
+
+    /// <summary>A pre-dispatch DEFERRAL (the required audit write failed) releases the claim without a retry, audits the deferral with the code and stops that trigger for the cycle (QC31).</summary>
+    [Fact]
+    public async Task PreDispatchDeferral_ReleasesWithoutRetry_AndStopsTheTrigger()
+    {
+        var (rig, _, _) = OneTrigger(3, 2);
+        rig.StartFault = _ => new RunPreDispatchDeferredException("AUDIT_UNAVAILABLE");
+
+        await rig.Build().RunCycleAsync(CancellationToken.None);
+
+        Assert.Single(rig.Starts);
+        Assert.Single(rig.Released);
+        Assert.Empty(rig.Failed);
+        Assert.Contains(rig.Audit, a => a.Event == QueueItemEvent.Deferred && a.ReasonCode == "AUDIT_UNAVAILABLE");
     }
 
     /// <summary>A promoted-version refusal gives the claim back without a retry and stops THIS trigger, while another tenant's trigger is still served.</summary>

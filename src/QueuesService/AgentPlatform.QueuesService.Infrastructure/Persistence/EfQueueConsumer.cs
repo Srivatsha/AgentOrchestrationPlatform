@@ -99,7 +99,7 @@ public sealed class EfQueueConsumer : IQueueConsumer, IQueueConsumerOperations
     /// <summary>The permission code gating every queue mutation for a user.</summary>
     private const string QueuesManagePermissionCode = "queues.manage";
 
-    /// <summary>The service permission that lets the queue consumer's service principal claim, complete, fail and release items (build-queue-consumer; migration 0059).</summary>
+    /// <summary>The service permission that lets the queue consumer's service principal claim, complete, fail and release items (build-queue-consumer; migration 0060).</summary>
     public const string QueuesConsumePermissionCode = "svc.queues.consume";
 
     private static readonly byte NewStatusId = QueueItemStatus.New.ToStatusId();

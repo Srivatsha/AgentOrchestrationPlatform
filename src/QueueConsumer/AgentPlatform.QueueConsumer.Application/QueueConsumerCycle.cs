@@ -37,6 +37,7 @@ public sealed class QueueConsumerCycle
     private readonly IRunEngineRecovery _engine;
     private readonly IQueueConsumerAudit _audit;
     private readonly Func<string, string>? _redact;
+    private readonly IQueueItemRunStartHook? _startHook;
     private readonly TimeProvider _time;
     private readonly QueueConsumerOptions _options;
     private readonly ILogger<QueueConsumerCycle> _logger;
@@ -54,6 +55,7 @@ public sealed class QueueConsumerCycle
     /// <param name="options">Limits and intervals.</param>
     /// <param name="logger">Operational log (ids and counts only).</param>
     /// <param name="redactionFilter">The shared run-text redaction filter, when the host has one.</param>
+    /// <param name="startHook">The host's pre-dispatch hook (email attachment grant); null when the host has none.</param>
     public QueueConsumerCycle(
         IQueueTriggerSource triggers,
         IQueueConsumerScope scope,
@@ -66,8 +68,10 @@ public sealed class QueueConsumerCycle
         TimeProvider time,
         QueueConsumerOptions options,
         ILogger<QueueConsumerCycle> logger,
-        IRunTextRedactionFilter? redactionFilter = null)
+        IRunTextRedactionFilter? redactionFilter = null,
+        IQueueItemRunStartHook? startHook = null)
     {
+        _startHook = startHook;
         _triggers = triggers;
         _scope = scope;
         _links = links;
@@ -350,7 +354,8 @@ public sealed class QueueConsumerCycle
                     input,
                     $"queue-item-{item.ItemId:N}-{attempt}",
                     new TriggeredRunActor(QueueConsumerAccount.Id, QueueConsumerAccount.ClientId),
-                    runId),
+                    runId,
+                    _startHook?.ForItem(new QueueItemRunContext(trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, attempt))),
                 cancellationToken).ConfigureAwait(false);
 
             if (result.RunId != runId)
@@ -363,6 +368,19 @@ public sealed class QueueConsumerCycle
                 new QueueItemAuditRecord(QueueItemEvent.RunStarted, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, runId, attempt, null, null, null),
                 cancellationToken).ConfigureAwait(false);
             return true;
+        }
+        catch (RunPreDispatchRefusedException refused)
+        {
+            // The pre-dispatch step (the email attachment grant) refused: the start path cancelled the unstarted run, so fail the item with the fixed code (a retry gets a new run and its own grant).
+            await FailItemAsync(trigger, config, item, attempt, refused.ReasonCode, $"The run could not be prepared ({refused.ReasonCode}). [attempt {attempt}]", cancellationToken).ConfigureAwait(false);
+            _logger.LogWarning("Queue item {ItemId} attempt {Attempt}: the run was not started because its pre-dispatch step refused ({ReasonCode}).", item.ItemId, attempt, refused.ReasonCode);
+            return true;
+        }
+        catch (RunPreDispatchDeferredException deferred)
+        {
+            await DeferAsync(trigger, config, item, runId, attempt, deferred.ReasonCode, cancellationToken).ConfigureAwait(false);
+            _logger.LogError("Queue item {ItemId} attempt {Attempt}: the run was not started because its pre-dispatch step could not complete ({ReasonCode}); the claim was given back without a retry.", item.ItemId, attempt, deferred.ReasonCode);
+            return false;
         }
         catch (RunQuotaExceededException)
         {
@@ -388,6 +406,28 @@ public sealed class QueueConsumerCycle
             _logger.LogError("Starting the run for queue item {ItemId} failed ({FailureType}); the claim and link stay, and the sweep or the engine recovery resolves them.", item.ItemId, ex.GetType().Name);
             return false;
         }
+    }
+
+    /// <summary>Fails the claimed item with a fixed message and audits it with a fixed reason code.</summary>
+    /// <param name="trigger">The trigger.</param>
+    /// <param name="config">The trigger's queue configuration.</param>
+    /// <param name="item">The claimed item.</param>
+    /// <param name="attempt">The attempt number.</param>
+    /// <param name="reasonCode">The fixed reason code.</param>
+    /// <param name="message">The fixed message stored as the item's last error (no payload, no free text).</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>A task that completes when the item is failed and audited.</returns>
+    /// <remarks>Steps: fail the item through the consumer contract (it retries up to the queue's limit); read whether it went back to New; audit Failed with the reason code.</remarks>
+    private async Task FailItemAsync(QueueTriggerInfo trigger, QueueTriggerConfig config, QueueItem item, int attempt, string reasonCode, string message, CancellationToken cancellationToken)
+    {
+        var willRetry = await _scope.RunAsync(trigger.TenantId, async services =>
+        {
+            await services.Consumer.FailAsync(item.ItemId, trigger.TriggerId, message).ConfigureAwait(false);
+            return await services.Operations.GetItemStatusAsync(item.ItemId).ConfigureAwait(false) == QueueItemStatus.New;
+        }, cancellationToken).ConfigureAwait(false);
+        await _audit.RecordAsync(
+            new QueueItemAuditRecord(QueueItemEvent.Failed, trigger.TenantId, trigger.ProjectId, config.QueueId, item.ItemId, trigger.TriggerId, trigger.WorkflowId, null, attempt, willRetry, reasonCode, null),
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Gives a claimed item back to New without a retry and audits the deferral.</summary>

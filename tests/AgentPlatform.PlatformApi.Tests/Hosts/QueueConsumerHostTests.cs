@@ -644,8 +644,8 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
         var webhook = (await InTenantAsync(w.TenantId, s => s.CreateWebhookAsync(new WorkflowId(w.WorkflowId)))).Trigger.TriggerId;
         var consumer = new TriggeredRunActor(ConsumerAccountId, "queue-consumer");
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, cron, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), consumer));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, webhook, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), consumer));
+        await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, cron, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), consumer));
+        await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, webhook, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), consumer));
         Assert.Equal(0, await _seed.RunCountAsync(w.WorkflowId));
     }
 
@@ -659,7 +659,7 @@ public sealed class QueueConsumerHostTests : IClassFixture<QueueConsumerHostTest
         var cron = (await InTenantAsync(w.TenantId, s => s.CreateCronAsync(new WorkflowId(w.WorkflowId), "0 3 * * *"))).Trigger.TriggerId;
         var scheduler = new TriggeredRunActor(TriggerSeed.TriggerSchedulerAccountId, "trigger-scheduler");
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, queueTrigger, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), scheduler));
+        await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(() => StartThroughTheSeamAsync(w, queueTrigger, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), scheduler));
         Assert.Equal(0, await _seed.RunCountAsync(w.WorkflowId));
 
         var started = await StartThroughTheSeamAsync(w, cron, $"k-{Guid.NewGuid():N}", Guid.NewGuid(), scheduler);

@@ -13,7 +13,7 @@ public sealed record QueueTarget(Guid QueueId, Guid? ProjectId);
 /// <summary>Looks up trigger targets and the tenant's Queue trigger ceiling.</summary>
 public interface IQueueTriggerTargets
 {
-    /// <summary>The hard default of the per-trigger concurrency ceiling when a tenant has no quota row (also the column default of migration 0059).</summary>
+    /// <summary>The hard default of the per-trigger concurrency ceiling when a tenant has no quota row (also the column default of migration 0060).</summary>
     public const int DefaultConcurrencyCeiling = 5;
 
     /// <summary>Finds a queue by id in a tenant.</summary>

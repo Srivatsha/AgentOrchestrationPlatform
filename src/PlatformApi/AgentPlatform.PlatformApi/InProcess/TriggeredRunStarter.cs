@@ -32,6 +32,18 @@ using AgentPlatform.WebApiGateway.Application.Interfaces;
 using GatewayIds = AgentPlatform.WebApiGateway.Domain.ValueObjects;
 using MultiTenancyIds = AgentPlatform.MultiTenancy.Domain.ValueObjects;
 
+/// <summary>A triggered start refused by the permission or trigger-confinement check, carrying the fixed audit reason code.</summary>
+public sealed class TriggeredRunDeniedException : UnauthorizedAccessException
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="reasonCode">The fixed reason code written to the audit row.</param>
+    /// <param name="message">The message (never audited).</param>
+    public TriggeredRunDeniedException(string reasonCode, string message) : base(message) => ReasonCode = reasonCode;
+
+    /// <summary>The fixed reason code.</summary>
+    public string ReasonCode { get; }
+}
+
 /// <summary>Starts a trigger-fired run by calling the Gateway run-start service directly, as a registered service account.</summary>
 public sealed class TriggeredRunStarter : ITriggeredRunStarter
 {
@@ -74,7 +86,7 @@ public sealed class TriggeredRunStarter : ITriggeredRunStarter
     ///    Webhook only; any other account: none); otherwise throw (a trigger cannot start another workflow or another tenant's workflow, and one account cannot act for another's triggers).
     /// 3. Inside the tenant scope and a fresh DI scope: reserve the occurrence's idempotency key. Already completed returns the earlier run id with AlreadyStarted;
     ///    in flight throws TriggeredRunInFlightException so the caller releases the occurrence for retry.
-    /// 4. Call IWorkflowRunService.StartRunAsync with TriggerId set, no user, and the optional pre-assigned run id; complete the reservation with the run id,
+    /// 4. Call IWorkflowRunService.StartRunAsync with TriggerId set, no user, the optional pre-assigned run id and the optional pre-dispatch contributor; complete the reservation with the run id,
     ///    or release it and rethrow when the start failed (quota and promotion refusals included).
     /// </remarks>
     public async Task<TriggeredRunStartResult> StartAsync(TriggeredRunStart start, CancellationToken cancellationToken = default)
@@ -87,7 +99,7 @@ public sealed class TriggeredRunStarter : ITriggeredRunStarter
             _logger.LogWarning(
                 "Service {Client} denied {Permission}: trigger {TriggerId} could not start workflow {WorkflowId} for tenant {TenantId}.",
                 start.Actor.ClientId, StartForTriggerPermission, start.TriggerId, start.WorkflowId, start.TenantId);
-            throw new UnauthorizedAccessException($"The {start.Actor.ClientId} service account does not hold {StartForTriggerPermission}.");
+            throw new TriggeredRunDeniedException("PermissionMissing", $"The {start.Actor.ClientId} service account does not hold {StartForTriggerPermission}.");
         }
 
         if (!await _triggers.IsEnabledTriggerAsync(start.TenantId, start.TriggerId, start.WorkflowId, cancellationToken, TriggerTypesFor(start.Actor)).ConfigureAwait(false))
@@ -95,7 +107,7 @@ public sealed class TriggeredRunStarter : ITriggeredRunStarter
             _logger.LogWarning(
                 "Service {Client} refused: trigger {TriggerId} is not an enabled trigger of workflow {WorkflowId} in tenant {TenantId}.",
                 start.Actor.ClientId, start.TriggerId, start.WorkflowId, start.TenantId);
-            throw new UnauthorizedAccessException($"Trigger {start.TriggerId} is not an enabled trigger of workflow {start.WorkflowId} in its tenant.");
+            throw new TriggeredRunDeniedException("TRIGGER_NOT_ENABLED", $"Trigger {start.TriggerId} is not an enabled trigger of workflow {start.WorkflowId} in its tenant.");
         }
 
         var gatewayTenant = new GatewayIds.TenantId(start.TenantId);
@@ -124,7 +136,7 @@ public sealed class TriggeredRunStarter : ITriggeredRunStarter
             try
             {
                 var started = await runs.StartRunAsync(
-                    new StartRunRequest(new GatewayIds.WorkflowId(start.WorkflowId), start.InputPayloadJson, StartedByUserId: null, TriggerId: start.TriggerId, RunId: start.ReservedRunId),
+                    new StartRunRequest(new GatewayIds.WorkflowId(start.WorkflowId), start.InputPayloadJson, StartedByUserId: null, TriggerId: start.TriggerId, PresetRunId: start.ReservedRunId, PreDispatch: start.PreDispatch),
                     gatewayTenant).ConfigureAwait(false);
                 await idempotency.CompleteAsync(gatewayTenant, IdempotencyEndpoint, key, 202, $"{{\"runId\":\"{started}\"}}", cancellationToken).ConfigureAwait(false);
                 return new TriggeredRunStartResult(started.Value, false);

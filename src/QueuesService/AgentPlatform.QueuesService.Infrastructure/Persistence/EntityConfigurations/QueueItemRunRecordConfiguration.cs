@@ -1,5 +1,5 @@
 // File: QueueItemRunRecordConfiguration.cs
-// Maps the queue consumer's link table and the key-only RunHistory view onto the already-migrated tables (migration 0059 and 0004).
+// Maps the queue consumer's link table and the key-only RunHistory view onto the already-migrated tables (migration 0060 and 0004).
 
 namespace AgentPlatform.QueuesService.Infrastructure.Persistence.EntityConfigurations;
 

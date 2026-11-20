@@ -31,20 +31,26 @@ public sealed class QueueConsumerAuditEventTypes : IAuditEventTypeProvider
     /// <summary>The category of queue item events.</summary>
     public const string QueuesCategory = "queues";
 
+    /// <summary>The category of the email attachment grant event (shared with email intake).</summary>
+    public const string IntakeCategory = "intake";
+
+    /// <summary>The email attachment grant of a queue-started run was written (ids only: messageId, itemId, runId, triggerId; REQUIRED: if it cannot be written nothing starts).</summary>
+    public const string ArtifactGrantCreated = "intake.artifact-grant.created";
+
     /// <summary>The trigger-created event type.</summary>
-    public const string TriggerCreated = "triggers.trigger.created";
+    public const string TriggerCreated = AgentPlatform.WorkflowRegistry.Application.Interfaces.TriggerAuditEventTypes.Created;
 
     /// <summary>The trigger-updated event type.</summary>
-    public const string TriggerUpdated = "triggers.trigger.updated";
+    public const string TriggerUpdated = AgentPlatform.WorkflowRegistry.Application.Interfaces.TriggerAuditEventTypes.Updated;
 
     /// <summary>The trigger-enabled event type.</summary>
-    public const string TriggerEnabled = "triggers.trigger.enabled";
+    public const string TriggerEnabled = AgentPlatform.WorkflowRegistry.Application.Interfaces.TriggerAuditEventTypes.Enabled;
 
     /// <summary>The trigger-disabled event type.</summary>
-    public const string TriggerDisabled = "triggers.trigger.disabled";
+    public const string TriggerDisabled = AgentPlatform.WorkflowRegistry.Application.Interfaces.TriggerAuditEventTypes.Disabled;
 
     /// <summary>The trigger-deleted event type.</summary>
-    public const string TriggerDeleted = "triggers.trigger.deleted";
+    public const string TriggerDeleted = AgentPlatform.WorkflowRegistry.Application.Interfaces.TriggerAuditEventTypes.Deleted;
 
     /// <summary>A run was started for a queue item.</summary>
     public const string ItemRunStarted = "queues.item.run-started";
@@ -74,6 +80,13 @@ public sealed class QueueConsumerAuditEventTypes : IAuditEventTypeProvider
         ItemEvent(ItemFailed),
         ItemEvent(ItemDeferred),
         ItemEvent(ItemRecovered),
+        AuditEventTypeDefinition.Of(
+            ArtifactGrantCreated,
+            IntakeCategory,
+            AuditAttributeSpec.Identifier("messageId", loggable: true),
+            AuditAttributeSpec.Identifier("itemId", loggable: true),
+            AuditAttributeSpec.Identifier("runId", loggable: true),
+            AuditAttributeSpec.Identifier("triggerId", loggable: true)),
     };
 
     private static AuditEventTypeDefinition TriggerEvent(string name) => AuditEventTypeDefinition.Of(
@@ -103,13 +116,16 @@ public sealed class TriggerAuditAdapter : ITriggerAudit
     private readonly IAuditWriter _writer;
     private readonly IAuditCallerContextAccessor _context;
     private readonly ILogger<TriggerAuditAdapter> _logger;
+    private readonly IAuditPersonaResolver? _personas;
 
     /// <summary>Creates the adapter.</summary>
     /// <param name="writer">The shared audit writer.</param>
     /// <param name="context">The ambient caller context (the HTTP request's).</param>
     /// <param name="logger">Logs a failed best-effort write (event type and exception type only).</param>
-    public TriggerAuditAdapter(IAuditWriter writer, IAuditCallerContextAccessor context, ILogger<TriggerAuditAdapter> logger)
+    /// <param name="personas">Resolves the persona names the user holds at the time (the pipeline does this for its own rows; the route writes this one itself).</param>
+    public TriggerAuditAdapter(IAuditWriter writer, IAuditCallerContextAccessor context, ILogger<TriggerAuditAdapter> logger, IAuditPersonaResolver? personas = null)
     {
+        _personas = personas;
         _writer = writer;
         _context = context;
         _logger = logger;
@@ -162,7 +178,7 @@ public sealed class TriggerAuditAdapter : ITriggerAudit
             TenantId = record.TenantId,
             ProjectId = record.ProjectId,
             WorkflowId = record.WorkflowId,
-            Caller = _context.Current,
+            Caller = await TriggerAuditCaller.WithPersonaAsync(_context.Current, _personas, cancellationToken).ConfigureAwait(false),
             Attributes = attributes,
         };
 
@@ -173,6 +189,32 @@ public sealed class TriggerAuditAdapter : ITriggerAudit
         catch (Exception ex) when (!record.Granted && ex is not OperationCanceledException)
         {
             _logger.LogError("The trigger audit event {EventType} could not be written ({FailureType}); the refusal stands.", eventType, ex.GetType().Name);
+        }
+    }
+}
+
+/// <summary>Helpers of <see cref="TriggerAuditAdapter"/>.</summary>
+internal static class TriggerAuditCaller
+{
+    /// <summary>Adds the persona names a user held at the time, as the request pipeline does for the rows it writes; a failure leaves the column empty.</summary>
+    /// <param name="caller">The ambient caller context.</param>
+    /// <param name="personas">The resolver, when the host has one.</param>
+    /// <param name="cancellationToken">Cancels the lookup.</param>
+    /// <returns>The caller context, with the persona names when they could be resolved.</returns>
+    public static async Task<AuditCallerContext> WithPersonaAsync(AuditCallerContext caller, IAuditPersonaResolver? personas, CancellationToken cancellationToken)
+    {
+        if (personas is null || caller.PrincipalType != AuditPrincipalType.User || caller.PersonaAtTime is not null || caller.UserId is not { } userId || caller.TenantId is not { } tenantId)
+        {
+            return caller;
+        }
+
+        try
+        {
+            return caller with { PersonaAtTime = await personas.ResolveAsync(tenantId, userId, cancellationToken).ConfigureAwait(false) };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return caller;
         }
     }
 }

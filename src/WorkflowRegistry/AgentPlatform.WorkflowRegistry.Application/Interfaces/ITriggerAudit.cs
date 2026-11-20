@@ -24,6 +24,25 @@ public enum TriggerChange
     Deleted,
 }
 
+/// <summary>The audit event type names of trigger administration (category triggers). The Registry routes declare them with [Audited]; the Platform API host registers their definitions and writes them (TriggerAuditAdapter), so the request pipeline writes no second row for the same event.</summary>
+public static class TriggerAuditEventTypes
+{
+    /// <summary>A trigger was created.</summary>
+    public const string Created = "triggers.trigger.created";
+
+    /// <summary>A trigger was updated.</summary>
+    public const string Updated = "triggers.trigger.updated";
+
+    /// <summary>A trigger was enabled.</summary>
+    public const string Enabled = "triggers.trigger.enabled";
+
+    /// <summary>A trigger was disabled.</summary>
+    public const string Disabled = "triggers.trigger.disabled";
+
+    /// <summary>A trigger was deleted.</summary>
+    public const string Deleted = "triggers.trigger.deleted";
+}
+
 /// <summary>One audited trigger action.</summary>
 /// <param name="Change">What was done.</param>
 /// <param name="Granted">True when the change was applied; false when it was refused.</param>

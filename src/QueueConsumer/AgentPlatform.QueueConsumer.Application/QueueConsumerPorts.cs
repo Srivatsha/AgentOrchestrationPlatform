@@ -1,10 +1,11 @@
 // File: QueueConsumerPorts.cs
 // The ports and plain data of the queue consumer (build-queue-consumer), all in one place so the worker cycle reads against abstractions only (DIP):
-//   QueueConsumerAccount       the fixed identity the consumer acts as (service account "queue-consumer", migration 0059). Never a persona.
+//   QueueConsumerAccount       the fixed identity the consumer acts as (service account "queue-consumer", migration 0060). Never a persona.
 //   IQueueTriggerSource        the enabled, not-deleted Queue triggers of every tenant, with the tenant and project of each one's WORKFLOW (derived server-side).
 //   IQueueConsumerScope        runs queue operations as the consumer inside one tenant's scope (ambient tenant, fresh DI scope, ambient caller = the service account).
 //   IRunEngineRecovery         asks the orchestration engine about a run that has been active for a long time and records a final status the Runner never could.
 //   IQueueConsumerAudit        writes the audit rows of item events (the host implements it over IAuditWriter).
+//   IQueueItemRunStartHook     optional: gives the start of one item's run a pre-dispatch contributor (the host's email attachment grant, threat note QC26 to QC31).
 // Nothing here knows ASP.NET, SQL or the audit component.
 
 namespace AgentPlatform.QueueConsumer.Application;
@@ -14,7 +15,7 @@ using AgentPlatform.QueuesService.Application.Interfaces;
 /// <summary>The identity the queue consumer acts as.</summary>
 public static class QueueConsumerAccount
 {
-    /// <summary>The seeded service account id (migration 0059).</summary>
+    /// <summary>The seeded service account id (migration 0060).</summary>
     public static readonly Guid Id = new("3F0A7C10-0000-4000-8000-000000000003");
 
     /// <summary>The seeded client id of the account.</summary>
@@ -78,6 +79,25 @@ public interface IRunEngineRecovery
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>What happened.</returns>
     Task<EngineRecoveryOutcome> TryFinalizeAsync(Guid runId, Guid tenantId, string storedStatus, CancellationToken cancellationToken);
+}
+
+/// <summary>What the start hook is told about the item whose run is about to start. Ids only.</summary>
+/// <param name="TenantId">The queue's tenant (the trigger's workflow tenant, never the item's Reference).</param>
+/// <param name="ProjectId">The queue's project, which the cycle already proved equal to the workflow's project; null when the workflow has none.</param>
+/// <param name="QueueId">The queue.</param>
+/// <param name="ItemId">The claimed item.</param>
+/// <param name="TriggerId">The Queue trigger.</param>
+/// <param name="WorkflowId">The trigger's workflow.</param>
+/// <param name="Attempt">The attempt number.</param>
+public sealed record QueueItemRunContext(Guid TenantId, Guid? ProjectId, Guid QueueId, Guid ItemId, Guid TriggerId, Guid WorkflowId, int Attempt);
+
+/// <summary>Lets the host add work that must exist before one queue item's run is dispatched (host-neutral: the cycle knows nothing about what it is).</summary>
+public interface IQueueItemRunStartHook
+{
+    /// <summary>Returns the contributor for the item's run, or null when this item needs nothing.</summary>
+    /// <param name="context">The item and its queue, trigger and workflow ids.</param>
+    /// <returns>The contributor the one start seam runs after the run row exists and before dispatch, or null.</returns>
+    AgentPlatform.WebApiGateway.Application.Interfaces.IRunPreDispatchContributor? ForItem(QueueItemRunContext context);
 }
 
 /// <summary>The item events the consumer audits.</summary>

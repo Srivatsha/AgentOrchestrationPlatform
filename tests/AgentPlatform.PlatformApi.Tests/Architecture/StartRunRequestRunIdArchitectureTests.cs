@@ -1,7 +1,9 @@
 // File: StartRunRequestRunIdArchitectureTests.cs
-// Architecture guard for the pre-assigned run id (build-queue-consumer, threat note QC12 and QC24): StartRunRequest.RunId is set by IN-PROCESS callers only, and today exactly one
-// production type does it, TriggeredRunStarter (the one start seam). Two checks:
-//   1. a source scan of every production .cs file: any `new StartRunRequest(` that names RunId (or passes a sixth argument, the RunId position) must be in TriggeredRunStarter.cs;
+// Architecture guard for the pre-assigned run id and the pre-dispatch hook (build-queue-consumer, threat note QC12, QC24 and QC28): StartRunRequest.PresetRunId and
+// StartRunRequest.PreDispatch are set by IN-PROCESS callers only. PresetRunId: TriggeredRunStarter (the one trigger start seam) and the email intake run starter
+// (IntakeHostAdapters.cs, merged from master); PreDispatch: TriggeredRunStarter alone. Two checks:
+//   1. a source scan of every production .cs file: any `new StartRunRequest(` that names PresetRunId (or passes a seventh argument, its position) must be in an allowed file, and one that names
+//      PreDispatch (or passes an eighth) must be in TriggeredRunStarter.cs;
 //   2. reflection over the public Api assemblies (Gateway, Workflow Registry, Approvals): no HTTP contract type has a run-id property that could reach a start request, and none
 //      is a request type carrying a RunId at all for a "start" operation.
 // A new caller that needs the pre-assigned id must go through ITriggeredRunStarter, or this test (and its reviewer) says no.
@@ -17,6 +19,7 @@ namespace AgentPlatform.PlatformApi.Tests.Architecture;
 public sealed class StartRunRequestRunIdArchitectureTests
 {
     private const string AllowedFile = "TriggeredRunStarter.cs";
+    private const string IntakeStarterFile = "IntakeHostAdapters.cs";
 
     /// <summary>Finds the repository's src folder by walking up from the test binaries.</summary>
     /// <returns>The absolute path of src.</returns>
@@ -109,10 +112,17 @@ public sealed class StartRunRequestRunIdArchitectureTests
             {
                 var args = TopLevelArguments(text, m.Index + m.Length);
                 constructions++;
-                var setsRunId = args.Count >= 6 || args.Any(a => Regex.IsMatch(a, @"^RunId\s*:"));
-                if (setsRunId && !string.Equals(Path.GetFileName(file), AllowedFile, StringComparison.Ordinal))
+                var name = Path.GetFileName(file);
+                var setsRunId = args.Count >= 7 || args.Any(a => Regex.IsMatch(a, @"^PresetRunId\s*:"));
+                if (setsRunId && !string.Equals(name, AllowedFile, StringComparison.Ordinal) && !string.Equals(name, IntakeStarterFile, StringComparison.Ordinal))
                 {
                     offenders.Add(Path.GetRelativePath(SrcRoot(), file));
+                }
+
+                var setsPreDispatch = args.Count >= 8 || args.Any(a => Regex.IsMatch(a, @"^PreDispatch\s*:"));
+                if (setsPreDispatch && !string.Equals(name, AllowedFile, StringComparison.Ordinal))
+                {
+                    offenders.Add(Path.GetRelativePath(SrcRoot(), file) + " (PreDispatch)");
                 }
             }
         }
@@ -125,7 +135,8 @@ public sealed class StartRunRequestRunIdArchitectureTests
     [Fact]
     public void StartRunRequest_StillCarriesTheReservedRunId()
     {
-        Assert.NotNull(typeof(StartRunRequest).GetProperty(nameof(StartRunRequest.RunId)));
+        Assert.NotNull(typeof(StartRunRequest).GetProperty(nameof(StartRunRequest.PresetRunId)));
+        Assert.NotNull(typeof(StartRunRequest).GetProperty(nameof(StartRunRequest.PreDispatch)));
     }
 
     /// <summary>No public HTTP contract type of the three API assemblies exposes a run id that a start request could take: no property named RunId on a request type of a start operation, and no

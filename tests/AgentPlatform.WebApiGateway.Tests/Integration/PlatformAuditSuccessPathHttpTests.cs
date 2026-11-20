@@ -286,13 +286,12 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
         var restored = One(rows, "workflows.version.restored", admin);
         Assert.Equal((workflow, v1), (restored.WorkflowId, restored.WorkflowVersionId));
 
-        var triggerCreated = One(rows, "workflows.trigger.created", admin);
+        var triggerCreated = One(rows, "triggers.trigger.created", admin);
         HasAttribute(triggerCreated, "triggerId", triggerId);
         Assert.DoesNotContain(secret, triggerCreated.AllText, StringComparison.Ordinal);
-        var toggles = rows.Where(r => r.EventType == "workflows.trigger.enabled-changed").ToList();
+        var toggles = rows.Where(r => r.EventType is "triggers.trigger.enabled" or "triggers.trigger.disabled").OrderBy(r => r.EventType == "triggers.trigger.enabled" ? 1 : 0).ToList();
         Assert.Equal(2, toggles.Count);
-        HasAttribute(toggles[0], "enabled", false);
-        HasAttribute(toggles[1], "enabled", true);
+        Assert.Equal(new[] { "triggers.trigger.disabled", "triggers.trigger.enabled" }, toggles.Select(r => r.EventType).ToArray());
         Assert.All(toggles, r => HasAttribute(r, "triggerId", triggerId));
 
         var fired = Assert.Single(rows, r => r.EventType == "workflows.trigger.webhook-fired" && r.Outcome == "Granted");

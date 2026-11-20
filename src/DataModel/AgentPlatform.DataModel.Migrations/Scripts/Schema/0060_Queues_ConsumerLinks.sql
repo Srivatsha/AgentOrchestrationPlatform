@@ -1,9 +1,10 @@
--- File: 0059_Queues_ConsumerLinks.sql
+-- File: 0060_Queues_ConsumerLinks.sql
 -- build-queue-consumer (Tier 10, AP milestone): makes queue items actually run. A Queue trigger claims items and starts one run
--- per item; this script holds the data that makes that safe and visible. Numbered 0059 on branch feat/queue-consumer; it is
--- renumbered to the next free number at merge.
+-- per item; this script holds the data that makes that safe and visible. Numbered 0060 (after the email intake
+-- migration 0059, at the merge of master into feat/queue-consumer).
 --
 -- What it adds (every statement is guarded, so the script is safe to run again)
+--   (item 5 below: the email attachment grant for queue-started runs, threat note queue-consumer.md QC26 to QC31.)
 --   1. queues.QueueItemRuns          The item-to-run link: one row per (item, attempt). Written BEFORE the run is started with a
 --                                    pre-assigned RunId, so a worker crash after the run starts can never lose the link (the
 --                                    recovery sweep always finds the run the item is running as). Attempt counts every run ever
@@ -19,11 +20,18 @@
 --   3. tenancy.TenantQuotas.MaxQueueTriggerConcurrency
 --                                    The tenant-configured ceiling for one Queue trigger's concurrent runs (default 5). A trigger's
 --                                    own maxConcurrency (default 1) can never exceed it; the worker re-applies the ceiling every cycle.
---   4. The consumer identity: service account 'queue-consumer' (fixed id ...0003) holding two service permissions, never a persona.
+--   4. The consumer identity: service account 'queue-consumer' (fixed id ...0003) holding three service permissions, never a persona.
 --        svc.queues.consume           claim, complete, fail and release queue items for a trigger's own queue.
 --        svc.runs.start-for-trigger   start the run for a trigger's own workflow (the same permission the trigger scheduler holds).
+--        svc.intake.grant-artifacts   write the intake.MessageArtifactGrants row of a run started for a queue item that came from an email (held ONLY by
+--                                     queue-consumer; checked in the database before every grant, so revoking it stops grants and the starts that need them).
 --      tenancy.ServicePermissions / ServiceAccounts / ServiceAccountPermissions already DENY writes to app_role (0041), so the new
 --      rows are as untouchable at runtime as the existing ones. queues.QueueItemRuns is covered by the schema-wide queues grant in 0016.
+--   5. intake.MessageArtifactGrants is written by the Platform API host (the queue consumer runs in it), through the app_role schema grant on intake (0059).
+--      Nobody edits or deletes a grant: platform_api_restrictions gets DENY UPDATE, DELETE here (mirroring runner_restrictions in 0059; the rows go away only
+--      through ON DELETE CASCADE when their message is deleted, which is not a permission check on the grants table).
+--      Note on 0059: its comment calls the Runner the writer of grants; since this chunk the writer is the Platform API consumer, and the Runner's INSERT right stays only
+--      because runner_restrictions never denied it after the REVOKE in 0059.
 
 IF OBJECT_ID('queues.QueueItemRuns') IS NULL
 BEGIN
@@ -62,7 +70,8 @@ GO
 INSERT INTO tenancy.ServicePermissions (PermissionCode, Description)
 SELECT v.PermissionCode, v.Description
 FROM (VALUES
-    (N'svc.queues.consume', N'Claim, complete, fail and release queue items for a Queue trigger''s own queue (queue consumer).')
+    (N'svc.queues.consume', N'Claim, complete, fail and release queue items for a Queue trigger''s own queue (queue consumer).'),
+    (N'svc.intake.grant-artifacts', N'Write the artifact grant of a run started for a queue item that came from an email (queue consumer only).')
 ) AS v(PermissionCode, Description)
 WHERE NOT EXISTS (SELECT 1 FROM tenancy.ServicePermissions p WHERE p.PermissionCode = v.PermissionCode);
 GO
@@ -79,9 +88,16 @@ INSERT INTO tenancy.ServiceAccountPermissions (ServiceAccountId, PermissionCode)
 SELECT a.ServiceAccountId, v.PermissionCode
 FROM (VALUES
     (N'queue-consumer', N'svc.queues.consume'),
-    (N'queue-consumer', N'svc.runs.start-for-trigger')
+    (N'queue-consumer', N'svc.runs.start-for-trigger'),
+    (N'queue-consumer', N'svc.intake.grant-artifacts')
 ) AS v(ClientId, PermissionCode)
 JOIN tenancy.ServiceAccounts a ON a.ClientId = v.ClientId
 WHERE NOT EXISTS (SELECT 1 FROM tenancy.ServiceAccountPermissions x
                   WHERE x.ServiceAccountId = a.ServiceAccountId AND x.PermissionCode = v.PermissionCode);
+GO
+
+IF DATABASE_PRINCIPAL_ID('platform_api_restrictions') IS NOT NULL
+BEGIN
+    DENY UPDATE, DELETE ON intake.MessageArtifactGrants TO platform_api_restrictions;
+END
 GO

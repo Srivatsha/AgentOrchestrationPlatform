@@ -23,6 +23,7 @@ public sealed record TriggeredRunActor(Guid ServiceAccountId, string ClientId);
 /// <param name="IdempotencyKey">A key that is the same for every attempt to start the same occurrence (hashed before it is stored).</param>
 /// <param name="Actor">The acting service account.</param>
 /// <param name="ReservedRunId">An optional pre-assigned run id (the queue consumer links the item to it first); null generates one.</param>
+/// <param name="PreDispatch">An optional hook run after the run row exists and before dispatch (the queue consumer's email attachment grant); null for cron and webhook starts.</param>
 public sealed record TriggeredRunStart(
     Guid TenantId,
     Guid WorkflowId,
@@ -30,7 +31,8 @@ public sealed record TriggeredRunStart(
     string InputPayloadJson,
     string IdempotencyKey,
     TriggeredRunActor Actor,
-    Guid? ReservedRunId = null);
+    Guid? ReservedRunId = null,
+    IRunPreDispatchContributor? PreDispatch = null);
 
 /// <summary>The outcome of a triggered start that did not throw.</summary>
 /// <param name="RunId">The run that was started, or that an earlier attempt of the same occurrence already started.</param>
