@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-20: Console polish part 1 merged
+Merges `feat/console-polish` at `73674cd5` (chunk `build-console-polish`, part 1, owner-approved mockup): light theme with a cool grey page and white cards (beige removed), left nav with clear category headings and icons identical in light and dark, underline tabs as the default on every tabbed page, and the agent page as its own page (breadcrumb, white header with status chip and actions, attached section tabs, Details panel, schema field list with JSON under Advanced). Agent rename and description edit: `PATCH /api/v1/agents/{agentId}` (agents.manage, audited as catalog.agent.updated; the agent ID, project, owner and versions never change; no migration). Contrast: ink-muted #636A76 and control borders #858C97 meet WCAG AA.
+- **Merge checks (OwnerTest):** Console vitest 2046 of 2046 and build; AgentCatalog 777 of 782 under load, the 5 failed classes passed alone (43 of 43); WebApiGateway 1248 of 1271, after re-runs 14 still fail, all in CredentialScopesHttpTests, PlatformAuditHttpTests.EveryAuditedUserRoute and ConnectionWizardHttpTests.CredentialLine: they test the allowed-hosts routes that `feat/destination-simplification` retires, and fail only because that branch has already applied its 0060 migration to the shared OwnerTest database. Not caused by this branch.
+- **Next:** part 2a (detail pages) and 2b (list pages, nav check). Open owner decision: unique agent names within a project.
+
 ## 2026-11-20: Audit, tenant Admin view without the reported caller host
 Owner decisions on the two open audit questions: tenant Admins no longer see `CallerHostReported` (JSON and CSV; it names a platform Runner host until tenant machines exist under ADR 0005; the column stays in the store for platform operators), and `TokenIssuer`/`TokenAudience` stay visible. Tests: Audit 96; WebApiGateway audit filter 70 of 72 under load, the 2 failed classes plus the export test passed alone (24 of 24; failures were audit-write timeouts while another chunk used the shared OwnerTest database).
 
