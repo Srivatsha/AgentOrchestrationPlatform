@@ -268,3 +268,84 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
         Assert.Empty(await IntakeLeaseData.LeasesAsync(cycle));
     }
 }
+
+/// <summary>Hosts the Broker with a probe cap of two per tenant per hour (EI-C42: the cap counts intake leases).</summary>
+public sealed class IntakeProbeCapFixture : IAsyncLifetime
+{
+    /// <summary>A tenant whose Mailbox scope is bound with imap.example.test:993 listed.</summary>
+    public SeededRun Tenant { get; private set; } = default!;
+
+    /// <summary>The host.</summary>
+    public WebApplicationFactory<Program> Factory { get; private set; } = default!;
+
+    /// <summary>A client.</summary>
+    public HttpClient Client { get; private set; } = default!;
+
+    /// <inheritdoc/>
+    public async Task InitializeAsync()
+    {
+        Tenant = await BrokerTestData.SeedRunAsync(500, "Running");
+        await HostBindingData.BindAsync(Tenant.TenantId, IntakeLeaseData.Scope, "imap.example.test", 993);
+        Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            ServiceTokens.Configure(builder);
+            builder.UseSetting("Secrets:Provider", "Development");
+            builder.UseSetting($"Secrets:Development:credentials/{Tenant.TenantId:D}/Mailbox/mailbox-intake", "{\"username\":\"ap@example.test\",\"password\":\"" + IntakeLeaseData.PasswordMarker + "\"}");
+            builder.UseSetting("CredentialBrokerPolicy:ProbeMaxPerTenantPerHour", "2");
+            builder.UseSetting("CredentialBrokerPolicy:ReaperInterval", "00:00:00");
+        });
+        Client = Factory.CreateClient();
+    }
+
+    /// <inheritdoc/>
+    public Task DisposeAsync()
+    {
+        Client.Dispose();
+        Factory.Dispose();
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>EI-C42 (C42 note): the Broker's per-tenant probe cap counts intake cycle leases like connection-test and relational-job probes.</summary>
+public sealed class BrokerIntakeProbeCapTests : IClassFixture<IntakeProbeCapFixture>
+{
+    private readonly IntakeProbeCapFixture _f;
+
+    /// <summary>Creates the class.</summary>
+    /// <param name="fixture">The capped host.</param>
+    public BrokerIntakeProbeCapTests(IntakeProbeCapFixture fixture) => _f = fixture;
+
+    private async Task<HttpResponseMessage> PostAsync(string path, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ServiceTokens.Mint(new TokenSpec(_f.Tenant.TenantId) { ClientId = "agent-runner" }));
+        return await _f.Client.SendAsync(request);
+    }
+
+    /// <summary>With a cap of two, two intake cycles are granted (and revoked, so the open-lease rule is not what stops the third); the third cycle in the hour is refused with
+    /// the lease-limit text and gets no lease; the denial is audited as broker.probe.denied with ProbeCapExceeded.</summary>
+    [Fact]
+    public async Task ProbeCap_CountsIntakeLeases()
+    {
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Tenant.TenantId);
+            var granted = await PostAsync("/credentials/probe", new { intakeCycleId = cycle });
+            Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+            var lease = Assert.Single(await IntakeLeaseData.LeasesAsync(cycle));
+            Assert.Equal(HttpStatusCode.NoContent, (await PostAsync("/credentials/revoke", new { leaseId = lease.LeaseId })).StatusCode);
+        }
+
+        var third = await IntakeLeaseData.SeedCycleAsync(_f.Tenant.TenantId);
+        var refused = await PostAsync("/credentials/probe", new { intakeCycleId = third });
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains("lease limit", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Empty(await IntakeLeaseData.LeasesAsync(third));
+        await using var connection = await BrokerTestData.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'broker.probe.denied' AND ReasonCode LIKE N'%Cap%';";
+        command.Parameters.AddWithValue("@T", _f.Tenant.TenantId);
+        Assert.Equal(1, (int)(await command.ExecuteScalarAsync())!);
+    }
+}
