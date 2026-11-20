@@ -47,11 +47,11 @@ public static class NodeTypeDescriptorCatalog
     {
         new NodeTypeDescriptor(
             "toolkit.http", "Toolkit Action", "action", "Actions",
-            "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
+            "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the fixed outbound protections before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
             "Activity",
             new[]
             {
-                new NodePropertyDescriptor("Url", "string", true, true, "input", "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings."),
+                new NodePropertyDescriptor("Url", "string", true, true, "input", "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the fixed outbound protections by the connector. May contain bindings."),
                 new NodePropertyDescriptor("Method", "enum", false, false, "config", "Property of the HttpApi request operation. The HTTP method.", "GET", new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }),
                 new NodePropertyDescriptor("Body", "string", false, true, "input", "Property of the HttpApi request operation. Request body text, sent as given. May contain bindings."),
                 new NodePropertyDescriptor("ConnectorType", "string", false, false, "config", "Which Toolkit connector handles the call, chosen from the connector catalog (HttpApi, BrowserAutomation, and so on). A connector with no available operation is refused with CONNECTOR_NOT_AVAILABLE.", "HttpApi"),
@@ -67,7 +67,7 @@ public static class NodeTypeDescriptorCatalog
                 "A missing Url (for HttpApi request) or a bad configuration fails with category Validation. A connector with no available operation is refused with the code CONNECTOR_NOT_AVAILABLE and a planned or unknown operation with OPERATION_NOT_AVAILABLE, both with category Validation, before any credential is checked out or anything is sent; an unreadable connector catalog is Transient. A refused or failed credential checkout fails with CredentialFailure. A connector timeout or transient error is Transient (retryable); a target rejection is ToolFailure. " + FailureRouteNote),
             new[]
             {
-                new NodeLimitDescriptor("Outbound targets", "Allow-list only", "A URL outside the outbound allow-list, or one that resolves to a private address, is refused before any request is sent."),
+                new NodeLimitDescriptor("Outbound targets", "Fixed protections", "A URL that is one of the platform's own endpoints, or that resolves to a cloud metadata or link-local address (or to loopback outside Development), is refused before any request is sent."),
                 new NodeLimitDescriptor("Attempts", "1 to 10", "The ceiling for MaxAttempts."),
             },
             new NodeExampleDescriptor("Read an order from an internal API", new Dictionary<string, string>
@@ -180,11 +180,11 @@ public static class NodeTypeDescriptorCatalog
 
         new NodeTypeDescriptor(
             "notify.webhook", "Notify (Webhook)", "action", "Actions",
-            "Posts a message to a webhook (a chat channel or an incident tool). It reuses the toolkit.http executor with a fixed POST, so the same outbound allow-list applies.",
+            "Posts a message to a webhook (a chat channel or an incident tool). It reuses the toolkit.http executor with a fixed POST, so the same fixed outbound protections apply.",
             "Activity",
             new[]
             {
-                new NodePropertyDescriptor("WebhookUrl", "string", true, false, "input", "Absolute URL of the receiver. Fixed (not bindable) so a notification target cannot be redirected by data. Checked against the outbound allow-list."),
+                new NodePropertyDescriptor("WebhookUrl", "string", true, false, "input", "Absolute URL of the receiver. Fixed (not bindable) so a notification target cannot be redirected by data. Checked against the fixed outbound protections."),
                 new NodePropertyDescriptor("Message", "string", true, true, "input", "The text sent as the 'text' field. May contain bindings."),
                 new NodePropertyDescriptor("Title", "string", false, true, "input", "An optional title sent with the message. May contain bindings."),
             },
@@ -195,7 +195,7 @@ public static class NodeTypeDescriptorCatalog
             },
             new NodeBehaviourDescriptor(true, RetryKeysNote,
                 "A missing WebhookUrl or Message fails with Validation. Delivery failures are categorised as for toolkit.http. " + FailureRouteNote),
-            new[] { new NodeLimitDescriptor("Outbound targets", "Allow-list only", "A URL outside the outbound allow-list is refused before any request is sent.") },
+            new[] { new NodeLimitDescriptor("Outbound targets", "Fixed protections", "A URL that is one of the platform's own endpoints, or a cloud metadata, link-local or (outside Development) loopback address, is refused before any request is sent.") },
             new NodeExampleDescriptor("Tell a channel a run finished", new Dictionary<string, string>
             {
                 ["WebhookUrl"] = "https://hooks.example.com/services/ops-channel",

@@ -76,7 +76,7 @@ public sealed class MailboxException : Exception
 /// <summary>The fixed mailbox error codes.</summary>
 public static class MailboxErrorCodes
 {
-    /// <summary>The server is not on the operator list or the port is not allowed.</summary>
+    /// <summary>The server or port is refused by a fixed protection (metadata or link-local address, loopback outside Development, the platform's own endpoint, or an invalid name or port).</summary>
     public const string ServerNotAllowed = "SERVER_NOT_ALLOWED";
 
     /// <summary>The name resolved to a private or reserved address.</summary>

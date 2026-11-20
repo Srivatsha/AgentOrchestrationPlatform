@@ -1,6 +1,6 @@
 // File: ConnectionContentChecker.cs
 // The pure rules of a connection REVISION's content (build-connector-framework C21, C22, C23, C34), shared by the legacy ConnectionService and the connection wizard
-// (build-connection-wizard) so both refuse exactly the same content: the base URL (scheme, port, private literal, allow-list), the parameters against the definition's
+// (build-connection-wizard) so both refuse exactly the same content: the base URL (scheme, port, and the fixed protections: no metadata or link-local literal, no platform endpoint, loopback only in Development), the parameters against the definition's
 // connection-parameters schema, the credential pair and scope name shape and catalog membership, and the record cap. No I/O: the caller reads whether the scope pair is on the
 // platform catalog. Every problem has a stable code and a masked path; none echoes a submitted value.
 // A Mailbox revision (build-email-intake) is checked like a Relational one: no base URL and no parameters (its server, port and security are typed details, checked

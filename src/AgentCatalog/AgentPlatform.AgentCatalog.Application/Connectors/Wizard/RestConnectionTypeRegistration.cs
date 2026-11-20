@@ -37,7 +37,7 @@ public sealed class RestConnectionTypeRegistration : IConnectionTypeRegistration
         {
             new("name", "Name", "text", true, null, null, "A short name for this connection, unique in your tenant."),
             new("description", "Description", "text", false, null, null, "What this connection is for."),
-            new("baseUrl", "Base URL", "url", true, null, null, "The API's address, for example https://api.example.com/v1. It must be on the platform's allowed host list."),
+            new("baseUrl", "Base URL", "url", true, null, null, "The API's address, for example https://api.example.com/v1. The credential is sent only to this address, and only after a second person approves the connection."),
             new("scope", "Credential", "credential-scope", false, null, null, "Pick a credential by name. Its secret stays in the vault; leave empty for an open API."),
             new("testPath", "Test request path", "text", false, null, null, "An optional read-only path under the base URL used by the Test step, for example /health."),
             new("maxRecords", "Records per call", "integer", false, "1000", null, "The most records one call returns (1 to 1,000)."),

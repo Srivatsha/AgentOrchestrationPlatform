@@ -58,7 +58,7 @@ public static class DefinitionRunCodes
     /// <summary>The upstream could not be reached.</summary>
     public const string ConnectFailed = "CONNECT_FAILED";
 
-    /// <summary>build-connection-wizard: the credential would have gone to a host that is not on its scope's allowed-hosts list (or the list could not be read): nothing was sent.</summary>
+    /// <summary>build-connection-wizard: the credential would have gone to a host that is not the destination of its approved connection (or the binding could not be read): nothing was sent.</summary>
     public const string CredentialHostNotAllowed = "CREDENTIAL_HOST_NOT_ALLOWED";
 }
 

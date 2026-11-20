@@ -54,7 +54,7 @@ public sealed class ImapMailboxClientFactory : IMailboxClientFactory
     /// <remarks>
     /// Steps:
     /// 1. Credential shape: username and password present (the source already enforced the exact shape).
-    /// 2. Server and port on the operator lists; resolve and validate every address; connect a socket to the first.
+    /// 2. Server and port pass the fixed protections; resolve and validate every address; connect a socket to the first.
     /// 3. Build the ImapClient (no logger), TLS settings and callback; connect over the socket with the mandatory security option; require IsSecure.
     /// 4. Remove the ambient-identity mechanisms; authenticate with a NetworkCredential scoped to this call.
     /// 5. Any failure (cancellation included) disposes the client and the socket before the exception leaves.

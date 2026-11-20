@@ -141,8 +141,8 @@ builder.Services.AddApprovalsHitl(builder.Configuration);
 builder.Services.AddApprovalsHitlDurableTaskPublisher(builder.Configuration);
 builder.Services.AddWebApiGatewayCore(builder.Configuration);
 
-// Owner decision 2026-11-20 (build-destination-simplification): the destination binding rule over the host's primary connection, resolved at use time (after the vault overlay). There is no
-// allowed-hosts list management any more. The audit seams are implemented over the shared audit writer in this host (ConnectionWizardAudit.cs); the event types are registered here.
+// Owner decision 2026-11-20 (build-destination-simplification): the destination binding rule over the host's primary connection, resolved at use time (after the vault overlay). A credential goes
+// only to the destination of the connection a second person approved; nothing is listed per scope. The audit seams are implemented over the shared audit writer in this host (ConnectionWizardAudit.cs); the event types are registered here.
 builder.Services.AddCredentialHostPolicy(
     sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway")
         ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."));

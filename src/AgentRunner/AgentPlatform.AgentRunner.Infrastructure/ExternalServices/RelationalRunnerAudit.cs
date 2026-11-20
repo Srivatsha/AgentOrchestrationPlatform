@@ -76,7 +76,7 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
 /// <param name="Purpose">RunCall, ConnectionTest or Introspection.</param>
 /// <param name="Delivered">True when the login was handed to the engine.</param>
 /// <param name="ReasonCode">The fixed refusal reason, or null when delivered.</param>
-/// <param name="HostPolicy">Bound, Unbound, BrokerDecided or the refusal code of the allowed-hosts decision.</param>
+/// <param name="HostPolicy">Bound, BrokerDecided or the refusal code of the binding decision (the login goes only to the approved connection's destination). Unbound appears only in records written before the binding rule.</param>
 public sealed record DatabaseLoginDelivery(
     Guid TenantId, Guid? RunId, Guid? RelationalJobId, Guid ConnectionId, string ScopeName, Guid? LeaseId, string Purpose, bool Delivered, string? ReasonCode, string? HostPolicy);
 

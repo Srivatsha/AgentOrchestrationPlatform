@@ -465,7 +465,7 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="placement">The placement label.</param>
     /// <param name="required">True when a failed write must throw.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <param name="hostPolicy">The allowed-hosts outcome (Bound or Refused), or null.</param>
+    /// <param name="hostPolicy">The binding outcome (Bound, or the refusal code when the destination is not the approved connection's), or null.</param>
     /// <param name="host">The normalised destination, or null.</param>
     private Task RecordDeliveryAsync(DefinitionToolCall call, string connectorLabel, string scopeLabel, Guid? leaseId, bool delivered, string? reason, string? placement, bool required, CancellationToken cancellationToken, string? hostPolicy = null, string? host = null) =>
         _audit is null

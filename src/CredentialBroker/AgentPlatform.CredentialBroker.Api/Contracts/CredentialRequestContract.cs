@@ -13,7 +13,8 @@ namespace AgentPlatform.CredentialBroker.Api.Contracts;
 /// <param name="ScopeName">The named permission level being requested.</param>
 /// <param name="ConnectionId">
 /// build-connection-wizard: the connection whose Active revision the credential is for. The Broker loads it in the token's tenant, requires its credential pair to equal the
-/// requested scope, and derives the destination host from that revision row (a host is never accepted from the request). Required when the scope has an allowed-hosts list.
+/// requested scope, and derives the destination host from that revision row (a host is never accepted from the request); the credential goes only to that approved destination. Required for relational, mailbox and browser credentials and for any
+/// scope a connection revision of the tenant references.
 /// </param>
 /// <param name="RequestedTtlSeconds">
 /// An optional caller-requested TTL in seconds. <see langword="null"/> means "use the

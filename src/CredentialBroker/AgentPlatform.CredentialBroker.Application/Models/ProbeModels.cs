@@ -55,7 +55,7 @@ public sealed record ProbeRelationalJobSnapshot(
 /// <param name="TestId">The test.</param>
 /// <param name="TenantId">The row's tenant.</param>
 /// <param name="Status">Pending, Running, Completed or Expired (only Running is eligible).</param>
-/// <param name="RevisionStatus">The tested revision's status: Active, or Draft (a Draft is eligible only when its host is on a BOUND scope's allowed-hosts list; build-connection-wizard W8).</param>
+/// <param name="RevisionStatus">The tested revision's status: Active, or Draft (a Draft is eligible only after submission, only for its own destination, and only while no Active revision of the tenant binds the scope to another destination; D1).</param>
 /// <param name="TargetType">The revision's credential target type, or null when it has none.</param>
 /// <param name="ScopeName">The revision's credential scope name, or null when it has none.</param>
 /// <param name="Kind">Reachability, TestRequest or SampleRequest (the row's kind; anything else is refused).</param>

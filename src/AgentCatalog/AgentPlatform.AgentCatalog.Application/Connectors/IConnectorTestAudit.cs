@@ -14,7 +14,7 @@ namespace AgentPlatform.AgentCatalog.Application.Connectors;
 /// <param name="TestId">The test row, when one was inserted.</param>
 /// <param name="Kind">The requested kind (fixed vocabulary; free text from a refused request is replaced by the writer's marker).</param>
 /// <param name="RevisionState">Draft or Active, when known.</param>
-/// <param name="ExpectedCredentialMode">The advisory answer to "will the credential be used": Used, HostNotAllowed, NoAllowedHosts, NoScope or Unknown.</param>
+/// <param name="ExpectedCredentialMode">The advisory answer to "will the credential be used": Used, HostNotAllowed (the destination is not the revision's own, or the Draft is not submitted), NoScope or Unknown (the retired NoAllowedHosts is no longer produced).</param>
 public sealed record ConnectorTestAuditEvent(
     bool Granted, string? ReasonCode, Guid TenantId, Guid ConnectionId, Guid? RevisionId, Guid? TestId, string Kind, string? RevisionState, string? ExpectedCredentialMode);
 

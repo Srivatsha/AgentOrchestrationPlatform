@@ -38,8 +38,8 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
     /// <param name="runHistoryReader">Answers "is this run actually Running."</param>
     /// <param name="scopeAuthorizationReader">Answers "did this workflow version declare this scope."</param>
     /// <param name="quotaReader">Answers "is this tenant within its hourly credential-lease quota."</param>
-    /// <param name="hostPolicy">Decides whether the credential may be sent to the connection's host (allowed hosts per scope; build-connection-wizard W9).</param>
-    /// <param name="bindings">Answers "does this scope have an allowed-hosts list at all", for a request that names no connection.</param>
+    /// <param name="hostPolicy">Decides whether the credential may be sent to the connection's host (the binding rule: only the Active revision's own destination).</param>
+    /// <param name="bindings">Answers "is this scope referenced by any connection revision of the tenant", for a request that names no connection (D2).</param>
     /// <param name="connections">Reads the Active revision of the connection a lease request names (the Broker derives the host from it, never from the request).</param>
     /// <param name="timeProvider">The clock used to compute the quota window - injected so tests never race wall-clock time.</param>
     /// <param name="logger">Logs every decision (Allow and Deny alike), independent of the audit log write the caller performs.</param>

@@ -62,7 +62,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
     /// <summary>Creates the service.</summary>
     /// <param name="tests">Reads the claimed test row and its revision's credential pointer and base URL.</param>
-    /// <param name="hostPolicy">Decides whether the revision's host may receive the credential (allowed hosts per scope).</param>
+    /// <param name="hostPolicy">Decides whether the revision's host may receive the credential (the binding rule: only the revision's own destination).</param>
     /// <param name="secretBackend">Issues and revokes the secret.</param>
     /// <param name="leaseStore">Persists the lease record and answers the outstanding-lease and cap questions.</param>
     /// <param name="quotaReader">The tenant's hourly lease ceiling and its run-grant count.</param>
@@ -311,8 +311,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         }
 
         var host = Uri.TryCreate(test.RevisionBaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value : null;
-        // WA-F02: SampleRequest and TestRequest are new capabilities: a scope with no allowed-hosts list never delivers for them, even on an Active revision (decision table row 4).
-        // Only the Reachability probe keeps the legacy no-list behaviour for an Active revision.
+        // Every kind is decided by the same binding rule: the credential goes only to the revision's own destination (a Draft only after submission, D1). The purpose is carried for audit.
         // WA-F10: every known kind is mapped explicitly; an unknown kind never reaches here (refused above) and would be refused again here rather than defaulting to a reachability test.
         CredentialHostPurpose? purpose = test.Kind switch
         {
@@ -333,7 +332,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <remarks>
     /// Steps: read the job joined to its revision and that revision's relational details; one denial (ProbeNotAvailable) for unknown, foreign (tenant differs from the token's), not Running, a revision that
     /// is neither Draft nor Active, a target type other than Relational, no scope, or no details; the host is the details' server and port normalised by CredentialHostNormalizer.FromServer; the
-    /// purpose is Introspection for an introspection job and ConnectionTest for a test job (an unbound Relational scope is refused for every purpose: WB-F02, see the file header).
+    /// purpose is Introspection for an introspection job and ConnectionTest for a test job (the binding rule then delivers only for the revision's own server and port, see the file header).
     /// </remarks>
     private async Task<ProbeSubject> ResolveRelationalJobAsync(ProbeRequest request, Guid jobId, long started)
     {
@@ -365,7 +364,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="ownerId">The cycle id or the mailbox job id.</param>
     /// <param name="isJob">True for a mailbox Test/Discover job.</param>
     /// <param name="started">The start timestamp.</param>
-    /// <returns>The subject (purpose MailboxIntake; an unbound scope is refused by the host decision).</returns>
+    /// <returns>The subject (purpose MailboxIntake; the binding rule delivers only for the revision's own server and port).</returns>
     /// <remarks>
     /// Steps:
     /// 1. Unknown, foreign tenant, not Running: the single ProbeNotAvailable denial.

@@ -36,7 +36,7 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
 
     /// <summary>Creates the source.</summary>
     /// <param name="probes">The Broker probe client.</param>
-    /// <param name="hostPolicy">The allowed-hosts policy.</param>
+    /// <param name="hostPolicy">The credential binding policy (the login goes only to the Active revision's own server and port).</param>
     /// <param name="audit">The intake audit writer.</param>
     /// <param name="logger">The logger.</param>
     public MailboxCredentialSource(IProbeCredentialBrokerClient probes, ICredentialHostPolicy hostPolicy, IIntakeAudit audit, ILogger<MailboxCredentialSource> logger)

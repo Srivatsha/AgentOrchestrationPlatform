@@ -116,7 +116,7 @@ public sealed class SqlServerConnectionEngineDescriptor : IConnectionEngineDescr
     {
         var fields = new List<DetailsFormField>
         {
-            new("server", "Server", "text", true, null, null, "Host name or IP address of the database server. It must be on the platform's allowed server list."),
+            new("server", "Server", "text", true, null, null, "Host name or IP address of the database server. The database login is sent only to this server, and only after a second person approves the connection."),
             new("port", "Port", "integer", true, "1433", null, "TCP port. It must be on the platform's allowed port list."),
             new("database", "Database", "text", true, null, null, "The database to connect to. The engine checks it after connecting."),
             new("encrypt", "Encryption", "select", true, "Mandatory", new[] { "Mandatory", "Strict", "Optional" }, "Mandatory or Strict encrypt the connection. Optional is only allowed in Development."),
