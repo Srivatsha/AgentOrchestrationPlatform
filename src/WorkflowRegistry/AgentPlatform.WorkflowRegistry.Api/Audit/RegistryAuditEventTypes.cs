@@ -69,5 +69,6 @@ public sealed class RegistryAuditEventTypes : IAuditEventTypeProvider
             "environment",
             !string.IsNullOrEmpty(environment) && environment.Length <= 20 && environment.All(char.IsAsciiLetter) ? environment : "invalid");
 
+    /// <summary>Defines a workflows event type with its closed attribute list.</summary>
     private static AuditEventTypeDefinition Def(string name, params AuditAttributeSpec[] attributes) => AuditEventTypeDefinition.Of(name, Category, attributes);
 }

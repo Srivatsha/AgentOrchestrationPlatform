@@ -643,10 +643,13 @@ public sealed class EndpointAuditEventBuilder
         }
     }
 
+    /// <summary>Whether a value is an id, integer, flag or enum (the only kinds taken from arguments and results).</summary>
     private static bool IsScalar(object value) => IsScalarType(value.GetType());
 
+    /// <summary>Whether a type is Guid, int, long, bool or an enum.</summary>
     private static bool IsScalarType(Type type) => type == typeof(Guid) || type == typeof(int) || type == typeof(long) || type == typeof(bool) || type.IsEnum;
 
+    /// <summary>A non-empty GUID from a GUID or its text, else null.</summary>
     private static Guid? AsGuid(object? value) => value switch
     {
         Guid g when g != Guid.Empty => g,
@@ -1014,6 +1017,7 @@ public sealed class RequestAuditMiddleware
         return guard?.FindMatch(path) is not null ? "[withheld]" : path;
     }
 
+    /// <summary>Cuts a text to a maximum length.</summary>
     private static string Clip(string value, int max) => value.Length <= max ? value : value[..max];
 }
 
