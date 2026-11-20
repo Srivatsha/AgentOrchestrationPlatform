@@ -1,7 +1,7 @@
 // File: HostBindingSupport.cs
-// Shared arrange code of the host-binding Runner tests (build-connection-wizard W10, W12, W14): bind a tenant's credential scope to a host (the entry is added Pending by the
-// author and approved by the approver, which creates the binding through the migration's trigger), add a Draft revision next to the Active one, and read the audit and lease rows
-// a test asserts on. Plain SQL as the database owner, the way the triggers see it.
+// Shared arrange code of the host-binding Runner tests (build-connection-wizard W10, W12, W14; binding rule of build-destination-simplification): add a Draft revision next to the
+// Active one (optionally with another destination), submit it for approval or withdraw the submission (a Draft receives its credential only while an open submission exists), and
+// read the audit and lease rows a test asserts on. Plain SQL as the database owner, the way the triggers see it. There is no host list to set up.
 
 using System.Text;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
@@ -12,32 +12,34 @@ namespace AgentPlatform.AgentRunner.Tests.Integration;
 /// <summary>Arrange and read helpers for the host-binding tests.</summary>
 internal static class HostBindingSupport
 {
-    /// <summary>Binds the scope of a tenant and lists one host and port (Pending by the author, Active by the approver).</summary>
-    /// <param name="rig">The rig (its world supplies the tenant and the two users).</param>
-    /// <param name="host">The normalised host pattern.</param>
-    /// <param name="port">The port.</param>
-    /// <param name="scope">The credential scope (target type HttpApi).</param>
-    public static async Task BindAsync(DefinitionRig rig, string host, int port, string scope = "invoke")
-    {
-        var entry = Guid.NewGuid();
-        await RowsAsync("IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = N'HttpApi' AND ScopeName = @S) INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'HttpApi', @S);", ("@S", scope));
-        await RowsAsync(
-            "INSERT INTO security.CredentialScopeAllowedHosts (EntryId, TenantId, TargetType, ScopeName, HostPattern, Port, IsWildcard, Status, AddedBy) VALUES (@E, @T, N'HttpApi', @S, @H, @P, 0, N'Pending', @A);",
-            ("@E", entry), ("@T", rig.World.TenantId), ("@S", scope), ("@H", host), ("@P", port), ("@A", rig.Maker));
-        await RowsAsync("UPDATE security.CredentialScopeAllowedHosts SET Status = N'Active', ApprovedBy = @B, ApprovedAt = SYSUTCDATETIME() WHERE EntryId = @E;", ("@E", entry), ("@B", rig.Checker));
-    }
-
-    /// <summary>Adds a second revision of the rig's connection, still a Draft, with the same base URL and credential scope.</summary>
+    /// <summary>Adds a second revision of the rig's connection, still a Draft, with the same credential scope and the same base URL (or <paramref name="baseUrl"/>).</summary>
     /// <param name="rig">The rig.</param>
+    /// <param name="baseUrl">Another base URL for the Draft (a changed destination), or null to copy the Active one.</param>
     /// <returns>The Draft revision id.</returns>
-    public static async Task<Guid> NewDraftAsync(DefinitionRig rig)
+    public static async Task<Guid> NewDraftAsync(DefinitionRig rig, string? baseUrl = null)
     {
         var draftId = Guid.NewGuid();
         await RowsAsync(
-            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) SELECT @N, ConnectionId, TenantId, 2, N'Draft', BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy FROM connectors.ConnectionRevisions WHERE RevisionId = @R",
-            ("@N", draftId), ("@R", rig.RevisionId));
+            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) SELECT @N, ConnectionId, TenantId, 2, N'Draft', COALESCE(@B, BaseUrl), ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy FROM connectors.ConnectionRevisions WHERE RevisionId = @R",
+            ("@N", draftId), ("@R", rig.RevisionId), ("@B", (object?)baseUrl ?? DBNull.Value));
         return draftId;
     }
+
+    /// <summary>Submits a Draft revision for approval (an open Pending submission by the maker), as the wizard's submit does.</summary>
+    /// <param name="rig">The rig.</param>
+    /// <param name="draftId">The Draft revision.</param>
+    public static Task SubmitAsync(DefinitionRig rig, Guid draftId) =>
+        RowsAsync(
+            "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U);",
+            ("@T", rig.World.TenantId), ("@C", rig.ConnectionId), ("@R", draftId), ("@U", rig.Maker));
+
+    /// <summary>Withdraws every open submission of a Draft revision (the maker withdraws it), so the Draft is no longer eligible for its credential.</summary>
+    /// <param name="rig">The rig.</param>
+    /// <param name="draftId">The Draft revision.</param>
+    public static Task WithdrawAsync(DefinitionRig rig, Guid draftId) =>
+        RowsAsync(
+            "UPDATE connectors.ConnectionSubmissions SET Status = N'Withdrawn', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE TenantId = @T AND RevisionId = @R AND Status = N'Pending';",
+            ("@T", rig.World.TenantId), ("@R", draftId), ("@U", rig.Maker));
 
     /// <summary>Runs a statement and returns every row as pipe-separated text.</summary>
     /// <param name="sql">The SQL.</param>

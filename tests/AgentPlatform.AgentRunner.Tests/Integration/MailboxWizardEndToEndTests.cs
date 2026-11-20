@@ -192,8 +192,6 @@ public sealed class MailboxWizardEndToEndTests
                     ["environment"] = "Development",
                     ["CredentialBrokerBaseAddress"] = broker.BaseAddress,
                     ["EmailIntake:Enabled"] = "true",
-                    ["EmailIntake:AllowedServers:0"] = "127.0.0.1",
-                    ["EmailIntake:AllowedPorts:0"] = GreenMailServer.ImapsPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     ["EmailIntake:Development:AllowLoopback"] = "true",
                     ["EmailIntake:Development:PinnedSpkiSha256"] = GreenMailServer.LeafSpkiSha256(),
                     // The REAL artifact store (local backend, envelope encryption with a throwaway key) so the attachment is stored, sealed and read back (EI-C27).
@@ -236,7 +234,10 @@ public sealed class MailboxWizardEndToEndTests
             var intakeApi = new IntakeService(new SqlIntakeApiStore(() => TestDatabase.ConnectionString()), new IntakeCaller(world.TenantId, world.Author.UserId), provider.GetRequiredService<IIntakeAudit>());
             Assert.Equal("127.0.0.1", (await intakeApi.GetDetailsAsync(saved.ConnectionId, saved.RevisionId, default)).Server);
 
-            // 2. TEST and DISCOVER on the Draft: Runner jobs with ids only, a run-less probe lease per job, the vault login.
+            // 1b. SUBMIT for approval first: under the binding rule (D1) the Draft's mailbox login is leased only after submission, only for its own server and port (no list).
+            var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+
+            // 2. TEST and DISCOVER on the submitted Draft: Runner jobs with ids only, a run-less probe lease per job, the vault login.
             var jobs = provider.GetRequiredService<IServiceScopeFactory>();
             async Task<MailboxJobView> RunJobAsync(string kind)
             {
@@ -258,8 +259,7 @@ public sealed class MailboxWizardEndToEndTests
             Assert.Contains(folder, discovered.Folders!);
             Assert.Contains("INBOX", discovered.Folders!);
 
-            // 3. The ONE approval: the author is refused; a second person activates the connection and publishes the owned definition.
-            var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+            // 3. The ONE approval of that submission: the author is refused; a second person activates the connection and publishes the owned definition.
             var author = CallerFor(world.TenantId, world.Author.UserId, "agents.view", "connectors.manage", "connectors.publish");
             var authorView = await author.Approvals.GetAsync(submission.SubmissionId, default);
             await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => author.Approvals.ApproveAsync(submission.SubmissionId, authorView.RevisionRowVersion, new ApprovalEcho(authorView.ManifestSha256, authorView.RevisionSha256), default));

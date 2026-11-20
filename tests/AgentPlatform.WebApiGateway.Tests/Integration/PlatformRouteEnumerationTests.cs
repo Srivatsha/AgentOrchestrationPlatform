@@ -47,7 +47,7 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
         ["GET api/v1/approval-tasks/{}"] = Visible,
         ["GET api/v1/approval-tasks/pending"] = Visible,
         ["GET api/v1/approval-tasks/closed"] = Visible,
-        ["GET api/v1/credential-scopes"] = "The credential picker and the allowed-hosts screen (build-connection-wizard). Its rule is 'connectors.manage OR credentials.hosts.manage', answered inside the action by CatalogCallerGuard over the database personas (a route policy names exactly one permission); a persona with neither is 403, a service principal is refused; tested in CredentialScopesHttpTests (NonAdminPersonas_Are403, ServicePrincipal_Refused, Picker_ListsCatalogScopes).",
+        ["GET api/v1/credential-scopes"] = "The credential picker (build-connection-wizard; the allowed-hosts screen was retired by build-destination-simplification). Its rule is connectors.manage, answered inside the action by CatalogCallerGuard over the database personas; a persona without it is 403, a service principal is refused; tested in CredentialScopesHttpTests (PersonaWithoutConnectorsManage_Is403, ServicePrincipal_Refused, Picker_ListsCatalogScopes).",
     };
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
@@ -125,7 +125,7 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
             .Where(r => !r.Anonymous && !r.AuthenticatedOnly && IsGatewayFamily(r.Key))
             .Select(r => r.Key).Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();
 
-        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes()).Concat(AgentCatalogRoutePermissionTests.Routes()).Concat(LlmSettingsHttpTests.Routes()).Concat(ConnectorFrameworkHttpTests.Routes()).Concat(ArtifactRoutesHttpTests.Routes()).Concat(AdminUsersHttpTests.Routes()).Concat(SecretHealthHttpTests.Routes()).Concat(AuditEventsHttpTests.Routes()).Concat(CredentialScopesHttpTests.Routes()).Concat(ConnectionWizardRoutePermissionTests.Routes()).Concat(IntakeRoutePermissionTests.Routes()).Concat(ServiceGatedWritePermissionTests.CoveredRoutes.Select(k => new object[] { k[..k.IndexOf(' ')], k[(k.IndexOf(' ') + 1)..] }))
+        var covered = RunOperationsPermissionTests.Routes().Concat(StudioRoutePermissionTests.Routes()).Concat(AgentCatalogRoutePermissionTests.Routes()).Concat(LlmSettingsHttpTests.Routes()).Concat(ConnectorFrameworkHttpTests.Routes()).Concat(ArtifactRoutesHttpTests.Routes()).Concat(AdminUsersHttpTests.Routes()).Concat(SecretHealthHttpTests.Routes()).Concat(AuditEventsHttpTests.Routes()).Concat(ConnectionWizardRoutePermissionTests.Routes()).Concat(IntakeRoutePermissionTests.Routes()).Concat(ServiceGatedWritePermissionTests.CoveredRoutes.Select(k => new object[] { k[..k.IndexOf(' ')], k[(k.IndexOf(' ') + 1)..] }))
             .Select(r => PlatformRoutes.Normalize((string)r[0], (string)r[1]))
             .Where(key => !AuthenticatedOnlyAllowList.ContainsKey(key) && !AnonymousAllowList.ContainsKey(key))
             .Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();

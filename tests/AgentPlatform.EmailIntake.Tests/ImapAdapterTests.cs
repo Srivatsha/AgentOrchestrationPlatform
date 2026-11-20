@@ -82,13 +82,14 @@ public sealed class MailboxTargetPolicyTests
 /// <summary>EI-C06, EI-C10: the connector.</summary>
 public sealed class MailboxConnectorTests
 {
-    /// <summary>EI-C06: a loopback address outside Development, and a resolved metadata or link-local address anywhere, are refused before any connection; private answers are allowed.</summary>
+    /// <summary>EI-C06: a loopback literal outside Development is refused by the name-level fixed protection (SERVER_NOT_ALLOWED, before any lookup), and a resolved metadata or
+    /// link-local address is refused anywhere (ADDRESS_NOT_ALLOWED), both before any connection; private answers are allowed.</summary>
     [Fact]
     public async Task PrivateAddress_Refused()
     {
         var production = new ImapMailboxClientFactory(Adapter.Policy(Adapter.Options(null), "Production"));
         var ex = await Assert.ThrowsAsync<MailboxException>(() => production.ConnectAsync(Adapter.Target(), Adapter.Credential(), CancellationToken.None));
-        Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, ex.Code);
         var privateDns = new ImapMailboxClientFactory(Adapter.Policy(Adapter.Options(null)), (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") }));
         ex = await Assert.ThrowsAsync<MailboxException>(() => privateDns.ConnectAsync(Adapter.Target("mail.test"), Adapter.Credential(), CancellationToken.None));
         Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);

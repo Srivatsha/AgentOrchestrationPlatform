@@ -340,7 +340,8 @@ public sealed class MetadataAndSessionLiveTests
         Assert.Equal(RelationalErrorCodes.DnsFailed, (await ScratchFixture.NewProvider(null, failing).TestConnectionAsync(_fixture.Context(login), default)).ResultCode);
     }
 
-    /// <summary>R30 and R33: IP literals in always-refused ranges, hosts off the list, a disallowed port and the Production policy are refused WITHOUT any DNS lookup or connection.</summary>
+    /// <summary>R30 and R33 under the fixed protections (no server or port list since build-destination-simplification): IP literals in always-refused ranges, malformed names or
+    /// database names, loopback under the Production policy and weak TLS are refused WITHOUT any DNS lookup or connection.</summary>
     [LiveFact]
     public async Task TargetPolicyRefusesBeforeAnyLookup()
     {
@@ -351,8 +352,6 @@ public sealed class MetadataAndSessionLiveTests
         {
             (new ConnectionDetails("169.254.169.254", 1433, "d", EncryptMode.Mandatory, false, true), _fixture.Policy, RelationalErrorCodes.AddressNotAllowed),
             (new ConnectionDetails("0.0.0.0", 1433, "d", EncryptMode.Mandatory, false, true), _fixture.Policy, RelationalErrorCodes.AddressNotAllowed),
-            (new ConnectionDetails("evil.example", 1433, "d", EncryptMode.Mandatory, false, true), _fixture.Policy, RelationalErrorCodes.ServerNotAllowed),
-            (new ConnectionDetails("localhost", 1434, "d", EncryptMode.Mandatory, false, true), _fixture.Policy, RelationalErrorCodes.ServerNotAllowed),
             (new ConnectionDetails("h;Database=master", 1433, "d", EncryptMode.Mandatory, false, true), _fixture.Policy, RelationalErrorCodes.ServerNotAllowed),
             (new ConnectionDetails("localhost", 1433, "d;Failover Partner=x", EncryptMode.Mandatory, false, true), _fixture.Policy, RelationalErrorCodes.ServerNotAllowed),
             (_fixture.Details, _fixture.ProductionPolicy, RelationalErrorCodes.ServerNotAllowed),

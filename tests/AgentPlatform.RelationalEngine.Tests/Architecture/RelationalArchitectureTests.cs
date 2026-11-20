@@ -75,12 +75,17 @@ public sealed class RelationalArchitectureTests
         }
     }
 
-    /// <summary>The reference graph per CLAUDE.md: Domain references nothing, Application references only Domain, the adapter references Application and Domain, Infrastructure composes them.</summary>
+    /// <summary>
+    /// The reference graph per CLAUDE.md: Domain references nothing but the ONE shared pure rules project (CredentialHosts.Domain, the fixed destination protections of
+    /// build-destination-simplification, itself referencing nothing), Application references only Domain, the adapter references Application and Domain, Infrastructure composes them.
+    /// </summary>
     [Fact]
     public void ReferenceGraphFollowsCleanArchitecture()
     {
         var domain = Project(Engine + ".Domain");
-        Assert.Empty(ProjectReferences(domain));
+        Assert.Equal(new[] { "AgentPlatform.CredentialHosts.Domain" }, ProjectReferences(domain));
+        Assert.Empty(ProjectReferences(Project("AgentPlatform.CredentialHosts.Domain")));
+        Assert.Empty(Packages(Project("AgentPlatform.CredentialHosts.Domain")));
         Assert.Empty(Packages(domain));
         Assert.Equal(new[] { Engine + ".Domain" }, ProjectReferences(Project(Engine + ".Application")));
         Assert.Equal(new[] { Engine + ".Application", Engine + ".Domain" }, ProjectReferences(Project(Engine + ".SqlServer")).OrderBy(n => n).ToArray());

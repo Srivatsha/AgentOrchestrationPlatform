@@ -1,9 +1,9 @@
 // File: DefinitionEngineTests.cs
 // [HTTP] tests of the real HTTP definition engine (build-connector-framework; controls C11, C31, C33, and the egress rules the engine shares with the
 // legacy connector). The engine is the real HttpDefinitionEngine behind the real named client "AgentToolkit.HttpEngine", the real SSRF-safe connect
-// callback and the real outbound allow-list policy; the upstream is a real listener on localhost (LoopbackServer). The only test-only part is the
-// address classifier hook that lets the policy accept 127.0.0.1 and ::1 (see INetworkAddressClassifier); the host allow-list, scheme and connect-time
-// checks are the production ones. Each test builds its own provider, so breaker and rate-limit state never leaks between tests.
+// callback and the real outbound policy (the fixed protections: no host list; loopback only when the environment is exactly Development); the upstream is a
+// real listener on localhost (LoopbackServer), so the providers run as Development. The only test-only part is the address classifier hook that lets the
+// policy accept 127.0.0.1 and ::1 (see INetworkAddressClassifier); the scheme and connect-time checks are the production ones. Each test builds its own provider, so breaker and rate-limit state never leaks between tests.
 
 using System.Net;
 using System.Text;
@@ -35,11 +35,15 @@ public sealed class AllocationCollection
 [Collection("alloc")]
 public sealed class DefinitionEngineTests
 {
-    private static ServiceProvider Provider(string allowedHost = "localhost", int maxPages = 10)
+    /// <summary>Builds a provider over the real Toolkit registrations.</summary>
+    /// <param name="environment">The host environment name; loopback (the test servers) is allowed only in exactly Development.</param>
+    /// <param name="maxPages">The engine page limit.</param>
+    /// <returns>The provider.</returns>
+    private static ServiceProvider Provider(string environment = "Development", int maxPages = 10)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["AgentToolkit:AllowedHosts:0"] = allowedHost,
+            ["environment"] = environment,
             ["AgentToolkit:HttpEngineMaxPages"] = maxPages.ToString(),
             ["AgentToolkit:CircuitBreakerFailureThreshold"] = "3",
         }).Build();
@@ -262,12 +266,12 @@ public sealed class DefinitionEngineTests
         Assert.DoesNotContain("BODY-MARKER", failed.ErrorMessage, StringComparison.Ordinal);
     }
 
-    /// <summary>Egress: a host that is not on the allow-list is refused before any socket (the server sees nothing); the per-host rate limit and the per-host circuit breaker refuse further calls without touching the server.</summary>
+    /// <summary>Egress: a loopback target outside Development is refused by the fixed protections before any socket (the server sees nothing); the per-host rate limit and the per-host circuit breaker refuse further calls without touching the server.</summary>
     [Fact]
-    public async Task Egress_HostAllowList_RateLimit_AndCircuitBreaker()
+    public async Task Egress_LoopbackOutsideDevelopment_RateLimit_AndCircuitBreaker()
     {
         await using var server = LoopbackServer.Json(Page(0, 1));
-        await using (var blocked = Provider(allowedHost: "api.not-localhost.test"))
+        await using (var blocked = Provider(environment: "Production"))
         {
             var refused = await blocked.GetRequiredService<IHttpDefinitionEngine>().ExecuteAsync(Request(server), default);
             Assert.Equal(DefinitionRunCodes.HostNotAllowed, refused.ErrorCode);
@@ -321,12 +325,12 @@ public sealed class DefinitionEngineTests
         Assert.Equal(4, failing.Requests.Count); // tenant B's circuit was closed, so its call reached the upstream
     }
 
-    /// <summary>The connect-time check still applies to the definition client: a private address with the production classifier is refused even when the host name is allow-listed.</summary>
+    /// <summary>The connect-time check still applies to the definition client: outside Development the production classifier refuses loopback (there is no list that could allow it).</summary>
     [Fact]
-    public async Task ProductionClassifier_RefusesLoopbackEvenForAnAllowedHost()
+    public async Task ProductionClassifier_RefusesLoopbackOutsideDevelopment()
     {
         await using var server = LoopbackServer.Json(Page(0, 1));
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["AgentToolkit:AllowedHosts:0"] = "localhost" }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["environment"] = "Production" }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddAgentToolkit(configuration, "Server=.;Database=NotUsed;");

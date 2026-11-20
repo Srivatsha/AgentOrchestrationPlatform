@@ -162,7 +162,7 @@ public sealed class SpecImportRequestTests
     [InlineData("openapi", "https://api.example.test/o.json?token=abc", "IMPORT_URL_SIGNED")]
     [InlineData("openapi", "https://api.example.test/o.json?api_key=abc", "IMPORT_URL_SIGNED")]
     [InlineData("openapi", "http://api.example.test/o.json", "IMPORT_URL_INVALID")]
-    [InlineData("openapi", "https://evil.example.test/o.json", "IMPORT_URL_INVALID")]
+    [InlineData("openapi", "https://169.254.169.254/o.json", "IMPORT_URL_INVALID")]
     [InlineData("openapi", "https://127.0.0.1/o.json", "IMPORT_URL_INVALID")]
     [InlineData("openapi", "https://user:pw@api.example.test/o.json", "IMPORT_URL_INVALID")]
     [InlineData("soap", Url, "IMPORT_FORMAT_INVALID")]

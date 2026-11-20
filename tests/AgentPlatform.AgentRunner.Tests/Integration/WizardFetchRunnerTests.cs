@@ -187,19 +187,19 @@ public sealed class SampleRequestRunnerTests
     /// <summary>A rig with a real Broker process that serves the sample key from the Development secret provider.</summary>
     private static async Task<DefinitionRig> CredentialRigAsync(AgentInvokeTestSupport.World world, SecretServingBrokerProcess broker)
     {
-        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["AgentToolkit:AllowedHosts:1"] = "127.0.0.1" };
+        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress };
         return await CreateAsync(RequiresKey(Key), scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", configure: configure, replace: RealAudit(), existingWorld: world);
     }
 
-    /// <summary>W15 / D7: the credential goes ONLY to a host on the scope's allowed list. Listed: the upstream sees the key, the mode is Used and the proposal has a response shape. Not listed: no key, mode HostNotAllowed, and the API's own 401 gives a proposal with the path and parameters but NO response shape.</summary>
+    /// <summary>W15 under the binding rule (supersedes D7's list): a SUBMITTED Draft's sample request carries the credential to its own destination (the upstream sees the key, the mode is Used and the proposal has a response shape); a Draft that was not submitted gets no key, mode HostNotAllowed, and the API's own 401 gives a proposal with the path and parameters but NO response shape.</summary>
     [Fact]
-    public async Task CredentialOnlyOnListedHost()
+    public async Task CredentialOnlyForASubmittedDraftsOwnDestination()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var listedRig = await CredentialRigAsync(world, broker);
-        await BindAsync(listedRig, "localhost", listedRig.Server.Port);
         var listedDraft = await NewDraftAsync(listedRig);
+        await SubmitAsync(listedRig, listedDraft);
 
         var listed = await RunSampleAsync(listedRig, listedRig.ConnectionId, listedDraft, "/vendors?page=1");
 
@@ -211,8 +211,7 @@ public sealed class SampleRequestRunnerTests
         var otherWorld = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var otherBroker = await SecretServingBrokerProcess.StartAsync(otherWorld.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var unlistedRig = await CredentialRigAsync(otherWorld, otherBroker);
-        await BindAsync(unlistedRig, "other.example.test", 443);
-        var unlistedDraft = await NewDraftAsync(unlistedRig);
+        var unlistedDraft = await NewDraftAsync(unlistedRig); // not submitted for approval
 
         var unlisted = await RunSampleAsync(unlistedRig, unlistedRig.ConnectionId, unlistedDraft, "/vendors?page=1");
 

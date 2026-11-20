@@ -282,7 +282,7 @@ public sealed class RelationalWizardEndToEndTests
             var logs = new CollectingLoggerProvider();
             var configuration = new ConfigurationBuilder()
                 .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "localhost"))
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["RelationalEngine:AllowedServers:0"] = "localhost", ["environment"] = "Development", ["CredentialBrokerBaseAddress"] = broker.BaseAddress })
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["environment"] = "Development", ["CredentialBrokerBaseAddress"] = broker.BaseAddress }) // no server list (owner decision 2026-11-20)
                 .Build();
             var services = new ServiceCollection();
             services.AddLogging(builder => builder.AddProvider(logs));
@@ -298,17 +298,12 @@ public sealed class RelationalWizardEndToEndTests
             var worker = provider.GetRequiredService<RelationalJobWorker>();
             await provider.GetRequiredService<AgentPlatform.AgentRunner.Infrastructure.Orchestration.ConnectorCatalogRegistrationHostedService>().StartAsync(default); // as the Worker host does: the Runner writes its connector catalog rows
 
-            // The Draft test needs the scope's allowed-hosts list (an Admin adds the server and a SECOND Admin approves it; here the database owner plays both, as the Broker host-binding tests do).
-            var entry = Guid.NewGuid();
-            await DefinitionRig.ExecAsync(
-                "INSERT INTO security.CredentialScopeAllowedHosts (EntryId, TenantId, TargetType, ScopeName, HostPattern, Port, IsWildcard, Status, AddedBy) VALUES (@E, @T, N'Relational', N'db-read', N'localhost', 1433, 0, N'Pending', @A);",
-                ("@E", entry), ("@T", world.TenantId), ("@A", world.Author.UserId));
-            await DefinitionRig.ExecAsync("UPDATE security.CredentialScopeAllowedHosts SET Status = N'Active', ApprovedBy = @B, ApprovedAt = SYSUTCDATETIME() WHERE EntryId = @E;", ("@E", entry), ("@B", world.Approver.UserId));
-
-            // 1. Create the connection in the wizard (details only: the Draft is what Test needs).
+            // 1. Create the connection in the wizard (details only: the Draft is what Test needs), and SUBMIT it for approval: under the binding rule (D1) a Draft's login is leased only
+            //    after submission, only for its own server and port. No list entry, no setting, no script (the owner's definition of done).
             var details = new RelationalDetailsInput("localhost\\SRI", 1433, LabDatabase, "Optional", true, true, null, null);
             var saved = await maker.Wizard.SaveDraftAsync(
                 new WizardSaveRequest(null, "sql-server", "wiz-lab-" + Guid.NewGuid().ToString("N")[..8], "Lab ERP", string.Empty, "Relational", "db-read", null, null, null, null, null, details, null), default);
+            await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
 
             // 2. TEST: a run-less probe lease of the job, the read-only login, no write warning, the lease revoked when the job ends.
             var testJob = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);

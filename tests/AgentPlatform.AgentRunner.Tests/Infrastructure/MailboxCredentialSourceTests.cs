@@ -67,9 +67,9 @@ public sealed class MailboxCredentialSourceTests
         Assert.Equal(MailboxErrorCodes.SecretShapeInvalid, (await Source(broker, new FakeHosts(), new Audit()).AcquireAsync(Request(MailboxProtocols.Graph), CancellationToken.None)).RefusalCode);
     }
 
-    /// <summary>EI-C06: an unlisted server: no lease is requested at all, and the refusal is audited.</summary>
+    /// <summary>EI-C06 (binding rule): a server that is not the approved connection's destination: no lease is requested at all, and the refusal is audited (DestinationMismatch).</summary>
     [Fact]
-    public async Task MailboxHostBindingTests_UnlistedServer_NoLeaseNoConnect()
+    public async Task MailboxHostBindingTests_NotTheApprovedDestination_NoLeaseNoConnect()
     {
         var broker = new FakeBroker();
         var hosts = new FakeHosts { Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch) };
@@ -80,7 +80,7 @@ public sealed class MailboxCredentialSourceTests
         var query = Assert.Single(hosts.Queries);
         Assert.Equal(CredentialHostPurpose.MailboxIntake, query.Purpose);
         Assert.Equal("Mailbox", query.TargetType);
-        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.CredentialDelivered && r.ReasonCode == "HostNotListed");
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.CredentialDelivered && r.ReasonCode == "DestinationMismatch");
     }
 
     /// <summary>EI-C14: a failed required delivery audit returns nothing and revokes the lease.</summary>
