@@ -29,6 +29,14 @@
     },
     {
       "step": 2,
+      "label": "Destination simplification (urgent)",
+      "chunks": [
+        "build-destination-simplification"
+      ],
+      "note": "Owner, 2026-11-20: queued immediately (\"I cannot test this\"). Approving a connection approves its host; one Outbound setting replaces the per-engine server lists; destinations per environment with export and import; browser engine adopts the shared host policy. Runs now beside the queue consumer; before the AP lab workflow phase."
+    },
+    {
+      "step": 3,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -36,7 +44,7 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 3,
+      "step": 4,
       "label": "Queue consumer (narrowed)",
       "chunks": [
         "build-queue-consumer"
@@ -44,7 +52,7 @@
       "note": "Unfrozen and narrowed by the owner, 2026-11-20. Queue trigger: one run per item, item outcome from the run, retries, concurrency limit within quotas, crash recovery, minimal Studio option, one start-run seam reused later by ADR 0005. Starts when email intake or the platform audit finishes; must land before the AP lab workflow phase."
     },
     {
-      "step": 4,
+      "step": 5,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -52,7 +60,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 5,
+      "step": 6,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -62,7 +70,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
