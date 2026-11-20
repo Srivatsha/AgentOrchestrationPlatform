@@ -2,8 +2,11 @@
 // The Runner's mailbox credential source for email intake (build-email-intake; threat model 5.3; controls EI-C02, EI-C05, EI-C06, EI-C13, EI-C14). It lives in
 // AgentRunner.Infrastructure because it uses the Runtime Broker client and ServiceCallScope; the EmailIntake projects stay Broker-free.
 //   * Host decision FIRST (EI-C06): for an intake cycle the Active revision's server and port (IMAP) or graph.microsoft.com:443 (Graph) are put to ICredentialHostPolicy
-//     with purpose MailboxIntake; a refusal requests NO lease. A mailbox Test/Discover job is decided by the Broker (it reads the job's Draft or Active revision itself).
+//     with purpose MailboxIntake; a refusal requests NO lease. A mailbox Test/Discover job is decided by the Broker (it reads the job's details snapshot itself).
 //   * ONE run-less lease per cycle (or job) through POST /credentials/probe {intakeCycleId | mailboxJobId}; never cached across cycles.
+//   * Approved destination (EI-R01, as BrokerDatabaseLoginSource WB-F01(b)): the lease names the server and port the Broker's host decision approved; anything but the
+//     exact normalised host about to be dialled revokes the lease, audits ApprovedServerMismatch and returns HOST_MISMATCH: nothing connects.
+//   * Cancellation (EI-R08): once a lease exists every exit path, a cancelled one included, clears the material and revokes (own 20 s budget).
 //   * Material shape (EI-C02): IMAP exactly { "username", "password" }; Graph exactly { "tenantId", "clientId", "clientSecret" }; any other shape (extra, missing or empty
 //     field, a "value" or a connection string) is SECRET_SHAPE_INVALID: the revealed dictionary is cleared and the lease revoked at once.
 //   * Audit (EI-C14): runner.mailbox.credential-delivered is written (Granted) BEFORE the credential is returned; a failed write revokes the lease and returns nothing.
@@ -50,8 +53,9 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
     /// 1. Build the host from the connection view; invalid: HostInvalid, nothing requested.
     /// 2. A cycle: the Runner's own host decision (purpose MailboxIntake, Active); a refusal: audited, nothing requested.
     /// 3. Request the probe lease inside the tenant's ServiceCallScope (a denial: LEASE_UNAVAILABLE; a failure: LEASE_UNAVAILABLE).
-    /// 4. Check the exact shape for the protocol (else revoke, clear, SECRET_SHAPE_INVALID).
-    /// 5. Write the required delivery audit (a failure revokes and returns AUDIT_FAILED); return the lease that revokes on dispose.
+    /// 4. The lease's approved server and port must equal the host to be dialled (else clear, revoke, audit ApprovedServerMismatch, HOST_MISMATCH).
+    /// 5. Check the exact shape for the protocol (else revoke, clear, SECRET_SHAPE_INVALID).
+    /// 6. Write the required delivery audit (any failure, cancellation included, disposes and revokes; a non-cancel failure returns AUDIT_FAILED); return the lease that revokes on dispose.
     /// </remarks>
     public async Task<IntakeCredentialResult> AcquireAsync(IntakeCredentialRequest request, CancellationToken cancellationToken)
     {
@@ -98,12 +102,16 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
 
         Guid leaseId;
         Dictionary<string, string>? fields;
+        string? approvedServer;
+        int? approvedPort;
         try
         {
             using var tenantScope = ServiceCallScope.ForTenant(request.TenantId);
             var lease = await _probes.RequestIntakeProbeAsync(ownerId, isJob, cancellationToken).ConfigureAwait(false);
             leaseId = lease.LeaseId;
             fields = lease.Secret?.Reveal();
+            approvedServer = lease.ApprovedServer;
+            approvedPort = lease.ApprovedPort;
         }
         catch (CredentialCheckoutDeniedException)
         {
@@ -117,12 +125,23 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
             return new IntakeCredentialResult(null, "LEASE_UNAVAILABLE");
         }
 
+        // EI-R01 (WB-F01(b)): the Broker says which server and port its host decision approved. It must be exactly the one about to be dialled (the cycle's Active
+        // details, or the job's snapshot); otherwise the lease is given back at once and nothing connects.
+        if (approvedServer is null || approvedPort is null || approvedPort.Value != host.Port || !string.Equals(approvedServer, host.Name, StringComparison.Ordinal))
+        {
+            fields?.Clear();
+            _logger.LogWarning("Mailbox credential for {OwnerKind} {OwnerId}: the Broker approved a different server than the one to be dialled; lease revoked, refused with {Code}.", isJob ? "mailbox job" : "intake cycle", ownerId, IntakeCredentialRefusals.HostMismatch);
+            await RevokeAsync(request.TenantId, leaseId).ConfigureAwait(false);
+            await RecordAsync(request, purpose, false, "ApprovedServerMismatch", hostPolicy, hostText, CancellationToken.None).ConfigureAwait(false);
+            return new IntakeCredentialResult(null, IntakeCredentialRefusals.HostMismatch);
+        }
+
         var expected = target.Protocol == MailboxProtocols.Graph ? GraphFields : ImapFields;
         if (!IsExactShape(fields, expected))
         {
             fields?.Clear();
             await RevokeAsync(request.TenantId, leaseId).ConfigureAwait(false);
-            await RecordAsync(request, purpose, false, "SecretShapeInvalid", hostPolicy, hostText, cancellationToken).ConfigureAwait(false);
+            await RecordAsync(request, purpose, false, "SecretShapeInvalid", hostPolicy, hostText, CancellationToken.None).ConfigureAwait(false);
             return new IntakeCredentialResult(null, MailboxErrorCodes.SecretShapeInvalid);
         }
 
@@ -132,11 +151,17 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
         {
             await _audit.WriteAsync(Delivery(request, purpose, true, null, hostPolicy, hostText), required: true, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
-            _logger.LogError("Mailbox credential for {OwnerKind} {OwnerId}: the delivery audit could not be written ({FailureType}); the credential is withheld.", isJob ? "mailbox job" : "intake cycle", ownerId, ex.GetType().Name);
+            // EI-R08: every failure here, cancellation included, disposes the material and revokes the lease (the revoke has its own budget, never the caller's token).
             credential.Dispose();
             await RevokeAsync(request.TenantId, leaseId).ConfigureAwait(false);
+            if (ex is OperationCanceledException)
+            {
+                throw;
+            }
+
+            _logger.LogError("Mailbox credential for {OwnerKind} {OwnerId}: the delivery audit could not be written ({FailureType}); the credential is withheld.", isJob ? "mailbox job" : "intake cycle", ownerId, ex.GetType().Name);
             return new IntakeCredentialResult(null, "AUDIT_FAILED");
         }
 

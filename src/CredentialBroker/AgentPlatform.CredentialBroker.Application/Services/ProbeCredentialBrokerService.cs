@@ -16,7 +16,9 @@
 //   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease and issues nothing. A denial's
 //     audit write is best effort (the denial is returned regardless).
 //   - Bounded: the TTL is fixed at ProbeMaxTtl (never above MaxTtl, no caller input); one unrevoked lease per test and per job (filtered unique indexes back the checks); a per-tenant hourly probe cap;
-//     and probe leases count towards the tenant's hourly lease quota together with run grants.
+//     and probe leases count towards the tenant's hourly lease quota together with run grants. EI-R06: an email intake CYCLE lease has its own per-tenant hourly cap
+//     (IntakeCycleMaxPerTenantPerHour) and is counted neither in the probe cap nor in the quota, so polling intakes and wizard tests cannot starve each other.
+//   - EI-R01: a relational job, an intake cycle and a mailbox job lease carry the approved destination (server and port the host decision was made on).
 //   - security.CredentialAuditLog is NOT written for a probe: its RunId is a NOT NULL foreign key and a probe has no run. The platform audit (audit.AuditEvents, no foreign key) is the record:
 //     broker.probe.granted / denied / failed with the connectionTestId or relationalJobId attribute and RunId NULL.
 //   - The secret value never leaves this class except inside the returned lease; nothing here logs or audits a value.
@@ -142,17 +144,30 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             throw await DenyAsync(request, started, CredentialDenyReason.ProbeLeaseOutstanding).ConfigureAwait(false);
         }
 
+        // EI-R06: an intake cycle lease counts against its OWN cap (IntakeCycleMaxPerTenantPerHour), not the wizard probe cap, and not the tenant's lease quota:
+        // polling intakes can then never exhaust the tests an Admin runs in the wizard (or the run grants), and a burst of wizard tests never stops intake.
         var windowStart = _timeProvider.GetUtcNow().AddHours(-1);
-        var probeCount = await _leaseStore.CountProbeLeasesAsync(tenant, windowStart).ConfigureAwait(false);
-        if (probeCount >= _options.ProbeMaxPerTenantPerHour)
+        if (subject.IntakeCycleId is not null)
         {
-            throw await DenyAsync(request, started, CredentialDenyReason.ProbeCapExceeded).ConfigureAwait(false);
+            var cycleCount = await _leaseStore.CountIntakeCycleLeasesAsync(tenant, windowStart).ConfigureAwait(false);
+            if (cycleCount >= _options.IntakeCycleMaxPerTenantPerHour)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.IntakeCapExceeded).ConfigureAwait(false);
+            }
         }
-
-        var quota = await _quotaReader.GetQuotaStatusAsync(tenant, windowStart).ConfigureAwait(false);
-        if (quota.MaxLeasesPerHour is not { } maxPerHour || quota.CurrentCountInWindow + probeCount >= maxPerHour)
+        else
         {
-            throw await DenyAsync(request, started, CredentialDenyReason.QuotaExceeded).ConfigureAwait(false);
+            var probeCount = await _leaseStore.CountProbeLeasesAsync(tenant, windowStart).ConfigureAwait(false);
+            if (probeCount >= _options.ProbeMaxPerTenantPerHour)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.ProbeCapExceeded).ConfigureAwait(false);
+            }
+
+            var quota = await _quotaReader.GetQuotaStatusAsync(tenant, windowStart).ConfigureAwait(false);
+            if (quota.MaxLeasesPerHour is not { } maxPerHour || quota.CurrentCountInWindow + probeCount >= maxPerHour)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.QuotaExceeded).ConfigureAwait(false);
+            }
         }
 
         // 3. Issue with the fixed probe TTL (never above the Broker maximum, never caller-chosen).
@@ -177,9 +192,10 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             obtained.AssociateTenant(tenant);
             obtained.ClampExpiry(obtained.IssuedAt + ttl);
-            if (subject.Host is not null && subject.RelationalJobId is not null)
+            if (subject.Host is not null && (subject.RelationalJobId ?? subject.IntakeCycleId ?? subject.MailboxJobId) is not null)
             {
-                obtained.AssociateApprovedDestination(subject.Host.Name, subject.Host.Port); // WB-F01(b): the destination the decision was made on.
+                // WB-F01(b), EI-R01: the destination the decision was made on; the Runner compares it with the server it is about to dial.
+                obtained.AssociateApprovedDestination(subject.Host.Name, subject.Host.Port);
             }
 
             lease = obtained;
@@ -211,7 +227,11 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             var lostRace = false;
             try
             {
-                lostRace = subject.RelationalJobId is { } raceJob
+                lostRace = subject.IntakeCycleId is { } raceCycle
+                    ? await _leaseStore.HasOutstandingIntakeLeaseAsync(raceCycle, isMailboxJob: false).ConfigureAwait(false)
+                    : subject.MailboxJobId is { } raceMailboxJob
+                    ? await _leaseStore.HasOutstandingIntakeLeaseAsync(raceMailboxJob, isMailboxJob: true).ConfigureAwait(false)
+                    : subject.RelationalJobId is { } raceJob
                     ? await _leaseStore.HasOutstandingRelationalJobLeaseAsync(raceJob).ConfigureAwait(false)
                     : await _leaseStore.HasOutstandingProbeLeaseAsync(subject.ConnectionTestId!.Value).ConfigureAwait(false);
             }
@@ -348,8 +368,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <remarks>
     /// Steps:
     /// 1. Unknown, foreign tenant, not Running: the single ProbeNotAvailable denial.
-    /// 2. A cycle: created within two minutes, its intake Running, its connection's ACTIVE revision (not archived). A job: its revision Draft or Active.
-    /// 3. Target type Mailbox with a scope; the host is the details' server and port (IMAP) or graph.microsoft.com:443 (Graph).
+    /// 2. A cycle: created within two minutes, its intake Running, its connection's ACTIVE revision (not archived). A job: its revision Draft or Active, the connection not archived.
+    /// 3. Target type Mailbox with a scope; the host is the details' server and port (IMAP; for a job, the job's own details snapshot, EI-R01) or graph.microsoft.com:443 (Graph).
     /// </remarks>
     private async Task<ProbeSubject> ResolveIntakeAsync(ProbeRequest request, Guid ownerId, bool isJob, long started)
     {
@@ -357,7 +377,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         var row = _intakes is null ? null : isJob ? await _intakes.FindMailboxJobAsync(ownerId).ConfigureAwait(false) : await _intakes.FindCycleAsync(ownerId).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
         var revisionOk = isJob
-            ? row is { RevisionStatus: "Active" or "Draft" }
+            ? row is { RevisionStatus: "Active" or "Draft", ConnectionArchived: false }
             : row is { RevisionStatus: "Active", RevisionIsActivePointer: true, ConnectionArchived: false, IntakeStatus: "Running" } && now - row.CreatedAt <= IntakeCycleMaxAge;
         if (row is null
             || row.TenantId != tenant.Value

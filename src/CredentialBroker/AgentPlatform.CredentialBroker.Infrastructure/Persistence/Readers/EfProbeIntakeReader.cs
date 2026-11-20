@@ -3,7 +3,8 @@
 // concatenated).
 //   * cycle: intake.IntakeCycles -> intake.Intakes (status) -> connectors.Connections (archived flag, ActiveRevisionId) -> that ACTIVE revision (credential pointer)
 //     -> connectors.MailboxConnectionDetails (protocol, server, port: the host the policy decides on);
-//   * mailbox job: intake.MailboxJobs -> its revision (Draft or Active) -> details.
+//   * mailbox job: intake.MailboxJobs -> its revision (Draft or Active, credential pointer); the host is the job's own details SNAPSHOT (copied at insert, EI-R01),
+//     the same values the Runner dials, so an edit of the Draft details after the job was requested cannot change where the credential goes.
 // The Broker never writes any of these tables.
 
 namespace AgentPlatform.CredentialBroker.Infrastructure.Persistence.Readers;
@@ -46,11 +47,10 @@ WHERE c.IntakeCycleId = {cycleId}").ToListAsync().ConfigureAwait(false);
 SELECT j.JobId AS OwnerId, j.TenantId AS TenantId, j.Status AS Status, j.RequestedAt AS CreatedAt, CAST(NULL AS NVARCHAR(20)) AS IntakeStatus,
        r.Status AS RevisionStatus, CAST(CASE WHEN cn.ActiveRevisionId = r.RevisionId THEN 1 ELSE 0 END AS BIT) AS RevisionIsActivePointer,
        CAST(CASE WHEN cn.ArchivedAt IS NULL THEN 0 ELSE 1 END AS BIT) AS ConnectionArchived,
-       r.CredentialTargetType AS TargetType, r.CredentialScopeName AS ScopeName, d.Protocol AS Protocol, d.ServerName AS ServerName, d.Port AS ServerPort
+       r.CredentialTargetType AS TargetType, r.CredentialScopeName AS ScopeName, j.Protocol AS Protocol, j.ServerName AS ServerName, j.Port AS ServerPort
 FROM intake.MailboxJobs j
 JOIN connectors.Connections cn ON cn.TenantId = j.TenantId AND cn.ConnectionId = j.ConnectionId
-JOIN connectors.ConnectionRevisions r ON r.ConnectionId = j.ConnectionId AND r.RevisionId = j.RevisionId
-LEFT JOIN connectors.MailboxConnectionDetails d ON d.TenantId = j.TenantId AND d.ConnectionId = j.ConnectionId AND d.RevisionId = j.RevisionId
+JOIN connectors.ConnectionRevisions r ON r.ConnectionId = j.ConnectionId AND r.RevisionId = j.RevisionId AND r.TenantId = j.TenantId
 WHERE j.JobId = {jobId}").ToListAsync().ConfigureAwait(false);
         return Map(rows.FirstOrDefault());
     }

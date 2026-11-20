@@ -439,6 +439,52 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionRevisions WHERE RevisionId = @R AND Status = N'Active';", ("@R", revisionId)));
     }
 
+    /// <summary>EI-R07, EI-R04 over HTTP: a THIRD Admin who saves the Draft's mailbox details through PUT .../draft/mailbox-details becomes a contributor: after the maker
+    /// submits, that third person's approval is refused 403 MAKER_CHECKER, and a fourth person (neither maker nor contributor) approves. The save is audited
+    /// connectors.mailbox-details.saved Granted and the Test request connectors.test.requested (kind MailboxTest).</summary>
+    [Fact]
+    public async Task MailboxDetails_ThirdPersonSave_ThenRefusedAsApprover()
+    {
+        using var mailboxHost = _fixture.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
+                ["Connectors:AllowedPorts:0"] = "443",
+            }));
+            builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
+        });
+        var (maker, checker, _) = await AdminsAsync(mailboxHost);
+        using var third = await ClientForAsync(await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin"), mailboxHost);
+        var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "mailbox", name = "mb3-" + Guid.NewGuid().ToString("N")[..10], credentialScopeName = "mailbox-intake",
+            mailbox = new { protocol = "imap", server = "imap.example.test", port = 993, security = "implicitTls" },
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var connectionId = (await JsonAsync(response)).GetProperty("connectionId").GetGuid();
+
+        var saved = await third.PutAsJsonAsync($"/api/v1/connections/{connectionId}/draft/mailbox-details", new { protocol = "imap", server = "imap2.example.test", port = 993, security = "implicitTls" });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await maker.PostAsJsonAsync($"/api/v1/connections/{connectionId}/mailbox-jobs", new { kind = "test" })).StatusCode);
+
+        var submitted = await maker.PostAsync($"/api/v1/connections/{connectionId}/submit", null);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        var etag = viewResponse.Headers.ETag!.Tag;
+        var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+
+        var byContributor = await third.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.Forbidden, byContributor.StatusCode);
+        Assert.Equal("MAKER_CHECKER", Code(await JsonAsync(byContributor)));
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo))).StatusCode);
+
+        Assert.Contains(await AuditAsync(_tenant.TenantId, "connectors.mailbox-details.saved"), r => r.Outcome == "Granted" && r.Attributes.Contains("imap2.example.test:993", StringComparison.Ordinal));
+        Assert.Contains(await AuditAsync(_tenant.TenantId, "connectors.test.requested"), r => r.Outcome == "Granted" && r.Attributes.Contains("MailboxTest", StringComparison.Ordinal));
+    }
+
     /// <summary>W19 server side over HTTP: the credential line follows the scope's allowed hosts: before any list the scope is unbound ("no allowed hosts set (legacy)"), after a host is added by one Admin and approved by another it says "on the allowed list"; a withdrawn submission is 204 and then not approvable.</summary>
     [Fact]
     public async Task CredentialLine_FollowsTheAllowedHosts_AndWithdraw()

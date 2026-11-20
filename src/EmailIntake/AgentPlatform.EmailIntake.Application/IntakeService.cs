@@ -124,6 +124,11 @@ public sealed record MailboxDetails(string? Protocol, string? Server, int? Port,
 /// <param name="Folders">Discover: folder names.</param>
 public sealed record MailboxJobView(Guid JobId, string Kind, string Status, string? ResultCode, bool? KeywordsSupported, bool? MoveSupported, IReadOnlyList<string>? Folders);
 
+/// <summary>The revision a mailbox job tests.</summary>
+/// <param name="RevisionId">The revision.</param>
+/// <param name="Status">Draft or Active.</param>
+public sealed record MailboxJobRevision(Guid RevisionId, string Status);
+
 /// <summary>A row of the intake table for the service.</summary>
 /// <param name="IntakeId">The intake.</param>
 /// <param name="TenantId">The tenant.</param>
@@ -193,8 +198,14 @@ public interface IIntakeApiStore
     /// <summary>Upserts the Draft revision's details; returns false when the connection has no Draft revision.</summary>
     Task<bool> PutDraftDetailsAsync(Guid tenantId, Guid connectionId, MailboxDetails details, Guid userId, CancellationToken cancellationToken);
 
-    /// <summary>Inserts a mailbox job for the connection's Draft revision (or its Active one when no Draft exists); returns null when the connection has neither.</summary>
-    Task<Guid?> InsertJobAsync(Guid tenantId, Guid connectionId, string kind, Guid userId, CancellationToken cancellationToken);
+    /// <summary>The Draft revision of a (not archived) Mailbox connection of the tenant, or null.</summary>
+    Task<Guid?> FindDraftRevisionAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>The revision a mailbox job would test: the connection's Draft revision, or its Active one when no Draft exists; null when it has neither.</summary>
+    Task<MailboxJobRevision?> FindJobRevisionAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>Inserts a mailbox job for that revision while it still qualifies, copying its details into the job's snapshot (EI-R01); false when it no longer qualifies.</summary>
+    Task<bool> InsertJobAsync(Guid tenantId, Guid connectionId, Guid revisionId, Guid jobId, string kind, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>Reads a job of the connection.</summary>
     Task<MailboxJobView?> GetJobAsync(Guid tenantId, Guid connectionId, Guid jobId, CancellationToken cancellationToken);
@@ -439,12 +450,37 @@ public sealed class IntakeService
     /// <param name="details">The details.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The saved details.</returns>
-    /// <remarks>Steps: validate the shape per protocol (no plaintext mode exists); upsert on the Draft revision (none: 404).</remarks>
+    /// <remarks>
+    /// Steps (EI-R04: audited like every connector change):
+    /// 1. Validate the shape per protocol (no plaintext mode exists); a problem is audited Denied with its first code (best effort), then 400.
+    /// 2. Find the connection's Draft revision (none, foreign or archived: audited Denied NOT_FOUND, then the same 404).
+    /// 3. Write connectors.mailbox-details.saved Granted (REQUIRED: a failed write changes nothing), then upsert on the Draft revision; the Draft gone in between:
+    ///    an Error record and the 404.
+    /// </remarks>
     public async Task<MailboxDetails> PutDraftDetailsAsync(Guid connectionId, MailboxDetails details, CancellationToken cancellationToken)
     {
-        var normalized = ValidateDetails(details);
+        MailboxDetails normalized;
+        try
+        {
+            normalized = ValidateDetails(details);
+        }
+        catch (IntakeValidationException ex)
+        {
+            await WriteUserAuditAsync(DetailsSaved(connectionId, null, null, IntakeAuditEvents.Denied, ex.Problems.FirstOrDefault()?.Code ?? "DETAILS_INVALID"), required: false, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        var revisionId = await _store.FindDraftRevisionAsync(_caller.TenantId, connectionId, cancellationToken).ConfigureAwait(false);
+        if (revisionId is null)
+        {
+            await WriteUserAuditAsync(DetailsSaved(connectionId, null, normalized, IntakeAuditEvents.Denied, "NOT_FOUND"), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeNotFoundException();
+        }
+
+        await WriteUserAuditAsync(DetailsSaved(connectionId, revisionId, normalized, IntakeAuditEvents.Granted, null), required: true, cancellationToken).ConfigureAwait(false);
         if (!await _store.PutDraftDetailsAsync(_caller.TenantId, connectionId, normalized, _caller.UserId, cancellationToken).ConfigureAwait(false))
         {
+            await WriteUserAuditAsync(DetailsSaved(connectionId, revisionId, normalized, IntakeAuditEvents.Error, "NOT_FOUND"), required: false, cancellationToken).ConfigureAwait(false);
             throw new IntakeNotFoundException();
         }
 
@@ -456,12 +492,38 @@ public sealed class IntakeService
     /// <param name="kind">test or discover.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The pending job.</returns>
+    /// <remarks>
+    /// Steps (EI-R04: connectors.test.requested, kind MailboxTest or MailboxDiscover, as the wizard's test requests):
+    /// 1. The kind must be test or discover (else audited Denied KIND_INVALID, 400).
+    /// 2. Find the revision the job tests (Draft, else Active; none: audited Denied NOT_FOUND, the same 404).
+    /// 3. Write the Granted record (REQUIRED) naming the job id, then insert the job with the revision's details snapshot; the revision gone in between: Error, 404.
+    /// </remarks>
     public async Task<MailboxJobView> RequestJobAsync(Guid connectionId, string? kind, CancellationToken cancellationToken)
     {
         var normalized = string.Equals(kind, "test", StringComparison.OrdinalIgnoreCase) ? MailboxJobKinds.Test
             : string.Equals(kind, "discover", StringComparison.OrdinalIgnoreCase) ? MailboxJobKinds.Discover
-            : throw new IntakeValidationException(new[] { new IntakeRuleProblem("KIND_INVALID", "kind") });
-        var jobId = await _store.InsertJobAsync(_caller.TenantId, connectionId, normalized, _caller.UserId, cancellationToken).ConfigureAwait(false) ?? throw new IntakeNotFoundException();
+            : null;
+        if (normalized is null)
+        {
+            await WriteUserAuditAsync(TestRequested(connectionId, null, null, null, null, IntakeAuditEvents.Denied, "KIND_INVALID"), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeValidationException(new[] { new IntakeRuleProblem("KIND_INVALID", "kind") });
+        }
+
+        var revision = await _store.FindJobRevisionAsync(_caller.TenantId, connectionId, cancellationToken).ConfigureAwait(false);
+        if (revision is null)
+        {
+            await WriteUserAuditAsync(TestRequested(connectionId, null, null, normalized, null, IntakeAuditEvents.Denied, "NOT_FOUND"), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeNotFoundException();
+        }
+
+        var jobId = Guid.NewGuid();
+        await WriteUserAuditAsync(TestRequested(connectionId, revision.RevisionId, jobId, normalized, revision.Status, IntakeAuditEvents.Granted, null), required: true, cancellationToken).ConfigureAwait(false);
+        if (!await _store.InsertJobAsync(_caller.TenantId, connectionId, revision.RevisionId, jobId, normalized, _caller.UserId, cancellationToken).ConfigureAwait(false))
+        {
+            await WriteUserAuditAsync(TestRequested(connectionId, revision.RevisionId, jobId, normalized, revision.Status, IntakeAuditEvents.Error, "NOT_FOUND"), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeNotFoundException();
+        }
+
         return new MailboxJobView(jobId, normalized, "Pending", null, null, null, null);
     }
 
@@ -595,6 +657,27 @@ public sealed class IntakeService
     /// <returns>A task.</returns>
     private Task WriteUserAuditAsync(IntakeAuditRecord record, bool required, CancellationToken cancellationToken) =>
         _audit.WriteAsync(record with { UserActor = true }, required, cancellationToken);
+
+    /// <summary>A connectors.mailbox-details.saved record: ids, the protocol and the server and port (never a user name or secret: none exists in the details).</summary>
+    private IntakeAuditRecord DetailsSaved(Guid connectionId, Guid? revisionId, MailboxDetails? details, string outcome, string? reason) => new(
+        IntakeAuditEvents.MailboxDetailsSaved, _caller.TenantId, null, outcome, reason, new Dictionary<string, object?>
+        {
+            ["connectionId"] = connectionId,
+            ["revisionId"] = revisionId,
+            ["protocol"] = details?.Protocol,
+            ["host"] = details?.Server is { } server ? server + ":" + details.Port : null,
+        });
+
+    /// <summary>A connectors.test.requested record of a mailbox job (the wizard's attribute set).</summary>
+    private IntakeAuditRecord TestRequested(Guid connectionId, Guid? revisionId, Guid? jobId, string? kind, string? revisionState, string outcome, string? reason) => new(
+        IntakeAuditEvents.TestRequested, _caller.TenantId, null, outcome, reason, new Dictionary<string, object?>
+        {
+            ["connectionId"] = connectionId,
+            ["revisionId"] = revisionId,
+            ["testId"] = jobId,
+            ["kind"] = kind is null ? null : "Mailbox" + kind,
+            ["revisionState"] = revisionState,
+        });
 
     /// <summary>A lifecycle audit record.</summary>
     private IntakeAuditRecord Lifecycle(string eventType, IntakeRow row, string outcome, string? reason) => new(

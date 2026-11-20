@@ -125,12 +125,22 @@ public sealed class EfLeaseStore : ILeaseStore
         : _db.CredentialLeases.AsNoTracking().AnyAsync(r => r.IntakeCycleId == ownerId && r.RevokedAt == null);
 
     /// <inheritdoc/>
-    /// <remarks>Steps: count the tenant's rows that carry a ConnectionTestId or a RelationalJobId and were issued at or after the window start (revoked or not).</remarks>
+    /// <remarks>Steps: count the tenant's rows that carry a ConnectionTestId, a RelationalJobId or a MailboxJobId and were issued at or after the window start (revoked or not);
+    /// intake cycle leases have their own cap (EI-R06).</remarks>
     public Task<int> CountProbeLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
     {
         var from = windowStart.UtcDateTime;
         var tenant = tenantId.Value;
-        return _db.CredentialLeases.AsNoTracking().CountAsync(r => r.TenantId == tenant && (r.ConnectionTestId != null || r.RelationalJobId != null || r.IntakeCycleId != null || r.MailboxJobId != null) && r.IssuedAt >= from);
+        return _db.CredentialLeases.AsNoTracking().CountAsync(r => r.TenantId == tenant && (r.ConnectionTestId != null || r.RelationalJobId != null || r.MailboxJobId != null) && r.IssuedAt >= from);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: count the tenant's rows that carry an IntakeCycleId and were issued at or after the window start (revoked or not).</remarks>
+    public Task<int> CountIntakeCycleLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
+    {
+        var from = windowStart.UtcDateTime;
+        var tenant = tenantId.Value;
+        return _db.CredentialLeases.AsNoTracking().CountAsync(r => r.TenantId == tenant && r.IntakeCycleId != null && r.IssuedAt >= from);
     }
 
     /// <summary>Maps an EF row to the Application record (DATETIME2 values come back Unspecified; they are UTC by construction).</summary>

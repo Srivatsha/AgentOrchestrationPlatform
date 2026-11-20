@@ -1,10 +1,13 @@
 // File: SqlIntakePlatformStores.cs
 // The Platform API's SQL stores of email intake (controls EI-C03, EI-C36, EI-C37, EI-C38): raw parameterised SQL with explicit SqlDbType; every statement is scoped by
 // the tenant from the validated principal (routes) or from the message row (dispatcher).
-//   * SqlIntakeApiStore: intake CRUD and views, the mailbox details of a connection's Draft revision, and mailbox Test/Discover job rows (ids only).
-//   * SqlIntakeDispatchStore: the dispatcher's outbox reads and its transitions. DeliverToQueueAsync runs in ONE transaction: lock the message (UPDLOCK) while
+//   * SqlIntakeApiStore: intake CRUD and views, the mailbox details of a connection's Draft revision, and mailbox Test/Discover job rows (ids from the caller; the
+//     revision's details are copied into the job as its snapshot, EI-R01).
+//   * SqlIntakeDispatchStore: the dispatcher's outbox reads and its transitions. The outbox lists only messages of RUNNING intakes whose backoff has passed (QA-B1,
+//     EI-R02), so a stopped or paused intake's backlog never fills a batch. DeliverToQueueAsync runs in ONE transaction: lock the message (UPDLOCK) while
 //     Stored, insert the queue item with Reference email:<MessageId> unless (QueueId, Reference) already exists (the filtered unique index backs it; a retry
 //     returns the existing item), then mark the message Delivered. The queue item insert mirrors EfQueueWriter's insert-first contract (status New, priority 0).
+//     FindRunForMessageAsync reads the one run a message started (UX_RunHistory_IntakeMessage, EI-R03).
 
 using System.Data;
 using System.Text.Json;
@@ -230,26 +233,62 @@ SELECT 1;";
     }
 
     /// <inheritdoc/>
-    public async Task<Guid?> InsertJobAsync(Guid tenantId, Guid connectionId, string kind, Guid userId, CancellationToken cancellationToken)
+    public async Task<Guid?> FindDraftRevisionAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
     {
-        var jobId = Guid.NewGuid();
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = @"
-DECLARE @R UNIQUEIDENTIFIER = (SELECT TOP (1) r.RevisionId FROM connectors.ConnectionRevisions r
-    JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
-    JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
-    WHERE r.TenantId = @T AND r.ConnectionId = @C AND c.ArchivedAt IS NULL AND (r.Status = N'Draft' OR r.RevisionId = c.ActiveRevisionId)
-    ORDER BY CASE r.Status WHEN N'Draft' THEN 0 ELSE 1 END);
-IF @R IS NULL BEGIN SELECT 0; RETURN; END
-INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy) VALUES (@J, @T, @C, @R, @K, @U);
-SELECT 1;";
+SELECT TOP (1) r.RevisionId FROM connectors.ConnectionRevisions r
+JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
+WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.Status = N'Draft' AND c.ArchivedAt IS NULL;";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid id ? id : null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<MailboxJobRevision?> FindJobRevisionAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT TOP (1) r.RevisionId, r.Status FROM connectors.ConnectionRevisions r
+JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
+WHERE r.TenantId = @T AND r.ConnectionId = @C AND c.ArchivedAt IS NULL AND (r.Status = N'Draft' OR r.RevisionId = c.ActiveRevisionId)
+ORDER BY CASE r.Status WHEN N'Draft' THEN 0 ELSE 1 END;";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? new MailboxJobRevision(reader.GetGuid(0), reader.GetString(1)) : null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps (one statement): insert the job for the given revision only while that revision still qualifies (a Draft, or the Active pointer, of a Mailbox connection
+    /// that is not archived), copying the revision's mailbox details into the job's snapshot columns (EI-R01: the Runner dials and the Broker decides on them);
+    /// no details row leaves the snapshot NULL (the Runner then completes the job DETAILS_MISSING).
+    /// </remarks>
+    public async Task<bool> InsertJobAsync(Guid tenantId, Guid connectionId, Guid revisionId, Guid jobId, string kind, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, Protocol, ServerName, Port, SecurityMode, MailboxAddress)
+SELECT @J, @T, @C, r.RevisionId, @K, @U, d.Protocol, d.ServerName, d.Port, d.SecurityMode, d.MailboxAddress
+FROM connectors.ConnectionRevisions r
+JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AND def.TenantId = c.TenantId AND def.EngineType = N'Mailbox'
+LEFT JOIN connectors.MailboxConnectionDetails d ON d.TenantId = r.TenantId AND d.ConnectionId = r.ConnectionId AND d.RevisionId = r.RevisionId
+WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.ArchivedAt IS NULL AND (r.Status = N'Draft' OR r.RevisionId = c.ActiveRevisionId);";
         command.Add("@J", SqlDbType.UniqueIdentifier, jobId);
         command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
         command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
+        command.Add("@R", SqlDbType.UniqueIdentifier, revisionId);
         command.Add("@K", SqlDbType.NVarChar, kind, 20);
         command.Add("@U", SqlDbType.UniqueIdentifier, userId);
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1 ? jobId : null;
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
     }
 
     /// <inheritdoc/>
@@ -349,17 +388,26 @@ public sealed class SqlIntakeDispatchStore : IIntakeDispatchStore
     public SqlIntakeDispatchStore(Func<string> connectionString) => _connectionString = connectionString;
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Steps: Stored messages joined to their intake, only where the intake is Running (QA-B1: a Stopped or Paused intake's backlog never fills the batch) and the
+    /// message's backoff has passed (EI-R02), oldest first; READPAST skips rows another transaction holds.
+    /// </remarks>
     public async Task<IReadOnlyList<DispatchCandidate>> ListStoredAsync(int take, CancellationToken cancellationToken)
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT TOP (@Take) MessageId, TenantId, IntakeId, PayloadJson FROM intake.Messages WITH (READPAST) WHERE State = N'Stored' ORDER BY StoredAt;";
+        command.CommandText = @"
+SELECT TOP (@Take) m.MessageId, m.TenantId, m.IntakeId, m.PayloadJson, m.DispatchAttempts
+FROM intake.Messages m WITH (READPAST)
+JOIN intake.Intakes i ON i.TenantId = m.TenantId AND i.IntakeId = m.IntakeId AND i.Status = N'Running'
+WHERE m.State = N'Stored' AND (m.NextDispatchAt IS NULL OR m.NextDispatchAt <= SYSUTCDATETIME())
+ORDER BY m.StoredAt;";
         command.Add("@Take", SqlDbType.Int, take);
         var list = new List<DispatchCandidate>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            list.Add(new DispatchCandidate(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3)));
+            list.Add(new DispatchCandidate(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetInt32(4)));
         }
 
         return list;
@@ -390,7 +438,7 @@ WHERE i.TenantId = @T AND i.IntakeId = @I;";
     /// Steps (one transaction, XACT_ABORT): lock the message row while Stored (else return nothing); read an existing item with (QueueId, Reference); insert one
     /// (status New, priority 0) when none; mark the message Delivered with the item id.
     /// </remarks>
-    public async Task<Guid?> DeliverToQueueAsync(Guid messageId, Guid queueId, string reference, string payloadJson, CancellationToken cancellationToken)
+    public async Task<Guid?> DeliverToQueueAsync(Guid messageId, Guid queueId, string reference, string payloadJson, Guid newItemId, CancellationToken cancellationToken)
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
@@ -406,7 +454,7 @@ END
 DECLARE @Item UNIQUEIDENTIFIER = (SELECT ItemId FROM queues.QueueItems WITH (UPDLOCK, HOLDLOCK) WHERE QueueId = @Q AND Reference = @Ref);
 IF @Item IS NULL
 BEGIN
-    SET @Item = NEWID();
+    SET @Item = @NewItem;
     INSERT INTO queues.QueueItems (ItemId, QueueId, StatusId, Priority, SpecificContent, Reference) VALUES (@Item, @Q, 1, 0, @Payload, @Ref);
 END
 UPDATE intake.Messages SET State = N'Delivered', QueueItemId = @Item, DeliveredAt = SYSUTCDATETIME() WHERE MessageId = @M AND State = N'Stored';
@@ -416,8 +464,45 @@ SELECT @Item;";
         command.Add("@Q", SqlDbType.UniqueIdentifier, queueId);
         command.Add("@Ref", SqlDbType.NVarChar, reference, 400);
         command.Add("@Payload", SqlDbType.NVarChar, payloadJson, -1);
+        command.Add("@NewItem", SqlDbType.UniqueIdentifier, newItemId);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is Guid id ? id : null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<Guid?> FindQueueItemAsync(Guid queueId, string reference, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT ItemId FROM queues.QueueItems WHERE QueueId = @Q AND Reference = @Ref;";
+        command.Add("@Q", SqlDbType.UniqueIdentifier, queueId);
+        command.Add("@Ref", SqlDbType.NVarChar, reference, 400);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid id ? id : null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<Guid?> FindRunForMessageAsync(Guid tenantId, Guid messageId, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT RunId FROM execution.RunHistory WHERE TenantId = @T AND IntakeMessageId = @M;";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@M", SqlDbType.UniqueIdentifier, messageId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid id ? id : null;
+    }
+
+    /// <inheritdoc/>
+    public async Task DeferAsync(Guid messageId, TimeSpan delay, bool countAttempt, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+UPDATE intake.Messages SET NextDispatchAt = DATEADD(SECOND, @Seconds, SYSUTCDATETIME()), DispatchAttempts = DispatchAttempts + @Count
+WHERE MessageId = @M AND State = N'Stored';";
+        command.Add("@M", SqlDbType.UniqueIdentifier, messageId);
+        command.Add("@Seconds", SqlDbType.Int, (int)Math.Clamp(delay.TotalSeconds, 1, 86400));
+        command.Add("@Count", SqlDbType.Int, countAttempt ? 1 : 0);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

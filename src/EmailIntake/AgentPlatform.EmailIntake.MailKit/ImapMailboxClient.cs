@@ -57,6 +57,7 @@ public sealed class ImapMailboxClientFactory : IMailboxClientFactory
     /// 2. Server and port on the operator lists; resolve and validate every address; connect a socket to the first.
     /// 3. Build the ImapClient (no logger), TLS settings and callback; connect over the socket with the mandatory security option; require IsSecure.
     /// 4. Remove the ambient-identity mechanisms; authenticate with a NetworkCredential scoped to this call.
+    /// 5. Any failure (cancellation included) disposes the client and the socket before the exception leaves.
     /// </remarks>
     public async Task<IMailboxClient> ConnectAsync(MailboxTarget target, MailboxCredential credential, CancellationToken cancellationToken)
     {
@@ -101,10 +102,16 @@ public sealed class ImapMailboxClientFactory : IMailboxClientFactory
             await client.AuthenticateAsync(new NetworkCredential(user, password), cancellationToken).ConfigureAwait(false);
             return new ImapMailboxClient(client);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception ex)
         {
+            // EI-R08: the client and the socket are disposed on EVERY failure, a caller cancellation included; only then is the cancellation re-thrown as is.
             client.Dispose();
             socket.Dispose();
+            if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
             throw ex as MailboxException ?? new MailboxException(MailboxErrorMapper.Map(ex));
         }
     }

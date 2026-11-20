@@ -4,6 +4,8 @@
 // seeded straight into intake.Intakes / intake.IntakeCycles with a Mailbox connection, its ACTIVE revision and mailbox details. What is proved: a listed host is granted
 // with the cycle TTL (clamped to 10 minutes); an UNBOUND scope is refused (a new capability: no legacy allow); an unlisted host is refused; an unknown, foreign, stale
 // or finished cycle, or a cycle of a stopped intake, gets ONE identical denial; one open lease per cycle; two ids or none are a 400; no secret reaches the audit.
+// Review cycle 1: the lease names its approved destination (EI-R01; for a mailbox job the job's details snapshot, even when the Draft was edited since); mailbox job
+// refusals (foreign, not Running, archived, Draft without a list; EI-R07); intake cycles have their own cap, separate from the probe cap (EI-R06).
 
 namespace AgentPlatform.CredentialBroker.Tests.Integration;
 
@@ -67,6 +69,67 @@ VALUES (@I, @T, @P, @C, @N, @St, CASE WHEN @St = N'Paused' THEN N'TEST' END, N'I
         await Exec(connection, "INSERT INTO intake.IntakeCycles (IntakeCycleId, TenantId, IntakeId, Status, StartedAt, CompletedAt, ResultCode) VALUES (@Y, @T, @I, @S, DATEADD(MINUTE, -@Age, SYSUTCDATETIME()), CASE WHEN @S = N'Completed' THEN SYSUTCDATETIME() END, CASE WHEN @S = N'Completed' THEN N'OK' END);",
             ("@Y", cycleId), ("@T", tenantId), ("@I", intakeId), ("@S", cycleStatus), ("@Age", ageMinutes));
         return cycleId;
+    }
+
+    /// <summary>Seeds one mailbox Test job (EI-R01, EI-R07): a Mailbox connection whose revision (Draft or Active) has details on <paramref name="detailsServer"/>, and a
+    /// job whose details SNAPSHOT names <paramref name="snapshotServer"/> (they differ when the Draft was edited after the request).</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="snapshotServer">The server copied into the job at request time.</param>
+    /// <param name="detailsServer">The revision's current details server (defaults to the snapshot).</param>
+    /// <param name="revisionStatus">Draft (default) or Active.</param>
+    /// <param name="jobStatus">Running (default: claimed) or Pending.</param>
+    /// <param name="archived">True to archive the connection.</param>
+    /// <returns>The job id.</returns>
+    public static async Task<Guid> SeedJobAsync(Guid tenantId, string snapshotServer = "imap.example.test", string? detailsServer = null, string revisionStatus = "Draft", string jobStatus = "Running", bool archived = false)
+    {
+        var definitionId = Guid.NewGuid();
+        var connectionId = Guid.NewGuid();
+        var revisionId = Guid.NewGuid();
+        var jobId = Guid.NewGuid();
+        await using var connection = await BrokerTestData.OpenAsync();
+        await Exec(connection, "IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @TT AND ScopeName = @S) INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (@TT, @S);", ("@TT", Scope.TargetType), ("@S", Scope.ScopeName));
+        await Exec(connection, "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'Mailbox', N'imap', N'Mailbox', N'mailbox', @U);",
+            ("@D", definitionId), ("@T", tenantId), ("@K", "j" + definitionId.ToString("N")[..12]), ("@U", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
+            ("@C", connectionId), ("@T", tenantId), ("@D", definitionId), ("@N", "mbxjob-" + connectionId.ToString("N")), ("@U", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'imaps://mailbox', @TT, @S, @A);",
+            ("@R", revisionId), ("@C", connectionId), ("@T", tenantId), ("@TT", Scope.TargetType), ("@S", Scope.ScopeName), ("@A", DevUserId));
+        await Exec(connection, "INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode) VALUES (@T, @C, @R, N'imap', @S, 993, N'implicitTls');",
+            ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@S", detailsServer ?? snapshotServer));
+        if (revisionStatus == "Active")
+        {
+            await Exec(connection, "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @C, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R; UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @Conn;",
+                ("@R", revisionId), ("@C", CheckerUserId), ("@Conn", connectionId));
+        }
+
+        await Exec(connection, @"INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, Status, ClaimedAt, ClaimedBy, Protocol, ServerName, Port, SecurityMode)
+VALUES (@J, @T, @C, @R, N'Test', @U, @St, CASE WHEN @St = N'Running' THEN SYSUTCDATETIME() END, CASE WHEN @St = N'Running' THEN N'runner-test' END, N'imap', @S, 993, N'implicitTls');",
+            ("@J", jobId), ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@U", DevUserId), ("@St", jobStatus), ("@S", snapshotServer));
+        if (archived)
+        {
+            await Exec(connection, "UPDATE connectors.Connections SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@U", DevUserId), ("@C", connectionId));
+        }
+
+        return jobId;
+    }
+
+    /// <summary>Reads the lease rows of a mailbox job.</summary>
+    /// <param name="jobId">The job.</param>
+    /// <returns>The lease ids.</returns>
+    public static async Task<List<Guid>> JobLeasesAsync(Guid jobId)
+    {
+        await using var connection = await BrokerTestData.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT LeaseId FROM security.CredentialLeases WHERE MailboxJobId = @J;";
+        command.Parameters.AddWithValue("@J", jobId);
+        var rows = new List<Guid>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(reader.GetGuid(0));
+        }
+
+        return rows;
     }
 
     /// <summary>Reads the lease rows of a cycle.</summary>
@@ -181,6 +244,10 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("Mailbox", body.RootElement.GetProperty("targetType").GetString());
+
+        // EI-R01: the lease names the destination the host decision approved, for the Runner to compare before it dials.
+        Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
+        Assert.Equal(993, body.RootElement.GetProperty("approvedPort").GetInt32());
         var lease = Assert.Single(await IntakeLeaseData.LeasesAsync(cycle));
         await using (var connection = await BrokerTestData.OpenAsync())
         await using (var command = connection.CreateCommand())
@@ -257,6 +324,64 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
         Assert.Equal(TimeSpan.FromMinutes(10), lease.ExpiresAt - lease.IssuedAt);
     }
 
+    /// <summary>EI-R01: a mailbox job whose snapshot server is listed is granted, and the lease's approved destination is the job's snapshot (server and port).</summary>
+    [Fact]
+    public async Task MailboxJob_Granted_ApprovedDestinationIsSnapshot()
+    {
+        var job = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId);
+        var response = await JobProbeAsync(_f.Listed.TenantId, job);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
+        Assert.Equal(993, body.RootElement.GetProperty("approvedPort").GetInt32());
+        Assert.Single(await IntakeLeaseData.JobLeasesAsync(job));
+    }
+
+    /// <summary>EI-R01 edit race (Broker side): the Draft details were changed after the job was requested. (a) Snapshot listed, details now an unlisted host: the Broker
+    /// decides on the snapshot and approves the SNAPSHOT server, never the edited one. (b) Snapshot unlisted, details now listed: refused, no lease.</summary>
+    [Fact]
+    public async Task MailboxJob_EditRace_BrokerDecidesOnSnapshot()
+    {
+        var listedSnapshot = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "imap.example.test", detailsServer: "attacker.example.test");
+        var granted = await JobProbeAsync(_f.Listed.TenantId, listedSnapshot);
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        using (var body = JsonDocument.Parse(await granted.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
+        }
+
+        var unlistedSnapshot = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "attacker.example.test", detailsServer: "imap.example.test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Listed.TenantId, unlistedSnapshot)).StatusCode);
+        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(unlistedSnapshot));
+    }
+
+    /// <summary>EI-R07: mailboxJobId refusals: another tenant's job, a job not Running (Pending), and a job of an archived connection get ONE identical denial; a Draft job
+    /// on a scope with no allowed-hosts list is refused too (Draft needs a listed host). None gets a lease.</summary>
+    [Fact]
+    public async Task MailboxJob_Refusals()
+    {
+        var foreign = await IntakeLeaseData.SeedJobAsync(_f.Other.TenantId);
+        var pending = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, jobStatus: "Pending");
+        var archived = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, archived: true);
+        var texts = new List<string>();
+        foreach (var id in new[] { Guid.NewGuid(), foreign, pending, archived })
+        {
+            var response = await JobProbeAsync(_f.Listed.TenantId, id);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            texts.Add(problem.RootElement.GetProperty("detail").GetString()!);
+            Assert.Empty(await IntakeLeaseData.JobLeasesAsync(id));
+        }
+
+        Assert.Single(texts.Distinct());
+
+        var draftNoList = await IntakeLeaseData.SeedJobAsync(_f.Unbound.TenantId);
+        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Unbound.TenantId, draftNoList)).StatusCode);
+        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(draftNoList));
+    }
+
+    private Task<HttpResponseMessage> JobProbeAsync(Guid tenant, Guid jobId) => PostAsync("/credentials/probe", new { mailboxJobId = jobId }, tenant);
+
     /// <summary>EI-C05: two ids, no id and an empty id are a 400.</summary>
     [Fact]
     public async Task BothIdsOrNeither_400()
@@ -269,11 +394,14 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
     }
 }
 
-/// <summary>Hosts the Broker with a probe cap of two per tenant per hour (EI-C42: the cap counts intake leases).</summary>
+/// <summary>Hosts the Broker with a probe cap AND an intake cycle cap of two per tenant per hour (EI-R06: separate caps), for two tenants.</summary>
 public sealed class IntakeProbeCapFixture : IAsyncLifetime
 {
-    /// <summary>A tenant whose Mailbox scope is bound with imap.example.test:993 listed.</summary>
+    /// <summary>A tenant whose Mailbox scope is bound with imap.example.test:993 listed (cycles first, then jobs).</summary>
     public SeededRun Tenant { get; private set; } = default!;
+
+    /// <summary>A second bound tenant (jobs first, then cycles).</summary>
+    public SeededRun Second { get; private set; } = default!;
 
     /// <summary>The host.</summary>
     public WebApplicationFactory<Program> Factory { get; private set; } = default!;
@@ -285,13 +413,20 @@ public sealed class IntakeProbeCapFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         Tenant = await BrokerTestData.SeedRunAsync(500, "Running");
+        Second = await BrokerTestData.SeedRunAsync(500, "Running");
         await HostBindingData.BindAsync(Tenant.TenantId, IntakeLeaseData.Scope, "imap.example.test", 993);
+        await HostBindingData.BindAsync(Second.TenantId, IntakeLeaseData.Scope, "imap.example.test", 993);
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             ServiceTokens.Configure(builder);
             builder.UseSetting("Secrets:Provider", "Development");
-            builder.UseSetting($"Secrets:Development:credentials/{Tenant.TenantId:D}/Mailbox/mailbox-intake", "{\"username\":\"ap@example.test\",\"password\":\"" + IntakeLeaseData.PasswordMarker + "\"}");
+            foreach (var tenant in new[] { Tenant, Second })
+            {
+                builder.UseSetting($"Secrets:Development:credentials/{tenant.TenantId:D}/Mailbox/mailbox-intake", "{\"username\":\"ap@example.test\",\"password\":\"" + IntakeLeaseData.PasswordMarker + "\"}");
+            }
+
             builder.UseSetting("CredentialBrokerPolicy:ProbeMaxPerTenantPerHour", "2");
+            builder.UseSetting("CredentialBrokerPolicy:IntakeCycleMaxPerTenantPerHour", "2");
             builder.UseSetting("CredentialBrokerPolicy:ReaperInterval", "00:00:00");
         });
         Client = Factory.CreateClient();
@@ -306,7 +441,8 @@ public sealed class IntakeProbeCapFixture : IAsyncLifetime
     }
 }
 
-/// <summary>EI-C42 (C42 note): the Broker's per-tenant probe cap counts intake cycle leases like connection-test and relational-job probes.</summary>
+/// <summary>EI-C42 with EI-R06: intake cycle leases have their OWN per-tenant cap; the probe cap (connection tests, relational jobs, mailbox Test/Discover jobs) does not count
+/// them, so polling intakes cannot exhaust wizard tests and wizard tests cannot stop intake.</summary>
 public sealed class BrokerIntakeProbeCapTests : IClassFixture<IntakeProbeCapFixture>
 {
     private readonly IntakeProbeCapFixture _f;
@@ -315,37 +451,72 @@ public sealed class BrokerIntakeProbeCapTests : IClassFixture<IntakeProbeCapFixt
     /// <param name="fixture">The capped host.</param>
     public BrokerIntakeProbeCapTests(IntakeProbeCapFixture fixture) => _f = fixture;
 
-    private async Task<HttpResponseMessage> PostAsync(string path, object body)
+    private async Task<HttpResponseMessage> PostAsync(Guid tenant, string path, object body)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ServiceTokens.Mint(new TokenSpec(_f.Tenant.TenantId) { ClientId = "agent-runner" }));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ServiceTokens.Mint(new TokenSpec(tenant) { ClientId = "agent-runner" }));
         return await _f.Client.SendAsync(request);
     }
 
-    /// <summary>With a cap of two, two intake cycles are granted (and revoked, so the open-lease rule is not what stops the third); the third cycle in the hour is refused with
-    /// the lease-limit text and gets no lease; the denial is audited as broker.probe.denied with ProbeCapExceeded.</summary>
+    /// <summary>EI-R06: tenant one: two intake cycles granted (each revoked), the third refused with the lease-limit text and audited IntakeCapExceeded; its mailbox jobs
+    /// (wizard probes) are STILL granted twice (the cycles did not use the probe cap), and the third job is refused ProbeCapExceeded. Tenant two, the other way round:
+    /// two jobs exhaust the probe cap, and its intake cycles are still granted.</summary>
     [Fact]
-    public async Task ProbeCap_CountsIntakeLeases()
+    public async Task IntakeCap_SeparateFromProbeCap()
     {
-        foreach (var _ in Enumerable.Range(0, 2))
+        for (var i = 0; i < 2; i++)
         {
-            var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Tenant.TenantId);
-            var granted = await PostAsync("/credentials/probe", new { intakeCycleId = cycle });
-            Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
-            var lease = Assert.Single(await IntakeLeaseData.LeasesAsync(cycle));
-            Assert.Equal(HttpStatusCode.NoContent, (await PostAsync("/credentials/revoke", new { leaseId = lease.LeaseId })).StatusCode);
+            await GrantCycleAsync(_f.Tenant.TenantId);
         }
 
         var third = await IntakeLeaseData.SeedCycleAsync(_f.Tenant.TenantId);
-        var refused = await PostAsync("/credentials/probe", new { intakeCycleId = third });
-
+        var refused = await PostAsync(_f.Tenant.TenantId, "/credentials/probe", new { intakeCycleId = third });
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         Assert.Contains("lease limit", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         Assert.Empty(await IntakeLeaseData.LeasesAsync(third));
+        Assert.Equal(1, await DeniedAsync(_f.Tenant.TenantId, "IntakeCapExceeded"));
+
+        for (var i = 0; i < 2; i++)
+        {
+            await GrantJobAsync(_f.Tenant.TenantId);
+        }
+
+        var thirdJob = await IntakeLeaseData.SeedJobAsync(_f.Tenant.TenantId);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(_f.Tenant.TenantId, "/credentials/probe", new { mailboxJobId = thirdJob })).StatusCode);
+        Assert.Equal(1, await DeniedAsync(_f.Tenant.TenantId, "ProbeCapExceeded"));
+
+        for (var i = 0; i < 2; i++)
+        {
+            await GrantJobAsync(_f.Second.TenantId);
+        }
+
+        await GrantCycleAsync(_f.Second.TenantId);
+        await GrantCycleAsync(_f.Second.TenantId);
+    }
+
+    private async Task GrantCycleAsync(Guid tenant)
+    {
+        var cycle = await IntakeLeaseData.SeedCycleAsync(tenant);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(tenant, "/credentials/probe", new { intakeCycleId = cycle })).StatusCode);
+        var lease = Assert.Single(await IntakeLeaseData.LeasesAsync(cycle));
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(tenant, "/credentials/revoke", new { leaseId = lease.LeaseId })).StatusCode);
+    }
+
+    private async Task GrantJobAsync(Guid tenant)
+    {
+        var job = await IntakeLeaseData.SeedJobAsync(tenant);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(tenant, "/credentials/probe", new { mailboxJobId = job })).StatusCode);
+        var lease = Assert.Single(await IntakeLeaseData.JobLeasesAsync(job));
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(tenant, "/credentials/revoke", new { leaseId = lease })).StatusCode);
+    }
+
+    private static async Task<int> DeniedAsync(Guid tenant, string reason)
+    {
         await using var connection = await BrokerTestData.OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'broker.probe.denied' AND ReasonCode LIKE N'%Cap%';";
-        command.Parameters.AddWithValue("@T", _f.Tenant.TenantId);
-        Assert.Equal(1, (int)(await command.ExecuteScalarAsync())!);
+        command.CommandText = "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'broker.probe.denied' AND ReasonCode = @R;";
+        command.Parameters.AddWithValue("@T", tenant);
+        command.Parameters.AddWithValue("@R", reason);
+        return (int)(await command.ExecuteScalarAsync())!;
     }
 }

@@ -74,7 +74,7 @@ public sealed class IntakeRoutePermissionTests : IClassFixture<AuthAndHealthInte
         }
     }
 
-    /// <summary>A persona holding the permission reaches the controller (random ids: the service answers its single 404 or a 400).</summary>
+    /// <summary>A persona holding the permission reaches the controller (random ids: the service answers its single 404 or a 400); a server error fails the test (QA-H2).</summary>
     [Theory]
     [MemberData(nameof(Routes))]
     public async Task AdmittedPersonas_ReachTheController(string method, string path, string[] admitted, string[] refused)
@@ -86,6 +86,8 @@ public sealed class IntakeRoutePermissionTests : IClassFixture<AuthAndHealthInte
             var status = await SendAsync(client, method, path);
             Assert.NotEqual(HttpStatusCode.Unauthorized, status);
             Assert.NotEqual(HttpStatusCode.Forbidden, status);
+            Assert.True((int)status < 500, $"{method} {path} as {persona} answered {(int)status}");
+            Assert.Contains(status, new[] { HttpStatusCode.NotFound, HttpStatusCode.BadRequest });
         }
     }
 

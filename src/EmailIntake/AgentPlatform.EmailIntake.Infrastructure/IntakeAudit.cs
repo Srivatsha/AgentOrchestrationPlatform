@@ -56,6 +56,11 @@ public sealed class IntakeAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("intakeId", true), AuditAttributeSpec.Identifier("intakeCycleId", true),
             AuditAttributeSpec.Identifier("mailboxJobId", true), AuditAttributeSpec.Text("purpose", 20, true), AuditAttributeSpec.Text("hostPolicy", 30, true),
             AuditAttributeSpec.Text("host", 260, true)),
+        AuditEventTypeDefinition.Of(
+            IntakeAuditEvents.MailboxDetailsSaved,
+            IntakeAuditEvents.ConnectorsCategory,
+            AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Text("protocol", 10, true),
+            AuditAttributeSpec.Text("host", 260, true)),
     };
 
     /// <summary>The lifecycle attributes.</summary>
@@ -130,7 +135,9 @@ public sealed class IntakeAuditWriter : IIntakeAudit
     /// <summary>Builds the platform event.</summary>
     private AuditEvent Build(IntakeAuditRecord record) => new()
     {
-        Category = record.EventType == IntakeAuditEvents.CredentialDelivered ? IntakeAuditEventTypes.CredentialsCategory : IntakeAuditEvents.Category,
+        Category = record.EventType == IntakeAuditEvents.CredentialDelivered ? IntakeAuditEventTypes.CredentialsCategory
+            : record.EventType is IntakeAuditEvents.TestRequested or IntakeAuditEvents.MailboxDetailsSaved ? IntakeAuditEvents.ConnectorsCategory
+            : IntakeAuditEvents.Category,
         EventType = record.EventType,
         Outcome = record.Outcome switch
         {

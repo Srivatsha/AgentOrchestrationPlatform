@@ -157,7 +157,8 @@ public sealed class ReadDocumentRuntime
             metadata = await _reader.FindReadableAsync(call.TenantId, artifactId, cancellationToken).ConfigureAwait(false);
             var attribution = await _attribution.GetAsync(call.TenantId, call.RunId, cancellationToken).ConfigureAwait(false);
             // build-email-intake Q1: an email attachment (owned by an intake message) is readable by the run started for that message or holding its grant.
-            var reachable = metadata is not null && (metadata.RunId == call.RunId
+            // EI-R10: the run's own artifact is matched only when no intake message owns it (never through the Guid.Empty RunId of an intake artifact).
+            var reachable = metadata is not null && ((metadata.IntakeMessageId is null && metadata.RunId == call.RunId)
                 || (metadata.IntakeMessageId is { } messageId && _intakeAccess is not null && await _intakeAccess.MayReadAsync(call.TenantId, call.RunId, messageId, cancellationToken).ConfigureAwait(false)));
             if (metadata is null || metadata.TenantId != call.TenantId || !reachable || metadata.ProjectId != attribution.ProjectId)
             {

@@ -54,9 +54,16 @@ public interface ILeaseStore
     /// <returns>True when one is outstanding.</returns>
     Task<bool> HasOutstandingIntakeLeaseAsync(Guid ownerId, bool isMailboxJob);
 
-    /// <summary>Counts the probe leases issued to a tenant at or after the window start (revoked or not): the per-hour probe cap and quota input.</summary>
+    /// <summary>Counts the probe leases issued to a tenant at or after the window start (revoked or not): the per-hour probe cap and quota input. Connection tests,
+    /// relational jobs and mailbox jobs count; email intake CYCLE leases do not (they have their own cap, EI-R06).</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="windowStart">The start of the trailing window.</param>
     /// <returns>The number of probe lease records issued in the window.</returns>
     Task<int> CountProbeLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart);
+
+    /// <summary>Counts the email intake cycle leases issued to a tenant at or after the window start (revoked or not): the input of the intake cap (EI-R06).</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="windowStart">The start of the trailing window.</param>
+    /// <returns>The number of intake cycle lease records issued in the window. The default (test doubles) counts none.</returns>
+    Task<int> CountIntakeCycleLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) => Task.FromResult(0);
 }

@@ -359,19 +359,25 @@ public sealed class MailboxWizardEndToEndTests
 
         public Task<DispatchTarget?> GetTargetAsync(Guid tenantId, Guid intakeId, CancellationToken cancellationToken) => _inner.GetTargetAsync(tenantId, intakeId, cancellationToken);
 
-        public Task<Guid?> DeliverToQueueAsync(Guid messageId, Guid queueId, string reference, string payloadJson, CancellationToken cancellationToken) =>
-            _inner.DeliverToQueueAsync(messageId, queueId, reference, payloadJson, cancellationToken);
+        public Task<Guid?> FindQueueItemAsync(Guid queueId, string reference, CancellationToken cancellationToken) => _inner.FindQueueItemAsync(queueId, reference, cancellationToken);
+
+        public Task<Guid?> DeliverToQueueAsync(Guid messageId, Guid queueId, string reference, string payloadJson, Guid newItemId, CancellationToken cancellationToken) =>
+            _inner.DeliverToQueueAsync(messageId, queueId, reference, payloadJson, newItemId, cancellationToken);
+
+        public Task<Guid?> FindRunForMessageAsync(Guid tenantId, Guid messageId, CancellationToken cancellationToken) => _inner.FindRunForMessageAsync(tenantId, messageId, cancellationToken);
 
         public Task<bool> MarkDeliveredRunAsync(Guid messageId, Guid runId, CancellationToken cancellationToken) => _inner.MarkDeliveredRunAsync(messageId, runId, cancellationToken);
 
         public Task MarkFailedAndPauseAsync(Guid messageId, Guid tenantId, Guid intakeId, string reason, CancellationToken cancellationToken) =>
             _inner.MarkFailedAndPauseAsync(messageId, tenantId, intakeId, reason, cancellationToken);
+
+        public Task DeferAsync(Guid messageId, TimeSpan delay, bool countAttempt, CancellationToken cancellationToken) => _inner.DeferAsync(messageId, delay, countAttempt, cancellationToken);
     }
 
     /// <summary>The dispatcher's run starter; a queue target never starts a run.</summary>
     private sealed class NoRuns : IIntakeRunStarter
     {
-        public Task<Guid> StartAsync(Guid tenantId, Guid workflowId, Guid messageId, string payloadJson, CancellationToken cancellationToken) =>
+        public Task<Guid> StartAsync(Guid tenantId, Guid workflowId, Guid messageId, string payloadJson, Guid runId, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("a queue target never starts a run");
     }
 

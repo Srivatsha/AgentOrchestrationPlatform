@@ -60,7 +60,7 @@ public sealed class MailboxCredentialSourceTests
     [Fact]
     public async Task GraphShape_Exact()
     {
-        var broker = new FakeBroker { Secret = new() { ["tenantId"] = "t", ["clientId"] = "c", ["clientSecret"] = Marker } };
+        var broker = new FakeBroker { Secret = new() { ["tenantId"] = "t", ["clientId"] = "c", ["clientSecret"] = Marker }, ApprovedServer = "graph.microsoft.com", ApprovedPort = 443 };
         var result = await Source(broker, new FakeHosts(), new Audit()).AcquireAsync(Request(MailboxProtocols.Graph), CancellationToken.None);
         Assert.NotNull(result.Lease);
         broker.Secret = new() { ["username"] = "ap", ["password"] = Marker };
@@ -115,12 +115,73 @@ public sealed class MailboxCredentialSourceTests
         Assert.Equal("LEASE_UNAVAILABLE", (await Source(broker, new FakeHosts(), audit).AcquireAsync(Request(), CancellationToken.None)).RefusalCode);
     }
 
+    /// <summary>EI-R01: the Broker approved another server (or port) than the one to be dialled, for a cycle and for a mailbox job: the lease is revoked at once, the
+    /// refusal is audited ApprovedServerMismatch, HOST_MISMATCH is returned and no credential leaves (so nothing connects).</summary>
+    /// <param name="isJob">True for a mailbox Test/Discover job.</param>
+    /// <param name="approvedServer">The server the Broker approved.</param>
+    /// <param name="approvedPort">The port the Broker approved.</param>
+    [Theory]
+    [InlineData(false, "attacker.example.test", 993)]
+    [InlineData(false, "imap.example.test", 143)]
+    [InlineData(true, "attacker.example.test", 993)]
+    [InlineData(true, null, null)]
+    public async Task ApprovedServerMismatch_RevokedNoCredential(bool isJob, string? approvedServer, int? approvedPort)
+    {
+        var broker = new FakeBroker { ApprovedServer = approvedServer, ApprovedPort = approvedPort };
+        var audit = new Audit();
+        var request = isJob ? Request() with { IntakeId = Guid.Empty, CycleId = Guid.Empty, MailboxJobId = Guid.NewGuid() } : Request();
+        var result = await Source(broker, new FakeHosts(), audit).AcquireAsync(request, CancellationToken.None);
+        Assert.Null(result.Lease);
+        Assert.Equal(IntakeCredentialRefusals.HostMismatch, result.RefusalCode);
+        Assert.Equal(broker.Issued, broker.Revoked);
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.CredentialDelivered && r.Outcome == IntakeAuditEvents.Error && r.ReasonCode == "ApprovedServerMismatch");
+        Assert.DoesNotContain(audit.Records, r => r.Outcome == IntakeAuditEvents.Granted);
+    }
+
+    /// <summary>EI-R01 edit race (Runner side): the job's view (its details snapshot, read at claim) names one server; whatever the Draft says later, the Broker's
+    /// approved destination for the job must equal that snapshot or nothing is delivered. Here the snapshot and the approval agree: delivered, approved host audited.</summary>
+    [Fact]
+    public async Task MailboxJob_ApprovedEqualsSnapshot_Delivered()
+    {
+        var broker = new FakeBroker();
+        var audit = new Audit();
+        var result = await Source(broker, new FakeHosts(), audit).AcquireAsync(Request() with { IntakeId = Guid.Empty, CycleId = Guid.Empty, MailboxJobId = Guid.NewGuid() }, CancellationToken.None);
+        Assert.NotNull(result.Lease);
+        Assert.Contains(audit.Records, r => r.Outcome == IntakeAuditEvents.Granted && (string?)r.Attributes["host"] == "imap.example.test:993");
+        await result.Lease!.DisposeAsync();
+        Assert.Single(broker.Revoked);
+    }
+
+    /// <summary>EI-R08: cancelled after the lease was issued (during the delivery audit): the cancellation surfaces, the material is cleared and the lease revoked anyway.</summary>
+    [Fact]
+    public async Task CancelledAfterLease_RevokedAnyway()
+    {
+        using var cancel = new CancellationTokenSource();
+        var broker = new FakeBroker { CancelAfterLease = cancel };
+        var audit = new CancellingAudit();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new MailboxCredentialSource(broker, new FakeHosts(), audit, NullLogger<MailboxCredentialSource>.Instance).AcquireAsync(Request(), cancel.Token));
+        Assert.Single(broker.Issued);
+        Assert.Equal(broker.Issued, broker.Revoked);
+    }
+
     private static MailboxCredentialSource Source(FakeBroker broker, FakeHosts hosts, Audit audit) => new(broker, hosts, audit, NullLogger<MailboxCredentialSource>.Instance);
 
     private static IntakeCredentialRequest Request(string protocol = MailboxProtocols.Imap) => new(
         Tenant, Guid.NewGuid(), Guid.NewGuid(),
         new MailboxConnectionView(Guid.NewGuid(), Guid.NewGuid(), "Mailbox", "mailbox-intake",
             protocol == MailboxProtocols.Imap ? new MailboxTarget(protocol, "imap.example.test", 993, MailboxSecurityModes.ImplicitTls, null) : new MailboxTarget(protocol, null, 443, null, "ap@example.test")));
+
+    /// <summary>An audit whose writes honour the token (a cancelled token throws), as the real writer does.</summary>
+    private sealed class CancellingAudit : IIntakeAudit
+    {
+        public Task WriteAsync(IntakeAuditRecord record, bool required, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+
+        public Task WriteCoalescedAsync(IntakeAuditRecord record, string key, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     private sealed class FakeBroker : ICredentialBrokerClient, IProbeCredentialBrokerClient
     {
@@ -151,8 +212,27 @@ public sealed class MailboxCredentialSourceTests
                 throw new CredentialCheckoutDeniedException("denied");
             }
 
-            return Task.FromResult(new ProbeCredentialLease(Guid.NewGuid(), ownerId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), Secret is null ? null : new LeasedSecret(new Dictionary<string, string>(Secret))));
+            if (CancelAfterLease is { } cancel)
+            {
+                cancel.Cancel();
+            }
+
+            var leaseId = Guid.NewGuid();
+            Issued.Add(leaseId);
+            return Task.FromResult(new ProbeCredentialLease(leaseId, ownerId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), Secret is null ? null : new LeasedSecret(new Dictionary<string, string>(Secret)), ApprovedServer, ApprovedPort));
         }
+
+        /// <summary>The server the Broker says it approved (EI-R01; the default matches the IMAP request's server).</summary>
+        public string? ApprovedServer { get; set; } = "imap.example.test";
+
+        /// <summary>The port the Broker says it approved.</summary>
+        public int? ApprovedPort { get; set; } = 993;
+
+        /// <summary>Leases issued.</summary>
+        public List<Guid> Issued { get; } = new();
+
+        /// <summary>When set, cancelled right after the lease is issued (EI-R08).</summary>
+        public CancellationTokenSource? CancelAfterLease { get; set; }
 
         public Task RevokeProbeAsync(Guid leaseId, CancellationToken ct)
         {

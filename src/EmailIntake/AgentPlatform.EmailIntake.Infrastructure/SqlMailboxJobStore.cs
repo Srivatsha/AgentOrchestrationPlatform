@@ -1,6 +1,7 @@
 // File: SqlMailboxJobStore.cs
 // The SQL side of mailbox Test and Discover jobs (control EI-C03). The Runner claims the oldest Pending job (UPDLOCK, READPAST: two Runners never claim the same
-// row), reads the revision's mailbox details itself (Draft or Active), and completes it with a code, capability flags and a sanitised folder list. The Platform
+// row), reads the job's details SNAPSHOT (copied from the revision when the job was requested, EI-R01: the Broker decides on the same row, so a later edit of the
+// Draft details cannot change the server the credential goes to), and completes it with a code, capability flags and a sanitised folder list. The Platform
 // API's half (create a job with ids only, read its result) is SqlIntakeApiStore. MailboxJobHostedService drives MailboxJobService in the Runner.
 
 using System.Data;
@@ -35,20 +36,21 @@ WHERE Status IN (N'Pending', N'Running') AND RequestedAt < DATEADD(SECOND, -@Sec
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: claim the oldest Pending row (UPDLOCK, READPAST, ROWLOCK) and return it with the revision's credential pointer and mailbox details.</remarks>
+    /// <remarks>Steps: claim the oldest Pending row (UPDLOCK, READPAST, ROWLOCK) and return it with the revision's credential pointer and the job's details snapshot.</remarks>
     public async Task<MailboxJob?> ClaimNextAsync(string instance, CancellationToken cancellationToken)
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = @"
-DECLARE @Claimed TABLE (JobId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, ConnectionId UNIQUEIDENTIFIER, RevisionId UNIQUEIDENTIFIER, Kind NVARCHAR(20));
+DECLARE @Claimed TABLE (JobId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, ConnectionId UNIQUEIDENTIFIER, RevisionId UNIQUEIDENTIFIER, Kind NVARCHAR(20),
+    Protocol NVARCHAR(10), ServerName NVARCHAR(253), Port INT, SecurityMode NVARCHAR(20), MailboxAddress NVARCHAR(320));
 WITH next AS (SELECT TOP (1) * FROM intake.MailboxJobs WITH (UPDLOCK, READPAST, ROWLOCK) WHERE Status = N'Pending' ORDER BY RequestedAt)
 UPDATE next SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = @Instance
-OUTPUT inserted.JobId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId, inserted.Kind INTO @Claimed;
-SELECT c.JobId, c.TenantId, c.Kind, c.ConnectionId, c.RevisionId, r.CredentialTargetType, r.CredentialScopeName, d.Protocol, d.ServerName, d.Port, d.SecurityMode, d.MailboxAddress
+OUTPUT inserted.JobId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId, inserted.Kind,
+       inserted.Protocol, inserted.ServerName, inserted.Port, inserted.SecurityMode, inserted.MailboxAddress INTO @Claimed;
+SELECT c.JobId, c.TenantId, c.Kind, c.ConnectionId, c.RevisionId, r.CredentialTargetType, r.CredentialScopeName, c.Protocol, c.ServerName, c.Port, c.SecurityMode, c.MailboxAddress
 FROM @Claimed c
-JOIN connectors.ConnectionRevisions r ON r.ConnectionId = c.ConnectionId AND r.RevisionId = c.RevisionId AND r.TenantId = c.TenantId
-LEFT JOIN connectors.MailboxConnectionDetails d ON d.TenantId = c.TenantId AND d.ConnectionId = c.ConnectionId AND d.RevisionId = c.RevisionId;";
+JOIN connectors.ConnectionRevisions r ON r.ConnectionId = c.ConnectionId AND r.RevisionId = c.RevisionId AND r.TenantId = c.TenantId;";
         command.Add("@Instance", SqlDbType.NVarChar, instance, 100);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

@@ -58,6 +58,7 @@ public static class EmailIntakeServiceCollectionExtensions
             sp.GetServices<IMailboxClientFactory>(),
             sp.GetRequiredService<ILogger<MailboxJobService>>()));
         services.TryAddSingleton<EmailIntakeWorker>();
+        services.TryAddSingleton(_ => new IntakeArtifactHousekeeping(() => connectionString)); // EI-R09: run hourly by EmailIntakeHostedService
         return services;
     }
 

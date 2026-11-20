@@ -308,7 +308,7 @@ WHERE " + KeyPredicate + @" AND State = N'Claimed' AND (ClaimToken IS NULL OR Cl
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Begin a transaction; re-check the lease (false: roll back, return false).
+    /// 1. Begin a transaction; take the intake's settle lock first (SerializeIntakeAsync); re-check the lease (false: roll back, return false).
     /// 2. UPDATE the row to Stored WHERE State Claimed AND ClaimToken = token (rowcount 1, else roll back and return false).
     /// 3. Insert the attachment rows; advance the watermark when no lower UID of the intake is still Claimed.
     /// 4. Write the required audit (a failure rolls back and rethrows); commit.
@@ -317,6 +317,7 @@ WHERE " + KeyPredicate + @" AND State = N'Claimed' AND (ClaimToken IS NULL OR Cl
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+        await SerializeIntakeAsync(connection, transaction, commit.IntakeId, cancellationToken).ConfigureAwait(false);
         if (!await leaseStillHeld(cancellationToken).ConfigureAwait(false))
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -386,6 +387,7 @@ SELECT @MessageId, @ArtifactId, m.TenantId, @Ordinal, @FileName, @ContentType, @
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+        await SerializeIntakeAsync(connection, transaction, intakeId, cancellationToken).ConfigureAwait(false);
         await using (var update = connection.CreateCommand())
         {
             update.Transaction = transaction;
@@ -468,6 +470,23 @@ ORDER BY Uid;";
         }
 
         return list;
+    }
+
+    /// <summary>Serialises the settling transactions of ONE intake (QA-L1): an update lock on the intake's mailbox-state row, taken first, gives every commit and settle
+    /// the same lock order, so two Runners that both believe they hold the lease (clock skew) wait for each other instead of deadlocking on each other's message rows
+    /// in the watermark check (a deadlock victim would release its claim and write the attachments again on the retry).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The transaction the lock belongs to (held until it ends).</param>
+    /// <param name="intakeId">The intake.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    private static async Task SerializeIntakeAsync(SqlConnection connection, SqlTransaction transaction, Guid intakeId, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT COUNT(*) FROM intake.IntakeMailboxState WITH (UPDLOCK, HOLDLOCK) WHERE IntakeId = @IntakeId;";
+        command.Add("@IntakeId", SqlDbType.UniqueIdentifier, intakeId);
+        await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Advances the watermark to <paramref name="uid"/> when no lower UID of the intake's current UIDVALIDITY is still Claimed.</summary>

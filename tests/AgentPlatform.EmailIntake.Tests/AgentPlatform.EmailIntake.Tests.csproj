@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\src\EmailIntake\AgentPlatform.EmailIntake.Infrastructure\AgentPlatform.EmailIntake.Infrastructure.csproj" />
     <!-- The REAL artifact store (local backend, envelope encryption) for EI-C27 and the EI-C12 artifact sink scan. -->
     <ProjectReference Include="..\..\src\Artifacts\AgentPlatform.Artifacts.Infrastructure\AgentPlatform.Artifacts.Infrastructure.csproj" />
+    <!-- The REAL SQL lease for the worker and dispatcher lease tests (QA-H1). -->
+    <ProjectReference Include="..\..\src\Coordination\AgentPlatform.Coordination.Infrastructure\AgentPlatform.Coordination.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

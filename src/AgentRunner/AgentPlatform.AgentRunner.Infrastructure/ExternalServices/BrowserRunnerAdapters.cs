@@ -133,7 +133,8 @@ public sealed class RunnerBrowserUploadResolver : IBrowserUploadResolver
             }
 
             var metadata = await _reader.FindReadableAsync(tenantId, artifactId, cancellationToken).ConfigureAwait(false);
-            if (metadata is null || metadata.TenantId != tenantId || metadata.RunId != runId || metadata.ProjectId != run.ProjectId || metadata.SizeBytes > MaxFileBytes
+            // EI-R10: an intake message's artifact is never this run's (explicit, not through its Guid.Empty RunId).
+            if (metadata is null || metadata.IntakeMessageId is not null || metadata.TenantId != tenantId || metadata.RunId != runId || metadata.ProjectId != run.ProjectId || metadata.SizeBytes > MaxFileBytes
                 || metadata.ContentType is not (ArtifactContentTypes.OctetStream or ArtifactContentTypes.Json))
             {
                 return null;

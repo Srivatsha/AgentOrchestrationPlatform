@@ -276,6 +276,13 @@ public interface IIntakeCredentialLease : IAsyncDisposable
 /// <param name="RefusalCode">LEASE_UNAVAILABLE, SECRET_SHAPE_INVALID, HOST_NOT_LISTED, AUDIT_FAILED, or null.</param>
 public sealed record IntakeCredentialResult(IIntakeCredentialLease? Lease, string? RefusalCode);
 
+/// <summary>Refusal codes of the credential source that are not mailbox protocol codes.</summary>
+public static class IntakeCredentialRefusals
+{
+    /// <summary>EI-R01: the Broker approved a different server or port than the one about to be dialled; the lease was revoked and nothing connected.</summary>
+    public const string HostMismatch = "HOST_MISMATCH";
+}
+
 /// <summary>The run-less Broker lease of one cycle (EI-C02, EI-C05, EI-C06, EI-C13, EI-C14).</summary>
 public interface IIntakeCredentialSource
 {
@@ -391,6 +398,15 @@ public static class IntakeAuditEvents
 
     /// <summary>The credential was delivered to the Runner (category credentials).</summary>
     public const string CredentialDelivered = "runner.mailbox.credential-delivered";
+
+    /// <summary>EI-R04: a mailbox Test or Discover job was requested (category connectors; the wizard's event, registered by the Platform API's wizard audit types).</summary>
+    public const string TestRequested = "connectors.test.requested";
+
+    /// <summary>EI-R04: a Draft revision's mailbox details were saved, or the save was refused (category connectors).</summary>
+    public const string MailboxDetailsSaved = "connectors.mailbox-details.saved";
+
+    /// <summary>The connectors category (the two events above).</summary>
+    public const string ConnectorsCategory = "connectors";
 
     /// <summary>Granted outcome.</summary>
     public const string Granted = "Granted";

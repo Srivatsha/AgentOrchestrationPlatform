@@ -164,6 +164,11 @@ VALUES (@I, @T, @P, @C, N'AP intake', N'Running', N'INBOX', @Action, CASE WHEN @
         return options;
     }
 
+    /// <summary>A logger writing into this harness's capturing provider (every level).</summary>
+    /// <typeparam name="T">The category.</typeparam>
+    /// <returns>The logger.</returns>
+    public ILogger<T> LoggerFor<T>() => LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs)).CreateLogger<T>();
+
     /// <summary>Re-reads the intake.</summary>
     public async Task<RunnerIntake> IntakeAsync() => (await new SqlIntakeRunnerStore(() => ConnectionString).FindAsync(TenantId, IntakeId, CancellationToken.None).ConfigureAwait(false))!;
 
@@ -172,19 +177,22 @@ VALUES (@I, @T, @P, @C, N'AP intake', N'Running', N'INBOX', @Action, CASE WHEN @
     /// <param name="messages">A message store override (crash simulation), or null.</param>
     /// <param name="artifacts">An artifact writer override (the REAL artifact store, RealArtifactStore), or null for the in-memory one.</param>
     /// <returns>The service.</returns>
-    public EmailIntakeCycleService Cycle(EmailIntakeOptions? options = null, IIntakeMessageStore? messages = null, IIntakeArtifactWriter? artifacts = null)
+    /// <param name="mailboxes">A mailbox client factory override (a stub mailbox), or null for the real IMAP adapter.</param>
+    /// <param name="audit">An audit override (the real intake audit writer), or null for the recording one.</param>
+    /// <param name="credentials">A credential source override, or null for the fake one.</param>
+    public EmailIntakeCycleService Cycle(EmailIntakeOptions? options = null, IIntakeMessageStore? messages = null, IIntakeArtifactWriter? artifacts = null, IMailboxClientFactory? mailboxes = null, IIntakeAudit? audit = null, IIntakeCredentialSource? credentials = null)
     {
         options ??= Options();
         var factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs));
         return new EmailIntakeCycleService(
             new SqlIntakeRunnerStore(() => ConnectionString),
             messages ?? new SqlIntakeMessageStore(() => ConnectionString),
-            Credentials,
-            new IMailboxClientFactory[] { new ImapMailboxClientFactory(Adapter.Policy(options)) },
+            credentials ?? Credentials,
+            new IMailboxClientFactory[] { mailboxes ?? new ImapMailboxClientFactory(Adapter.Policy(options)) },
             Parser,
             artifacts ?? Artifacts,
             RateLimiter,
-            Audit,
+            audit ?? Audit,
             options,
             factory.CreateLogger<EmailIntakeCycleService>());
     }

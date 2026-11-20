@@ -14,9 +14,12 @@
 --     intake.MessageAttachments    the stored attachments of a message (artifact id, sanitised display name, canonical type, size, plaintext SHA-256; EI-C27).
 --     intake.MessageArtifactGrants a run that claims the queue item of a message may read that message's artifacts (Q1, architect decision).
 --     intake.TenantRateCounters    per-tenant message and byte counters per window (EI-C41).
---     intake.MailboxJobs           the mailbox connection's Test and Discover jobs (ids only; the Runner claims and runs them; EI-C03).
+--     intake.MailboxJobs           the mailbox connection's Test and Discover jobs (ids only from the caller; the Runner claims and runs them; EI-C03), with the
+--                                  revision's details SNAPSHOT copied at insert so the Runner and the Broker use the same server (EI-R01).
+--   intake.Messages.NextDispatchAt / DispatchAttempts  the dispatcher's per-message backoff (EI-R02).
 --   connectors.MailboxConnectionDetails  protocol, server, port, security mode or Graph mailbox of a mailbox connection revision (no secret, no user name; EI-C01).
---   execution.RunHistory.IntakeMessageId the message a run was started from (written with the run row, before the orchestration is scheduled; Q1).
+--   execution.RunHistory.IntakeMessageId the message a run was started from (written with the run row, before the orchestration is scheduled; Q1); UNIQUE when
+--                                     set (UX_RunHistory_IntakeMessage: one message, one run; EI-R03).
 --   artifacts.Artifacts               RunId becomes NULLable, + IntakeMessageId; CHECK exactly one owner; the content-type CHECK keeps 0058's five types for every
 --                                     artifact (JSON and the browser engine's evidence: PNG, JPEG, zip, octet-stream) and adds the four other canonical intake types
 --                                     (PDF, TIFF, CSV, XLSX) for intake rows only; the guard trigger checks the message's tenant too (Q1, EI-C27).
@@ -210,6 +213,8 @@ BEGIN
         DeliveredAt           DATETIME2        NULL,
         QueueItemId           UNIQUEIDENTIFIER NULL,
         RunId                 UNIQUEIDENTIFIER NULL,
+        NextDispatchAt        DATETIME2        NULL, -- EI-R02: a transient dispatch failure (or the tenant's run quota) defers the message until then
+        DispatchAttempts      INT              NOT NULL CONSTRAINT DF_IntakeMessages_DispatchAttempts DEFAULT 0,
         CreatedAt             DATETIME2        NOT NULL CONSTRAINT DF_IntakeMessages_CreatedAt DEFAULT SYSUTCDATETIME(),
         CONSTRAINT FK_IntakeMessages_Intake FOREIGN KEY (TenantId, IntakeId) REFERENCES intake.Intakes (TenantId, IntakeId),
         CONSTRAINT UQ_IntakeMessages_Tenant_Id UNIQUE (TenantId, MessageId),
@@ -239,9 +244,24 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_IntakeMessages_Conten
     CREATE INDEX IX_IntakeMessages_Content ON intake.Messages (IntakeId, ContentSha256) INCLUDE (State) WHERE ContentSha256 IS NOT NULL;
 GO
 
+-- EI-R02: the dispatch backoff columns on a database that created intake.Messages before they existed.
+IF COL_LENGTH(N'intake.Messages', N'NextDispatchAt') IS NULL
+    ALTER TABLE intake.Messages ADD NextDispatchAt DATETIME2 NULL;
+GO
+
+IF COL_LENGTH(N'intake.Messages', N'DispatchAttempts') IS NULL
+    ALTER TABLE intake.Messages ADD DispatchAttempts INT NOT NULL CONSTRAINT DF_IntakeMessages_DispatchAttempts DEFAULT 0;
+GO
+
+-- The dispatcher's outbox (EI-C36; EI-R02 adds NextDispatchAt to the included columns: an index without it is replaced).
+IF EXISTS (SELECT 1 FROM sys.indexes i WHERE i.name = N'IX_IntakeMessages_Outbox' AND i.object_id = OBJECT_ID(N'intake.Messages')
+           AND NOT EXISTS (SELECT 1 FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                           WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 1 AND c.name = N'NextDispatchAt'))
+    DROP INDEX IX_IntakeMessages_Outbox ON intake.Messages;
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_IntakeMessages_Outbox' AND object_id = OBJECT_ID(N'intake.Messages'))
-    -- The dispatcher's outbox (EI-C36).
-    CREATE INDEX IX_IntakeMessages_Outbox ON intake.Messages (StoredAt) INCLUDE (TenantId, IntakeId) WHERE State = N'Stored';
+    CREATE INDEX IX_IntakeMessages_Outbox ON intake.Messages (StoredAt) INCLUDE (TenantId, IntakeId, NextDispatchAt) WHERE State = N'Stored';
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_IntakeMessages_Recent' AND object_id = OBJECT_ID(N'intake.Messages'))
@@ -316,6 +336,12 @@ BEGIN
         KeywordsSupported BIT              NULL,
         MoveSupported     BIT              NULL,
         FoldersJson       NVARCHAR(MAX)    NULL, -- Discover: at most 200 sanitised folder names
+        -- EI-R01: the revision's mailbox details copied at insert; the Runner dials and the Broker decides on THESE values (NULL: the revision had no details).
+        Protocol          NVARCHAR(10)     NULL,
+        ServerName        NVARCHAR(253)    NULL,
+        Port              INT              NULL,
+        SecurityMode      NVARCHAR(20)     NULL,
+        MailboxAddress    NVARCHAR(320)    NULL,
         CONSTRAINT FK_MailboxJobs_Connection FOREIGN KEY (TenantId, ConnectionId) REFERENCES connectors.Connections (TenantId, ConnectionId),
         CONSTRAINT FK_MailboxJobs_Revision FOREIGN KEY (ConnectionId, RevisionId) REFERENCES connectors.ConnectionRevisions (ConnectionId, RevisionId),
         CONSTRAINT CK_MailboxJobs_Kind CHECK (Kind IN (N'Test', N'Discover')),
@@ -333,15 +359,47 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_MailboxJobs_Pending' 
     CREATE INDEX IX_MailboxJobs_Pending ON intake.MailboxJobs (RequestedAt) WHERE Status = N'Pending';
 GO
 
+-- EI-R01: the details snapshot on a database that created intake.MailboxJobs before it existed (one column per batch, each guarded).
+IF COL_LENGTH(N'intake.MailboxJobs', N'Protocol') IS NULL
+    ALTER TABLE intake.MailboxJobs ADD Protocol NVARCHAR(10) NULL;
+GO
+
+IF COL_LENGTH(N'intake.MailboxJobs', N'ServerName') IS NULL
+    ALTER TABLE intake.MailboxJobs ADD ServerName NVARCHAR(253) NULL;
+GO
+
+IF COL_LENGTH(N'intake.MailboxJobs', N'Port') IS NULL
+    ALTER TABLE intake.MailboxJobs ADD Port INT NULL;
+GO
+
+IF COL_LENGTH(N'intake.MailboxJobs', N'SecurityMode') IS NULL
+    ALTER TABLE intake.MailboxJobs ADD SecurityMode NVARCHAR(20) NULL;
+GO
+
+IF COL_LENGTH(N'intake.MailboxJobs', N'MailboxAddress') IS NULL
+    ALTER TABLE intake.MailboxJobs ADD MailboxAddress NVARCHAR(320) NULL;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_MailboxJobs_Snapshot' AND parent_object_id = OBJECT_ID(N'intake.MailboxJobs'))
+    ALTER TABLE intake.MailboxJobs ADD CONSTRAINT CK_MailboxJobs_Snapshot CHECK (
+        (Protocol IS NULL AND ServerName IS NULL AND Port IS NULL AND SecurityMode IS NULL AND MailboxAddress IS NULL)
+     OR (Protocol = N'imap' AND ServerName IS NOT NULL AND Port BETWEEN 1 AND 65535 AND SecurityMode IN (N'implicitTls', N'startTls') AND MailboxAddress IS NULL)
+     OR (Protocol = N'graph' AND ServerName IS NULL AND SecurityMode IS NULL AND MailboxAddress IS NOT NULL AND Port = 443));
+GO
+
 -- ===================================================================================================================
--- execution.RunHistory.IntakeMessageId (Q1)
+-- execution.RunHistory.IntakeMessageId (Q1); EI-R03: one message, one run (UNIQUE filtered index; the draft's non-unique index is replaced)
 -- ===================================================================================================================
 IF COL_LENGTH(N'execution.RunHistory', N'IntakeMessageId') IS NULL
     ALTER TABLE execution.RunHistory ADD IntakeMessageId UNIQUEIDENTIFIER NULL;
 GO
 
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_RunHistory_IntakeMessage' AND object_id = OBJECT_ID(N'execution.RunHistory'))
-    CREATE INDEX IX_RunHistory_IntakeMessage ON execution.RunHistory (IntakeMessageId) WHERE IntakeMessageId IS NOT NULL;
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_RunHistory_IntakeMessage' AND object_id = OBJECT_ID(N'execution.RunHistory'))
+    DROP INDEX IX_RunHistory_IntakeMessage ON execution.RunHistory;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_RunHistory_IntakeMessage' AND object_id = OBJECT_ID(N'execution.RunHistory'))
+    CREATE UNIQUE INDEX UX_RunHistory_IntakeMessage ON execution.RunHistory (IntakeMessageId) WHERE IntakeMessageId IS NOT NULL;
 GO
 
 -- ===================================================================================================================
@@ -546,6 +604,8 @@ BEGIN
     DENY UPDATE, DELETE ON intake.MessageArtifactGrants TO runner_restrictions;
     DENY INSERT, UPDATE, DELETE ON connectors.MailboxConnectionDetails TO runner_restrictions;
     DENY INSERT, DELETE ON intake.MailboxJobs TO runner_restrictions;
+    -- EI-R01: the Runner completes jobs but never changes what a job is or the details snapshot it dials.
+    DENY UPDATE ON intake.MailboxJobs (TenantId, ConnectionId, RevisionId, Kind, RequestedBy, RequestedAt, Protocol, ServerName, Port, SecurityMode, MailboxAddress) TO runner_restrictions;
 END
 GO
 
@@ -555,6 +615,7 @@ BEGIN
     DENY INSERT, UPDATE, DELETE ON intake.MessageAttachments TO platform_api_restrictions;
     DENY INSERT, UPDATE, DELETE ON intake.IntakeCycles TO platform_api_restrictions;
     DENY INSERT, UPDATE, DELETE ON intake.TenantRateCounters TO platform_api_restrictions;
-    DENY UPDATE ON intake.MailboxJobs (Status, ClaimedAt, ClaimedBy, CompletedAt, ResultCode, KeywordsSupported, MoveSupported, FoldersJson) TO platform_api_restrictions;
+    DENY UPDATE ON intake.MailboxJobs (Status, ClaimedAt, ClaimedBy, CompletedAt, ResultCode, KeywordsSupported, MoveSupported, FoldersJson,
+                                       Protocol, ServerName, Port, SecurityMode, MailboxAddress) TO platform_api_restrictions;
 END
 GO

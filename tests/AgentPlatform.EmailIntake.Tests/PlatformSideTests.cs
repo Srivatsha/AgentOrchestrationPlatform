@@ -17,12 +17,12 @@ namespace AgentPlatform.EmailIntake.Tests;
 internal static class Dispatch
 {
     /// <summary>Inserts a Stored message for the harness intake.</summary>
-    public static async Task<Guid> StoredAsync(IntakeHarness h, string? sender = "ap@supplier.example", int ageDays = 0)
+    public static async Task<Guid> StoredAsync(IntakeHarness h, string? sender = "ap@supplier.example", int ageDays = 0, int storedMinutesAgo = 0)
     {
         var id = Guid.NewGuid();
         await IntakeHarness.ExecAsync(@"
 INSERT INTO intake.Messages (MessageId, TenantId, ProjectId, IntakeId, UidValidity, Uid, State, ContentSha256, SenderAddress, SenderDomain, SizeBytes, PayloadJson, StoredAt, CreatedAt)
-VALUES (@M, @T, @P, @I, 1, ABS(CHECKSUM(NEWID())), N'Stored', REPLICATE('a', 64), @S, N'supplier.example', 10, N'{""source"":""email"",""untrusted"":true}', SYSUTCDATETIME(), DATEADD(DAY, -@Age, SYSUTCDATETIME()));",
+VALUES (@M, @T, @P, @I, 1, ABS(CHECKSUM(NEWID())), N'Stored', REPLICATE('a', 64), @S, N'supplier.example', 10, N'{""source"":""email"",""untrusted"":true}', DATEADD(MINUTE, -@Stored, SYSUTCDATETIME()), DATEADD(DAY, -@Age, SYSUTCDATETIME()));",
             c =>
             {
                 c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = id;
@@ -31,9 +31,36 @@ VALUES (@M, @T, @P, @I, 1, ABS(CHECKSUM(NEWID())), N'Stored', REPLICATE('a', 64)
                 c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId;
                 c.Parameters.Add("@S", SqlDbType.NVarChar, 320).Value = (object?)sender ?? DBNull.Value;
                 c.Parameters.Add("@Age", SqlDbType.Int).Value = ageDays;
+                c.Parameters.Add("@Stored", SqlDbType.Int).Value = storedMinutesAgo;
             });
         return id;
     }
+
+    /// <summary>Points the harness intake at a new workflow of its project.</summary>
+    public static async Task<Guid> UseWorkflowAsync(IntakeHarness h)
+    {
+        var workflow = Guid.NewGuid();
+        await IntakeHarness.ExecAsync(@"
+INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy, ProjectId) VALUES (@W, @T, CONCAT(N'wf-', @W), @U, @P);
+UPDATE intake.Intakes SET TargetKind = N'Workflow', TargetQueueId = NULL, TargetWorkflowId = @W WHERE IntakeId = @I;", c =>
+        {
+            c.Parameters.Add("@W", SqlDbType.UniqueIdentifier).Value = workflow;
+            c.Parameters.Add("@T", SqlDbType.UniqueIdentifier).Value = h.TenantId;
+            c.Parameters.Add("@U", SqlDbType.UniqueIdentifier).Value = h.AuthorId;
+            c.Parameters.Add("@P", SqlDbType.UniqueIdentifier).Value = h.ProjectId;
+            c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId;
+        });
+        return workflow;
+    }
+
+    /// <summary>Clears a message's backoff (as if its NextDispatchAt had passed).</summary>
+    public static Task ResetBackoffAsync(Guid messageId) =>
+        IntakeHarness.ExecAsync("UPDATE intake.Messages SET NextDispatchAt = NULL WHERE MessageId = @M;", c => c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = messageId);
+
+    /// <summary>Reads a message's dispatch attempts and whether a backoff is pending ("attempts:deferred").</summary>
+    public static Task<string> BackoffAsync(Guid messageId) => IntakeHarness.ScalarAsync<string>(
+        "SELECT CONCAT(DispatchAttempts, N':', CASE WHEN NextDispatchAt > SYSUTCDATETIME() THEN N'deferred' ELSE N'due' END) FROM intake.Messages WHERE MessageId = @M;",
+        c => c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = messageId);
 
     /// <summary>Reads a message's state and reason.</summary>
     public static Task<string> StateAsync(Guid messageId) =>
@@ -44,8 +71,8 @@ VALUES (@M, @T, @P, @I, 1, ABS(CHECKSUM(NEWID())), N'Stored', REPLICATE('a', 64)
         IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM queues.QueueItems WHERE Reference = @R;", c => c.Parameters.Add("@R", SqlDbType.NVarChar, 400).Value = IntakeDispatcherService.Reference(messageId));
 
     /// <summary>The dispatcher over the real store.</summary>
-    public static IntakeDispatcherService Service(FakePermissions? permissions = null, FakeRunStarter? runs = null, IIntakeDispatchStore? store = null, RecordingAudit? audit = null) => new(
-        store ?? new SqlIntakeDispatchStore(() => IntakeHarness.ConnectionString), runs ?? new FakeRunStarter(), permissions ?? new FakePermissions(), audit ?? new RecordingAudit(), NullLogger<IntakeDispatcherService>.Instance);
+    public static IntakeDispatcherService Service(FakePermissions? permissions = null, FakeRunStarter? runs = null, IIntakeDispatchStore? store = null, RecordingAudit? audit = null, Microsoft.Extensions.Logging.ILogger<IntakeDispatcherService>? logger = null) => new(
+        store ?? new SqlIntakeDispatchStore(() => IntakeHarness.ConnectionString), runs ?? new FakeRunStarter(), permissions ?? new FakePermissions(), audit ?? new RecordingAudit(), logger ?? NullLogger<IntakeDispatcherService>.Instance);
 
     /// <summary>Runs one pass with a held lease.</summary>
     public static Task<int> PassAsync(this IntakeDispatcherService service) => service.DispatchOnceAsync(500, _ => Task.FromResult(true), CancellationToken.None);
@@ -59,19 +86,38 @@ internal sealed class FakePermissions : IIntakeServicePermission
     public Task<bool> HasAsync(Guid tenantId, string permissionCode, CancellationToken cancellationToken) => Task.FromResult(Allow);
 }
 
-/// <summary>A run starter that behaves like the idempotency reservation: one run per message.</summary>
+/// <summary>A run starter that behaves like the run row's unique index: one run per message. Tenants can be put "at quota" and messages made to fail.</summary>
 internal sealed class FakeRunStarter : IIntakeRunStarter
 {
     public ConcurrentDictionary<Guid, Guid> Runs { get; } = new();
 
+    public HashSet<Guid> TenantsAtQuota { get; } = new();
+
+    public HashSet<Guid> FailingMessages { get; } = new();
+
+    public ConcurrentQueue<Guid> Calls { get; } = new();
+
     public int Starts;
 
-    public Task<Guid> StartAsync(Guid tenantId, Guid workflowId, Guid messageId, string payloadJson, CancellationToken cancellationToken) =>
-        Task.FromResult(Runs.GetOrAdd(messageId, _ =>
+    public Task<Guid> StartAsync(Guid tenantId, Guid workflowId, Guid messageId, string payloadJson, Guid runId, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(messageId);
+        if (TenantsAtQuota.Contains(tenantId))
+        {
+            throw new IntakeDispatchWaitException(IntakeDispatcherService.RunQuotaWait);
+        }
+
+        if (FailingMessages.Contains(messageId))
+        {
+            throw new InvalidOperationException("transient start failure");
+        }
+
+        return Task.FromResult(Runs.GetOrAdd(messageId, _ =>
         {
             Interlocked.Increment(ref Starts);
-            return Guid.NewGuid();
+            return runId;
         }));
+    }
 }
 
 /// <summary>EI-C36, EI-C38, EI-C39: the dispatcher.</summary>
@@ -98,30 +144,136 @@ public sealed class IntakeDispatcherTests
         Assert.Equal(prior, await IntakeHarness.ScalarAsync<Guid>("SELECT QueueItemId FROM intake.Messages WHERE MessageId = @M;", c => c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = message));
     }
 
-    /// <summary>EI-C36: the run started but the bookkeeping was lost: the next pass finds the same run (no second start) and finishes Delivered.</summary>
+    /// <summary>EI-C36, EI-R02: the run started but the bookkeeping was lost: the pass does not throw, the message stays Stored with a backoff and one attempt counted; once the
+    /// backoff has passed the next pass finds the same run (no second start) and finishes Delivered.</summary>
     [Fact]
     public async Task CrashAfterRunStart_NoSecondRun()
     {
         var h = await IntakeHarness.SeedAsync();
-        var workflow = Guid.NewGuid();
-        await IntakeHarness.ExecAsync(@"
-INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy, ProjectId) VALUES (@W, @T, CONCAT(N'wf-', @W), @U, @P);
-UPDATE intake.Intakes SET TargetKind = N'Workflow', TargetQueueId = NULL, TargetWorkflowId = @W WHERE IntakeId = @I;", c =>
-        {
-            c.Parameters.Add("@W", SqlDbType.UniqueIdentifier).Value = workflow;
-            c.Parameters.Add("@T", SqlDbType.UniqueIdentifier).Value = h.TenantId;
-            c.Parameters.Add("@U", SqlDbType.UniqueIdentifier).Value = h.AuthorId;
-            c.Parameters.Add("@P", SqlDbType.UniqueIdentifier).Value = h.ProjectId;
-            c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId;
-        });
+        await Dispatch.UseWorkflowAsync(h);
         var message = await Dispatch.StoredAsync(h);
         var runs = new FakeRunStarter();
-        var losing = new LosingDeliveredStore(new SqlIntakeDispatchStore(() => IntakeHarness.ConnectionString));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Dispatch.Service(runs: runs, store: losing).PassAsync());
+        await Dispatch.Service(runs: runs, store: new LosingDeliveredStore(h.IntakeId)).PassAsync();
         Assert.Equal("Stored:", await Dispatch.StateAsync(message));
-        await Dispatch.Service(runs: runs).PassAsync();
+        Assert.Equal("1:deferred", await Dispatch.BackoffAsync(message));
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId)).PassAsync();
+        Assert.Equal("Stored:", await Dispatch.StateAsync(message));
+        await Dispatch.ResetBackoffAsync(message);
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId)).PassAsync();
         Assert.Equal("Delivered:", await Dispatch.StateAsync(message));
         Assert.Equal(1, runs.Starts);
+    }
+
+    /// <summary>QA-B1: 60 older Stored messages of a STOPPED intake and one of a Running intake: one pass of 50 delivers the Running intake's message (the stopped intake's
+    /// backlog is not listed, so it cannot fill the batch) and leaves the stopped intake's 60 Stored.</summary>
+    [Fact]
+    public async Task NonRunningBacklog_DoesNotStarveOthers()
+    {
+        await IntakeCleanup.StopAllAsync();
+        var stopped = await IntakeHarness.SeedAsync();
+        var backlog = new List<Guid>();
+        for (var i = 0; i < 60; i++)
+        {
+            backlog.Add(await Dispatch.StoredAsync(stopped, storedMinutesAgo: 60 + i));
+        }
+
+        await IntakeHarness.ExecAsync("UPDATE intake.Intakes SET Status = N'Stopped' WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = stopped.IntakeId);
+        var running = await IntakeHarness.SeedAsync();
+        var message = await Dispatch.StoredAsync(running);
+
+        var delivered = await Dispatch.Service().DispatchOnceAsync(50, _ => Task.FromResult(true), CancellationToken.None);
+
+        Assert.Equal(1, delivered);
+        Assert.Equal("Delivered:", await Dispatch.StateAsync(message));
+        Assert.Equal(60, await stopped.CountAsync(IntakeMessageStates.Stored));
+    }
+
+    /// <summary>EI-R02: tenant A is at its run quota (a normal state), tenant B is not: one pass delivers B's message; A's messages stay Stored, deferred WITHOUT an
+    /// attempt counted (a wait, not a failure), A's intake is not paused, and A's second and third messages are not even tried in that pass.</summary>
+    [Fact]
+    public async Task TenantAtRunQuota_OtherTenantStillDelivered()
+    {
+        var atQuota = await IntakeHarness.SeedAsync();
+        var other = await IntakeHarness.SeedAsync();
+        await Dispatch.UseWorkflowAsync(atQuota);
+        await Dispatch.UseWorkflowAsync(other);
+        var waiting = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            waiting.Add(await Dispatch.StoredAsync(atQuota, storedMinutesAgo: 10 + i));
+        }
+
+        var message = await Dispatch.StoredAsync(other);
+        var runs = new FakeRunStarter();
+        runs.TenantsAtQuota.Add(atQuota.TenantId);
+
+        await Dispatch.Service(runs: runs, store: new DelegatingDispatchStore(atQuota.IntakeId, other.IntakeId)).PassAsync();
+
+        Assert.Equal("Delivered:", await Dispatch.StateAsync(message));
+        foreach (var m in waiting)
+        {
+            Assert.Equal("Stored:", await Dispatch.StateAsync(m));
+            Assert.Equal("0:deferred", await Dispatch.BackoffAsync(m));
+        }
+
+        Assert.Equal(IntakeStatuses.Running, (await atQuota.IntakeAsync()).Status);
+        Assert.Single(runs.Calls, c => waiting.Contains(c));
+    }
+
+    /// <summary>EI-R02: one message's run start fails transiently (an exception that is not a dispatch refusal): the pass carries on and delivers the next message; the failed
+    /// one stays Stored with one attempt counted and a backoff, and its intake keeps running.</summary>
+    [Fact]
+    public async Task TransientFailure_MessageDeferred_PassContinues()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        await Dispatch.UseWorkflowAsync(h);
+        var failing = await Dispatch.StoredAsync(h, storedMinutesAgo: 5);
+        var next = await Dispatch.StoredAsync(h);
+        var runs = new FakeRunStarter();
+        runs.FailingMessages.Add(failing);
+        var audit = new RecordingAudit();
+
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId), audit: audit).PassAsync();
+
+        Assert.Equal("Delivered:", await Dispatch.StateAsync(next));
+        Assert.Equal("Stored:", await Dispatch.StateAsync(failing));
+        Assert.Equal("1:deferred", await Dispatch.BackoffAsync(failing));
+        Assert.Equal(IntakeStatuses.Running, (await h.IntakeAsync()).Status);
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Error && r.ReasonCode == IntakeDispatcherService.TransientFailure && (Guid?)r.Attributes["messageId"] == failing);
+    }
+
+    /// <summary>Security Low (review): intake.message.delivered Granted is written BEFORE delivery and names the queue item that is then created; a failed (required) write
+    /// delivers nothing and the message stays Stored.</summary>
+    [Fact]
+    public async Task DeliveredAudit_WrittenBeforeDelivery()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        var message = await Dispatch.StoredAsync(h);
+        await Dispatch.Service(store: new OneIntakeDispatchStore(h.IntakeId), audit: new RecordingAudit { FailRequired = true }).PassAsync();
+        Assert.Equal("Stored:", await Dispatch.StateAsync(message));
+        Assert.Equal(0, await Dispatch.ItemsAsync(message));
+
+        await Dispatch.ResetBackoffAsync(message);
+        var audit = new RecordingAudit();
+        await Dispatch.Service(store: new OneIntakeDispatchStore(h.IntakeId), audit: audit).PassAsync();
+        var item = await IntakeHarness.ScalarAsync<Guid>("SELECT QueueItemId FROM intake.Messages WHERE MessageId = @M;", c => c.Parameters.Add("@M", SqlDbType.UniqueIdentifier).Value = message);
+        var granted = Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.MessageDelivered && r.Outcome == IntakeAuditEvents.Granted);
+        Assert.Equal(item, (Guid?)granted.Attributes["queueItemId"]);
+    }
+
+    /// <summary>QA-M2: the workflow target was deleted: the message fails TARGET_GONE, the intake is paused and nothing is started.</summary>
+    [Fact]
+    public async Task TargetGone_FailsAndPauses()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        var workflow = await Dispatch.UseWorkflowAsync(h);
+        var message = await Dispatch.StoredAsync(h);
+        await IntakeHarness.ExecAsync("UPDATE registry.WorkflowDefinitions SET DeletedAt = SYSUTCDATETIME() WHERE WorkflowId = @W;", c => c.Parameters.Add("@W", SqlDbType.UniqueIdentifier).Value = workflow);
+        var runs = new FakeRunStarter();
+        await Dispatch.Service(runs: runs, store: new OneIntakeDispatchStore(h.IntakeId)).PassAsync();
+        Assert.Equal("Failed:" + IntakeReasonCodes.TargetGone, await Dispatch.StateAsync(message));
+        Assert.Equal(IntakeStatuses.Paused, (await h.IntakeAsync()).Status);
+        Assert.Empty(runs.Calls);
     }
 
     /// <summary>EI-C36: two dispatchers at once deliver each message exactly once.</summary>
@@ -191,21 +343,14 @@ UPDATE q SET ProjectId = @O FROM queues.WorkQueues q JOIN intake.Intakes i ON i.
     }
 
     /// <summary>A store that throws after the run started (bookkeeping lost).</summary>
-    private sealed class LosingDeliveredStore : IIntakeDispatchStore
+    private sealed class LosingDeliveredStore : DelegatingDispatchStore
     {
-        private readonly IIntakeDispatchStore _inner;
+        public LosingDeliveredStore(Guid intakeId)
+            : base(intakeId)
+        {
+        }
 
-        public LosingDeliveredStore(IIntakeDispatchStore inner) => _inner = inner;
-
-        public Task<IReadOnlyList<DispatchCandidate>> ListStoredAsync(int take, CancellationToken cancellationToken) => _inner.ListStoredAsync(take, cancellationToken);
-
-        public Task<DispatchTarget?> GetTargetAsync(Guid tenantId, Guid intakeId, CancellationToken cancellationToken) => _inner.GetTargetAsync(tenantId, intakeId, cancellationToken);
-
-        public Task<Guid?> DeliverToQueueAsync(Guid messageId, Guid queueId, string reference, string payloadJson, CancellationToken cancellationToken) => _inner.DeliverToQueueAsync(messageId, queueId, reference, payloadJson, cancellationToken);
-
-        public Task<bool> MarkDeliveredRunAsync(Guid messageId, Guid runId, CancellationToken cancellationToken) => throw new InvalidOperationException("crash after run start");
-
-        public Task MarkFailedAndPauseAsync(Guid messageId, Guid tenantId, Guid intakeId, string reason, CancellationToken cancellationToken) => _inner.MarkFailedAndPauseAsync(messageId, tenantId, intakeId, reason, cancellationToken);
+        public override Task<bool> MarkDeliveredRunAsync(Guid messageId, Guid runId, CancellationToken cancellationToken) => throw new InvalidOperationException("crash after run start");
     }
 }
 
@@ -368,6 +513,51 @@ INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @
         var list = await Service(new FakeCaller(h.TenantId, h.AuthorId, h.ProjectId)).ListMessagesAsync(h.ProjectId, h.IntakeId, null, 10, CancellationToken.None);
         Assert.Single(list);
         Assert.DoesNotContain(typeof(IntakeMessageView).GetProperties(), p => p.Name is "Subject" or "Body" or "BodyText" or "SenderAddress" or "FileName");
+    }
+
+    /// <summary>EI-R04: a details save writes connectors.mailbox-details.saved Granted (user caller, the Draft revision, protocol and host) BEFORE the write; a failed
+    /// required write saves nothing; invalid details and a connection without a Draft are audited Denied with the code.</summary>
+    [Fact]
+    public async Task MailboxDetailsSave_AuditedBeforeWrite_DeniedOnRefusal()
+    {
+        var (h, _) = await SeedAsync();
+        var caller = new FakeCaller(h.TenantId, h.AuthorId, h.ProjectId);
+        var audit = new RecordingAudit();
+        await Assert.ThrowsAsync<IntakeNotFoundException>(() => Service(caller, audit).PutDraftDetailsAsync(h.ConnectionId, new MailboxDetails("imap", "imap.example.test", 993, "implicitTls", null), CancellationToken.None));
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.MailboxDetailsSaved && r.Outcome == IntakeAuditEvents.Denied && r.ReasonCode == "NOT_FOUND" && r.UserActor);
+
+        var draft = await MailboxJobs.AddDraftAsync(h, "imap.first.example.test");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Service(caller, new RecordingAudit { FailRequired = true }).PutDraftDetailsAsync(h.ConnectionId, new MailboxDetails("imap", "imap.second.example.test", 993, "implicitTls", null), CancellationToken.None));
+        Assert.Equal("imap.first.example.test", (await new SqlIntakeApiStore(() => IntakeHarness.ConnectionString).GetDetailsAsync(h.TenantId, h.ConnectionId, draft, CancellationToken.None))!.Server);
+
+        await Service(caller, audit).PutDraftDetailsAsync(h.ConnectionId, new MailboxDetails("imap", "imap.second.example.test", 993, "implicitTls", null), CancellationToken.None);
+        var granted = Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.MailboxDetailsSaved && r.Outcome == IntakeAuditEvents.Granted);
+        Assert.Equal(draft, (Guid?)granted.Attributes["revisionId"]);
+        Assert.Equal("imap.second.example.test:993", granted.Attributes["host"]);
+        Assert.True(granted.UserActor);
+
+        await Assert.ThrowsAsync<IntakeValidationException>(() => Service(caller, audit).PutDraftDetailsAsync(h.ConnectionId, new MailboxDetails("imap", "imap.second.example.test", 993, "plaintext", null), CancellationToken.None));
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.MailboxDetailsSaved && r.Outcome == IntakeAuditEvents.Denied && r.ReasonCode is not null && r.ReasonCode != "NOT_FOUND");
+    }
+
+    /// <summary>EI-R04: a Test or Discover request writes connectors.test.requested (kind MailboxTest / MailboxDiscover, the job id as testId, the revision and its state)
+    /// Granted BEFORE the job row; a failed required write creates no job; an unknown kind is audited Denied KIND_INVALID.</summary>
+    [Fact]
+    public async Task MailboxJobRequest_AuditedBeforeInsert()
+    {
+        var (h, _) = await SeedAsync();
+        var caller = new FakeCaller(h.TenantId, h.AuthorId, h.ProjectId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Service(caller, new RecordingAudit { FailRequired = true }).RequestJobAsync(h.ConnectionId, "test", CancellationToken.None));
+        Assert.Equal(0, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.MailboxJobs WHERE ConnectionId = @C;", c => c.Parameters.Add("@C", SqlDbType.UniqueIdentifier).Value = h.ConnectionId));
+
+        var audit = new RecordingAudit();
+        var job = await Service(caller, audit).RequestJobAsync(h.ConnectionId, "discover", CancellationToken.None);
+        var granted = Assert.Single(audit.Records, r => r.EventType == IntakeAuditEvents.TestRequested && r.Outcome == IntakeAuditEvents.Granted);
+        Assert.Equal(("MailboxDiscover", "Active", job.JobId), ((string?)granted.Attributes["kind"], (string?)granted.Attributes["revisionState"], (Guid?)granted.Attributes["testId"]));
+        Assert.True(granted.UserActor);
+
+        await Assert.ThrowsAsync<IntakeValidationException>(() => Service(caller, audit).RequestJobAsync(h.ConnectionId, "purge", CancellationToken.None));
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.TestRequested && r.Outcome == IntakeAuditEvents.Denied && r.ReasonCode == "KIND_INVALID");
     }
 }
 

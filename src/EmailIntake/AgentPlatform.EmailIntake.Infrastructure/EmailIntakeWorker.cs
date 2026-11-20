@@ -99,23 +99,32 @@ public sealed class EmailIntakeWorker
 /// <summary>Drives the intake worker in the Runner.</summary>
 public sealed class EmailIntakeHostedService : BackgroundService
 {
+    private static readonly TimeSpan ArtifactHousekeepingInterval = TimeSpan.FromHours(1);
+
     private readonly EmailIntakeWorker _worker;
     private readonly EmailIntakeOptions _options;
     private readonly ILogger<EmailIntakeHostedService> _logger;
+    private readonly IntakeArtifactHousekeeping? _artifacts;
+    private readonly TimeProvider _time;
+    private DateTime _lastArtifactHousekeeping = DateTime.MinValue;
 
     /// <summary>Creates the service.</summary>
     /// <param name="worker">The worker.</param>
     /// <param name="options">The options.</param>
     /// <param name="logger">The logger.</param>
-    public EmailIntakeHostedService(EmailIntakeWorker worker, IOptions<EmailIntakeOptions> options, ILogger<EmailIntakeHostedService> logger)
+    /// <param name="artifacts">Expires unreferenced intake attachments hourly (EI-R09); null on a host that does not register it.</param>
+    /// <param name="time">The clock (system when null).</param>
+    public EmailIntakeHostedService(EmailIntakeWorker worker, IOptions<EmailIntakeOptions> options, ILogger<EmailIntakeHostedService> logger, IntakeArtifactHousekeeping? artifacts = null, TimeProvider? time = null)
     {
         _worker = worker;
         _options = options.Value;
         _logger = logger;
+        _artifacts = artifacts;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: when enabled, loop: run once (a failure is logged by type and the loop continues), then wait one tick (at least 5 s).</remarks>
+    /// <remarks>Steps: when enabled, loop: run once (a failure is logged by type and the loop continues); hourly, expire unreferenced intake attachments (EI-R09); then wait one tick (at least 5 s).</remarks>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!_options.Enabled)
@@ -130,6 +139,16 @@ public sealed class EmailIntakeHostedService : BackgroundService
             try
             {
                 await _worker.RunOnceAsync(stoppingToken).ConfigureAwait(false);
+                var now = _time.GetUtcNow().UtcDateTime;
+                if (_artifacts is not null && now - _lastArtifactHousekeeping > ArtifactHousekeepingInterval)
+                {
+                    _lastArtifactHousekeeping = now;
+                    var expired = await _artifacts.ExpireUnreferencedAsync(now, stoppingToken).ConfigureAwait(false);
+                    if (expired > 0)
+                    {
+                        _logger.LogInformation("Intake housekeeping expired {Count} unreferenced attachment artifact(s) older than 24 hours.", expired);
+                    }
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -166,6 +185,7 @@ public sealed class EmailIntakeOptionsValidator : IValidateOptions<EmailIntakeOp
     /// Steps:
     /// 1. Outside exactly "Development": a configured PinnedSpkiSha256 or AllowLoopback fails validation (the host does not start).
     /// 2. A pin must be 64 hex characters; limits must be positive; the cycle budget at most 600 s.
+    /// 3. Outside Development: Graph:BaseUrl and Graph:AuthorityUrl must be https://graph.microsoft.com and https://login.microsoftonline.com (EI-R05).
     /// </remarks>
     public ValidateOptionsResult Validate(string? name, EmailIntakeOptions options)
     {
@@ -187,6 +207,38 @@ public sealed class EmailIntakeOptionsValidator : IValidateOptions<EmailIntakeOp
             failures.Add("EmailIntake limits must be positive and CycleBudgetSeconds between 30 and 600.");
         }
 
+        // EI-R05: the Graph client secret goes to the authority and the token to the Graph base; neither host is decided per tenant, so outside Development both are
+        // pinned to Microsoft's public endpoints (https, port 443). Tests point them at a loopback stub in Development only.
+        if (!development)
+        {
+            if (!IsPinned(options.Graph.BaseUrl, GraphHost))
+            {
+                failures.Add("EmailIntake:Graph:BaseUrl must be https://" + GraphHost + " outside Development.");
+            }
+
+            if (!IsPinned(options.Graph.AuthorityUrl, AuthorityHost))
+            {
+                failures.Add("EmailIntake:Graph:AuthorityUrl must be https://" + AuthorityHost + " outside Development.");
+            }
+        }
+
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
+
+    /// <summary>The only Graph host outside Development (EI-R05).</summary>
+    public const string GraphHost = "graph.microsoft.com";
+
+    /// <summary>The only token authority host outside Development (EI-R05).</summary>
+    public const string AuthorityHost = "login.microsoftonline.com";
+
+    /// <summary>True when the URL is https on port 443 to exactly the host, with no user info.</summary>
+    /// <param name="url">The configured URL.</param>
+    /// <param name="host">The required host.</param>
+    /// <returns>True when pinned.</returns>
+    private static bool IsPinned(string? url, string host) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.Port == 443
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase);
 }

@@ -50,22 +50,26 @@ internal static class Mailbox
 [Collection("GreenMailMailbox")]
 public sealed class ExactlyOnceTests
 {
-    /// <summary>EI-C34: two Runners on the same intake (both believing they hold the lease) store each of 30 messages exactly once.</summary>
+    /// <summary>EI-C34, QA-L1: two Runners on the same intake (both believing they hold the lease), released together by a barrier at their first lease check, store each
+    /// of 30 messages exactly once, with exactly 30 artifacts written (no attempt wrote an attachment for a message the other one stored).</summary>
     [ImapFact]
     public async Task TwoRunners_OneItemPerMessage()
     {
         Mailbox.Reset(Enumerable.Range(1, 30).Select(i => Mailbox.Invoice(i)).ToArray());
         var harness = await IntakeHarness.SeedAsync();
-        var a = harness.RunAsync();
-        var b = harness.RunAsync();
+        var gate = new AsyncGate(2);
+        var a = harness.RunAsync(GatedOnce(gate));
+        var b = harness.RunAsync(GatedOnce(gate));
         await Task.WhenAll(a, b);
         await harness.RunAsync();
         Assert.Equal(30, await harness.CountAsync(IntakeMessageStates.Stored));
         Assert.Equal(30, await harness.CountAsync());
         Assert.Equal(30, harness.Artifacts.Stored.Values.Select(v => v.MessageId).Distinct().Count());
+        Assert.Equal(30, harness.Artifacts.Stored.Count);
     }
 
-    /// <summary>EI-C30, EI-C34: a Runner killed mid-cycle (claimed, nothing committed) is followed by a restart that stores each message once.</summary>
+    /// <summary>EI-C30, EI-C34, QA-L2: a Runner killed mid-cycle (claimed, nothing committed) is followed by a restart that stores each message once; exactly ONE orphan
+    /// artifact (the crashed attempt's attachment, unreferenced, purged after 24 h by EI-R09) exists.</summary>
     [ImapFact]
     public async Task KillMidCycle_RestartCreatesNoDuplicate()
     {
@@ -81,18 +85,31 @@ public sealed class ExactlyOnceTests
         await harness.RunAsync();
         Assert.Equal(3, await harness.CountAsync(IntakeMessageStates.Stored));
         Assert.Equal(3, await harness.CountAsync());
+        Assert.Equal((4, 3, 1), await Orphans.CountAsync(harness));
     }
 
-    /// <summary>EI-C34: the lease lost after the first message: nothing more is committed or marked; the next holder finishes without duplicates.</summary>
+    /// <summary>EI-C34, QA-L3: the lease lost after the first message: nothing more is committed or marked and NO artifact is written after the loss; the next holder
+    /// finishes without duplicates.</summary>
     [ImapFact]
     public async Task LeaseLossMidCycle_NoDuplicate()
     {
         Mailbox.Reset(Mailbox.Invoice(1), Mailbox.Invoice(2), Mailbox.Invoice(3));
         var harness = await IntakeHarness.SeedAsync();
         var checks = 0;
-        var (code, counts) = await harness.RunAsync(_ => Task.FromResult(Interlocked.Increment(ref checks) <= 4));
+        var artifactsAtLoss = -1;
+        var (code, counts) = await harness.RunAsync(_ =>
+        {
+            var held = Interlocked.Increment(ref checks) <= 4;
+            if (!held && artifactsAtLoss < 0)
+            {
+                artifactsAtLoss = harness.Artifacts.Stored.Count;
+            }
+
+            return Task.FromResult(held);
+        });
         Assert.Equal("LEASE_LOST", code);
         Assert.True(counts.Stored < 3);
+        Assert.Equal(artifactsAtLoss, harness.Artifacts.Stored.Count);
         Assert.Equal(1, harness.Credentials.Revoked);
         await IntakeHarness.ExecAsync("UPDATE intake.Messages SET ClaimedAt = DATEADD(MINUTE, -6, ClaimedAt) WHERE IntakeId = @I AND State = N'Claimed';", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
         await harness.RunAsync();
@@ -116,6 +133,95 @@ public sealed class ExactlyOnceTests
         using var raw = new RawImap(GreenMailServer.User, GreenMailServer.MarkerPassword);
         Assert.Equal(5, raw.Flags("INBOX").Count(l => l.Contains(IntakeKeywords.Processed, StringComparison.Ordinal)));
     }
+
+    /// <summary>EI-C32, QA-H3 (Keyword mode): the commit succeeds, then the process dies before the server mark (the store goes dead and the cycle is cancelled). The restart
+    /// marks the message once: one Stored row, ServerMarkedAt set, the keyword on the server, and no second artifact.</summary>
+    [ImapFact]
+    public async Task CrashAfterCommitBeforeMark_RestartMarksOnceNoDuplicate()
+    {
+        Mailbox.Reset(Mailbox.Invoice(1));
+        var harness = await IntakeHarness.SeedAsync();
+        await CrashAfterCommitAsync(harness);
+        using (var raw = new RawImap(GreenMailServer.User, GreenMailServer.MarkerPassword))
+        {
+            Assert.DoesNotContain(IntakeKeywords.Processed, string.Join(" ", raw.Flags("INBOX")), StringComparison.Ordinal);
+        }
+
+        var (code, _) = await harness.RunAsync();
+
+        Assert.Equal("OK", code);
+        Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
+        Assert.Equal(1, await harness.CountAsync());
+        Assert.Equal(1, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.Messages WHERE IntakeId = @I AND ServerMarkedAt IS NOT NULL;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+        Assert.Single(harness.Artifacts.Stored);
+        using var after = new RawImap(GreenMailServer.User, GreenMailServer.MarkerPassword);
+        Assert.Equal(1, after.Flags("INBOX").Count(l => l.Contains(IntakeKeywords.Processed, StringComparison.Ordinal)));
+    }
+
+    /// <summary>EI-C32, QA-H3 (Move mode): the same crash; the restart moves the message to the processed folder once (INBOX empty, one message there) and records
+    /// ServerMarkedAt; one Stored row, one artifact.</summary>
+    [ImapFact]
+    public async Task CrashAfterCommitBeforeMark_MoveMode_RestartMovesOnce()
+    {
+        Mailbox.Reset(Mailbox.Invoice(1));
+        var harness = await IntakeHarness.SeedAsync(IntakeProcessedActions.Move);
+        await CrashAfterCommitAsync(harness);
+        using (var raw = new RawImap(GreenMailServer.User, GreenMailServer.MarkerPassword))
+        {
+            Assert.Equal((1, 0), (raw.Count("INBOX"), raw.Count("Processed")));
+        }
+
+        var (code, _) = await harness.RunAsync();
+
+        Assert.Equal("OK", code);
+        Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
+        Assert.Equal(1, await harness.CountAsync());
+        Assert.Equal(1, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.Messages WHERE IntakeId = @I AND ServerMarkedAt IS NOT NULL;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+        Assert.Single(harness.Artifacts.Stored);
+        using var after = new RawImap(GreenMailServer.User, GreenMailServer.MarkerPassword);
+        Assert.Equal((0, 1), (after.Count("INBOX"), after.Count("Processed")));
+    }
+
+    /// <summary>A lease check that waits at the gate on its first call (per runner), then always holds.</summary>
+    internal static Func<CancellationToken, Task<bool>> GatedOnce(AsyncGate gate)
+    {
+        var first = 1;
+        return async _ =>
+        {
+            if (Interlocked.Exchange(ref first, 0) == 1)
+            {
+                await gate.ArriveAsync();
+            }
+
+            return true;
+        };
+    }
+
+    /// <summary>Runs a cycle whose store dies right after the first successful commit and whose token is cancelled then (the process "dies" before the server mark).</summary>
+    private static async Task CrashAfterCommitAsync(IntakeHarness harness)
+    {
+        using var cancel = new CancellationTokenSource();
+        var dying = new DieAfterCommitStore(new SqlIntakeMessageStore(() => IntakeHarness.ConnectionString), cancel);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await harness.Cycle(messages: dying).RunCycleAsync(await harness.IntakeAsync(), _ => Task.FromResult(true), cancel.Token));
+        Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
+        Assert.Equal(0, await IntakeHarness.ScalarAsync<int>("SELECT COUNT(*) FROM intake.Messages WHERE IntakeId = @I AND ServerMarkedAt IS NOT NULL;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+    }
+}
+
+/// <summary>Counts a harness's artifacts: written, referenced by an attachment row, and orphaned (written but unreferenced).</summary>
+internal static class Orphans
+{
+    /// <summary>(written, referenced, orphans) for the harness's in-memory artifact writer.</summary>
+    public static async Task<(int Written, int Referenced, int Orphans)> CountAsync(IntakeHarness harness)
+    {
+        var referenced = await IntakeHarness.ScalarAsync<string>(
+            "SELECT ISNULL(STRING_AGG(CONVERT(NVARCHAR(36), a.ArtifactId), N','), N'') FROM intake.MessageAttachments a JOIN intake.Messages m ON m.MessageId = a.MessageId WHERE m.IntakeId = @I;",
+            c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
+        var ids = referenced.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Guid.Parse).ToHashSet();
+        var written = harness.Artifacts.Stored.Keys.ToList();
+        return (written.Count, written.Count(ids.Contains), written.Count(id => !ids.Contains(id)));
+    }
 }
 
 /// <summary>EI-C29: the claim store.</summary>
@@ -134,6 +240,24 @@ public sealed class IntakeMessageStoreTests
         Assert.Equal(ClaimKind.Claimed, first.Kind);
         Assert.Equal(ClaimKind.Busy, second.Kind);
         Assert.Equal(first.MessageId, second.MessageId);
+    }
+
+    /// <summary>EI-C29, QA-M3: two claims of the same PROVIDER id (the Graph identity, UX_IntakeMessages_Provider): the second sees Busy and gets the same row; another
+    /// provider id gets its own row.</summary>
+    [Fact]
+    public async Task DuplicateClaim_ProviderId_SecondLoses()
+    {
+        var harness = await IntakeHarness.SeedAsync();
+        var store = new SqlIntakeMessageStore(() => IntakeHarness.ConnectionString);
+        var key = new IntakeMessageKey(harness.TenantId, harness.ProjectId, harness.IntakeId, 0, 0, "AAMkAG-provider-" + Guid.NewGuid().ToString("N"));
+        var first = await store.ClaimAsync(key, Guid.NewGuid(), CancellationToken.None);
+        var second = await store.ClaimAsync(key, Guid.NewGuid(), CancellationToken.None);
+        var other = await store.ClaimAsync(key with { ProviderMessageId = key.ProviderMessageId + "-b" }, Guid.NewGuid(), CancellationToken.None);
+        Assert.Equal(ClaimKind.Claimed, first.Kind);
+        Assert.Equal(ClaimKind.Busy, second.Kind);
+        Assert.Equal(first.MessageId, second.MessageId);
+        Assert.Equal(ClaimKind.Claimed, other.Kind);
+        Assert.NotEqual(first.MessageId, other.MessageId);
     }
 
     /// <summary>EI-C29: a transition with a stale token moves nothing; after a takeover only the new token works.</summary>
@@ -161,7 +285,8 @@ public sealed class IntakeMessageStoreTests
 [Collection("GreenMailMailbox")]
 public sealed class IntakeCycleTests
 {
-    /// <summary>EI-C30: a crash between claim and commit leaves nothing committed; the takeover processes the message once.</summary>
+    /// <summary>EI-C30, QA-L2: a crash between claim and commit leaves nothing committed; the takeover processes the message once; exactly one orphan artifact (the
+    /// crashed attempt's) and one referenced.</summary>
     [ImapFact]
     public async Task CrashBeforeCommit_ReprocessedOnce()
     {
@@ -173,6 +298,7 @@ public sealed class IntakeCycleTests
         await harness.RunAsync();
         Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
         Assert.Equal(1, await harness.CountAsync());
+        Assert.Equal((2, 1, 1), await Orphans.CountAsync(harness));
     }
 
     /// <summary>EI-C30: the lease lost exactly at commit time: the row stays Claimed, no audit "accepted" is written, nothing is marked.</summary>
@@ -266,6 +392,23 @@ public sealed class AttachmentIntakeTests
         Assert.Contains(AttachmentRefusalCodes.TypeNotAllowed, payload, StringComparison.Ordinal);
     }
 
+    /// <summary>EI-C22, QA-M1: an intake whose AllowedKinds is "pdf": the PDF is stored, the PNG of the same message is refused TYPE_NOT_ALLOWED (in the payload and the
+    /// audit) and never written to the artifact store; the message is still Stored.</summary>
+    [ImapFact]
+    public async Task IntakeAllowList_PdfOnly_PngRefused()
+    {
+        Mailbox.Reset(MailMessages.Mixed("ap@supplier.example", "Invoice and scan", "x", new[] { ("invoice.pdf", "application/pdf", Mailbox.Pdf(1)), ("scan.png", "image/png", AttachmentClassifierTests.Png) }));
+        var harness = await IntakeHarness.SeedAsync();
+        await IntakeHarness.ExecAsync("UPDATE intake.Intakes SET AllowedKinds = N'pdf' WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
+        await harness.RunAsync();
+        Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
+        var stored = Assert.Single(harness.Artifacts.Stored.Values);
+        Assert.Equal("application/pdf", stored.ContentType);
+        var payload = await IntakeHarness.ScalarAsync<string>("SELECT PayloadJson FROM intake.Messages WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
+        Assert.Contains(AttachmentRefusalCodes.TypeNotAllowed, payload, StringComparison.Ordinal);
+        Assert.Contains(harness.Audit.Records, r => r.EventType == IntakeAuditEvents.AttachmentRefused && r.ReasonCode == AttachmentRefusalCodes.TypeNotAllowed && (string?)r.Attributes["extension"] == "png");
+    }
+
     /// <summary>EI-C18 (message level): a message larger than MaxMessageBytes is refused without download and marked $SwyftRefused.</summary>
     [ImapFact]
     public async Task OversizeMessage_RefusedAndMarked()
@@ -314,17 +457,23 @@ public sealed class IntakeDeduplicatorTests
 [Collection("GreenMailMailbox")]
 public sealed class PoisonMessageTests
 {
-    /// <summary>EI-C35: a message that crashes the parser is retried, then Refused POISON after three attempts and marked; other messages flow meanwhile.</summary>
+    /// <summary>EI-C35, QA-L4: a message that crashes the parser is retried: after cycle 3 it is still Claimed (released, three attempts), after cycle 4 it is Refused POISON
+    /// and marked; the other message was Stored in the first cycle.</summary>
     [ImapFact]
     public async Task ParserCrashMessage_SkippedAfterThreeAttempts_OthersFlow()
     {
         Mailbox.Reset(MailMessages.Mixed("x@supplier.example", "CRASH-ME", "x", Array.Empty<(string, string, byte[])>()), Mailbox.Invoice(2));
         var harness = await IntakeHarness.SeedAsync();
         harness.Parser = new CrashingParser(new MimeKitMailParser());
-        for (var i = 0; i < 5; i++)
-        {
-            await harness.RunAsync();
-        }
+        var poisonState = () => IntakeHarness.ScalarAsync<string>(
+            "SELECT CONCAT(State, N':', Attempts) FROM intake.Messages WHERE IntakeId = @I AND State <> N'Stored';", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
+        await harness.RunAsync();
+        Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
+        await harness.RunAsync();
+        await harness.RunAsync();
+        Assert.Equal("Claimed:3", await poisonState());
+        await harness.RunAsync();
+        Assert.Equal("Refused:4", await poisonState());
 
         Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
         var reason = await IntakeHarness.ScalarAsync<string>("SELECT ReasonCode FROM intake.Messages WHERE IntakeId = @I AND State = N'Refused';", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId);
@@ -395,7 +544,8 @@ public sealed class IntakeLifecycleCycleTests
 [Collection("GreenMailMailbox")]
 public sealed class IntakeRateLimitTests
 {
-    /// <summary>EI-C41: over the tenant's messages per minute, the rest stay on the server unclaimed (no loss), with one coalesced audit.</summary>
+    /// <summary>EI-C41, QA-M4: over the tenant's messages per minute (a frozen clock, so the minute cannot roll over mid-test), the rest stay on the server unclaimed (no
+    /// loss), with one coalesced audit.</summary>
     [ImapFact]
     public async Task OverTenantLimit_LeavesMessagesOnServer()
     {
@@ -403,7 +553,7 @@ public sealed class IntakeRateLimitTests
         var harness = await IntakeHarness.SeedAsync();
         var options = IntakeHarness.Options();
         options.TenantMessagesPerMinute = 2;
-        harness.RateLimiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, options);
+        harness.RateLimiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, options, new FrozenTimeProvider(MidMinute()));
         var (code, _) = await harness.RunAsync(cycle: harness.Cycle(options));
         Assert.Equal("RATE_LIMITED", code);
         Assert.Equal(2, await harness.CountAsync());
@@ -412,12 +562,14 @@ public sealed class IntakeRateLimitTests
         Assert.Single(harness.Audit.Records, r => r.EventType == IntakeAuditEvents.RateLimited);
     }
 
-    /// <summary>EI-C41: the limit is shared across intakes of the same tenant (SQL counters), and another tenant is unaffected.</summary>
+    /// <summary>EI-C41, QA-M4: the limit is shared across intakes of the same tenant (SQL counters, a frozen clock), another tenant is unaffected, and the next minute
+    /// (the clock moved by the test, not by the wall) grants again.</summary>
     [Fact]
     public async Task LimitShared_AcrossIntakesOfTenant()
     {
+        var clock = new FrozenTimeProvider(MidMinute());
         var options = new EmailIntakeOptions { TenantMessagesPerMinute = 3 };
-        var limiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, options);
+        var limiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, options, clock);
         var tenant = Guid.NewGuid();
         var granted = 0;
         for (var i = 0; i < 5; i++)
@@ -427,10 +579,72 @@ public sealed class IntakeRateLimitTests
 
         Assert.Equal(3, granted);
         Assert.True(await limiter.TryConsumeAsync(Guid.NewGuid(), 10, CancellationToken.None));
-        var bytesLimiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, new EmailIntakeOptions { TenantBytesPerHour = 100 });
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(await limiter.TryConsumeAsync(tenant, 10, CancellationToken.None));
+        var bytesLimiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, new EmailIntakeOptions { TenantBytesPerHour = 100 }, new FrozenTimeProvider(MidMinute()));
         var other = Guid.NewGuid();
         Assert.True(await bytesLimiter.TryConsumeAsync(other, 60, CancellationToken.None));
         Assert.False(await bytesLimiter.TryConsumeAsync(other, 60, CancellationToken.None));
+    }
+
+    /// <summary>EI-C41, EI-R07: two cycles over the tenant limit within one window write ONE intake.rate-limited row through the REAL intake audit writer and the platform's
+    /// coalescing writer (the second occurrence is counted for the window summary, not written).</summary>
+    [ImapFact]
+    public async Task CoalescedAudit()
+    {
+        Mailbox.Reset(Mailbox.Invoice(1), Mailbox.Invoice(2), Mailbox.Invoice(3));
+        var harness = await IntakeHarness.SeedAsync();
+        var clock = new FrozenTimeProvider(MidMinute());
+        var options = IntakeHarness.Options();
+        options.TenantMessagesPerMinute = 1;
+        harness.RateLimiter = new SqlIntakeRateLimiter(() => IntakeHarness.ConnectionString, options, clock);
+        var written = new CapturingAuditWriter();
+        var coalescing = new AgentPlatform.Audit.Application.AuditCoalescingWriter(
+            written, new AgentPlatform.Audit.Application.AuditOptions { CoalesceWindowSeconds = 600 }, clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentPlatform.Audit.Application.AuditCoalescingWriter>.Instance, new FixedCallerContext());
+        var audit = new IntakeAuditWriter(
+            written, new AgentPlatform.Audit.Application.AuditCallerContextBuilder(new AgentPlatform.Audit.Application.AuditServiceInfo("test", 1, "email-intake-tests", "1")), "agent-runner",
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<IntakeAuditWriter>.Instance, coalescing);
+
+        var (first, _) = await harness.RunAsync(cycle: harness.Cycle(options, audit: audit));
+        var (second, _) = await harness.RunAsync(cycle: harness.Cycle(options, audit: audit));
+
+        Assert.Equal(("RATE_LIMITED", "RATE_LIMITED"), (first, second));
+        Assert.Single(written.Events, e => e.EventType == IntakeAuditEvents.RateLimited);
+    }
+
+    /// <summary>The middle of the current minute (a frozen clock never crosses a minute or hour boundary by itself).</summary>
+    private static DateTimeOffset MidMinute()
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new DateTimeOffset(now.Year, now.Month, now.Day, now.Hour, now.Minute, 30, TimeSpan.Zero);
+    }
+
+    /// <summary>Captures appended platform audit events.</summary>
+    private sealed class CapturingAuditWriter : AgentPlatform.Audit.Application.IAuditWriter
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<AgentPlatform.Audit.Domain.AuditEvent> Events { get; } = new();
+
+        public Task AppendAsync(AgentPlatform.Audit.Domain.AuditEvent auditEvent, CancellationToken cancellationToken = default)
+        {
+            Events.Enqueue(auditEvent);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>A fixed ambient caller context.</summary>
+    private sealed class FixedCallerContext : AgentPlatform.Audit.Application.IAuditCallerContextAccessor
+    {
+        public AgentPlatform.Audit.Domain.AuditCallerContext Current { get; } = new();
+
+        public IDisposable Use(AgentPlatform.Audit.Domain.AuditCallerContext context) => new Nothing();
+
+        private sealed class Nothing : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
     }
 }
 
@@ -451,8 +665,8 @@ public sealed class IntakeSinkTests
         await harness.RunAsync(cycle: harness.Cycle(artifacts: store.Writer));
         Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Stored));
 
-        // The stored message goes on to the queue (the dispatcher over its real store), so the queue item is a sink too.
-        await Dispatch.Service(store: new OneIntakeDispatchStore(harness.IntakeId)).PassAsync();
+        // The stored message goes on to the queue (the dispatcher over its real store, logging into the same capturing provider: QA-L5), so the queue item is a sink too.
+        await Dispatch.Service(store: new OneIntakeDispatchStore(harness.IntakeId), logger: harness.LoggerFor<IntakeDispatcherService>()).PassAsync();
         Assert.Equal(1, await harness.CountAsync(IntakeMessageStates.Delivered));
         var logs = string.Join("\n", harness.Logs.Lines);
         var audit = string.Join("\n", harness.Audit.Records.Select(r => r.EventType + " " + r.ReasonCode + " " + string.Join(",", r.Attributes.Select(a => a.Key + "=" + a.Value))));
@@ -541,6 +755,64 @@ internal sealed class CrashingMessageStore : IIntakeMessageStore
         }
 
         return Alive(() => _inner.CommitStoredAsync(commit, leaseStillHeld, writeAuditBeforeCommit, cancellationToken));
+    }
+
+    public Task<bool> SettleAsync(Guid messageId, Guid claimToken, Guid intakeId, long uid, string state, string reason, string? contentSha256, string? senderDomain, long sizeBytes, DateTimeOffset? receivedAt, CancellationToken cancellationToken) =>
+        Alive(() => _inner.SettleAsync(messageId, claimToken, intakeId, uid, state, reason, contentSha256, senderDomain, sizeBytes, receivedAt, cancellationToken));
+
+    public Task ReleaseClaimAsync(Guid messageId, Guid claimToken, CancellationToken cancellationToken) => Alive(async () =>
+    {
+        await _inner.ReleaseClaimAsync(messageId, claimToken, cancellationToken).ConfigureAwait(false);
+        return true;
+    });
+
+    public Task AbandonClaimAsync(Guid messageId, Guid claimToken, CancellationToken cancellationToken) => Alive(async () =>
+    {
+        await _inner.AbandonClaimAsync(messageId, claimToken, cancellationToken).ConfigureAwait(false);
+        return true;
+    });
+
+    public Task MarkServerDoneAsync(Guid messageId, CancellationToken cancellationToken) => Alive(async () =>
+    {
+        await _inner.MarkServerDoneAsync(messageId, cancellationToken).ConfigureAwait(false);
+        return true;
+    });
+
+    public Task<IReadOnlyList<UnmarkedMessage>> ListUnmarkedAsync(Guid intakeId, long uidValidity, int take, CancellationToken cancellationToken) => Alive(() => _inner.ListUnmarkedAsync(intakeId, uidValidity, take, cancellationToken));
+
+    private Task<T> Alive<T>(Func<Task<T>> call) => _dead ? Task.FromException<T>(new SimulatedCrashException()) : call();
+}
+
+/// <summary>A message store whose first successful commit is followed at once by a "process death": the cycle's token is cancelled (so the server mark is never sent) and
+/// every later call throws (so nothing more is recorded).</summary>
+internal sealed class DieAfterCommitStore : IIntakeMessageStore
+{
+    private readonly IIntakeMessageStore _inner;
+    private readonly CancellationTokenSource _process;
+    private volatile bool _dead;
+
+    public DieAfterCommitStore(IIntakeMessageStore inner, CancellationTokenSource process)
+    {
+        _inner = inner;
+        _process = process;
+    }
+
+    public Task<ClaimResult> ClaimAsync(IntakeMessageKey key, Guid claimToken, CancellationToken cancellationToken) => Alive(() => _inner.ClaimAsync(key, claimToken, cancellationToken));
+
+    public Task<bool> HasStoredContentAsync(Guid intakeId, string contentSha256, Guid excludingMessageId, CancellationToken cancellationToken) => Alive(() => _inner.HasStoredContentAsync(intakeId, contentSha256, excludingMessageId, cancellationToken));
+
+    public Task<bool> HasMessageIdHeaderAsync(Guid intakeId, string messageIdHeaderSha256, Guid excludingMessageId, CancellationToken cancellationToken) => Alive(() => _inner.HasMessageIdHeaderAsync(intakeId, messageIdHeaderSha256, excludingMessageId, cancellationToken));
+
+    public async Task<bool> CommitStoredAsync(StoredCommit commit, Func<CancellationToken, Task<bool>> leaseStillHeld, Func<CancellationToken, Task> writeAuditBeforeCommit, CancellationToken cancellationToken)
+    {
+        var committed = await Alive(() => _inner.CommitStoredAsync(commit, leaseStillHeld, writeAuditBeforeCommit, cancellationToken));
+        if (committed)
+        {
+            _dead = true;
+            _process.Cancel();
+        }
+
+        return committed;
     }
 
     public Task<bool> SettleAsync(Guid messageId, Guid claimToken, Guid intakeId, long uid, string state, string reason, string? contentSha256, string? senderDomain, long sizeBytes, DateTimeOffset? receivedAt, CancellationToken cancellationToken) =>
