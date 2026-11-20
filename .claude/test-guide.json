@@ -550,6 +550,25 @@
         "4. Secure text: a type_into tool with a fixed credential scope types only on the connection start host; on any other host the step is refused and audited. Traces download for Admins only."
       ],
       "expect": "Browser steps run in an isolated session per run, outbound traffic goes only to listed hosts, secrets are typed only on the start host (until the allowed-hosts adapter lands), and evidence lands in the run artifacts. Known open follow-up: N5 (threat model R8)."
+    },
+    {
+      "id": "queue-consumer",
+      "area": "Queues",
+      "status": "branch feat/queue-consumer",
+      "since": "a18c8c87",
+      "title": "Queue trigger: one workflow run per queue item, outcome written back to the item",
+      "where": "Worktree C:wtqueue (branch feat/queue-consumer); Console Release > Environments > workflow > Triggers; Execution > Runs > Queues; Help > Queues",
+      "as": "A user with the workflow author and queue-management permissions in a project that has a promoted workflow",
+      "steps": [
+        "1. Create a queue in the workflow's project (Runs > Queues > New queue, max retries 2). Add two items with JSON content and a reference each.",
+        "2. Release > Environments > the workflow > Triggers. In Add a trigger, pick the queue and Max concurrency 1, then Add queue trigger. The row shows \"Queue: <name>\" and the concurrency. A queue of another project is not in the picker.",
+        "3. Enter a concurrency above your tenant ceiling: the server message is shown in the panel and nothing is created. Change a row's concurrency to 2 and Save.",
+        "4. Runs > Queues > open the queue: each item moves to InProgress then Successful, one run each; the Run column links to the run (project scope kept) and shows the attempt count. The run input is { \"item\": {...}, \"payload\": <content> }.",
+        "5. Failure path: promote a workflow that fails (or add an item that makes it fail). The item shows Failed or New again with the last error as plain text (long text cut, Show more expands), and each retry is a new run until the queue's retry limit.",
+        "6. Disable the trigger: new items stay New. Delete the trigger (any type): a confirmation dialog appears; Cancel keeps it, Delete removes it and the run history stays.",
+        "7. Without the author permission the Triggers tab is read-only: no add, concurrency, enable or delete controls."
+      ],
+      "expect": "One run per item, bounded by the trigger concurrency and tenant quotas; success marks the item Successful, a failed, cancelled or rejected run (or Succeeded=false) fails it with the error and run link and retries up to the limit; deletes always ask first."
     }
   ]
 }
