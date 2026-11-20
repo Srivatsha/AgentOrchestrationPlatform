@@ -249,6 +249,6 @@ public sealed class ServerMarkTests
 
 /// <summary>Serialises tests that share the main GreenMail mailbox.</summary>
 [CollectionDefinition("GreenMailMailbox", DisableParallelization = true)]
-public sealed class GreenMailMailboxCollection
+public sealed class GreenMailMailboxCollection : ICollectionFixture<IntakeCleanup>
 {
 }

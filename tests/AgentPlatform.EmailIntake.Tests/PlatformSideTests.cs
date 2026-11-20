@@ -211,7 +211,7 @@ UPDATE q SET ProjectId = @O FROM queues.WorkQueues q JOIN intake.Intakes i ON i.
 
 /// <summary>Serialises dispatcher tests (they scan the shared outbox).</summary>
 [CollectionDefinition("Dispatcher", DisableParallelization = true)]
-public sealed class DispatcherCollection
+public sealed class DispatcherCollection : ICollectionFixture<IntakeCleanup>
 {
 }
 
@@ -389,6 +389,7 @@ SELECT STRING_AGG(r.Name, N',') FROM tenancy.RolePermissions rp JOIN tenancy.Rol
 }
 
 /// <summary>EI-C27 (Q1): artifact read rule and grants.</summary>
+[Collection("Dispatcher")]
 public sealed class IntakeArtifactTests
 {
     /// <summary>EI-C27: a run started for the message may read; another run of the same tenant may not until granted; a run of another project never.</summary>
@@ -442,6 +443,7 @@ INSERT INTO execution.RunHistory (RunId, TenantId, WorkflowVersionId, Status, Dt
 }
 
 /// <summary>EI-C48: sender address retention.</summary>
+[Collection("Dispatcher")]
 public sealed class IntakeHousekeepingTests
 {
     /// <summary>EI-C48: sender addresses older than the retention are nulled; newer ones are kept.</summary>

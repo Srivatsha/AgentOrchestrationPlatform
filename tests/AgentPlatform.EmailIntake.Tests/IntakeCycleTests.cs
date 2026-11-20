@@ -119,6 +119,7 @@ public sealed class ExactlyOnceTests
 }
 
 /// <summary>EI-C29: the claim store.</summary>
+[Collection("GreenMailMailbox")]
 public sealed class IntakeMessageStoreTests
 {
     /// <summary>EI-C29: two claims of the same identity: the second sees Busy (a fresh claim) and gets no token.</summary>
