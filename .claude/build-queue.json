@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-19",
+  "updated": "2026-11-20",
   "steps": [
     {
       "step": 1,
@@ -19,7 +19,9 @@
         "build-agent-contracts",
         "build-connector-credentials",
         "build-starter-agents (phase 1)",
-        "build-data-engine-relational"
+        "build-data-engine-relational",
+        "build-connection-wizard",
+        "build-browser-engine"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
@@ -29,34 +31,18 @@
       "chunks": [
         "build-platform-audit"
       ],
-      "note": "HELD (owner, 2026-11-19): starts when the connection wizard or the browser engine finishes. Moves every security-sensitive action onto the shared audit component (merged 03c9da80). Tenant Admins see caller identity, IP and user agent, not our machine, process or endpoints (CC-F08, owner 2026-11-19)."
+      "note": "Starts now (owner hold lifted: the connection wizard and the browser engine merged 2026-11-20). Moves every security-sensitive action onto the shared audit component (merged 03c9da80), including gateway 403s. Tenant Admins see caller identity, IP and user agent, not our machine, process or endpoints (CC-F08, owner 2026-11-19)."
     },
     {
       "step": 3,
-      "label": "Connection wizard",
-      "chunks": [
-        "build-connection-wizard"
-      ],
-      "note": "Next (owner, 2026-11-19). One Add connection flow with product icons; REST and SQL Server first. Adds credentialed Draft tests bound to each credential scope's allowed hosts (owner decision) and the relational wiring (vault-delivered SQL login, authoring, connection details, S1 to S3). Part A (wizard, plug-in contract, REST, Draft tests) may be approved before part B (relational)."
-    },
-    {
-      "step": 4,
       "label": "Email intake",
       "chunks": [
         "build-email-intake"
       ],
-      "note": "PDF reading merged bb3d7c58. Its mailbox connection plugs into the connection wizard, so it starts when wizard part A (the plug-in contract) is approved. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
+      "note": "Running (branch feat/email-intake, based on the wizard branch; merges master after the wizard merge). Its mailbox connection plugs into the connection wizard. AP milestone: invoices arrive by email; the Document Extractor reads PDFs."
     },
     {
-      "step": 5,
-      "label": "Browser engine",
-      "chunks": [
-        "build-browser-engine"
-      ],
-      "note": "Starting now in parallel with the connection wizard (owner, 2026-11-19). AP milestone: supplier portal downloads. Secure text is typed only on hosts on the credential scope's allowed list once the wizard lands it; until then only the connection's own start host."
-    },
-    {
-      "step": 6,
+      "step": 4,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -64,7 +50,15 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 7,
+      "step": 5,
+      "label": "Queue consumer (narrowed)",
+      "chunks": [
+        "build-queue-consumer"
+      ],
+      "note": "Unfrozen and narrowed by the owner, 2026-11-20. Queue trigger: one run per item, item outcome from the run, retries, concurrency limit within quotas, crash recovery, minimal Studio option, one start-run seam reused later by ADR 0005. Starts when email intake or the platform audit finishes; must land before the AP lab workflow phase."
+    },
+    {
+      "step": 6,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -72,7 +66,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 8,
+      "step": 7,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -82,7 +76,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 9,
+      "step": 8,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
@@ -148,24 +142,20 @@
       "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
     },
     {
-      "chunk": "build-queue-consumer",
-      "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
-    },
-    {
       "chunk": "build-notifications",
       "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
     }
   ],
   "ownerDiscussions": [
     "Knowledge store (document search, run artifacts)",
-    "Tenant and environment migration of definitions",
+    "Deployment stages and definition packages (ADR 0006, accepted in direction 2026-11-19; replaces 'Tenant and environment migration of definitions'): Dev, UAT and Prod are separate installations at separate URLs, each with its own tenants and tenant Admins; Deployment:Stage per installation; ref.EnvironmentCodes seeded per installation (one environment in staged installations, three in all-in-one); signed, versioned export and import packages with references mapped by name and the target's approval; runner bound to one installation URL. Build with build-deployment-target, then build-definition-packages.",
     "Human-in-the-loop forms (approval forms, inputs, outputs, routing)",
     "A2A interop (when the system matures)",
     "Mainframe engine (skipped: no mainframe to validate against)",
     "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)",
     "Run retention: runs never deleted, only purged or archived by date (owner E5, later)",
     "Deterministic agents (parked 2026-11-19, after the AP milestone, when the product matures): small rule-based agents with no LLM, built by an SME or developer (e.g. invoice fetch and update rules), versioned and discoverable like agents, pinned in workflows and callable by LLM agents for a specific rule. Owner keeps the name 'deterministic agent'. Agreed conditions: one Agent object with Kind = Reasoning or Deterministic; kind badge shown everywhere (Agent Hub, Studio, run timeline, audit); no-model rule enforced at publish; LLM agents call them through the existing tool-calling path (same caps, allow-list, audit); typed input and output contracts required (ADR 0002); usage and cost reports show the kind; declarative rules first (decision tables, conditions, connector operations as steps), sandboxed developer code later, after network boundaries. Next step when picked up: ADR 0004.",
-    "Execution machines (ADR 0005, proposed 2026-11-19, after the AP milestone with build-deployment-target): machines, not pools; every runner carries every engine; a run is pinned to the machine that picks it up and runs there in one session (mailbox, browser, database, report); per-machine enrolment and identity; triggers and run requests say Run on a machine or Any machine; Console Machines page. Open questions in ADR section 6. The sub-workflow environment bug (a Prod run resolves a sub-workflow's Dev version) is fixed separately, now."
+    "Execution machines (ADR 0005, option B accepted 2026-11-19, after the AP milestone with build-deployment-target; owner reviews the build design first): central orchestration, machines never hold SQL connection strings; every runner carries every engine; a run is assigned to one machine and runs there in one session (mailbox, browser, database, report); machine groups assigned per project and environment; non-Prod machines may be shared across tenants, Prod gets its own; ephemeral machines end on a wait and resume on a fresh one; Admin-only move within the group; per-machine enrolment and identity; triggers and run requests say Run on a machine or any machine in the group; LLM calls via a central route. The sub-workflow environment bug (a Prod run resolves a sub-workflow's Dev version) is fixed separately, now."
   ],
   "milestone": "AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target.",
   "frozen": [
@@ -183,7 +173,6 @@
     "build-operations-console",
     "build-reporting",
     "build-workflow-insights",
-    "build-queue-consumer",
     "build-notifications"
   ]
 }

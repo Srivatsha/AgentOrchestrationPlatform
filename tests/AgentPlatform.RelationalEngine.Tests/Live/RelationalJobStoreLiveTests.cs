@@ -2,7 +2,8 @@
 // Live proofs of the Runner's job claim and result store (build-connection-wizard part B, control W40) over the real platform test database: the claim of the oldest Pending job of EITHER kind is
 // one autocommit statement (UPDLOCK, READPAST), so two Runners racing for the same row never both win; a Test completes with its code, warnings and elapsed time and an Introspection with its
 // proposal, each by a conditional update filtered by the job's own kind and ids (a Test cannot be completed as an introspection, a foreign tenant's ids change nothing, a finished job cannot be
-// completed again); stale open jobs are expired so the one-open-job index frees the connection.
+// completed again); stale open jobs are expired so the one-open-job index frees the connection. QA-B06: every claim and expiry here is scoped to the test's OWN tenant (the store's onlyTenant option),
+// so suites running at the same time on one database never have their jobs claimed or expired by these tests.
 
 using AgentPlatform.RelationalEngine.Application.Discovery;
 using AgentPlatform.RelationalEngine.Domain;
@@ -47,26 +48,15 @@ public sealed class RelationalJobStoreLiveTests
     [Fact]
     public async Task ClaimNext_ClaimsBothKinds_AndOnlyOnce()
     {
-        var store = new SqlRelationalJobResultStore(PlatformSeed.ConnectionString);
         var (seed, revision) = await ConnectionWithDraftAsync();
+        var store = new SqlRelationalJobResultStore(PlatformSeed.ConnectionString, seed.TenantId); // scoped: only this test's tenant is claimed
         var test = await InsertJobAsync(seed, revision, RelationalJobKinds.Test);
 
-        // Other tests leave their own Pending jobs in the shared database: claim until ours appears (every claim is a distinct, once-only job).
-        RelationalJobTarget? claimed = null;
-        var seen = new HashSet<Guid>();
-        for (var i = 0; i < 200 && claimed is null; i++)
-        {
-            var next = await store.ClaimNextAsync("runner-a", default);
-            if (next is null)
-            {
-                break;
-            }
-
-            Assert.True(seen.Add(next.JobId), "a job was claimed twice");
-            claimed = next.JobId == test.JobId ? next : null;
-        }
+        var claimed = await store.ClaimNextAsync("runner-a", default);
 
         Assert.NotNull(claimed);
+        Assert.Equal(test.JobId, claimed!.JobId);
+        Assert.Null(await store.ClaimNextAsync("runner-a", default)); // nothing else of this tenant is pending: the claim is once-only
         Assert.Equal((seed.TenantId, seed.ConnectionId, revision, RelationalJobKinds.Test), (claimed!.TenantId, claimed.ConnectionId, claimed.RevisionId, claimed.Kind));
         Assert.StartsWith("Running|", await StatusAsync(test.JobId), StringComparison.Ordinal);
         Assert.False(await store.TryClaimAsync(test, "runner-b", default));
@@ -99,13 +89,13 @@ public sealed class RelationalJobStoreLiveTests
     [Fact]
     public async Task ExpireStale_FreesTheConnection()
     {
-        var store = new SqlRelationalJobResultStore(PlatformSeed.ConnectionString);
         var (seed, revision) = await ConnectionWithDraftAsync();
+        var store = new SqlRelationalJobResultStore(PlatformSeed.ConnectionString, seed.TenantId); // scoped: only this test's tenant is expired
         var job = await InsertJobAsync(seed, revision, RelationalJobKinds.Introspection);
-        // RequestedAt cannot be edited (identity trigger), so "older than zero" stands for stale: every open job requested before now is expired.
+        // RequestedAt cannot be edited (identity trigger), so "older than zero" stands for stale: every open job of THIS tenant requested before now is expired.
         var expired = await store.ExpireStaleAsync(TimeSpan.Zero, default);
 
-        Assert.True(expired >= 1);
+        Assert.Equal(1, expired);
         Assert.StartsWith("Expired|", await StatusAsync(job.JobId), StringComparison.Ordinal);
         await InsertJobAsync(seed, revision, RelationalJobKinds.Test);
     }

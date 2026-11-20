@@ -20,7 +20,7 @@ public enum CredentialRevisionState
     /// <summary>A Draft: not yet approved by a second person. A Draft receives a credential only for a host on a BOUND scope's list.</summary>
     Draft = 0,
 
-    /// <summary>Active: approved. An Active revision keeps today's behaviour for a scope with no list (legacy allow).</summary>
+    /// <summary>Active: approved. An Active HTTP revision keeps today's behaviour for a scope with no list (legacy allow); a Relational scope with no list delivers to nobody (WB-F02).</summary>
     Active = 1,
 }
 
@@ -58,7 +58,7 @@ public enum CredentialHostOutcome
     /// <summary>The host is on the scope's bound list.</summary>
     Allow = 1,
 
-    /// <summary>The scope has no list and the revision is Active: today's behaviour (any permitted host). Audited with hostPolicy NoListLegacyAllow.</summary>
+    /// <summary>The scope has no list and the revision is Active: today's behaviour (any permitted host), for HTTP purposes only. Never for a Relational scope (WB-F02). Audited with hostPolicy NoListLegacyAllow.</summary>
     NoListLegacyAllow = 2,
 }
 
@@ -80,7 +80,7 @@ public enum CredentialHostRefusal
     /// <summary>The scope has no list and the revision is a Draft: a Draft never receives a credential for an unbound scope.</summary>
     NoListDraft = 4,
 
-    /// <summary>The scope has no list and the purpose does not allow legacy behaviour (browser secure text).</summary>
+    /// <summary>The scope has no list and the purpose or target type does not allow legacy behaviour (browser secure text, the wizard's test and sample requests, and every purpose of a Relational scope: WB-F02).</summary>
     NoListNotPermitted = 5,
 
     /// <summary>The list could not be read: fail closed.</summary>
@@ -90,7 +90,7 @@ public enum CredentialHostRefusal
 /// <summary>Whether a scope has a host list at all.</summary>
 public enum CredentialScopeBindingState
 {
-    /// <summary>No list was ever approved for the scope (legacy behaviour for Active revisions only).</summary>
+    /// <summary>No list was ever approved for the scope (legacy behaviour for Active HTTP revisions only; a Relational scope with no list delivers to nobody).</summary>
     Unbound = 0,
 
     /// <summary>The scope has a list (possibly with no entries: every host is then refused).</summary>

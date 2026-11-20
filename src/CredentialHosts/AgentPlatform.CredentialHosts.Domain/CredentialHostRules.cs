@@ -10,7 +10,10 @@
 //   4. scope UNBOUND, Active, purpose BrowserSecureText, SampleRequest or
 //      TestRequest                                                          -> Refuse / NoListNotPermitted   (new capabilities: nothing to stay compatible with; WA-F02. The test then runs
 //                                                                                                             unauthenticated and reports NoAllowedHosts)
-//   5. scope UNBOUND, Active, any other purpose (reachability, run call)    -> NoListLegacyAllow             (today's behaviour, audited as such)
+//   4b. scope UNBOUND, target type Relational, ANY purpose (test, discover, run call), Draft or Active
+//                                                                           -> Refuse / NoListNotPermitted   (WB-F02: relational logins are new in this chunk, so there is no legacy behaviour
+//                                                                                                             to keep; an Admin pair must list the server before any SQL login leaves the vault)
+//   5. scope UNBOUND, Active, any other purpose (reachability, run call) of any other target type -> NoListLegacyAllow (today's behaviour, audited as such)
 // Matching is ordinal on normalised text: exact name and exact port, or a one-label wildcard (*.suffix matches "label.suffix" only: not the suffix itself, not a deeper
 // name, not "evil" + suffix, not "suffix.evil.net"). An IP literal matches only an identical literal entry, never a name and never a wildcard.
 
@@ -91,7 +94,7 @@ public static class CredentialHostRules
     /// <param name="query">The question.</param>
     /// <param name="list">The scope's Active entries when it is BOUND; null when the scope is unbound.</param>
     /// <returns>The decision.</returns>
-    /// <remarks>Steps: see the file header (five rows, in order; row 4 now covers SampleRequest and TestRequest as well as BrowserSecureText). A null host in the query is HostInvalid.</remarks>
+    /// <remarks>Steps: see the file header (the rows in order; row 4 covers SampleRequest and TestRequest as well as BrowserSecureText, and row 4b refuses every purpose of an unbound Relational scope: WB-F02). A null host in the query is HostInvalid.</remarks>
     public static CredentialHostDecision Decide(CredentialHostQuery query, CredentialHostList? list)
     {
         if (query.Host is null)
@@ -122,8 +125,9 @@ public static class CredentialHostRules
             return CredentialHostDecision.Refuse(CredentialHostRefusal.NoListDraft);
         }
 
-        return query.Purpose is CredentialHostPurpose.BrowserSecureText or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest or CredentialHostPurpose.MailboxIntake
-            ?CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted)
+        return string.Equals(query.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.OrdinalIgnoreCase)
+            || query.Purpose is CredentialHostPurpose.BrowserSecureText or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest or CredentialHostPurpose.MailboxIntake
+            ? CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted)
             : CredentialHostDecision.LegacyAllow;
     }
 }

@@ -7,7 +7,7 @@
  * no secret field anywhere). When the picked scope has no allowed hosts set, the design's warning (5.1.4) is shown. For
  * an HTTP type a picked credential also asks how it is sent (bearer token, basic, or an API key header), which becomes
  * the generated definition's auth block. The type is read only here: a short read-only note says the connection only
- * reads data. Part B: a data engine's adapter (`typeAdapters.ts`) decides which fields show for the values chosen (the custom cost
+ * reads data. Revision 2: the no-allowed-hosts warning is the server's own text (for a SQL Server login it says the login is never sent, Active included). Part B: a data engine's adapter (`typeAdapters.ts`) decides which fields show for the values chosen (the custom cost
  * limit only with Custom), tags a label ("Development only"), and names the credential target type and the no-credential text.
  * `Field` is exported so a saved connection's Details tab draws the same schema-driven controls.
  */
@@ -168,7 +168,7 @@ export function DetailsStep({
       </div>
       {pickedScope && !pickedScope.isBound && (
         <Alert tone="warning" title="No allowed hosts set for this credential">
-          {noAllowedHostsWarning(picked)}
+          {pickedScope.warning ?? noAllowedHostsWarning(picked, adapter?.engine === 'Relational')}
         </Alert>
       )}
       {picked !== '' && card.engine === 'HttpApi' && (

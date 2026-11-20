@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-19T22:58:17.263Z",
+  "lastUpdated": "2026-11-20T03:01:11.435Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -477,8 +477,14 @@
     {
       "id": "build-connection-wizard",
       "tier": "10",
-      "status": "In Progress",
+      "status": "Completed",
       "assignedAgent": "Frontend Architect (wizard)"
+    },
+    {
+      "id": "build-platform-audit",
+      "tier": "10",
+      "status": "In Progress",
+      "assignedAgent": "Security Architect (audit)"
     },
     {
       "id": "build-email-intake",
@@ -2670,65 +2676,175 @@
       "name": "Frontend Architect (wizard)",
       "type": "architect",
       "chunk": "build-connection-wizard",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-19T13:26:36.878Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T13:26:36.878Z",
+      "completedAt": "2026-11-20T01:36:35.051Z"
     },
     {
       "name": "Security Architect (wizard)",
       "type": "security-agent",
       "chunk": "build-connection-wizard",
-      "presence": "Online",
-      "status": "In Progress",
-      "startedAt": "2026-11-19T13:26:59.493Z"
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T13:26:59.493Z",
+      "completedAt": "2026-11-20T01:36:34.934Z"
     },
     {
       "name": "Security Architect (wizard)",
       "type": "security-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Online",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T13:46:37.140Z"
     },
     {
       "name": "Backend Dev (wizard)",
       "type": "middleware-api-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T13:46:37.251Z"
     },
     {
       "name": "UI Dev (wizard)",
       "type": "ui-ux-ax-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T16:33:39.389Z"
     },
     {
       "name": "Security Engineer (wizard)",
       "type": "security-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Online",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T17:07:00.769Z"
     },
     {
       "name": "QA Engineer (wizard)",
       "type": "qa-test-engineer-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T17:24:18.120Z"
     },
     {
       "name": "Data Dev (wizard)",
       "type": "data-engineer-agent",
-      "chunk": "build-browser-engine",
-      "presence": "build-connection-wizard",
-      "status": "Offline",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-19T19:57:35.411Z"
+    },
+    {
+      "name": "Security Engineer (wizard)",
+      "type": "security-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Part B signed off",
+      "startedAt": "2026-11-19T22:49:45.875Z",
+      "completedAt": "2026-11-20T00:57:01.099Z"
+    },
+    {
+      "name": "QA Engineer (wizard)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T22:49:45.989Z",
+      "completedAt": "2026-11-20T01:28:44.712Z"
+    },
+    {
+      "name": "Data Dev (wizard)",
+      "type": "data-engineer-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Revision cycle 2 delivered",
+      "startedAt": "2026-11-19T23:02:01.264Z",
+      "completedAt": "2026-11-20T00:30:28.805Z"
+    },
+    {
+      "name": "UI Dev (wizard)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-20T00:30:29.705Z",
+      "completedAt": "2026-11-20T00:48:27.953Z"
+    },
+    {
+      "name": "Backend Architect (browser)",
+      "type": "architect",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Escalated (revision cap; owner decision on N5)",
+      "startedAt": "2026-11-19T13:22:19.262Z"
+    },
+    {
+      "name": "Security Architect (browser)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Sign-off withheld (N5 open)",
+      "startedAt": "2026-11-19T13:30:00.000Z"
+    },
+    {
+      "name": "Backend Dev (browser)",
+      "type": "middleware-api-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed (cap reached; N5 open)",
+      "startedAt": "2026-11-19T13:40:13.547Z"
+    },
+    {
+      "name": "DevOps Dev (browser)",
+      "type": "devops-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T17:22:59.761Z"
+    },
+    {
+      "name": "UI Dev (browser)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-19T17:45:13.169Z"
+    },
+    {
+      "name": "Security Engineer (browser)",
+      "type": "security-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Re-review 2: N5 open (blocking); owner decision",
+      "startedAt": "2026-11-19T18:04:21.125Z"
+    },
+    {
+      "name": "QA Engineer (browser)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-engine",
+      "presence": "Offline",
+      "status": "Completed (conditions met in cycle 2)",
+      "startedAt": "2026-11-19T18:14:05.892Z"
+    },
+    {
+      "name": "Security Architect (audit)",
+      "type": "architect",
+      "chunk": "build-platform-audit",
+      "startedAt": "2026-11-20T02:31:04.248Z",
+      "presence": "Online",
+      "status": "Pre-start review"
+    },
+    {
+      "name": "Backend Dev (audit)",
+      "type": "middleware-api-agent",
+      "chunk": "build-platform-audit",
+      "startedAt": "2026-11-20T02:32:21.347Z",
+      "presence": "Online",
+      "status": "In Progress"
     },
     {
       "name": "Backend Architect (email intake)",

@@ -82,7 +82,9 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
             new Domain.ValueObjects.CredentialScope(body.TargetType, body.ScopeName),
             body.IssuedAt,
             body.ExpiresAt,
-            body.Secret is { Count: > 0 } fields ? new LeasedSecret(fields) : null);
+            body.Secret is { Count: > 0 } fields ? new LeasedSecret(fields) : null,
+            body.ApprovedServer,
+            body.ApprovedPort);
     }
 
     /// <inheritdoc/>
@@ -154,7 +156,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<ProbeLeaseWire>(cancellationToken: ct).ConfigureAwait(false)
             ?? throw new HttpRequestException("Credential Broker probe response body could not be parsed.");
-        return new ProbeCredentialLease(body.LeaseId, body.ConnectionTestId ?? body.RelationalJobId ?? ownerId, body.IssuedAt, body.ExpiresAt, body.Secret is { Count: > 0 } fields ? new LeasedSecret(fields) : null);
+        return new ProbeCredentialLease(body.LeaseId, body.ConnectionTestId ?? body.RelationalJobId ?? ownerId, body.IssuedAt, body.ExpiresAt, body.Secret is { Count: > 0 } fields ? new LeasedSecret(fields) : null, body.ApprovedServer, body.ApprovedPort);
     }
 
     /// <summary>Revokes a probe lease by id (POST /credentials/revoke, the same route as any lease); a failure is logged by type and never thrown.</summary>
@@ -176,7 +178,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
 
     private sealed record ProbeRequestWire(Guid? ConnectionTestId, Guid? RelationalJobId, Guid? IntakeCycleId, Guid? MailboxJobId);
 
-    private sealed record ProbeLeaseWire(Guid LeaseId, Guid? ConnectionTestId, Guid? RelationalJobId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)
+    private sealed record ProbeLeaseWire(Guid LeaseId, Guid? ConnectionTestId, Guid? RelationalJobId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret, string? ApprovedServer = null, int? ApprovedPort = null)
     {
         // The generated ToString would print the secret dictionary; this prints the lease id only.
         private bool PrintMembers(System.Text.StringBuilder builder)
@@ -189,7 +191,7 @@ public sealed class HttpCredentialBrokerClient : ICredentialBrokerClient, IProbe
     private sealed record CredentialRequestWire(Guid RunId, string TargetType, string ScopeName, int? RequestedTtlSeconds, Guid? ConnectionId = null);
 
     /// <summary>Wire shape matching the Broker's own <c>CredentialLeaseContract</c> exactly.</summary>
-    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret)
+    private sealed record CredentialLeaseWire(Guid LeaseId, Guid RunId, string TargetType, string ScopeName, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, Dictionary<string, string>? Secret, string? ApprovedServer = null, int? ApprovedPort = null)
     {
         // The generated ToString would print the secret dictionary; this prints the lease id only.
         private bool PrintMembers(System.Text.StringBuilder builder)

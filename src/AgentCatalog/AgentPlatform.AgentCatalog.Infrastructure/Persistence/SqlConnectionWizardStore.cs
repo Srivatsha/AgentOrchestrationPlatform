@@ -94,7 +94,8 @@ public sealed class SqlConnectionWizardStore : IConnectionWizardStore
     /// 2. Update the connection's name and description and the definition's display name and description (never its key or engine).
     /// 3. Definition version: update the one Draft; or, when none exists and the manifest differs from the newest Published one, insert the next version as a Draft; or leave it.
     /// 4. Revision: update the one Draft (the caller becomes its author) or insert the next revision number as a Draft.
-    /// 5. SQL Server: write the typed details row of that revision (update or insert) in the same transaction.
+    /// 5. SQL Server: write the typed details row of that revision (update or insert) in the same transaction; when the details of an existing Draft CHANGE while a relational job is open the save is
+    ///    refused with JOB_OPEN (WB-F01(c)).
     /// </remarks>
     private static async Task<WizardSaveResult> UpdateAsync(
         SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid userId, WizardSaveCommand c, Guid connectionId, CancellationToken cancellationToken)
@@ -217,6 +218,16 @@ public sealed class SqlConnectionWizardStore : IConnectionWizardStore
 
         if (c.RelationalDetails is not null)
         {
+            if (draftRevision is not null)
+            {
+                // WB-F01(c): a wizard save that CHANGES the details of an existing Draft is refused while a relational job is open on the connection (an unchanged form is allowed).
+                var existing = await SqlRelationalDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
+                if (existing is null || existing != c.RelationalDetails)
+                {
+                    await SqlRelationalDetailsStore.EnsureNoOpenJobAsync(connection, transaction, connectionId, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
             await SqlRelationalDetailsStore.UpsertAsync(connection, transaction, tenantId, connectionId, revisionId, c.RelationalDetails, cancellationToken).ConfigureAwait(false);
         }
 

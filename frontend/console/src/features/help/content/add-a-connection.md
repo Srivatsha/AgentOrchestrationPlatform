@@ -70,7 +70,7 @@ The **SQL Server** card is available once your platform's test runner offers the
 
 Leaving Details saves a **draft**. The draft cannot be submitted yet: it has no tables chosen.
 
-**Allowed hosts for the server.** The login is sent only to a server on its allowed hosts list, which an Admin keeps under **Connectors > Allowed hosts** (add the server and port, and a different Admin approves it). If the server is not listed, Test says the platform did not hand over the login and points an Admin to that screen.
+**Allowed hosts for the server.** The login is sent only to a server on its allowed hosts list, which an Admin keeps under **Connectors > Allowed hosts** (add the server and port, and a different Admin approves it). A login with **no allowed hosts at all is never sent anywhere**, to a draft test or to a live connection: every use is refused until an Admin adds and approves a host. When you pick such a login in Details, the wizard warns you before you save. If the server is not listed, Test says so in words that match the case: *This server is not on the allowed hosts for login orders-sql; ask an Admin to allow it.* (the login has a list, the server is not on it), *No allowed hosts are set for login orders-sql, so it is never sent* (the login has no list yet), or, when the server is listed, that the cause is something else (the login itself or the vault; an Admin can see the reason in the audit). An Admin with the right sees a link to the Allowed hosts screen where it helps.
 
 **Test.** The test runner connects once from the execution zone with the vault login and tells you in plain words what happened (the server could not be found, the login was refused, the database name does not match, and so on). It also checks the login's rights and **warns when it can do more than read**, for example: *This login can write data. Use a read-only login.* It can also warn that the login can change the database structure, run stored procedures, is a server administrator, or can reach other databases. Fix the login, then test again. Testing is optional; it is rate limited like other tests.
 
@@ -78,7 +78,7 @@ Leaving Details saves a **draft**. The draft cannot be submitted yet: it has no 
 
 **One approval.** Submit sends the connection, its details (server, port, database, encryption and the cost limit) and the tables you ticked to a second person with publish rights. They see every detail, and a cost limit turned **Off** (or set to Custom) is highlighted as a notable change. Approving makes the connection active and publishes its generated definition in one step.
 
-**After the wizard.** On the connection's **Details** tab you can change the server, database, encryption and cost limit of a **draft**; once a revision is submitted or approved its details are **frozen** and shown read-only. **Readable items** lists the tables and views (schema and name, and what each does). The **Test** tab runs the same test as the wizard.
+**After the wizard.** On the connection's **Details** tab you can change the server, database, encryption and cost limit of a **draft**; once a revision is submitted or approved its details are **frozen** and shown read-only. To change a **live** (Active) connection, choose **Edit (new draft)**: you can change the details **and the database login**, and **Save as new draft** starts the next draft revision. The live revision keeps running, unchanged, until a second person approves the draft; test the draft and submit it from the approval panel like a new connection. While a test or discovery is running, saving is refused with *Wait for the running test or discovery to finish, then save again.* **Tools:** once the connection is approved, the **Tools** tab lists its tables and views and **Generate draft tools** makes a draft tool for each one you tick, to review and publish in Agent Hub. **Readable items** lists the tables and views (schema and name, and what each does). The **Test** tab runs the same test as the wizard.
 
 ## Other types
 
@@ -91,5 +91,6 @@ PostgreSQL, Oracle, MongoDB, Amazon S3, Azure Blob, Upload file and MCP server a
 - **Host not allowed:** ask an Admin to add the host under Allowed hosts, or check the base URL.
 - **Redirect:** redirects are never followed. Use the final address.
 - **Too many tests:** wait a while and try again.
-- **SQL Server: the login was not handed to the test runner:** the server is not on the allowed hosts of the login you picked. Ask an Admin to add it under Allowed hosts.
+- **SQL Server: the login was not handed to the test runner:** read the sentence: either the server is not on the allowed hosts of the login you picked, or the login has no allowed hosts at all (it is then never sent). Ask an Admin to add and approve the server under Allowed hosts.
+- **SQL Server: Wait for the running test or discovery to finish, then save again:** a test or discovery is still open on the connection. Wait for it, then save.
 - **SQL Server: cannot submit:** tick at least one table or view in Discover.

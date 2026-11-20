@@ -5,7 +5,7 @@
 //     row's SHA-256 is the plaintext's; the content decrypts back to the exact bytes; another tenant cannot read it.
 //   * EI-C03 MailboxTestJobTests.RowCarriesIdsOnly: a Test or Discover request writes a row of ids, kind and status only (no server, user name, password or folder
 //     text), and the table has no column that could hold one.
-//   * Migration 0056: the Runner (queue consumer) may INSERT message artifact grants; UPDATE and DELETE stay denied.
+//   * Migration 0059: the Runner (queue consumer) may INSERT message artifact grants; UPDATE and DELETE stay denied.
 
 using System.Data;
 using System.Security.Cryptography;
@@ -95,7 +95,7 @@ public sealed class MailboxTestJobTests
     }
 }
 
-/// <summary>Migration 0056 grants.</summary>
+/// <summary>Migration 0059 grants.</summary>
 public sealed class IntakeGrantMigrationTests
 {
     /// <summary>The Runner role may INSERT intake.MessageArtifactGrants (no DENY INSERT, even on a database that ran the draft script); UPDATE and DELETE are denied.</summary>

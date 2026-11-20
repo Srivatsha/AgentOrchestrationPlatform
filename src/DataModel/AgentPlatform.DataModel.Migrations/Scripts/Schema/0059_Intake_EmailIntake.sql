@@ -1,6 +1,7 @@
--- File: 0056_Intake_EmailIntake.sql
--- build-email-intake (threat model docs/architecture/threat-models/email-intake.md). PROVISIONAL NUMBER: master ends at 0052 and the connection-wizard and
--- browser branches hold 0053-0055; this script is renumbered at merge. Idempotent: every statement is guarded; one DDL step per batch.
+-- File: 0059_Intake_EmailIntake.sql
+-- build-email-intake (threat model docs/architecture/threat-models/email-intake.md). Provisionally 0056; renumbered 0059 when master (connection wizard 0053-0055,
+-- browser engine 0056-0058) was merged into the branch on 2026-11-20. Idempotent: every statement is guarded; one DDL step per batch. A database that ran this
+-- script under its provisional name runs it again under this name: every guard makes that a no-op apart from re-creating the content-type CHECK below.
 --
 -- WHAT THIS ADDS
 --   intake schema
@@ -16,8 +17,9 @@
 --     intake.MailboxJobs           the mailbox connection's Test and Discover jobs (ids only; the Runner claims and runs them; EI-C03).
 --   connectors.MailboxConnectionDetails  protocol, server, port, security mode or Graph mailbox of a mailbox connection revision (no secret, no user name; EI-C01).
 --   execution.RunHistory.IntakeMessageId the message a run was started from (written with the run row, before the orchestration is scheduled; Q1).
---   artifacts.Artifacts               RunId becomes NULLable, + IntakeMessageId; CHECK exactly one owner; the content-type CHECK admits the six canonical intake types
---                                     for intake rows only; the guard trigger checks the message's tenant too (Q1, EI-C27).
+--   artifacts.Artifacts               RunId becomes NULLable, + IntakeMessageId; CHECK exactly one owner; the content-type CHECK keeps 0058's five types for every
+--                                     artifact (JSON and the browser engine's evidence: PNG, JPEG, zip, octet-stream) and adds the four other canonical intake types
+--                                     (PDF, TIFF, CSV, XLSX) for intake rows only; the guard trigger checks the message's tenant too (Q1, EI-C27).
 --   security.CredentialLeases         + IntakeCycleId and MailboxJobId; the owner CHECK becomes exactly one of five; one open lease per cycle and per job (EI-C05).
 --   Permissions                       intake.manage (Admin only, Q3); service account email-intake holding ONLY svc.queues.add-for-intake and svc.runs.start-for-intake;
 --                                     svc.credentials.probe already belongs to agent-runner and covers the intake lease (EI-C39).
@@ -26,7 +28,7 @@
 -- GRANTS: app_role gets SELECT, INSERT, UPDATE, DELETE on SCHEMA::intake. The deny-only roles: the Runner may not create, edit or delete intakes or grants; the Platform
 -- API may not insert messages, attachments or cycles (only the dispatcher's state transitions are updates).
 -- REVERSE (manual): drop the intake schema objects; DROP TABLE connectors.MailboxConnectionDetails; drop the new columns, indexes and constraints of
---          execution.RunHistory, artifacts.Artifacts (restore RunId NOT NULL after deleting intake artifacts, restore CK_Artifacts_ContentType) and
+--          execution.RunHistory, artifacts.Artifacts (restore RunId NOT NULL after deleting intake artifacts, restore 0058's five-type CK_Artifacts_ContentType) and
 --          security.CredentialLeases (restore the three-owner CHECK); delete the permission, service account and scope rows.
 
 IF SCHEMA_ID('intake') IS NULL
@@ -366,16 +368,19 @@ IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Artifacts_O
         (RunId IS NOT NULL AND IntakeMessageId IS NULL) OR (RunId IS NULL AND IntakeMessageId IS NOT NULL));
 GO
 
+-- The content types (ArtifactContentTypes repeats the list): 0058's five for any artifact, plus the four email attachment types for an intake row only. Nothing a
+-- browser would render from our origin; binary collation, so exact and lower-case. The drop is guarded by the definition (both the intake marker and 0058's zip
+-- type must be present), so the provisional draft's CHECK (intake types, no zip) and 0058's (no intake) are replaced, and a second run changes nothing.
 IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Artifacts_ContentType' AND parent_object_id = OBJECT_ID(N'artifacts.Artifacts')
-           AND definition NOT LIKE N'%IntakeMessageId%')
+           AND (definition NOT LIKE N'%IntakeMessageId%' OR definition NOT LIKE N'%application/zip%' OR definition NOT LIKE N'%image/tiff%'))
     ALTER TABLE artifacts.Artifacts DROP CONSTRAINT CK_Artifacts_ContentType;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Artifacts_ContentType' AND parent_object_id = OBJECT_ID(N'artifacts.Artifacts'))
-    ALTER TABLE artifacts.Artifacts ADD CONSTRAINT CK_Artifacts_ContentType CHECK (
-        ContentType = N'application/json'
-     OR (IntakeMessageId IS NOT NULL AND ContentType IN (N'application/pdf', N'image/png', N'image/jpeg', N'image/tiff', N'text/csv',
-                                                          N'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')));
+    ALTER TABLE artifacts.Artifacts WITH CHECK ADD CONSTRAINT CK_Artifacts_ContentType CHECK (
+        ContentType COLLATE Latin1_General_BIN IN (N'application/json', N'image/png', N'image/jpeg', N'application/zip', N'application/octet-stream')
+     OR (IntakeMessageId IS NOT NULL
+         AND ContentType COLLATE Latin1_General_BIN IN (N'application/pdf', N'image/tiff', N'text/csv', N'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')));
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Artifacts_IntakeMessage' AND object_id = OBJECT_ID(N'artifacts.Artifacts'))

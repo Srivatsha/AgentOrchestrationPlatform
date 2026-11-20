@@ -52,10 +52,22 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
         LEFT JOIN connectors.ConnectionRevisions dr ON dr.RevisionId = dc.ActiveRevisionId";
 
     private readonly string _connectionString;
+    private readonly AgentPlatform.AgentCatalog.Application.Connectors.IRegisteredEngineSource _engines;
+    private readonly AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator _validator;
 
     /// <summary>Creates the store.</summary>
     /// <param name="connectionString">The catalog database connection string.</param>
-    public SqlToolCatalogStore(string connectionString) => _connectionString = connectionString;
+    /// <param name="engines">Which engines and providers the platform has registered; null reads them from the connector catalog (<see cref="SqlRegisteredEngineSource"/>), the same source the wizard and the definition authoring use.</param>
+    /// <param name="validator">The engine-aware manifest validator used to re-check a pinned definition version; null uses the shared HTTP validator plus the relational rules.</param>
+    public SqlToolCatalogStore(
+        string connectionString,
+        AgentPlatform.AgentCatalog.Application.Connectors.IRegisteredEngineSource? engines = null,
+        AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator? validator = null)
+    {
+        _connectionString = connectionString;
+        _engines = engines ?? new SqlRegisteredEngineSource(connectionString);
+        _validator = validator ?? new AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator(new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator());
+    }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ToolVersionDefinition>> GetVersionsAsync(Guid tenantId, IReadOnlyCollection<Guid> toolVersionIds, CancellationToken cancellationToken)
@@ -208,6 +220,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 0. When the draft carries a definition pin, read the registered engines first, outside the transaction (no lock is held across that read).
     /// 1. Lock the tool row (UPDLOCK, HOLDLOCK), filtered by tenant: none means not found.
     /// 2. Refuse an archived tool.
     /// 3. Require the connector type to exist in connectors.ConnectorRegistry as a platform built-in (TenantId IS NULL, fail closed).
@@ -215,8 +228,11 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     ///     connector does not have is a validation error, and a Planned operation is refused with OPERATION_NOT_AVAILABLE.
     /// 4. If a Draft exists, update it in place and set AuthoredBy to the caller; otherwise insert the next version number.
     /// </remarks>
-    public Task<Guid> SaveDraftAsync(Guid tenantId, Guid toolId, Guid authorUserId, ToolDraft draft, CancellationToken cancellationToken) =>
-        SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+    public async Task<Guid> SaveDraftAsync(Guid tenantId, Guid toolId, Guid authorUserId, ToolDraft draft, CancellationToken cancellationToken)
+    {
+        // The registered engines are read BEFORE the transaction opens (a separate short read), so no lock is held while it runs.
+        var registered = draft.Pin is null ? null : await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
+        return await SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             await using (var lockCommand = SqlCatalogSupport.Command(
                 connection, transaction,
@@ -237,7 +253,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
 
             if (draft.Pin is { } pin)
             {
-                draft = await ResolvePinAsync(connection, transaction, tenantId, toolId, draft, pin, cancellationToken).ConfigureAwait(false);
+                draft = await ResolvePinAsync(connection, transaction, tenantId, toolId, draft, pin, registered!, cancellationToken).ConfigureAwait(false);
             }
 
             await using (var connectorCommand = SqlCatalogSupport.Command(
@@ -353,7 +369,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 ("@DV", draft.Pin?.DefinitionVersionId), ("@CN", draft.Pin?.ConnectionId), ("@DK", draft.Pin?.OperationKey), ("@MR", draft.Pin?.MaxRecordsPerCall), ("@FP", draft.Pin?.FixedParametersJson));
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return newId;
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <inheritdoc />
     /// <remarks>
@@ -429,8 +446,11 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// <param name="toolId">The tool being saved.</param>
     /// <param name="draft">The submitted draft; its connector fields are overridden.</param>
     /// <param name="pin">The pin.</param>
+    /// <param name="registered">The engines and providers the platform has registered (read before the transaction).</param>
     /// <param name="cancellationToken">Cancels the reads.</param>
-    /// <returns>The draft with HttpApi, key definition, ReadOnly, an empty config, the connection's credential pair and the derived input schema.</returns>
+    /// <returns>The draft with HttpApi, key definition, ReadOnly, an empty config, the connection's credential pair and the derived input schema. The connector shape is the SAME for
+    /// every engine: a definition-backed tool is connector HttpApi with the internal operation key "definition" (the DB constraint CK_ToolVersions_DefinitionBinding and the Runner's
+    /// DefinitionToolRuntime both key on the pin columns and dispatch by the pinned version's engine), so a Relational pin differs only in the derived schema.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Read the definition version in the caller's tenant; missing or foreign gives the one PIN message (same for a missing connection or operation).
@@ -438,18 +458,21 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     ///    (DEFINITION_VERSION_NOT_PUBLISHED).
     /// 3. Read the connection in the tenant: it must belong to the version's definition (else the PIN message), not be archived (CONNECTION_ARCHIVED) and have an Active
     ///    revision (CONNECTION_NOT_ACTIVE); copy the revision's credential pair.
-    /// 4. Parse the version's manifest with the shared validator, find the operation key, validate the tool-fixed parameters against the operation's declared
-    ///    parameters (S5) and derive the input schema from the remaining declared parameters; the tool cap may not exceed the connection's cap.
+    /// 4. Validate the version's manifest with the engine-aware validator and the registered engines (HttpApi goes to the shared HTTP validator exactly as before; Relational to the
+    ///    relational parser). HTTP: find the operation key, validate the tool-fixed parameters against the declared parameters (S5) and derive the input schema from the remaining
+    ///    declared parameters. Relational: find the operation (approvedQuery, readTable or describeSchema), refuse tool-fixed parameters (the engine binds only the model's arguments against
+    ///    the published declaration) and derive the schema with RelationalToolSchemaDeriver. The tool cap may not exceed the connection's cap in either case.
     /// </remarks>
-    private static async Task<ToolDraft> ResolvePinAsync(
-        SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid toolId, ToolDraft draft, DefinitionPin pin, CancellationToken cancellationToken)
+    private async Task<ToolDraft> ResolvePinAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid toolId, ToolDraft draft, DefinitionPin pin, AgentPlatform.AgentToolkit.Application.Manifests.RegisteredEngines registered, CancellationToken cancellationToken)
     {
         string versionStatus;
         string manifestJson;
         Guid definitionId;
+        string engineType;
         await using (var versionCommand = SqlCatalogSupport.Command(
             connection, transaction,
-            "SELECT Status, ManifestJson, DefinitionId FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V AND TenantId = @T;",
+            "SELECT v.Status, v.ManifestJson, v.DefinitionId, d.EngineType FROM connectors.ConnectorDefinitionVersions v INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = v.DefinitionId WHERE v.DefinitionVersionId = @V AND v.TenantId = @T;",
             ("@V", pin.DefinitionVersionId), ("@T", tenantId)))
         await using (var reader = await versionCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -461,6 +484,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             versionStatus = reader.GetString(0);
             manifestJson = reader.GetString(1);
             definitionId = reader.GetGuid(2);
+            engineType = reader.GetString(3);
         }
 
         if (versionStatus == "Deprecated")
@@ -532,8 +556,41 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             connectionCap = reader.GetInt32(2);
         }
 
+        if (AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator.IsRelationalManifest(manifestJson))
+        {
+            var relational = _validator.ParseRelational(manifestJson, registered)
+                ?? throw new AgentCatalogValidationException("DEFINITION_INVALID", "The pinned definition version no longer validates.");
+            var relationalOperation = relational.Operations.FirstOrDefault(o => string.Equals(o.Key, pin.OperationKey, StringComparison.Ordinal))
+                ?? throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+            if (pin.MaxRecordsPerCall is { } relationalCap && (relationalCap < 1 || relationalCap > connectionCap))
+            {
+                throw new AgentCatalogValidationException("MAX_RECORDS_INVALID", "The tool record cap must be from 1 up to the connection's cap (at most 1,000).");
+            }
+
+            if (pin.FixedParametersJson is not null)
+            {
+                throw new AgentCatalogValidationException("FIXED_PARAMETERS_INVALID", "A tool over a Relational operation takes no fixed parameters; the operation's declaration is the contract.");
+            }
+
+            return draft with
+            {
+                ConnectorType = ConnectorOperationRule.HttpApiConnectorType,
+                ConnectorOperationKey = ConnectorOperationRule.HttpApiDefinitionOperationKey,
+                SideEffect = ToolSideEffect.ReadOnly,
+                OperationConfigJson = "{}",
+                CredentialTargetType = targetType,
+                CredentialScopeName = scopeName,
+                InputSchemaJson = AgentPlatform.AgentCatalog.Application.Connectors.RelationalToolSchemaDeriver.Derive(relationalOperation),
+            };
+        }
+
+        if (string.Equals(engineType, AgentPlatform.AgentToolkit.Application.Manifests.BrowserDefinitionRules.EngineType, StringComparison.Ordinal))
+        {
+            return await ResolveBrowserPinAsync(connection, transaction, draft, pin, targetType, scopeName, connectionCap, cancellationToken).ConfigureAwait(false);
+        }
+
         var parsed = new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator()
-            .Validate(manifestJson, AgentPlatform.AgentToolkit.Application.Manifests.RegisteredEngines.HttpApiOnly);
+            .Validate(manifestJson, registered);
         if (!parsed.IsValid)
         {
             throw new AgentCatalogValidationException("DEFINITION_INVALID", "The pinned definition version no longer validates.");
@@ -565,6 +622,76 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             CredentialTargetType = targetType,
             CredentialScopeName = scopeName,
             InputSchemaJson = AgentPlatform.AgentToolkit.Application.Manifests.DefinitionToolSchemaDeriver.Derive(operation, fixedNames),
+        };
+    }
+
+    /// <summary>Resolves the pin of a BROWSER tool (build-browser-engine; BE-C01, BE-C18, BE-C28, BE-C29): the same tenant-filtered reads as a definition tool, then the forced content of a browser tool.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The save transaction.</param>
+    /// <param name="draft">The submitted draft; its connector fields are overridden.</param>
+    /// <param name="pin">The pin (the operation key is the browser operation).</param>
+    /// <param name="targetType">The active revision's credential target type.</param>
+    /// <param name="scopeName">The active revision's credential scope.</param>
+    /// <param name="connectionCap">The connection's record cap.</param>
+    /// <param name="cancellationToken">Cancels the reads.</param>
+    /// <returns>The draft with BrowserAutomation, the operation key, the operation's own side effect, an empty config, the connection's credential pair and the derived input schema.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The operation key must be one of the 24 browser operations that have a runtime; anything else is the one PIN message.
+    /// 2. Read the operation's catalog row (side effect, input schema); a missing row is the PIN message (an unavailable one is refused by the caller's availability checks).
+    /// 3. Validate the fixed parameters against the schema and the connection's pinned scope (BrowserToolRules), then derive the closed schema for the model.
+    /// </remarks>
+    private static async Task<ToolDraft> ResolveBrowserPinAsync(
+        SqlConnection connection, SqlTransaction transaction, ToolDraft draft, DefinitionPin pin, string? targetType, string? scopeName, int connectionCap, CancellationToken cancellationToken)
+    {
+        if (!ConnectorOperationRule.IsBrowser(ConnectorOperationRule.BrowserConnectorType, pin.OperationKey))
+        {
+            throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+        }
+
+        string sideEffect;
+        string inputSchema;
+        await using (var operationCommand = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT o.SideEffect, o.InputSchema FROM connectors.ConnectorOperations o INNER JOIN connectors.ConnectorRegistry r ON r.ConnectorType = o.ConnectorType AND r.TenantId IS NULL WHERE o.ConnectorType = @C AND o.OperationKey = @K;",
+            ("@C", ConnectorOperationRule.BrowserConnectorType), ("@K", pin.OperationKey)))
+        await using (var reader = await operationCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new AgentCatalogValidationException("DEFINITION_PIN_INVALID", PinInvalidMessage);
+            }
+
+            sideEffect = reader.GetString(0);
+            inputSchema = reader.GetString(1);
+        }
+
+        if (pin.MaxRecordsPerCall is { } cap && (cap < 1 || cap > connectionCap))
+        {
+            throw new AgentCatalogValidationException("MAX_RECORDS_INVALID", "The tool record cap must be from 1 up to the connection's cap (at most 1,000).");
+        }
+
+        IReadOnlySet<string> fixedNames = new HashSet<string>(StringComparer.Ordinal);
+        if (pin.FixedParametersJson is { } fixedJson)
+        {
+            var checkedFixed = BrowserToolRules.ValidateFixed(pin.OperationKey, fixedJson, scopeName, inputSchema);
+            if (!checkedFixed.IsValid)
+            {
+                throw new AgentCatalogValidationException(checkedFixed.Code!, checkedFixed.Message!);
+            }
+
+            fixedNames = checkedFixed.FixedNames;
+        }
+
+        return draft with
+        {
+            ConnectorType = ConnectorOperationRule.BrowserConnectorType,
+            ConnectorOperationKey = pin.OperationKey,
+            SideEffect = string.Equals(sideEffect, "Write", StringComparison.Ordinal) ? ToolSideEffect.Write : ToolSideEffect.ReadOnly,
+            OperationConfigJson = "{}",
+            CredentialTargetType = targetType,
+            CredentialScopeName = scopeName,
+            InputSchemaJson = BrowserToolRules.DeriveSchema(inputSchema, fixedNames),
         };
     }
 

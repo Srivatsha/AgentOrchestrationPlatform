@@ -17,6 +17,75 @@ public static class ArtifactStates
     public const string Deleted = "Deleted";
 }
 
+/// <summary>
+/// The content types an artifact may have (migrations 0058 and 0059 repeat the list in SQL), nothing a browser would render from our origin (BE-C38).
+/// Five types are open to any artifact (the browser engine's evidence); four more are the canonical sniffed types of an email attachment and are allowed
+/// only for an artifact owned by an intake message (build-email-intake EI-C27). Every non-JSON artifact is downloaded as an attachment with nosniff and a sandbox policy.
+/// </summary>
+public static class ArtifactContentTypes
+{
+    /// <summary>The canonical result document.</summary>
+    public const string Json = "application/json";
+
+    /// <summary>A PNG image (a browser screenshot or an email attachment).</summary>
+    public const string Png = "image/png";
+
+    /// <summary>A JPEG image (a browser screenshot or an email attachment).</summary>
+    public const string Jpeg = "image/jpeg";
+
+    /// <summary>A zip (a Playwright trace; credential-bearing, Admin download only).</summary>
+    public const string Zip = "application/zip";
+
+    /// <summary>Opaque bytes (a downloaded or uploaded file).</summary>
+    public const string OctetStream = "application/octet-stream";
+
+    /// <summary>A PDF email attachment (intake artifacts only).</summary>
+    public const string Pdf = "application/pdf";
+
+    /// <summary>A TIFF email attachment (intake artifacts only).</summary>
+    public const string Tiff = "image/tiff";
+
+    /// <summary>A CSV email attachment (intake artifacts only).</summary>
+    public const string Csv = "text/csv";
+
+    /// <summary>An XLSX email attachment (intake artifacts only).</summary>
+    public const string Xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    /// <summary>Tells whether a content type is one of the allowed types (any owner, or intake-only).</summary>
+    /// <param name="contentType">The content type text (compared ordinally).</param>
+    /// <returns>True for an allowed type.</returns>
+    public static bool IsAllowed(string? contentType) => contentType is Json or Png or Jpeg or Zip or OctetStream || IsIntakeOnly(contentType);
+
+    /// <summary>Tells whether a content type may only be stored for an artifact owned by an intake message (an email attachment type that no run writes).</summary>
+    /// <param name="contentType">The content type text (compared ordinally).</param>
+    /// <returns>True for PDF, TIFF, CSV and XLSX.</returns>
+    public static bool IsIntakeOnly(string? contentType) => contentType is Pdf or Tiff or Csv or Xlsx;
+
+    /// <summary>Gets the file extension of a type for the download file name.</summary>
+    /// <param name="contentType">The content type.</param>
+    /// <returns>json, png, jpg, zip, pdf, tif, csv, xlsx or bin.</returns>
+    public static string Extension(string? contentType) => contentType switch
+    {
+        Json => "json", Png => "png", Jpeg => "jpg", Zip => "zip", Pdf => "pdf", Tiff => "tif", Csv => "csv", Xlsx => "xlsx", _ => "bin",
+    };
+
+    /// <summary>
+    /// Checks that the bytes start like their declared type (PNG, JPEG and TIFF signatures, the zip local-header signature for zip and XLSX); JSON, opaque bytes,
+    /// CSV and PDF are not sniffed here (a PDF header may sit anywhere in the first KiB; the intake classifier sniffs it before the write).
+    /// </summary>
+    /// <param name="contentType">The declared type.</param>
+    /// <param name="content">The bytes.</param>
+    /// <returns>True when the signature fits (always true for JSON, octet-stream, CSV and PDF).</returns>
+    public static bool SignatureMatches(string contentType, byte[] content) => contentType switch
+    {
+        Png => content.Length > 8 && content[0] == 0x89 && content[1] == 0x50 && content[2] == 0x4E && content[3] == 0x47,
+        Jpeg => content.Length > 3 && content[0] == 0xFF && content[1] == 0xD8 && content[2] == 0xFF,
+        Zip or Xlsx => content.Length > 4 && content[0] == 0x50 && content[1] == 0x4B,
+        Tiff => content.Length > 4 && ((content[0] == 0x49 && content[1] == 0x49 && content[2] == 0x2A && content[3] == 0x00) || (content[0] == 0x4D && content[1] == 0x4D && content[2] == 0x00 && content[3] == 0x2A)),
+        _ => true,
+    };
+}
+
 /// <summary>Stable machine-readable codes of the artifact store. Messages that carry them hold fixed text only.</summary>
 public static class ArtifactErrorCodes
 {
@@ -85,11 +154,11 @@ public sealed record ArtifactCrypto(string KekId, byte[] WrappedDek, byte[] DekN
 /// <param name="ExpiresAt">Expiry stored at write time (UTC).</param>
 /// <param name="EffectiveExpiresAt">The earlier of ExpiresAt and CreatedAt plus the tenant's CURRENT retention (so lowering retention applies to old artifacts).</param>
 /// <param name="Crypto">Encryption parameters; null while Pending.</param>
+/// <param name="ContentType">One of <see cref="ArtifactContentTypes"/>; application/json for every artifact written before migration 0058 (an intake-only type only when IntakeMessageId is set).</param>
 /// <param name="IntakeMessageId">The intake message that owns the artifact (an email attachment), or null for a run artifact.</param>
-/// <param name="ContentType">The stored content type (application/json for run artifacts; the canonical sniffed type for an email attachment).</param>
 public sealed record ArtifactMetadata(
     Guid ArtifactId, Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, string State, long SizeBytes, int RecordCount,
-    DateTime CreatedAt, DateTime ExpiresAt, DateTime EffectiveExpiresAt, ArtifactCrypto? Crypto, Guid? IntakeMessageId = null, string ContentType = "application/json")
+    DateTime CreatedAt, DateTime ExpiresAt, DateTime EffectiveExpiresAt, ArtifactCrypto? Crypto, string ContentType = ArtifactContentTypes.Json, Guid? IntakeMessageId = null)
 {
     /// <summary>The object key rebuilt from the row's own Guid columns (C37, C50): never from text. An intake artifact lives under its message, not a run.</summary>
     public ArtifactKey Key => IntakeMessageId is { } messageId

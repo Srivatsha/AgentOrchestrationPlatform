@@ -53,6 +53,8 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
           resources:
             requests:
               cpu: 200m
@@ -60,6 +62,12 @@ spec:
             limits:
               cpu: "1"
               memory: 768Mi
+      # RuntimeDefault seccomp. The Browser engine (off here: BrowserEngine__Enabled defaults to false) needs a different profile, memory and volumes;
+      # infra/k8s/components/browser-engine swaps them in for the overlays that include it (dev and staging, not prod).
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       volumes:
         - name: service-private-key
           secret:

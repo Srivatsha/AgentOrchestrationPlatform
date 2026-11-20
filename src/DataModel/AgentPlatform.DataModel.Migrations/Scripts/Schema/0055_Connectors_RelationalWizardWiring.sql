@@ -151,6 +151,32 @@ END
 GO
 
 -- ===================================================================================================================
+-- WB-F01(c) backstop: a Draft's details cannot change while a relational job (Test or Introspection) is open on that revision
+-- ===================================================================================================================
+-- The application refuses the save first (409 JOB_OPEN, under the connection lock the job insert also takes). This trigger is the database-side backstop for any other writer: it closes the
+-- window in which the Runner reads a Draft's server twice (its own host decision, then the dial) while an author swaps the server. It fires only when a content column really changes, so a
+-- save of identical details (for example a wizard save of an unchanged form) is allowed. It reads the filtered one-open-job index; it takes no lock the Runner's job completion needs.
+CREATE OR ALTER TRIGGER connectors.TR_RelationalConnectionDetails_NoChangeWhileJobOpen
+ON connectors.RelationalConnectionDetails
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        INNER JOIN deleted d ON d.TenantId = i.TenantId AND d.ConnectionId = i.ConnectionId AND d.RevisionId = i.RevisionId
+        WHERE (i.ServerName <> d.ServerName OR i.Port <> d.Port OR i.DatabaseName <> d.DatabaseName OR i.EncryptMode <> d.EncryptMode OR i.TrustServerCertificate <> d.TrustServerCertificate
+               OR i.ReadIntent <> d.ReadIntent OR i.CostGuardMode <> d.CostGuardMode OR ISNULL(i.CostGuardLimit, -1) <> ISNULL(d.CostGuardLimit, -1))
+          AND EXISTS (
+              SELECT 1 FROM connectors.RelationalIntrospectionJobs j
+              WHERE j.ConnectionId = i.ConnectionId AND j.RevisionId = i.RevisionId AND j.Status IN (N'Pending', N'Running')))
+        THROW 50474, 'connectors.RelationalConnectionDetails: the details of a revision cannot change while a relational Test or Discover job is open on it.', 1;
+END;
+GO
+
+-- ===================================================================================================================
 -- The demo-lab credential scope of the Relational target type (operator data; a tenant picks it by name in the wizard)
 -- ===================================================================================================================
 INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName)

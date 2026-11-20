@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Playwright adapter: the ONLY project in the repository that references Microsoft.Playwright (BE-C53, owner decision 2026-11-15). The version is EXACT (BE-C45):
+       the browsers it drives are installed by the matching version-locked install step (scripts/install-browsers.ps1), never fetched at run time (BE-C46). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.BrowserEngine.Playwright</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.BrowserEngine.Domain\AgentPlatform.BrowserEngine.Domain.csproj" />
+    <ProjectReference Include="..\AgentPlatform.BrowserEngine.Application\AgentPlatform.BrowserEngine.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Playwright" Version="[1.65.1]" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.BrowserEngine.Tests" />
+  </ItemGroup>
+
+</Project>

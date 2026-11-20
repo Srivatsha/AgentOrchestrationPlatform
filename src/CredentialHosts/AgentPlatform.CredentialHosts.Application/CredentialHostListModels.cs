@@ -76,11 +76,14 @@ public sealed record CredentialHostEntryRecord(
 /// <param name="ActiveConnectionCount">How many Active connection revisions of this tenant use the scope (unbound scopes with users sort first).</param>
 public sealed record CredentialScopeView(string TargetType, string ScopeName, bool IsBound, IReadOnlyList<CredentialHostEntryRecord> Entries, int ActiveConnectionCount)
 {
-    /// <summary>The warning shown for a scope with no allowed hosts set; null when the scope is bound.</summary>
+    /// <summary>The warning shown for a scope with no allowed hosts set; null when the scope is bound. For a Relational scope (WB-F02) the text says that nothing can use it yet: a SQL login is never delivered for an unbound scope, whatever the purpose.</summary>
     public string? Warning => IsBound
         ? null
-        : "No allowed hosts are set for credential " + ScopeName
-          + ". Active connections still receive it on any permitted host; Draft tests run without it. Ask an Admin to set allowed hosts.";
+        : string.Equals(TargetType, "Relational", StringComparison.Ordinal)
+            ? "No allowed hosts are set for credential " + ScopeName
+              + ". SQL Server connections cannot Test, Discover or run with it until an Admin lists the server; nothing is sent without a list. Ask an Admin to set allowed hosts."
+            : "No allowed hosts are set for credential " + ScopeName
+              + ". Active connections still receive it on any permitted host; Draft tests run without it. Ask an Admin to set allowed hosts.";
 }
 
 /// <summary>Reads and writes the list tables (SQL in production).</summary>

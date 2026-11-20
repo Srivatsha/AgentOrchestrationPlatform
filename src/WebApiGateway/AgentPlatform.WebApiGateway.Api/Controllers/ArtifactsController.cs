@@ -73,6 +73,13 @@ public sealed class ArtifactsController : ControllerBase
             return NotFoundProblem();
         }
 
+        // BE-C35: a Playwright trace (application/zip) carries request headers and cookies; it is served to a tenant Admin only, and anyone else gets the common 404.
+        if (string.Equals(metadata.ContentType, ArtifactContentTypes.Zip, StringComparison.Ordinal) && !await _access.IsAdministratorAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await TryAuditAsync(metadata, userId.Value, "Denied", cancellationToken).ConfigureAwait(false);
+            return NotFoundProblem();
+        }
+
         byte[] plaintext;
         try
         {
@@ -95,19 +102,10 @@ public sealed class ArtifactsController : ControllerBase
             return FailWithNoBody();
         }
 
-        // build-email-intake EI-C40: an email attachment keeps its canonical sniffed type (one of six, enforced by the table CHECK) and is still sent only as an
-        // attachment with nosniff and a sandbox policy; every other artifact is JSON as before.
-        var (contentType, extension) = metadata.ContentType switch
-        {
-            "application/pdf" => ("application/pdf", "pdf"),
-            "image/png" => ("image/png", "png"),
-            "image/jpeg" => ("image/jpeg", "jpg"),
-            "image/tiff" => ("image/tiff", "tif"),
-            "text/csv" => ("text/csv", "csv"),
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
-            _ => ("application/json", "json"),
-        };
-        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.{extension}\"";
+        // BE-C38 and build-email-intake EI-C40: every artifact keeps its stored type (a browser evidence type or an email attachment's canonical sniffed type, enforced by
+        // the table CHECK) and is always sent as an attachment with nosniff and a sandbox policy, never inline. A type outside the list (impossible past the CHECK) is opaque bytes.
+        var contentType = ArtifactContentTypes.IsAllowed(metadata.ContentType) ? metadata.ContentType : ArtifactContentTypes.OctetStream;
+        Response.Headers.ContentDisposition = $"attachment; filename=\"artifact-{id:D}.{ArtifactContentTypes.Extension(contentType)}\"";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers.CacheControl = "no-store";
         Response.Headers["Content-Security-Policy"] = "sandbox";

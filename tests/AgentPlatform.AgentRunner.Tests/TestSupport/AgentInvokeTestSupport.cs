@@ -136,11 +136,12 @@ public static class AgentInvokeTestSupport
     /// <param name="userId">The acting user.</param>
     /// <param name="codes">The permission codes the user holds.</param>
     /// <returns>The actor.</returns>
-    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes)
+    /// <param name="engines">A stand-in for the registered engines used when a tool pins a definition version; null reads them from the connector catalog.</param>
+    public static Actor ActAs(Guid tenantId, Guid userId, IEnumerable<string> codes, AgentPlatform.AgentCatalog.Application.Connectors.IRegisteredEngineSource? engines = null)
     {
         var limits = new AgentCatalogLimits { ModelAliases = new[] { "standard", "reasoning", "no-such-alias" } };
         var agentStore = new SqlAgentCatalogStore(SqlTestSupport.ConnectionString);
-        var toolStore = new SqlToolCatalogStore(SqlTestSupport.ConnectionString);
+        var toolStore = new SqlToolCatalogStore(SqlTestSupport.ConnectionString, engines);
         var validation = new CatalogValidation(limits);
         var guard = new CatalogCallerGuard(new FixedTenant(tenantId), new FixedCaller(userId), new FixedPermissions(codes), NullLogger<CatalogCallerGuard>.Instance);
         return new Actor(

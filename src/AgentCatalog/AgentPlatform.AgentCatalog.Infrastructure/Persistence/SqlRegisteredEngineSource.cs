@@ -2,7 +2,9 @@
 // IRegisteredEngineSource over the Runner-written connector catalog (build-connector-framework, C7). An engine is registered when a
 // platform-owned (Source Builtin, TenantId NULL) connector with that EngineType has at least one Available operation: the Runner wrote
 // those rows at start and N3 demotes what it no longer declares. The provider list per engine is the engine's own manifest data, kept
-// here as the one map until a second engine ships its provider list in its manifest: HttpApi runs the generic provider.
+// here as the one map until a second engine ships its provider list in its manifest: HttpApi runs the generic provider, and Relational runs the SqlServer provider (QA-B01: without this entry a
+// real deployment never reported Relational -> {SqlServer}, so the sql-server wizard card stayed "coming soon" and relational saves and validation failed). The registration rows carry no provider
+// column, so the provider list cannot be derived from them; the map is the explicit source.
 // Mailbox (build-email-intake) ships its provider list as data: its providers ARE its Available operations (imap; graph only when the Runner enables Graph), all of
 // them internal engine entries that no tool can pick, so a Runner without EmailIntake:Enabled (every operation Planned) registers no Mailbox engine at all.
 
@@ -17,6 +19,8 @@ public sealed class SqlRegisteredEngineSource : IRegisteredEngineSource
     private static readonly IReadOnlyDictionary<string, string[]> ProvidersByEngine = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["HttpApi"] = new[] { "generic" },
+        ["Relational"] = new[] { "SqlServer" },
+        ["Browser"] = new[] { "playwright" }, // build-browser-engine: a Browser definition is registered once a Runner with the engine has registered the connector
     };
 
     /// <summary>The Mailbox engine, whose providers are its Available operation keys.</summary>

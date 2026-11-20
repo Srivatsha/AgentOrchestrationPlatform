@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Infrastructure: the egress proxy, the session service, the Runner-side tool runtime and the AddBrowserEngine composition. It names the Playwright adapter
+       (the one place that does, like the SqlServer adapter in the Relational engine) but references no Playwright package itself. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.BrowserEngine.Infrastructure</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.BrowserEngine.Domain\AgentPlatform.BrowserEngine.Domain.csproj" />
+    <ProjectReference Include="..\AgentPlatform.BrowserEngine.Application\AgentPlatform.BrowserEngine.Application.csproj" />
+    <ProjectReference Include="..\AgentPlatform.BrowserEngine.Playwright\AgentPlatform.BrowserEngine.Playwright.csproj" />
+    <!-- The runtime reads the pinned definition version and the connection through the Catalog ports, shapes results with the Toolkit's shaper and artifact sink
+         port, and attributes the run through the Runner's run-attribution reader (an Application interface). -->
+    <ProjectReference Include="..\..\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\..\AgentToolkit\AgentPlatform.AgentToolkit.Application\AgentPlatform.AgentToolkit.Application.csproj" />
+    <ProjectReference Include="..\..\AgentRunner\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.BrowserEngine.Tests" />
+  </ItemGroup>
+
+</Project>

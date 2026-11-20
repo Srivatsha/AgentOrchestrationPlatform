@@ -17,7 +17,7 @@ Each card shows the template's name, category and description, the tools it uses
 
 ## Planned templates
 
-**Data Fetcher** and **Web Navigator** are **Planned**. They need an engine (the data engines, and the browser engine) that is not registered on this platform yet. A Planned card says which engine is missing, and its **Use template** button is disabled with that reason. When the engine is registered, the template becomes Available without any change on your side.
+**Data Fetcher** and **Web Navigator** are **Planned**. They need an engine (the data engines, and the browser engine) that is not registered on this platform yet. A Planned card says which engine is missing, and its **Use template** button is disabled with that reason. When the engine is registered, the template becomes Available without any change on your side. The browser engine now exists (see [Browser automation](/help/browser-automation)), but **Web Navigator** stays **Planned** until the next set of starter agents is built.
 
 ## Use a template
 

@@ -56,7 +56,7 @@ public sealed class ArtifactWriter : IArtifactWriter
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Refuse plaintext over the per-artifact limit (ARTIFACT_TOO_LARGE).
+    /// 1. Refuse plaintext over the per-artifact limit (ARTIFACT_TOO_LARGE); refuse a type that is not allowed, an intake-only type without an intake owner, or bytes that do not start like their type (ARTIFACT_WRITE_FAILED).
     /// 2. Read the tenant's retention, then check the quotas and insert the Pending row as one step serialised per tenant (ARTIFACT_RUN_QUOTA, ARTIFACT_TENANT_QUOTA; S11) (row first; a crash from here on leaves a Pending row the purge cleans up).
     /// 4. Encrypt (AAD from the row's ids), put the ciphertext under the key built from the row's Guid columns, verify the stored size.
     /// 5. Set Committed with the encryption parameters. Any failure returns ARTIFACT_WRITE_FAILED; the row stays Pending (never readable).
@@ -66,6 +66,15 @@ public sealed class ArtifactWriter : IArtifactWriter
         if (request.Plaintext.LongLength > _limits.MaxPlaintextBytes)
         {
             return new ArtifactWriteResult(null, ArtifactErrorCodes.TooLarge);
+        }
+
+        // BE-C38: only the allowed content types, and an image or zip must start like one (nothing renderable is ever stored). EI-C27: the email attachment types
+        // (PDF, TIFF, CSV, XLSX) are stored only for an artifact owned by an intake message, as the table CHECK also enforces.
+        if (!ArtifactContentTypes.IsAllowed(request.ContentType)
+            || (ArtifactContentTypes.IsIntakeOnly(request.ContentType) && request.IntakeMessageId is null)
+            || !ArtifactContentTypes.SignatureMatches(request.ContentType, request.Plaintext))
+        {
+            return new ArtifactWriteResult(null, ArtifactErrorCodes.WriteFailed);
         }
 
         try
@@ -80,7 +89,7 @@ public sealed class ArtifactWriter : IArtifactWriter
 
             var row = new NewArtifactRow(
                 artifactId, request.TenantId, request.ProjectId, request.RunId, request.NodeKey, request.ToolVersionId,
-                request.Plaintext.LongLength, request.RecordCount, _time.GetUtcNow().UtcDateTime.AddDays(retention), request.IntakeMessageId, request.ContentType);
+                request.Plaintext.LongLength, request.RecordCount, _time.GetUtcNow().UtcDateTime.AddDays(retention), request.ContentType, request.IntakeMessageId);
             var refused = await _metadata.InsertPendingWithinQuotaAsync(row, _limits.MaxArtifactsPerRun, _limits.MaxBytesPerRun, _limits.MaxBytesPerTenant, cancellationToken).ConfigureAwait(false);
             if (refused is not null)
             {

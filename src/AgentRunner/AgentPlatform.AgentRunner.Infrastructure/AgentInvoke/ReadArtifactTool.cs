@@ -106,6 +106,12 @@ public sealed class ReadArtifactTool
             return new ReadArtifactOutcome(NotFoundJson, false);
         }
 
+        // BE-C35: only a result document is readable by the model; screenshots, traces and files (non-JSON content types) are refused before a byte is decrypted.
+        if (!string.Equals(metadata.ContentType, ArtifactContentTypes.Json, StringComparison.Ordinal))
+        {
+            return new ReadArtifactOutcome("{\"error\":\"artifact_not_readable\",\"message\":\"This artifact is not a result document and cannot be read here.\"}", false);
+        }
+
         byte[] plaintext;
         try
         {

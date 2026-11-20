@@ -13,6 +13,8 @@ WORKDIR /src
 # The host references several component projects, so the whole src tree is copied before restore.
 COPY AgentOrchestrationPlatform.sln ./
 COPY src/ src/
+# AgentPlatform.AgentToolkit.Application (reached through the Gateway projects) embeds docs/connectors/connector-manifest.schema.json.
+COPY docs/connectors/ docs/connectors/
 
 RUN dotnet restore "src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj"
 RUN dotnet publish "src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj" -c Release -o /app/publish --no-restore

@@ -97,7 +97,8 @@ public sealed class ConnectionService : IConnectionService
     /// <remarks>
     /// Steps:
     /// 1. Require connectors.manage; check name and description.
-    /// 2. The definition must exist in the caller's tenant and not be archived (same not-found otherwise); its newest version's parameters schema is read.
+    /// 2. The definition must exist in the caller's tenant and not be archived (same not-found otherwise); its newest version's parameters schema is read. A Relational definition is refused
+    ///    (409 USE_CONNECTION_WIZARD, WB-F03): a SQL Server connection is created only through the connection wizard, which writes its typed details and goes through the one approval.
     /// 3. Validate the revision content: base URL (C21), parameters against the schema (C22, C9), credential pair and scope (C23), cap (C34).
     /// 4. Insert the connection and its first Draft revision (the caller is the author); a taken name is a conflict.
     /// </remarks>
@@ -106,6 +107,7 @@ public sealed class ConnectionService : IConnectionService
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         CheckName(name, description);
         var schemaVersion = await _store.FindSchemaVersionAsync(tenantId, definitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        RefuseRelational(schemaVersion);
         var normalized = await ValidateContentAsync(schemaVersion.ManifestJson, content, cancellationToken).ConfigureAwait(false);
         var created = await _store.InsertAsync(tenantId, userId, definitionId, name.Trim(), description ?? string.Empty, normalized, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Connectors: connection {ConnectionId} created by {UserId} in tenant {TenantId}.", created.ConnectionId, userId, tenantId);
@@ -152,10 +154,23 @@ public sealed class ConnectionService : IConnectionService
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var schemaVersion = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        RefuseRelational(schemaVersion);
         var normalized = await ValidateContentAsync(schemaVersion.ManifestJson, content, cancellationToken).ConfigureAwait(false);
         var revisionId = await _store.SaveDraftRevisionAsync(tenantId, connectionId, userId, normalized, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Connectors: draft revision {RevisionId} of connection {ConnectionId} saved by {UserId} in tenant {TenantId}.", revisionId, connectionId, userId, tenantId);
         return revisionId;
+    }
+
+    /// <summary>Refuses a Relational definition on the legacy routes (WB-F03): 409 USE_CONNECTION_WIZARD with fixed text.</summary>
+    /// <param name="schemaVersion">The connection's definition version (its Engine is the definition's engine type).</param>
+    /// <exception cref="AgentCatalogConflictException">The definition is a Relational one.</exception>
+    /// <remarks>Steps: compare the engine ordinally with Relational; throw the stable code. The legacy checker validates an HTTP base URL and a credential pair only, so it must never accept a SQL Server connection.</remarks>
+    private static void RefuseRelational(DefinitionVersionRecord schemaVersion)
+    {
+        if (string.Equals(schemaVersion.Engine, "Relational", StringComparison.Ordinal))
+        {
+            throw new AgentCatalogConflictException("USE_CONNECTION_WIZARD", "A SQL Server connection is created and changed in the connection wizard, not through these routes.");
+        }
     }
 
     /// <inheritdoc />
@@ -174,6 +189,7 @@ public sealed class ConnectionService : IConnectionService
         var revision = await _store.FindRevisionAsync(tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var detail = await _store.FindAsync(tenantId, revision.ConnectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var schemaVersion = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        RefuseRelational(schemaVersion); // WB-F03: a SQL Server connection is activated only by the wizard's approval bundle (details check, details hash, second person).
         // build-connection-wizard (5.5 point 7): a connection whose definition the wizard generated is activated ONLY by the approval of its submission.
         if (schemaVersion.OwnerConnectionId == revision.ConnectionId)
         {

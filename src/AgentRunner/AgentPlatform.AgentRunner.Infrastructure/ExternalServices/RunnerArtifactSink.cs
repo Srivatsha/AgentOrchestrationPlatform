@@ -13,7 +13,7 @@ using AgentPlatform.LlmGateway.Domain;
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 
 /// <summary>Writes result artifacts for the definition path.</summary>
-public sealed class RunnerArtifactSink : IResultArtifactSink
+public sealed class RunnerArtifactSink : IResultArtifactSink, IBinaryArtifactSink
 {
     private readonly IArtifactWriter _writer;
     private readonly IRunAttributionReader _attribution;
@@ -39,6 +39,22 @@ public sealed class RunnerArtifactSink : IResultArtifactSink
         var attribution = await _attribution.GetAsync(scope.TenantId, scope.RunId, cancellationToken).ConfigureAwait(false);
         var result = await _writer.WriteAsync(
             new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId, recordCount, document),
+            cancellationToken).ConfigureAwait(false);
+        return new ArtifactSinkResult(result.ArtifactId, result.UnavailableCode);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the run's project from its own records (tenant from the validated run context).
+    /// 2. Hand the bytes and the content type to the writer, which checks the type list, the signature and the quotas, and encrypts like any artifact.
+    /// 3. Return the artifact id or the writer's code.
+    /// </remarks>
+    public async Task<ArtifactSinkResult> WriteBinaryAsync(ArtifactSinkScope scope, string contentType, byte[] content, CancellationToken cancellationToken)
+    {
+        var attribution = await _attribution.GetAsync(scope.TenantId, scope.RunId, cancellationToken).ConfigureAwait(false);
+        var result = await _writer.WriteAsync(
+            new ArtifactWriteRequest(scope.TenantId, attribution.ProjectId, scope.RunId, NodeKey.FromNodeId(scope.NodeId), scope.ToolVersionId, 0, content, contentType),
             cancellationToken).ConfigureAwait(false);
         return new ArtifactSinkResult(result.ArtifactId, result.UnavailableCode);
     }

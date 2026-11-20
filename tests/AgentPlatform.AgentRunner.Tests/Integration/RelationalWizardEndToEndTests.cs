@@ -10,6 +10,9 @@
 // Proven in order: the Test job runs with a run-less probe lease and the read-only login (no write warning); the Discover job lists the lab's tables and views; the user's ticks generate the owned
 // definition; a second person approves (the definition is Published and the connection Active in one approval); a run's tool call reads rows through a per-call run lease that is revoked when the
 // step ends; the login password appears in NO audit row, lease row, Runner log, step output or DTF payload (R45, W33); the audit trail holds runner.database.login-delivered for the job and the run.
+// QA-B04: every lease (the test job, the discover job, the direct run call and the tool-node run) exists as a row and has RevokedAt set. QA-B05: ONE run goes through the real DTF orchestration and a
+// tool.run node (a published tool pinned to the generated definition and the connection) and reads a lab view that returns SUSER_NAME(), proving the read executed as the vault login; the password
+// marker is searched for in every content column of the task hub's History and Payloads tables and in the Broker process output.
 // The test is [LAB]: it FAILS when AGENTPLATFORM_REQUIRE_LIVE=1 and the lab cannot be built, and is skipped with a clear reason otherwise.
 
 using System.Diagnostics;
@@ -20,8 +23,11 @@ using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
+using AgentPlatform.AgentRunner.Application.Interfaces;
+using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 using AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
+using static AgentPlatform.AgentRunner.Tests.TestSupport.ControlFlowSeeding;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using AgentPlatform.AgentToolkit.Infrastructure.Import;
 using AgentPlatform.Audit.Infrastructure;
@@ -175,6 +181,45 @@ public sealed class RelationalWizardEndToEndTests
            IF DB_ID(N'{LabDatabase}') IS NOT NULL BEGIN ALTER DATABASE [{LabDatabase}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{LabDatabase}]; END
            IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'{LabReader}') DROP LOGIN [{LabReader}];");
 
+    /// <summary>One lease row of the run or the jobs of this test.</summary>
+    private sealed record LeaseRow(Guid LeaseId, Guid? RunId, Guid? JobId, DateTime? RevokedAt);
+
+    /// <summary>Reads the lease rows of two runs and two jobs (plain SQL on the platform test database).</summary>
+    private static async Task<List<LeaseRow>> LeaseRowsAsync(Guid runA, Guid runB, Guid jobA, Guid jobB)
+    {
+        await using var connection = new SqlConnection(TestDatabase.ConnectionString());
+        await connection.OpenAsync();
+        await using var command = new SqlCommand("SELECT LeaseId, RunId, RelationalJobId, RevokedAt FROM security.CredentialLeases WHERE RunId IN (@ra, @rb) OR RelationalJobId IN (@ja, @jb);", connection);
+        command.Parameters.AddWithValue("@ra", runA);
+        command.Parameters.AddWithValue("@rb", runB);
+        command.Parameters.AddWithValue("@ja", jobA);
+        command.Parameters.AddWithValue("@jb", jobB);
+        var rows = new List<LeaseRow>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(new LeaseRow(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetGuid(2), reader.IsDBNull(3) ? null : reader.GetDateTime(3)));
+        }
+
+        return rows;
+    }
+
+    /// <summary>Returns EVERY column of the task hub's History and Payloads tables as one JSON text (FOR JSON), so a search covers all content columns whatever the engine names them.</summary>
+    /// <param name="schema">The task hub schema of the in-process host.</param>
+    private static async Task<string> SearchTaskHubAsync(string schema)
+    {
+        var text = new System.Text.StringBuilder();
+        await using var connection = new SqlConnection(TestDatabase.ConnectionString());
+        await connection.OpenAsync();
+        foreach (var table in new[] { "History", "Payloads", "Instances", "NewEvents" })
+        {
+            await using var command = new SqlCommand($"IF OBJECT_ID(N'[{schema}].[{table}]') IS NOT NULL SELECT (SELECT * FROM [{schema}].[{table}] FOR JSON AUTO) ELSE SELECT N'';", connection);
+            text.Append(Convert.ToString(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return text.ToString();
+    }
+
     private static string Slurp(string sql, string[] columns, Guid? runId, Guid? jobId)
     {
         var text = new System.Text.StringBuilder();
@@ -221,6 +266,10 @@ public sealed class RelationalWizardEndToEndTests
             await RunSeederAsync(password, labRoot, "seed", "--connection", AdminString(LabDatabase));
             await RunSeederAsync(password, labRoot, "readonly-login", "--connection", AdminString(LabDatabase));
 
+            // A view that answers who is asking: the tool-node read below must come back as the vault's lab login (QA-B05).
+            await AdminAsync(LabDatabase, "CREATE VIEW erp.WhoAmI AS SELECT SUSER_NAME() AS LoginName;");
+            await AdminAsync(LabDatabase, $"GRANT SELECT ON erp.WhoAmI TO [{LabReader}];");
+
             var world = await AgentInvokeTestSupport.CreateWorldAsync();
             var maker = CallerFor(world.TenantId, world.Author.UserId, "agents.view", "connectors.manage");
             var checker = CallerFor(world.TenantId, world.Approver.UserId, "agents.view", "connectors.manage", "connectors.publish");
@@ -241,10 +290,13 @@ public sealed class RelationalWizardEndToEndTests
             services.AddAgentRunnerInfrastructureCore(configuration, "Development");
             services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
             services.AddRunnerAuditing();
-            services.AddSingleton<RelationalJobWorker>(); // registered by the worker host half in production; the test drives it by hand
+            // QA-B06: the job store claims and expires only THIS test's tenant, so suites sharing the database never lose a job to this worker.
+            services.AddSingleton<AgentPlatform.RelationalEngine.Application.Discovery.IRelationalJobResultStore>(new AgentPlatform.RelationalEngine.SqlServer.Platform.SqlRelationalJobResultStore(TestDatabase.ConnectionString(), world.TenantId));
+            services.AddAgentRunnerWorkerHost(); // the worker host half (relational job worker, connector catalog registration): the test starts what it needs by hand and never runs the hosted loops
             provider = services.BuildServiceProvider();
             Assert.IsType<AgentPlatform.AgentRunner.Infrastructure.ExternalServices.BrokerDatabaseLoginSource>(provider.GetRequiredService<IDatabaseLoginSource>());
             var worker = provider.GetRequiredService<RelationalJobWorker>();
+            await provider.GetRequiredService<AgentPlatform.AgentRunner.Infrastructure.Orchestration.ConnectorCatalogRegistrationHostedService>().StartAsync(default); // as the Worker host does: the Runner writes its connector catalog rows
 
             // The Draft test needs the scope's allowed-hosts list (an Admin adds the server and a SECOND Admin approves it; here the database owner plays both, as the Broker host-binding tests do).
             var entry = Guid.NewGuid();
@@ -281,11 +333,12 @@ public sealed class RelationalWizardEndToEndTests
             Assert.Contains(discovered.Items!, i => i.Schema == "erp" && i.Object == "PurchaseOrders");
             Assert.DoesNotContain(discovered.Items!, i => i.Schema is "sys" or "INFORMATION_SCHEMA");
             var vendors = discovered.Items!.Single(i => i.Schema == "erp" && i.Object == "Vendors").Key;
+            var whoAmI = discovered.Items!.Single(i => i.Schema == "erp" && i.Object == "WhoAmI").Key;
 
             // 4. TICK: the owned definition is generated from the choice; ONE approval by a second person publishes it and activates the connection.
             var final = await maker.Wizard.SaveDraftAsync(
                 new WizardSaveRequest(saved.ConnectionId, "sql-server", "wiz-lab-" + Guid.NewGuid().ToString("N")[..8], "Lab ERP", string.Empty, "Relational", "db-read", null, null, null, null, null, details,
-                    new RelationalDiscoverySelection(discoverJob.JobId, new[] { vendors })), default);
+                    new RelationalDiscoverySelection(discoverJob.JobId, new[] { vendors, whoAmI })), default);
             var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
             var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
             await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
@@ -302,25 +355,62 @@ public sealed class RelationalWizardEndToEndTests
                 Assert.True(document.RootElement.GetProperty("rowCount").GetInt32() >= 1);
             }
 
+            // 5b. QA-B05: a run through the REAL DTF orchestration and a tool.run node: a published tool pinned to the generated definition and the connection reads the WhoAmI view as the vault login.
+            // The tool is authored through the REAL catalog path (revision cycle 2): the wizard's draft-tools service creates the draft over the approved SQL Server connection (the tool store validates the
+            // Relational pin with the engine-aware validator and derives the schema), and a SECOND person publishes it through the normal tool maker-checker. No SQL arrangement.
+            var authorCodes = new[] { "agents.view", "agents.manage", "tools.manage" };
+            var toolEngines = new Engines();
+            var authorTools = AgentInvokeTestSupport.ActAs(world.TenantId, world.Author.UserId, authorCodes, toolEngines);
+            var draftGuard = new CatalogCallerGuard(new FixedTenant(world.TenantId), new FixedCaller(world.Author.UserId), new FixedPermissions(authorCodes), NullLogger<CatalogCallerGuard>.Instance);
+            var draftService = new ConnectionDraftToolService(new SqlConnectionStore(TestDatabase.ConnectionString()), new SqlConnectorDefinitionStore(TestDatabase.ConnectionString()), authorTools.Tools, draftGuard, NullLogger<ConnectionDraftToolService>.Instance);
+            var drafted = (await draftService.GenerateAsync(final.ConnectionId, new DraftToolsRequest(null, new[] { whoAmI }), default)).Single();
+            var toolId = drafted.ToolId;
+            var toolVersionId = drafted.ToolVersionId;
+            var draftRowVersion = (await world.Approver.ToolReader.GetVersionsAsync(world.TenantId, new[] { toolVersionId }, default)).Single().RowVersion;
+            await world.Approver.Tools.PublishVersionAsync(toolVersionId, draftRowVersion, default);
+            var node = N("who", "tool.run", ("ToolId", toolId.ToString()), ("ToolVersionId", toolVersionId.ToString()), ("Arguments", "{}"));
+            var dtfRunId = Guid.NewGuid();
+            Guid dtfVersionId;
+            await using (var seed = await SqlTestSupport.OpenConnectionAsync())
+            {
+                (_, dtfVersionId) = await SeedWorkflowAsync(seed, world.TenantId, Guid.NewGuid(), node.NodeId, new[] { node, N("end", "terminal") }, new[] { E(node.NodeId, "end") });
+                await SqlTestSupport.SeedRunHistoryAsync(seed, dtfRunId, world.TenantId, dtfVersionId);
+            }
+
+            await DefinitionRig.ExecAsync("INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) VALUES (@V, N'Relational', N'db-read');", ("@V", dtfVersionId));
+            var toolRun = provider.GetServices<INodeExecutor>().OfType<ToolRunNodeExecutor>().Single();
+            await using var dtf = await InProcessDtfHost.StartAsync(new INodeExecutor[] { toolRun });
+            var dtfOutcome = await dtf.RunAsync(dtfRunId, dtfVersionId, "{}", TimeSpan.FromSeconds(120));
+            Assert.True(dtfOutcome.Output!.Succeeded, dtfOutcome.Output.OutputSummary);
+            var dtfText = await SearchTaskHubAsync(dtf.Schema);
+            Assert.Contains(LabReader, dtfText, StringComparison.Ordinal); // the node's output (the view's row) is in the task hub: the read ran as the vault login
+            Assert.DoesNotContain(LabReader + "x", dtfText, StringComparison.Ordinal);
+
             // 6. NOTHING SECRET ANYWHERE (R45, W33): the password is in no audit row, lease row, Runner log line, step output or DTF payload; the leases are revoked; the audit trail names the deliveries.
-            var leases = Slurp("SELECT LeaseId, RunId, RelationalJobId, TargetType, ScopeName, RevokedAt FROM security.CredentialLeases WHERE RunId = @r OR RelationalJobId = @j", Array.Empty<string>(), runId, testJob.JobId)
-                + Slurp("SELECT LeaseId, RunId, RelationalJobId, TargetType, ScopeName, RevokedAt FROM security.CredentialLeases WHERE RelationalJobId = @j", Array.Empty<string>(), runId, discoverJob.JobId);
-            Assert.DoesNotContain("null|" + Environment.NewLine, leases.Replace("null|null|", string.Empty), StringComparison.Ordinal);
-            Assert.True(leases.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(row => !row.EndsWith("null|", StringComparison.Ordinal)), "a lease was left unrevoked: " + leases);
+            // QA-B04: a lease row EXISTS for the test job, the discover job, the direct run call and the tool-node run, and each has RevokedAt set (waiting briefly for the dispose-time revoke).
+            var leaseRows = await LeaseRowsAsync(runId, dtfRunId, testJob.JobId, discoverJob.JobId);
+            for (var wait = 0; wait < 50 && leaseRows.Any(l => l.RevokedAt is null); wait++)
+            {
+                await Task.Delay(200);
+                leaseRows = await LeaseRowsAsync(runId, dtfRunId, testJob.JobId, discoverJob.JobId);
+            }
+
+            Assert.Equal(1, leaseRows.Count(l => l.JobId == testJob.JobId));
+            Assert.Equal(1, leaseRows.Count(l => l.JobId == discoverJob.JobId));
+            Assert.Equal(1, leaseRows.Count(l => l.RunId == runId));
+            Assert.True(leaseRows.Count(l => l.RunId == dtfRunId) >= 1, "the tool-node run took no lease");
+            Assert.All(leaseRows, l => Assert.NotNull(l.RevokedAt));
+            var leases = string.Join(Environment.NewLine, leaseRows.Select(l => $"{l.LeaseId}|{l.RunId}|{l.JobId}|{l.RevokedAt}|"));
             var audit = Slurp("SELECT EventType, Outcome, ScopeName, Attributes, ReasonCode, TargetType FROM audit.AuditEvents WHERE RunId = @r OR JSON_VALUE(Attributes, '$.relationalJobId') IN (CONVERT(nvarchar(36), @j), CONVERT(nvarchar(36), @j))", Array.Empty<string>(), runId, testJob.JobId)
                 + Slurp("SELECT EventType, Outcome, ScopeName, Attributes, ReasonCode, TargetType FROM audit.AuditEvents WHERE JSON_VALUE(Attributes, '$.relationalJobId') = CONVERT(nvarchar(36), @j)", Array.Empty<string>(), runId, discoverJob.JobId);
             Assert.Contains("runner.database.login-delivered|Granted|", audit, StringComparison.Ordinal);
             Assert.Contains("broker.probe.granted|Granted|", audit, StringComparison.Ordinal);
             Assert.Contains("broker.lease.granted|Granted|", audit, StringComparison.Ordinal);
-            var dtf = Slurp("SELECT CASE WHEN OBJECT_ID(N'dt.Payloads') IS NULL THEN N'' ELSE N'dt' END", Array.Empty<string>(), null, null);
-            var dtfText = dtf.Contains("dt|", StringComparison.Ordinal)
-                ? Slurp("SELECT Text FROM dt.Payloads", Array.Empty<string>(), null, null) + Slurp("SELECT CONVERT(nvarchar(max), InstanceId) FROM dt.History", Array.Empty<string>(), null, null)
-                : string.Empty;
-            foreach (var secret in new[] { password, LabReader })
-            {
-                Assert.DoesNotContain(secret, audit + leases + dtfText + outcome.ResultJson, StringComparison.Ordinal);
-                Assert.DoesNotContain(logs.Lines, line => line.Contains(secret, StringComparison.Ordinal));
-            }
+            var brokerOutput = broker.Output;
+            Assert.DoesNotContain(password, audit + leases + dtfText + outcome.ResultJson + brokerOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain(logs.Lines, line => line.Contains(password, StringComparison.Ordinal));
+            Assert.DoesNotContain(logs.Lines, line => line.Contains(LabReader, StringComparison.Ordinal));
+            Assert.DoesNotContain(LabReader, audit + leases + brokerOutput, StringComparison.Ordinal); // the login name is a secret too: it appears only in the node's own output (the view row)
         }
         finally
         {

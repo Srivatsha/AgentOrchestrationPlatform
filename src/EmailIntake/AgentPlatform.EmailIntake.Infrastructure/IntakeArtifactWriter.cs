@@ -25,7 +25,7 @@ public sealed class IntakeArtifactWriter : IIntakeArtifactWriter
     public async Task<IntakeArtifactResult> WriteAsync(Guid tenantId, Guid projectId, Guid messageId, string contentType, byte[] content, CancellationToken cancellationToken)
     {
         var result = await _writer.WriteAsync(
-            new ArtifactWriteRequest(tenantId, projectId, Guid.Empty, EmailAttachmentNodeKey, null, 0, content, messageId, contentType),
+            new ArtifactWriteRequest(tenantId, projectId, Guid.Empty, EmailAttachmentNodeKey, null, 0, content, contentType, messageId),
             cancellationToken).ConfigureAwait(false);
         return new IntakeArtifactResult(result.ArtifactId, result.UnavailableCode);
     }

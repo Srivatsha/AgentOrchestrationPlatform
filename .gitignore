@@ -57,3 +57,6 @@ observability-logs/
 
 # Email intake test server (scripts/email-test-server.ps1): generated certificate, keystore and passwords. Never committed.
 scripts/.email-test-server/
+# Browser engine: Playwright browser binaries installed by scripts (build-browser-engine, BE-C46). Never committed.
+.browsers/
+**/.playwright/

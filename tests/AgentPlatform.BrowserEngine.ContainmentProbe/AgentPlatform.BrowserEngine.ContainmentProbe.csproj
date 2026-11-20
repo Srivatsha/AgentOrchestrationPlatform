@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A tiny host that the containment test starts and kills: it launches ONE browser session through the real engine and waits. The test then proves the browser dies with it (BE-C41). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.BrowserEngine.ContainmentProbe</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BrowserEngine\AgentPlatform.BrowserEngine.Domain\AgentPlatform.BrowserEngine.Domain.csproj" />
+    <ProjectReference Include="..\..\src\BrowserEngine\AgentPlatform.BrowserEngine.Application\AgentPlatform.BrowserEngine.Application.csproj" />
+    <ProjectReference Include="..\..\src\BrowserEngine\AgentPlatform.BrowserEngine.Playwright\AgentPlatform.BrowserEngine.Playwright.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+</Project>

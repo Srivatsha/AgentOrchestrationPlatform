@@ -23,7 +23,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSuppor
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>WA-F01: legacy routes refuse a definition the wizard owns.</summary>
-public sealed class OwnedDefinitionLegacyRouteTests
+public sealed partial class OwnedDefinitionLegacyRouteTests
 {
     /// <summary>A tenant, a wizard-saved connection (so its definition is owned) and the manifest of its Draft version.</summary>
     private static async Task<(WizardActor Maker, WizardSaveResult Saved, string Manifest)> OwnedAsync()

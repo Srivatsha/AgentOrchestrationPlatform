@@ -127,6 +127,8 @@ export interface RelationalJob {
   columnCount: number | null;
   truncated: boolean | null;
   items: RelationalProposedItem[] | null;
+  /** Only on a finished LOGIN_REFUSED job: whether the server is on the login's allowed hosts (advice; the Broker decides). */
+  hostDecision?: 'Listed' | 'NotListed' | 'NoAllowedHosts' | 'Unknown' | string | null;
 }
 
 /** What a wizard save returns. */

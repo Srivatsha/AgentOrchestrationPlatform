@@ -10,7 +10,8 @@
 //       - CONNECTOR_NOT_AVAILABLE: the connector's registry row exists but the connector has NO Available operation at all
 //         (no runtime registered it). This is the more specific, connector-wide refusal and wins when both apply.
 //     Both are refused at draft save, publish, promotion and run, always with the same machine-readable codes.
-//   * "Has a runtime" (HasRuntime) is true for exactly three ordinal pairs: HttpApi request, HttpApi definition, and (build-pdf-document-reading)
+//   * "Has a runtime" (HasRuntime) is true for exactly these ordinal pairs: HttpApi request, HttpApi definition, the three Relational operations, the 24 BrowserAutomation
+//     operations (build-browser-engine), and (build-pdf-document-reading)
 //     Documents read_document. The toolkit.http node still runs only HttpApi request (IsLegacyRequest); read_document runs through the Runner's
 //     tool binding (agent tools and the tool.run step) and needs no credential.
 
@@ -71,7 +72,24 @@ public static class ConnectorOperationRule
     /// </remarks>
     public static bool HasRuntime(string? connectorType, string? effectiveOperationKey) =>
         IsLegacyRequest(connectorType, effectiveOperationKey) || IsDefinition(connectorType, effectiveOperationKey) || IsReadDocument(connectorType, effectiveOperationKey)
-        || IsRelational(connectorType, effectiveOperationKey);
+        || IsRelational(connectorType, effectiveOperationKey) || IsBrowser(connectorType, effectiveOperationKey);
+
+    /// <summary>The connector type of the browser operations (build-browser-engine).</summary>
+    public const string BrowserConnectorType = "BrowserAutomation";
+
+    private static readonly HashSet<string> BrowserOperationKeys = new(StringComparer.Ordinal)
+    {
+        "open_browser", "navigate_to_url", "go_back", "go_forward", "refresh_page", "close_tab", "get_page_url", "handle_dialog", "upload_file", "wait_for_page_load",
+        "click", "type_into", "set_text", "hover", "set_checked", "select_item", "send_hotkey", "scroll",
+        "get_text", "get_attribute", "extract_table", "element_exists", "wait_for_element", "take_screenshot",
+    };
+
+    /// <summary>True only for the exact, ordinal pairs BrowserAutomation + one of the 24 browser operations that have a runtime (build-browser-engine, BE-C50): no prefix, no wildcard, no trimming or case folding. The other ten BrowserAutomation operations stay Planned and have no runtime.</summary>
+    /// <param name="connectorType">The connector type exactly as stored.</param>
+    /// <param name="effectiveOperationKey">The effective key, not trimmed or case-folded.</param>
+    /// <returns>True for the 24 Available browser operations.</returns>
+    public static bool IsBrowser(string? connectorType, string? effectiveOperationKey) =>
+        string.Equals(connectorType, BrowserConnectorType, StringComparison.Ordinal) && effectiveOperationKey is not null && BrowserOperationKeys.Contains(effectiveOperationKey);
 
     /// <summary>True only for the exact, ordinal pairs Relational + query, read_table or describe_schema (build-data-engine-relational: the Runner's relational engine, which needs a pinned definition and connection).</summary>
     /// <param name="connectorType">The connector type exactly as stored.</param>

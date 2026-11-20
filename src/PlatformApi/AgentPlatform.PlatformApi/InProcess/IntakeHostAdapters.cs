@@ -2,7 +2,7 @@
 // The Platform API's adapters for email intake (build-email-intake; threat model 5.6; controls EI-C36, EI-C37, EI-C39):
 //   * PlatformIntakeCallerContext: the route caller from the validated CALLER PRINCIPAL (ICallerPrincipalAccessor; user principals only, the controller refuses services),
 //     project reachability through the one seam IProjectAccessPolicy (member or tenant Admin), persona permissions through IPrincipalPermissionChecker.
-//   * IntakeServicePermission: the registered service account email-intake (migration 0056) as CallerPrincipal.ForService for the MESSAGE's tenant; the database-backed
+//   * IntakeServicePermission: the registered service account email-intake (migration 0059) as CallerPrincipal.ForService for the MESSAGE's tenant; the database-backed
 //     IPrincipalPermissionChecker answers per message, so revoking svc.queues.add-for-intake or svc.runs.start-for-intake (or deactivating the account) stops delivery.
 //   * InProcessIntakeRunStarter: starts the intake's workflow over the Gateway's run-start service, in a fresh DI scope inside the tenant scope (as InProcessWorkflowRunTrigger),
 //     reserving the idempotency key email-<MessageId> so a retry after a started run starts nothing; the run row records IntakeMessageId (Q1) and no StartedByUserId.
@@ -59,7 +59,7 @@ public sealed class PlatformIntakeCallerContext : IIntakeCallerContext
 /// <summary>The dispatcher account's database-backed permission check.</summary>
 public sealed class IntakeServicePermission : IIntakeServicePermission
 {
-    /// <summary>The email-intake service account (migration 0056).</summary>
+    /// <summary>The email-intake service account (migration 0059).</summary>
     public static readonly Guid EmailIntakeAccountId = new("3F0A7C10-0000-4000-8000-000000000005");
 
     /// <summary>The client id of the account.</summary>

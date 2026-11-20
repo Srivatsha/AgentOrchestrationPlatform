@@ -514,6 +514,42 @@
         "Negative checks at the Broker: an unauthenticated POST http://localhost:8844/credentials (and /credentials/probe) returns 401 and writes a broker.auth.failed row (coalesced: the first failure is written at once, later ones are counted into one summary row); a dev user token sent to the Broker is also 401."
       ],
       "expect": "Draft connection test: HTTP_STATUS 401 with the Draft wording and no lease row. Active connection test and a workflow run: OK, with the vendors returned. security.CredentialLeases has a row per run and per probe, each with RevokedAt set. audit.AuditEvents and GET /api/v1/audit/events (Admin only, own tenant only) show the grants, revokes, deliveries and auth failures. No secret value appears in run details, logs, lease rows or audit rows. Not covered: a real vault other than the Development store (Azure and Conjur values are standing secrets), the database-login placement (refused), and Broker TLS (deployment configuration)."
+    },
+    {
+      "id": "connection-wizard",
+      "area": "Connectors",
+      "status": "master",
+      "since": "a1600ab3",
+      "title": "Add connection wizard (REST and SQL Server), one approval, allowed hosts per credential scope",
+      "where": "Main folder (master); Console Build > Agent Hub > Connections > Add connection; Help > Add a connection",
+      "as": "Two Admin users in one tenant (adding an allowed host and approving a connection each need a second person)",
+      "steps": [
+        "Env vars (PowerShell, main folder): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Never AgentPlatformDev. Restart services on master with scripts\\dev-services-up.ps1 (it applies migrations 0053-0058 and the dev seed).",
+        "1. Admin A: Configure the allowed hosts for a credential scope (Agent Hub > Connections > credential scopes); add your API host. Admin B approves it. The audit shows both actions.",
+        "2. Admin A: Add connection > REST. Fill Details, run Test. On a listed host the Draft test uses the credential (GET or HEAD only, preview redacted); on an unlisted host it runs without it and says \"This host is not allowed for credential <scope>; ask an Admin to allow it.\"",
+        "3. Discover: paste a sample request or import a spec by URL; pick operations; Review; Submit. Admin A cannot approve; Admin B approves, and the connection is Active with its generated definition (Advanced tab).",
+        "4. SQL Server: allow the server host for the db-read scope (two Admins), store a SQL login in the vault for that scope, then Add connection > SQL Server: Test, Discover tables or views, Review, approve with Admin B. Draft tools can be generated and published by a second person.",
+        "5. Refusals: a scope with no list refuses SQL Server entirely; read_table refuses sys and INFORMATION_SCHEMA objects; an expensive query returns DB_QUERY_TOO_EXPENSIVE (cost guard on by default).",
+        "6. Suites: dotnet test tests\\AgentPlatform.CredentialHosts.Tests, tests\\AgentPlatform.AgentCatalog.Tests, tests\\AgentPlatform.RelationalEngine.Tests (with $env:AGENTPLATFORM_REQUIRE_LIVE = \"1\")."
+      ],
+      "expect": "Connections are created, tested, discovered and approved in one flow by two people; credentials only ever go to listed hosts; SQL Server works only after two Admins allow the server host; every allow, test and approval is audited."
+    },
+    {
+      "id": "browser-engine",
+      "area": "Engines",
+      "status": "master",
+      "since": "e20a9ce7",
+      "title": "Browser engine on Playwright (24 operations, secure text, evidence)",
+      "where": "Main folder (master); Agent Hub tool editor (Browser connection), run step details screenshots; Help > Browser automation",
+      "as": "Local developer; Admin for traces",
+      "steps": [
+        "Env vars (PowerShell, main folder): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Never AgentPlatformDev. Restart services on master with scripts\\dev-services-up.ps1 (it applies migrations 0053-0058 and the dev seed).",
+        "1. Install Chromium: scripts\\install-browsers.ps1 (or the dev script does it). dev-services-up turns BrowserEngine:Enabled on for the Runner when Chromium is present; it stays off by default elsewhere.",
+        "2. Live suite: $env:AGENTPLATFORM_REQUIRE_LIVE = \"1\"; dotnet test tests\\AgentPlatform.BrowserEngine.Tests. Expect 363 passed and 0 skipped.",
+        "3. Create a Browser connection with a start URL and outbound host list, then a browser tool (open, navigate, get text, extract table) pinned to it; publish with a second person; run it in a workflow and open the step details: a screenshot shows on failure.",
+        "4. Secure text: a type_into tool with a fixed credential scope types only on the connection start host; on any other host the step is refused and audited. Traces download for Admins only."
+      ],
+      "expect": "Browser steps run in an isolated session per run, outbound traffic goes only to listed hosts, secrets are typed only on the start host (until the allowed-hosts adapter lands), and evidence lands in the run artifacts. Known open follow-up: N5 (threat model R8)."
     }
   ]
 }

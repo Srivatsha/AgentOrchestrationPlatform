@@ -26,7 +26,7 @@ export function TestStep({ card, values, connectionId, revisionId, pollMs }: { c
   if (card.test?.kind === 'relationalTest') {
     return (
       <div className="flex flex-col gap-3" data-testid="test-step">
-        <RelationalTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} />
+        <RelationalTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} scopeName={values.scope} />
         <p className="text-xs text-ink-muted">Nothing is changed in the database. You can skip this step and test later from the connection's Test tab.</p>
       </div>
     );

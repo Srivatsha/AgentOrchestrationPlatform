@@ -11,9 +11,12 @@ obj/
 .git/
 .github/
 planning/
-docs/
+docs/*
+!docs/connectors
 infra/
-scripts/
+scripts/*
+!scripts/install-browsers.sh
+.browsers/
 *.md
 .dev-keys/
 *.pem

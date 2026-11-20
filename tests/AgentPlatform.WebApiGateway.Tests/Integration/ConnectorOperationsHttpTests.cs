@@ -61,12 +61,12 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         Assert.Equal(0, http.GetProperty("plannedOperations").GetInt32());
         var browser = Find("BrowserAutomation");
         Assert.Equal(34, browser.GetProperty("totalOperations").GetInt32());
-        Assert.Equal(0, browser.GetProperty("availableOperations").GetInt32());
-        Assert.Equal(34, browser.GetProperty("plannedOperations").GetInt32());
+        Assert.Contains(browser.GetProperty("availableOperations").GetInt32(), new[] { 0, 24 }); // 24 once a Runner with the Browser engine registered
+        Assert.Equal(34 - browser.GetProperty("availableOperations").GetInt32(), browser.GetProperty("plannedOperations").GetInt32());
         Assert.Contains(browser.GetProperty("platformFeatures").EnumerateArray().Select(f => f.GetString()), f => f == "Screenshot");
         Assert.Equal(2, Find("Slack").GetProperty("totalOperations").GetInt32());
         Assert.Equal(("HttpApi", "Builtin"), (http.GetProperty("engineType").GetString(), http.GetProperty("source").GetString()));
-        Assert.Equal(("Browser", "Migration"), (browser.GetProperty("engineType").GetString(), browser.GetProperty("source").GetString()));
+        Assert.Equal(("Browser", "Builtin"), (browser.GetProperty("engineType").GetString(), browser.GetProperty("source").GetString())); // runtime-owned since migration 0053 (build-browser-engine)
         Assert.Equal(("Slack", "Migration"), (Find("Slack").GetProperty("engineType").GetString(), Find("Slack").GetProperty("source").GetString()));
         Assert.All(list, c => Assert.Equal(c.GetProperty("totalOperations").GetInt32(), c.GetProperty("availableOperations").GetInt32() + c.GetProperty("plannedOperations").GetInt32()));
     }
@@ -81,7 +81,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
 
         var typeInto = Assert.Single(operations, o => o.GetProperty("operationKey").GetString() == "type_into");
         Assert.Equal("BrowserAutomation", typeInto.GetProperty("connectorType").GetString());
-        Assert.Equal("Planned", typeInto.GetProperty("status").GetString());
+        Assert.Contains(typeInto.GetProperty("status").GetString(), new[] { "Planned", "Available" }); // Available once a Runner with the Browser engine has registered the connector in this database
         Assert.Equal("Write", typeInto.GetProperty("sideEffect").GetString());
         Assert.Equal("Normal", typeInto.GetProperty("risk").GetString());
         Assert.False(string.IsNullOrWhiteSpace(typeInto.GetProperty("displayName").GetString()));
@@ -102,7 +102,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         var browser = await JsonAsync(await client.GetAsync("/api/v1/connectors/BrowserAutomation/operations"));
 
         Assert.Equal(("HttpApi", "Builtin"), (http.GetProperty("engineType").GetString(), http.GetProperty("source").GetString()));
-        Assert.Equal(("Browser", "Migration"), (browser.GetProperty("engineType").GetString(), browser.GetProperty("source").GetString()));
+        Assert.Equal(("Browser", "Builtin"), (browser.GetProperty("engineType").GetString(), browser.GetProperty("source").GetString())); // runtime-owned since migration 0053 (build-browser-engine)
     }
 
     /// <summary>The HttpApi request operation is Available and its input schema carries the pinned-configuration keyword the editor uses.</summary>
@@ -130,9 +130,9 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
 
         Assert.Equal(3, (await OperationsAsync(client, "BrowserAutomation", "?category=High%20risk")).GetArrayLength());
         Assert.Equal(3, (await OperationsAsync(client, "BrowserAutomation", "?category=high%20RISK")).GetArrayLength());
-        Assert.Equal(34, (await OperationsAsync(client, "BrowserAutomation", "?status=Planned")).GetArrayLength());
-        Assert.Equal(34, (await OperationsAsync(client, "BrowserAutomation", "?status=planned")).GetArrayLength());
-        Assert.Equal(0, (await OperationsAsync(client, "BrowserAutomation", "?status=Available")).GetArrayLength());
+        var planned = (await OperationsAsync(client, "BrowserAutomation", "?status=Planned")).GetArrayLength(); Assert.Contains(planned, new[] { 34, 10 });
+        Assert.Equal(planned, (await OperationsAsync(client, "BrowserAutomation", "?status=planned")).GetArrayLength());
+        Assert.Equal(34 - planned, (await OperationsAsync(client, "BrowserAutomation", "?status=Available")).GetArrayLength());
         Assert.Equal(1, (await OperationsAsync(client, "HttpApi", "?status=Available")).GetArrayLength());
         Assert.DoesNotContain((await OperationsAsync(client, "HttpApi", "?search=definition")).EnumerateArray(), o => o.GetProperty("operationKey").GetString() == "definition"); // an internal entry is not found by search either
         Assert.Equal(0, (await OperationsAsync(client, "HttpApi", "?status=Planned")).GetArrayLength());
@@ -252,7 +252,7 @@ public sealed class ConnectorOperationsHttpTests : IClassFixture<AuthAndHealthIn
         using var admin = await tenant.ClientAsync(_factory, "Admin");
         var toolId = await CreateToolAsync(admin);
 
-        var planned = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", DraftBody("BrowserAutomation", "click"));
+        var planned = await admin.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", DraftBody("Slack", "post_message"));
         Assert.Equal(HttpStatusCode.BadRequest, planned.StatusCode);
         var body = await JsonAsync(planned);
         Assert.Equal("CONNECTOR_NOT_AVAILABLE", body.GetProperty("code").GetString());

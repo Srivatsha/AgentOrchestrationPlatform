@@ -112,7 +112,7 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
         }
 
         // Host binding (build-connection-wizard W9): before the quota is consulted, so a refused host never counts against the tenant.
-        var (hostRefusal, hostPolicyText) = await EvaluateHostBindingAsync(request).ConfigureAwait(false);
+        var (hostRefusal, hostPolicyText, approvedHost) = await EvaluateHostBindingAsync(request).ConfigureAwait(false);
         if (hostRefusal is not null)
         {
             return hostRefusal;
@@ -127,7 +127,7 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
                 $"Tenant {runSnapshot.TenantId} used {quotaStatus.CurrentCountInWindow}/{limitText} hourly leases.");
         }
 
-        var decision = PolicyDecision.Allow($"Run active, scope authorized, quota {quotaStatus.CurrentCountInWindow}/{maxLeasesPerHour}.", hostPolicyText);
+        var decision = PolicyDecision.Allow($"Run active, scope authorized, quota {quotaStatus.CurrentCountInWindow}/{maxLeasesPerHour}.", hostPolicyText, approvedHost?.Name, approvedHost?.Port);
         _logger.LogInformation("Credential policy Allow for run {RunId}, scope {Scope}: {Reason}", request.RunId, request.Scope, decision.ReasonText);
         return decision;
     }
@@ -137,27 +137,33 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
     /// read from rows by the Broker: the request carries only a connection id.
     /// </summary>
     /// <param name="request">The lease request.</param>
-    /// <returns>A Deny decision, or (null, the host policy text to audit; null when no host decision applied).</returns>
+    /// <returns>A Deny decision, or (null, the host policy text to audit, the destination decided on); the text and the destination are null when no host decision applied.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. No ConnectionId: ask whether the scope has an allowed-hosts list. Bound is HostBindingRequired; Unavailable is HostNotAllowed (fail closed); Unbound keeps the legacy
+    /// 1. No ConnectionId: a Relational scope is always HostBindingRequired (WB-F02: a SQL login is only ever delivered for a named connection whose server is on a bound list). Otherwise ask
+    ///    whether the scope has an allowed-hosts list. Bound is HostBindingRequired; Unavailable is HostNotAllowed (fail closed); Unbound keeps the legacy
     ///    behaviour (the toolkit.http path), audited as NoListLegacyAllow.
     /// 2. With a ConnectionId: load the connection's ACTIVE revision IN THE TOKEN'S TENANT. Unknown, foreign, archived, no Active revision, or a credential pair that is not the
     ///    requested scope: ConnectionScopeMismatch (one reason, one text: no oracle for another tenant's connection ids).
     /// 3. Derive the host from the revision row (relational details when it has them, else the base URL) and ask the host policy with state Active and purpose RunCall.
     ///    A refusal is HostNotAllowed (the audit carries the refusal code in hostPolicy); Allow and NoListLegacyAllow pass.
     /// </remarks>
-    private async Task<(PolicyDecision? Refusal, string? HostPolicy)> EvaluateHostBindingAsync(CredentialRequest request)
+    private async Task<(PolicyDecision? Refusal, string? HostPolicy, CredentialHost? Host)> EvaluateHostBindingAsync(CredentialRequest request)
     {
         var tenant = request.Caller.TenantId.Value;
         if (request.ConnectionId is not { } connectionId)
         {
+            if (string.Equals(request.Scope.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.OrdinalIgnoreCase))
+            {
+                return (Deny(CredentialDenyReason.HostBindingRequired, "A relational credential is only issued for a named connection.", "BindingRequired"), null, null);
+            }
+
             var state = await _bindings.GetStateAsync(tenant, request.Scope.TargetType, request.Scope.ScopeName, CancellationToken.None).ConfigureAwait(false);
             return state switch
             {
-                CredentialScopeBindingState.Unbound => (null, "NoListLegacyAllow"),
-                CredentialScopeBindingState.Bound => (Deny(CredentialDenyReason.HostBindingRequired, "The scope has an allowed-hosts list, so the request must name its connection.", "BindingRequired"), null),
-                _ => (Deny(CredentialDenyReason.HostNotAllowed, "The allowed-hosts list could not be read.", "ListUnavailable"), null),
+                CredentialScopeBindingState.Unbound => (null, "NoListLegacyAllow", null),
+                CredentialScopeBindingState.Bound => (Deny(CredentialDenyReason.HostBindingRequired, "The scope has an allowed-hosts list, so the request must name its connection.", "BindingRequired"), null, null),
+                _ => (Deny(CredentialDenyReason.HostNotAllowed, "The allowed-hosts list could not be read.", "ListUnavailable"), null, null),
             };
         }
 
@@ -166,7 +172,7 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
             || !string.Equals(connection.TargetType, request.Scope.TargetType, StringComparison.Ordinal)
             || !string.Equals(connection.ScopeName, request.Scope.ScopeName, StringComparison.OrdinalIgnoreCase))
         {
-            return (Deny(CredentialDenyReason.ConnectionScopeMismatch, "The named connection is not available for this scope.", "ConnectionScopeMismatch"), null);
+            return (Deny(CredentialDenyReason.ConnectionScopeMismatch, "The named connection is not available for this scope.", "ConnectionScopeMismatch"), null, null);
         }
 
         var host = connection.ServerName is not null
@@ -174,15 +180,15 @@ public sealed class PolicyEvaluatorService : IPolicyEvaluator
             : Uri.TryCreate(connection.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
         if (host is null)
         {
-            return (Deny(CredentialDenyReason.HostNotAllowed, "The connection's host is not acceptable.", "HostInvalid"), null);
+            return (Deny(CredentialDenyReason.HostNotAllowed, "The connection's host is not acceptable.", "HostInvalid"), null, null);
         }
 
         var decision = await _hostPolicy.EvaluateAsync(
             new CredentialHostQuery(tenant, request.Scope.TargetType, request.Scope.ScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.RunCall),
             CancellationToken.None).ConfigureAwait(false);
         return decision.MayDeliver
-            ? (null, decision.HostPolicy)
-            : (Deny(CredentialDenyReason.HostNotAllowed, "The connection's host is not allowed for this credential.", decision.ReasonCode ?? "Refused"), null);
+            ? (null, decision.HostPolicy, host)
+            : (Deny(CredentialDenyReason.HostNotAllowed, "The connection's host is not allowed for this credential.", decision.ReasonCode ?? "Refused"), null, null);
     }
 
     /// <summary>

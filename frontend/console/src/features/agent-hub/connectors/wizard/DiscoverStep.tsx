@@ -87,7 +87,7 @@ export function DiscoverStep({
     return (
       <div className="flex flex-col gap-4" data-testid="discover-step">
         <p className="text-sm text-ink-soft">Choose what this connection can read. You can come back and change it later; the choice is approved together with the connection.</p>
-        <RelationalTablesPanel connectionId={connectionId} state={tables} onState={onTables} pollMs={pollMs} />
+        <RelationalTablesPanel connectionId={connectionId} state={tables} onState={onTables} pollMs={pollMs} scopeName={values.scope} />
       </div>
     );
   }

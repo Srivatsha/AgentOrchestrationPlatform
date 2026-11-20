@@ -166,6 +166,10 @@ public sealed class CredentialBrokerService : ICredentialBroker
         // broker associates the lease with its requesting run exactly once, before either the
         // record write or the audit write below can observe it.
         lease.AssociateRun(request.RunId);
+        if (decision.ApprovedHost is not null && decision.ApprovedPort is { } approvedPort)
+        {
+            lease.AssociateApprovedDestination(decision.ApprovedHost, approvedPort); // WB-F01(b): returned in the response so the Runner compares it with its own read.
+        }
 
         var record = new LeaseRecord(
             lease.LeaseId, request.RunId, request.Caller.TenantId, lease.Scope, lease.BackendLeaseId, request.Caller.ClientId, lease.IssuedAt, lease.ExpiresAt, RevokedAt: null);

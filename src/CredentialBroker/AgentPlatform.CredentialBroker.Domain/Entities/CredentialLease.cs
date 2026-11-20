@@ -55,6 +55,12 @@ public sealed class CredentialLease
     /// </summary>
     public TenantId? TenantId { get; private set; }
 
+    /// <summary>WB-F01(b): the normalised host name the Broker's host decision approved for this lease (a relational connection's server); not persisted, returned once in the lease response so the Runner can compare it with its own read. Null when no destination applied.</summary>
+    public string? ApprovedHost { get; private set; }
+
+    /// <summary>WB-F01(b): the port the Broker's host decision approved; null when no destination applied.</summary>
+    public int? ApprovedPort { get; private set; }
+
     /// <summary>When this lease was explicitly revoked, or <see langword="null"/> if it hasn't been (yet).</summary>
     public DateTimeOffset? RevokedAt { get; private set; }
 
@@ -127,6 +133,15 @@ public sealed class CredentialLease
         {
             ExpiresAt = latest;
         }
+    }
+
+    /// <summary>Records the destination the host decision approved (WB-F01(b)), so the response can return it. Not persisted.</summary>
+    /// <param name="host">The normalised host name.</param>
+    /// <param name="port">The port.</param>
+    public void AssociateApprovedDestination(string host, int port)
+    {
+        ApprovedHost = host;
+        ApprovedPort = port;
     }
 
     /// <summary>Associates the tenant the lease belongs to, once. Re-associating the same tenant is a no-op; a different tenant is refused.</summary>

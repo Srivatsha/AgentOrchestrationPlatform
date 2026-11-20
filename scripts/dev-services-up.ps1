@@ -399,6 +399,15 @@ if ($Telemetry) {
     Write-Host "    Dashboard started; the hosts will export traces and metrics to it." -ForegroundColor Green
 }
 
+# Browser engine (build-browser-engine): enabled for the Development Runner ONLY when the version-locked Chromium is installed in the git-ignored .browsers folder
+# (scripts/install-browsers.ps1, run by dev-up). The settings go into the Runner window's environment only; Production configuration keeps the engine off.
+$browsersPath = Join-Path $repoRoot '.browsers'
+if (Get-ChildItem -Path $browsersPath -Directory -Filter 'chromium*' -ErrorAction SilentlyContinue) {
+    $telemetryEnv += "`$env:BrowserEngine__Enabled = 'true'; `$env:BrowserEngine__BrowsersPath = '$($browsersPath.Replace("'", "''"))'; "
+} else {
+    Write-Host "    Browser engine stays disabled: no Chromium in $browsersPath (run scripts/install-browsers.ps1)." -ForegroundColor Yellow
+}
+
 Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP port)"
 # The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
 # reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or

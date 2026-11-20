@@ -26,6 +26,23 @@ WHERE d.TenantId = @T AND d.ConnectionId = @C AND d.RevisionId = @R;";
     public SqlRelationalDetailsStore(string connectionString) => _connectionString = connectionString;
 
     /// <inheritdoc/>
+    /// <remarks>Steps: open the platform database and read the status and credential pointer of the revision (tenant filtered, connection not archived); no row is null.</remarks>
+    public async Task<RelationalRevisionPointer?> ReadPointerAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT r.Status, r.CredentialTargetType, r.CredentialScopeName FROM connectors.ConnectionRevisions r
+              JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+              WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.RevisionId = @R AND c.ArchivedAt IS NULL;",
+            ("@T", tenantId), ("@C", connectionId), ("@R", revisionId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new RelationalRevisionPointer(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2))
+            : null;
+    }
+
+    /// <inheritdoc/>
     /// <remarks>Steps: open the platform database and read the one details row by tenant, connection and revision; no row is null.</remarks>
     public async Task<RelationalDetailsRecord?> ReadAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken)
     {
@@ -55,7 +72,7 @@ WHERE d.TenantId = @T AND d.ConnectionId = @C AND d.RevisionId = @R;";
     /// <remarks>
     /// Steps (one transaction, lock order connection, revision, details):
     /// 1. Lock the connection row in the tenant (UPDLOCK, HOLDLOCK): missing is not-found, archived and non-relational are conflicts.
-    /// 2. Find the single Draft revision (none is a conflict NO_DRAFT_REVISION) and touch it (author and time), which records the contributor and supersedes a Pending submission.
+    /// 2. Find the single Draft revision (none is a conflict NO_DRAFT_REVISION); refuse with JOB_OPEN while a Pending or Running relational job exists on the connection (WB-F01(c)); then touch it (author and time), which records the contributor and supersedes a Pending submission.
     /// 3. Update the details row, or insert it when the revision has none yet.
     /// </remarks>
     public Task<Guid> WriteDraftAsync(Guid tenantId, Guid userId, Guid connectionId, RelationalDetailsRecord details, CancellationToken cancellationToken) =>
@@ -106,10 +123,32 @@ WHERE d.TenantId = @T AND d.ConnectionId = @C AND d.RevisionId = @R;";
 
         var revisionId = await FindDraftAsync(connection, transaction, connectionId, cancellationToken).ConfigureAwait(false)
             ?? throw new AgentCatalogConflictException("NO_DRAFT_REVISION", "The connection has no Draft revision.");
+        // WB-F01(c): the details of a Draft cannot be rewritten while a relational Test or Discover job is open on the connection (the job insert takes the same connection lock, so the two
+        // serialise; the trigger TR_RelationalConnectionDetails_NoChangeWhileJobOpen is the database-side backstop).
+        await EnsureNoOpenJobAsync(connection, transaction, connectionId, cancellationToken).ConfigureAwait(false);
         await Exec(
             connection, transaction, "UPDATE connectors.ConnectionRevisions SET AuthoredBy = @U, AuthoredAt = SYSUTCDATETIME() WHERE RevisionId = @R AND Status = N'Draft';",
             cancellationToken, ("@U", userId), ("@R", revisionId)).ConfigureAwait(false);
         await UpsertAsync(connection, transaction, tenantId, connectionId, revisionId, details, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Refuses (409 JOB_OPEN) while a Pending or Running relational Test or Discover job exists on the connection (WB-F01(c)); the caller holds the connection lock the job insert also takes.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The transaction.</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="AgentCatalogConflictException">JOB_OPEN: a job is open.</exception>
+    internal static async Task EnsureNoOpenJobAsync(SqlConnection connection, SqlTransaction transaction, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var open = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT 1 FROM connectors.RelationalIntrospectionJobs WHERE ConnectionId = @C AND Status IN (N'Pending', N'Running');",
+            ("@C", connectionId));
+        if (await open.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null)
+        {
+            throw new AgentCatalogConflictException("JOB_OPEN", "A Test or Discover is running on this connection. Wait for it to finish, then save the details.");
+        }
     }
 
     /// <summary>Updates the details row of a revision, or inserts it when none exists (the caller holds the connection lock).</summary>

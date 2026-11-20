@@ -38,7 +38,7 @@ public sealed class ConnectorOperationCatalogStoreTests
         var http = summaries.Single(s => s.ConnectorType == "HttpApi");
         Assert.Equal((1, 1, 0), (http.TotalOperations, http.AvailableOperations, http.PlannedOperations)); // request only: the internal 'definition' entry is not counted
         var browser = summaries.Single(s => s.ConnectorType == "BrowserAutomation");
-        Assert.Equal((34, 0, 34), (browser.TotalOperations, browser.AvailableOperations, browser.PlannedOperations));
+        Assert.Equal(34, browser.TotalOperations); Assert.Contains((browser.AvailableOperations, browser.PlannedOperations), new[] { (0, 34), (24, 10) }); // 24 once a Runner with the Browser engine registered
         Assert.Equal(new[] { "FileUpload", "ScreenRecording", "Screenshot" }, browser.PlatformFeatures.ToArray());
         Assert.Equal(2, summaries.Single(s => s.ConnectorType == "Slack").TotalOperations);
         Assert.All(summaries, s => Assert.Equal(s.TotalOperations, s.AvailableOperations + s.PlannedOperations));
@@ -62,9 +62,9 @@ public sealed class ConnectorOperationCatalogStoreTests
         Assert.Equal(3, highRisk.Count);
         Assert.All(highRisk, o => Assert.Equal(ConnectorOperationRisk.High, o.Risk));
 
-        Assert.Empty((await store.GetOperationsAsync("BrowserAutomation", new ConnectorOperationFilter(null, ConnectorOperationStatus.Available, null), CancellationToken.None))!);
+        Assert.Contains((await store.GetOperationsAsync("BrowserAutomation", new ConnectorOperationFilter(null, ConnectorOperationStatus.Available, null), CancellationToken.None))!.Count, new[] { 0, 24 });
         var planned = (await store.GetOperationsAsync("BrowserAutomation", new ConnectorOperationFilter(null, ConnectorOperationStatus.Planned, null), CancellationToken.None))!;
-        Assert.Equal(34, planned.Count);
+        Assert.Contains(planned.Count, new[] { 34, 10 });
 
         var combined = (await store.GetOperationsAsync("BrowserAutomation", new ConnectorOperationFilter("High risk", ConnectorOperationStatus.Planned, "javascript"), CancellationToken.None))!;
         Assert.Equal("inject_javascript", Assert.Single(combined).OperationKey);
@@ -122,7 +122,7 @@ public sealed class ConnectorOperationCatalogStoreTests
         var (_, service, context) = Build();
         await using var _c = context;
 
-        Assert.Equal(34, (await service.ListOperationsAsync("BrowserAutomation", " ", "planned", null, CancellationToken.None))!.Count);
+        Assert.Contains((await service.ListOperationsAsync("BrowserAutomation", " ", "planned", null, CancellationToken.None))!.Count, new[] { 34, 10 });
         await Assert.ThrowsAsync<ArgumentException>(() => service.ListOperationsAsync("HttpApi", null, "Maybe", null, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => service.ListOperationsAsync("HttpApi", null, "7", null, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => service.ListOperationsAsync("HttpApi", null, null, new string('x', ConnectorOperationCatalogService.MaxSearchLength + 1), CancellationToken.None));

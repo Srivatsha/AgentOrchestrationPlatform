@@ -119,7 +119,7 @@ public sealed class EfLeaseStore : ILeaseStore
         _db.CredentialLeases.AsNoTracking().AnyAsync(r => r.RelationalJobId == relationalJobId && r.RevokedAt == null);
 
     /// <inheritdoc/>
-    /// <remarks>Steps: one EXISTS query on IntakeCycleId or MailboxJobId with RevokedAt null (backed by the filtered unique indexes of migration 0056).</remarks>
+    /// <remarks>Steps: one EXISTS query on IntakeCycleId or MailboxJobId with RevokedAt null (backed by the filtered unique indexes of migration 0059).</remarks>
     public Task<bool> HasOutstandingIntakeLeaseAsync(Guid ownerId, bool isMailboxJob) => isMailboxJob
         ? _db.CredentialLeases.AsNoTracking().AnyAsync(r => r.MailboxJobId == ownerId && r.RevokedAt == null)
         : _db.CredentialLeases.AsNoTracking().AnyAsync(r => r.IntakeCycleId == ownerId && r.RevokedAt == null);

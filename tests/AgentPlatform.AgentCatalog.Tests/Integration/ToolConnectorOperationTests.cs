@@ -135,8 +135,8 @@ public sealed class ToolConnectorOperationTests
 
     /// <summary>A connector with no Available operation is refused with CONNECTOR_NOT_AVAILABLE whatever key is named, including none and an unknown one.</summary>
     [Theory]
-    [InlineData("BrowserAutomation", "no_such_operation")]
-    [InlineData("BrowserAutomation", null)]
+    [InlineData("Slack", "no_such_operation")]
+    [InlineData("Slack", null)]
     [InlineData("Slack", "click")]
     public async Task ConnectorWithNoAvailableOperation_IsRefusedWhateverTheKey(string connector, string? key)
     {
@@ -199,8 +199,6 @@ public sealed class ToolConnectorOperationTests
 
     /// <summary>An operation of a connector with no runtime is refused with CONNECTOR_NOT_AVAILABLE when a draft is created and again when it is updated, and nothing is stored.</summary>
     [Theory]
-    [InlineData("BrowserAutomation", "click")]
-    [InlineData("BrowserAutomation", "inject_javascript")]
     [InlineData("Slack", "post_message")]
     public async Task OperationOfAConnectorWithNoRuntime_IsRefusedAtDraftCreate_AndDraftUpdate(string connector, string key)
     {
@@ -226,7 +224,7 @@ public sealed class ToolConnectorOperationTests
         var toolId = await NewToolAsync(author);
         var versionId = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
         await ExecAsync(
-            "UPDATE agents.ToolVersions SET ConnectorType = 'BrowserAutomation', ConnectorOperationKey = 'click' WHERE ToolVersionId = @V;", ("@V", versionId));
+            "UPDATE agents.ToolVersions SET ConnectorType = 'Slack', ConnectorOperationKey = 'post_message' WHERE ToolVersionId = @V;", ("@V", versionId));
         var reviewed = await ReadAsync(approver, versionId);
         Assert.Equal("Planned", reviewed.OperationStatus);
         Assert.False(reviewed.ConnectorHasAvailableOperation);
@@ -245,7 +243,7 @@ public sealed class ToolConnectorOperationTests
         var toolId = await NewToolAsync(author);
         var toolVersion = await author.Tools.SaveDraftVersionAsync(toolId, ToolDraft(), default);
         await ExecAsync(
-            "UPDATE agents.ToolVersions SET ConnectorType = 'BrowserAutomation', ConnectorOperationKey = 'click' WHERE ToolVersionId = @V;", ("@V", toolVersion));
+            "UPDATE agents.ToolVersions SET ConnectorType = 'Slack', ConnectorOperationKey = 'post_message' WHERE ToolVersionId = @V;", ("@V", toolVersion));
         await ExecAsync(
             @"UPDATE tv SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description
               FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",

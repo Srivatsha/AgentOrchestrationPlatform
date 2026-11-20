@@ -71,6 +71,15 @@ fi
 (cd "$REPO_ROOT" && dotnet run --project "$MIGRATIONS_PROJECT" -- --seed)
 unset AGENTPLATFORM_DATAMODEL_CONNECTIONSTRING
 
+# Browser engine (build-browser-engine): install the version-locked Chromium into the git-ignored .browsers folder. Idempotent (skips when present); a failure
+# only warns so an offline machine still gets the rest. SKIP_BROWSERS=true skips it; offline: scripts/install-browsers.sh --from <folder>.
+if [ "${SKIP_BROWSERS:-false}" != "true" ]; then
+    step "Installing the Browser engine's Chromium (idempotent; .browsers folder)"
+    if ! "$REPO_ROOT/scripts/install-browsers.sh"; then
+        echo "    WARNING: the browser install failed; the Browser engine stays disabled until you run scripts/install-browsers.sh (offline: --from <folder>)." >&2
+    fi
+fi
+
 echo ""
 echo "Local dev stack is up:"
 if [ "$USE_NATIVE_SQL" = "true" ]; then

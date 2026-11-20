@@ -66,9 +66,10 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal("Available", Status("document-extractor"));
         Assert.Equal("Available", Status("validator"));
         Assert.Equal("Planned", Status("data-fetcher"));
-        Assert.Equal("Planned", Status("web-navigator"));
         var navigator = items.Single(i => i.GetProperty("templateId").GetString() == "web-navigator");
-        Assert.Equal("Browser", navigator.GetProperty("missingEngines")[0].GetString());
+        var missing = navigator.GetProperty("missingEngines");
+        // the Browser engine is missing until a Runner that runs it has registered the connector in this database (build-browser-engine); the template stays Planned for other reasons too
+        Assert.True(missing.GetArrayLength() == 0 || missing[0].GetString() == "Browser");
         var extractor = items.Single(i => i.GetProperty("templateId").GetString() == "document-extractor");
         Assert.Equal("read_document", extractor.GetProperty("toolNames")[0].GetString());
     }
@@ -135,9 +136,35 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     {
         var tenant = await PersonaTenant.CreateAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
+        // The data fetcher needs Relational and Files; which of them a Runner has registered in the shared database varies (Relational is merged, Files is not), so the engines the refusal must
+        // name are the ones the database does NOT have registered, read with the same rule the service uses (a built-in connector with an Available operation).
+        var missing = new List<string>();
+        foreach (var engine in new[] { "Relational", "Files" })
+        {
+            var registered = await PersonaTenant.ScalarAsync(
+                "SELECT COUNT(*) FROM connectors.ConnectorRegistry r WHERE r.EngineType = @E AND r.Source = N'Builtin' AND r.TenantId IS NULL AND EXISTS (SELECT 1 FROM connectors.ConnectorOperations o WHERE o.ConnectorType = r.ConnectorType AND o.Status = N'Available');",
+                ("@E", engine));
+            if (registered == 0)
+            {
+                missing.Add(engine);
+            }
+        }
+
         var response = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard" });
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Contains("Relational", await response.Content.ReadAsStringAsync());
+        var body = await response.Content.ReadAsStringAsync();
+        if (missing.Count > 0)
+        {
+            // branch 1: at least one engine is missing; the 409 names every missing engine and none that is registered
+            Assert.All(missing, engine => Assert.Contains(engine, body, StringComparison.Ordinal));
+            Assert.All(new[] { "Relational", "Files" }.Except(missing), engine => Assert.DoesNotContain(engine, body, StringComparison.Ordinal));
+        }
+        else
+        {
+            // branch 2: both engines are registered; the template is still refused (409) because it is a shell, not because of an engine
+            Assert.Contains("no instructions or contracts", body, StringComparison.Ordinal);
+        }
+
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
     }
 

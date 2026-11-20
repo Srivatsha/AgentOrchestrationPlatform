@@ -46,9 +46,9 @@ public interface IArtifactStore : IArtifactReader
 /// <param name="SizeBytes">Plaintext size.</param>
 /// <param name="RecordCount">Record count.</param>
 /// <param name="ExpiresAt">Expiry (UTC).</param>
+/// <param name="ContentType">One of <see cref="ArtifactContentTypes"/> (application/json for run documents; the canonical sniffed type of an email attachment).</param>
 /// <param name="IntakeMessageId">The owning intake message for an email attachment (then RunId is Guid.Empty and stored as NULL), or null.</param>
-/// <param name="ContentType">The content type (application/json, or the canonical sniffed type of an email attachment).</param>
-public sealed record NewArtifactRow(Guid ArtifactId, Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, long SizeBytes, int RecordCount, DateTime ExpiresAt, Guid? IntakeMessageId = null, string ContentType = "application/json");
+public sealed record NewArtifactRow(Guid ArtifactId, Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, long SizeBytes, int RecordCount, DateTime ExpiresAt, string ContentType = ArtifactContentTypes.Json, Guid? IntakeMessageId = null);
 
 /// <summary>What a tenant, and one run, hold already (Committed or Pending, not Deleted), for the quotas (C41).</summary>
 /// <param name="RunArtifacts">Artifacts of the run.</param>
@@ -139,10 +139,10 @@ public interface IArtifactSettingsStore
 /// <param name="NodeKey">Guid form of the node id.</param>
 /// <param name="ToolVersionId">Producing tool version, or null.</param>
 /// <param name="RecordCount">Records in the document.</param>
-/// <param name="Plaintext">The canonical JSON document bytes (or the attachment bytes of an intake artifact).</param>
+/// <param name="Plaintext">The canonical JSON document bytes, the evidence bytes of a browser artifact, or the attachment bytes of an intake artifact.</param>
+/// <param name="ContentType">One of <see cref="ArtifactContentTypes"/>: application/json by default; an intake-only type requires IntakeMessageId.</param>
 /// <param name="IntakeMessageId">The owning intake message (build-email-intake Q1; RunId must then be Guid.Empty), or null for a run artifact.</param>
-/// <param name="ContentType">The content type: application/json for run artifacts, the canonical sniffed type for an email attachment.</param>
-public sealed record ArtifactWriteRequest(Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, int RecordCount, byte[] Plaintext, Guid? IntakeMessageId = null, string ContentType = "application/json");
+public sealed record ArtifactWriteRequest(Guid TenantId, Guid? ProjectId, Guid RunId, Guid NodeKey, Guid? ToolVersionId, int RecordCount, byte[] Plaintext, string ContentType = ArtifactContentTypes.Json, Guid? IntakeMessageId = null);
 
 /// <summary>The outcome of a write: an id, or a stable unavailable code. Never both.</summary>
 /// <param name="ArtifactId">The Committed artifact, or null.</param>

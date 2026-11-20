@@ -1,7 +1,7 @@
 // File: PlannedOperationRealDatabaseTests.cs
 // Planned connector operations (build-connector-operations-catalog) against the REAL Agent Catalog readers and writers, the
 // REAL PinnedToolBinding and the REAL Workflow Registry promotion gate over SQL Server:
-//   * run time: a tool version read from SQL whose connector has no Available operation (BrowserAutomation: every operation is
+//   * run time: a tool version read from SQL whose connector has no Available operation (Slack: every operation is
 //     Planned) is refused by the binding with CONNECTOR_NOT_AVAILABLE and nothing executes (the operation-level code,
 //     OPERATION_NOT_AVAILABLE, is covered by PinnedToolBindingOperationTests because no shipped connector is partly Available); an existing HttpApi tool with a NULL operation key, read from SQL, still invokes as "request";
 //   * promotion: an agent version that pins a tool of such a connector is refused with CONNECTOR_NOT_AVAILABLE, and the panel's
@@ -41,11 +41,11 @@ public sealed class PlannedOperationRealDatabaseTests
         await command.ExecuteNonQueryAsync();
     }
 
-    /// <summary>Creates a Published tool version on BrowserAutomation.click (Planned): saved as an HttpApi draft, switched and published with SQL.</summary>
+    /// <summary>Creates a Published tool version on Slack.post_message (Planned): saved as an HttpApi draft, switched and published with SQL.</summary>
     private static async Task<Guid> PlannedPublishedToolAsync(World world, string name)
     {
         var (_, versionId) = await CreateToolAsync(world, name, Config, EmptySchema, scope: null, publish: false);
-        await ExecAsync("UPDATE agents.ToolVersions SET ConnectorType = 'BrowserAutomation', ConnectorOperationKey = 'click' WHERE ToolVersionId = @V;", ("@V", versionId));
+        await ExecAsync("UPDATE agents.ToolVersions SET ConnectorType = 'Slack', ConnectorOperationKey = 'post_message' WHERE ToolVersionId = @V;", ("@V", versionId));
         await ExecAsync(
             @"UPDATE tv SET Status = 'Published', PublishedBy = @P, PublishedAt = SYSUTCDATETIME(), CapturedToolName = t.Name, CapturedToolDescription = t.Description
               FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId WHERE tv.ToolVersionId = @V;",

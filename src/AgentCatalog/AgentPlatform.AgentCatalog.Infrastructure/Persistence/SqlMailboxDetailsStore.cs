@@ -1,6 +1,6 @@
 // File: SqlMailboxDetailsStore.cs
 // SQL Server persistence of a Mailbox connection's DETAILS for the connection wizard's save and approval (build-email-intake deliverable 1; threat model email-intake.md 5.2)
-// over connectors.MailboxConnectionDetails (migration 0056). Two helpers on the CALLER's open connection and transaction: UpsertAsync writes the details of the Draft revision
+// over connectors.MailboxConnectionDetails (migration 0059). Two helpers on the CALLER's open connection and transaction: UpsertAsync writes the details of the Draft revision
 // inside the wizard's one save transaction (lock order connection, revision, details; the table's trigger refuses a revision that is not a Draft of the same tenant), and
 // ReadInAsync reads them for the approval bundle so the revision hash and the approver's diff cover them. Every statement filters by tenant in SQL. There is no secret column.
 // Parameterized SQL only.

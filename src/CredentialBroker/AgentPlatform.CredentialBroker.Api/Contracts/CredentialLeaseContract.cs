@@ -18,6 +18,8 @@ using System.Text;
 /// <param name="IssuedAt">When the backend issued the secret.</param>
 /// <param name="ExpiresAt">The effective expiry: min(vault grant, requested TTL, the Broker's maximum).</param>
 /// <param name="Secret">The credential: named string fields, delivered once and never stored.</param>
+/// <param name="ApprovedServer">WB-F01(b): the normalised host the Broker's host decision approved (a relational connection's server); null when no destination applied.</param>
+/// <param name="ApprovedPort">WB-F01(b): the port the Broker's host decision approved; null when no destination applied.</param>
 public sealed record CredentialLeaseContract(
     Guid LeaseId,
     Guid RunId,
@@ -25,7 +27,9 @@ public sealed record CredentialLeaseContract(
     string ScopeName,
     DateTimeOffset IssuedAt,
     DateTimeOffset ExpiresAt,
-    IReadOnlyDictionary<string, string> Secret)
+    IReadOnlyDictionary<string, string> Secret,
+    string? ApprovedServer = null,
+    int? ApprovedPort = null)
 {
     /// <summary>Prints the lease id and the field count only; the record's default would print every member including the secret dictionary.</summary>
     /// <param name="builder">The builder the generated ToString supplies.</param>

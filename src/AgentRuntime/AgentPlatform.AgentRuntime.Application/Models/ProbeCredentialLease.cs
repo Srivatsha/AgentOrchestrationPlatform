@@ -13,8 +13,12 @@ public sealed class ProbeCredentialLease
     /// <param name="issuedAt">When issued.</param>
     /// <param name="expiresAt">When it expires.</param>
     /// <param name="secret">The credential fields, or null when the Broker delivered none.</param>
-    public ProbeCredentialLease(Guid leaseId, Guid connectionTestId, DateTimeOffset issuedAt, DateTimeOffset expiresAt, LeasedSecret? secret)
+    /// <param name="approvedServer">WB-F01(b): the normalised host the Broker's host decision approved (relational job leases); null when none was reported.</param>
+    /// <param name="approvedPort">WB-F01(b): the port the Broker approved; null when none was reported.</param>
+    public ProbeCredentialLease(Guid leaseId, Guid connectionTestId, DateTimeOffset issuedAt, DateTimeOffset expiresAt, LeasedSecret? secret, string? approvedServer = null, int? approvedPort = null)
     {
+        ApprovedServer = approvedServer;
+        ApprovedPort = approvedPort;
         LeaseId = leaseId;
         ConnectionTestId = connectionTestId;
         IssuedAt = issuedAt;
@@ -33,6 +37,12 @@ public sealed class ProbeCredentialLease
 
     /// <summary>Gets when the lease expires.</summary>
     public DateTimeOffset ExpiresAt { get; }
+
+    /// <summary>Gets the normalised host the Broker approved (WB-F01(b)), or null when the Broker reported none.</summary>
+    public string? ApprovedServer { get; }
+
+    /// <summary>Gets the port the Broker approved (WB-F01(b)), or null.</summary>
+    public int? ApprovedPort { get; }
 
     /// <summary>Gets the credential (redacted holder), or null.</summary>
     public LeasedSecret? Secret { get; }

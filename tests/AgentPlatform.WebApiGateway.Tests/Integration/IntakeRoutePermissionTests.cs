@@ -1,7 +1,7 @@
 // File: IntakeRoutePermissionTests.cs
 // The persona matrix of the email intake routes (build-email-intake; controls EI-C37, EI-C39): every route of IntakesController is covered, so PlatformRouteEnumerationTests
 // proves no policy route is untested. Reads need workflows.view (intakes) or agents.view (mailbox details and jobs): every persona with a role. Intake writes need
-// intake.manage (Admin only, migration 0056, Q3); the mailbox details and job requests need connectors.manage (Admin only). No token is 401 everywhere; a persona
+// intake.manage (Admin only, migration 0059, Q3); the mailbox details and job requests need connectors.manage (Admin only). No token is 401 everywhere; a persona
 // without the permission is 403; a persona holding it gets past authorization (random ids then reach the service's single 404).
 
 using System.Net;

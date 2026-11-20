@@ -200,7 +200,7 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
             {tab === 'test' && !connection.isArchived && relational && (
               <section aria-label="Test connection" className="flex flex-col gap-3">
                 <h3 className="font-display text-lg font-semibold text-ink">Test connection</h3>
-                <RelationalTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} intro="The Runner connects once with the vault-held login, checks the database and reports in plain words whether the login can write. It tests the draft, else the active revision." />
+                <RelationalTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} scopeName={working?.credentialScopeName} intro="The Runner connects once with the vault-held login, checks the database and reports in plain words whether the login can write. It tests the draft, else the active revision." />
               </section>
             )}
             {tab === 'test' && !connection.isArchived && !relational && <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} />}
@@ -240,7 +240,7 @@ function Body({ detail, onChanged, onFailure, pollMs }: { detail: ConnectionDeta
         {!draft && working && !readOnly && <p className="text-sm text-ink-soft">{`Revision ${working.revisionNumber} is ${working.status}. Saving starts a new draft from these values.`}</p>}
         <HubLoadNotice loading={schema.state.status === 'loading'} error={schema.state.status === 'error' ? schema.state.error : null} noun="the definition's parameters" onRetry={schema.reload} />
         {relational ? (
-          <RelationalDetailsSection connectionId={connection.connectionId} revision={working} canManage={access.canManage && !connection.isArchived} />
+          <RelationalDetailsSection connectionId={connection.connectionId} connectionName={connection.name} connectionDescription={connection.description} onNewDraft={onChanged} revision={working} canManage={access.canManage && !connection.isArchived} />
         ) : (
           <RevisionFields values={values} schemaFields={fields} onChange={setValues} disabled={readOnly} />
         )}

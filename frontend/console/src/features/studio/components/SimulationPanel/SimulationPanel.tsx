@@ -4,6 +4,7 @@
 // person running it, not just true in the code: nobody should be able to mistake this trace for a
 // real run's timeline.
 // Updated 2026-11-08 (build-console-design-system review): Run uses the shared small button.
+// Updated 2026-11-19 (build-browser-engine): a note says browser tools use a fake browser in dry runs.
 
 import type { SimulationResult } from '../../domain/simulation/IGraphSimulator';
 
@@ -35,6 +36,9 @@ export function SimulationPanel({ result, onRun }: SimulationPanelProps) {
         <>
           <p className="text-xs text-ink-muted" role="status">
             SIMULATED — every step below is a mocked outcome; no real connector, LLM, or approver was called. {HALTED_REASON_LABEL[result.haltedReason]}
+          </p>
+          <p className="text-xs text-ink-muted" data-testid="simulation-browser-note">
+            A step that uses a browser tool runs against a fake browser in a dry run: no real browser starts, no page is opened and no screenshot is taken.
           </p>
           <ol className="flex flex-col gap-1">
             {result.steps.map((step, i) => (

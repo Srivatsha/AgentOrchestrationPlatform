@@ -28,6 +28,10 @@
 #      (src/DataModel/AgentPlatform.DataModel.Migrations) with --seed, so the walking
 #      skeleton's Runner/WebApi and any Tier 2+ service have the dev tenant/
 #      user/ConnectorRegistry rows they need on first run.
+#   5. Install the version-locked Chromium the Browser engine drives, into the git-ignored
+#      .browsers folder (scripts/install-browsers.ps1; skipped when already present, and a
+#      failure here only warns, so an offline machine still gets the rest; -SkipBrowsers
+#      skips it; see docs/local-development.md for the offline install).
 #
 # Every step is idempotent: re-running this script on a machine that already
 # has everything up just confirms it and re-runs the (already-idempotent)
@@ -42,7 +46,11 @@ param(
 
     # Skip the SQL Server availability check and always use docker-compose's
     # sqlserver service - useful on a machine with no native instance at all.
-    [switch]$ForceComposeSql
+    [switch]$ForceComposeSql,
+
+    # Do not install the Browser engine's Chromium (build-browser-engine). The engine then stays
+    # disabled in the dev Runner, which is the default behaviour without browsers.
+    [switch]$SkipBrowsers
 )
 
 $ErrorActionPreference = "Stop"
@@ -130,6 +138,15 @@ try {
 } finally {
     Pop-Location
     Remove-Item Env:\AGENTPLATFORM_DATAMODEL_CONNECTIONSTRING -ErrorAction SilentlyContinue
+}
+
+if (-not $SkipBrowsers) {
+    Write-Step "Installing the Browser engine's Chromium (idempotent; .browsers folder)"
+    try {
+        & (Join-Path $PSScriptRoot 'install-browsers.ps1')
+    } catch {
+        Write-Warning "The browser install failed ($($_.Exception.Message)). The Browser engine stays disabled until you run scripts/install-browsers.ps1 (offline: -From <folder>)."
+    }
 }
 
 Write-Host ""

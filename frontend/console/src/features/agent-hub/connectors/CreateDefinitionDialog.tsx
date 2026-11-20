@@ -4,6 +4,9 @@
  * description and an icon from the fixed list. The engine and provider are the only ones registered today (HttpApi,
  * generic) and are shown as text, not typed. The server makes a starter manifest with one example read operation, which
  * the draft editor then opens. A failure (for example a key already used) is shown in the dialog.
+ * Updated 2026-11-19 (build-browser-engine): an "Engine" choice, HTTP API (default) or Browser. A Browser definition sends its
+ * own manifest (no operations: the browser operations belong to the engine and the catalog) because the starter manifest is
+ * an HTTP one; it is created as a Draft and published like any definition.
  */
 import { useId, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -11,6 +14,7 @@ import { Button } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { FailureAlert, ICON_KEYS, describeFrameworkFailure, type FrameworkFailure } from './connectorDisplay';
 import { KEY_PATTERN } from './ImportDialog';
+import { BROWSER_ENGINE, BROWSER_PROVIDER, browserDefinitionManifest } from './browserTool';
 
 /**
  * The create dialog.
@@ -25,6 +29,7 @@ export function CreateDefinitionDialog({ onCreated, onClose }: { onCreated(defin
   const [displayName, setDisplayName] = useState('');
   const [description, setDescription] = useState('');
   const [iconKey, setIconKey] = useState('generic');
+  const [engine, setEngine] = useState<'HttpApi' | 'Browser'>('HttpApi');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const keyOk = KEY_PATTERN.test(key);
@@ -35,7 +40,12 @@ export function CreateDefinitionDialog({ onCreated, onClose }: { onCreated(defin
     setBusy(true);
     setFailure(null);
     try {
-      const created = await connectorDefinitionsClient.createDefinition({ key, engine: 'HttpApi', provider: 'generic', displayName: displayName.trim(), description: description.trim(), iconKey });
+      const identity = { key, displayName: displayName.trim(), description: description.trim(), iconKey };
+      const created = await connectorDefinitionsClient.createDefinition(
+        engine === BROWSER_ENGINE
+          ? { ...identity, engine: BROWSER_ENGINE, provider: BROWSER_PROVIDER, manifest: browserDefinitionManifest(identity.displayName, identity.description) }
+          : { ...identity, engine: 'HttpApi', provider: 'generic' },
+      );
       onCreated(created.definitionId);
     } catch (e) {
       setFailure(describeFrameworkFailure(e, 'create this definition'));
@@ -85,7 +95,16 @@ export function CreateDefinitionDialog({ onCreated, onClose }: { onCreated(defin
             ))}
           </select>
         </div>
-        <p className="text-xs text-ink-muted">Engine HttpApi, provider generic: the only ones registered today.</p>
+        <div>
+          <label className="field-label" htmlFor={`${base}-engine`}>
+            Engine
+          </label>
+          <select id={`${base}-engine`} className="field-input" value={engine} onChange={(e) => setEngine(e.target.value === BROWSER_ENGINE ? 'Browser' : 'HttpApi')}>
+            <option value="HttpApi">HTTP API (provider generic)</option>
+            <option value="Browser">Browser (provider playwright)</option>
+          </select>
+          <p className="mt-1 text-xs text-ink-muted">{engine === 'Browser' ? 'A Browser definition has no operations of its own: the browser operations come from the platform. It only describes what a Browser connection may set.' : 'An HTTP API definition describes the API and its operations.'}</p>
+        </div>
         {failure && <FailureAlert failure={failure} />}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>

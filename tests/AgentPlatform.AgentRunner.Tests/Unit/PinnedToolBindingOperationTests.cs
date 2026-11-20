@@ -106,11 +106,24 @@ public sealed class PinnedToolBindingOperationTests
     [Fact]
     public async Task ConnectorWithNoRuntime_IsRefused_EvenWithAnAvailableStatus()
     {
-        var (result, registry, sessions) = await InvokeAsync(Definition("BrowserAutomation", "click", "Available"));
+        // build-browser-engine: BrowserAutomation now has a runtime (in a Runner that composes the engine), so the example connector with none is Slack.
+        var (result, registry, sessions) = await InvokeAsync(Definition("Slack", "post_message", "Available"));
 
         Assert.False(result.Succeeded);
         Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
         Assert.Contains("unsupported_connector", result.ResultJson);
+        AssertNothingExecuted(registry, sessions);
+    }
+
+    /// <summary>A browser tool dispatched by a host that composes no browser runtime is refused ENGINE_NOT_AVAILABLE and executes nothing, even when the catalog says Available.</summary>
+    [Fact]
+    public async Task BrowserTool_WithoutABrowserRuntime_IsRefused_NothingExecutes()
+    {
+        var (result, registry, sessions) = await InvokeAsync(Definition("BrowserAutomation", "click", "Available"));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Contains("ENGINE_NOT_AVAILABLE", result.ResultJson);
         AssertNothingExecuted(registry, sessions);
     }
 

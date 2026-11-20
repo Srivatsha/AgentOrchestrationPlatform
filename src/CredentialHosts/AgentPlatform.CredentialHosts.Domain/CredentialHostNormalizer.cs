@@ -214,7 +214,7 @@ public static class CredentialHostNormalizer
             return BuildWildcard(hostText, effectivePort, targetType!);
         }
 
-        var host = BuildHost(hostText, effectivePort, allowSingleLabel: targetType == RelationalTargetType);
+        var host = BuildHost(hostText, effectivePort, allowSingleLabel: string.Equals(targetType, RelationalTargetType, StringComparison.OrdinalIgnoreCase));
         return host.IsOk
             ? new HostParseResult<CredentialHostPattern>(new CredentialHostPattern(host.Value!.Name, host.Value.Port, false), null)
             : Fail<CredentialHostPattern>(host.ReasonCode!);
@@ -232,7 +232,7 @@ public static class CredentialHostNormalizer
     /// <returns>The pattern or HOST_WILDCARD_INVALID.</returns>
     private static HostParseResult<CredentialHostPattern> BuildWildcard(string hostText, int port, string targetType)
     {
-        if (targetType == RelationalTargetType || targetType == MailboxTargetType
+        if (string.Equals(targetType, RelationalTargetType, StringComparison.OrdinalIgnoreCase) || string.Equals(targetType, MailboxTargetType, StringComparison.OrdinalIgnoreCase)
             || !hostText.StartsWith("*.", StringComparison.Ordinal)
             || hostText.IndexOf('*', 1) >= 0)
         {

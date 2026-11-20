@@ -119,6 +119,7 @@ export const RELATIONAL_CODE_WORDS: Record<string, string> = {
   DISCOVERY_REQUIRED: 'Choose at least one table or view in Discover before submitting.',
   DISCOVERY_SELECTION_INVALID: 'The tables and views chosen no longer match the last discovery. Run Discover again and tick them again.',
   NO_DRAFT_REVISION: 'There is no draft revision to change. Details are frozen once a revision is submitted or approved.',
+  JOB_OPEN: 'Wait for the running test or discovery to finish, then save again.',
   NOT_RELATIONAL: 'This connection is not a SQL Server connection.',
   DETAILS_FROZEN: 'These details are frozen because the revision was submitted or approved. They can no longer be changed.',
   DEFINITION_NOT_OWNED: 'This connection uses a shared definition, so it cannot be changed from the wizard.',

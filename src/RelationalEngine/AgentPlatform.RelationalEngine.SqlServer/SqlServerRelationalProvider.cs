@@ -61,7 +61,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
     /// <summary>TEST SEAM (internal, visible to the test project only): the database name DB_NAME() must equal instead of the configured one. Null in production.</summary>
     internal string? ExpectedDatabaseOverrideForTests { get; init; }
 
-    /// <summary>TEST SEAM (internal, visible to the test project only): replaces the fixed post-login identity query, to prove that a failing or empty identity query refuses the connection (S1). Null in production.</summary>
+    /// <summary>TEST SEAM (internal, visible to the test project only; documented in the threat model, section 12, QA-B08): replaces the fixed post-login identity query, to prove that a failing or empty identity query refuses the connection (S1). Null in production: no configuration, environment variable or request can set it.</summary>
     internal string? IdentityQueryOverrideForTests { get; init; }
 
     /// <inheritdoc/>

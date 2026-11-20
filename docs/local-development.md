@@ -319,6 +319,54 @@ The Runner polls only when `EmailIntake:Enabled` is true. The Runner's `appsetti
 
 The demo lab's smtp4dev serves plaintext IMAP, which intake refuses by design (EI-C09).
 
+## The Browser engine: installing Chromium, enabling it, testing it
+
+The Browser engine (`src/BrowserEngine`) drives a real Chromium. The browser is installed once, by a script, at install time. The Runner and the tests never download it
+(threat model BE-C46), and the version is locked to the exact `Microsoft.Playwright` package (`[1.65.1]`, only in `AgentPlatform.BrowserEngine.Playwright`), so the browser
+revision cannot drift from the library.
+
+**Install.** `scripts/dev-up.ps1` (and `.sh`) installs it as its last step, into the git-ignored `.browsers` folder at the repository root. It skips when Chromium is already
+there, and a failure only warns (`-SkipBrowsers` / `SKIP_BROWSERS=true` skip the step). To run only that step:
+
+```powershell
+scripts\install-browsers.ps1            # Windows;  -BrowsersPath <folder> to choose the folder, -Force to reinstall
+```
+
+```bash
+scripts/install-browsers.sh             # Linux/macOS; --path <folder>, --force, --with-deps (OS libraries, root only; the container build uses it)
+```
+
+On Linux a developer machine also needs Chromium's OS libraries once: `sudo` the driver's `install-deps chromium` (CI does exactly that), or use the container.
+
+**Enable it for the dev Runner.** `scripts/dev-services-up.ps1` (and `.sh`) turns the engine on for the Agent Runner Worker only, and only in Development, when `.browsers` holds Chromium:
+it sets `BrowserEngine__Enabled=true` and `BrowserEngine__BrowsersPath=<repo>\.browsers` in the Runner's own environment. If Chromium is missing the script says so and leaves the engine off.
+The setting `BrowserEngine:Enabled` is `false` by default everywhere else (Production configuration never turns it on; a deployment does). A Runner started with the flag on but no browsers
+logs a warning (`The Browser engine is not registered (BROWSERS_MISSING) ...`) and does not register the engine, so the browser operations stay unavailable instead of failing at run time.
+Other keys (`BrowserEngine:WorkRoot`, default a folder under the OS temp path, `AllowedPorts`, limits) are described in the engine's options class `BrowserEngineOptions`.
+
+**Offline or enterprise network.** Two options, neither needs internet at run time:
+
+1. Point the install step at an internal mirror: set `PLAYWRIGHT_DOWNLOAD_HOST=https://your-internal-mirror` in the shell that runs the install script (this step only).
+2. Copy a folder installed elsewhere: `scripts\install-browsers.ps1 -From <folder>` or `scripts/install-browsers.sh --from <folder>`, where the folder holds `chromium-*` (take it from
+   another machine's `.browsers` folder produced by the same script at the same Playwright version). Or skip the copy and set `BrowserEngine:BrowsersPath` (or `PLAYWRIGHT_BROWSERS_PATH`) to that folder.
+
+**Running the browser tests.** The unit tests need nothing. The live tests need Chromium and skip, with a reason, when it is missing. `AGENTPLATFORM_REQUIRE_LIVE=1` turns a missing Chromium into a failure (CI sets it).
+The live tests start a local test website and an egress proxy on ports in the 78xx range (the test site uses 7801 and neighbours), so keep those free. The end-to-end path test also needs a migrated test database:
+
+```powershell
+$env:AGENTPLATFORM_TEST_DATABASE='AgentPlatformTest'    # never AgentPlatformDev
+$env:AGENTPLATFORM_REQUIRE_LIVE='1'
+dotnet test tests/AgentPlatform.BrowserEngine.Tests
+```
+
+**Container.** The Runner image (`src/AgentRunner/AgentPlatform.AgentRunner.Worker/Dockerfile`) contains Chromium and its OS libraries, installed at build time, runs as a non-root user and keeps
+Chromium's sandbox on. That needs unprivileged user namespaces, so run it with the allow-list seccomp profile `infra/k8s/seccomp/agent-runner-browser.json` (the containerd/moby default plus unconditional
+`clone`, `clone3`, `unshare`, `setns`; `io_uring_*`, `userfaultfd`, `bpf`, `perf_event_open`, `keyctl` and the mount family stay denied) and, when you drop all capabilities, add back `SYS_CHROOT`:
+`docker run --security-opt seccomp=infra/k8s/seccomp/agent-runner-browser.json --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges ...`. Never use `--no-sandbox` or an unconfined profile.
+The engine is off in the image and off in the Kubernetes base (`infra/k8s/base/execution`, `RuntimeDefault` seccomp). The Kustomize component `infra/k8s/components/browser-engine` turns it on
+(`BrowserEngine__Enabled=true`, the `Localhost` profile, `SYS_CHROOT`, the `/dev/shm` and `browser-work` volumes, larger memory); the dev and staging overlays include it, prod does not (open owner decision).
+Node prerequisites (profile installed under the kubelet seccomp folder, unprivileged user namespaces, Ubuntu 24.04 AppArmor setting, OpenShift SCC) are in `infra/k8s/seccomp/README.md`.
+
 
 ## Isolated databases for build chunks and agents
 
