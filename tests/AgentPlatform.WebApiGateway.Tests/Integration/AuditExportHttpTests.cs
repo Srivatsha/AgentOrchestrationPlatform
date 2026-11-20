@@ -22,7 +22,7 @@ namespace AgentPlatform.WebApiGateway.Tests.Integration;
 /// <summary>The audit list and export over HTTP; see this file's header.</summary>
 public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegrationTests.GatewayFactory>, IAsyncLifetime
 {
-    private static readonly string[] HiddenFieldNames = { "calledMachine", "CalledMachine", "calledProcessId", "CalledProcessId", "calledService", "CalledService", "calledEndpoint", "CalledEndpoint", "tokenId", "TokenId" };
+    private static readonly string[] HiddenFieldNames = { "calledMachine", "CalledMachine", "calledProcessId", "CalledProcessId", "calledService", "CalledService", "calledEndpoint", "CalledEndpoint", "tokenId", "TokenId", "callerHostReported", "CallerHostReported" };
 
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _tenant = null!;
@@ -67,7 +67,7 @@ public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegratio
             Attributes = new Dictionary<string, object?> { ["returned"] = 1 },
         });
 
-    /// <summary>CC-F08: the tenant Admin's JSON and CSV never contain the called side or the token id (names or values); identity, IP and user agent remain.</summary>
+    /// <summary>CC-F08: the tenant Admin's JSON and CSV never contain the called side, the token id or the reported caller host (names or values); identity, IP and user agent remain.</summary>
     [Fact]
     public async Task TenantAdmin_NeverSees_TheCalledSide_OrTheTokenId()
     {
@@ -90,7 +90,7 @@ public sealed class AuditExportHttpTests : IClassFixture<AuthAndHealthIntegratio
             Assert.Contains(marker, body, StringComparison.Ordinal);
             Assert.Contains("198.51.100.9", body, StringComparison.Ordinal);
             Assert.Contains("agent/1.0", body, StringComparison.Ordinal);
-            Assert.Contains("runner-box-3", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("runner-box-3", body, StringComparison.Ordinal); // owner 2026-11-20: the reported caller host is hidden from tenant Admins
         }
     }
 

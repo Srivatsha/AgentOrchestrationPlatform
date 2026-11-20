@@ -416,9 +416,9 @@ ship to a SIEM, point a collector at that file, or replace the `audit` target wi
 * **Tenant isolation:** the tenant comes from the validated principal, never a parameter. The query always filters on that tenant id
   on the server: another tenant's rows and rows with no tenant are unreachable, whatever filters are sent.
 * **Field visibility (owner decision CC-F08):** tenant Admins get the `TenantAuditEventHttpDto` projection, a separate type WITHOUT
-  `CalledMachine`, `CalledProcessId`, `CalledService`, `CalledServiceVersion`, `CalledEndpoint` and `TokenId`; `CallerHostReported`
-  only for service callers. The columns stay in the store and the SIEM file for platform operators (`IAuditReader`; no operator HTTP
-  route exists). `TokenIssuer` and `TokenAudience` are kept (owner question Q2 in the threat note).
+  `CalledMachine`, `CalledProcessId`, `CalledService`, `CalledServiceVersion`, `CalledEndpoint`, `TokenId` and `CallerHostReported`
+  (owner, 2026-11-20: the reported host names a platform Runner today; it returns for tenant machines under ADR 0005). The columns stay in the store and the SIEM file for platform operators (`IAuditReader`; no operator HTTP
+  route exists). `TokenIssuer` and `TokenAudience` are kept (owner confirmed 2026-11-20).
 * **CSV export:** `GET /api/v1/audit/events/export`, the same permission, tenant filter and filters; at most 10,000 rows, newest first
   (headers `X-Audit-Row-Cap` and `X-Audit-Truncated`); every cell quoted with doubled quotes, and a cell starting with `=`, `+`, `-`,
   `@`, tab or carriage return prefixed with `'`. The export writes `audit.exported` (row count, truncation, filter codes) **before**

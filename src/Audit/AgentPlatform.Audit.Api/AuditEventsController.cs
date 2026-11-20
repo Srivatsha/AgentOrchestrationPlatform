@@ -66,7 +66,6 @@ public sealed record TenantAuditEventHttpDto(
     string? TokenAudience,
     string? CallerIp,
     string? ForwardedFor,
-    string? CallerHostReported,
     string? UserAgent,
     string? TargetSystem,
     string? TargetType,
@@ -125,7 +124,7 @@ public sealed class AuditEventsController : ControllerBase
     {
         "Sequence", "EventId", "OccurredAtUtc", "Category", "EventType", "Outcome", "ReasonCode", "CorrelationId", "TraceId", "TenantId", "ProjectId", "RunId",
         "WorkflowId", "WorkflowVersionId", "NodeId", "PrincipalType", "ServiceAccountId", "ClientId", "UserId", "PersonaAtTime", "TokenIssuer", "TokenAudience",
-        "CallerIp", "ForwardedFor", "CallerHostReported", "UserAgent", "TargetSystem", "TargetType", "ScopeName", "Role", "LeaseId", "RequestedTtlSeconds",
+        "CallerIp", "ForwardedFor", "UserAgent", "TargetSystem", "TargetType", "ScopeName", "Role", "LeaseId", "RequestedTtlSeconds",
         "GrantedTtlSeconds", "VaultProvider", "DurationMs", "Attributes", "Hash",
     };
 
@@ -287,7 +286,7 @@ public sealed class AuditEventsController : ControllerBase
             {
                 r.Sequence, r.EventId, r.OccurredAtUtc.ToString("O", CultureInfo.InvariantCulture), r.Category, r.EventType, r.Outcome, r.ReasonCode, r.CorrelationId,
                 r.TraceId, r.TenantId, r.ProjectId, r.RunId, r.WorkflowId, r.WorkflowVersionId, r.NodeId, r.PrincipalType, r.ServiceAccountId, r.ClientId, r.UserId,
-                r.PersonaAtTime, r.TokenIssuer, r.TokenAudience, r.CallerIp, r.ForwardedFor, r.CallerHostReported, r.UserAgent, r.TargetSystem, r.TargetType,
+                r.PersonaAtTime, r.TokenIssuer, r.TokenAudience, r.CallerIp, r.ForwardedFor, r.UserAgent, r.TargetSystem, r.TargetType,
                 r.ScopeName, r.Role, r.LeaseId, r.RequestedTtlSeconds, r.GrantedTtlSeconds, r.VaultProvider, r.DurationMs, r.Attributes.GetRawText(), r.Hash,
             };
             sb.Append(string.Join(",", values.Select(v => Cell(v switch
@@ -430,7 +429,8 @@ public sealed class AuditEventsController : ControllerBase
         }
     }
 
-    /// <summary>Projects a stored row to the tenant Admin view (CC-F08): no called side, no token id; the reported host for service callers only.</summary>
+    /// <summary>Projects a stored row to the tenant Admin view (CC-F08): no called side, no token id, and no reported caller host (owner, 2026-11-20: today it names a
+    /// platform Runner host; it returns when tenants have their own machines, ADR 0005). Token issuer and audience stay visible.</summary>
     /// <param name="r">The stored row.</param>
     /// <returns>The tenant view.</returns>
     public static TenantAuditEventHttpDto ToTenantView(AuditRecord r)
@@ -439,7 +439,7 @@ public sealed class AuditEventsController : ControllerBase
         return new TenantAuditEventHttpDto(
             r.Sequence, r.EventId, r.OccurredAtUtc, r.Category, r.EventType, r.Outcome, r.ReasonCode, r.CorrelationId, r.TraceId, r.TenantId, r.ProjectId, r.RunId,
             r.WorkflowId, r.WorkflowVersionId, r.NodeId, r.PrincipalType, r.ServiceAccountId, r.ClientId, r.UserId, r.PersonaAtTime, r.TokenIssuer, r.TokenAudience,
-            r.CallerIp, r.ForwardedFor, r.PrincipalType == nameof(AuditPrincipalType.Service) ? r.CallerHostReported : null, r.UserAgent, r.TargetSystem,
+            r.CallerIp, r.ForwardedFor, r.UserAgent, r.TargetSystem,
             r.TargetType, r.ScopeName, r.Role, r.LeaseId, r.RequestedTtlSeconds, r.GrantedTtlSeconds, r.VaultProvider, r.DurationMs, attributes.RootElement.Clone(),
             Convert.ToHexString(r.Hash).ToLowerInvariant());
     }
