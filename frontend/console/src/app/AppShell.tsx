@@ -107,14 +107,17 @@ function NavItem({ to, label, icon, collapsed, attention }: { to: string; label:
       to={to}
       title={collapsed ? label : undefined}
       className={({ isActive }) =>
-        `group flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+        `group flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-nav-item font-medium transition-colors ${
           isActive
-            ? 'bg-accent-wash text-accent-text'
-            : 'text-ink-soft hover:bg-surface-2 hover:text-ink'
+            ? 'bg-accent-wash font-semibold text-accent-text shadow-[inset_3px_0_0_0_var(--color-accent)]'
+            : 'text-ink hover:bg-surface-2'
         }`
       }
     >
-      <span className="relative flex-none">
+      {({ isActive }) => (
+        <>
+      {/* The icon inherits the link's colour on active; otherwise muted grey, darker on hover (same in both themes). */}
+      <span aria-hidden="true" className={`relative flex-none ${isActive ? 'text-accent-text' : 'text-ink-muted group-hover:text-ink'}`}>
         {icon}
         {attention && collapsed && (
           <span aria-hidden="true" className={`absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-surface ${attention.tone === 'danger' ? 'bg-danger' : 'bg-warning'}`} />
@@ -125,16 +128,21 @@ function NavItem({ to, label, icon, collapsed, attention }: { to: string; label:
         <span aria-hidden="true" className={`ml-auto h-2.5 w-2.5 flex-none rounded-full ${attention.tone === 'danger' ? 'bg-danger' : 'bg-warning'}`} />
       )}
       {attention && <span className="sr-only">{` (${attention.label})`}</span>}
+        </>
+      )}
     </NavLink>
   );
 }
 
-/** A labeled group of nav items, with a small-caps section header (hidden when collapsed). */
+/**
+ * A labeled group of nav items: a small uppercase bold heading (hidden when collapsed) and a thin divider above every group but the first.
+ * Updated 2026-11-20 (build-console-polish redesign): identical structure, spacing and sizes in light and dark; only token colours differ.
+ */
 function NavGroup({ label, collapsed, children }: { label: string; collapsed: boolean; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-0.5 border-t border-line pt-3 first:border-t-0 first:pt-0" data-nav-group={label}>
       {!collapsed && (
-        <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <div className="px-2.5 pb-1 text-nav-heading font-bold uppercase tracking-[0.1em] text-ink-muted">
           {label}
         </div>
       )}
@@ -206,7 +214,7 @@ export function AppShell() {
             collapsed ? 'w-16' : 'w-60'
           }`}
         >
-          <nav aria-label="Primary" className="flex flex-1 min-h-0 flex-col gap-1 overflow-y-auto px-2 py-2">
+          <nav aria-label="Primary" className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto px-2.5 py-4">
             {/* The groups come from navConfig.tsx: one definition, so a new group is a data change. */}
             {visibleNavGroups(NAV_GROUPS, permissions.status === 'ready' ? permissions.codes : undefined).map((group) => (
               <NavGroup key={group.key} label={group.label} collapsed={collapsed}>

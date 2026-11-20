@@ -9,6 +9,10 @@
  * Panels: pass `children` as a function of the active tab id and Tabs renders it inside a
  * `role="tabpanel"` labelled by the active tab; or leave `children` out and render your own content.
  *
+ * Updated 2026-11-20 (build-console-polish): a `variant` prop (`page` filled brand segment in a tinted track, `section`
+ * lighter raised pill); the look lives in the `.tab-list[data-variant]` rules in index.css, keyboard and ARIA unchanged.
+ * Updated 2026-11-20 (owner redesign): an `underline` variant (attached to a bottom rule, brand underline on the selected tab), now the default.
+ * Updated 2026-11-20 (polish, revision 1): a `panelClassName` prop so a host can make the panel a bounded flex column.
  * Updated 2026-11-08 (build-console-design-system review): onKeyDown and tabId have doc comments.
  */
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -50,6 +54,14 @@ export interface TabsProps {
   children?: (activeId: string) => ReactNode;
   /** Extra layout classes for the wrapper. */
   className?: string;
+  /** Extra layout classes for the tab panel (for example a bounded-height flex column for an editor with an action bar). */
+  panelClassName?: string;
+  /**
+   * Look of the strip. `page` (default) is for tabs at the top of a page: a tinted track with the selected tab
+   * as a filled brand segment. `section` is lighter, for switching inside a page or panel: a rule with a raised pill.
+   * `underline` (the default since 2026-11-20) is the attached look: plain labels on a bottom rule, a brand underline on the selected tab.
+   */
+  variant?: 'page' | 'section' | 'underline';
 }
 
 /** The first tab that is not disabled, or undefined. */
@@ -122,6 +134,8 @@ function TabsView({
   onSelect,
   children,
   className = '',
+  panelClassName = 'pt-4',
+  variant = 'underline',
 }: TabsProps & { active: string; onSelect(id: string): void }) {
   const base = useId();
   const listRef = useRef<HTMLDivElement>(null);
@@ -156,7 +170,7 @@ function TabsView({
 
   return (
     <div className={className}>
-      <div ref={listRef} role="tablist" aria-label={label} className="tab-list" onKeyDown={onKeyDown}>
+      <div ref={listRef} role="tablist" aria-label={label} className="tab-list" data-variant={variant} onKeyDown={onKeyDown}>
         {tabs.map((t) => {
           const selected = t.id === active;
           return (
@@ -180,7 +194,7 @@ function TabsView({
         })}
       </div>
       {children && (
-        <div id={panelId} role="tabpanel" aria-labelledby={tabId(active)} tabIndex={0} className="pt-4">
+        <div id={panelId} role="tabpanel" aria-labelledby={tabId(active)} tabIndex={0} className={panelClassName}>
           {children(active)}
         </div>
       )}

@@ -11,7 +11,7 @@ import { ApiError } from './errors';
 
 /** Options accepted by `apiFetch`, layered on top of the subset of `RequestInit` it needs. */
 export interface ApiFetchOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** Sent as the `Idempotency-Key` header -- required by the gateway on `POST /api/v1/runs`
    * and `POST /api/v1/approvals/{taskId}/resolve`. */

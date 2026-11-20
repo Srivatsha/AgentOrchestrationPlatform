@@ -328,6 +328,7 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
             (a, v, t) => strangerAdmin.PutAsJsonAsync($"/api/v1/agents/{a}/draft", new { systemInstructions = "x", maxIterations = 1, maxContextTokens = 1 }),
             (a, v, t) => PublishWithAsync(strangerAdmin, "agents", v, "\"0000000000000001\""),
             (a, v, t) => strangerAdmin.PostAsync($"/api/v1/agents/{a}/archive", null),
+            (a, v, t) => strangerAdmin.PatchAsJsonAsync($"/api/v1/agents/{a}", new { name = "stolen" }),
             (a, v, t) => strangerAdmin.PutAsJsonAsync($"/api/v1/tools/{t}/draft", new { connectorType = "HttpApi", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "ReadOnly" }),
             // A real foreign TOOL VERSION id (not the tool id); the missing probe passes a random id in the same slot.
             (a, v, t) => PublishWithAsync(strangerAdmin, "tools", t == missing ? missing : toolVersion, "\"0000000000000001\""),
@@ -499,6 +500,52 @@ public sealed class AgentCatalogHttpFlowTests : IClassFixture<AuthAndHealthInteg
         }
 
         Assert.Equal(1, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentId = @A", ("@A", agentId)));
+    }
+
+    /// <summary>PATCH /api/v1/agents/{id}: renames and edits the description with the id unchanged, an empty body is a no-op, a blank name is 400,
+    /// an archived agent is 409, a non-manager is 403, an agent in a project the caller cannot reach is the same 404 as a missing one, and
+    /// each granted and denied attempt writes a catalog.agent.updated audit row.</summary>
+    [Fact]
+    public async Task UpdateAgent_RenamesAndEdits_WithRefusalsAndAudit()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        using var viewer = await tenant.ClientAsync(_factory, "Viewer");
+        var (agentId, version) = await CreateAgentDraftAsync(admin);
+        var newName = "Renamed " + Guid.NewGuid().ToString("N")[..8];
+
+        var renamed = await admin.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { name = "  " + newName + "  ", description = "New description" });
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        var detail = await JsonAsync(renamed);
+        Assert.Equal(agentId, detail.GetProperty("agent").GetProperty("agentId").GetGuid());
+        Assert.Equal(newName, detail.GetProperty("agent").GetProperty("name").GetString());
+        Assert.Equal("New description", detail.GetProperty("agent").GetProperty("description").GetString());
+        Assert.Equal(version, detail.GetProperty("versions")[0].GetProperty("agentVersionId").GetGuid());
+
+        var noop = await admin.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { });
+        Assert.Equal(HttpStatusCode.OK, noop.StatusCode);
+        Assert.Equal(newName, (await JsonAsync(noop)).GetProperty("agent").GetProperty("name").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { name = "   " })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { name = "nope" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PatchAsJsonAsync($"/api/v1/agents/{Guid.NewGuid()}", new { name = "x" })).StatusCode);
+
+        // An agent in a project the Author is not a member of is invisible to them: the same 404 as a missing agent.
+        var project = await admin.PostAsJsonAsync("/api/v1/projects", new { name = "p-" + Guid.NewGuid().ToString("N")[..8], description = (string?)null });
+        Assert.Equal(HttpStatusCode.Created, project.StatusCode);
+        var projectId = (await JsonAsync(project)).GetProperty("projectId").GetGuid();
+        var scoped = await admin.PostAsJsonAsync("/api/v1/agents", new { projectId, name = "scoped" });
+        Assert.Equal(HttpStatusCode.Created, scoped.StatusCode);
+        var scopedId = (await JsonAsync(scoped)).GetProperty("agentId").GetGuid();
+        Assert.Equal(HttpStatusCode.NotFound, (await author.PatchAsJsonAsync($"/api/v1/agents/{scopedId}", new { name = "x" })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsync($"/api/v1/agents/{agentId}/archive", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { name = "after archive" })).StatusCode);
+
+        var rows = await AuditRows.QueryAsync("EventType = 'catalog.agent.updated' AND TenantId = @t", ("@t", tenant.TenantId));
+        Assert.Contains(rows, r => r.Outcome == "Granted" && r.Attributes.Contains(agentId.ToString(), StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(rows, r => r.Outcome == "Denied");
+        Assert.All(rows, r => Assert.DoesNotContain(newName, r.AllText, StringComparison.Ordinal));
     }
 
     /// <summary>Archive removes the agent from the list but its published version stays readable by id.</summary>

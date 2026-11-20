@@ -82,6 +82,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
       <PageHeader
         help="runs"
         title="Runs"
+        subtitle="Every run of your workflows with its current state. Open one to see each step."
         className="mb-0"
         actions={
           <Toolbar label="Run actions">

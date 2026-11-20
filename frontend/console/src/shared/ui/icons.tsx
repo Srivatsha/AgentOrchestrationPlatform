@@ -380,3 +380,13 @@ export function IconProperties(props: IconProps) {
     </svg>
   );
 }
+
+/** Back arrow: a left-pointing arrow, used by the back links on editor pages. Decorative by default (aria-hidden); the link carries the accessible name. */
+export function IconArrowLeft(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M19 12H5" />
+      <path d="m11 6-6 6 6 6" />
+    </svg>
+  );
+}

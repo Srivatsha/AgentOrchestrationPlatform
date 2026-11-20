@@ -65,6 +65,7 @@ export function ApprovalInboxPage() {
       <PageHeader
         help="approvals"
         title="Approval inbox"
+        subtitle="Decisions waiting for a person, with the deadline for each. Open one to approve or reject it."
         className="mb-0"
         actions={
           <Toolbar label="Inbox actions">

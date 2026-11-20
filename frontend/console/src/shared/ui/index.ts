@@ -12,4 +12,8 @@ export { ReadOnlyNote } from './ReadOnlyNote';
 export { PageHeader, type Crumb } from './PageHeader';
 export { Tabs, type TabDef, type TabsProps } from './Tabs';
 export { Toolbar, ToolbarGroup } from './Toolbar';
+export { StatusLine, type StatusLineTone } from './StatusLine';
+export { EditorBody, StickyActionBar, GuardedButton, type GuardedButtonProps } from './StickyActionBar';
+export { Section, CollapsibleSection } from './Section';
+export { versionStatus, versionChip, saveBlockedReason, publishBlockedReason, type VersionChip, type VersionStatus, type VersionStatusInput } from './versionStatus';
 export { LoadMoreBar, Pager, pagingFrom, usePaging, useServerPaging, PAGE_SIZES, DEFAULT_PAGE_SIZE, type PagerProps, type Paging, type ServerPaging, type UsePagingOptions } from './Pager';

@@ -14,6 +14,11 @@ namespace AgentPlatform.WebApiGateway.Api.Contracts;
 /// <param name="Description">Optional description.</param>
 public sealed record CreateAgentHttpRequest(Guid? ProjectId, string? Name, string? Description);
 
+/// <summary>Body of PATCH /api/v1/agents/{agentId}.</summary>
+/// <param name="Name">The new display name; null keeps the current one.</param>
+/// <param name="Description">The new description; null keeps the current one, empty clears it.</param>
+public sealed record UpdateAgentHttpRequest(string? Name, string? Description);
+
 /// <summary>Body of PUT /api/v1/agents/{agentId}/draft.</summary>
 /// <param name="SystemInstructions">System prompt.</param>
 /// <param name="ModelAlias">A configured logical alias, or null for the default route.</param>
