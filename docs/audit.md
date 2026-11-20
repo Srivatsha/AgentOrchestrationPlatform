@@ -1,7 +1,7 @@
 # Platform audit
 
 Status: built in `build-connector-credentials` part 1b (merged at `03c9da80`) for the credential paths. `build-platform-audit`
-(branch `feat/platform-audit`, not yet merged; threat note `docs/architecture/threat-models/platform-audit.md`) moves every
+(merged at `12b0d1e9`; threat note `docs/architecture/threat-models/platform-audit.md`) moves every
 security-sensitive Platform API action onto it: see section 6a (event types), 6b (required versus best effort), 6c (legacy tables)
 and section 9 (filters, CSV export, CC-F08 field visibility).
 

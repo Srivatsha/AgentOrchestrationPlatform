@@ -107,6 +107,15 @@ public sealed class PlatformAuditArchitectureTests : IClassFixture<AuthAndHealth
         "PUT api/v1/workflow-studio/comments/{}",
         "PUT api/v1/workflow-studio/comments/{}/resolution",
         "PUT api/v1/workflow-studio/layouts/{}",
+
+        // build-email-intake: the intake service writes its own intake.* and connectors.* audit records for these, granted and denied.
+        "DELETE api/v1/projects/{}/intakes/{}",
+        "POST api/v1/connections/{}/mailbox-jobs",
+        "POST api/v1/projects/{}/intakes",
+        "POST api/v1/projects/{}/intakes/{}/start",
+        "POST api/v1/projects/{}/intakes/{}/stop",
+        "PUT api/v1/connections/{}/draft/mailbox-details",
+        "PUT api/v1/projects/{}/intakes/{}",
     };
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;

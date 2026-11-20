@@ -550,6 +550,43 @@
         "4. Secure text: a type_into tool with a fixed credential scope types only on the connection start host; on any other host the step is refused and audited. Traces download for Admins only."
       ],
       "expect": "Browser steps run in an isolated session per run, outbound traffic goes only to listed hosts, secrets are typed only on the start host (until the allowed-hosts adapter lands), and evidence lands in the run artifacts. Known open follow-up: N5 (threat model R8)."
+    },
+    {
+      "id": "platform-audit",
+      "area": "Security",
+      "status": "master",
+      "since": "12b0d1e9",
+      "title": "Platform-wide audit: every sensitive action and every 401/403 in one tamper-evident trail",
+      "where": "Main folder (master); Admin audit API GET /api/v1/audit/events and the CSV export (no Console screen yet)",
+      "as": "Tenant Admin, and a non-Admin user for refusals",
+      "steps": [
+        "Restart services on master with scripts\\dev-services-up.ps1 (applies migrations 0053-0059). Test runs use $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\".",
+        "1. Do a few sensitive actions as an Admin: assign a persona, add a project member, set a project LLM key, download an artifact.",
+        "2. As a non-Admin, try one Admin action (expect 403).",
+        "3. Read GET /api/v1/audit/events as the Admin: each action and the 403 appear with caller identity, IP, user agent, trace id, tenant, project, outcome and reason. No machine, process, service, endpoint or token-id fields appear for a tenant Admin (CC-F08).",
+        "4. Export CSV (capped at 10,000 rows): the export itself appears in the audit.",
+        "5. Suites: dotnet test tests\\AgentPlatform.Audit.Tests and the WebApiGateway filter PlatformAudit."
+      ],
+      "expect": "Granted and denied actions are both recorded; tenant Admins never see platform host details; no secret, token or key id appears in any record."
+    },
+    {
+      "id": "email-intake",
+      "area": "Connectors",
+      "status": "master",
+      "since": "81405543",
+      "title": "Email intake: a mailbox becomes queue items or runs, exactly once",
+      "where": "Main folder (master); Agent Hub > Connections > Add connection > Mailbox; project Intakes; Help > Start a workflow from an email inbox",
+      "as": "Tenant Admin (intake.manage) and a second Admin to approve the connection and allowed host",
+      "steps": [
+        "Restart services on master with scripts\\dev-services-up.ps1 (applies migrations 0053-0059). Test runs use $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\".",
+        "1. Allow the mail server host for the mailbox credential scope (two Admins). The server must offer IMAP over TLS (the lab smtp4dev on plaintext 143 is refused until the lab gets IMAPS).",
+        "2. Add connection > Mailbox: IMAP host, port, folder, the vault credential; Test and approve with the second Admin.",
+        "3. Create an intake in a project: the mailbox connection, the folder, optional filters, target = queue or workflow. Start it.",
+        "4. Send an email with a PDF: one queue item (or one run) appears, the PDF is in the artifact store, the message is marked processed. Restart services: the same email is not taken again.",
+        "5. Send a disallowed attachment (.exe) and an oversized one: refused and audited, the email still processed once.",
+        "6. Suite: dotnet test tests\\AgentPlatform.EmailIntake.Tests (needs a local IMAPS test server; see the suite header)."
+      ],
+      "expect": "Each email is taken exactly once, attachments obey the type and size list, credentials never appear in logs, and every step is audited. Microsoft 365 is off by default."
     }
   ]
 }
