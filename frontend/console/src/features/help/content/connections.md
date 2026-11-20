@@ -13,16 +13,18 @@ Connections that use a shared, already published definition can still be created
 - the **credential target type** and **credential scope name**: names of a credential held by the Credential Broker. The secret lives in the vault, never here, and scope names are bound to your tenant (letters, digits and inner hyphens, 1 to 40 characters). Fill in both or neither,
 - **Max records per call**, from 1 to 1,000. See [Results and artifacts](/help/connector-results).
 
-## Revisions
+## Versions
 
-A connection keeps numbered **revisions**. Exactly one can be **Active**: that revision is the one tools use, and it is marked in the list. A new revision starts as a draft.
+A connection keeps numbered **versions**. Exactly one can be **Active**: that version is the one tools use. A new version starts as a draft. One **status line** under the connection's name says where things stand, for example *Active v1 · in use by tools · your changes become v2 when you save*, or *Draft v2 saved · v1 stays in use until a second person activates it*. The version table is under **Version history**, closed until you open it.
 
-- **Save draft** stores your changes as a draft revision.
-- **Activate** makes the draft the Active revision. The author of a revision cannot activate it: **Another person with publish rights must activate this revision.** A connection made with the wizard is not activated this way: it is **submitted for approval** and approved once, together with its generated definition (see [Add a connection](/help/add-a-connection)).
+An open connection is a page of its own. A **breadcrumb** (*Agent Hub / Connectors / Connections / the connection's name*) takes you back. One white header holds the name, a **status chip** (*Active · v1*, *Draft v2 · waiting for approval*, *Not active yet*, *Archived*), a one-line summary and the actions at the right. The sections (**Details**, **Readable items**, **Tools**, **Test**, **Advanced**) are underline tabs hanging off the header, and a **Details** card beside them shows the connection ID (it never changes), the type, the status, when it became active, when it was created and how many tools use it. A button that is not available says why when you hover it:
+
+- **Save draft** stores your changes as a draft version.
+- **Activate version N** makes the draft the Active version. The author of a version cannot activate it: **Another person with publish rights must activate this revision.** A connection made with the wizard is not activated this way: it is **submitted for approval** and approved once, together with its generated definition (see [Add a connection](/help/add-a-connection)).
 - **Discard draft** removes the draft after you confirm.
 - **Archive connection** asks you to confirm. Tools that use an archived connection stop running.
 
-If a connection has no Active revision, the page says so, and no tool can run against it.
+If a connection has no Active version, the status line says *Not active yet*, and no tool can run against it.
 
 **Changing a live SQL Server connection.** On the **Details** tab, **Edit (new draft)** lets you change the details and the database login of an Active SQL Server connection. Saving creates the **next draft revision**; the Active revision is untouched and keeps serving tools. The draft is tested and submitted for approval like a new connection, and it replaces the live revision only when a second person approves it. A database login with **no allowed hosts is never sent** to any server, so a connection using it cannot run until an Admin adds and approves a host (see [Add a connection](/help/add-a-connection)). Once the connection is approved, the **Tools** tab can **Generate draft tools** for its tables and views.
 
