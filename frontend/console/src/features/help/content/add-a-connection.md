@@ -2,7 +2,7 @@
 
 A **connection** is how the platform reaches a service it reads from: an API, a database or a file store. You add every kind the same way, with one wizard: **Build > Agent Hub > Connectors > Connections > + Add connection**. You need permission to manage connectors to start it. You never create a connector definition first: the wizard writes one for you behind the scenes from what you choose, and shows it only under the connection's **Advanced** tab, for developers.
 
-A connection only **reads**. It can never change anything in the service it connects to.
+A connection only **reads**. It can never change anything in the service it connects to. The one exception is a **mailbox**: an email intake marks each message it has handled (see [Mailbox (email)](#mailbox-email)).
 
 ## The five steps
 
@@ -79,6 +79,16 @@ Leaving Details saves a **draft**. The draft cannot be submitted yet: it has no 
 **One approval.** Submit sends the connection, its details (server, port, database, encryption and the cost limit) and the tables you ticked to a second person with publish rights. They see every detail, and a cost limit turned **Off** (or set to Custom) is highlighted as a notable change. Approving makes the connection active and publishes its generated definition in one step.
 
 **After the wizard.** On the connection's **Details** tab you can change the server, database, encryption and cost limit of a **draft**; once a revision is submitted or approved its details are **frozen** and shown read-only. To change a **live** (Active) connection, choose **Edit (new draft)**: you can change the details **and the database login**, and **Save as new draft** starts the next draft revision. The live revision keeps running, unchanged, until a second person approves the draft; test the draft and submit it from the approval panel like a new connection. While a test or discovery is running, saving is refused with *Wait for the running test or discovery to finish, then save again.* **Tools:** once the connection is approved, the **Tools** tab lists its tables and views and **Generate draft tools** makes a draft tool for each one you tick, to review and publish in Agent Hub. **Readable items** lists the tables and views (schema and name, and what each does). The **Test** tab runs the same test as the wizard.
+
+## Mailbox (email)
+
+The **Mailbox (email)** card is available once your platform's test runner offers the mailbox engine; until then it shows **Coming soon**. A mailbox connection lets an **email intake** read one folder of an inbox and start a queue item or a workflow run from each message. See [Start a workflow from an email inbox](/help/start-a-workflow-from-an-email-inbox). Unlike the other types, an intake does more than read: after it stores a message it **marks it on the server** (a keyword, or a move to a folder) so the message is handled once.
+
+- **Details:** a name, the **IMAP server**, the **port** (993 by default), the **security** (**implicit TLS** or **STARTTLS**; there is no plain option) and the **mailbox login**, picked by name (target type **Mailbox**). The user name and password stay in the vault and are never typed or shown. **Microsoft 365 is not available yet.**
+- **Allowed hosts:** like any login, it is sent only to a server on its allowed hosts, which an Admin keeps under **Connectors > Allowed hosts**. A login with none is never sent anywhere.
+- **Test:** signs in and opens the inbox without reading a message, and says whether the server accepts custom keywords and MOVE.
+- **Discover:** **List folders** shows the folder names (at most 200). Nothing is ticked here; you choose the folder when you create an intake.
+- **Review and approval:** a second person must approve the connection, as for every type. After that, its **Email intake** tab creates and runs intakes. A mailbox has no tools, so it has no Readable items or Tools tab.
 
 ## Other types
 

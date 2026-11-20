@@ -541,8 +541,14 @@ DTOs, all camelCase:
 - **Approval:** the details are revision content (in the revision hash and the approver's diff); submitting needs the details and a credential scope (`CREDENTIAL_REQUIRED`); a protocol other than the definition's provider is `PROTOCOL_MISMATCH` (create a new connection to switch protocol). The ONE approval needs a second person, as for every connection.
 - `PUT .../draft/mailbox-details` and the mailbox jobs accept only a connection whose definition engine is `Mailbox`; a details save makes the caller the revision's author (a contributor).
 
+**Console screens**
+- **Wizard, Mailbox (email) card:** `wizard/mailboxAdapter.ts` plugs into the per-type adapter seam. Details (IMAP server, port, implicit TLS or STARTTLS, mailbox login by name, no secret field), Test and Discover through the mailbox jobs (`useMailboxJob`, `MailboxPanels.tsx`, wording in `mailboxMessages.ts`), Review without a "Will read" row. The `mail` and `mailbox` icon keys are in `typeIcons.tsx`.
+- **Mailbox connection page:** Details tab (`MailboxDetailsSection.tsx`, editable on the Draft, frozen otherwise), Test tab, and an **Email intake** tab (`connectors/intake/`: `EmailIntakeTab`, `IntakeFormDialog`, `IntakeMessagesTable`, rules and wording in `intakeModel.ts`). The project comes from the `projectId` URL parameter, with a picker. Start, Stop (confirmed), Edit, Delete (confirmed) and New intake need `intake.manage`.
+- **Email as text:** `features/runs/queues/QueueItemEmailView.tsx` (shown in the run input on the run detail page). Plain text only; its test reads the source and refuses any HTML sink.
+- **Client:** `IIntakeClient` and `HttpIntakeClient` (`shared/api`), registered as `intakeClient`.
+
 **Known limits**
-- The Console has no screens for the mailbox card or intakes yet.
+- The Console has the Mailbox card, the Email intake tab and the email text view (below). Microsoft 365 is not offered in the Console: the card does not say whether Graph is available, so the protocol is fixed to IMAP there and the page says Microsoft 365 is not available yet. No server route returns a queue item's content, so the email view is shown in the run input (run detail) and not yet in the queue item list.
 - Switching a mailbox connection between IMAP and Graph needs a new connection (the provider is fixed on the owned definition).
 - No queue consumer writes `MessageArtifactGrants` yet (the Runner role may insert them: migration 0059 revokes the draft script's INSERT deny).
 - The demo lab's smtp4dev serves plaintext IMAP, which intake refuses. Use `scripts/email-test-server.ps1` (GreenMail with IMAPS on 127.0.0.1:6893).
