@@ -6,6 +6,8 @@
  * stacking under the content on narrow screens). Every colour comes from a token (tint fills, tone ink, line, surface).
  *
  * Extracted 2026-11-20 (build-console-polish part 2a) from AgentEditor so the tool and connection pages match it exactly.
+ * Updated 2026-11-20 (polish part 2a step 2): DetailsCard takes `columns={2}` (and a fact can be `wide`) so a page with a crowded body, the run
+ * page, can hold the card inside a narrow pane instead of a third column.
  * Exports: Breadcrumbs, StatusChip, DetailsCard, DetailPageLayout.
  */
 import { Link } from 'react-router-dom';
@@ -102,20 +104,22 @@ export interface DetailFact {
   mono?: boolean;
   /** A quiet note under the value (for example "never changes"). */
   note?: string;
+  /** Span the whole row when the card has two columns (a long id). */
+  wide?: boolean;
 }
 
 /**
  * The Details card: a titled box of label/value rows and an optional footer (a link such as Version history).
- * @param props `facts` are the rows, `footer` an optional bottom strip.
+ * @param props `facts` are the rows, `footer` an optional bottom strip, `columns` 1 (default) or 2 for a compact card.
  * @returns An `aside` labelled "Details".
  */
-export function DetailsCard({ facts, footer }: { facts: readonly DetailFact[]; footer?: ReactNode }) {
+export function DetailsCard({ facts, footer, columns = 1 }: { facts: readonly DetailFact[]; footer?: ReactNode; columns?: 1 | 2 }) {
   return (
     <aside aria-label="Details" className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
       <h2 className="section-title border-b border-line bg-section-head px-4 py-2.5">Details</h2>
-      <dl className="grid gap-3 p-4 text-sm">
+      <dl className={`grid gap-3 p-4 text-sm ${columns === 2 ? 'grid-cols-2' : ''}`}>
         {facts.map((f) => (
-          <div key={f.label}>
+          <div key={f.label} className={columns === 2 && f.wide ? 'col-span-2' : undefined}>
             <dt className="text-xs text-ink-muted">{f.label}</dt>
             <dd className="mt-0.5">
               {f.mono ? (

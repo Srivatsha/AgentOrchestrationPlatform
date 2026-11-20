@@ -20,9 +20,9 @@
  * button (or selecting a node) opens a drawer that walks the run's steps with Previous and Next.
  * Updated 2026-11-20 (build-console-polish part 2a): the page is a detail page on the shared DetailPageLayout: breadcrumb "Runs / workflow name"
  * (the Runs step returns to the list the person came from), a white header (workflow name, a status chip from the run status badge mapping,
- * a one-line subtitle of start, duration, project and trigger, Step details / Cancel run / Run again top right), and a Details card on the right
- * (run id, version, project, trigger, times, the run this re-ran). The facts that used to head the timeline pane moved to that card. The failure,
- * waiting and cancellation notices sit in the layout's notice strip. The graph, drawer and timeline are unchanged. Display only.
+ * a one-line subtitle of start, duration, project and trigger, Step details / Cancel run / Run again top right), and a two-column Details card
+ * at the top of the timeline pane (run id, version, project, trigger, times, the run this re-ran), so the graph keeps its width. The facts that used to head that pane are its rows.
+ * The failure, waiting and cancellation notices sit in the layout's notice strip. The graph, drawer and timeline are unchanged. Display only.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -294,7 +294,7 @@ export function RunDetailPage() {
     .filter(Boolean)
     .join(' · ');
   const facts: DetailFact[] = [
-    { label: 'Run ID', value: run.runId, mono: true },
+    { label: 'Run ID', value: run.runId, mono: true, wide: true },
     { label: 'Workflow version', value: run.workflowVersionNumber !== null ? `v${run.workflowVersionNumber}` : '—' },
     { label: 'Project', value: run.projectName ?? '—' },
     { label: 'Trigger', value: run.trigger ?? '—' },
@@ -444,7 +444,6 @@ export function RunDetailPage() {
         </>
       }
       notices={notices}
-      details={<DetailsCard facts={facts} />}
       overlays={dialogs}
     >
       <div className="flex min-h-[28rem] flex-col gap-3 lg:h-[calc(100vh-21rem)] lg:flex-row lg:gap-0" data-testid="run-split">
@@ -511,6 +510,9 @@ export function RunDetailPage() {
               <Button variant="ghost" size="sm" onClick={() => setTimelineCollapsed(true)} aria-expanded data-testid="timeline-collapse">
                 Collapse timeline <IconChevronRight size={14} />
               </Button>
+            </div>
+            <div className="flex-none">
+              <DetailsCard facts={facts} columns={2} />
             </div>
             {(timeline?.inputPayloadJson ?? run.inputPayloadJson) && (
               <div>

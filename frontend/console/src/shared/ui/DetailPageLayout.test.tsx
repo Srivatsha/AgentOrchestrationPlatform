@@ -72,3 +72,13 @@ describe('DetailPageLayout', () => {
     expect(screen.getByText('content')).toBeInTheDocument();
   });
 });
+
+describe('DetailsCard columns', () => {
+  it('lays facts out in two columns, with a wide fact spanning both, when asked', () => {
+    render(<DetailsCard columns={2} facts={[{ label: 'Run ID', value: 'r-1', mono: true, wide: true }, { label: 'Project', value: 'Claims' }]} />);
+    const dl = screen.getByRole('complementary', { name: 'Details' }).querySelector('dl')!;
+    expect(dl.className).toContain('grid-cols-2');
+    expect(within(dl).getByText('Run ID').closest('div')!.className).toContain('col-span-2');
+    expect(within(dl).getByText('Project').closest('div')!.className).not.toContain('col-span-2');
+  });
+});
