@@ -192,7 +192,8 @@ describe('Projects page selection', () => {
     const select = await projectSelect();
     fireEvent.change(select, { target: { value: 'p-2' } });
     await waitFor(() => expect(screen.getByTestId('url').textContent).toBe('/projects/p-2'));
-    fireEvent.change(select, { target: { value: '' } });
+    // The open project is a detail page with its own header, so the selector is a new element: read it again.
+    fireEvent.change(await projectSelect(), { target: { value: '' } });
     await waitFor(() => expect(screen.getByTestId('url').textContent).toBe('/projects'));
   });
 
