@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-20: Platform-wide audit (NOT YET MERGED, branch `feat/platform-audit`)
+Chunk `build-platform-audit`, threat note `docs/architecture/threat-models/platform-audit.md`. No migration.
+- **Achieved:** every security-sensitive Platform API action is audited through `IAuditWriter`, granted and denied, by declaration (`[Audited]`/`[NotAudited]`) with an architecture test over the real host's endpoints and a `platform.request.unaudited` fallback row; every 401/403 is audited (coalesced, deferred); required writes fail closed with 503; the audit read API gains `projectId`/`principalType` filters, the CC-F08 tenant projection and an audited CSV export; trigger fires and SLA escalations are audited; the called endpoint is now the route template (no names from path segments).
+- **Follow-ups:** asset secret reads in the Runner, a Console audit viewer, owner questions Q1 and Q2 of the threat note.
+
 ## 2026-11-20: Connection wizard and Browser engine merged
 `a1600ab3` merges `feat/connection-wizard` (chunk `build-connection-wizard`, parts A and B, approved after two revision cycles; WS-F01 fixed before merge at `99198f6a`: the relational target type is matched case-insensitively). `e20a9ce7` merges `feat/browser-engine` (chunk `build-browser-engine`; owner accepted security finding N5 as a tracked follow-up). Browser migrations renumbered to `0056`–`0058` after the wizard's `0053`–`0055`; the browser engine's revision-content rules moved into the wizard's shared `ConnectionContentChecker`; the Runner tool runtime takes both the host policy and the Browser runtime.
 - **Merge checks (AgentPlatformMerge):** CredentialHosts 119, CredentialBroker 236, AgentToolkit 452, PlatformApi 46, Artifacts 35 (1 skipped), BrowserEngine 363 live with real Chromium, full AgentRunner 935 of 936 then the one failure (a lab seeder SQL connection timeout under load) passed alone. AgentCatalog 749 of 770, RelationalEngine 697 of 698, WebApiGateway 1162 of 1165 and Console vitest 1877 of 1878 under load; every failed class passed when re-run alone (AgentCatalog 140, RelationalEngine 17, WebApiGateway 16, the vitest file 6): SQL timeouts and deadlocks while other agents used the instance. Console build passes.
