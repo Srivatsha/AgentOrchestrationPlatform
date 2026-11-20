@@ -35,6 +35,7 @@ export const PERMISSIONS = {
   connectorsPublish: 'connectors.publish',
   credentialsHostsManage: 'credentials.hosts.manage',
   artifactsDownload: 'artifacts.download',
+  intakeManage: 'intake.manage',
 } as const;
 
 /** The outcome of asking "does the user hold this code": still loading, yes, no, or the lookup failed. */

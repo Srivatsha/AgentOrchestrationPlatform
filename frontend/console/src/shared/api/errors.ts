@@ -79,7 +79,12 @@ export class ApiError extends Error {
       detail = typeof body?.detail === 'string' ? body.detail : null;
       code = typeof body?.code === 'string' ? body.code : null;
       category = typeof body?.category === 'string' ? body.category : null;
-      if (Array.isArray(body?.errors)) {
+      if (body?.errors && !Array.isArray(body.errors) && typeof body.errors === 'object') {
+        // An ASP.NET validation problem: { field: [code, ...] } (email intake). Each code becomes one item whose path is the field.
+        for (const [field, codes] of Object.entries(body.errors as Record<string, unknown>)) {
+          if (Array.isArray(codes)) for (const c of codes) if (typeof c === 'string') errors.push({ code: c, path: field, message: c });
+        }
+      } else if (Array.isArray(body?.errors)) {
         errors = (body.errors as Array<Partial<ApiErrorItem>>)
           .filter((e) => e && typeof e.message === 'string')
           .map((e) => ({ code: String(e.code ?? ''), path: String(e.path ?? ''), message: String(e.message) }));

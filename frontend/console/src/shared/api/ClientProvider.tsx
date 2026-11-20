@@ -30,6 +30,8 @@ import { HttpArtifactClient, HttpConnectionsClient, HttpConnectorDefinitionsClie
 import type { IArtifactClient, IConnectionsClient, IConnectorDefinitionsClient } from './IConnectorFrameworkClient';
 import { HttpConnectionWizardClient, HttpCredentialScopesClient } from './HttpConnectionWizardClients';
 import type { IConnectionWizardClient, ICredentialScopesClient } from './IConnectionWizardClient';
+import { HttpIntakeClient } from './HttpIntakeClient';
+import type { IIntakeClient } from './IIntakeClient';
 import { HttpNodeTypeReferenceClient } from './HttpNodeTypeReferenceClient';
 import type { INodeTypeReferenceClient } from './INodeTypeReferenceClient';
 import { HttpRunStepDetailsClient } from './HttpRunStepDetailsClient';
@@ -90,6 +92,8 @@ export interface Clients {
   connectionWizardClient: IConnectionWizardClient;
   /** Allowed hosts per credential scope and the credential picker (build-connection-wizard). */
   credentialScopesClient: ICredentialScopesClient;
+  /** Email intake: a project's intakes and a mailbox connection's details and Test or Discover jobs (build-email-intake). */
+  intakeClient: IIntakeClient;
   /** Agent Hub and Workflow Studio: the server's node type descriptors (`GET /api/v1/node-types`). */
   nodeTypeReferenceClient: INodeTypeReferenceClient;
   /** Write operations on runs (start, cancel, run again). Only the views that act on runs read this one (ISP). */
@@ -145,6 +149,7 @@ function defaultClients(): Clients {
     artifactClient: new HttpArtifactClient(),
     connectionWizardClient: new HttpConnectionWizardClient(),
     credentialScopesClient: new HttpCredentialScopesClient(),
+    intakeClient: new HttpIntakeClient(),
     nodeTypeReferenceClient: new HttpNodeTypeReferenceClient(),
     runControlClient: runsClient,
     runTimelineClient: runsClient,
