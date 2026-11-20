@@ -24,7 +24,7 @@ export interface RelationalDiscoverState {
 
 /**
  * The tables and views panel.
- * @param props The connection id, the wizard's discovery state and its setter, the poll interval and whether the user may start a discovery.
+ * @param props The connection id, the wizard's discovery state and its setter, the poll interval, whether the user may start a discovery, and the login's scope name (named in a refused-login sentence).
  * @returns The Discover button, progress or failure, and the tick-box list with Select all and Select none.
  * @remarks
  * Steps:
@@ -39,16 +39,18 @@ export function RelationalTablesPanel({
   onState,
   pollMs,
   canRun = true,
+  scopeName,
 }: {
   connectionId: string;
   state: RelationalDiscoverState | null;
   onState(state: RelationalDiscoverState | null): void;
   pollMs?: number;
   canRun?: boolean;
+  scopeName?: string | null;
 }) {
   const { job, failure, running, start } = useRelationalJob(pollMs);
   const finished = job !== null && !isJobOpen(job);
-  const outcome = finished ? describeRelationalOutcome(job) : null;
+  const outcome = finished ? describeRelationalOutcome(job, scopeName) : null;
 
   // A completed discovery replaces the kept state (once per job); its ticks start empty.
   useEffect(() => {

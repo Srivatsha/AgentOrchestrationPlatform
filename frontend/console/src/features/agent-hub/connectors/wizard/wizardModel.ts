@@ -176,7 +176,8 @@ export function hostNotAllowedMessage(scope: string | null | undefined, noAllowe
 }
 
 /** The warning text of design 5.1.4 for a scope with no allowed hosts set. */
-export function noAllowedHostsWarning(scope: string): string {
+export function noAllowedHostsWarning(scope: string, relational = false): string {
+  if (relational) return `No allowed hosts are set for login ${scope}, so it is never sent to any server: Test, Discover and runs will all be refused. Ask an Admin to add and approve this server for it before you go on.`;
   return `No allowed hosts are set for credential ${scope}. Active connections still receive it on any permitted host; Draft tests run without it. Ask an Admin to set allowed hosts.`;
 }
 

@@ -36,6 +36,15 @@ describe('Add a connection help', () => {
     expect(text).toContain('No allowed hosts are set for this credential yet.');
   });
 
+  it('documents editing a live SQL Server connection, logins with no allowed hosts, and draft tools (revision 2)', () => {
+    const text = page?.markdown ?? '';
+    expect(text).toContain('Edit (new draft)');
+    expect(text).toContain('never sent anywhere');
+    expect(text).toContain('Generate draft tools');
+    expect(text).toContain('Wait for the running test or discovery to finish, then save again.');
+    expect(findGuidePage('connections')?.markdown).toContain('Edit (new draft)');
+  });
+
   it('is linked from the definition-first pages', () => {
     for (const slug of ['connectors', 'connections', 'import-connector', 'agent-hub', 'connect-a-database']) {
       expect(findGuidePage(slug)?.markdown, slug).toContain('/help/add-a-connection');

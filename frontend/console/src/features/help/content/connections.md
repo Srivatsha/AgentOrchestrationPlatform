@@ -24,6 +24,8 @@ A connection keeps numbered **revisions**. Exactly one can be **Active**: that r
 
 If a connection has no Active revision, the page says so, and no tool can run against it.
 
+**Changing a live SQL Server connection.** On the **Details** tab, **Edit (new draft)** lets you change the details and the database login of an Active SQL Server connection. Saving creates the **next draft revision**; the Active revision is untouched and keeps serving tools. The draft is tested and submitted for approval like a new connection, and it replaces the live revision only when a second person approves it. A database login with **no allowed hosts is never sent** to any server, so a connection using it cannot run until an Admin adds and approves a host (see [Add a connection](/help/add-a-connection)). Once the connection is approved, the **Tools** tab can **Generate draft tools** for its tables and views.
+
 ## Test connection
 
 **Test connection** (the **Test** tab) checks that the platform can reach the service, or sends one read-only GET to a path you give. It sends a short test job and the page waits for the result. The test does not change anything. One result is shown in plain words:

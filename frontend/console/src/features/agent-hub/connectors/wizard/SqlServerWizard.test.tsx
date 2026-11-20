@@ -133,12 +133,12 @@ describe('SQL Server Test step', () => {
   });
 
   it('explains a refused login and links an Admin to the allowed hosts screen', async () => {
-    const client = mount({ getRelationalJob: vi.fn().mockResolvedValue(relationalJob({ status: 'Failed', outcomeCode: 'LOGIN_REFUSED', elapsedMs: null })) }, [...MANAGE, PERMISSIONS.credentialsHostsManage]);
+    const client = mount({ getRelationalJob: vi.fn().mockResolvedValue(relationalJob({ status: 'Failed', outcomeCode: 'LOGIN_REFUSED', elapsedMs: null, hostDecision: 'NotListed' })) }, [...MANAGE, PERMISSIONS.credentialsHostsManage]);
     await toTest(client);
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
     const outcome = await screen.findByTestId('relational-outcome');
     expect(outcome).toHaveAttribute('data-code', 'LOGIN_REFUSED');
-    expect(within(outcome).getByText(/not on the allowed hosts list of the login you picked/)).toBeInTheDocument();
+    expect(within(outcome).getByText(/This server is not on the allowed hosts for the login you picked; ask an Admin to allow it/)).toBeInTheDocument();
     const link = within(screen.getByTestId('allowed-hosts-hint')).getByRole('link', { name: /Open Allowed hosts/ });
     expect(link.getAttribute('href')).toContain('section=hosts');
   });

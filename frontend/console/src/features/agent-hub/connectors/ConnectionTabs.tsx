@@ -8,7 +8,8 @@
  *  - Advanced: the generated definition for developers (its JSON, its versions, a comparison and an export). Legacy
  *    connections (a definition shared by several connections) keep their own definition screen, reachable from here.
  * Everything shown is plain text. Part B: a SQL Server connection's items are tables and views, so the table lists schema.object and what
- * the item does instead of a method and path.
+ * the item does instead of a method and path. Revision 2: the Tools tab works for SQL Server too:
+ * it lists the tables and views of the definition and sends their operation keys, and each tick shows schema.object instead of a method and path.
  */
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -159,7 +160,7 @@ export function ConnectionToolsTab({ connection }: { connection: ConnectionSumma
                       setUnticked(next);
                     }}
                   />
-                  <span className="font-mono text-xs">{`${r.method} ${r.path}`}</span>
+                  <span className="font-mono text-xs">{r.object !== '' ? r.object : `${r.method} ${r.path}`}</span>
                   <span>{r.displayName}</span>
                 </label>
               </li>
