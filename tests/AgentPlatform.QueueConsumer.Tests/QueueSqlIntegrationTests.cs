@@ -98,7 +98,7 @@ public sealed class QueueSqlIntegrationTests
             INSERT INTO registry.WorkflowVersions (WorkflowVersionId, WorkflowId, VersionNumber, GraphDocument, ContentHash, Status, AuthorId, CreatedAt)
                 VALUES (@V, @W, 1, @G, HASHBYTES('SHA2_256', @G), 'Draft', @U, SYSUTCDATETIME());
             INSERT INTO queues.WorkQueues (QueueId, TenantId, Name, MaxRetries) VALUES (@Q, @T, @QN, @R);
-            INSERT INTO registry.Triggers (TriggerId, WorkflowId, TriggerType, ConfigJson, IsEnabled) VALUES (@Trg, @W, 'Queue', @C, 1);",
+            INSERT INTO registry.Triggers (TriggerId, WorkflowId, TriggerType, ConfigJson, IsEnabled) VALUES (@Trg, @W, 'Queue', @C, 0);",
             ("@T", w.TenantId), ("@N", $"QueueConsumerTests {w.TenantId:N}"), ("@U", w.UserId), ("@E", $"{w.UserId:N}@qc.tests.local"), ("@S", $"qc-{w.UserId:N}"),
             ("@W", w.WorkflowId), ("@WN", $"QC wf {w.WorkflowId:N}"), ("@V", w.VersionId), ("@G", GraphJson), ("@Q", w.QueueId), ("@QN", $"QC queue {w.QueueId:N}"), ("@R", maxRetries),
             ("@Trg", w.TriggerId), ("@C", new QueueTriggerConfig(w.QueueId, 2).ToJson()));

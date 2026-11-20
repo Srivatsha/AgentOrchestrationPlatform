@@ -92,7 +92,9 @@ public sealed class QueueConsumerAuditEventTypes : IAuditEventTypeProvider
         AuditAttributeSpec.Identifier("triggerId", loggable: true),
         AuditAttributeSpec.Integer("attempt", loggable: true),
         AuditAttributeSpec.Flag("willRetry", loggable: true),
-        AuditAttributeSpec.Text("newStatus", 20, loggable: true));
+        AuditAttributeSpec.Text("newStatus", 20, loggable: true),
+        // The coalescing writer adds this to the summary row of a deferral that repeated inside one window.
+        AuditAttributeSpec.Integer("suppressedCount", loggable: true));
 }
 
 /// <summary>Writes trigger administration events through the shared audit writer.</summary>
