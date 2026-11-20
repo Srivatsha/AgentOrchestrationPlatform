@@ -4,11 +4,13 @@
  * the network). Covers: loading, not-found, 403 and error states; the paused-on-a-person state
  * (who, which step, SLA); failure reason; the "Cancellation requested" fact; Cancel and Run again
  * shown only where the state machine allows them; the Run again copy that states it uses the
- * currently promoted version before confirming; Back returning to where the person came from.
+ * currently promoted version before confirming; the breadcrumb's Runs step returning to where the person came from;
+ * and (2026-11-20, polish part 2a) the detail-page layout: breadcrumb, status chip, subtitle, actions top right,
+ * the Details card of facts, and no floating bar.
  */
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RunDetailPage } from './RunDetailPage';
 import { ClientProvider } from '@/shared/api/ClientProvider';
@@ -330,12 +332,52 @@ describe('RunDetailPage Run again', () => {
 describe('RunDetailPage Back', () => {
   it('returns to the list the person came from, with its project tab and filters', async () => {
     renderPage({ initialEntry: { pathname: '/runs/r1', state: { from: '/projects/p-1?tab=runs&status=Failed' } } });
-    const back = await screen.findByRole('link', { name: 'Back to runs' });
+    const back = within(await screen.findByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', { name: 'Runs' });
     expect(back).toHaveAttribute('href', '/projects/p-1?tab=runs&status=Failed');
   });
 
   it('falls back to the Runs list when opened directly', async () => {
     renderPage();
-    expect(await screen.findByRole('link', { name: 'Back to runs' })).toHaveAttribute('href', '/runs');
+    expect(within(await screen.findByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
+  });
+});
+
+describe('RunDetailPage detail layout', () => {
+  it('has a breadcrumb "Runs / workflow name" with the current page marked', async () => {
+    renderPage();
+    const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(nav).getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
+    expect(within(nav).getByText('Claims intake')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('shows the status as a chip from the run status mapping, with a subtitle of project and trigger', async () => {
+    renderPage();
+    const chip = await screen.findByTestId('status-chip');
+    expect(chip).toHaveAttribute('data-tone');
+    const header = chip.closest('header')!;
+    expect(header.textContent).toContain('Claims');
+    expect(header.textContent).toContain('Manual');
+  });
+
+  it('keeps the actions in the header group and the tone of a failed run as danger', async () => {
+    renderPage({ ...{ detail: makeRun({ status: 'Failed', completedAt: new Date() }), timeline: makeTimeline({ status: 'Failed', isTerminal: true }) } });
+    const group = await screen.findByRole('group', { name: 'Run actions' });
+    expect(within(group).getByTestId('run-step-details')).toBeTruthy();
+    expect(screen.getByTestId('status-chip')).toHaveAttribute('data-tone', 'danger');
+    expect(screen.getByTestId('status-chip')).toHaveTextContent('Failed');
+  });
+
+  it('shows the Details card with the run id, version, project, trigger and times', async () => {
+    renderPage();
+    const card = await screen.findByRole('complementary', { name: 'Details' });
+    expect(within(card).getByText(RUN_ID)).toBeTruthy();
+    for (const label of ['Run ID', 'Workflow version', 'Project', 'Trigger', 'Started', 'Completed']) expect(within(card).getByText(label)).toBeTruthy();
+    expect(within(card).getByText('Manual')).toBeTruthy();
+  });
+
+  it('has no floating action bar', async () => {
+    renderPage();
+    await screen.findByRole('complementary', { name: 'Details' });
+    expect(document.querySelector('.sticky')).toBeNull();
   });
 });

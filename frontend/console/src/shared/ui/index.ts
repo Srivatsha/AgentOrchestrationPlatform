@@ -10,6 +10,7 @@ export { JsonInline, JsonView, type JsonViewProps } from './JsonView';
 export { EmptyState } from './EmptyState';
 export { ReadOnlyNote } from './ReadOnlyNote';
 export { PageHeader, type Crumb } from './PageHeader';
+export { Breadcrumbs, DetailPageLayout, DetailsCard, StatusChip, type BreadcrumbItem, type DetailFact, type DetailPageLayoutProps } from './DetailPageLayout';
 export { Tabs, type TabDef, type TabsProps } from './Tabs';
 export { Toolbar, ToolbarGroup } from './Toolbar';
 export { StatusLine, type StatusLineTone } from './StatusLine';

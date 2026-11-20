@@ -35,7 +35,7 @@
  * scrolls normally. Name and Description are editable in Basics; saving them calls PATCH /api/v1/agents/{id} (rename first, then the
  * draft; one combined error list). A rename takes effect immediately and is not versioned, so it never needs a publish.
  */
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
@@ -43,9 +43,9 @@ import { SchemaEditor, SchemaJsonField, type SchemaProblem } from '@/shared/sche
 import { schemaTextProblem } from '@/shared/schema/schemaForm';
 import type { AgentDetail, AgentDraftInput, AgentToolCallSettings, AgentVersionDefinition } from '@/shared/api/IAgentCatalogClient';
 import type { ToolVersionDefinition } from '@/shared/api/IToolCatalogClient';
-import { Alert, Button, CollapsibleSection, GuardedButton, ReadOnlyNote, Section, Tabs, publishBlockedReason, saveBlockedReason, versionChip, type StatusLineTone, type TabDef } from '@/shared/ui';
+import { Alert, Breadcrumbs, Button, CollapsibleSection, DetailPageLayout, DetailsCard, GuardedButton, ReadOnlyNote, Section, publishBlockedReason, saveBlockedReason, versionChip, type BreadcrumbItem, type TabDef } from '@/shared/ui';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
-import { IconAgentHub, IconChevronRight, IconInfo } from '@/shared/ui/icons';
+import { IconAgentHub } from '@/shared/ui/icons';
 import { HubLoadNotice, ProjectCell, StatusPill } from './HubParts';
 import { AgentUsagePanel } from './UsagePanels';
 import { DiffText, FieldChangeList, VersionCompare } from './VersionCompare';
@@ -102,15 +102,6 @@ function formFrom(v: AgentVersionDefinition | undefined, agent: { name: string; 
 
 /** The element id of the version history section, so the Details card can open and scroll to it. */
 const HISTORY_ID = 'agent-version-history';
-
-/** The chip's colours per tone, all from tokens (tint fill, tone ink). */
-const CHIP_TONE: Record<StatusLineTone, string> = {
-  neutral: 'bg-surface-2 text-ink-soft',
-  info: 'bg-info-tint text-info',
-  success: 'bg-success-tint text-success',
-  warning: 'bg-warning-tint text-warning',
-  danger: 'bg-danger-tint text-danger',
-};
 
 /** The longest name and description the server accepts. */
 const NAME_MAX = 200;
@@ -196,43 +187,21 @@ export function splitSchemaErrors(errors: readonly { code: string; path: string;
   return out;
 }
 
-/** The breadcrumb above the title: Agent Hub / Agents / the agent's name. Both links go back to the agents list (the page's own URL minus `?agent=`). */
-function Crumbs({ name }: { name: string | null }) {
-  const [params] = useSearchParams();
+/** The linked breadcrumb steps: Agent Hub / Agents. Both go back to the agents list (the page's own URL minus `?agent=`). */
+function agentCrumbs(params: URLSearchParams): BreadcrumbItem[] {
   const next = new URLSearchParams(params);
   next.delete('agent');
   const to = { search: next.toString() ? `?${next.toString()}` : '' };
-  const link = 'inline-flex items-center gap-1.5 rounded-sm hover:text-accent-text hover:underline';
-  return (
-    <nav aria-label="Breadcrumb">
-      <ol className="flex flex-wrap items-center gap-1.5 text-sm text-ink-soft">
-        <li>
-          <Link to={to} className={link}>
-            <IconAgentHub size={16} />
-            Agent Hub
-          </Link>
-        </li>
-        <li aria-hidden="true">
-          <IconChevronRight size={12} />
-        </li>
-        <li>
-          <Link to={to} className={link}>
-            Agents
-          </Link>
-        </li>
-        {name !== null && (
-          <>
-            <li aria-hidden="true">
-              <IconChevronRight size={12} />
-            </li>
-            <li aria-current="page" className="font-medium text-ink">
-              {name}
-            </li>
-          </>
-        )}
-      </ol>
-    </nav>
-  );
+  return [
+    { label: 'Agent Hub', to, icon: <IconAgentHub size={16} /> },
+    { label: 'Agents', to },
+  ];
+}
+
+/** The breadcrumb shown while the agent is still loading: Agent Hub / Agents / (name when known). */
+function Crumbs({ name }: { name: string | null }) {
+  const [params] = useSearchParams();
+  return <Breadcrumbs items={agentCrumbs(params)} current={name} />;
 }
 
 /**
@@ -345,6 +314,7 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
  */
 function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArchived }: { detail: AgentDetail; notices: ReactNode; onChanged(message: string, warnings?: string[]): void; onFailure(f: CatalogFailure): void; onPartial(f: CatalogFailure): void; onArchived(): void }) {
   const { agentAuthoringClient, toolCatalogClient } = useClients();
+  const [params] = useSearchParams();
   const access = useAgentHubAccess();
   const { agent } = detail;
   const versions = useMemo(() => [...detail.versions].sort((a, b) => b.versionNumber - a.versionNumber), [detail.versions]);
@@ -577,74 +547,97 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
     section?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }
 
+  const actions = (
+    <>
+      {canArchiveNow && (
+        <Button variant="ghost" aria-label="Archive agent" disabled={busy} onClick={() => setConfirmArchive(true)}>
+          Archive
+        </Button>
+      )}
+      {!readOnly && (
+        <GuardedButton variant="secondary" reasonDisplay="hidden" busy={action === 'save'} busyLabel="Saving..." disabled={busy} disabledReason={saveBlockedReason(dirty)} onClick={() => void save()}>
+          {identityDirty && !definitionDirty ? 'Save changes' : 'Save draft'}
+        </GuardedButton>
+      )}
+      {canPublishNow && (
+        <GuardedButton
+          variant="primary"
+          reasonDisplay="hidden"
+          aria-label={draft ? `Publish version ${draft.versionNumber}` : undefined}
+          busy={action === 'publish'}
+          busyLabel="Publishing..."
+          disabled={busy}
+          disabledReason={publishBlockedReason(draft !== undefined, dirty)}
+          onClick={() => setConfirmPublish(true)}
+        >
+          Publish
+        </GuardedButton>
+      )}
+    </>
+  );
+
+  const detailsCard = (
+    <DetailsCard
+      facts={[
+        { label: 'Agent ID', value: agent.agentId, mono: true, note: 'never changes' },
+        { label: 'Project', value: <ProjectCell name={agent.projectName} projectId={agent.projectId} /> },
+        { label: 'Owner', value: agent.ownerDisplayName ?? 'Unknown' },
+        ...(latestPublished
+          ? [{ label: 'Published version', value: `v${latestPublished.versionNumber}${latestPublished.publishedAt ? ` · ${new Date(latestPublished.publishedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}` }]
+          : []),
+        ...(usage ? [{ label: 'Used by', value: `${usage.count}${usage.truncated ? '+' : ''} ${usage.count === 1 && !usage.truncated ? 'workflow' : 'workflows'}` }] : []),
+      ]}
+      footer={
+        <button type="button" onClick={openHistory} className="cursor-pointer rounded-sm text-sm font-semibold text-accent-text hover:underline">
+          {`Version history (${versions.length})`}
+        </button>
+      }
+    />
+  );
+
+  const dialogs = (
+    <>
+      {confirmPublish && draft && (
+        <ConfirmDialog title="Publish version" confirmLabel={`Publish version ${draft.versionNumber}`} busy={busy} onConfirm={() => void publish()} onCancel={() => setConfirmPublish(false)}>
+          Publish version {draft.versionNumber} of <strong className="text-ink">{base.name}</strong>? A published version can never be changed. Workflows pin it by version, so publishing does not move any existing pin.
+        </ConfirmDialog>
+      )}
+      {confirmArchive && (
+        <ConfirmDialog title="Archive agent" confirmLabel="Archive" tone="danger" busy={busy} onConfirm={() => void archive()} onCancel={() => setConfirmArchive(false)}>
+          Archive <strong className="text-ink">{base.name}</strong>? It disappears from the list and from the Studio picker. Its published versions stay readable by id, and workflows that pin one keep their pin.
+        </ConfirmDialog>
+      )}
+    </>
+  );
+
   return (
-    <div className="-m-6 flex min-h-full flex-col">
-      <header className="border-b border-line bg-surface px-6 pt-3.5">
-        <Crumbs name={base.name} />
-        <div className="mt-2 flex flex-wrap items-start gap-x-4 gap-y-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="min-w-0 break-words font-display text-page-title font-bold text-ink">{base.name}</h1>
-              <span data-testid="status-chip" data-tone={chip.tone} className={`rounded-full border border-transparent px-2.5 py-0.5 text-xs font-semibold ${CHIP_TONE[chip.tone]}`}>
-                {chip.label}
-              </span>
-            </div>
-            <p className="mt-0.5 truncate text-sm text-ink-soft" title={subtitle}>
-              {subtitle}
-            </p>
-          </div>
-          <div role="group" aria-label="Agent actions" className="ml-auto flex flex-wrap items-center gap-2">
-            {canArchiveNow && (
-              <Button variant="ghost" aria-label="Archive agent" disabled={busy} onClick={() => setConfirmArchive(true)}>
-                Archive
-              </Button>
-            )}
-            {!readOnly && (
-              <GuardedButton variant="secondary" reasonDisplay="hidden" busy={action === 'save'} busyLabel="Saving..." disabled={busy} disabledReason={saveBlockedReason(dirty)} onClick={() => void save()}>
-                {identityDirty && !definitionDirty ? 'Save changes' : 'Save draft'}
-              </GuardedButton>
-            )}
-            {canPublishNow && (
-              <GuardedButton
-                variant="primary"
-                reasonDisplay="hidden"
-                aria-label={draft ? `Publish version ${draft.versionNumber}` : undefined}
-                busy={action === 'publish'}
-                busyLabel="Publishing..."
-                disabled={busy}
-                disabledReason={publishBlockedReason(draft !== undefined, dirty)}
-                onClick={() => setConfirmPublish(true)}
-              >
-                Publish
-              </GuardedButton>
-            )}
-          </div>
-        </div>
-        {/* The section tabs hang off the bottom of the header: the header's rule runs under them and the selected tab's underline sits on it. */}
-        <Tabs variant="underline" label="Agent sections" tabs={tabs} value={tab} onChange={setTab} className="-mb-px mt-3 [&_.tab-list]:shadow-none" />
-      </header>
-
-      <div className="grid gap-5 p-6 lg:grid-cols-[minmax(0,1fr)_17.5rem] lg:items-start">
-        <div className="flex flex-col gap-3 empty:hidden lg:col-span-2">
-          {notices}
-          <p role="status" data-testid="agent-info-line" className="flex items-center gap-2 text-sm text-ink-soft">
-            <span aria-hidden="true" className="flex-none text-info">
-              <IconInfo size={16} />
-            </span>
-            <span>{infoText}</span>
-          </p>
-          {showProblems && problems.length > 0 && (
-            <Alert tone="warning" title="Fix these first">
-              <ul className="list-disc pl-5">
-                {problems.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            </Alert>
-          )}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-4">
+    <DetailPageLayout
+      crumbs={agentCrumbs(params)}
+      current={base.name}
+      title={base.name}
+      chip={chip}
+      subtitle={subtitle}
+      subtitleTitle={subtitle}
+      actions={actions}
+      actionsLabel="Agent actions"
+      tabs={{ label: 'Agent sections', tabs, value: tab, onChange: setTab }}
+      notices={notices}
+      infoLine={infoText}
+      infoTestId="agent-info-line"
+      aboveBody={
+        showProblems && problems.length > 0 ? (
+          <Alert tone="warning" title="Fix these first">
+            <ul className="list-disc pl-5">
+              {problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </Alert>
+        ) : null
+      }
+      details={detailsCard}
+      overlays={dialogs}
+    >
       <section aria-label="Working copy" className="flex flex-col gap-4">
         {panel(
           'basics',
@@ -957,59 +950,6 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
       <CollapsibleSection title="Where this agent is used" label="Where used">
         <AgentUsagePanel agentId={agent.agentId} onCount={onUsageCount} />
       </CollapsibleSection>
-        </div>
-
-        <aside aria-label="Details" className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
-          <h2 className="section-title border-b border-line bg-section-head px-4 py-2.5">Details</h2>
-          <dl className="grid gap-3 p-4 text-sm">
-            <div>
-              <dt className="text-xs text-ink-muted">Agent ID</dt>
-              <dd className="mt-0.5">
-                <code className="block w-fit max-w-full break-all rounded-sm border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10.5px] tracking-tighter text-ink">{agent.agentId}</code>
-                <span className="text-xs text-ink-muted">never changes</span>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink-muted">Project</dt>
-              <dd className="mt-0.5 font-medium">
-                <ProjectCell name={agent.projectName} projectId={agent.projectId} />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink-muted">Owner</dt>
-              <dd className="mt-0.5 font-medium">{agent.ownerDisplayName ?? 'Unknown'}</dd>
-            </div>
-            {latestPublished && (
-              <div>
-                <dt className="text-xs text-ink-muted">Published version</dt>
-                <dd className="mt-0.5 font-medium">{`v${latestPublished.versionNumber}${latestPublished.publishedAt ? ` · ${new Date(latestPublished.publishedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`}</dd>
-              </div>
-            )}
-            {usage && (
-              <div>
-                <dt className="text-xs text-ink-muted">Used by</dt>
-                <dd className="mt-0.5 font-medium">{`${usage.count}${usage.truncated ? '+' : ''} ${usage.count === 1 && !usage.truncated ? 'workflow' : 'workflows'}`}</dd>
-              </div>
-            )}
-          </dl>
-          <div className="border-t border-line px-4 py-3">
-            <button type="button" onClick={openHistory} className="cursor-pointer rounded-sm text-sm font-semibold text-accent-text hover:underline">
-              {`Version history (${versions.length})`}
-            </button>
-          </div>
-        </aside>
-      </div>
-
-      {confirmPublish && draft && (
-        <ConfirmDialog title="Publish version" confirmLabel={`Publish version ${draft.versionNumber}`} busy={busy} onConfirm={() => void publish()} onCancel={() => setConfirmPublish(false)}>
-          Publish version {draft.versionNumber} of <strong className="text-ink">{base.name}</strong>? A published version can never be changed. Workflows pin it by version, so publishing does not move any existing pin.
-        </ConfirmDialog>
-      )}
-      {confirmArchive && (
-        <ConfirmDialog title="Archive agent" confirmLabel="Archive" tone="danger" busy={busy} onConfirm={() => void archive()} onCancel={() => setConfirmArchive(false)}>
-          Archive <strong className="text-ink">{base.name}</strong>? It disappears from the list and from the Studio picker. Its published versions stay readable by id, and workflows that pin one keep their pin.
-        </ConfirmDialog>
-      )}
-    </div>
+    </DetailPageLayout>
   );
 }

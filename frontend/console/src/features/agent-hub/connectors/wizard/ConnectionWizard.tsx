@@ -10,11 +10,13 @@
  * Part B (SQL Server): the type's adapter (`typeAdapters.ts`) maps the Details values to the save body (`relational`), the first save
  * carries the details only (a Draft with a placeholder that cannot be submitted), and the save after Discover also carries
  * `discovery` (the job and the ticked keys). Editing Details after a discovery clears it, since its ticks belonged to the old details.
+ * Updated 2026-11-20 (build-console-polish): the steps keep their order and names; the step buttons use the shared disabled look,
+ * the body sits on a raised card, and Back / Next live in the sticky action bar with "Step N of 5" beside them. No logic changed.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
-import { Alert, Button } from '@/shared/ui';
+import { Alert, Button, StickyActionBar } from '@/shared/ui';
 import { HubLoadNotice } from '../../HubParts';
 import { useHubLoad } from '../../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from '../connectorDisplay';
@@ -168,7 +170,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
                 aria-current={step === s.id ? 'step' : undefined}
                 disabled={!visited}
                 onClick={() => setStep(s.id)}
-                className={`rounded-md border px-3 py-1 text-sm ${step === s.id ? 'border-accent bg-accent-tint font-medium text-ink' : 'border-line bg-surface text-ink-soft'} disabled:opacity-50`}
+                className={`rounded-md border px-3 py-1 text-sm ${step === s.id ? 'border-accent bg-accent-tint font-semibold text-ink' : 'border-control-border bg-surface text-ink-soft'} disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink`}
               >
                 {`${i + 1}. ${s.label}`}
               </button>
@@ -179,7 +181,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
       <HubLoadNotice loading={types.state.status === 'loading'} error={types.state.status === 'error' ? types.state.error : null} noun="the connection types" onRetry={types.reload} />
       {failure && <FailureAlert failure={failure} />}
       {types.state.status === 'ready' && (
-        <div className="rounded-md border border-line bg-surface p-4">
+        <div className="rounded-lg border border-line bg-surface p-4 shadow-sm">
           {step === 'type' && <TypeStep cards={types.state.data} chosen={card?.typeKey ?? null} locked={saved !== null} onChoose={choose} />}
           {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={changeValues} onAuth={setAuth} />}
           {step === 'test' && card && saved && <TestStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} pollMs={pollMs} />}
@@ -207,7 +209,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
         <Alert tone="info">A draft of this connection is saved. It is not usable until you submit it and a second person approves it.</Alert>
       )}
       {outcome !== 'submitted' && (
-        <div className="flex items-center gap-2">
+        <StickyActionBar label="Wizard navigation" note={`Step ${index + 1} of ${WIZARD_STEPS.length}: ${WIZARD_STEPS[index].label}`}>
           <Button disabled={index === 0 || busy} onClick={back}>
             Back
           </Button>
@@ -216,7 +218,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
               {step === 'details' ? (busy ? 'Saving...' : 'Save and continue') : 'Next'}
             </Button>
           )}
-        </div>
+        </StickyActionBar>
       )}
     </section>
   );
