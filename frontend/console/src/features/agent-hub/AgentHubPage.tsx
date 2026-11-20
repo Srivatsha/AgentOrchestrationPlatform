@@ -6,6 +6,7 @@
  * Updated 2026-11-20 (owner redesign): an open agent is its own page. While `?agent=` is set on the Agents tab the page renders ONLY the
  * agent editor (breadcrumb, header, section tabs): no page header and no hub tabs above it. The bounded-height plumbing that existed for
  * the editor's action bar is gone; the page scrolls normally. The hub tabs are underline tabs on a rule under the page header.
+ * Updated 2026-11-20 (build-console-polish part 2a): an open tool is its own page as well (`?tool=` on the Tools tab), with the shared detail layout.
  * Updated 2026-11-19 (build-starter-agents): a Templates tab (after Agents) shows the shipped agent templates and the Use template flow.
  * Updated 2026-11-18 (build-connector-framework): the Connectors tab is `ConnectorsHub`: the built-in catalog plus tenant
  * connector definitions and connections (`?section=definitions|connections`, with `?definition=` and `?connection=`).
@@ -37,7 +38,7 @@ const TABS: TabDef[] = [
 
 /**
  * The Agent Hub page.
- * @returns The header and the five tabs with the editor of the opened tool, or just the agent editor page while an agent is open.
+ * @returns The header and the five tabs, or just the agent or tool editor page while one is open.
  * @remarks
  * Steps:
  * 1. Read the project scope from the URL; the Agents and Tools lists honour it ("All projects" when unset).
@@ -65,8 +66,13 @@ export function AgentHubPage() {
   const toolId = params.get('tool');
   const agentOpen = Boolean(agentId) && (params.get('tab') ?? 'agents') === 'agents';
 
+  const toolOpen = Boolean(toolId) && params.get('tab') === 'tools';
+
   // An open agent is a page of its own: the editor brings its own breadcrumb and header, so nothing of the hub chrome is drawn.
   if (agentOpen && agentId) return <AgentEditor agentId={agentId} onBack={() => setParam('agent', null)} />;
+
+  // An open tool is a page of its own too (same layout): the editor brings its breadcrumb and header.
+  if (toolOpen && toolId) return <ToolEditor toolId={toolId} onBack={() => setParam('tool', null)} />;
 
   return (
     <div className="flex flex-col gap-4">
@@ -82,7 +88,7 @@ export function AgentHubPage() {
             {active === 'agents' && <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} />}
             {active === 'templates' && <TemplatesTab />}
             {active === 'tools' &&
-              (toolId ? <ToolEditor toolId={toolId} onBack={() => setParam('tool', null)} /> : <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} />)}
+              <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} />}
             {active === 'connectors' && <ConnectorsHub />}
             {active === 'node-types' && <NodeTypesTab />}
           </>

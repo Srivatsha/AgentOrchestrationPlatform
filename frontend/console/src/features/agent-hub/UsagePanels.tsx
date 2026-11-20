@@ -98,13 +98,16 @@ export function AgentUsagePanel({ agentId, onCount }: { agentId: string; onCount
 
 /**
  * Inline "where used" for a tool.
- * @param props The tool id.
+ * @param props The tool id, and an optional `onCount` callback told the number of distinct agents pinning the tool after a successful read (the page's Details card shows it).
  * @returns A table of agent versions pinning the tool, or an empty, loading or error state.
- * @remarks Steps: load the usage; show 404/403 as a sentence; show rows linking to the agent in the Agents tab.
+ * @remarks Steps: load the usage; report the distinct agent count; show 404/403 as a sentence; show rows linking to the agent in the Agents tab.
  */
-export function ToolUsagePanel({ toolId }: { toolId: string }) {
+export function ToolUsagePanel({ toolId, onCount }: { toolId: string; onCount?: (count: number) => void }) {
   const { toolCatalogClient } = useClients();
   const { state, reload } = useHubLoad(() => toolCatalogClient.getToolUsage(toolId), [toolCatalogClient, toolId]);
+  useEffect(() => {
+    if (state.status === 'ready' && onCount) onCount(new Set(state.data.map((u) => u.agentId)).size);
+  }, [state, onCount]);
   if (state.status === 'loading') return <HubLoadNotice loading error={null} noun="where this tool is used" />;
   if (state.status === 'error') {
     const text = usageProblem(state.error);

@@ -4,6 +4,8 @@
  * table and the tool editor. Rendered only for holders of `tools.archive` (Admin only); everyone
  * else sees no button (the server refuses them anyway). Archiving is confirmed in a danger dialog; unarchive
  * restores the tool at once because nothing is lost by it.
+ * Updated 2026-11-20 (build-console-polish part 2a): `appearance="header"` draws the plain ghost button used in a detail page's header
+ * (same label, aria-label, confirmation and rules); the default is the small table-row button.
  */
 import { useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -15,7 +17,7 @@ import { useAgentHubAccess } from './useAgentHubAccess';
 
 /**
  * The archive controls of one tool.
- * @param props The tool and a callback for after a change.
+ * @param props The tool, a callback for after a change, and the `appearance` ('row' small icon button, default; 'header' ghost button for a page header).
  * @returns A button (Archive or Unarchive), its confirmation and any failure; null without `tools.archive`.
  * @remarks
  * Steps:
@@ -24,7 +26,8 @@ import { useAgentHubAccess } from './useAgentHubAccess';
  * 3. Unarchive calls `unarchiveTool` directly.
  * 4. Success calls `onChanged` so the list or editor reloads; failure shows the reason beside the button.
  */
-export function ToolArchiveControls({ tool, onChanged }: { tool: { toolId: string; name: string; isArchived: boolean }; onChanged(): void }) {
+export function ToolArchiveControls({ tool, onChanged, appearance = 'row' }: { tool: { toolId: string; name: string; isArchived: boolean }; onChanged(): void; appearance?: 'row' | 'header' }) {
+  const header = appearance === 'header';
   const { toolCatalogClient } = useClients();
   const { canArchiveTool } = useAgentHubAccess();
   const [confirming, setConfirming] = useState(false);
@@ -52,13 +55,13 @@ export function ToolArchiveControls({ tool, onChanged }: { tool: { toolId: strin
   return (
     <span className="inline-flex flex-col items-start gap-1">
       {tool.isArchived ? (
-        <Button size="sm" aria-label={`Unarchive ${tool.name}`} disabled={busy} onClick={() => void run(false)}>
-          <IconArchive size={14} />
+        <Button size={header ? 'md' : 'sm'} variant={header ? 'ghost' : 'secondary'} aria-label={`Unarchive ${tool.name}`} disabled={busy} onClick={() => void run(false)}>
+          {!header && <IconArchive size={14} />}
           Unarchive
         </Button>
       ) : (
-        <Button size="sm" variant="danger-text" aria-label={`Archive ${tool.name}`} disabled={busy} onClick={() => setConfirming(true)}>
-          <IconArchive size={14} />
+        <Button size={header ? 'md' : 'sm'} variant={header ? 'ghost' : 'danger-text'} aria-label={`Archive ${tool.name}`} disabled={busy} onClick={() => setConfirming(true)}>
+          {!header && <IconArchive size={14} />}
           Archive
         </Button>
       )}
