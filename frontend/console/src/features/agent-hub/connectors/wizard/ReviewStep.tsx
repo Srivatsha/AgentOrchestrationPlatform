@@ -7,6 +7,8 @@
  * approves the connection, which publishes its generated definition in the same step). After a submit it says who
  * decides next and what happens, and links to the connection. Part B: a data engine's adapter supplies the summary rows (SQL Server:
  * server and port, database, encryption, cost guard) and the tables ticked in Discover are listed as what will be read.
+ * Updated 2026-11-20 (build-console-polish): the summary sits on a card so it reads as one short list to check before submitting.
+ * Updated 2026-11-20 (part 2a): a one-sentence lead says what to do here and the "nothing chosen" hint is shorter. Steps, rows, buttons and every rule are unchanged.
  */
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button } from '@/shared/ui';
@@ -62,7 +64,8 @@ export function ReviewStep({
         <TypeIcon iconKey={card.iconKey} size={24} />
         <h3 className="font-display text-lg font-semibold text-ink">{card.displayName}</h3>
       </div>
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-[10rem_1fr]">
+      <p className="text-sm text-ink-soft">Check this over. Submit it when it looks right, and a second person approves it before anything can use it.</p>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-lg border border-line bg-section-head p-4 text-sm sm:grid-cols-[10rem_1fr]">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-ink-soft">{k}</dt>
@@ -74,7 +77,7 @@ export function ReviewStep({
             <dt className="text-ink-soft">Will read</dt>
             <dd className="text-ink">
               {reads.length === 0 ? (
-                <span>{adapter ? 'Nothing chosen yet. Go back to Discover and tick at least one table or view: a connection cannot be submitted without one.' : 'Just the base URL (one default read). You can add more later.'}</span>
+                <span>{adapter ? 'Nothing chosen yet. Go back to Discover and tick at least one table or view. You need one to submit.' : 'Just the base URL (one default read). You can add more later.'}</span>
               ) : (
                 <ul className="list-disc pl-5 font-mono text-xs">
                   {reads.map((r) => (
