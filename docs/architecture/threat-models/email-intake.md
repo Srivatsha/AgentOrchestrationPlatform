@@ -302,7 +302,27 @@ what an investigation needs; the `messageId` joins to `intake.Messages`, whose `
   leaves the Broker; certificate credentials preferred over secrets. This is a new Broker capability; if not built now, Graph ships stub-tested with
   secret delivery and this risk recorded.
 
+### Decisions recorded at build (2026-11-19)
+
+Each answer below is an **Architect decision, pending owner**. It stands unless the owner overrides it.
+
+- **Q1:** built as proposed. Migration 0056 makes `artifacts.Artifacts.RunId` nullable and adds `IntakeMessageId`, with a CHECK that exactly one of the two is set. A run started from a message carries `execution.RunHistory.IntakeMessageId`. Access works as follows:
+  - `ReadDocumentRuntime` lets a run read an intake artifact when that run was started for the message, or holds a grant row in `intake.MessageArtifactGrants`. The run and the artifact must also share a tenant and a project.
+  - The grant store exists (`IMessageArtifactGrantStore`), but nothing calls it yet, because no queue consumer exists.
+- **Q2:** the tests use their own GreenMail with IMAPS on 127.0.0.1:6894. `scripts/email-test-server.ps1` runs it on 6893 for local use. The demo lab files were not changed. **Follow-up:** the demo lab needs IMAPS (smtp4dev serves plaintext IMAP on 143).
+- **Q3:** `intake.manage` is Admin only, as proposed.
+- **Q4:** a follow-up harness chunk will wrap untrusted fields.
+- **Q5:** TNEF and attached `.eml` files are refused, as proposed.
+- **Q6:** there is no DMARC requirement for now. Recorded as a follow-up.
+- **Q7:** the Graph client sits behind the same `IMailboxClient` seam:
+  - It is built on a hand-written `HttpClient` and only tested against a stub.
+  - It is **off by default** (`EmailIntake:Graph:Enabled=false`).
+  - No Broker token-exchange capability was built. When Graph is enabled, the Broker lease delivers the client secret to the Runner. That is residual risk R-E10 below.
+  - **It has never been tested against a real Microsoft 365 tenant.**
+
 ## 10. Residual risks
+
+- R-E10 (Q7): when Graph is enabled, the app's client secret reaches the Runner for the lease lifetime, and a compromised Runner could mint tokens for the app's whole grant during that time. Graph is off by default. A Broker-side token exchange is the follow-up.
 
 - R-E1: a listed, approved mail server can itself be malicious (it returns crafted content); bounded by parser caps and the allow-list.
 - R-E2: spoofed senders reach the workflow; `senderAuthentication` is data; AP payments must be approval-gated downstream.

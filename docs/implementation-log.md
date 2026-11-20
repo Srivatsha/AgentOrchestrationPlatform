@@ -9,6 +9,43 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-19: Email intake, server side (branch `feat/email-intake`, not merged)
+Chunk `build-email-intake`, built on top of the connection wizard branch. Migration `0056` (the number is provisional and will be renumbered at merge).
+
+**Achieved**
+- New component `EmailIntake`, with Domain, Application, Infrastructure and a MailKit adapter. The adapter is the only project that references MailKitLite/MimeKitLite 4.18.1.
+- The Runner intake worker:
+  - takes a SQL lease per intake, then one run-less Broker lease per cycle (purpose `MailboxIntake`);
+  - connects over IMAP with TLS only, resolving DNS once, validating every address, and pinning a certificate only for loopback in Development;
+  - parses MIME with caps on depth, part count, headers, size and time;
+  - applies the attachment allow-list (sniffed type, extension and declared type must agree; XLSX is checked by its central directory only);
+  - stores attachments as intake artifacts;
+  - claims each message insert-first with a claim token, commits `Stored` with the audit written first, then marks it with a keyword or a move.
+- The Platform API dispatcher acts as the `email-intake` account. It delivers each stored message exactly once, as a queue item (Reference `email:<MessageId>`) or as an idempotent run with `IntakeMessageId`.
+- Intake routes (project-scoped, same 404), mailbox details, and Test and Discover jobs.
+- The artifact owner model (Q1).
+- The Mailbox target type and purpose in allowed hosts.
+- The Graph client: off by default, tested only against a stub.
+- `scripts/email-test-server.ps1`.
+
+**Tests**
+- EmailIntake suite, with [IMAP] tests against GreenMail in Docker on 127.0.0.1:6894. They cover:
+  - exactly once with two Runners, a kill mid-cycle and lease loss;
+  - the allow-list and oversize refusal;
+  - the marker password, address, subject and filename appearing in no log or audit record.
+- Broker `BrokerIntakeLeaseTests`, AgentRunner `MailboxCredentialSourceTests` and AgentCatalog `MailboxConnectionTypeTests`.
+- Counts per suite are in the chunk report.
+
+**Follow-ups**
+- Wire the wizard save path for Mailbox: a manifest validator branch, and the Runner reporting the Mailbox engine.
+- A queue consumer that writes artifact grants.
+- IMAPS for the demo lab (Q2).
+- A harness that enforces untrusted fields (Q4).
+- A Broker token exchange for Graph (Q7).
+- An optional DMARC requirement (Q6).
+- The Console screens and the help page (UI Dev).
+- The final migration renumber.
+
 ## 2026-11-19: Connection wizard part B: relational (SQL Server) wiring, S1 to S3 (branch `feat/connection-wizard`, not merged)
 Chunk `build-connection-wizard`, deliverable 8 and the relational half of deliverable 4. Migration `0055` (provisional number; part A holds 0053 and 0054).
 - **Achieved:** a vault-delivered SQL login (`BrokerDatabaseLoginSource`: one lease per run call, the run-less probe lease of a Test or Discover job, exactly `{ username, password }`, bound server, revoke on dispose, audited before the login is returned) so the Runner composes the Broker source in every environment and the integrated source only in Development with the opt-in; the platform-database guard by server identity (S1), the shared system-object rule (S2) and the query cost guard on by default (S3: operator default 100, per connection Default, Custom or Off as revision content, error 8649 is `DB_QUERY_TOO_EXPENSIVE`; the read-only login runs the SET); relational manifests are saved, imported and published through the legacy routes with the relational validators; the connection-details API (GET and PUT) and the wizard's SQL Server card (coming soon until the engine is registered) with Test and Discover as Runner jobs (ids only, audited) whose ticks generate the owned definition in one transaction; the relational details are part of the revision hash of the one approval (part A deviation 10 closed); `runner.database.login-delivered` and the `relational.*` events go through `IAuditWriter`; follow-ups WA-F10 (explicit test kind mapping), WA-F11 (per-user limit on file import routes) and WA-F12 (audit note) done.

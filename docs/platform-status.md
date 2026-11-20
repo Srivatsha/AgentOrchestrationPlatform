@@ -433,6 +433,93 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
 - **Follow-ups closed:** WA-F10 (explicit test kind mapping), WA-F11 (file import routes limited to 10 per user per 10 minutes, 429 `IMPORT_RATE_LIMITED`), WA-F12 (`docs/audit.md` note).
 - **Known limits:** the Console has no screens for the SQL Server card yet; the demo lab still authenticates with integrated security unless the Broker holds its login (`scripts/dev-seed-connector-secret.ps1 -UserFromEnv -PasswordFromEnv` seeds one); the machine-name alias of the platform database is refused by the address policy before S1 sees it on this machine.
 
+### Email intake (branch `feat/email-intake`; not merged yet)
+
+**What it is.** A mailbox connection plus an intake. The Runner polls one folder and stores each message's allowed attachments in the artifact store. The Platform API then turns each stored message into a queue item or a workflow run, exactly once.
+- Threat model: `docs/architecture/threat-models/email-intake.md`, controls EI-C01 to EI-C49. The owner questions Q1 to Q7 are recorded there as Architect decisions, pending the owner.
+- Migration `0056_Intake_EmailIntake.sql`. The number is provisional and will be renumbered at merge.
+
+**Components**
+- `src/EmailIntake/AgentPlatform.EmailIntake.Domain`: pure rules. Sanitisers, the attachment allow-list and magic bytes, the XLSX central-directory check, filename rules, filters, the payload, codes and limits.
+- `src/EmailIntake/AgentPlatform.EmailIntake.Application`: the ports (`IMailboxClient` and `IMailParser`), plus the cycle, job, route and dispatcher services.
+- `src/EmailIntake/AgentPlatform.EmailIntake.Infrastructure`: SQL stores, the worker, the dispatcher host service and audit. It holds no mail library.
+- `src/EmailIntake/AgentPlatform.EmailIntake.MailKit`: the **only** project that references MailKitLite/MimeKitLite (4.18.1, exact pin).
+- Mail egress lives only in the Runner (`AgentRunner.Infrastructure/EmailIntake`):
+  - the IMAP factory;
+  - the Graph client (**off by default, never tested against a real Microsoft 365 tenant**);
+  - `MailboxCredentialSource`.
+
+**Database**
+- `intake.Intakes`, `IntakeCycles`, `IntakeMailboxState`, `Messages` (the outbox), `MessageAttachments`, `MessageArtifactGrants`, `TenantRateCounters` and `MailboxJobs`.
+- `connectors.MailboxConnectionDetails`.
+- `execution.RunHistory.IntakeMessageId`.
+- `artifacts.Artifacts` changes: `RunId` is now nullable and `IntakeMessageId` is new, with exactly one of the two set. Six attachment content types are allowed, for intake rows only.
+- `security.CredentialLeases` gains `IntakeCycleId` and `MailboxJobId`.
+- `intake.manage` permission (Admin only).
+- Service account `email-intake`, holding only `svc.queues.add-for-intake` and `svc.runs.start-for-intake`.
+
+**Runner**
+- `EmailIntakeWorker` takes a SQL lease per intake (`runner:email-intake:<intakeId>`) and runs one cycle. It polls no faster than every 60 seconds (default 120).
+- Each cycle:
+  1. Checks that the connection is still Active.
+  2. Takes one run-less Broker lease per cycle (`POST /credentials/probe {intakeCycleId}`, purpose `MailboxIntake`; an unbound scope is refused).
+  3. Connects over TLS. It allows only implicit TLS or STARTTLS, and accepts a certificate pin only for a loopback server in Development.
+  4. Selects messages above the watermark that carry neither `$SwyftProcessed` nor `$SwyftRefused`.
+  5. Per message: claims it insert-first (with a claim token), downloads it through a capped stream, parses it with MIME caps, applies the attachment allow-list, stores the attachments as intake artifacts, and commits `Stored` with the audit written first.
+  6. Marks the message on the server with a keyword, or a keyword plus a move.
+- The lease is revoked on every path. A message that fails more than 3 attempts becomes `POISON`.
+- Tenant limits: 120 messages per minute and 500 MiB per hour.
+- `MailboxJobService` runs the Test and Discover jobs.
+- Both are gated by `EmailIntake:Enabled`, which defaults to **false**. The Runner's Development settings turn it on.
+
+**Platform API**
+- `IntakeDispatcher` runs under the SQL lease `platformapi:intake-dispatcher` and is gated by `EmailIntake:Enabled`. It acts as `email-intake`, and the account's permission is re-checked for every message. It re-reads the target and handles each message as follows:
+  - Queue target: inserts the queue item and marks the message `Delivered` in one transaction. The item's `Reference` is `email:<MessageId>`.
+  - Workflow target: starts the run idempotently with key `email-<MessageId>` and `IntakeMessageId` on the run row.
+  - Failure: marks the message `Failed` (`TARGET_GONE`, `TARGET_PROJECT_MISMATCH`, `PERMISSION_REVOKED` or `NO_PROMOTED_VERSION`) and pauses the intake.
+- Housekeeping nulls `SenderAddress` after 30 days.
+
+**API contract for the Console**
+
+All routes are user routes. A service principal is refused, and the tenant always comes from the caller. An unreachable project, a foreign intake and a missing intake all return the same 404.
+
+| Route | Permission | Result |
+|---|---|---|
+| `GET /api/v1/projects/{projectId}/intakes` | `workflows.view` | `IntakeView[]` |
+| `POST /api/v1/projects/{projectId}/intakes` (body `IntakeWriteRequest`) | `intake.manage`, plus `queues.manage` for a queue target or `runs.start` for a workflow target | 201 `IntakeView`, created `Stopped` |
+| `GET .../intakes/{intakeId}` | `workflows.view` | `IntakeView` |
+| `PUT .../intakes/{intakeId}` | `intake.manage` | Stopped or Paused only; Running gives 409 `INTAKE_RUNNING` |
+| `DELETE .../intakes/{intakeId}` | `intake.manage` | 204; 409 `INTAKE_HAS_MESSAGES` if it has messages (stop it instead) |
+| `POST .../intakes/{intakeId}/start` | `intake.manage` | 409 `CONNECTION_NOT_ACTIVE` if the connection has no approved revision; 403 `TARGET_PERMISSION_MISSING` |
+| `POST .../intakes/{intakeId}/stop` | `intake.manage` | `IntakeView` |
+| `GET .../intakes/{intakeId}/messages?state=&take=` (1 to 200, default 50) | `workflows.view` | `IntakeMessageView[]` |
+| `GET /api/v1/connections/{id}/revisions/{revisionId}/mailbox-details` | `agents.view` | `MailboxDetails` |
+| `PUT /api/v1/connections/{id}/draft/mailbox-details` | `connectors.manage` | Draft revision only |
+| `POST /api/v1/connections/{id}/mailbox-jobs` (body `{ kind: "test" \| "discover" }`) | `connectors.manage` | 202 `MailboxJobView` |
+| `GET /api/v1/connections/{id}/mailbox-jobs/{jobId}` | `agents.view` | `MailboxJobView` |
+
+Error shapes:
+- 400 is a validation problem keyed by field, with stable codes such as `FOLDER_INVALID`, `POLL_INTERVAL_INVALID`, `TARGET_NOT_IN_PROJECT`, `TARGET_SHARED_NOT_ALLOWED` and `CONNECTION_INVALID`.
+- 409 and 403 return `detail` set to the code.
+
+DTOs, all camelCase:
+- **`IntakeWriteRequest`** `{ name, connectionId, folder, processedAction: "Keyword" | "Move", moveFolder?, fromFilter? (address or @domain), subjectContains?, hasAttachment?, pollIntervalSeconds? (60 to 86400, default 120), maxMessagesPerCycle? (1 to 50, default 50), allowedKinds? (pdf, png, jpeg, tiff, csv, xlsx), targetKind: "Queue" | "Workflow", targetQueueId?, targetWorkflowId? }`
+- **`IntakeView`** `{ intakeId, projectId, name, connectionId, status: Stopped | Running | Paused, pausedReason, folder, processedAction, moveFolder, fromFilter, subjectContains, hasAttachment, pollIntervalSeconds, maxMessagesPerCycle, allowedKinds[], targetKind, targetId, createdAt, updatedAt, lastCycle: { startedAt, completedAt, resultCode, listed, stored, refused, skipped } | null }`
+- **`IntakeMessageView`** `{ messageId, state: Claimed | Stored | Delivered | Refused | Skipped | Failed, reasonCode, senderDomain, receivedAt, createdAt, sizeBytes, attachmentsAccepted, attachmentsRefused, queueItemId, runId }`. It never carries a subject, body, address or filename.
+- **`MailboxDetails`** `{ protocol: "imap" | "graph", server, port (993 default), security: "implicitTls" | "startTls", mailboxAddress (Graph) }`
+- **`MailboxJobView`** `{ jobId, kind: Test | Discover, status: Pending | Running | Completed | Expired, resultCode, keywordsSupported, moveSupported, folders[] }`
+
+**Queue item and run payload.** The payload is fixed at `schemaVersion` 1: `{ source: "email", untrusted: true, schemaVersion, intakeId, messageId, from: { address, domain }, subject, receivedAt, messageIdHeaderSha256, possibleDuplicate, senderAuthentication: { status, dmarc, spf, dkim }, bodyText (at most 32,000 characters), bodyTruncated, bodyFromHtml, attachments: [{ artifactId, fileName, contentType, sizeBytes, sha256 }], refusedAttachments: [{ fileName, reason, sizeBytes }] }`. The Console must show every field as plain text, with no HTML and no links.
+
+**Wizard card.** The `mailbox` type (`MailboxConnectionTypeRegistration`) is "coming soon" (`RequiresRegisteredEngine`). Saving a Mailbox connection through the wizard is **not wired yet** (see known limits).
+
+**Known limits**
+- The wizard save path for Mailbox is not done yet. Two pieces are missing: a Mailbox branch in `EngineManifestValidator` (a manifest with no operations, and target type `Mailbox`), and the Runner reporting the Mailbox engine to the catalog. Until then a mailbox connection can be created only by seeding.
+- No queue consumer writes `MessageArtifactGrants` yet.
+- The demo lab's smtp4dev serves plaintext IMAP, which intake refuses. Use `scripts/email-test-server.ps1` (GreenMail with IMAPS on 127.0.0.1:6893).
+- The XLSX check trusts the sizes declared in the archive (R-E4).
+- `untrusted:true` is a label only; enforcement is Q4.
+
 ### Console (frontend/console)
 - **Connector credentials in Agent Hub (merged at `03c9da80`):** the connection form states the credential scope rule (letters, digits and inner hyphens, 1 to 40 characters, bound to the tenant) and that the secret lives in the vault; a fixed parameter that collides with the credential's name is shown as an error; the `databaseLogin` auth type is listed (the HTTP engine refuses it); Test connection words a 401 or 403 differently for a Draft revision (tested without the credential, so expected) and an Active one (the credential was rejected); help pages `connections.md` and `agent-hub.md` updated. There is no audit viewer screen yet (the Admin audit API below has no Console page).
 - **Navigation:** one definition, `NAV_GROUPS` in `frontend/console/src/app/navConfig.tsx`.

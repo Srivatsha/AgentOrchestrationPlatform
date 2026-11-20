@@ -304,6 +304,21 @@ Re-run the migration command after pulling new migrations, the same as for `Agen
 
 To make sure no live test is silently skipped, set `AGENTPLATFORM_REQUIRE_LIVE=1`. The Relational engine live tests and the demo-lab proof normally skip, with a reason, when SQL Server `.\SRI` or sysadmin rights are missing; with the switch a missing server fails them instead.
 
+### Email intake test server (build-email-intake)
+
+**For the tests.** The `[IMAP]` tests in `tests/AgentPlatform.EmailIntake.Tests` start their own GreenMail container:
+- Container `email-intake-greenmail-test`, IMAPS on `127.0.0.1:6894` and SMTP on `127.0.0.1:6826`.
+- They need Docker Desktop to be running. If Docker is not available, those tests report **Skipped** with the reason.
+
+**For a local Runner.** Run `scripts\email-test-server.ps1`. It starts container `email-intake-greenmail` with IMAPS on `127.0.0.1:6893` and SMTP on `127.0.0.1:6825`.
+- The certificate and passwords are generated into the git-ignored `scripts/.email-test-server/`.
+- The script prints the certificate pin. Put it in `EmailIntake:Development:PinnedSpkiSha256`.
+- Stop the server with `-Action stop`.
+
+The Runner polls only when `EmailIntake:Enabled` is true. The Runner's `appsettings.Development.json` sets it, and also allows the loopback server on port 6893.
+
+The demo lab's smtp4dev serves plaintext IMAP, which intake refuses by design (EI-C09).
+
 
 ## Isolated databases for build chunks and agents
 
