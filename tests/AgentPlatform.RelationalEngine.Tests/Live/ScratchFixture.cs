@@ -13,6 +13,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Live;
 

@@ -23,6 +23,7 @@ using AgentPlatform.RelationalEngine.Application.Provider;
 using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.SqlServer;
 

@@ -11,6 +11,7 @@ using AgentPlatform.RelationalEngine.Domain;
 using AgentPlatform.RelationalEngine.Infrastructure.Runtime;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.TestSupport;
 

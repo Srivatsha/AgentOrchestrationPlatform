@@ -10,6 +10,7 @@
 using AgentPlatform.RelationalEngine.Application.Details;
 using AgentPlatform.RelationalEngine.Application.Login;
 using AgentPlatform.RelationalEngine.Domain;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Application.Execution;
 

@@ -1,4 +1,4 @@
-// File: DatabaseTargetPolicy.cs
+// File: DatabaseTargetPolicy.cs (Application layer: it uses the shared fixed protections of CredentialHosts.Domain, and a Domain project references nothing)
 // The pure network and details rules for TDS targets (threat model 6.3, R30, R31, R33, R34), simplified to the FIXED PROTECTIONS (owner decision 2026-11-20; build-destination-simplification).
 // There is NO operator list of servers or ports and no setting that turns a protection off: network egress is the enterprise network's job, and a login only ever goes to the destination of the
 // connection a second person approved (the credential host policy and the Broker decide that; the Runner checks the actual socket destination). What stays, in code:
@@ -13,8 +13,9 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using AgentPlatform.CredentialHosts.Domain;
+using AgentPlatform.RelationalEngine.Domain;
 
-namespace AgentPlatform.RelationalEngine.Domain;
+namespace AgentPlatform.RelationalEngine.Application.Validation;
 
 /// <summary>Decides whether a database target may be connected to.</summary>
 public sealed class DatabaseTargetPolicy

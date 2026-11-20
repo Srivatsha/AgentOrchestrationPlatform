@@ -14,6 +14,7 @@ using AgentPlatform.RelationalEngine.SqlServer;
 using AgentPlatform.RelationalEngine.SqlServer.Platform;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Live;
 

@@ -22,6 +22,7 @@ using Xunit;
 using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
 using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSupport;
 using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSupport;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 

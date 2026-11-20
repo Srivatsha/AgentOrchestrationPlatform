@@ -13,6 +13,7 @@ using AgentPlatform.RelationalEngine.Domain;
 using AgentPlatform.RelationalEngine.SqlServer;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Application;
 

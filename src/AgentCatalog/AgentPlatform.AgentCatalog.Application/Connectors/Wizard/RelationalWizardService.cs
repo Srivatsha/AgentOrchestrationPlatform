@@ -16,6 +16,7 @@ using AgentPlatform.CredentialHosts.Domain;
 using AgentPlatform.RelationalEngine.Application.Discovery;
 using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Logging;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 

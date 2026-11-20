@@ -11,6 +11,7 @@ using AgentPlatform.RelationalEngine.Domain;
 using AgentPlatform.RelationalEngine.SqlServer;
 using Microsoft.Data.SqlClient;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Adapter;
 

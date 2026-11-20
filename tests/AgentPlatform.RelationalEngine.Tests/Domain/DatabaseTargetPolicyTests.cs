@@ -6,6 +6,7 @@
 using System.Net;
 using AgentPlatform.RelationalEngine.Domain;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Domain;
 
