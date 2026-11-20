@@ -128,6 +128,7 @@ export function EnvironmentsPage() {
       <PageHeader
         help="environments"
         title="Environments"
+        subtitle="Which version of each workflow is live in each environment. Open a workflow to promote it."
         className="mb-0"
         actions={
           <Toolbar label="Environment actions">
