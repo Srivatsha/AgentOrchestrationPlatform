@@ -28,8 +28,31 @@ public interface ITriggerAdminService
     /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is missing or belongs to another tenant.</exception>
     Task<CreatedTrigger> CreateWebhookAsync(WorkflowId workflowId, CancellationToken cancellationToken = default);
 
-    /// <summary>Enables or disables a trigger of the given workflow.</summary>
+    /// <summary>Creates an enabled Queue trigger: one run per item of the named queue (build-queue-consumer).</summary>
+    /// <param name="workflowId">The workflow each item will run.</param>
+    /// <param name="queueId">The queue to consume; must exist in the workflow's tenant AND project.</param>
+    /// <param name="maxConcurrency">The most runs of this trigger active at once; null means 1. At least 1 and at most the tenant ceiling.</param>
+    /// <param name="cancellationToken">Propagates cancellation.</param>
+    /// <exception cref="ArgumentException">The limit is below 1 or above the tenant ceiling.</exception>
+    /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is missing or belongs to another tenant.</exception>
+    /// <exception cref="Domain.Exceptions.QueueTargetNotFoundException">The queue is missing, in another project or in another tenant (all the same answer).</exception>
+    Task<CreatedTrigger> CreateQueueAsync(WorkflowId workflowId, Guid queueId, int? maxConcurrency, CancellationToken cancellationToken = default);
+
+    /// <summary>Changes a Queue trigger's concurrency limit.</summary>
+    /// <returns>The updated trigger, or null if no such Queue trigger exists on that workflow.</returns>
+    /// <exception cref="ArgumentException">The limit is below 1 or above the tenant ceiling.</exception>
+    /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is missing or belongs to another tenant.</exception>
+    /// <exception cref="Domain.Exceptions.QueueTargetNotFoundException">The trigger's queue is no longer in the workflow's tenant and project.</exception>
+    Task<TriggerSummary?> UpdateQueueTriggerAsync(WorkflowId workflowId, TriggerId triggerId, int maxConcurrency, CancellationToken cancellationToken = default);
+
+    /// <summary>Enables or disables a trigger of the given workflow. Enabling a Queue trigger re-checks that its queue is still in the workflow's tenant and project.</summary>
     /// <returns>The updated trigger, or null if no such trigger exists on that workflow.</returns>
     /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is missing or belongs to another tenant.</exception>
+    /// <exception cref="Domain.Exceptions.QueueTargetNotFoundException">Enabling a Queue trigger whose queue is no longer a valid target.</exception>
     Task<TriggerSummary?> SetEnabledAsync(WorkflowId workflowId, TriggerId triggerId, bool enabled, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes a trigger of the given workflow (a soft delete: the row stays for the history of the runs it started, and every consumer ignores it).</summary>
+    /// <returns>The deleted trigger as it was, or null if no such trigger exists on that workflow.</returns>
+    /// <exception cref="Domain.Exceptions.WorkflowNotFoundException">The workflow is missing or belongs to another tenant.</exception>
+    Task<TriggerSummary?> DeleteAsync(WorkflowId workflowId, TriggerId triggerId, CancellationToken cancellationToken = default);
 }

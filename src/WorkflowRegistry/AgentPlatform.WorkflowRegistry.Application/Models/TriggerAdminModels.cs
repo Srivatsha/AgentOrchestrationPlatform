@@ -14,6 +14,8 @@ namespace AgentPlatform.WorkflowRegistry.Application.Models;
 /// <param name="CronExpression">The 5-field UTC cron expression for a Cron trigger; null otherwise.</param>
 /// <param name="NextFireUtc">The next scheduled occurrence for an enabled Cron trigger; null otherwise.</param>
 /// <param name="LastFiredUtc">When the trigger last recorded a fire (cron occurrence or webhook call), if ever.</param>
+/// <param name="QueueId">The queue a Queue trigger consumes; null for other types.</param>
+/// <param name="MaxConcurrency">The most runs a Queue trigger keeps active at once; null for other types.</param>
 public sealed record TriggerSummary(
     Guid TriggerId,
     Guid WorkflowId,
@@ -21,7 +23,9 @@ public sealed record TriggerSummary(
     bool IsEnabled,
     string? CronExpression,
     DateTime? NextFireUtc,
-    DateTime? LastFiredUtc);
+    DateTime? LastFiredUtc,
+    Guid? QueueId = null,
+    int? MaxConcurrency = null);
 
 /// <summary>The result of creating a trigger.</summary>
 /// <param name="Trigger">The stored trigger.</param>

@@ -4,6 +4,10 @@
 // pattern: every operation first resolves the owning WorkflowDefinition - which IS globally
 // tenant-filtered - and only then touches Triggers by WorkflowId. A workflow of another tenant is
 // therefore indistinguishable from a missing one (WorkflowNotFoundException), never a leak.
+//
+// build-queue-consumer: Queue triggers. The same pattern decides the queue: the workflow's own tenant and project (read from the filtered definition, never from the request)
+// are handed to IQueueTriggerTargets, and a queue that is missing, foreign or in another project is ONE outcome (QueueTargetNotFoundException). The concurrency limit is
+// checked against the tenant's ceiling. Delete is a soft delete (DeletedAt), because execution.RunHistory and the fire log keep their foreign keys to the trigger.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -26,14 +30,17 @@ public sealed class EfTriggerAdminService : ITriggerAdminService
 
     private readonly WorkflowRegistryDbContext _db;
     private readonly TimeProvider _timeProvider;
+    private readonly IQueueTriggerTargets _queueTargets;
 
     /// <summary>Creates the service.</summary>
     /// <param name="db">The tenant-filtered registry context.</param>
     /// <param name="timeProvider">Clock, injectable so next-fire computation is testable.</param>
-    public EfTriggerAdminService(WorkflowRegistryDbContext db, TimeProvider timeProvider)
+    /// <param name="queueTargets">Looks up the queue a Queue trigger names and the tenant's concurrency ceiling.</param>
+    public EfTriggerAdminService(WorkflowRegistryDbContext db, TimeProvider timeProvider, IQueueTriggerTargets queueTargets)
     {
         _db = db;
         _timeProvider = timeProvider;
+        _queueTargets = queueTargets;
     }
 
     /// <inheritdoc />
@@ -114,9 +121,65 @@ public sealed class EfTriggerAdminService : ITriggerAdminService
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the workflow through the tenant filter and take its tenant and project from the definition (never from the request).
+    /// 2. Default the limit to 1 and require it to be at least 1 and at most the tenant's ceiling (ArgumentException otherwise, which the route answers with 400).
+    /// 3. Require the queue to exist in that tenant AND in that same project (QueueTargetNotFoundException otherwise: missing, foreign and other-project are one answer).
+    /// 4. Store the trigger enabled, with {"queueId", "maxConcurrency"} as its configuration.
+    /// </remarks>
+    public async Task<CreatedTrigger> CreateQueueAsync(WorkflowId workflowId, Guid queueId, int? maxConcurrency, CancellationToken cancellationToken = default)
+    {
+        var workflow = await EnsureWorkflowVisibleAsync(workflowId, cancellationToken).ConfigureAwait(false);
+        var limit = maxConcurrency ?? 1;
+        await EnsureLimitAllowedAsync(workflow.TenantId, limit, cancellationToken).ConfigureAwait(false);
+        await EnsureQueueIsValidTargetAsync(workflow, queueId, cancellationToken).ConfigureAwait(false);
+
+        var record = new TriggerRecord
+        {
+            TriggerId = Guid.NewGuid(),
+            WorkflowId = workflowId.Value,
+            TriggerType = QueueTriggerConfig.TriggerType,
+            ConfigJson = new QueueTriggerConfig(queueId, limit).ToJson(),
+            IsEnabled = true,
+        };
+        _db.Triggers.Add(record);
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return new CreatedTrigger(ToSummary(record, null), null);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the workflow through the tenant filter; load the trigger by id AND workflow (a trigger of another workflow is not found).
+    /// 2. Only a Queue trigger can be updated; anything else is not found here.
+    /// 3. Check the limit against the tenant ceiling and re-check the queue target, then store the new configuration.
+    /// </remarks>
+    public async Task<TriggerSummary?> UpdateQueueTriggerAsync(WorkflowId workflowId, TriggerId triggerId, int maxConcurrency, CancellationToken cancellationToken = default)
+    {
+        var workflow = await EnsureWorkflowVisibleAsync(workflowId, cancellationToken).ConfigureAwait(false);
+        var record = await _db.Triggers
+            .SingleOrDefaultAsync(t => t.TriggerId == triggerId.Value && t.WorkflowId == workflowId.Value, cancellationToken)
+            .ConfigureAwait(false);
+        if (record is null
+            || !string.Equals(record.TriggerType, QueueTriggerConfig.TriggerType, StringComparison.Ordinal)
+            || !QueueTriggerConfig.TryParse(record.ConfigJson, out var current))
+        {
+            return null;
+        }
+
+        await EnsureLimitAllowedAsync(workflow.TenantId, maxConcurrency, cancellationToken).ConfigureAwait(false);
+        await EnsureQueueIsValidTargetAsync(workflow, current.QueueId, cancellationToken).ConfigureAwait(false);
+
+        record.ConfigJson = new QueueTriggerConfig(current.QueueId, maxConcurrency).ToJson();
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return ToSummary(record, await LastFiredAsync(record.TriggerId, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <inheritdoc />
     public async Task<TriggerSummary?> SetEnabledAsync(WorkflowId workflowId, TriggerId triggerId, bool enabled, CancellationToken cancellationToken = default)
     {
-        await EnsureWorkflowVisibleAsync(workflowId, cancellationToken).ConfigureAwait(false);
+        var workflow = await EnsureWorkflowVisibleAsync(workflowId, cancellationToken).ConfigureAwait(false);
 
         // Matching on WorkflowId as well as TriggerId stops a caller flipping a trigger that belongs
         // to a workflow of ANOTHER tenant by guessing its id under their own workflow's route.
@@ -128,31 +191,107 @@ public sealed class EfTriggerAdminService : ITriggerAdminService
             return null;
         }
 
+        // Enabling a Queue trigger re-checks the queue (it may have been moved to another project since the trigger was made).
+        if (enabled && string.Equals(record.TriggerType, QueueTriggerConfig.TriggerType, StringComparison.Ordinal))
+        {
+            if (!QueueTriggerConfig.TryParse(record.ConfigJson, out var config))
+            {
+                throw new QueueTargetNotFoundException();
+            }
+
+            await EnsureQueueIsValidTargetAsync(workflow, config.QueueId, cancellationToken).ConfigureAwait(false);
+        }
+
         record.IsEnabled = enabled;
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-        var last = await _db.TriggerFireLog.AsNoTracking()
-            .Where(f => f.TriggerId == record.TriggerId)
-            .MaxAsync(f => (DateTime?)f.FiredAt, cancellationToken).ConfigureAwait(false);
-        return ToSummary(record, last);
+        return ToSummary(record, await LastFiredAsync(record.TriggerId, cancellationToken).ConfigureAwait(false));
     }
 
-    /// <summary>Throws <see cref="WorkflowNotFoundException"/> unless the workflow is visible to the ambient tenant.</summary>
-    private async Task EnsureWorkflowVisibleAsync(WorkflowId workflowId, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Resolve the workflow through the tenant filter; load the trigger by id AND workflow (others are not found).
+    /// 2. Set DeletedAt and disable it in one save. The row stays: run history and the fire log keep their foreign keys to it.
+    /// 3. Return the trigger as it was, so the caller can audit what was removed. Works for every trigger type.
+    /// </remarks>
+    public async Task<TriggerSummary?> DeleteAsync(WorkflowId workflowId, TriggerId triggerId, CancellationToken cancellationToken = default)
     {
-        var visible = await _db.ActiveWorkflowDefinitions.AsNoTracking()
-            .AnyAsync(w => w.WorkflowId == workflowId.Value, cancellationToken).ConfigureAwait(false);
-        if (!visible)
+        await EnsureWorkflowVisibleAsync(workflowId, cancellationToken).ConfigureAwait(false);
+
+        var record = await _db.Triggers
+            .SingleOrDefaultAsync(t => t.TriggerId == triggerId.Value && t.WorkflowId == workflowId.Value, cancellationToken)
+            .ConfigureAwait(false);
+        if (record is null)
+        {
+            return null;
+        }
+
+        var summary = ToSummary(record, await LastFiredAsync(record.TriggerId, cancellationToken).ConfigureAwait(false));
+        record.IsEnabled = false;
+        record.DeletedAt = _timeProvider.GetUtcNow().UtcDateTime;
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return summary;
+    }
+
+    /// <summary>The visible workflow's own tenant and project, as read from its (tenant-filtered) definition.</summary>
+    /// <param name="TenantId">The workflow's tenant.</param>
+    /// <param name="ProjectId">The workflow's project, if any.</param>
+    private sealed record VisibleWorkflow(Guid TenantId, Guid? ProjectId);
+
+    /// <summary>Throws <see cref="WorkflowNotFoundException"/> unless the workflow is visible to the ambient tenant; returns its own tenant and project.</summary>
+    private async Task<VisibleWorkflow> EnsureWorkflowVisibleAsync(WorkflowId workflowId, CancellationToken cancellationToken)
+    {
+        var rows = await _db.ActiveWorkflowDefinitions.AsNoTracking()
+            .Where(w => w.WorkflowId == workflowId.Value)
+            .Select(w => new { w.TenantId, w.ProjectId })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (rows.Count == 0)
         {
             throw new WorkflowNotFoundException(workflowId);
         }
+
+        return new VisibleWorkflow(rows[0].TenantId.Value, rows[0].ProjectId);
     }
 
-    /// <summary>Projects a stored record to its display summary, computing the next cron occurrence.</summary>
+    /// <summary>Requires 1 &lt;= limit &lt;= the tenant's Queue trigger concurrency ceiling.</summary>
+    private async Task EnsureLimitAllowedAsync(Guid tenantId, int limit, CancellationToken cancellationToken)
+    {
+        if (limit < 1)
+        {
+            throw new ArgumentException("maxConcurrency must be at least 1.", nameof(limit));
+        }
+
+        var ceiling = await _queueTargets.GetConcurrencyCeilingAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        if (limit > ceiling)
+        {
+            throw new TriggerLimitAboveCeilingException(limit, ceiling);
+        }
+    }
+
+    /// <summary>Throws <see cref="QueueTargetNotFoundException"/> unless the queue exists in the workflow's tenant and in the workflow's project.</summary>
+    private async Task EnsureQueueIsValidTargetAsync(VisibleWorkflow workflow, Guid queueId, CancellationToken cancellationToken)
+    {
+        var queue = await _queueTargets.FindQueueAsync(workflow.TenantId, queueId, cancellationToken).ConfigureAwait(false);
+        if (queue is null || queue.ProjectId != workflow.ProjectId)
+        {
+            throw new QueueTargetNotFoundException();
+        }
+    }
+
+    /// <summary>The most recent recorded fire of a trigger, if any.</summary>
+    private async Task<DateTime?> LastFiredAsync(Guid triggerId, CancellationToken cancellationToken) =>
+        await _db.TriggerFireLog.AsNoTracking()
+            .Where(f => f.TriggerId == triggerId)
+            .MaxAsync(f => (DateTime?)f.FiredAt, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Projects a stored record to its display summary, computing the next cron occurrence and reading a Queue trigger's settings.</summary>
     private TriggerSummary ToSummary(TriggerRecord record, DateTime? lastFiredUtc)
     {
         string? expression = null;
         DateTime? next = null;
+        Guid? queueId = null;
+        int? maxConcurrency = null;
         if (string.Equals(record.TriggerType, "Cron", StringComparison.OrdinalIgnoreCase))
         {
             try
@@ -168,7 +307,13 @@ public sealed class EfTriggerAdminService : ITriggerAdminService
                 // A hand-edited, unparsable row still lists (so it can be disabled); it just has no next fire.
             }
         }
+        else if (string.Equals(record.TriggerType, QueueTriggerConfig.TriggerType, StringComparison.OrdinalIgnoreCase)
+                 && QueueTriggerConfig.TryParse(record.ConfigJson, out var config))
+        {
+            queueId = config.QueueId;
+            maxConcurrency = config.MaxConcurrency;
+        }
 
-        return new TriggerSummary(record.TriggerId, record.WorkflowId, record.TriggerType, record.IsEnabled, expression, next, lastFiredUtc);
+        return new TriggerSummary(record.TriggerId, record.WorkflowId, record.TriggerType, record.IsEnabled, expression, next, lastFiredUtc, queueId, maxConcurrency);
     }
 }
