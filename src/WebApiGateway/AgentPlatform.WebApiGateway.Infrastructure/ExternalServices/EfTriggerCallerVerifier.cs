@@ -38,7 +38,7 @@ public sealed class EfTriggerCallerVerifier : ITriggerCallerVerifier
                 SELECT 1
                 FROM registry.Triggers t
                 JOIN registry.WorkflowDefinitions w ON w.WorkflowId = t.WorkflowId
-                WHERE t.TriggerId = @SubjectId AND t.IsEnabled = 1 AND w.TenantId = @TenantId AND w.DeletedAt IS NULL
+                WHERE t.TriggerId = @SubjectId AND t.IsEnabled = 1 AND t.DeletedAt IS NULL AND w.TenantId = @TenantId AND w.DeletedAt IS NULL
                   AND (@WorkflowId IS NULL OR t.WorkflowId = @WorkflowId)) THEN 1 ELSE 0 END;";
 
         await using var connection = new SqlConnection(_connectionString);

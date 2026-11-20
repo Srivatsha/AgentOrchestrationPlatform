@@ -88,7 +88,7 @@ public sealed class WorkflowRunService : IWorkflowRunService
             .ResolvePromotedVersionAsync(request.WorkflowId, _servedEnvironment)
             .ConfigureAwait(false);
 
-        var runId = RunId.New();
+        var runId = request.RunId is { } reserved ? new RunId(reserved) : RunId.New();
         var run = new WorkflowRun(runId, tenantId, workflowVersionId, request.TriggerId, request.RerunOfRunId, request.StartedByUserId);
 
         await _quotaGuard.ReconcileIfAtCapacityAsync(tenantId).ConfigureAwait(false);
