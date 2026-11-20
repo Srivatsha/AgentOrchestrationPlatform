@@ -177,6 +177,10 @@ Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorE
 builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeCallerContext, PlatformIntakeCallerContext>();
 builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeServicePermission, IntakeServicePermission>();
 builder.Services.AddScoped<AgentPlatform.EmailIntake.Application.IIntakeRunStarter, InProcessIntakeRunStarter>();
+if (AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExtensions.AreBackgroundServicesEnabled(builder.Configuration))
+{
+    builder.Services.AddHostedService<AgentPlatform.EmailIntake.Infrastructure.IntakeDispatcherHostedService>(); // a background service like the others: off with BackgroundServices:Enabled=false
+}
 
 // Background services (BackgroundServices:Enabled, default true): the trigger scheduler (formerly the Registry Worker) and the
 // SLA escalation sweep (formerly the Approvals Worker). Each runs under its own SQL lease, so with several API instances

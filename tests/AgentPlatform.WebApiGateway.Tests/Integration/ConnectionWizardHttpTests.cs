@@ -153,7 +153,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         var cards = (await JsonAsync(await viewer.GetAsync("/api/v1/connection-types"))).EnumerateArray().ToList();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/connection-types")).StatusCode);
-        Assert.Equal(new[] { "sql-server", "postgresql", "oracle", "mongodb", "amazon-s3", "azure-blob", "upload-file", "rest-api", "mcp" }, cards.Select(c => c.GetProperty("typeKey").GetString()).ToArray());
+        Assert.Equal(new[] { "sql-server", "postgresql", "oracle", "mongodb", "amazon-s3", "azure-blob", "upload-file", "rest-api", "mcp", "mailbox" }, cards.Select(c => c.GetProperty("typeKey").GetString()).ToArray()); // build-email-intake: the mailbox card (coming soon until the Mailbox engine is registered)
         Assert.All(cards, c => Assert.False(string.IsNullOrEmpty(c.GetProperty("iconKey").GetString())));
         var rest = cards.Single(c => c.GetProperty("typeKey").GetString() == "rest-api");
         Assert.Equal("available", rest.GetProperty("status").GetString());

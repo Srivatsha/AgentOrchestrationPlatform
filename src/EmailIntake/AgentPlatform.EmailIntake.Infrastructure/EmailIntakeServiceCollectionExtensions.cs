@@ -69,7 +69,8 @@ public static class EmailIntakeServiceCollectionExtensions
     /// <returns>The services.</returns>
     /// <remarks>
     /// Steps: options and validator; the stores; the route service (scoped: it needs the request's IIntakeCallerContext, which the host registers); the dispatcher
-    /// service (scoped: it needs the host's IIntakeRunStarter and IIntakeServicePermission); audit with the email-intake client id; the hosted service.
+    /// service (scoped: it needs the host's IIntakeRunStarter and IIntakeServicePermission); audit with the email-intake client id. The host adds IntakeDispatcherHostedService itself
+    /// when its background services are enabled.
     /// No mailbox adapter, MailKit, Graph client or Broker client is composed here (EI-C03).
     /// </remarks>
     public static IServiceCollection AddEmailIntakePlatformApi(this IServiceCollection services, IConfiguration configuration, string environmentName, Func<IServiceProvider, string> connectionString)
@@ -82,7 +83,6 @@ public static class EmailIntakeServiceCollectionExtensions
         AddArtifactAccess(services, connectionString);
         services.TryAddScoped<IntakeService>();
         services.TryAddScoped<IntakeDispatcherService>();
-        services.AddHostedService<IntakeDispatcherHostedService>();
         return services;
     }
 
