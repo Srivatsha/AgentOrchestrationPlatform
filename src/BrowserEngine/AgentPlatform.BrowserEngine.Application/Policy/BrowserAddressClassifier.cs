@@ -1,5 +1,5 @@
 // File: BrowserAddressClassifier.cs
-// The address classification of the browser path (BE-C07, threat T11), a DECORATOR over the platform's shared classifier. The shared classifier (the host's
+// The address classification of the browser path (BE-C07, threat T11), a DECORATOR over the platform's shared classifier (the fixed protections, environment-aware: owner decision 2026-11-20). The shared classifier (the host's
 // INetworkAddressClassifier, supplied here as a delegate so this layer references nothing outside the engine) handles loopback, RFC 1918, link-local, CGNAT and
 // the IPv4 reserved ranges. The browser path adds what that classifier does not refuse (hardening item H1 moves them later):
 //   * IPv4-mapped addresses are mapped to IPv4 first and judged as IPv4;
@@ -42,6 +42,12 @@ public sealed class BrowserAddressClassifier
         if (address.IsIPv4MappedToIPv6)
         {
             address = address.MapToIPv4();
+        }
+
+        // Loopback is the shared (environment-aware) classifier's call: allowed only in Development (fixed protection), whatever the IPv6 block rules below say about ::1.
+        if (CredentialHosts.Domain.FixedDestinationProtections.IsLoopbackAddress(address))
+        {
+            return _shared(address);
         }
 
         if (address.AddressFamily == AddressFamily.InterNetwork)

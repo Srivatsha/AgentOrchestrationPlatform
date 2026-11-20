@@ -22,4 +22,9 @@
     <InternalsVisibleTo Include="AgentPlatform.EmailIntake.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The ONE shared pure rules project (fixed destination protections): a Domain that references nothing else (build-destination-simplification). -->
+    <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Domain\AgentPlatform.CredentialHosts.Domain.csproj" />
+  </ItemGroup>
+
 </Project>

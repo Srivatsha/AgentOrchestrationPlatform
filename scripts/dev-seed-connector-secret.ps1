@@ -16,7 +16,7 @@
 # user name and one the password. The Broker serves them as the exactly-two-member secret { "username", "password" } for target type Relational (the Runner refuses any other shape):
 #   $env:LAB_SQL_USER = 'demolab_reader'; $env:LAB_SQL_PASSWORD = '<the lab reader password>'
 #   .\scripts\dev-seed-connector-secret.ps1 -TenantId <your tenant id> -TargetType Relational -ScopeName db-read -UserFromEnv LAB_SQL_USER -PasswordFromEnv LAB_SQL_PASSWORD
-# The scope (Relational, db-read) is in registry.AllowedCredentialScopes (migration 0055); an Admin pair must also add the server to the scope's allowed-hosts list before a Draft can be tested.
+# The scope (Relational, db-read) is in registry.AllowedCredentialScopes (migration 0055). No host list exists any more: the login is delivered only to the server of the connection a second person approved (a submitted Draft can be tested before approval).
 #
 # Example (the AP demo lab's ERP API, header X-Api-Key; the key is in demo-lab\.local\demolab.env as DEMOLAB_ERP_API_KEY):
 #   $env:DEMOLAB_ERP_API_KEY = '<the key>'

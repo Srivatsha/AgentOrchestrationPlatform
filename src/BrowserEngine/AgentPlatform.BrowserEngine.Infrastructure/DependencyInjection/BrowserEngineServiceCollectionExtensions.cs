@@ -2,7 +2,7 @@
 // Composition of the Browser engine (build-browser-engine), kept in its own extension method so the Runner's composition file carries a SINGLE line for it
 // (AddBrowserEngine). The engine is composed in the RUNNER only (BE-C53, BE-C55): the Platform API and the Gateway never reference this project. It registers:
 //   * the options (configuration section "BrowserEngine"), the environment (from IHostEnvironment, else the configuration key "environment", else the safe Production) and
-//     the operator's AgentToolkit:AllowedHosts list (the second host list every request must match, E7);
+//     the platform's own endpoints (derived from the host configuration; there are no host lists since owner decision 2026-11-20);
 //   * the Playwright engine (the only place the adapter project is named), the session registry, the capacity limiter, the address classifier (a decorator over the
 //     platform's INetworkAddressClassifier, BE-C07), the host resolver, the session service and the tool runtime;
 //   * the registration check (BE-C27, BE-C46) and a decorator over IConnectorRegistry that REPORTS the connector type "BrowserAutomation" only when the engine is registered,
@@ -49,7 +49,8 @@ public static class BrowserEngineServiceCollectionExtensions
         services.Configure<BrowserEngineOptions>(configuration.GetSection(BrowserEngineOptions.SectionName));
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<BrowserEngineOptions>>().Value);
         services.TryAddSingleton(sp => new BrowserEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production"));
-        services.TryAddSingleton(_ => new BrowserOperatorHosts(configuration.GetSection("AgentToolkit:AllowedHosts").Get<string[]>() ?? Array.Empty<string>()));
+        // Owner decision 2026-11-20: no host lists; the platform's own endpoints come from the host's configuration (the Runner registers the same set for the HTTP engine).
+        services.TryAddSingleton(_ => AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
 
         // The Browser engine is optional per Runner (off by default): its manifest is skipped quietly, not failed, by the startup catalog registration of a Runner that does not run it.
         services.AddSingleton(new OptionalConnectorType(BrowserConstants.ConnectorType));

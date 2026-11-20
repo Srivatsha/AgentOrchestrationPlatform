@@ -303,7 +303,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
             return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
         }
 
-        // Allowed hosts (W12): decided on the FINAL URL's host BEFORE any lease. No policy is a refusal (ListUnavailable), never an allow.
+        // Destination binding (owner decision 2026-11-20, supersedes W12): decided on the FINAL URL's destination BEFORE any lease. No policy is a refusal (Unavailable), never an allow.
         var uri = new Uri(finalUrl);
         var host = CredentialHostNormalizer.FromUrl(uri).Value;
         // WA-F10: every known kind is mapped explicitly; an unknown kind is refused (no credential), never treated as a reachability test.
@@ -317,20 +317,20 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         var decision = host is null || purpose is null
             ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
             : _hostPolicy is null
-                ? CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable)
+                ? CredentialHostDecision.Refuse(CredentialHostRefusal.Unavailable)
                 : await _hostPolicy.EvaluateAsync(
                     new CredentialHostQuery(
                         claim.TenantId, revision.CredentialTargetType, revision.CredentialScopeName, host,
                         string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft,
-                        // WA-F02: SampleRequest and TestRequest never get a credential from an unbound scope, even on an Active revision; only Reachability keeps the legacy no-list behaviour.
-                        purpose!.Value),
+                        // The binding rule reads the revision row: a Draft only after submission, for its own destination only (D1).
+                        purpose!.Value, claim.RevisionId),
                     cancellationToken).ConfigureAwait(false);
         if (!decision.MayDeliver)
         {
-            var mode = decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts" : "HostNotAllowed";
+            const string mode = "HostNotAllowed";
             try
             {
-                await RecordDeliveryAsync(claim, detail, revision, null, false, decision.ReasonCode ?? "HostNotListed", placement, required: true, "Refused", host?.Display, cancellationToken).ConfigureAwait(false);
+                await RecordDeliveryAsync(claim, detail, revision, null, false, decision.ReasonCode ?? "Refused", placement, required: true, "Refused", host?.Display, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -425,7 +425,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
     /// <param name="reason">The fixed reason code of a failed or refused delivery.</param>
     /// <param name="placement">The placement label.</param>
     /// <param name="required">True: a failed write throws.</param>
-    /// <param name="hostPolicy">Listed, NoListLegacyAllow or Refused.</param>
+    /// <param name="hostPolicy">Bound or Refused.</param>
     /// <param name="host">The normalised destination, or null.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     private Task RecordDeliveryAsync(Claim claim, ConnectionDetail detail, ConnectionRevisionRecord revision, Guid? leaseId, bool delivered, string? reason, string placement, bool required, string? hostPolicy, string? host, CancellationToken cancellationToken) =>

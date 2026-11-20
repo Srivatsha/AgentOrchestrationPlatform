@@ -38,4 +38,5 @@ public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, Broke
 /// <param name="BaseUrl">The Active revision's base URL (HTTP connections).</param>
 /// <param name="ServerName">The relational details' server of that revision, when it has details (relational connections); otherwise null.</param>
 /// <param name="ServerPort">The relational details' port, when it has details.</param>
-public sealed record RunLeaseConnection(Guid ConnectionId, string? TargetType, string? ScopeName, string BaseUrl, string? ServerName = null, int? ServerPort = null);
+/// <param name="RevisionId">The Active revision id (the credential host policy decides on the revision row).</param>
+public sealed record RunLeaseConnection(Guid ConnectionId, string? TargetType, string? ScopeName, string BaseUrl, string? ServerName = null, int? ServerPort = null, Guid? RevisionId = null);

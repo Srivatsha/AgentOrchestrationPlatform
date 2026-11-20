@@ -28,13 +28,10 @@ using AgentPlatform.BrowserEngine.Application.Sessions;
 using AgentPlatform.BrowserEngine.Domain;
 using AgentPlatform.BrowserEngine.Infrastructure.DependencyInjection;
 using AgentPlatform.BrowserEngine.Infrastructure.Sessions;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.BrowserEngine.Infrastructure.Runtime;
-
-/// <summary>The operator's AgentToolkit:AllowedHosts list, the second list every browser request must match (BE-C05, E7).</summary>
-/// <param name="Hosts">The exact hosts and leading-dot suffixes.</param>
-public sealed record BrowserOperatorHosts(IReadOnlyList<string> Hosts);
 
 /// <summary>Gives the secure-text host gate of a connection revision: the ONE place the interim start-host source is chosen and the place the wizard's credential-host policy adapter plugs in.</summary>
 public interface ISecureTextHostGateProvider
@@ -66,7 +63,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     private readonly IResultArtifactSink _sink;
     private readonly BrowserEngineOptions _options;
     private readonly BrowserEnvironment _environment;
-    private readonly BrowserOperatorHosts _operatorHosts;
+    private readonly PlatformEndpointSet _platformEndpoints;
     private readonly IBrowserSessionAudit _audit;
     private readonly ISecureValueLeaser? _leaser;
     private readonly IConnectorSecretDeliveryAudit? _deliveryAudit;
@@ -84,7 +81,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     /// <param name="sink">Stores a large extract_table result as an artifact.</param>
     /// <param name="options">Operator options.</param>
     /// <param name="environment">The environment.</param>
-    /// <param name="operatorHosts">The operator's allowed hosts.</param>
+    /// <param name="platformEndpoints">The platform's own endpoints, which a page may never reach (derived from the host's configuration).</param>
     /// <param name="audit">The engine audit seam.</param>
     /// <param name="logger">Logger (ids and codes only).</param>
     /// <param name="leaser">Leases the secure value from the Credential Broker; null means secure text is refused.</param>
@@ -93,7 +90,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     /// <param name="gates">The secure-text host gate provider; the start-host provider when null.</param>
     public BrowserToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, IRunAttributionReader attribution, BrowserSessionService sessions, BrowserEngineRegistration registration,
-        IBrowserEvidenceStore evidence, IResultArtifactSink sink, BrowserEngineOptions options, BrowserEnvironment environment, BrowserOperatorHosts operatorHosts,
+        IBrowserEvidenceStore evidence, IResultArtifactSink sink, BrowserEngineOptions options, BrowserEnvironment environment, PlatformEndpointSet platformEndpoints,
         IBrowserSessionAudit audit, ILogger<BrowserToolRuntime> logger, ISecureValueLeaser? leaser = null, IConnectorSecretDeliveryAudit? deliveryAudit = null,
         IBrowserUploadResolver? uploads = null, ISecureTextHostGateProvider? gates = null)
     {
@@ -106,7 +103,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         _sink = sink;
         _options = options;
         _environment = environment;
-        _operatorHosts = operatorHosts;
+        _platformEndpoints = platformEndpoints;
         _audit = audit;
         _logger = logger;
         _leaser = leaser;
@@ -176,7 +173,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
 
         var projectId = await ReadProjectAsync(call, cancellationToken).ConfigureAwait(false);
         var binding = new BrowserSessionBinding(call.TenantId, projectId, call.RunId, connectionId);
-        var policy = new BrowserEgressPolicy(settings.OutboundHosts, _operatorHosts.Hosts, _options.EffectiveAllowedPorts(), _environment.AllowsPlainHttp);
+        var policy = new BrowserEgressPolicy(_options.EffectiveAllowedPorts(), _environment.AllowsPlainHttp, FixedDestinationProtections.IsDevelopment(_environment.Name), _platformEndpoints);
         var audit = new BrowserAuditContext(call.TenantId, projectId, call.RunId, call.NodeId, connectionId, revision.RevisionId);
 
         if (bound.Open is { } open)

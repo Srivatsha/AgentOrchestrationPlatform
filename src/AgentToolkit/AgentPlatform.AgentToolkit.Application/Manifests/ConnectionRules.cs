@@ -1,6 +1,6 @@
 // File: ConnectionRules.cs
 // Pure rules for connections and definition-backed tools (build-connector-framework, D4, D5):
-//   * BaseUrlRule: C21, the base URL of a connection revision (scheme, userinfo, query, fragment, port, IP literal, allow-list).
+//   * BaseUrlRule: C21, the base URL of a connection revision (scheme, userinfo, query, fragment and the fixed destination protections; no host or port list).
 //   * ConnectionParameterEvaluator: C22, parameter values checked against the definition's connection-parameters schema (a small,
 //     offline subset of JSON Schema; no reference is ever followed) and against the secret rules of C9.
 //   * CredentialPointerRule: C23, the credential target type and scope name shape.
@@ -12,14 +12,18 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.CredentialHosts.Domain;
 
 namespace AgentPlatform.AgentToolkit.Application.Manifests;
 
-/// <summary>The platform settings the base URL rule reads (Connectors:AllowInsecureHttp, Connectors:AllowedPorts, the host allow-list).</summary>
+/// <summary>
+/// What the base URL rule reads (owner decision 2026-11-20): whether plain http is tolerated, whether the host environment is exactly Development (loopback is allowed only there) and the
+/// platform's own endpoints. There is NO host list and NO port list: network egress is the enterprise network's job, and a credential goes only to the destination of an approved connection.
+/// </summary>
 /// <param name="AllowInsecureHttp">True to allow http (only in Development and Test; default false).</param>
-/// <param name="AllowedPorts">Allowed ports (default 443, plus 80 when http is allowed).</param>
-/// <param name="IsHostAllowed">True when the host is on the platform allow-list (AgentToolkit:AllowedHosts).</param>
-public sealed record BaseUrlPolicy(bool AllowInsecureHttp, IReadOnlySet<int> AllowedPorts, Func<string, bool> IsHostAllowed)
+/// <param name="IsDevelopment">True when the host environment name is exactly Development (from IHostEnvironment, never a setting): loopback targets are then allowed.</param>
+/// <param name="PlatformEndpoints">The platform's own endpoints (derived from the platform's configuration), which are never a valid target.</param>
+public sealed record BaseUrlPolicy(bool AllowInsecureHttp, bool IsDevelopment, PlatformEndpointSet PlatformEndpoints)
 {
     /// <summary>True only for Development and Test, the two environments where configuration may enable plain http (CC-F11: a staging or custom-named environment must not send a credential over http).</summary>
     /// <param name="environmentName">The host environment name.</param>
@@ -29,7 +33,7 @@ public sealed record BaseUrlPolicy(bool AllowInsecureHttp, IReadOnlySet<int> All
         || string.Equals(environmentName, "Test", StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>Validates a connection revision's base URL (C21). No DNS lookup and no network access: shape and allow-list only.</summary>
+/// <summary>Validates a connection revision's base URL (C21). No DNS lookup and no network access: shape and the fixed protections only.</summary>
 public static class BaseUrlRule
 {
     /// <summary>Checks a base URL.</summary>
@@ -41,7 +45,7 @@ public static class BaseUrlRule
     /// 1. Length at most 2,048; must parse as an absolute URI.
     /// 2. Scheme https, or http only when the platform allows it.
     /// 3. No userinfo, query or fragment.
-    /// 4. Port in the allowed list; host not an IP literal in a private or reserved range; host on the allow-list.
+    /// 4. The destination passes the fixed protections (<see cref="CheckDestination"/>): no metadata or link-local address, loopback only in Development, never the platform's own endpoint.
     /// </remarks>
     public static (string Code, string Message)? Check(string baseUrl, BaseUrlPolicy policy)
     {
@@ -80,50 +84,31 @@ public static class BaseUrlRule
             return ("BASE_URL_FRAGMENT", "The base URL must not carry a fragment.");
         }
 
-        if (!policy.AllowedPorts.Contains(uri.Port))
-        {
-            return ("BASE_URL_PORT", "The base URL's port is not allowed on this platform.");
-        }
+        return CheckDestination(uri, policy);
+    }
 
+    /// <summary>Applies the fixed protections to the destination of an absolute URL (shared with the import-by-URL rule).</summary>
+    /// <param name="uri">The parsed absolute URL.</param>
+    /// <param name="policy">The platform policy.</param>
+    /// <returns>A stable code and fixed text, or null when acceptable.</returns>
+    /// <remarks>
+    /// Steps: an IP literal or a host name is judged by <see cref="FixedDestinationProtections.CheckHostName"/> (metadata and link-local always refused, loopback refused outside Development);
+    /// the platform's own endpoints (host and port) are refused whatever the host is. Private and intranet addresses and single-label names are allowed.
+    /// </remarks>
+    public static (string Code, string Message)? CheckDestination(Uri uri, BaseUrlPolicy policy)
+    {
         var host = uri.Host.Trim('[', ']');
-        if (IPAddress.TryParse(host, out var address) && IsPrivateOrReserved(address))
+        if (FixedDestinationProtections.CheckHostName(host, policy.IsDevelopment) is not null)
         {
-            return ("BASE_URL_PRIVATE_ADDRESS", "The base URL must not point at a private or reserved address.");
+            return ("BASE_URL_PRIVATE_ADDRESS", "The base URL must not point at a metadata, link-local or loopback address.");
         }
 
-        if (!policy.IsHostAllowed(uri.Host))
+        if (policy.PlatformEndpoints.IsPlatformEndpoint(host, uri.Port))
         {
-            return ("BASE_URL_HOST_NOT_ALLOWED", "The base URL's host is not on this platform's allow-list.");
+            return ("BASE_URL_PLATFORM_ENDPOINT", "The base URL must not point at one of this platform's own endpoints.");
         }
 
         return null;
-    }
-
-    /// <summary>True for loopback, unspecified, link-local, private, carrier-grade NAT, multicast, documentation and unique-local addresses.</summary>
-    /// <param name="address">The literal address.</param>
-    /// <returns>True when the address must never be a connection target.</returns>
-    public static bool IsPrivateOrReserved(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
-        if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))
-        {
-            return true;
-        }
-
-        var b = address.GetAddressBytes();
-        if (b.Length == 4)
-        {
-            return b[0] == 10 || b[0] == 127 || b[0] == 0 || b[0] >= 224
-                || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254)
-                || (b[0] == 100 && b[1] is >= 64 and <= 127) || (b[0] == 192 && b[1] == 0 && b[2] is 0 or 2) || (b[0] == 198 && b[1] is 18 or 19)
-                || (b[0] == 198 && b[1] == 51 && b[2] == 100) || (b[0] == 203 && b[1] == 0 && b[2] == 113);
-        }
-
-        return (b[0] & 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) || b[0] == 0xFF;
     }
 }
 

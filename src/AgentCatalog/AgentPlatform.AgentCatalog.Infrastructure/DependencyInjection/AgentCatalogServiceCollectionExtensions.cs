@@ -13,6 +13,8 @@ using AgentPlatform.AgentToolkit.Application.Manifests;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentCatalog.Infrastructure.DependencyInjection;
 
@@ -69,7 +71,7 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddSingleton<ConnectorManifestValidator>();
         // build-connection-wizard part B (W38): the manifest validator picks the relational validators for a Relational definition. Pure: no SqlServer adapter, no SQL driver, the Platform API never connects (R40).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator>(sp => new AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator(sp.GetRequiredService<ConnectorManifestValidator>()));
-        services.AddSingleton(BuildBaseUrlPolicy(configuration));
+        services.AddSingleton(sp => BuildBaseUrlPolicy(configuration, HostEnvironmentName(sp, configuration), sp.GetService<ILoggerFactory>()?.CreateLogger("AgentCatalog")));
         // WA-F11: one in-memory per-user window for every file import route (10 per 10 minutes, like import by URL).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.ImportRateLimiter>();
         services.AddScoped<IConnectorDefinitionService, ConnectorDefinitionService>();
@@ -82,7 +84,7 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SqlServerConnectionTypeRegistration>();
         // build-email-intake: the Mailbox type (IMAP over TLS, Graph off by default); "coming soon" until a Runner registers the Mailbox engine (EI-C01).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.MailboxConnectionTypeRegistration>();
-        services.AddSingleton(sp => new AgentPlatform.RelationalEngine.Domain.DatabaseTargetPolicy(BuildRelationalOptions(configuration), Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Production"));
+        services.AddSingleton(sp => new AgentPlatform.RelationalEngine.Domain.DatabaseTargetPolicy(BuildRelationalOptions(configuration), HostEnvironmentName(sp, configuration)));
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.RelationalDetailsChecker>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalDetailsStore>(_ => new SqlRelationalDetailsStore(connectionString));
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalJobStore>(_ => new SqlRelationalJobStore(connectionString));
@@ -98,40 +100,41 @@ public static class AgentCatalogServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>Reads the operator's relational target settings (RelationalEngine:AllowedServers, AllowedPorts, PlatformEndpoints) for the details check; the Runner decides again at connect time.</summary>
+    /// <summary>The host environment name (IHostEnvironment, else the configuration key "environment", else Production): never a process variable read here.</summary>
+    /// <param name="sp">The service provider.</param>
     /// <param name="configuration">The host configuration.</param>
-    /// <returns>The options (only the lists the policy reads).</returns>
+    /// <returns>The name.</returns>
+    private static string HostEnvironmentName(IServiceProvider sp, IConfiguration configuration) =>
+        sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production";
+
+    /// <summary>Reads the relational options the details check needs (RelationalEngine:PlatformEndpoints and the platform database servers of ConnectionStrings); the Runner decides again at connect time.</summary>
+    /// <param name="configuration">The host configuration.</param>
+    /// <returns>The options (only the platform endpoints and the cost limit the policy reads).</returns>
+    /// <remarks>Steps: bind the section; add the database servers of every connection string to PlatformEndpoints so the platform's own database is never a valid target. The retired AllowedServers and AllowedPorts keys are ignored (and logged once by the Runner).</remarks>
     internal static AgentPlatform.RelationalEngine.Domain.RelationalEngineOptions BuildRelationalOptions(IConfiguration configuration)
     {
         var options = new AgentPlatform.RelationalEngine.Domain.RelationalEngineOptions();
         configuration.GetSection(AgentPlatform.RelationalEngine.Domain.RelationalEngineOptions.SectionName).Bind(options);
+        options.PlatformEndpoints = options.PlatformEndpoints
+            .Concat(AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.FromConnectionStrings(configuration.GetSection("ConnectionStrings").GetChildren().Select(c => c.Value)))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return options;
     }
 
-    /// <summary>Builds the base URL policy (C21) from configuration: Connectors:AllowInsecureHttp (default false, only in Development and Test),
-    /// Connectors:AllowedPorts (default 443, plus 80 when http is allowed) and the platform host allow-list AgentToolkit:AllowedHosts.</summary>
+    /// <summary>Builds the base URL policy (C21): Connectors:AllowInsecureHttp (default false, only in Development and Test), loopback only in Development, and the platform's own endpoints. No host or port list.</summary>
     /// <param name="configuration">The host configuration.</param>
+    /// <param name="environmentName">The host environment name.</param>
+    /// <param name="logger">Receives the one-time notice for retired keys; may be null.</param>
     /// <returns>The policy.</returns>
-    /// <remarks>
-    /// Steps:
-    /// 1. Read the flag; force it false in every environment except Development and Test (CC-F11).
-    /// 2. Read the allowed ports, defaulting to 443 (and 80 when http is allowed).
-    /// 3. Match hosts the way the outbound policy does: exact name, or a leading-dot entry as a subdomain suffix, case-insensitive.
-    /// </remarks>
-    internal static BaseUrlPolicy BuildBaseUrlPolicy(IConfiguration configuration)
+    /// <remarks>Steps: read the flag and force it false outside Development and Test (CC-F11); derive the platform endpoints from the host configuration; log retired keys once by name.</remarks>
+    internal static BaseUrlPolicy BuildBaseUrlPolicy(IConfiguration configuration, string environmentName, ILogger? logger = null)
     {
-        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Production";
-        var allowHttp = configuration.GetValue<bool>("Connectors:AllowInsecureHttp")
-            && BaseUrlPolicy.IsHttpTolerated(environment);
-        var ports = configuration.GetSection("Connectors:AllowedPorts").Get<int[]>() is { Length: > 0 } configured
-            ? configured.ToHashSet()
-            : (allowHttp ? new HashSet<int> { 443, 80 } : new HashSet<int> { 443 });
-        var hosts = configuration.GetSection("AgentToolkit:AllowedHosts").Get<string[]>() ?? Array.Empty<string>();
-        return new BaseUrlPolicy(
-            allowHttp,
-            ports,
-            host => hosts.Any(entry => entry.StartsWith('.')
-                ? host.EndsWith(entry, StringComparison.OrdinalIgnoreCase)
-                : string.Equals(entry, host, StringComparison.OrdinalIgnoreCase)));
+        foreach (var key in new[] { "AgentToolkit:AllowedHosts", "Connectors:AllowedPorts", "RelationalEngine:AllowedServers", "RelationalEngine:AllowedPorts" }.Where(k => configuration.GetSection(k).Exists()))
+        {
+            logger?.LogWarning("Configuration key {Key} is no longer used: outbound reach is limited by the approved connection's destination and the fixed protections, not by a list.", key);
+        }
+
+        var allowHttp = configuration.GetValue<bool>("Connectors:AllowInsecureHttp") && BaseUrlPolicy.IsHttpTolerated(environmentName);
+        return new BaseUrlPolicy(allowHttp, AgentPlatform.CredentialHosts.Domain.FixedDestinationProtections.IsDevelopment(environmentName), AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
     }
 }

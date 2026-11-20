@@ -360,7 +360,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
     /// <param name="started">The Stopwatch timestamp taken when the call began.</param>
     /// <param name="reason">The reason code, or null.</param>
     /// <param name="lease">The issued lease when there is one (lease id and granted TTL).</param>
-    /// <param name="hostPolicy">The host policy outcome of the decision (Listed, NoListLegacyAllow or a refusal code), or null.</param>
+    /// <param name="hostPolicy">The host policy outcome of the decision (Bound, Unbound or a refusal code), or null.</param>
     /// <returns>The entry.</returns>
     private static BrokerAuditEntry Entry(BrokerAuditKind kind, CredentialRequest request, long started, string? reason, CredentialLease? lease = null, string? hostPolicy = null) => new()
     {

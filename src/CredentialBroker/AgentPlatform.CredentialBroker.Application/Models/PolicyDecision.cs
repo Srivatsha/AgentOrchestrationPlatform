@@ -22,7 +22,7 @@ public sealed record PolicyDecision
     public string ReasonText { get; }
 
     /// <summary>
-    /// build-connection-wizard: the host policy outcome when a host decision was made (Listed, NoListLegacyAllow, or a refusal code such as HostNotListed or NoListDraft);
+    /// build-connection-wizard: the host policy outcome when a host decision was made (Bound, Unbound, or a refusal code such as DestinationMismatch or NotSubmitted);
     /// null when no host decision applied (a legacy request with no connection and no list). Written to the platform audit as the <c>hostPolicy</c> attribute.
     /// </summary>
     public string? HostPolicy { get; }

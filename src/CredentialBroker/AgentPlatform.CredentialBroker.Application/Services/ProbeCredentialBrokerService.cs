@@ -7,10 +7,11 @@
 //   - Everything is derived server-side from the claimed row (connectors.ConnectionTests, or connectors.RelationalIntrospectionJobs for a relational job): the tenant must equal the token's
 //     tenant, the row must be Running (claimed, not finished), and the target type, scope name AND DESTINATION HOST come from that row's revision (for a relational job, from the revision's
 //     relational details: server and port). The request carries ONE id (test or job) and nothing else; both or neither is a malformed request (400, audited).
-//   - Host binding: the destination host is put to ICredentialHostPolicy. An ACTIVE revision is granted when its host is on a bound scope's list, or its scope has no list (NoListLegacyAllow,
-//     audited as such; only for a Reachability test). A DRAFT revision is granted ONLY when its host is on a BOUND scope's list (listed hosts were approved by a second person); otherwise
-//     HostNotAllowed. A test row's kind must be one of the three known kinds and its method GET or HEAD. A relational job must be a Test or Introspection job; a Relational scope with NO list delivers to
-//     nobody, Draft or Active (WB-F02: relational logins are new, there is no legacy behaviour to keep). The lease response carries the normalised server and port the decision was made on
+//   - Host binding (owner decision 2026-11-20; supersedes the allowed-hosts lists): the credential goes only to the destination of the connection REVISION the row belongs to. The revision id, its
+//     status and its destination (relational details, mailbox details or base URL) are read from rows; ICredentialHostPolicy applies the binding rule. An ACTIVE revision is granted for its own
+//     destination only. A DRAFT revision is granted only when it has an open submission, for its own destination, and while no Active revision of the tenant binds the same scope to a different
+//     destination (D1); otherwise HostNotAllowed with the stable refusal code. A test row's kind must be one of the three known kinds and its method GET or HEAD. A relational job must be a Test or
+//     Introspection job. The lease response carries the normalised server and port the decision was made on
 //     (ApprovedServer / ApprovedPort, WB-F01(b)) so the Runner can compare them with its own read before it dials.
 //   - ONE denial for an unknown, foreign, unclaimed, finished or scope-less test or job (ProbeNotAvailable): no oracle for another tenant's ids.
 //   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease and issues nothing. A denial's
@@ -125,7 +126,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         // 1b. Host binding (W8, W31): the destination is the row's own revision (never the request).
         var decision = subject.Host is null
             ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
-            : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenant.Value, subject.Scope.TargetType, subject.Scope.ScopeName, subject.Host, subject.RevisionState, subject.Purpose), CancellationToken.None).ConfigureAwait(false);
+            : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenant.Value, subject.Scope.TargetType, subject.Scope.ScopeName, subject.Host, subject.RevisionState, subject.Purpose, subject.RevisionId), CancellationToken.None).ConfigureAwait(false);
         if (!decision.MayDeliver)
         {
             throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, subject.Scope, subject.RevisionState, decision.ReasonCode ?? "Refused").ConfigureAwait(false);
@@ -271,7 +272,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <summary>What step 1 resolves for either owner: the scope, the revision state, the destination, the purpose and which id owns the lease.</summary>
     private sealed record ProbeSubject(
         CredentialScope Scope, CredentialRevisionState RevisionState, CredentialHost? Host, CredentialHostPurpose Purpose, Guid? ConnectionTestId, Guid? RelationalJobId,
-        Guid? IntakeCycleId = null, Guid? MailboxJobId = null)
+        Guid? IntakeCycleId = null, Guid? MailboxJobId = null, Guid? RevisionId = null)
     {
         /// <summary>The owning id (for log lines).</summary>
         public Guid OwnerId => IntakeCycleId ?? MailboxJobId ?? RelationalJobId ?? ConnectionTestId ?? Guid.Empty;
@@ -325,7 +326,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             throw await DenyAsync(request, started, CredentialDenyReason.HostNotAllowed, scope, revisionState, "TestNotPermitted").ConfigureAwait(false);
         }
 
-        return new ProbeSubject(scope, revisionState, host, purpose.Value, testId, null);
+        return new ProbeSubject(scope, revisionState, host, purpose.Value, testId, null, RevisionId: test.RevisionId);
     }
 
     /// <summary>Resolves a claimed relational job (W31).</summary>
@@ -356,7 +357,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         var revisionState = string.Equals(job.RevisionStatus, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
         var host = CredentialHostNormalizer.FromServer(job.ServerName, job.ServerPort.Value).Value;
         var purpose = job.JobKind == "Introspection" ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest;
-        return new ProbeSubject(scope, revisionState, host, purpose, null, jobId);
+        return new ProbeSubject(scope, revisionState, host, purpose, null, jobId, RevisionId: job.RevisionId);
     }
 
     /// <summary>Resolves an email intake cycle or mailbox job (build-email-intake EI-C05): every fact comes from rows the Broker reads itself.</summary>
@@ -398,7 +399,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             "graph" => CredentialHostNormalizer.FromServer("graph.microsoft.com", 443).Value,
             _ => null,
         };
-        return new ProbeSubject(scope, revisionState, host, CredentialHostPurpose.MailboxIntake, null, null, isJob ? null : ownerId, isJob ? ownerId : null);
+        return new ProbeSubject(scope, revisionState, host, CredentialHostPurpose.MailboxIntake, null, null, isJob ? null : ownerId, isJob ? ownerId : null, row.RevisionId);
     }
 
     /// <summary>Audits a denial (best effort) and builds the exception to throw.</summary>
@@ -425,7 +426,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="lease">The issued lease when there is one.</param>
     /// <param name="requestedTtl">The TTL applied.</param>
     /// <param name="revisionState">Draft or Active (host decisions only).</param>
-    /// <param name="hostPolicy">Listed, NoListLegacyAllow or the refusal code (host decisions only).</param>
+    /// <param name="hostPolicy">Bound or the refusal code (host decisions only).</param>
     /// <returns>The entry.</returns>
     private static BrokerAuditEntry Entry(BrokerAuditKind kind, ProbeRequest request, long started, string? reason, CredentialScope? scope, CredentialLease? lease = null, TimeSpan? requestedTtl = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null) => new()
     {

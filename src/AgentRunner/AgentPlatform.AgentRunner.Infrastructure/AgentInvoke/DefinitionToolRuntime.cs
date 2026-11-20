@@ -125,7 +125,7 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="logger">Logger (ids, host, counts, codes).</param>
     /// <param name="audit">Records every secret delivery (and refusal) in the platform audit. When absent no credential is ever delivered: a tool whose connector needs one is refused (no secret reaches a connector without a record).</param>
     /// <param name="relational">The Relational engine runtime (build-data-engine-relational); null when this host does not compose it.</param>
-    /// <param name="hostPolicy">The allowed-hosts policy (build-connection-wizard W10). When absent, a call that needs a credential is refused (CREDENTIAL_HOST_NOT_ALLOWED): a credential is never sent without a host decision.</param>
+    /// <param name="hostPolicy">The destination binding rule (owner decision 2026-11-20; supersedes build-connection-wizard W10). When absent, a call that needs a credential is refused (CREDENTIAL_HOST_NOT_ALLOWED): a credential is never sent without a host decision.</param>
     /// <param name="browser">The Browser engine runtime (build-browser-engine); null when this host does not compose it.</param>
     public DefinitionToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, ConnectorManifestValidator validator, IConnectorRegistry registry,
@@ -290,16 +290,16 @@ public sealed partial class DefinitionToolRuntime
                 return DefinitionToolOutcome.Refuse(CredentialAuditFailed, "No audit record can be written for this credential, so nothing was run.");
             }
 
-            // Allowed hosts (build-connection-wizard W10): decided on the FINAL request URL, after argument validation and URL assembly, BEFORE any session or lease is opened.
+            // Destination binding (owner decision 2026-11-20): decided on the FINAL request URL, after argument validation and URL assembly, BEFORE any session or lease is opened.
             // A refusal sends nothing and requests no credential; the withheld credential is audited. The same guard decides again for every page (C33) inside the engine.
             var guardedUri = new Uri(built.Url!);
-            hostGuard = _hostPolicy is null ? null : new CredentialHostGuard(_hostPolicy, call.TenantId, tool.CredentialTargetType!, tool.CredentialScopeName!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall);
+            hostGuard = _hostPolicy is null ? null : new CredentialHostGuard(_hostPolicy, call.TenantId, tool.CredentialTargetType!, tool.CredentialScopeName!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall, revision.RevisionId);
             var (decidedHost, decision) = hostGuard is null
-                ? (null, CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable))
+                ? (null, CredentialHostDecision.Refuse(CredentialHostRefusal.Unavailable))
                 : await hostGuard.DecideAsync(guardedUri, cancellationToken).ConfigureAwait(false);
             if (!decision.MayDeliver)
             {
-                await RecordDeliveryAsync(call, connectorLabel, scopeLabel, null, false, decision.ReasonCode ?? "HostNotListed", auth.PlacementIn ?? auth.Type, false, cancellationToken, "Refused", decidedHost?.Display).ConfigureAwait(false);
+                await RecordDeliveryAsync(call, connectorLabel, scopeLabel, null, false, decision.ReasonCode ?? "Refused", auth.PlacementIn ?? auth.Type, false, cancellationToken, "Refused", decidedHost?.Display).ConfigureAwait(false);
                 _logger.LogWarning("Node {NodeId}: the credential of definition tool {ToolName} is not allowed to go to its host ({Reason}); nothing was sent.", call.NodeId, tool.ToolName, decision.ReasonCode);
                 return DefinitionToolOutcome.Refuse(DefinitionRunCodes.CredentialHostNotAllowed, "This tool's credential is not allowed to be sent to the connection's host, so nothing was run.");
             }
@@ -405,7 +405,7 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="auth">The manifest's auth block.</param>
     /// <param name="connectorLabel">The audit label of the connector.</param>
     /// <param name="scopeLabel">The credential scope name.</param>
-    /// <param name="hostPolicy">The allowed-hosts outcome of the call (Listed or NoListLegacyAllow), recorded with the delivery.</param>
+    /// <param name="hostPolicy">The destination binding outcome of the call (Bound or UnbouacyAllow), recorded with the delivery.</param>
     /// <param name="host">The normalised destination the decision was made for, recorded with the delivery.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The credential, or the outcome that refuses the call.</returns>
@@ -465,7 +465,7 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="placement">The placement label.</param>
     /// <param name="required">True when a failed write must throw.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <param name="hostPolicy">The allowed-hosts outcome (Listed, NoListLegacyAllow or Refused), or null.</param>
+    /// <param name="hostPolicy">The allowed-hosts outcome (Bound or Refused), or null.</param>
     /// <param name="host">The normalised destination, or null.</param>
     private Task RecordDeliveryAsync(DefinitionToolCall call, string connectorLabel, string scopeLabel, Guid? leaseId, bool delivered, string? reason, string? placement, bool required, CancellationToken cancellationToken, string? hostPolicy = null, string? host = null) =>
         _audit is null

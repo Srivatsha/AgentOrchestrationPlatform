@@ -134,7 +134,7 @@ public sealed class RelationalWizardService : IRelationalWizardService
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Log (ids only, C17).</param>
     /// <param name="audit">Writes the platform audit records of job requests; null (a host without the platform audit) refuses job requests (fail closed).</param>
-    /// <param name="hostPolicy">The allowed-hosts policy, used only to word a refused login (the job view's HostDecision); null leaves HostDecision unset.</param>
+    /// <param name="hostPolicy">The destination binding rule, used only to word a refused login (the job view's HostDecision); null leaves HostDecision unset.</param>
     public RelationalWizardService(IRelationalDetailsStore details, IRelationalJobStore jobs, RelationalDetailsChecker checker, CatalogCallerGuard guard, ILogger<RelationalWizardService> logger, IRelationalWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null)
     {
         _hostPolicy = hostPolicy;
@@ -234,12 +234,12 @@ public sealed class RelationalWizardService : IRelationalWizardService
             : view;
     }
 
-    /// <summary>Words a refused login: asks the allowed-hosts policy about the job's own scope, revision state and server (the same question the Runner and the Broker answer).</summary>
+    /// <summary>Words a refused login: asks the destination binding rule about the job's own revision and server (the same question the Runner and the Broker answer).</summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="row">The finished job.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>Listed, NotListed, NoAllowedHosts or Unknown.</returns>
-    /// <remarks>Steps: read the revision pointer (status, scope) and the details (server, port) in the caller's tenant; normalise the server; ask the policy with the job kind's purpose; map Allow to Listed, an unbound scope (NoListDraft or NoListNotPermitted) to NoAllowedHosts, HostNotListed to NotListed, anything unreadable to Unknown. No value is logged.</remarks>
+    /// <returns>Listed (the login is bound to this server), NotListed (the rule refused: not submitted, or bound elsewhere) or Unknown.</returns>
+    /// <remarks>Steps: read the revision pointer (status, scope) and the details (server, port) in the caller's tenant; normalise the server; ask the policy with the job kind's purpose; map Allow to Listed, a binding refusal (NotSubmitted, DestinationMismatch, ScopeBoundElsewhere) to NotListed, anything unreadable to Unknown. No value is logged.</remarks>
     private async Task<string> HostDecisionAsync(Guid tenantId, RelationalJobRow row, CancellationToken cancellationToken)
     {
         if (_hostPolicy is null)
@@ -261,11 +261,10 @@ public sealed class RelationalWizardService : IRelationalWizardService
                 new CredentialHostQuery(
                     tenantId, CredentialHostNormalizer.RelationalTargetType, pointer.ScopeName, host,
                     string.Equals(pointer.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft,
-                    row.Kind == RelationalJobKinds.Introspection ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest),
+                    row.Kind == RelationalJobKinds.Introspection ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest, row.RevisionId),
                 cancellationToken).ConfigureAwait(false);
             return decision.MayDeliver ? "Listed"
-                : decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts"
-                : decision.Refusal == CredentialHostRefusal.HostNotListed ? "NotListed"
+                : decision.Refusal is CredentialHostRefusal.NotSubmitted or CredentialHostRefusal.DestinationMismatch or CredentialHostRefusal.ScopeBoundElsewhere ? "NotListed"
                 : "Unknown";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

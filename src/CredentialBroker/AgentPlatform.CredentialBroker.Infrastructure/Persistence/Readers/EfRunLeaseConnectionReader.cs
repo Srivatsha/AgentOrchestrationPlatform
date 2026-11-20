@@ -37,6 +37,8 @@ public sealed class EfRunLeaseConnectionReader : IRunLeaseConnectionReader
         public string? ServerName { get; set; }
 
         public int? ServerPort { get; set; }
+
+        public Guid? RevisionId { get; set; }
     }
 
     /// <inheritdoc/>
@@ -45,12 +47,12 @@ public sealed class EfRunLeaseConnectionReader : IRunLeaseConnectionReader
     {
         var rows = await _db.Database.SqlQuery<Row>($@"
 SELECT c.ConnectionId AS ConnectionId, r.CredentialTargetType AS TargetType, r.CredentialScopeName AS ScopeName, r.BaseUrl AS BaseUrl,
-       d.ServerName AS ServerName, d.Port AS ServerPort
+       d.ServerName AS ServerName, d.Port AS ServerPort, r.RevisionId AS RevisionId
 FROM connectors.Connections c
 JOIN connectors.ConnectionRevisions r ON r.ConnectionId = c.ConnectionId AND r.RevisionId = c.ActiveRevisionId AND r.Status = N'Active'
 LEFT JOIN connectors.RelationalConnectionDetails d ON d.TenantId = c.TenantId AND d.ConnectionId = c.ConnectionId AND d.RevisionId = r.RevisionId
 WHERE c.TenantId = {tenantId} AND c.ConnectionId = {connectionId} AND c.ArchivedAt IS NULL").ToListAsync().ConfigureAwait(false);
         var row = rows.FirstOrDefault();
-        return row is null ? null : new RunLeaseConnection(row.ConnectionId, row.TargetType, row.ScopeName, row.BaseUrl, row.ServerName, row.ServerPort);
+        return row is null ? null : new RunLeaseConnection(row.ConnectionId, row.TargetType, row.ScopeName, row.BaseUrl, row.ServerName, row.ServerPort, row.RevisionId);
     }
 }

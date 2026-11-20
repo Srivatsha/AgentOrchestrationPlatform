@@ -1,21 +1,22 @@
 // File: BrowserEgressPolicy.cs
-// The pure per-request outbound decision of a browser session (BE-C05). It is applied by the per-session egress proxy to EVERY CONNECT and EVERY absolute-form
-// request (so every redirect hop, frame, subresource, worker, WebSocket, popup and download is checked), and by the route layer as a second layer (no DNS here).
-// Deny by default; a request is allowed only when ALL of these hold:
+// The pure per-request outbound decision of a browser session (BE-C05), simplified to the FIXED PROTECTIONS (owner decision 2026-11-20; build-destination-simplification): the connection's
+// outbound host list and the operator's AgentToolkit:AllowedHosts list are RETIRED (a host that still carries the key logs once that it is no longer used). It is applied by the per-session
+// egress proxy to EVERY CONNECT and EVERY absolute-form request (so every redirect hop, frame, subresource, worker, WebSocket, popup and download is checked), and by the route layer as a second
+// layer (no DNS here). A request is allowed only when ALL of these hold:
 //   * the scheme is https or wss; http and ws only when the environment is exactly Development or Test;
 //   * the port is in the engine's allowed ports (default 443);
-//   * the host is a NAME (an IP literal, in any encoding, never matches: BE-C08), and it matches the connection revision's outbound host list AND the operator's
-//     AgentToolkit:AllowedHosts list. An entry is an exact host or a leading-dot suffix (.example.com matches any subdomain, not the bare domain); a wildcard
-//     entry (anything holding a star) never matches. An empty list refuses everything.
-// Refusals carry a fixed reason code only; nothing here sees a path, a query or a header.
+//   * the host normalises (IP shorthand and IDNA are refused, BE-C08), is not a cloud metadata or link-local name or literal, is a loopback name or literal only in Development, and is not one of
+//     the platform's own endpoints. Private and intranet names and addresses are allowed; the proxy judges every RESOLVED address again at connect time (DNS rebinding).
+// The secure-text rule (a secret is typed only on the connection's own start origin) is separate and unchanged. Refusals carry a fixed reason code only; nothing here sees a path, a query or a header.
 
 using System.Net;
+using AgentPlatform.CredentialHosts.Domain;
 
 namespace AgentPlatform.BrowserEngine.Application.Policy;
 
 /// <summary>The outcome of one egress decision.</summary>
 /// <param name="Allowed">True when the request may go out.</param>
-/// <param name="Reason">A fixed reason code when refused (SCHEME, PORT, HOST_INVALID, IP_LITERAL, HOST_NOT_ALLOWED), else null.</param>
+/// <param name="Reason">A fixed reason code when refused (SCHEME, PORT, HOST_INVALID, IP_LITERAL, HOST_NOT_ALLOWED, PLATFORM_ENDPOINT), else null.</param>
 /// <param name="Host">The normalised host (a name, or the canonical address text) used for coalesced logs; empty when invalid.</param>
 public sealed record BrowserEgressDecision(bool Allowed, string? Reason, string Host)
 {
@@ -34,22 +35,22 @@ public sealed record BrowserEgressDecision(bool Allowed, string? Reason, string 
 /// <summary>The outbound decision of one session.</summary>
 public sealed class BrowserEgressPolicy
 {
-    private readonly HostList _connectionHosts;
-    private readonly HostList _operatorHosts;
     private readonly HashSet<int> _ports;
     private readonly bool _allowPlainHttp;
+    private readonly bool _isDevelopment;
+    private readonly PlatformEndpointSet _platformEndpoints;
 
     /// <summary>Creates the policy.</summary>
-    /// <param name="connectionHosts">The connection revision's outbound host list.</param>
-    /// <param name="operatorHosts">The operator's AgentToolkit:AllowedHosts list.</param>
     /// <param name="allowedPorts">The destination ports a page may reach.</param>
     /// <param name="allowPlainHttp">True only in Development and Test.</param>
-    public BrowserEgressPolicy(IEnumerable<string> connectionHosts, IEnumerable<string> operatorHosts, IEnumerable<int> allowedPorts, bool allowPlainHttp)
+    /// <param name="isDevelopment">True only when the host environment is exactly Development (loopback is then allowed).</param>
+    /// <param name="platformEndpoints">The platform's own endpoints, which a page may never reach (null means none known).</param>
+    public BrowserEgressPolicy(IEnumerable<int> allowedPorts, bool allowPlainHttp, bool isDevelopment, PlatformEndpointSet? platformEndpoints = null)
     {
-        _connectionHosts = new HostList(connectionHosts);
-        _operatorHosts = new HostList(operatorHosts);
         _ports = new HashSet<int>(allowedPorts);
         _allowPlainHttp = allowPlainHttp;
+        _isDevelopment = isDevelopment;
+        _platformEndpoints = platformEndpoints ?? PlatformEndpointSet.Empty;
     }
 
     /// <summary>True when plain http and ws are allowed by the environment.</summary>
@@ -63,9 +64,10 @@ public sealed class BrowserEgressPolicy
     /// <remarks>
     /// Steps:
     /// 1. Scheme: https and wss always; http and ws only when plain http is allowed; anything else is refused SCHEME.
-    /// 2. Normalise the host (BE-C08): invalid is HOST_INVALID, an address in any encoding is IP_LITERAL.
+    /// 2. Normalise the host (BE-C08): invalid is HOST_INVALID.
     /// 3. Port must be allowed (PORT).
-    /// 4. The host must match BOTH lists (HOST_NOT_ALLOWED).
+    /// 4. An address (in any encoding) must pass the fixed address rules (IP_LITERAL when refused); a name must not be a metadata name, and a loopback name only in Development (HOST_NOT_ALLOWED).
+    /// 5. The platform's own endpoints are refused whatever the host is (PLATFORM_ENDPOINT).
     /// </remarks>
     public BrowserEgressDecision Decide(string scheme, string host, int port)
     {
@@ -82,19 +84,26 @@ public sealed class BrowserEgressPolicy
             return BrowserEgressDecision.Refuse("HOST_INVALID", string.Empty);
         }
 
-        if (normalised.Kind == HostKind.Address)
-        {
-            return BrowserEgressDecision.Refuse("IP_LITERAL", normalised.Text);
-        }
-
         if (!_ports.Contains(port))
         {
             return BrowserEgressDecision.Refuse("PORT", normalised.Text);
         }
 
-        return _connectionHosts.Matches(normalised.Text) && _operatorHosts.Matches(normalised.Text)
-            ? BrowserEgressDecision.Allow(normalised.Text)
-            : BrowserEgressDecision.Refuse("HOST_NOT_ALLOWED", normalised.Text);
+        if (normalised.Kind == HostKind.Address)
+        {
+            if (!IPAddress.TryParse(normalised.Text.Trim('[', ']'), out var literal) || FixedDestinationProtections.CheckAddress(literal, _isDevelopment) is not null)
+            {
+                return BrowserEgressDecision.Refuse("IP_LITERAL", normalised.Text);
+            }
+        }
+        else if (FixedDestinationProtections.CheckHostName(normalised.Text, _isDevelopment) is not null)
+        {
+            return BrowserEgressDecision.Refuse("HOST_NOT_ALLOWED", normalised.Text);
+        }
+
+        return _platformEndpoints.IsPlatformEndpoint(normalised.Text, port)
+            ? BrowserEgressDecision.Refuse("PLATFORM_ENDPOINT", normalised.Text)
+            : BrowserEgressDecision.Allow(normalised.Text);
     }
 
     /// <summary>Decides an absolute URL (the route layer and the pre-checks): the same rules as <see cref="Decide"/>.</summary>
@@ -108,47 +117,5 @@ public sealed class BrowserEgressPolicy
         }
 
         return Decide(parsed.Scheme, parsed.Host.Text, parsed.Port);
-    }
-
-    /// <summary>One host list: exact names and leading-dot suffixes, all normalised; wildcard and address entries are dropped and never match.</summary>
-    private sealed class HostList
-    {
-        private readonly HashSet<string> _exact = new(StringComparer.Ordinal);
-        private readonly List<string> _suffixes = new();
-
-        /// <summary>Builds the list from raw entries.</summary>
-        /// <param name="entries">The raw entries.</param>
-        public HostList(IEnumerable<string> entries)
-        {
-            foreach (var raw in entries)
-            {
-                if (string.IsNullOrWhiteSpace(raw) || raw.Contains('*'))
-                {
-                    continue;
-                }
-
-                var entry = raw.Trim();
-                var suffix = entry.StartsWith('.');
-                var host = BrowserUrlNormaliser.NormaliseHost(suffix ? entry[1..] : entry);
-                if (host.Kind != HostKind.Name)
-                {
-                    continue;
-                }
-
-                if (suffix)
-                {
-                    _suffixes.Add("." + host.Text);
-                }
-                else
-                {
-                    _exact.Add(host.Text);
-                }
-            }
-        }
-
-        /// <summary>Tells whether a normalised name matches an entry.</summary>
-        /// <param name="host">The normalised name.</param>
-        /// <returns>True for an exact entry or a leading-dot suffix.</returns>
-        public bool Matches(string host) => _exact.Contains(host) || _suffixes.Any(s => host.EndsWith(s, StringComparison.Ordinal));
     }
 }

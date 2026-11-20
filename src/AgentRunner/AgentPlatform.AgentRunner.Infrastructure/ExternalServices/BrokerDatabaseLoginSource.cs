@@ -3,13 +3,13 @@
 // ONE IDatabaseLoginSource the Runner composes in every environment except Development with the integrated-security opt-in (W34), and a failure here NEVER falls through to another source (R35).
 // It lives in AgentRunner.Infrastructure because it uses the Runtime Broker client and ServiceCallScope; the RelationalEngine projects stay Broker-free.
 //   * RunCall: ONE lease per call (one connection per call, R37) through POST /credentials with the run id, target type Relational, the pinned tool's scope (C19, request.ScopeName),
-//     the ConnectionId and a TTL of the call deadline (at most 30 s) plus 60 s, which the Broker clamps; never longer than 90 s here. The host decision (allowed hosts of the scope, the details'
-//     server and port, an Active revision) is made BEFORE the lease: no lease is requested for a server the scope does not list. The login is revoked when it is disposed.
+//     the ConnectionId and a TTL of the call deadline (at most 30 s) plus 60 s, which the Broker clamps; never longer than 90 s here. The host decision (the binding rule: the Active revision's own details
+//     server and port) is made BEFORE the lease: no lease is requested for a destination other than the revision's own. The login is revoked when it is disposed.
 //   * ConnectionTest / Introspection: the run-less PROBE lease of the claimed relational job (W31). WB-F01(a): the Runner makes its OWN host decision first, from its own read of the revision
-//     (state, credential scope, server and port through IRelationalLoginTargetReader) and ICredentialHostPolicy, and requests no lease for a server the scope does not list; the Broker then decides on
+//     (state, credential scope, server and port through IRelationalLoginTargetReader) and ICredentialHostPolicy, and requests no lease for a destination other than the revision's own (a Draft only after submission); the Broker then decides on
 //     its own read. WB-F01(b): both the probe lease and the run lease answer with the normalised server and port the Broker approved; the Runner compares that with its own read AND with the server
 //     it is about to dial, refuses LOGIN_HOST_MISMATCH (lease revoked, no login handed out) when any of the three differ, and stamps BoundServer from the Broker's value.
-//   * WB-F02: an unbound Relational scope refuses every purpose (the decision table), so no SQL login leaves the vault for a scope no Admin pair has bound to a list.
+//   * WB-F02 (superseded 2026-11-20): a Relational login is only ever leased for the destination of the connection revision it belongs to (a Draft only after submission, D1).
 //   * WB-F05: disposing a login waits only a short bound for the revoke; the revoke itself keeps its own budget in the background and the lease TTL and the Broker reaper are the backstop.
 //   * Material shape (W29): the lease secret MUST be exactly { "username", "password" }. Any other field, a missing one or an empty value is LOGIN_REFUSED (audit reason SecretShapeInvalid), the
 //     lease is revoked, and the revealed dictionary is cleared at once. The password goes into DatabaseLogin's pinned char buffer; never into a connection string or a log line.
@@ -54,7 +54,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
     /// <summary>Creates the source.</summary>
     /// <param name="leases">The run lease client (POST /credentials, revoke).</param>
     /// <param name="probes">The run-less probe lease client (POST /credentials/probe, revoke).</param>
-    /// <param name="hostPolicy">The allowed-hosts decision (applies to Relational scopes too).</param>
+    /// <param name="hostPolicy">The destination binding rule (the revision's own approved destination only).</param>
     /// <param name="targets">The Runner's own read of a revision's state, credential scope, server and port, for the host decision on job leases (WB-F01(a)).</param>
     /// <param name="audit">The login delivery audit.</param>
     /// <param name="logger">Logs ids and codes only.</param>
@@ -72,7 +72,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
     /// <remarks>
     /// Steps:
     /// 1. Validate the request: server, port and (for a run call) the pinned scope name must be present; the destination must normalise (else LOGIN_REFUSED).
-    /// 2. Decide the allowed-hosts policy BEFORE any lease, for every purpose. A run call decides on the pinned scope and the Active revision. A job (test or discover) re-reads its own revision
+    /// 2. Decide the destination binding rule BEFORE any lease, for every purpose. A run call decides on the pinned scope and the Active revision. A job (test or discover) re-reads its own revision
     ///    (state, target type, scope, server, port) through the target reader (WB-F01(a)); a missing read, a target type other than Relational, a state other than Draft or Active or a server that
     ///    differs from the one the caller is about to dial is refused (LOGIN_HOST_MISMATCH for a changed server), and the decision is asked of the policy for that scope and state. A refusal is
     ///    LOGIN_REFUSED with the audit reason, and no lease is requested.
@@ -155,19 +155,19 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             try
             {
                 decision = await _hostPolicy.EvaluateAsync(
-                    new CredentialHostQuery(request.TenantId, CredentialHostNormalizer.RelationalTargetType, policyScope, host, policyState, policyPurpose),
+                    new CredentialHostQuery(request.TenantId, CredentialHostNormalizer.RelationalTargetType, policyScope, host, policyState, policyPurpose, request.RevisionId),
                     cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogError("Relational login for connection {ConnectionId}: the allowed-hosts decision failed ({FailureType}); no lease was requested.", request.ConnectionId, ex.GetType().Name);
-                decision = CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable);
+                _logger.LogError("Relational login for connection {ConnectionId}: the destination binding decision failed ({FailureType}); no lease was requested.", request.ConnectionId, ex.GetType().Name);
+                decision = CredentialHostDecision.Refuse(CredentialHostRefusal.Unavailable);
             }
 
             hostPolicy = decision.HostPolicy ?? decision.ReasonCode;
             if (!decision.MayDeliver)
             {
-                await RecordQuietlyAsync(request, runId, jobId, scopeName, null, purpose, false, decision.ReasonCode ?? "HostNotListed", hostPolicy, cancellationToken).ConfigureAwait(false);
+                await RecordQuietlyAsync(request, runId, jobId, scopeName, null, purpose, false, decision.ReasonCode ?? "Refused", hostPolicy, cancellationToken).ConfigureAwait(false);
                 return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginRefused);
             }
         }

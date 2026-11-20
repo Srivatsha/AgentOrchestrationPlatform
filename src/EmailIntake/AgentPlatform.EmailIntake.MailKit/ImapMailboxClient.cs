@@ -1,6 +1,6 @@
 // File: ImapMailboxClient.cs
 // The IMAP side of the IMailboxClient seam (threat model 5.4; controls EI-C06, EI-C08, EI-C09, EI-C10, EI-C11, EI-C32), on MailKit (Lite). Connect sequence:
-//   1. MailboxTargetPolicy.CheckServer (operator server and port lists, EI-C07); the caller has already put the host to ICredentialHostPolicy before the lease.
+//   1. MailboxTargetPolicy.CheckServer (fixed protections; no server or port list: retired 2026-11-20); the caller has already put the destination to ICredentialHostPolicy before the lease.
 //   2. DNS is resolved ONCE; EVERY address must pass the shared classifier (a mixed answer is refused as a rebinding signal); a Socket is connected to the first
 //      address under a 30 s budget and handed to MailKit, which therefore never resolves the name again (EI-C06).
 //   3. SslOnConnect (implicit) or StartTls (MANDATORY: MailKit refuses to continue if STARTTLS is not offered); never StartTlsWhenAvailable or Auto. TLS 1.2 or

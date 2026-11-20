@@ -1,7 +1,7 @@
 // File: MailboxCredentialSource.cs
 // The Runner's mailbox credential source for email intake (build-email-intake; threat model 5.3; controls EI-C02, EI-C05, EI-C06, EI-C13, EI-C14). It lives in
 // AgentRunner.Infrastructure because it uses the Runtime Broker client and ServiceCallScope; the EmailIntake projects stay Broker-free.
-//   * Host decision FIRST (EI-C06): for an intake cycle the Active revision's server and port (IMAP) or graph.microsoft.com:443 (Graph) are put to ICredentialHostPolicy
+//   * Host decision FIRST (EI-C06): for an intake cycle the Active revision's server and port (IMAP) or graph.microsoft.com:443 (Graph) are put to ICredentialHostPolicy (the binding rule: the approved destination of the revision only)
 //     with purpose MailboxIntake; a refusal requests NO lease. A mailbox Test/Discover job is decided by the Broker (it reads the job's details snapshot itself).
 //   * ONE run-less lease per cycle (or job) through POST /credentials/probe {intakeCycleId | mailboxJobId}; never cached across cycles.
 //   * Approved destination (EI-R01, as BrokerDatabaseLoginSource WB-F01(b)): the lease names the server and port the Broker's host decision approved; anything but the
@@ -10,7 +10,7 @@
 //   * Material shape (EI-C02): IMAP exactly { "username", "password" }; Graph exactly { "tenantId", "clientId", "clientSecret" }; any other shape (extra, missing or empty
 //     field, a "value" or a connection string) is SECRET_SHAPE_INVALID: the revealed dictionary is cleared and the lease revoked at once.
 //   * Audit (EI-C14): runner.mailbox.credential-delivered is written (Granted) BEFORE the credential is returned; a failed write revokes the lease and returns nothing.
-//     Refusals are audited with Error and a fixed reason (LeaseDenied, LeaseFailed, SecretShapeInvalid, HostNotListed, ListUnavailable, HostInvalid).
+//     Refusals are audited with Error and a fixed reason (LeaseDenied, LeaseFailed, SecretShapeInvalid, or the binding refusal code: DestinationMismatch, RevisionNotUsable, Unavailable, HostInvalid ...).
 //   * Revoke (EI-C13): the returned lease revokes at the Broker when disposed (20 s budget; the Broker TTL and reaper are the backstop). Nothing here logs a value.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
@@ -83,19 +83,19 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
             try
             {
                 decision = await _hostPolicy.EvaluateAsync(
-                    new CredentialHostQuery(request.TenantId, CredentialHostNormalizer.MailboxTargetType, request.Connection.ScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.MailboxIntake),
+                    new CredentialHostQuery(request.TenantId, CredentialHostNormalizer.MailboxTargetType, request.Connection.ScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.MailboxIntake, request.Connection.RevisionId),
                     cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogError("Mailbox credential for intake {IntakeId}: the allowed-hosts decision failed ({FailureType}); no lease was requested.", request.IntakeId, ex.GetType().Name);
-                decision = CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable);
+                _logger.LogError("Mailbox credential for intake {IntakeId}: the destination binding decision failed ({FailureType}); no lease was requested.", request.IntakeId, ex.GetType().Name);
+                decision = CredentialHostDecision.Refuse(CredentialHostRefusal.Unavailable);
             }
 
             hostPolicy = decision.HostPolicy ?? decision.ReasonCode ?? "Refused";
             if (!decision.MayDeliver)
             {
-                await RecordAsync(request, purpose, false, decision.ReasonCode ?? "HostNotListed", hostPolicy, hostText, cancellationToken).ConfigureAwait(false);
+                await RecordAsync(request, purpose, false, decision.ReasonCode ?? "Refused", hostPolicy, hostText, cancellationToken).ConfigureAwait(false);
                 return new IntakeCredentialResult(null, "HOST_NOT_LISTED");
             }
         }

@@ -84,7 +84,7 @@ public sealed record BrokerAuditEntry
     /// <summary>Gets the state of the revision whose host was decided (Draft or Active). Recorded as the <c>revisionState</c> attribute of a probe event.</summary>
     public string? RevisionState { get; init; }
 
-    /// <summary>Gets the host policy outcome (Listed, NoListLegacyAllow, or the refusal code such as HostNotListed). Recorded as the <c>hostPolicy</c> attribute.</summary>
+    /// <summary>Gets the host policy outcome (Bound (the credential goes to the connection's own destination), Unbound (a scope no connection references), or the refusal code such as DestinationMismatch<c>hostPolicy</c> attribute.</summary>
     public string? HostPolicy { get; init; }
 
     /// <summary>Gets the TTL the caller asked for.</summary>

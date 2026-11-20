@@ -10,7 +10,7 @@
 //     again over the locked content, and only then are the version published and the revision activated, atomically. SQL triggers repeat the contributor and author rules.
 //   * Withdraw (connectors.manage): returns a Pending submission to Draft (it narrows; any manager may).
 //   * The read model shows the approver the generated definition (the whole manifest when new, else the diff with methods of added and removed operations), the revision diff, the
-//     credential line "Credential <scope> will be sent to <host:port>: on the allowed list / not on the list / no allowed hosts set (legacy)", the contributors and the two hashes.
+//     credential line "Credential <scope> will be sent to <host:port>: this connection's destination only" (or that another approved connection binds the credential elsewhere), the contributors and the two hashes.
 // Every decision is audited through IConnectionWizardAudit: the Granted record is written FIRST and required (on failure nothing is applied), a refusal is audited Denied with its code,
 // and a change that fails after its Granted record is followed by a best-effort Error record: a crash can over-record, never under-record.
 
@@ -66,7 +66,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
     /// <param name="audit">The platform audit seam; null (a host without it) refuses every action that needs a required record.</param>
-    /// <param name="hostPolicy">The allowed-hosts policy for the credential line; null shows "unknown".</param>
+    /// <param name="hostPolicy">The destination binding rule for the credential line; null shows "unknown".</param>
     /// <param name="relationalChecker">The relational details rules (SQL Server connections); null refuses to submit or approve a relational connection (fail closed).</param>
     public ConnectionApprovalService(
         IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
@@ -349,7 +349,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// 1. Hashes of the CURRENT rows; "changed since submitted" when they differ from the submission's or the submission is Superseded.
     /// 2. The generated definition: the whole manifest when there is no Published version, else per-operation added, removed, changed or unchanged with their methods.
     /// 3. The revision diff against the Active revision (every field when there is none).
-    /// 4. The credential line from the allowed-hosts policy, for what an Active revision would do after approval.
+    /// 4. The credential line from the destination binding rule, for what an Active revision would do after approval.
     /// </remarks>
     private async Task<SubmissionView> BuildViewAsync(Guid tenantId, SubmissionBundle bundle, CancellationToken cancellationToken)
     {
@@ -369,8 +369,11 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     private static string NameOf(SubmissionBundle bundle, Guid userId) =>
         bundle.PersonNames is not null && bundle.PersonNames.TryGetValue(userId, out var name) ? name : "Unknown user";
 
-    /// <summary>The credential line: which host the credential would go to once the revision is Active, and whether the scope's allowed-hosts list permits it.</summary>
-    /// <remarks>Steps: no credential pair is "noCredential"; the host is the relational server, the IMAP server (mailbox; Graph has no customer host to list here), or the base URL's host; the allowed-hosts policy decides the status.</remarks>
+    /// <summary>The credential line: which destination the credential would go to once the revision is Active, and whether another approved connection already binds the same credential elsewhere.</summary>
+    /// <remarks>
+    /// Steps: no credential pair is "noCredential"; the destination is the relational server, the IMAP server (mailbox; Graph is graph.microsoft.com), or the base URL's host; the binding rule decides for the
+    /// Draft (a submitted Draft is "listed" = bound to this destination only; ScopeBoundElsewhere is "notListed" with its own sentence: the credential is already approved for a different destination).
+    /// </remarks>
     private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, RelationalDetailsRecord? relational, CancellationToken cancellationToken, MailboxDetailsRecord? mailbox = null)
     {
         if (revision.CredentialScopeName is null || revision.CredentialTargetType is null)
@@ -381,22 +384,23 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var host = relational is not null
             ? CredentialHostNormalizer.FromServer(relational.Server, relational.Port).Value
             : mailbox is not null
-            ? (mailbox.Server is null ? null : CredentialHostNormalizer.FromServer(mailbox.Server, mailbox.Port).Value)
+            ? (mailbox.Server is null ? CredentialHostNormalizer.FromServer("graph.microsoft.com", 443).Value : CredentialHostNormalizer.FromServer(mailbox.Server, mailbox.Port).Value)
             : Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
         if (host is null)
         {
-            return new CredentialLine(revision.CredentialScopeName, null, "notListed", $"Credential {revision.CredentialScopeName} cannot be matched to a valid host.");
+            return new CredentialLine(revision.CredentialScopeName, null, "notListed", $"Credential {revision.CredentialScopeName} cannot be matched to a valid destination.");
         }
 
         var decision = _hostPolicy is null
             ? null
-            : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.RunCall), cancellationToken).ConfigureAwait(false);
+            : await _hostPolicy.EvaluateAsync(
+                new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, CredentialRevisionState.Draft, CredentialHostPurpose.RunCall, revision.RevisionId), cancellationToken).ConfigureAwait(false);
         var (status, phrase) = decision switch
         {
-            null => ("notListed", "could not be checked against the allowed list"),
-            { Outcome: CredentialHostOutcome.Allow } => ("listed", "on the allowed list"),
-            { Outcome: CredentialHostOutcome.NoListLegacyAllow } => ("noAllowedHosts", "no allowed hosts set (legacy: an Active connection still receives it)"),
-            _ => ("notListed", "not on the allowed list"),
+            null => ("notListed", "the destination could not be checked"),
+            { MayDeliver: true } => ("listed", "this connection's destination only, once you approve it"),
+            { Refusal: CredentialHostRefusal.ScopeBoundElsewhere } => ("notListed", "another approved connection already sends this credential to a different destination; approving this one sends it to each connection's own destination only"),
+            _ => ("notListed", "the destination could not be bound to this connection"),
         };
         return new CredentialLine(revision.CredentialScopeName, host.Display, status, $"Credential {revision.CredentialScopeName} will be sent to {host.Display}: {phrase}.");
     }

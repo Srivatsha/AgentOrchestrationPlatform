@@ -38,8 +38,6 @@ public sealed class CatalogCallerGuard
     /// <summary>Permission code: publish a connector definition version and activate a connection revision (migration 0045).</summary>
     public const string ConnectorsPublish = "connectors.publish";
 
-    /// <summary>Permission code: add, approve and remove the allowed hosts of a credential scope (build-connection-wizard; Admin only; migration 0053).</summary>
-    public const string CredentialHostsManage = "credentials.hosts.manage";
 
     private readonly ITenantContextAccessor _tenant;
     private readonly ICallerContextAccessor _caller;

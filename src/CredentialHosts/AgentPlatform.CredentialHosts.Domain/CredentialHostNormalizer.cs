@@ -1,5 +1,5 @@
 // File: CredentialHostNormalizer.cs
-// The ONE host normaliser (threat model connection-wizard.md section 5.1.2, controls W1 and W2): list entries, URLs (HTTP engine, connection test, browser) and database
+// The ONE host normaliser (owner decision 2026-11-20; supersedes threat model connection-wizard.md section 5.1.2 list entries): URLs (HTTP engine, connection test, browser), mailbox and database
 // servers all go through it, and every comparison afterwards is ordinal on its output. Pure: no I/O, no third-party library (System.Globalization.IdnMapping only).
 //
 // What it refuses, and why (each refusal is a fixed reason code and the input text is NEVER echoed into a message or exception):
@@ -7,7 +7,6 @@
 //                         ('%' refuses IPv6 zone ids; brackets are accepted only around an IPv6 literal in URL or entry form).
 //   HOST_IDNA_FAILED      IDNA (STD3 rules, no unassigned code points) could not convert the host: no fallback to the raw text.
 //   HOST_IP_SHORTHAND     127.1, 0x7f.0.0.1, 2130706433, octal and leading-zero forms: refused, never interpreted (an attacker's alias of a loopback or metadata address).
-//   HOST_WILDCARD_INVALID anything wildcard-shaped other than "*." plus a normalised suffix of at least two labels (never for Relational).
 //   PORT_INVALID          not an integer from 1 to 65535.
 
 using System.Globalization;
@@ -38,7 +37,7 @@ public static class CredentialHostNormalizer
     /// <summary>Target type of a relational (SQL) connection (default port 1433, wildcards never allowed).</summary>
     public const string RelationalTargetType = "Relational";
 
-    /// <summary>Target type of a mailbox connection (build-email-intake: IMAP default port 993; Graph uses 443 entries; wildcards never allowed).</summary>
+    /// <summary>Target type of a mailbox connection (build-email-intake: IMAP default port 993; Graph uses 443 entries).</summary>
     public const string MailboxTargetType = "Mailbox";
 
     /// <summary>Refusal code: the host text is not acceptable.</summary>
@@ -50,8 +49,6 @@ public static class CredentialHostNormalizer
     /// <summary>Refusal code: an IPv4 shorthand or non-canonical form.</summary>
     public const string HostIpShorthand = "HOST_IP_SHORTHAND";
 
-    /// <summary>Refusal code: an invalid or forbidden wildcard.</summary>
-    public const string HostWildcardInvalid = "HOST_WILDCARD_INVALID";
 
     /// <summary>Refusal code: the port is not 1 to 65535.</summary>
     public const string PortInvalid = "PORT_INVALID";
@@ -78,7 +75,7 @@ public static class CredentialHostNormalizer
     /// Steps:
     /// 1. Refuse null, a relative URI, any scheme but http or https, and user information.
     /// 2. Take the host from <see cref="Uri.IdnHost"/> (the Uri class has already turned IPv4 shorthand into a dotted quad) and the port from <see cref="Uri.Port"/>.
-    /// 3. Normalise the host text; a single-label host is accepted only as <c>localhost</c>.
+    /// 3. Normalise the host text; a single-label host (an intranet name) is accepted: the fixed protections decide whether it is reachable.
     /// </remarks>
     public static HostParseResult<CredentialHost> FromUrl(Uri? uri)
     {
@@ -89,7 +86,7 @@ public static class CredentialHostNormalizer
             return Fail<CredentialHost>(HostInvalid);
         }
 
-        return BuildHost(uri.IdnHost.Trim('[', ']'), uri.Port, allowSingleLabel: false);
+        return BuildHost(uri.IdnHost.Trim('[', ']'), uri.Port, allowSingleLabel: true);
     }
 
     /// <summary>Normalises a database server and port.</summary>
@@ -129,125 +126,10 @@ public static class CredentialHostNormalizer
         return BuildHost(hostPart, port, allowSingleLabel: true);
     }
 
-    /// <summary>Normalises a list entry typed by an Admin.</summary>
-    /// <param name="text">The host text with an optional <c>:port</c> (<c>[::1]:9443</c> for IPv6), or <c>*.suffix</c> for a wildcard (HttpApi and Browser only).</param>
-    /// <param name="port">An explicit port from a separate field, or null; it must agree with a port inside the text.</param>
-    /// <param name="targetType">HttpApi, Browser or Relational (decides the default port and whether wildcards are allowed).</param>
-    /// <returns>The normalised pattern, or a reason code.</returns>
-    /// <remarks>
-    /// Steps:
-    /// 1. Refuse an unknown target type. Split a trailing <c>:port</c> off the text (bracketed IPv6 handled; an unbracketed text with two or more colons is an IPv6 literal with no port).
-    /// 2. Resolve the port (text, field, or the target type's default) and range-check it.
-    /// 3. A text containing <c>*</c> must be <c>*.</c> plus a normalised suffix of at least two labels that is not an IP; bare <c>*</c>, <c>*.com</c>, <c>a.*.com</c>, <c>*example.com</c>,
-    ///    <c>**.x.y</c> and any Relational wildcard are refused (HOST_WILDCARD_INVALID).
-    /// 4. Otherwise normalise as a host name or IP literal.
-    /// </remarks>
-    public static HostParseResult<CredentialHostPattern> FromEntry(string? text, int? port, string? targetType)
-    {
-        var defaultPort = DefaultPort(targetType);
-        if (defaultPort is null || string.IsNullOrEmpty(text))
-        {
-            return Fail<CredentialHostPattern>(HostInvalid);
-        }
-
-        string hostText;
-        string? portText = null;
-        if (text[0] == '[')
-        {
-            var close = text.IndexOf(']');
-            if (close < 0)
-            {
-                return Fail<CredentialHostPattern>(HostInvalid);
-            }
-
-            hostText = text[1..close];
-            var rest = text[(close + 1)..];
-            if (rest.Length > 0)
-            {
-                if (rest[0] != ':')
-                {
-                    return Fail<CredentialHostPattern>(HostInvalid);
-                }
-
-                portText = rest[1..];
-            }
-        }
-        else
-        {
-            var colons = text.Count(c => c == ':');
-            if (colons == 1)
-            {
-                var at = text.IndexOf(':');
-                hostText = text[..at];
-                portText = text[(at + 1)..];
-            }
-            else
-            {
-                hostText = text;
-            }
-        }
-
-        int? embedded = null;
-        if (portText is not null)
-        {
-            if (portText.Length is 0 or > 5 || !portText.All(char.IsAsciiDigit) || !int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
-            {
-                return Fail<CredentialHostPattern>(PortInvalid);
-            }
-
-            embedded = parsed;
-        }
-
-        if (embedded is { } e && port is { } p && e != p)
-        {
-            return Fail<CredentialHostPattern>(PortInvalid);
-        }
-
-        var effectivePort = embedded ?? port ?? defaultPort.Value;
-        if (!IsValidPort(effectivePort))
-        {
-            return Fail<CredentialHostPattern>(PortInvalid);
-        }
-
-        if (hostText.Contains('*'))
-        {
-            return BuildWildcard(hostText, effectivePort, targetType!);
-        }
-
-        var host = BuildHost(hostText, effectivePort, allowSingleLabel: string.Equals(targetType, RelationalTargetType, StringComparison.OrdinalIgnoreCase));
-        return host.IsOk
-            ? new HostParseResult<CredentialHostPattern>(new CredentialHostPattern(host.Value!.Name, host.Value.Port, false), null)
-            : Fail<CredentialHostPattern>(host.ReasonCode!);
-    }
-
     /// <summary>True when the port is an integer from 1 to 65535.</summary>
     /// <param name="port">The port.</param>
     /// <returns>True when valid.</returns>
     public static bool IsValidPort(int port) => port is >= 1 and <= 65535;
-
-    /// <summary>Builds a wildcard pattern (<c>*.suffix</c>) or refuses it.</summary>
-    /// <param name="hostText">Text containing a <c>*</c>.</param>
-    /// <param name="port">The effective port.</param>
-    /// <param name="targetType">The target type (Relational never allows a wildcard).</param>
-    /// <returns>The pattern or HOST_WILDCARD_INVALID.</returns>
-    private static HostParseResult<CredentialHostPattern> BuildWildcard(string hostText, int port, string targetType)
-    {
-        if (string.Equals(targetType, RelationalTargetType, StringComparison.OrdinalIgnoreCase) || string.Equals(targetType, MailboxTargetType, StringComparison.OrdinalIgnoreCase)
-            || !hostText.StartsWith("*.", StringComparison.Ordinal)
-            || hostText.IndexOf('*', 1) >= 0)
-        {
-            return Fail<CredentialHostPattern>(HostWildcardInvalid);
-        }
-
-        var suffix = hostText[2..];
-        var parsed = ParseHost(suffix, allowSingleLabel: false, localhostAllowed: false);
-        if (parsed.Name is null || parsed.IsIp || parsed.Name.Split('.').Length < 2 || parsed.Name.Split('.')[^1].All(char.IsAsciiDigit))
-        {
-            return Fail<CredentialHostPattern>(HostWildcardInvalid);
-        }
-
-        return new HostParseResult<CredentialHostPattern>(new CredentialHostPattern("*." + parsed.Name, port, true), null);
-    }
 
     /// <summary>Normalises host text and attaches the port.</summary>
     /// <param name="hostText">The host text.</param>

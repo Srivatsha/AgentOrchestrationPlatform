@@ -167,7 +167,7 @@ public sealed record RevisionChange(string Field, string? Before, string? After)
 /// <summary>The line about the credential the approver reads.</summary>
 /// <param name="Scope">The credential scope name, or null for none.</param>
 /// <param name="Host">The host and port the credential would be sent to.</param>
-/// <param name="HostStatus">listed, notListed, noAllowedHosts (legacy: an Active connection still receives it) or noCredential.</param>
+/// <param name="HostStatus">listed (the credential goes only to this connection's destination), notListed (cannot be bound to this destination, or already approved for a different one) or noCredential.</param>
 /// <param name="Text">The sentence the Console shows.</param>
 public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text);
 

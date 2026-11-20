@@ -1,7 +1,7 @@
 // File: RelationalRunnerAudit.cs
 // The Runner's relational audit (build-connection-wizard part B; connection-wizard.md section 7, controls W29 to W33, W40): the event types and the two writers over the shared platform audit.
 //   * runner.database.login-delivered (category credentials): a relational SQL login was leased and handed to the engine (Granted), or refused (Error with a fixed reason: LeaseDenied,
-//     LeaseFailed, SecretShapeInvalid, HostNotListed, NoListDraft, ListUnavailable, HostInvalid). Typed columns TenantId, RunId, ScopeName, LeaseId; attributes connectionId, purpose
+//     LeaseFailed, SecretShapeInvalid, DestinationMismatch, NotSubmitted, Unavailable, HostInvalid). Typed columns TenantId, RunId, ScopeName, LeaseId; attributes connectionId, purpose
 //     (RunCall, ConnectionTest, Introspection), hostPolicy and relationalJobId. NEVER a user name, a password, a vault path, a key id or the server address.
 //   * relational.* (category relational): the engine's usage and audit actions (query executed/refused/failed, connection tested, introspection completed, login refused, target refused)
 //     through IRelationalUsageRecorder, so these are in the platform audit trail and not only in logs. Ids, counts and codes only (RelationalUsageRecord has no field that can hold a value).
@@ -76,7 +76,7 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
 /// <param name="Purpose">RunCall, ConnectionTest or Introspection.</param>
 /// <param name="Delivered">True when the login was handed to the engine.</param>
 /// <param name="ReasonCode">The fixed refusal reason, or null when delivered.</param>
-/// <param name="HostPolicy">Listed, NoListLegacyAllow, BrokerDecided or the refusal code of the allowed-hosts decision.</param>
+/// <param name="HostPolicy">Bound, Unbound, BrokerDecided or the refusal code of the allowed-hosts decision.</param>
 public sealed record DatabaseLoginDelivery(
     Guid TenantId, Guid? RunId, Guid? RelationalJobId, Guid ConnectionId, string ScopeName, Guid? LeaseId, string Purpose, bool Delivered, string? ReasonCode, string? HostPolicy);
 

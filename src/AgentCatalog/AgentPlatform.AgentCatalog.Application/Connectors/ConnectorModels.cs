@@ -148,7 +148,7 @@ public sealed record ConnectionCreated(Guid ConnectionId, Guid RevisionId);
 /// <param name="HttpStatus">Status code seen, if any.</param>
 /// <param name="ElapsedMs">Elapsed milliseconds.</param>
 /// <param name="Kind">Reachability, TestRequest or SampleRequest (build-connection-wizard).</param>
-/// <param name="CredentialMode">What the Runner did about the credential: NotNeeded, Used, NoScope, HostNotAllowed, NoAllowedHosts or CredentialFailed; null until completed.</param>
+/// <param name="CredentialMode">What the Runner did about the credential: NotNeeded, Used, NoScope, HostNotAllowed, NoAllowedHosts (retired, kept for old rows) or CredentialFailed; null until completed. HostNotAllowed now means the credential was not sent because it goes only to the destination of an approved connection.</param>
 /// <param name="PreviewJson">The bounded type-skeleton preview of the response (never a value), or null.</param>
 /// <param name="ProposalJson">For a SampleRequest: the proposal of an operation (method, path template, parameter names and types, response schema; never a value), or null. Written by the Runner.</param>
 /// <param name="CredentialMessage">The plain-language sentence for a test that ran WITHOUT its credential because the host is not allowed ("This host is not allowed for credential &lt;scope&gt;; ask an Admin to allow it."), or null. Set when a test is read.</param>

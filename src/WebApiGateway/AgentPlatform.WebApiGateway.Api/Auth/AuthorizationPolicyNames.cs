@@ -64,9 +64,6 @@ public static class AuthorizationPolicyNames
     /// <summary>Email intakes: create, edit, delete, start, stop (build-email-intake EI-C39): <c>intake.manage</c>.</summary>
     public const string CanManageIntakes = User + PermissionCodes.IntakeManage;
 
-    /// <summary>Adding, approving and removing the allowed hosts of a credential scope (build-connection-wizard): <c>credentials.hosts.manage</c> (Admin only).</summary>
-    public const string CanManageCredentialHosts = User + PermissionCodes.CredentialHostsManage;
-
     /// <summary>Publishing a connector definition version and activating a connection revision: <c>connectors.publish</c>.</summary>
     public const string CanPublishConnectors = User + PermissionCodes.ConnectorsPublish;
 

@@ -1,9 +1,9 @@
 // File: RelationalEngineServiceCollectionExtensions.cs
 // Composition of the Relational data engine (build-data-engine-relational), kept in its own extension method so each host composition file carries a
 // SINGLE line for it (AddRelationalEngine). It registers:
-//   * the options (configuration section "RelationalEngine"; every value can only LOWER a platform maximum; the server and port allow-lists are deny by default);
+//   * the options (configuration section "RelationalEngine"; every value can only LOWER a platform maximum; the retired server and port lists are ignored and logged once);
 //   * the host environment (from IHostEnvironment, else the configuration key "environment", else the safe value Production) and the target policy built
-//     from the options plus the platform's own database endpoints taken from the ConnectionStrings section (refused whatever the allow-list says, R30);
+//     from the options plus the platform's own database endpoints taken from the ConnectionStrings section (refused always, R30; no allow-list);
 //   * the platform fingerprint source (S1: the real SqlPlatformFingerprintSource over every ConnectionStrings:* value, fail closed when unreadable) handed to the provider;
 //   * the SqlServer provider adapter (the only place the adapter project is named; the driver itself is referenced only by that project);
 //   * the fail-closed read-only validator, the not-configured details reader and the Development integrated-security login source, each with TryAdd so
@@ -35,6 +35,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace AgentPlatform.RelationalEngine.Infrastructure.DependencyInjection;
@@ -62,11 +63,15 @@ public static class RelationalEngineServiceCollectionExtensions
             var configured = sp.GetRequiredService<IOptions<RelationalEngineOptions>>().Value;
             var withPlatformEndpoints = new RelationalEngineOptions
             {
-                AllowedServers = configured.AllowedServers,
-                AllowedPorts = configured.AllowedPorts,
                 PlatformEndpoints = configured.PlatformEndpoints.Concat(PlatformEndpointParser.FromConnectionStrings(configuration)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                 QueryCostLimit = configured.QueryCostLimit,
             };
+            var logger = sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("RelationalEngine");
+            foreach (var key in RelationalEngineOptions.RetiredKeys.Where(k => configuration.GetSection(k).Exists()))
+            {
+                logger?.LogWarning("Configuration key {Key} is no longer used: outbound reach is limited by the approved connection's destination and the fixed protections, not by a list.", key);
+            }
+
             return new DatabaseTargetPolicy(withPlatformEndpoints, sp.GetRequiredService<RelationalEnvironment>().Name);
         });
 
