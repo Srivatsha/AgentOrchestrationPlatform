@@ -205,6 +205,42 @@
     @apply disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink disabled:hover:border-disabled-line;
   }
 
+  /*
+    Native selects: one shared look for every closed `<select>` (filter bars, forms, dialogs), matching
+    .field-input: white fill, control-border edge, same padding and radius, hover edge, flat disabled
+    look; the global focus ring applies as for any control. The chevron is two currentColor gradients
+    (no image file), so it follows the ink token in light and dark. `select:where(...)` has zero extra
+    specificity, so a Tailwind utility on a select (width, text size) still wins. Multi-row lists
+    (multiple or size) keep the native look.
+  */
+  .field-select,
+  select:where(:not([multiple]):not([size])) {
+    @apply rounded-sm border border-control-border bg-surface py-1.5 pl-2.5 pr-8 text-sm text-ink shadow-sm hover:border-ink focus:border-accent;
+    appearance: none;
+    background-repeat: no-repeat;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%;
+    background-size: 5px 5px, 5px 5px;
+  }
+
+  .field-select:disabled,
+  select:where(:not([multiple]):not([size])):disabled {
+    @apply cursor-not-allowed border-dashed border-disabled-line bg-disabled-bg text-disabled-ink hover:border-disabled-line;
+  }
+
+  /* A select that also carries .field-input keeps the chevron gutter that .field-input's padding would remove. */
+  select.field-input {
+    @apply pr-8;
+  }
+
+  /*
+    Filter bar on a list page: a white card matching the table card (surface, 1px line, 8px radius),
+    controls wrapping with a gap. Use on the row that holds the filter fields.
+  */
+  .filter-card {
+    @apply flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3;
+  }
+
   /* A section heading inside a page (the title of a Section card, or a heading between blocks). */
   .section-title {
     @apply font-display text-lg font-semibold text-ink;

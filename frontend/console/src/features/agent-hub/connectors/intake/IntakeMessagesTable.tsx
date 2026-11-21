@@ -40,7 +40,7 @@ export function IntakeMessagesTable({ projectId, intakeId }: { projectId: string
   const load = useHubLoad(() => intakeClient.listMessages(projectId, intakeId, { state: state || undefined, take: 50 }), [intakeClient, projectId, intakeId, state]);
   return (
     <section aria-label="Recent messages" className="flex flex-col gap-2" data-testid="intake-messages">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="filter-card">
         <h4 className="font-display text-base font-semibold text-ink">Recent messages</h4>
         <div>
           <label className="field-label" htmlFor={`msg-state-${intakeId}`}>

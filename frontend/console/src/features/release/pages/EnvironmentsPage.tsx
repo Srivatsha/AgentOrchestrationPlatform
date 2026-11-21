@@ -138,7 +138,7 @@ export function EnvironmentsPage() {
       />
 
       <form aria-label="Environment filters" onSubmit={(e) => e.preventDefault()}>
-        <Toolbar label="Environment filter controls" className="items-end gap-3">
+        <Toolbar label="Environment filter controls" className="filter-card">
         <div>
           <label className="field-label" htmlFor="env-filter-project">
             Project

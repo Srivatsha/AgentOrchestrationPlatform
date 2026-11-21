@@ -58,7 +58,7 @@ export function ConnectionsSection({ onOpen, onAdd, onOpenTools }: { onOpen(conn
         A connection binds a published definition to a real service: a base URL, parameters and the NAME of a credential scope. It is available to every project and is
         used only through tools. Its security settings change only through a revision that a second person activates.
       </ReadOnlyNote>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="filter-card">
         <div>
           <label className="field-label" htmlFor="conn-def-filter">
             Definition

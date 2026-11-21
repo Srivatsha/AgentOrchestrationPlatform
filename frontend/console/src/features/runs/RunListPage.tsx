@@ -98,7 +98,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
       />
 
       <form aria-label="Run filters" onSubmit={(e) => e.preventDefault()}>
-        <Toolbar label="Run filter controls" className="items-end gap-3">
+        <Toolbar label="Run filter controls" className="filter-card">
         <div>
           <label className="field-label" htmlFor="run-filter-status">
             Status
