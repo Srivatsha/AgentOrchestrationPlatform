@@ -36,6 +36,7 @@ description: Tier 10 (owner, urgent UX) — make the Console simple: plain-langu
 - **Part 1 (merged):** theme, left nav, underline tabs and the agent page from the approved mockup (scratchpad agent-editor-mockup-light.html), plus agent rename with the ID unchanged.
 - **Part 2a:** every detail page (tool, connection and wizard copy, workflow, run, project, user) in the agent page's layout: breadcrumb, white header with status chip and actions, attached underline tabs, form plus Details card, no floating bar or banner.
 - **Part 2b:** every list page (Agent Hub lists, Runs, Approvals, Projects, Users, Personas, Models, Environments, Dashboard) with a white page header (title, purpose, primary action) and white table cards; the navigation check; help pages.
+- **Part 2b also fixes (owner test, 2026-11-20):** a Withdraw submission button on a connection waiting for approval (the server route exists); Edit or Continue setup on a Draft connection that reopens the wizard at Discover; the wizard must refuse to submit a relational connection whose only readable item is the pending_discovery placeholder (it let the owner submit one); a Discover action reachable from the Readable items tab.
 - Open owner decision: unique agent names within a project (needs a migration).
 
 ## Definition of done
