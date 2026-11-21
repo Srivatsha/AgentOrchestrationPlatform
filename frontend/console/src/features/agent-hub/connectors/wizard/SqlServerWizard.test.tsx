@@ -225,13 +225,28 @@ describe('SQL Server Discover step', () => {
 });
 
 describe('SQL Server submit', () => {
-  it('words a submit refused because no table or view was chosen', async () => {
-    const submit = vi.fn().mockRejectedValue(Object.assign(new ApiError('Invalid', 400, 'unknown', 'CONNECTION_INVALID'), { errors: [{ code: 'DISCOVERY_REQUIRED', path: '$.operations', message: 'server text' }] }));
+  it('refuses to submit before a table or view is chosen and links back to Discover', async () => {
+    const submit = vi.fn();
     const client = mount({ submit });
     await toDiscover(client);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     const review = await screen.findByTestId('review-step');
     expect(within(review).getByText(/tick at least one table or view/)).toBeInTheDocument();
+    expect(within(review).getByRole('button', { name: 'Submit for approval' })).toBeDisabled();
+    expect(within(review).getByTestId('choose-item-message')).toHaveTextContent('Choose at least one table or view in Discover');
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole('button', { name: 'Go to Discover' }));
+    expect(await screen.findByTestId('tables-panel')).toBeInTheDocument();
+  });
+
+  it('words a submit the server still refuses because no table or view was chosen', async () => {
+    const submit = vi.fn().mockRejectedValue(Object.assign(new ApiError('Invalid', 400, 'unknown', 'CONNECTION_INVALID'), { errors: [{ code: 'DISCOVERY_REQUIRED', path: '$.operations', message: 'server text' }] }));
+    const client = mount({ submit, requestRelationalJob: vi.fn().mockResolvedValue(discoverJob()) });
+    await toDiscover(client);
+    await discover();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Offer dbo.orders' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    const review = await screen.findByTestId('review-step');
     fireEvent.click(within(review).getByRole('button', { name: 'Submit for approval' }));
     await waitFor(() => expect(submit).toHaveBeenCalledWith(CONN_ID));
     expect(await screen.findByText('Choose at least one table or view in Discover before submitting.')).toBeInTheDocument();

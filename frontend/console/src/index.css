@@ -77,6 +77,12 @@
     @apply rounded-lg border border-line bg-surface p-4 shadow-sm;
   }
 
+  /* Data-table card (part 2b): the same raised white surface as .card with the table inside and no padding, so the
+     header band and rows run edge to edge. Used by every list page's table. */
+  .table-card {
+    @apply overflow-x-auto rounded-lg border border-line bg-surface shadow-sm;
+  }
+
   /*
     Buttons. One shared base for every variant (so focus, disabled, spacing and radius change in
     one place), then a fill per variant, then optional size modifiers that combine with any
@@ -194,9 +200,46 @@
   /* Form controls look editable: white fill, a border at 3:1 or better (control-border), a darker edge on hover, an accent edge on focus (plus the global ring), and a flat grey disabled look. */
   .field-input {
     @apply w-full rounded-sm border border-control-border bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-muted shadow-sm hover:border-ink focus:border-accent;
-    /* Read-only (not disabled) values look flat and unboxed, clearly different from an editable field. */
-    @apply read-only:border-transparent read-only:bg-transparent read-only:px-0 read-only:shadow-none read-only:hover:border-transparent;
+    /* Read-only (not disabled) TEXT values look flat and unboxed, clearly different from an editable field. Limited to input and
+       textarea: browsers match :read-only on every <select>, which flattened all dropdowns and put the chevron over the text. */
+    @apply [&:is(input,textarea):read-only]:border-transparent [&:is(input,textarea):read-only]:bg-transparent [&:is(input,textarea):read-only]:px-0 [&:is(input,textarea):read-only]:shadow-none [&:is(input,textarea):read-only:hover]:border-transparent;
     @apply disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink disabled:hover:border-disabled-line;
+  }
+
+  /*
+    Native selects: one shared look for every closed `<select>` (filter bars, forms, dialogs), matching
+    .field-input: white fill, control-border edge, same padding and radius, hover edge, flat disabled
+    look; the global focus ring applies as for any control. The chevron is two currentColor gradients
+    (no image file), so it follows the ink token in light and dark. `select:where(...)` has zero extra
+    specificity, so a Tailwind utility on a select (width, text size) still wins. Multi-row lists
+    (multiple or size) keep the native look.
+  */
+  .field-select,
+  select:where(:not([multiple]):not([size])) {
+    @apply rounded-sm border border-control-border bg-surface py-1.5 pl-2.5 pr-8 text-sm text-ink shadow-sm hover:border-ink focus:border-accent;
+    appearance: none;
+    background-repeat: no-repeat;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%;
+    background-size: 5px 5px, 5px 5px;
+  }
+
+  .field-select:disabled,
+  select:where(:not([multiple]):not([size])):disabled {
+    @apply cursor-not-allowed border-dashed border-disabled-line bg-disabled-bg text-disabled-ink hover:border-disabled-line;
+  }
+
+  /* A select that also carries .field-input keeps the chevron gutter that .field-input's padding would remove. */
+  select.field-input {
+    @apply pr-8;
+  }
+
+  /*
+    Filter bar on a list page: a white card matching the table card (surface, 1px line, 8px radius),
+    controls wrapping with a gap. Use on the row that holds the filter fields.
+  */
+  .filter-card {
+    @apply flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3;
   }
 
   /* A section heading inside a page (the title of a Section card, or a heading between blocks). */

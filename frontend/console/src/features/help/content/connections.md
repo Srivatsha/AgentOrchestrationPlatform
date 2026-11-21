@@ -22,6 +22,7 @@ An open connection is a page of its own. A **breadcrumb** (*Agent Hub / Connecto
 - **Save draft** stores your changes as a draft version.
 - **Activate version N** makes the draft the Active version. The author of a version cannot activate it: **Another person with publish rights must activate this revision.** A connection made with the wizard is not activated this way: it is **submitted for approval** and approved once, together with its generated definition (see [Add a connection](/help/add-a-connection)).
 - **Discard draft** removes the draft after you confirm.
+- **Continue setup** reopens a wizard-made draft in the wizard at **Discover**; **Withdraw submission** (in the approval panel) takes a pending submission back to a draft. See [Add a connection](/help/add-a-connection).
 - **Archive connection** asks you to confirm. Tools that use an archived connection stop running.
 
 If a connection has no Active version, the status line says *Not active yet*, and no tool can run against it.

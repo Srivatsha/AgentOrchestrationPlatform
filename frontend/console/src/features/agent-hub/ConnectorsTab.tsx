@@ -30,7 +30,7 @@ export function ConnectorsTab({ onOpen }: { onOpen(connectorType: string): void 
         <EmptyState icon={<IconModels size={28} />} title="No connectors registered" description="The platform has not registered any connector yet." />
       )}
       {state.status === 'ready' && state.data.length > 0 && (
-        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+        <div className="table-card">
           <table className="data-table">
             <caption className="sr-only">Registered connectors</caption>
             <thead>

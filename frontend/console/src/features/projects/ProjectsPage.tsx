@@ -462,7 +462,7 @@ export function ProjectsPage() {
       )}
 
       {!isLoading && !error && !selectedProjectId && (
-        <div className="overflow-hidden rounded-md border border-line bg-surface">
+        <div className="table-card">
           <table className="data-table">
             <caption className="sr-only">All projects</caption>
             <thead>

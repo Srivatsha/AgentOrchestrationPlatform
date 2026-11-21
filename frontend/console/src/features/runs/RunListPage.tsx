@@ -98,7 +98,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
       />
 
       <form aria-label="Run filters" onSubmit={(e) => e.preventDefault()}>
-        <Toolbar label="Run filter controls" className="items-end gap-3">
+        <Toolbar label="Run filter controls" className="filter-card">
         <div>
           <label className="field-label" htmlFor="run-filter-status">
             Status
@@ -185,7 +185,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
         </div>
       )}
       {!rangeProblem && !isLoading && runs.length > 0 && (
-        <div className="rounded-md border border-line bg-surface overflow-hidden">
+        <div className="table-card">
           <RunTable runs={runs} backTo={backTo} hideProject={Boolean(projectId)} />
         </div>
       )}

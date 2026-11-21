@@ -16,6 +16,8 @@
  * with the title, a status chip, a one-line subtitle and Archive / Discard / Save draft / Submit or Activate at the top right, the section tabs as
  * underline tabs attached to the header, one quiet info line, and a Details card). The floating action bar is gone. Presentational only: the
  * handlers, permission checks, confirmations and the sections inside each tab are as before.
+ * Updated 2026-11-20 (polish part 2b): a Draft the wizard owns gets "Continue setup" (reopens the wizard at Discover); a relational draft with only
+ * the pending_discovery placeholder cannot be submitted (the button says why and a warning links to Discover).
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -27,7 +29,8 @@ import { connectionChip, connectionStatus } from './connectionStatus';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
-import { ConnectionAdvancedTab, ConnectionToolsTab, ReadableItemsTab } from './ConnectionTabs';
+import { ConnectionAdvancedTab, ConnectionToolsTab, ReadableItemsTab, useDefinitionItems } from './ConnectionTabs';
+import { CHOOSE_ITEM_MESSAGE, hasRealReadableItem } from './wizard/wizardModel';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
 import { EmailIntakeTab } from './intake/EmailIntakeTab';
 import { MailboxDetailsSection } from './MailboxDetailsSection';
@@ -157,6 +160,19 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   }, [connectorDefinitionsClient, connection.definitionId]);
   const fields = schema.state.status === 'ready' ? schema.state.data.parameters : [];
   const connectionType = schema.state.status === 'ready' ? schema.state.data.type : null;
+  const items = useDefinitionItems(connection.definitionId);
+  /** A relational draft whose only readable item is the pending_discovery placeholder cannot be submitted. */
+  const needsItem = relational && owned && draft !== undefined && items.state.status === 'ready' && !hasRealReadableItem(items.state.data.rows.map((r) => r.key));
+  /** Reopens this draft in the wizard at the Discover step (the wizard resumes from the saved draft). */
+  function openWizard() {
+    const next = new URLSearchParams(params);
+    next.delete('connection');
+    next.delete('ctab');
+    next.set('add', '1');
+    next.set('resume', connection.connectionId);
+    setParams(next);
+  }
+  const canContinue = owned && !readOnly && draft !== undefined;
   const dirty = JSON.stringify(values) !== JSON.stringify(initial);
   const problems = validateRevision(values, fields);
   const renamed = name.trim() !== connection.name || description !== connection.description;
@@ -234,13 +250,18 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
           Discard draft
         </GuardedButton>
       )}
+      {canContinue && (
+        <GuardedButton variant="secondary" reasonDisplay="hidden" disabled={busy} onClick={openWizard}>
+          Continue setup
+        </GuardedButton>
+      )}
       {!readOnly && !relational && !mailbox && (
         <GuardedButton variant="secondary" reasonDisplay="hidden" busy={saving} busyLabel="Saving..." disabled={busy} disabledReason={saveBlockedReason(dirty)} onClick={() => void saveDraft()}>
           Save draft
         </GuardedButton>
       )}
       {owned && access.canManage && draft && !connection.isArchived && (
-        <GuardedButton variant="primary" reasonDisplay="hidden" disabled={busy} disabledReason={dirty ? 'Save your changes first: you submit exactly what was saved' : null} onClick={() => void run(() => connectionWizardClient.submit(connection.connectionId), 'Submitted for approval. A second person with publish rights must approve it.', 'submit this connection')}>
+        <GuardedButton variant="primary" reasonDisplay="hidden" disabled={busy} disabledReason={dirty ? 'Save your changes first: you submit exactly what was saved' : needsItem ? CHOOSE_ITEM_MESSAGE : null} onClick={() => void run(() => connectionWizardClient.submit(connection.connectionId), 'Submitted for approval. A second person with publish rights must approve it.', 'submit this connection')}>
           Submit for approval
         </GuardedButton>
       )}
@@ -315,7 +336,16 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       infoLine={infoText}
       infoTestId="connection-info-line"
       aboveBody={
-        tab === 'details' && !relational && !mailbox && showProblems && problems.length > 0 ? (
+        needsItem && tab === 'details' ? (
+          <Alert tone="warning" title={CHOOSE_ITEM_MESSAGE}>
+            Nothing can be submitted until a table or view is chosen.
+            <span className="ml-2">
+              <Button size="sm" onClick={openWizard}>
+                Go to Discover
+              </Button>
+            </span>
+          </Alert>
+        ) : tab === 'details' && !relational && !mailbox && showProblems && problems.length > 0 ? (
           <Alert tone="warning" title="Fix these first">
             <ul className="list-disc pl-5">
               {problems.map((p) => (
@@ -329,7 +359,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       overlays={dialog}
     >
           <div className="flex flex-col gap-6">
-            {tab === 'items' && <ReadableItemsTab connection={connection} />}
+            {tab === 'items' && <ReadableItemsTab connection={connection} onDiscover={relational && canContinue ? openWizard : undefined} />}
             {tab === 'tools' && <ConnectionToolsTab connection={connection} />}
             {tab === 'intake' && <EmailIntakeTab connection={connection} isActive={active !== undefined} />}
             {tab === 'test' && !connection.isArchived && mailbox && (

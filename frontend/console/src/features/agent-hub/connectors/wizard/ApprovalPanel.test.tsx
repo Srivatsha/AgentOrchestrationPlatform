@@ -112,11 +112,13 @@ describe('ApprovalPanel', () => {
 
   it('withdraws only after a confirmation', async () => {
     const client = mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw submission' }));
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/The draft stays and you can submit it again/)).toBeInTheDocument();
     expect(client.withdraw).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw submission' }));
     await waitFor(() => expect(client.withdraw).toHaveBeenCalledWith(SUBMISSION_ID));
+    expect(await screen.findByText(/connection is a draft again/)).toBeInTheDocument();
   });
 
   it('offers no actions on a decided submission', async () => {
@@ -124,6 +126,6 @@ describe('ApprovalPanel', () => {
     mount({ ...view, submission: { ...view.submission, status: 'Approved' } });
     await screen.findByTestId('approval-panel');
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Withdraw' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Withdraw submission' })).not.toBeInTheDocument();
   });
 });

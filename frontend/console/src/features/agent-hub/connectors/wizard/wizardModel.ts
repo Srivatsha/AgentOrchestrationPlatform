@@ -34,6 +34,21 @@ export type WizardStepId = (typeof WIZARD_STEPS)[number]['id'];
 /** The Details form values by field name (all text; a boolean is "true" or "false"). */
 export type DetailsValues = Record<string, string>;
 
+/** The key of the placeholder item a relational Draft carries until Discover (the server refuses to submit it). */
+export const PENDING_DISCOVERY_KEY = 'pending_discovery';
+
+/** The plain sentence shown when a relational connection has no table or view chosen yet. */
+export const CHOOSE_ITEM_MESSAGE = 'Choose at least one table or view in Discover';
+
+/**
+ * Says whether a relational connection has a real readable item (anything but the placeholder).
+ * @param keys The operation keys of its definition.
+ * @returns True when at least one key is not the pending_discovery placeholder.
+ */
+export function hasRealReadableItem(keys: readonly string[]): boolean {
+  return keys.some((k) => k !== PENDING_DISCOVERY_KEY);
+}
+
 /** How a picked credential is sent, chosen in Details for an HTTP type (the manifest auth block). */
 export interface AuthChoice {
   /** bearer, basic or apiKey. */

@@ -10,6 +10,7 @@
  * Updated 2026-11-19 (build-connection-wizard): Connections comes first and carries "+ Add connection" (the wizard, held in the URL as
  * `?add=1`). The standalone Definitions screen is no longer a main button: it is an "Advanced: Definitions" link beside them, and a
  * connection's Advanced tab shows its own definition. Admins also get an "Allowed hosts" section (`?section=hosts`).
+ * Updated 2026-11-20 (polish part 2b): `?add=1&resume=<connectionId>` reopens a Draft in the wizard at Discover; Cancel returns to that connection.
  */
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/shared/ui';
@@ -67,7 +68,7 @@ export function ConnectorsHub() {
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        for (const k of ['connector', 'definition', 'connection', 'defQ', 'defStatus', 'connDef', 'add', 'ctab']) next.delete(k);
+        for (const k of ['connector', 'definition', 'connection', 'defQ', 'defStatus', 'connDef', 'add', 'resume', 'ctab']) next.delete(k);
         if (id === 'catalog') next.delete('section');
         else next.set('section', id);
         return next;
@@ -86,7 +87,20 @@ export function ConnectorsHub() {
     setParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete('add');
+      next.delete('resume');
       next.set('connection', id);
+      return next;
+    });
+  }
+
+  /** Leaves the wizard (Cancel); a resumed draft returns to its own page. */
+  function closeWizard() {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      const resume = next.get('resume');
+      next.delete('add');
+      next.delete('resume');
+      if (resume) next.set('connection', resume);
       return next;
     });
   }
@@ -115,7 +129,7 @@ export function ConnectorsHub() {
       </div>
       {section === 'catalog' && (connectorType ? <ConnectorDetail connectorType={connectorType} onBack={() => setParam('connector', null)} /> : <ConnectorsTab onOpen={(type) => setParam('connector', type)} />)}
       {section === 'definitions' && (definitionId ? <DefinitionDetail definitionId={definitionId} onBack={() => setParam('definition', null)} /> : <DefinitionsSection onOpen={(id) => setParam('definition', id)} />)}
-      {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding ? <ConnectionWizard onClose={() => setParam('add', null)} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={() => setParam('add', '1')} onOpenTools={openTools} />)}
+      {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding ? <ConnectionWizard resumeId={params.get('resume')} onClose={closeWizard} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={() => setParam('add', '1')} onOpenTools={openTools} />)}
       {section === 'hosts' && <AllowedHostsSection />}
       {!(connectorType || definitionId || connectionId || adding) && section !== 'hosts' && <ArtifactRetentionSetting />}
     </div>

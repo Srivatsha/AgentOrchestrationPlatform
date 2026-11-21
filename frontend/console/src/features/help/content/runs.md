@@ -108,3 +108,5 @@ Run again is refused if the workflow has been deleted.
 ## Long lists
 
 The run list loads a batch at a time. The bar under the table shows how many runs are loaded; select **Load more** to fetch older ones.
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

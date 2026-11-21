@@ -7,6 +7,7 @@
  *    "Generate draft tools" with a tick box per item;
  *  - Advanced: the generated definition for developers (its JSON, its versions, a comparison and an export). Legacy
  *    connections (a definition shared by several connections) keep their own definition screen, reachable from here.
+ * Updated 2026-11-20 (polish part 2b): the Readable items tab of a Draft relational connection offers "Discover tables and views" (opens the wizard at Discover).
  * Everything shown is plain text. Part B: a SQL Server connection's items are tables and views, so the table lists schema.object and what
  * the item does instead of a method and path. Revision 2: the Tools tab works for SQL Server too:
  * it lists the tables and views of the definition and sends their operation keys, and each tick shows schema.object instead of a method and path.
@@ -34,7 +35,7 @@ const KIND_WORDS: Record<string, string> = { readTable: 'Read rows', describeSch
  * @param definitionId The definition.
  * @returns A load state of the version summary and its operation rows.
  */
-function useDefinitionItems(definitionId: string) {
+export function useDefinitionItems(definitionId: string) {
   const { connectorDefinitionsClient } = useClients();
   return useHubLoad(async () => {
     const detail = await connectorDefinitionsClient.getDefinition(definitionId);
@@ -49,7 +50,7 @@ function useDefinitionItems(definitionId: string) {
  * @param props The connection.
  * @returns A table of the operations, with the version they come from.
  */
-export function ReadableItemsTab({ connection }: { connection: ConnectionSummary }) {
+export function ReadableItemsTab({ connection, onDiscover }: { connection: ConnectionSummary; onDiscover?(): void }) {
   const items = useDefinitionItems(connection.definitionId);
   if (items.state.status !== 'ready') return <HubLoadNotice loading={items.state.status === 'loading'} error={items.state.status === 'error' ? items.state.error : null} noun="the readable items" onRetry={items.reload} />;
   const { version, rows } = items.state.data;
@@ -59,6 +60,13 @@ export function ReadableItemsTab({ connection }: { connection: ConnectionSummary
       <p className="text-sm text-ink-soft">
         {version ? `What this connection can read, from version ${version.versionNumber} of its definition (${version.status}).` : 'This connection has no definition version yet.'}
       </p>
+      {onDiscover && (
+        <div>
+          <Button size="sm" onClick={onDiscover}>
+            Discover tables and views
+          </Button>
+        </div>
+      )}
       {rows.length === 0 ? (
         <p className="text-sm text-ink-soft">Nothing is listed yet.</p>
       ) : (

@@ -70,7 +70,7 @@ export function DefinitionsSection({ onOpen }: { onOpen(definitionId: string): v
         Definitions describe an API as data: its operations, its authentication type and the parameters a connection needs. Only read operations exist. A definition is
         published by a second person; tools then pin a published version.
       </ReadOnlyNote>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="filter-card">
         <div>
           <label className="field-label" htmlFor="def-search">
             Search definitions
