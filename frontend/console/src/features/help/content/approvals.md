@@ -55,3 +55,5 @@ The run page for a paused run shows a banner that names who it is waiting on, at
 ## Long lists
 
 Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.
