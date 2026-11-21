@@ -1084,7 +1084,7 @@
       "type": "orchestrator (ad-hoc, user-directed)",
       "chunk": "build-studio-feature-pass",
       "status": "In Progress - wave 1 (4 parallel specialists: canvas, lifecycle, AI assistant, node library) implemented; orchestrator verification in progress; wave 2 (runs/triggers, data mapping, comments/templates) next",
-      "presence": "Online",
+      "presence": "Offline",
       "startedAt": "2026-11-01T22:00:00Z"
     },
     {
