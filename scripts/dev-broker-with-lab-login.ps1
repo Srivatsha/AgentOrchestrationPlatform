@@ -6,7 +6,7 @@
 # Steps:
 #   1. Refuse unless the key file and the lab env file exist.
 #   2. Set the Development environment, the Development secret provider, the Runner public key (as a file path only; a store copy would
-#      Development store serves), and the tenant-bound credential credentials/<tenant>/relational/db-read = {"username","password"}.
+#      replace it with a key id the Runner's tokens do not carry), and the tenant-bound credential credentials/<tenant>/relational/db-read = {"username","password"}.
 #   3. Start the Broker in this window. Close the Broker window that dev-services-up.ps1 opened first (port 8443 must be free).
 #
 # Usage (from the repository root, after closing dev-services-up's Broker window):
