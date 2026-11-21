@@ -77,6 +77,12 @@
     @apply rounded-lg border border-line bg-surface p-4 shadow-sm;
   }
 
+  /* Data-table card (part 2b): the same raised white surface as .card with the table inside and no padding, so the
+     header band and rows run edge to edge. Used by every list page's table. */
+  .table-card {
+    @apply overflow-x-auto rounded-lg border border-line bg-surface shadow-sm;
+  }
+
   /*
     Buttons. One shared base for every variant (so focus, disabled, spacing and radius change in
     one place), then a fill per variant, then optional size modifiers that combine with any

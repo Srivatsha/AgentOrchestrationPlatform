@@ -91,7 +91,7 @@ export function ConnectionsSection({ onOpen, onAdd, onOpenTools }: { onOpen(conn
       )}
       {state.status === 'ready' && all.length > 0 && shown.length === 0 && <p className="text-sm text-ink-soft">No connection uses that definition.</p>}
       {state.status === 'ready' && shown.length > 0 && (
-        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+        <div className="table-card">
           <table className="data-table">
             <caption className="sr-only">Connections</caption>
             <thead>

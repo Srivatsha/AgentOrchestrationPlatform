@@ -170,7 +170,7 @@ export function EnvironmentsPage() {
         </div>
       )}
       {!isLoading && items.length > 0 && (
-        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+        <div className="table-card">
           <table className="data-table">
             <caption className="sr-only">What is live in each environment, per workflow</caption>
             <thead>

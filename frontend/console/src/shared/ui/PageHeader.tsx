@@ -4,6 +4,8 @@
  * optional subtitle, and right-aligned actions (usually buttons). One component so every page
  * has the same spacing, type scale and heading level.
  *
+ * Updated 2026-11-20 (polish part 2b): the header sits on the white surface card (border and soft shadow) on every list page, with the title and
+ * one-line purpose on the left and the primary action at the top right; data tables sit on the matching `.table-card` (index.css).
  * Updated 2026-11-08 (build-user-docs): an optional `help` guide section renders a small "?" link
  * beside the title that opens that section of the in-app guide (`/help/<section>`).
  */
@@ -49,7 +51,7 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={`mb-4 flex flex-col gap-1 ${className}`}>
+    <header className={`mb-4 flex flex-col gap-1 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm ${className}`}>
       {breadcrumbs && breadcrumbs.length > 0 && (
         <nav aria-label="Breadcrumb">
           <ol className="flex flex-wrap items-center gap-1 text-xs text-ink-soft">

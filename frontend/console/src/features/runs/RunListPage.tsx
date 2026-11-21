@@ -185,7 +185,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
         </div>
       )}
       {!rangeProblem && !isLoading && runs.length > 0 && (
-        <div className="rounded-md border border-line bg-surface overflow-hidden">
+        <div className="table-card">
           <RunTable runs={runs} backTo={backTo} hideProject={Boolean(projectId)} />
         </div>
       )}
