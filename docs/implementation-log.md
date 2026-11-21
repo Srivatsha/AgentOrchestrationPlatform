@@ -9,6 +9,10 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-20: Console polish part 2b merged
+Merges `feat/console-polish` (part 2b, Console only): connection Withdraw submission, Continue setup that resumes the wizard at Discover, a Discover action on Readable items, and Submit blocked while only the discovery placeholder exists; list pages with a white header card and white table and filter cards; one select style for every dropdown (the read-only flat look now applies to text inputs only, since browsers match :read-only on every select). Owner tested on a side-port Console before merge. Merge check: Console vitest 2103 of 2103 and build.
+- **Chunk complete:** `build-console-polish` parts 1, 2a and 2b are on master. Open: unique agent names within a project (owner decision); nav review findings (duplicate Agent Hub / Connectors crumbs, "Connections" inside the Connectors tab, Projects shared page without a menu entry).
+
 ## 2026-11-21: Console polish part 2b (not yet merged; branch `feat/console-polish`)
 Console only. Connection gaps from the owner test: Withdraw submission wording and confirm, Continue setup reopening the wizard at Discover (`?add=1&resume=<id>`), a Discover button on Readable items, and Submit refused while only the `pending_discovery` placeholder exists ("Choose at least one table or view in Discover"). List pages: white page header and `.table-card` tables. Nav check findings (no structure change): duplicate crumbs in `ConnectionDetail` `connectionCrumbs`, redirect-only `/queues` and `/assets`, `projects` and `projects/:projectId` share a page. Follow-up: test a resumed draft with every item unticked.
 

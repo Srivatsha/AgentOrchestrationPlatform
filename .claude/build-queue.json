@@ -23,7 +23,8 @@
         "build-connection-wizard",
         "build-browser-engine",
         "build-platform-audit",
-        "build-email-intake"
+        "build-email-intake",
+        "build-console-polish"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
@@ -33,26 +34,18 @@
       "chunks": [
         "build-destination-simplification"
       ],
-      "note": "Owner, 2026-11-20: no in-product host lists (egress is the enterprise network's job). A credential goes only to its approved connection's destination; fixed protections in code (platform endpoints, metadata addresses, loopback only in Development); browser secure text types a Credential asset from the vault. Running now beside the queue consumer; before the AP lab workflow phase."
+      "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Built in part on feat/destination-simplification (credentials bound to the approved connection, host lists removed); resumes when the owner says. Merge order after test stability and queue consumer."
     },
     {
       "step": 3,
-      "label": "Console polish (simplicity first)",
-      "chunks": [
-        "build-console-polish"
-      ],
-      "note": "Owner, 2026-11-20: \"its not simple enough, it is complex\". Agent, tool and connection editors in short sections with one status line and sticky actions, schemas as a field list, light theme with depth. Console only; running now."
-    },
-    {
-      "step": 4,
       "label": "Test stability (speed)",
       "chunks": [
         "build-test-stability"
       ],
-      "note": "Owner speed rules, 2026-11-20: fix the load-sensitive tests at the source. Starts when one of the two heavy chunks running now finishes."
+      "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Fixes written on feat/test-stability (uncommitted work in C:\\wt\\stab); proof runs not finished."
     },
     {
-      "step": 5,
+      "step": 4,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -60,15 +53,15 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 6,
+      "step": 5,
       "label": "Queue consumer (narrowed)",
       "chunks": [
         "build-queue-consumer"
       ],
-      "note": "Unfrozen and narrowed by the owner, 2026-11-20. Queue trigger: one run per item, item outcome from the run, retries, concurrency limit within quotas, crash recovery, minimal Studio option, one start-run seam reused later by ADR 0005. Starts when email intake or the platform audit finishes; must land before the AP lab workflow phase."
+      "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Approved on feat/queue-consumer (head 07b2d6c8), awaiting merge after test stability."
     },
     {
-      "step": 7,
+      "step": 6,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -76,7 +69,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 8,
+      "step": 7,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -86,7 +79,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 9,
+      "step": 8,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"

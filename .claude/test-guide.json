@@ -606,5 +606,23 @@
         "6. Suite: cd frontend/console; npx vitest run; npm run build."
       ],
       "expect": "Each editor reads as short sections with one status line and an always-visible action bar; no internal names (submit_result, $schema, revision) on the main surface; every starter schema opens in the field list; no permission, maker-checker or confirmation behaviour changed."
-    }  ]
+    },
+    {
+      "id": "console-polish",
+      "area": "Console",
+      "status": "master",
+      "since": "2026-11-20",
+      "title": "Console polish: enterprise look, detail and list pages, agent rename, connection withdraw and resume",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 and open the Console",
+      "as": "Tenant Admin, plus a user without connectors.manage for the hidden-button checks",
+      "steps": [
+        "1. Light and dark: grey page with white cards, left nav with headings and icons, underline tabs; every dropdown has a white fill, border and chevron.",
+        "2. Agent page: breadcrumb, header with status chip and Save/Publish, Details panel, schema as fields (JSON under Advanced); rename an agent and check its ID and workflows are unchanged.",
+        "3. Detail pages (tool, connection, release workflow, run, project) use the same layout.",
+        "4. Connections: on a Draft SQL Server connection use Discover from Readable items; Submit is blocked with no table chosen; Submit, then Withdraw submission; Continue setup reopens the wizard at Discover.",
+        "5. List pages (Agent Hub tabs, Runs, Approvals, Projects, Users, Personas, Models, Environments, Dashboard) have a white header card and white table and filter cards."
+      ],
+      "expect": "Every screen follows the approved design in both themes, rename never changes an agent ID, and a connection can be withdrawn, resumed and discovered without dead ends."
+    }
+  ]
 }
