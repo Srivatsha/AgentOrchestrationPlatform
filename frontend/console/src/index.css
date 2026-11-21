@@ -200,8 +200,9 @@
   /* Form controls look editable: white fill, a border at 3:1 or better (control-border), a darker edge on hover, an accent edge on focus (plus the global ring), and a flat grey disabled look. */
   .field-input {
     @apply w-full rounded-sm border border-control-border bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-muted shadow-sm hover:border-ink focus:border-accent;
-    /* Read-only (not disabled) values look flat and unboxed, clearly different from an editable field. */
-    @apply read-only:border-transparent read-only:bg-transparent read-only:px-0 read-only:shadow-none read-only:hover:border-transparent;
+    /* Read-only (not disabled) TEXT values look flat and unboxed, clearly different from an editable field. Limited to input and
+       textarea: browsers match :read-only on every <select>, which flattened all dropdowns and put the chevron over the text. */
+    @apply [&:is(input,textarea):read-only]:border-transparent [&:is(input,textarea):read-only]:bg-transparent [&:is(input,textarea):read-only]:px-0 [&:is(input,textarea):read-only]:shadow-none [&:is(input,textarea):read-only:hover]:border-transparent;
     @apply disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink disabled:hover:border-disabled-line;
   }
 
