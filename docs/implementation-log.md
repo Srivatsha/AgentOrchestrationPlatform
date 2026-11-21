@@ -9,6 +9,9 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-20: Console polish part 2a merged
+Merges `feat/console-polish` at `1f223691` (part 2a): the tool editor, connection detail, release workflow, run and project pages in the detail-page layout (breadcrumb, header with status chip and actions, attached tabs, Details card); plainer wizard copy and a short Review summary. Console only. Merge check: Console vitest 2096 of 2096 and build. Owner tested on a side-port Console before merge. Next: part 2b (list pages, nav check) when the owner asks.
+
 ## 2026-11-20: Console polish, simplicity first (not yet merged; branch `feat/console-polish`)
 Chunk `build-console-polish`, Console only, no migration. Owner: "ui on light mode looks very plain", "its not simple enough, it is complex".
 - **Achieved:** a light theme with depth and real disabled states (tokens only); shared `StatusLine`, `StickyActionBar` / `GuardedButton`, `Section` / `CollapsibleSection`; the agent editor in six tabs under one status line with a sticky Save draft / Publish bar; schemas as a field list covering `$schema`, `title`, `additionalProperties`, `pattern`, `minLength`/`maxLength`, `minimum`/`maximum`, `enum`, `$ref`/`$defs`, `anyOf`, nullable types and untyped fields, with unedited keywords kept in order; the same pattern on the tool editor and connection page; purpose lines on Runs, Approvals and Environments.
