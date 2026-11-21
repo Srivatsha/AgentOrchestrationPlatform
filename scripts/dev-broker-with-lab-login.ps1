@@ -5,7 +5,7 @@
 #
 # Steps:
 #   1. Refuse unless the key file and the lab env file exist.
-#   2. Set the Development environment, the Development secret provider, the Runner public key (as a file path and as the secret the
+#   2. Set the Development environment, the Development secret provider, the Runner public key (as a file path only; a store copy would
 #      Development store serves), and the tenant-bound credential credentials/<tenant>/relational/db-read = {"username","password"}.
 #   3. Start the Broker in this window. Close the Broker window that dev-services-up.ps1 opened first (port 8443 must be free).
 #
@@ -39,7 +39,7 @@ $env:ASPNETCORE_ENVIRONMENT = 'Development'
 $env:DOTNET_ENVIRONMENT = 'Development'
 $env:Secrets__Provider = 'Development'
 $env:ServiceAuth__PublicKeyPath = $publicKeyPath
-Set-Item -Path 'env:Secrets__Development__service-auth/runner-public-key' -Value (Get-Content $publicKeyPath -Raw)
+# The public key comes from the file only: a copy in the Development store would replace it with a key set whose key id does not match the Runner's tokens.
 $credential = @{ username = $LabUser; password = $password } | ConvertTo-Json -Compress
 Set-Item -Path ("env:Secrets__Development__credentials/{0}/relational/{1}" -f $TenantId.ToLowerInvariant(), $ScopeName) -Value $credential
 $password = $null; $credential = $null
