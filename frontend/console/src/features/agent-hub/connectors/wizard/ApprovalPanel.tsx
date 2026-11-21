@@ -8,6 +8,7 @@
  * and the two hashes that Approve echoes back with the view's row version as If-Match. The submitter and every
  * contributor are refused by the server (403 MAKER_CHECKER) and the panel says so in plain words. Approve is offered
  * only to holders of `connectors.publish` and only for a Pending submission that has not changed since it was submitted.
+ * Updated 2026-11-20 (polish part 2b): the withdraw button reads "Withdraw submission" and its confirmation and success notice say the draft stays.
  * Updated 2026-11-19 (revision 1): contributors are shown by display name (from `contributorNames`), with the short user id
  * beside a name that is "Unknown user" or shared by two people; an older server without names falls back to the short id.
  * Updated 2026-11-19 (part B): a SQL Server connection's details (server, port, database, encryption, read intent, cost limit) appear in
@@ -140,7 +141,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
         setNotice('Approved. The connection is active and its definition is published.');
       } else {
         await connectionWizardClient.withdraw(view.submission.submissionId);
-        setNotice('The submission was withdrawn. The connection stays a draft.');
+        setNotice('The submission was withdrawn. The connection is a draft again and can be submitted again.');
       }
       reload();
       onChanged?.();
@@ -264,7 +265,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
           )}
           {access.canManage && (
             <Button variant="danger-text" disabled={busy} onClick={() => setPending('withdraw')}>
-              Withdraw
+              Withdraw submission
             </Button>
           )}
           {!access.canPublish && <span className="text-xs text-ink-muted">Approving needs permission to publish connectors.</span>}
@@ -274,7 +275,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
       {pending && (
         <ConfirmDialog
           title={pending === 'approve' ? 'Approve this connection' : 'Withdraw this submission'}
-          confirmLabel={pending === 'approve' ? 'Approve' : 'Withdraw'}
+          confirmLabel={pending === 'approve' ? 'Approve' : 'Withdraw submission'}
           tone={pending === 'approve' ? 'default' : 'danger'}
           busy={busy}
           onCancel={() => setPending(null)}
@@ -282,7 +283,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
         >
           {pending === 'approve'
             ? 'This publishes the generated definition and makes this connection active in one step. Tools can use it afterwards. You are approving exactly what is shown here.'
-            : 'The submission is withdrawn and the connection stays a draft. It can be submitted again.'}
+            : 'Withdraw this submission? The draft stays and you can submit it again.'}
         </ConfirmDialog>
       )}
     </section>
