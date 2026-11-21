@@ -9,6 +9,9 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-21: Console polish part 2b (not yet merged; branch `feat/console-polish`)
+Console only. Connection gaps from the owner test: Withdraw submission wording and confirm, Continue setup reopening the wizard at Discover (`?add=1&resume=<id>`), a Discover button on Readable items, and Submit refused while only the `pending_discovery` placeholder exists ("Choose at least one table or view in Discover"). List pages: white page header and `.table-card` tables. Nav check findings (no structure change): duplicate crumbs in `ConnectionDetail` `connectionCrumbs`, redirect-only `/queues` and `/assets`, `projects` and `projects/:projectId` share a page. Follow-up: test a resumed draft with every item unticked.
+
 ## 2026-11-20: Console polish part 2a merged
 Merges `feat/console-polish` at `1f223691` (part 2a): the tool editor, connection detail, release workflow, run and project pages in the detail-page layout (breadcrumb, header with status chip and actions, attached tabs, Details card); plainer wizard copy and a short Review summary. Console only. Merge check: Console vitest 2096 of 2096 and build. Owner tested on a side-port Console before merge. Next: part 2b (list pages, nav check) when the owner asks.
 
