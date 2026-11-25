@@ -1,0 +1,12 @@
+{
+  "name": "flow-canvas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A reusable node-and-edge canvas: right-angle routed edges, pan and zoom, dot grid, minimap, selection and connect gestures. React only; it never saves or fetches.",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "peerDependencies": {
+    "react": ">=18"
+  }
+}

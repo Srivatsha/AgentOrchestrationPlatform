@@ -5,23 +5,19 @@
 // positions are NOT part of WorkflowGraph (the real wire shape carries no x/y - GraphNodeHttpDto
 // has no such field), so this is purely a rendering concern, kept out of domain/ entirely.
 
+import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from '@flow-canvas';
 import type { WorkflowGraph } from '../../domain/types';
 
-/** One node's computed canvas position (top-left corner, in SVG user units). */
-export interface NodePosition {
-  readonly x: number;
-  readonly y: number;
-}
+// The node box, a node's position and the flow direction are generic canvas vocabulary and live in the
+// flow-canvas package; they are re-exported here so the many Studio files that already import them from
+// this module keep working.
+export { NODE_HEIGHT, NODE_WIDTH };
+export type { LayoutDirection, NodePosition };
 
 const COLUMN_WIDTH = 240;
 const ROW_HEIGHT = 110;
 const LEFT_MARGIN = 40;
 const TOP_MARGIN = 40;
-
-/** Which way the graph's main flow reads - added 2026-11-01 per the user's own request ("is it
- * possible to [have] vertical flows"). A pure rendering preference, never stored on WorkflowGraph
- * itself (no x/y is - see this file's own header), so switching it is always non-destructive. */
-export type LayoutDirection = 'horizontal' | 'vertical';
 
 /**
  * Computes a simple layered (BFS-depth) layout: the start node's depth is 0, every other
@@ -84,9 +80,6 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
 
   return positions;
 }
-
-export const NODE_WIDTH = 200;
-export const NODE_HEIGHT = 64;
 
 /**
  * Removes any override entry whose node id no longer exists in the current graph - the minimum

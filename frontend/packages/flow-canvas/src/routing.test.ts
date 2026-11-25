@@ -1,0 +1,178 @@
+// File: routing.test.ts
+// Proves routeEdge's contract: side ports, straight lines, one bend, two bends through the midpoint,
+// rounded corners, the arrowhead aligned with the last segment, and loops routed below the flow.
+
+import { describe, expect, it } from 'vitest';
+import { ARROW_LENGTH, CORNER_RADIUS, LOOP_CLEARANCE, arrowheadFor, choosePorts, roundedPath, routeEdge } from './routing';
+import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './types';
+
+const rect = (x: number, y: number): { position: NodePosition; shape: 'rect' } => ({ position: { x, y }, shape: 'rect' });
+const bends = (path: string) => (path.match(/Q/g) ?? []).length;
+
+describe('choosePorts', () => {
+  it('horizontal layout: out the right and in the left when the target is ahead', () => {
+    expect(choosePorts({ x: 0, y: 0 }, { x: 240, y: 0 }, 'horizontal')).toEqual({ fromSide: 'right', toSide: 'left' });
+    expect(choosePorts({ x: 0, y: 0 }, { x: 240, y: 300 }, 'horizontal')).toEqual({ fromSide: 'right', toSide: 'left' });
+  });
+
+  it('horizontal layout: a target in the same column uses bottom and top, or top and bottom when it is higher', () => {
+    expect(choosePorts({ x: 0, y: 0 }, { x: 0, y: 110 }, 'horizontal')).toEqual({ fromSide: 'bottom', toSide: 'top' });
+    expect(choosePorts({ x: 0, y: 110 }, { x: 0, y: 0 }, 'horizontal')).toEqual({ fromSide: 'top', toSide: 'bottom' });
+  });
+
+  it('vertical layout mirrors it: out the bottom and in the top when the target is below', () => {
+    expect(choosePorts({ x: 0, y: 0 }, { x: 0, y: 110 }, 'vertical')).toEqual({ fromSide: 'bottom', toSide: 'top' });
+    expect(choosePorts({ x: 0, y: 0 }, { x: 240, y: 0 }, 'vertical')).toEqual({ fromSide: 'right', toSide: 'left' });
+    expect(choosePorts({ x: 240, y: 0 }, { x: 0, y: 0 }, 'vertical')).toEqual({ fromSide: 'left', toSide: 'right' });
+  });
+});
+
+describe('routeEdge: ordinary lines', () => {
+  it('is straight, with no bend, when the ports line up', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(240, 0), direction: 'horizontal' });
+    expect(route.points).toEqual([
+      { x: NODE_WIDTH, y: NODE_HEIGHT / 2 },
+      { x: 240, y: NODE_HEIGHT / 2 },
+    ]);
+    expect(bends(route.path)).toBe(0);
+  });
+
+  it('leaves the side of the node, not its centre', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(240, 110), direction: 'horizontal' });
+    expect(route.points[0]).toEqual({ x: NODE_WIDTH, y: NODE_HEIGHT / 2 });
+    expect(route.points[route.points.length - 1]).toEqual({ x: 240, y: 110 + NODE_HEIGHT / 2 });
+  });
+
+  it('takes two bends through the midpoint when both ends are horizontal and the rows differ', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(240, 110), direction: 'horizontal' });
+    expect(route.points).toHaveLength(4);
+    const midX = (NODE_WIDTH + 240) / 2;
+    expect(route.points[1]).toEqual({ x: midX, y: NODE_HEIGHT / 2 });
+    expect(route.points[2]).toEqual({ x: midX, y: 110 + NODE_HEIGHT / 2 });
+    expect(bends(route.path)).toBe(2);
+  });
+
+  it('takes two bends through the midpoint in vertical layout too', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(240, 110), direction: 'vertical' });
+    expect(route.fromSide).toBe('bottom');
+    expect(route.toSide).toBe('top');
+    expect(route.points).toHaveLength(4);
+    expect(route.points[1].y).toBe(route.points[2].y);
+    expect(route.points[1].y).toBe((NODE_HEIGHT + 110) / 2);
+  });
+
+  it('takes one bend when one end is horizontal and the other vertical', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(300, 140), direction: 'horizontal', toSide: 'top' });
+    expect(route.points).toEqual([
+      { x: NODE_WIDTH, y: NODE_HEIGHT / 2 },
+      { x: 300 + NODE_WIDTH / 2, y: NODE_HEIGHT / 2 },
+      { x: 300 + NODE_WIDTH / 2, y: 140 },
+    ]);
+    expect(bends(route.path)).toBe(1);
+  });
+
+  it('rounds each corner with the corner radius', () => {
+    const d = roundedPath(
+      [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+      ],
+      CORNER_RADIUS,
+    );
+    expect(d).toBe(`M 0 0 L ${100 - CORNER_RADIUS} 0 Q 100 0 100 ${CORNER_RADIUS} L 100 100`);
+  });
+
+  it('shrinks the radius on a short segment so corners never overlap', () => {
+    const d = roundedPath(
+      [
+        { x: 0, y: 0 },
+        { x: 12, y: 0 },
+        { x: 12, y: 100 },
+      ],
+      CORNER_RADIUS,
+    );
+    expect(d).toContain('L 6 0 Q 12 0 12 6');
+  });
+
+  it('forced sides that point away still give a right-angled line with stubs', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(240, 0), direction: 'horizontal', fromSide: 'left', toSide: 'left' });
+    for (let i = 0; i < route.points.length - 1; i += 1) {
+      const a = route.points[i];
+      const b = route.points[i + 1];
+      expect(a.x === b.x || a.y === b.y).toBe(true);
+    }
+  });
+});
+
+describe('arrowheadFor', () => {
+  it('points along a horizontal last segment (right = 0 degrees)', () => {
+    const arrow = arrowheadFor([
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+    ]);
+    expect(arrow.tip).toEqual({ x: 50, y: 0 });
+    expect(arrow.direction).toEqual({ x: 1, y: 0 });
+    expect(arrow.angle).toBe(0);
+  });
+
+  it('points down when the last segment runs down, whatever the earlier segments did', () => {
+    const arrow = arrowheadFor([
+      { x: 0, y: 0 },
+      { x: 80, y: 0 },
+      { x: 80, y: 60 },
+    ]);
+    expect(arrow.direction).toEqual({ x: 0, y: 1 });
+    expect(arrow.angle).toBe(90);
+  });
+
+  it('points up into a node entered from below', () => {
+    const arrow = arrowheadFor([
+      { x: 80, y: 100 },
+      { x: 80, y: 40 },
+    ]);
+    expect(arrow.angle).toBe(-90);
+  });
+
+  it('is aligned with the route: the stroke stops one arrow length short of the tip', () => {
+    const route = routeEdge({ from: rect(0, 0), to: rect(240, 110), direction: 'horizontal' });
+    const last = route.points[route.points.length - 1];
+    expect(route.arrow.tip).toEqual(last);
+    expect(route.path.endsWith(`L ${240 - ARROW_LENGTH} ${110 + NODE_HEIGHT / 2}`)).toBe(true);
+  });
+});
+
+describe('routeEdge: loops', () => {
+  it('runs underneath the flow: out the source bottom, along below, up into the target bottom', () => {
+    const from = rect(480, 0);
+    const to = rect(240, 110);
+    const route = routeEdge({ from, to, direction: 'horizontal', loop: true });
+    const below = 110 + NODE_HEIGHT + LOOP_CLEARANCE;
+    expect(route.fromSide).toBe('bottom');
+    expect(route.toSide).toBe('bottom');
+    expect(route.points).toEqual([
+      { x: 480 + NODE_WIDTH / 2, y: NODE_HEIGHT },
+      { x: 480 + NODE_WIDTH / 2, y: below },
+      { x: 240 + NODE_WIDTH / 2, y: below },
+      { x: 240 + NODE_WIDTH / 2, y: 110 + NODE_HEIGHT },
+    ]);
+    expect(route.arrow.angle).toBe(-90);
+    expect(route.labelHorizontal).toBe(true);
+  });
+
+  it('goes straight when the two nodes share a column with a clear vertical gap', () => {
+    const route = routeEdge({ from: rect(240, 110), to: rect(240, 0), direction: 'horizontal', loop: true });
+    expect(route.points).toHaveLength(2);
+    expect(route.fromSide).toBe('top');
+    expect(route.toSide).toBe('bottom');
+  });
+
+  it('vertical layout: runs to the right of both nodes and back in', () => {
+    const route = routeEdge({ from: rect(0, 220), to: rect(240, 0), direction: 'vertical', loop: true });
+    const right = 240 + NODE_WIDTH + LOOP_CLEARANCE;
+    expect(route.fromSide).toBe('right');
+    expect(route.points[1].x).toBe(right);
+    expect(route.points[2].x).toBe(right);
+    expect(route.arrow.angle).toBe(180);
+  });
+});

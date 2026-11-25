@@ -1,5 +1,5 @@
-// File: canvasGeometry.ts
-// Pure canvas math shared by GraphCanvas (marquee, group drag), the minimap, fit-to-screen, node
+// File: geometry.ts
+// Pure canvas math shared by FlowCanvas (marquee, group drag), the minimap, fit-to-screen, node
 // search "reveal", and the keyboard nudge. Kept free of React/DOM on purpose so every rule here is
 // unit-testable (canvasGeometry.test.ts) - the live gestures that call into it can then only get
 // the wiring wrong, not the arithmetic.
@@ -7,21 +7,10 @@
 // Coordinates: "content" space is the SVG user space layout.ts positions live in (unscaled);
 // "scroll" space is CSS pixels inside the scrolling viewport, i.e. content * zoom.
 
-import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './layout';
-
-/** An axis-aligned rectangle in content space. */
-export interface Rect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
+import { NODE_HEIGHT, NODE_WIDTH, type NodePosition, type Rect, type Size } from './types';
 
 /** The visible size of the scrolling viewport, in CSS pixels. */
-export interface ViewportSize {
-  readonly width: number;
-  readonly height: number;
-}
+export type ViewportSize = Size;
 
 /** Keyboard nudge distance in content units (Shift = coarse). */
 export const NUDGE_STEP = 10;

@@ -1,0 +1,342 @@
+// File: routing.ts
+// Right-angle line routing for the flow canvas. ONE function, `routeEdge`, turns two nodes into a line:
+// it picks the side each end uses, builds an orthogonal polyline (straight, one bend or two bends) and
+// draws it with rounded corners, then reports the arrowhead aligned with the last segment and where a
+// label can sit. Drawing a different style later (curved, say) means adding a sibling of `routeEdge`
+// that returns the same `EdgeRoute`; nothing else in the package needs to change.
+//
+// Known limit (by design, for now): there is no obstacle avoidance. A line is routed from its two
+// ports only, so it can pass behind a node that sits between them. Loops are the one special case:
+// they are routed underneath the flow (or to its right, in vertical layout) so they do not cut across it.
+//
+// Pure geometry: no React, no DOM, no application names.
+
+import { portPoint } from './shapes';
+import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition, type Point, type PortSide, type ShapeKind } from './types';
+
+/** Radius of the rounded corners, in canvas units. */
+export const CORNER_RADIUS = 10;
+/** Length of the arrowhead along the line, in canvas units. */
+export const ARROW_LENGTH = 9;
+/** Half the width of the arrowhead base, in canvas units. */
+export const ARROW_HALF_WIDTH = 4.5;
+/** How far a line runs straight out of (or into) a node before it may turn, when it has to go around. */
+const STUB_LENGTH = 24;
+/** How far below (or beside) the nodes a loop-closing line runs. */
+export const LOOP_CLEARANCE = 36;
+/** Smallest empty gap between two nodes, along the flow, for the line to go straight out of one and into the other. */
+const MIN_FORWARD_GAP = 1;
+/** Coordinates closer than this count as the same line. */
+const EPSILON = 0.5;
+
+/** One end of an edge: where the node is and what outline it has. */
+export interface RouteEnd {
+  readonly position: NodePosition;
+  readonly shape: ShapeKind;
+}
+
+/** Everything `routeEdge` needs. */
+export interface RouteOptions {
+  readonly from: RouteEnd;
+  readonly to: RouteEnd;
+  readonly direction: LayoutDirection;
+  /** The edge closes a loop (points back against the flow): route it underneath instead of through the flow. */
+  readonly loop?: boolean;
+  /** Force the side the line leaves the source by (a host can use this for, say, a decision's corners). */
+  readonly fromSide?: PortSide;
+  /** Force the side the line enters the target by. */
+  readonly toSide?: PortSide;
+  /** Corner radius; defaults to {@link CORNER_RADIUS}. */
+  readonly cornerRadius?: number;
+}
+
+/** The arrowhead: drawn as a small filled triangle, so it can be tested and coloured without SVG markers. */
+export interface Arrowhead {
+  /** The point of the arrow, on the target node's outline. */
+  readonly tip: Point;
+  /** Unit vector the last segment travels in; the arrow points that way. */
+  readonly direction: Point;
+  /** The same direction as an angle in degrees (0 = pointing right, 90 = pointing down). */
+  readonly angle: number;
+  /** The triangle as an SVG `points` string. */
+  readonly points: string;
+}
+
+/** A routed line. */
+export interface EdgeRoute {
+  readonly fromSide: PortSide;
+  readonly toSide: PortSide;
+  /** The corners of the polyline, start to end, with no duplicate or collinear points. */
+  readonly points: readonly Point[];
+  /** The SVG path with rounded corners; it stops short of the tip so a dashed line does not run under the arrowhead. */
+  readonly path: string;
+  readonly arrow: Arrowhead;
+  /** The middle of the longest segment: the default place for a label. */
+  readonly labelPoint: Point;
+  /** True when the label's segment is horizontal (the label sits above it); false when it is vertical (the label sits beside it). */
+  readonly labelHorizontal: boolean;
+  /** A point just along the first segment, for a label that belongs near the source. */
+  readonly sourceLabelPoint: Point;
+  /** True when the first segment is horizontal. */
+  readonly sourceLabelHorizontal: boolean;
+}
+
+/** The unit vector pointing out of a node through the given side. */
+function outward(side: PortSide): Point {
+  switch (side) {
+    case 'left':
+      return { x: -1, y: 0 };
+    case 'right':
+      return { x: 1, y: 0 };
+    case 'top':
+      return { x: 0, y: -1 };
+    default:
+      return { x: 0, y: 1 };
+  }
+}
+
+/** True when the side is on the left or right of a node (a horizontal exit). */
+function isHorizontalSide(side: PortSide): boolean {
+  return side === 'left' || side === 'right';
+}
+
+/** Rounds to two decimals and drops a trailing `.00`, so paths stay short and tests can compare text. */
+function fmt(n: number): string {
+  return String(Math.round(n * 100) / 100);
+}
+
+/**
+ * Chooses the side a line leaves the source by and the side it enters the target by, from where the
+ * two nodes sit. This is what makes lines leave from the side that faces the flow.
+ *
+ * Steps:
+ * 1. Horizontal layout: if the target starts to the right of the source with a clear gap, go out right and in left.
+ * 2. Otherwise (the target is above, below or behind), go out the bottom and in the top when the target is lower, or the reverse when it is higher.
+ * 3. Vertical layout is the same with the axes swapped: out bottom and in top when the target is below with a clear gap, else out right and in left (or the reverse).
+ */
+export function choosePorts(from: NodePosition, to: NodePosition, direction: LayoutDirection): { fromSide: PortSide; toSide: PortSide } {
+  if (direction === 'horizontal') {
+    if (to.x - (from.x + NODE_WIDTH) >= MIN_FORWARD_GAP) return { fromSide: 'right', toSide: 'left' };
+    return to.y + NODE_HEIGHT / 2 >= from.y + NODE_HEIGHT / 2 ? { fromSide: 'bottom', toSide: 'top' } : { fromSide: 'top', toSide: 'bottom' };
+  }
+  if (to.y - (from.y + NODE_HEIGHT) >= MIN_FORWARD_GAP) return { fromSide: 'bottom', toSide: 'top' };
+  return to.x + NODE_WIDTH / 2 >= from.x + NODE_WIDTH / 2 ? { fromSide: 'right', toSide: 'left' } : { fromSide: 'left', toSide: 'right' };
+}
+
+/** Removes repeated points and points that sit on a straight run, so a "bend" is always a real bend. */
+function simplify(points: readonly Point[]): Point[] {
+  const distinct: Point[] = [];
+  for (const p of points) {
+    const last = distinct[distinct.length - 1];
+    if (!last || Math.abs(last.x - p.x) > 0.01 || Math.abs(last.y - p.y) > 0.01) distinct.push(p);
+  }
+  const result: Point[] = [];
+  distinct.forEach((p, i) => {
+    const prev = result[result.length - 1];
+    const next = distinct[i + 1];
+    if (prev && next) {
+      const sameX = Math.abs(prev.x - p.x) < 0.01 && Math.abs(p.x - next.x) < 0.01;
+      const sameY = Math.abs(prev.y - p.y) < 0.01 && Math.abs(p.y - next.y) < 0.01;
+      if (sameX || sameY) return;
+    }
+    result.push(p);
+  });
+  return result;
+}
+
+/**
+ * Builds the orthogonal polyline between two ports for an ordinary (non-loop) line.
+ *
+ * Steps:
+ * 1. Both ends horizontal sides, facing each other: straight when level, else a Z with the vertical run at the midpoint (two bends).
+ * 2. Both ends vertical sides, facing each other: the same, with the axes swapped.
+ * 3. One horizontal and one vertical end: one bend, at the corner the two lines share, when both lines point toward it.
+ * 4. Anything else (a forced side that points away): leave the source by a short straight stub, arrive by a short stub, and join the two stubs with a right angle.
+ */
+function orthogonalPoints(p1: Point, side1: PortSide, p2: Point, side2: PortSide): Point[] {
+  const d1 = outward(side1);
+  const travelIn: Point = { x: -outward(side2).x, y: -outward(side2).y };
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+
+  if (isHorizontalSide(side1) && isHorizontalSide(side2)) {
+    if (d1.x === travelIn.x && dx * d1.x > 0) {
+      if (Math.abs(dy) < EPSILON) return [p1, p2];
+      const mx = (p1.x + p2.x) / 2;
+      return [p1, { x: mx, y: p1.y }, { x: mx, y: p2.y }, p2];
+    }
+  } else if (!isHorizontalSide(side1) && !isHorizontalSide(side2)) {
+    if (d1.y === travelIn.y && dy * d1.y > 0) {
+      if (Math.abs(dx) < EPSILON) return [p1, p2];
+      const my = (p1.y + p2.y) / 2;
+      return [p1, { x: p1.x, y: my }, { x: p2.x, y: my }, p2];
+    }
+  } else if (isHorizontalSide(side1)) {
+    if (dx * d1.x > 0 && dy * travelIn.y > 0) return [p1, { x: p2.x, y: p1.y }, p2];
+  } else if (dy * d1.y > 0 && dx * travelIn.x > 0) {
+    return [p1, { x: p1.x, y: p2.y }, p2];
+  }
+
+  const a: Point = { x: p1.x + d1.x * STUB_LENGTH, y: p1.y + d1.y * STUB_LENGTH };
+  const b: Point = { x: p2.x - travelIn.x * STUB_LENGTH, y: p2.y - travelIn.y * STUB_LENGTH };
+  const joint: Point = isHorizontalSide(side1) ? { x: a.x, y: b.y } : { x: b.x, y: a.y };
+  return [p1, a, joint, b, p2];
+}
+
+/**
+ * Builds the polyline for a loop-closing line: underneath the flow (to its right in vertical layout),
+ * or straight when the two nodes share a column (row) with a clear gap between them.
+ *
+ * Steps:
+ * 1. Horizontal layout, same column and a clear vertical gap: go straight between the facing sides.
+ * 2. Horizontal layout otherwise: out the source's bottom, down to LOOP_CLEARANCE below the lower of the two, along, and up into the target's bottom.
+ * 3. Vertical layout: the same with the axes swapped, out the right sides and along to the right of both.
+ */
+function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): { points: Point[]; fromSide: PortSide; toSide: PortSide } {
+  const fromCentre = { x: from.position.x + NODE_WIDTH / 2, y: from.position.y + NODE_HEIGHT / 2 };
+  const toCentre = { x: to.position.x + NODE_WIDTH / 2, y: to.position.y + NODE_HEIGHT / 2 };
+
+  if (direction === 'horizontal') {
+    if (Math.abs(fromCentre.x - toCentre.x) < EPSILON) {
+      const toIsAbove = to.position.y + NODE_HEIGHT <= from.position.y - MIN_FORWARD_GAP;
+      const toIsBelow = to.position.y >= from.position.y + NODE_HEIGHT + MIN_FORWARD_GAP;
+      if (toIsAbove) return { points: [portPoint(from.position, from.shape, 'top'), portPoint(to.position, to.shape, 'bottom')], fromSide: 'top', toSide: 'bottom' };
+      if (toIsBelow) return { points: [portPoint(from.position, from.shape, 'bottom'), portPoint(to.position, to.shape, 'top')], fromSide: 'bottom', toSide: 'top' };
+    }
+    const p1 = portPoint(from.position, from.shape, 'bottom');
+    const p2 = portPoint(to.position, to.shape, 'bottom');
+    const ly = Math.max(p1.y, p2.y) + LOOP_CLEARANCE;
+    return { points: [p1, { x: p1.x, y: ly }, { x: p2.x, y: ly }, p2], fromSide: 'bottom', toSide: 'bottom' };
+  }
+
+  if (Math.abs(fromCentre.y - toCentre.y) < EPSILON) {
+    const toIsLeft = to.position.x + NODE_WIDTH <= from.position.x - MIN_FORWARD_GAP;
+    const toIsRight = to.position.x >= from.position.x + NODE_WIDTH + MIN_FORWARD_GAP;
+    if (toIsLeft) return { points: [portPoint(from.position, from.shape, 'left'), portPoint(to.position, to.shape, 'right')], fromSide: 'left', toSide: 'right' };
+    if (toIsRight) return { points: [portPoint(from.position, from.shape, 'right'), portPoint(to.position, to.shape, 'left')], fromSide: 'right', toSide: 'left' };
+  }
+  const p1 = portPoint(from.position, from.shape, 'right');
+  const p2 = portPoint(to.position, to.shape, 'right');
+  const lx = Math.max(p1.x, p2.x) + LOOP_CLEARANCE;
+  return { points: [p1, { x: lx, y: p1.y }, { x: lx, y: p2.y }, p2], fromSide: 'right', toSide: 'right' };
+}
+
+/**
+ * Draws a polyline with rounded corners as an SVG path.
+ *
+ * Steps:
+ * 1. Start at the first point.
+ * 2. For each inner corner, run a straight line to `radius` before the corner (less on a short segment, never more than half of it), then a quadratic curve through the corner to `radius` after it.
+ * 3. Finish with a straight line to the last point.
+ */
+export function roundedPath(points: readonly Point[], radius: number = CORNER_RADIUS): string {
+  if (points.length === 0) return '';
+  let d = `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1];
+    const corner = points[i];
+    const next = points[i + 1];
+    const inLength = Math.hypot(corner.x - prev.x, corner.y - prev.y);
+    const outLength = Math.hypot(next.x - corner.x, next.y - corner.y);
+    const r = Math.min(radius, inLength / 2, outLength / 2);
+    const before = { x: corner.x - ((corner.x - prev.x) / inLength) * r, y: corner.y - ((corner.y - prev.y) / inLength) * r };
+    const after = { x: corner.x + ((next.x - corner.x) / outLength) * r, y: corner.y + ((next.y - corner.y) / outLength) * r };
+    d += ` L ${fmt(before.x)} ${fmt(before.y)} Q ${fmt(corner.x)} ${fmt(corner.y)} ${fmt(after.x)} ${fmt(after.y)}`;
+  }
+  if (points.length > 1) {
+    const last = points[points.length - 1];
+    d += ` L ${fmt(last.x)} ${fmt(last.y)}`;
+  }
+  return d;
+}
+
+/**
+ * Builds the arrowhead for a polyline: a triangle whose tip is the last point and whose axis is the last segment.
+ *
+ * Steps:
+ * 1. Take the unit direction of the last segment (right if the line has no length).
+ * 2. Put the base `ARROW_LENGTH` behind the tip and spread it `ARROW_HALF_WIDTH` either side, at a right angle to that direction.
+ */
+export function arrowheadFor(points: readonly Point[]): Arrowhead {
+  const tip = points[points.length - 1];
+  const prev = points.length > 1 ? points[points.length - 2] : { x: tip.x - 1, y: tip.y };
+  const length = Math.hypot(tip.x - prev.x, tip.y - prev.y) || 1;
+  const direction = { x: (tip.x - prev.x) / length, y: (tip.y - prev.y) / length };
+  const base = { x: tip.x - direction.x * ARROW_LENGTH, y: tip.y - direction.y * ARROW_LENGTH };
+  const left = { x: base.x - direction.y * ARROW_HALF_WIDTH, y: base.y + direction.x * ARROW_HALF_WIDTH };
+  const right = { x: base.x + direction.y * ARROW_HALF_WIDTH, y: base.y - direction.x * ARROW_HALF_WIDTH };
+  return {
+    tip,
+    direction,
+    angle: (Math.atan2(direction.y, direction.x) * 180) / Math.PI,
+    points: `${fmt(tip.x)},${fmt(tip.y)} ${fmt(left.x)},${fmt(left.y)} ${fmt(right.x)},${fmt(right.y)}`,
+  };
+}
+
+/**
+ * Routes one edge between two nodes with right angles and rounded corners. This is the package's only
+ * line-routing entry point.
+ *
+ * Steps:
+ * 1. A loop-closing edge is routed by `loopPoints` (underneath the flow). Any other edge picks its sides with `choosePorts`, unless the caller forced them, and is routed by `orthogonalPoints`.
+ * 2. Simplify the polyline so every inner point is a real bend.
+ * 3. Build the arrowhead from the last segment, and draw the path with rounded corners, ending the stroke at the arrow base when the last segment is long enough to hold the arrow.
+ * 4. Report label spots: the middle of the longest segment, and a spot just along the first segment.
+ */
+export function routeEdge(options: RouteOptions): EdgeRoute {
+  const { from, to, direction, loop = false, cornerRadius = CORNER_RADIUS } = options;
+  let fromSide: PortSide;
+  let toSide: PortSide;
+  let raw: Point[];
+  if (loop) {
+    const looped = loopPoints(from, to, direction);
+    raw = looped.points;
+    fromSide = looped.fromSide;
+    toSide = looped.toSide;
+  } else {
+    const chosen = choosePorts(from.position, to.position, direction);
+    fromSide = options.fromSide ?? chosen.fromSide;
+    toSide = options.toSide ?? chosen.toSide;
+    raw = orthogonalPoints(portPoint(from.position, from.shape, fromSide), fromSide, portPoint(to.position, to.shape, toSide), toSide);
+  }
+  const points = simplify(raw);
+  const arrow = arrowheadFor(points);
+
+  const strokePoints = points.slice();
+  if (strokePoints.length > 1) {
+    const last = strokePoints[strokePoints.length - 1];
+    const prev = strokePoints[strokePoints.length - 2];
+    const length = Math.hypot(last.x - prev.x, last.y - prev.y);
+    if (length > ARROW_LENGTH * 1.5) {
+      strokePoints[strokePoints.length - 1] = { x: last.x - arrow.direction.x * ARROW_LENGTH, y: last.y - arrow.direction.y * ARROW_LENGTH };
+    }
+  }
+
+  let longest = 0;
+  let longestLength = -1;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const length = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    if (length > longestLength + 0.01) {
+      longestLength = length;
+      longest = i;
+    }
+  }
+  const a = points[longest];
+  const b = points[Math.min(longest + 1, points.length - 1)];
+  const first = points[0];
+  const second = points[Math.min(1, points.length - 1)];
+  const firstLength = Math.hypot(second.x - first.x, second.y - first.y) || 1;
+  const along = Math.min(18, firstLength / 2);
+
+  return {
+    fromSide,
+    toSide,
+    points,
+    path: roundedPath(strokePoints, cornerRadius),
+    arrow,
+    labelPoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+    labelHorizontal: Math.abs(a.y - b.y) < EPSILON,
+    sourceLabelPoint: { x: first.x + ((second.x - first.x) / firstLength) * along, y: first.y + ((second.y - first.y) / firstLength) * along },
+    sourceLabelHorizontal: Math.abs(first.y - second.y) < EPSILON,
+  };
+}

@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { WorkflowGraph } from '../domain/types';
-import { computeCenterScroll, computeFit, computeNodeBounds, nudgePositions } from '../components/Canvas/canvasGeometry';
+import { computeCenterScroll, computeFit, computeNodeBounds, nudgePositions } from '@flow-canvas';
 import type { GraphAction } from './graphHistoryReducer';
 import { copySelection, planConnect, planDelete, planPaste, planReconnect, type GraphClipboard } from './graphSelectionOps';
 import type { CanvasLayout } from './useCanvasLayout';

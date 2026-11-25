@@ -68,6 +68,7 @@ import { GraphValidator } from '../domain/validation/GraphValidator';
 import { GraphCanvas } from '../components/Canvas/GraphCanvas';
 import { CanvasMinimap } from '../components/Canvas/CanvasMinimap';
 import { CanvasTools } from '../components/Canvas/CanvasTools';
+import { useDotsPreference, useWheelZoom } from '@flow-canvas';
 import type { LayoutDirection } from '../components/Canvas/layout';
 import { WorkflowConfigDrawer } from '../components/ConfigDrawer/WorkflowConfigDrawer';
 import { StudioCollaborationDrawer, type CollaborationTab } from '../components/Comments/StudioCollaborationDrawer';
@@ -118,6 +119,8 @@ const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 2;
 const ZOOM_STEP = 0.1;
 const DEFAULT_ZOOM = 1;
+/** localStorage key of the remembered "Show dots" choice. */
+const DOTS_STORAGE_KEY = 'studio.canvas.showDots';
 
 /**
  * Added 2026-11-01: the exact subset of GraphValidator's own 'blocking' issue codes that mirror
@@ -219,6 +222,8 @@ export function WorkflowStudioPage() {
   const zoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Math.round((z + ZOOM_STEP) * 100) / 100));
   const zoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, Math.round((z - ZOOM_STEP) * 100) / 100));
   const resetZoom = () => setZoom(DEFAULT_ZOOM);
+  // The dot grid is on by default and remembered per user.
+  const [showDots, setShowDots] = useDotsPreference(DOTS_STORAGE_KEY);
 
   // Tracks the JSON of whatever was last successfully saved (by either an explicit Publish click
   // or the autosave loop below), so a graph that hasn't actually changed since then - most notably
@@ -282,6 +287,8 @@ export function WorkflowStudioPage() {
   // Positions are deliberately NOT part of the graph/undo history or the versioned registry
   // document - see useCanvasLayout.ts.
   const canvasScrollRef = useRef<HTMLDivElement>(null);
+  // Ctrl/Cmd+wheel and trackpad pinch zoom toward the pointer within the same 40%-200% bounds as the buttons; a plain wheel scrolls.
+  useWheelZoom({ viewportRef: canvasScrollRef, zoom, onZoomChange: setZoom, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM });
   const canvasSearchInputRef = useRef<HTMLInputElement>(null);
   const canvasLayout = useCanvasLayout({
     graph: store.graph,
@@ -844,6 +851,7 @@ export function WorkflowStudioPage() {
               onMoveNodes={canvasLayout.setNodePositions}
               direction={layoutDirection}
               zoom={zoom}
+              showDots={showDots}
             />
           </div>
 
@@ -864,6 +872,8 @@ export function WorkflowStudioPage() {
             layoutSaveStatus={canvasLayout.saveStatus}
             onPickNode={handlePickSearchNode}
             searchInputRef={canvasSearchInputRef}
+            showDots={showDots}
+            onToggleDots={() => setShowDots(!showDots)}
           />
           )}
           <Toolbar label="Zoom" className="gap-1 rounded-md border border-border bg-surface p-1 shadow-sm">

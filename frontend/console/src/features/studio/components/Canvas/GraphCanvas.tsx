@@ -1,45 +1,42 @@
 // File: GraphCanvas.tsx
 // The real graph-authoring canvas: an SVG rendering every node/edge in the live document, supporting
 // click-to-select, a two-click "connect mode" to author an edge (click a source node, then Toolbar's
-// "Connect" toggle, then click a target node), free-form pointer drag-to-reposition (2026-11-01, see
-// NodeShape.tsx's header), and - added 2026-11-01 in the canvas-interaction pass - multi-select,
-// marquee selection, group drag, drag-to-connect and edge reconnect. Every pointer gesture is a
-// strictly ADDITIONAL path layered on handlers a keyboard-only user already had (Enter/Space select,
-// Tab focus, the "+" popover, Connect mode, and now arrow-key nudge / Ctrl+A via
-// useStudioKeyboardShortcuts), so nothing keyboard users could do before is weaker now.
+// "Connect" toggle, then click a target node), free-form pointer drag-to-reposition (2026-11-01),
+// multi-select, marquee selection, group drag, drag-to-connect and edge reconnect (2026-11-01,
+// canvas-interaction pass). Every pointer gesture is a strictly ADDITIONAL path layered on handlers a
+// keyboard-only user already had (Enter/Space select, Tab focus, the "+" popover, Connect mode, and
+// arrow-key nudge / Ctrl+A via useStudioKeyboardShortcuts), so nothing keyboard users could do before is weaker.
 //
-// What this component owns vs. does not (2026-11-01 refactor): it used to compute positions and hold
-// the drag-override map itself. Both moved to useCanvasLayout (state/), because keyboard nudge,
-// paste and persistence also need them. GraphCanvas now receives the EFFECTIVE `positions` as a
-// prop and reports intent upward (onMoveNodes, onSelectNode, onConnectNodes, ...); it keeps only
-// transient gesture state (marquee box, rubber-band line, open "+" popover) that nothing else cares
-// about. Graph edits go through the page's dispatch, so connect/reconnect are normal undo steps.
+// What this component owns vs. does not: positions and the drag-override map live in useCanvasLayout (state/),
+// because keyboard nudge, paste and persistence also need them. GraphCanvas receives the EFFECTIVE `positions`
+// as a prop and reports intent upward (onMoveNodes, onSelectNode, onConnectNodes, ...). Graph edits go through
+// the page's dispatch, so connect/reconnect are normal undo steps. Zoom is owned by the parent
+// (WorkflowStudioPage.tsx); this file only needs the zoom VALUE to size the SVG.
 //
-// Zoom is owned by the parent (WorkflowStudioPage.tsx); this file only needs the zoom VALUE to size
-// the SVG. The parent's non-scrolling outer box hosts the zoom bar/minimap/search so they stay
-// pinned to the visible viewport rather than scrolling away with the content.
 // Updated 2026-11-11 (build-run-visualizer): optional `readOnly`, `runOverlay` and `takenEdgeIds` props let the run
 // detail page draw a run on this same canvas. Read-only drops drag, connect, reconnect, the "+" menu and the marquee
 // (a background click still clears the selection); pan (scroll), zoom and selection are the parent's and still work.
 // Studio passes none of them and behaves exactly as before.
 // Updated 2026-11-08 (build-console-design-system): the node drop-shadow colour comes from the ink token instead of a literal hex.
+// Updated 2026-11-25 (build-canvas-connectors): the generic canvas (routing, right-angle edges, side ports, loops
+// below the flow, dot grid, drag, marquee, connect and reconnect gestures, keyboard focus) moved into the
+// reusable package frontend/packages/flow-canvas (imported as @flow-canvas). This file is now the Studio adapter:
+// it maps the workflow graph to the package's nodes and edges, supplies the node renderer (NodeShape.tsx) and the
+// edge style (edgeStyle.ts), says which connections are legal (planConnect / planReconnect), owns the "+" popover,
+// and passes the Studio-only props through. The props of this component are unchanged, plus the optional `showDots`.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { FlowCanvas, type FlowCanvasNode, type FlowEdgeData, type FlowGesture, type FlowNodeRenderContext } from '@flow-canvas';
 import { findCycles } from '../../domain/validation/cycles';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
 import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
-import { computeContentSize, nodesInRect, rectFromPoints, translatePositions, type Rect } from './canvasGeometry';
-import { EdgeLine } from './EdgeLine';
-import type { RunNodeOverlay } from '../../domain/runs/runOverlay';
+import { studioEdgeStyle, type StudioEdgeFacts } from './edgeStyle';
+import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
 import type { LayoutDirection, NodePosition } from './layout';
-import { shapeKindOf, computeBoundaryPoint, computeOutPortOffset, type Point } from './nodeBoundary';
+import { shapeKindOf } from './nodeBoundary';
 import { NodeShape } from './NodeShape';
-import { clientToSvgPoint, nodeIdAtClientPoint } from './svgCoordinates';
-
-/** CSS pixels a background press must travel before it counts as a marquee drag rather than a click on empty canvas. */
-const MARQUEE_THRESHOLD_PX = 4;
 
 /** Props for the canvas. */
 export interface GraphCanvasProps {
@@ -76,41 +73,29 @@ export interface GraphCanvasProps {
   readonly runOverlay?: ReadonlyMap<string, RunNodeOverlay>;
   /** Run visualizer: ids of the edges the run travelled; every other edge is drawn as not taken. Present only with `runOverlay`. */
   readonly takenEdgeIds?: ReadonlySet<string>;
+  /** Draw the dot grid (Studio only; off in the run view). Default false. */
+  readonly showDots?: boolean;
 }
 
-/** A drag-to-connect or edge-reconnect gesture in progress. */
-type ConnectGesture =
-  | { readonly kind: 'connect'; readonly fromNodeId: string; readonly pointer: Point }
-  | { readonly kind: 'reconnect'; readonly edgeId: string; readonly end: 'from' | 'to'; readonly fixedNodeId: string; readonly pointer: Point };
-
-/** A marquee box-select in progress (SVG user-space corners; client start kept to measure the click-vs-drag threshold in real pixels). */
-interface MarqueeState {
-  readonly start: Point;
-  readonly current: Point;
-  readonly startClientX: number;
-  readonly startClientY: number;
-  readonly additive: boolean;
-  readonly moved: boolean;
-}
+/** The node drop shadow shared by every node shape, declared once for the canvas's `<defs>`. */
+const NODE_SHADOW_DEFS = (
+  <filter id="studio-node-shadow" x="-20%" y="-20%" width="140%" height="140%">
+    <feDropShadow dx="0" dy="1" stdDeviation="2" style={{ floodColor: 'var(--color-ink)' }} floodOpacity="0.18" />
+  </filter>
+);
 
 /**
- * Renders the full graph as an SVG canvas.
+ * Renders the workflow graph on the flow canvas.
  *
  * Steps:
  * 1. Compute cycle membership fresh from the graph (pure function of `graph`, so no separate cycle
  *    state to drift from what undo/redo governs). Positions arrive as a prop.
- * 2. For each edge decide cycle-member / loop-closing (points backward along the flow axis) so
- *    EdgeLine.tsx can draw the retry-loop curve; selected edges get reconnect handles.
- * 3. Render a transparent background rect FIRST (so empty-canvas presses have a target): a click
- *    clears selection, a drag draws a marquee and selects every node it touches (Shift/Ctrl adds).
- * 4. Dragging a node: if it is already selected the whole selection moves by the same (clamped)
- *    delta; otherwise it becomes the sole selection and moves alone. Group moves are reported as one
- *    onMoveNodes map per pointer-move.
- * 5. Drag from a node's port, or from a selected edge's end handle: track the pointer on `window`
- *    (the gesture leaves the SVG), draw a dashed rubber band, highlight a valid drop node, and on
- *    release hand the result upward. Escape cancels.
- * 6. Size the viewBox to the content (computeContentSize) times `zoom`; the parent's overflow-auto
- *    wrapper scrolls natively.
+ * 2. Map each node to a canvas node (outline from its type, screen-reader name, run-overlay attributes) and each
+ *    edge to a canvas edge: it is loop-closing when it points BACKWARD along whichever axis the flow reads
+ *    along (x in "horizontal", y in "vertical") and both ends sit in one cycle; the canvas routes it below the flow.
+ * 3. Give the canvas the edge style (edgeStyle.ts), the node renderer (NodeShape) and the rule for a legal drop.
+ * 4. Keep only the "+" popover state here; connect, reconnect, drag, marquee and selection gestures are the
+ *    canvas's and are reported back through the props.
  */
 export function GraphCanvas({
   graph,
@@ -132,329 +117,132 @@ export function GraphCanvas({
   readOnly = false,
   runOverlay,
   takenEdgeIds,
+  showDots = false,
 }: GraphCanvasProps) {
-  const svgRef = useRef<SVGSVGElement>(null);
   const cycles = useMemo(() => findCycles(graph), [graph]);
   const nodesById = useMemo(() => new Map(graph.nodes.map((n) => [n.nodeId, n])), [graph]);
   const [addMenuForNodeId, setAddMenuForNodeId] = useState<string | null>(null);
-  const [gesture, setGesture] = useState<ConnectGesture | null>(null);
-  const [hoverTargetId, setHoverTargetId] = useState<string | null>(null);
-  const [marquee, setMarquee] = useState<MarqueeState | null>(null);
 
-  /** The shape EdgeLine must connect to for a given node id - mirrors NodeShape.tsx's own category branching, see nodeBoundary.ts. */
-  const shapeKindFor = (nodeId: string) => shapeKindOf(nodeTypes.get(nodesById.get(nodeId)?.nodeType ?? ''));
+  const canvasNodes = useMemo<FlowCanvasNode[]>(
+    () =>
+      graph.nodes.flatMap((node) => {
+        const position = positions.get(node.nodeId);
+        if (!position) return [];
+        const definition = nodeTypes.get(node.nodeType);
+        const overlay = runOverlay?.get(node.nodeId);
+        const label = node.displayName ?? node.nodeId;
+        const startNote = node.nodeId === graph.startNodeId ? ', start node' : '';
+        const runNote = overlay ? `, run status: ${RUN_OVERLAY_LABEL[overlay]}` : '';
+        return [
+          {
+            id: node.nodeId,
+            position,
+            shape: shapeKindOf(definition),
+            ariaLabel: `${label} node (${definition?.displayName ?? node.nodeType})${startNote}${runNote}`,
+            className: overlay === 'not-reached' ? 'opacity-60' : undefined,
+            attributes: { 'data-run-overlay': overlay },
+          },
+        ];
+      }),
+    [graph, nodeTypes, positions, runOverlay],
+  );
 
-  // --- group drag -------------------------------------------------------------------------------
-  /** Start positions of every node moving in the current drag, captured when the drag begins. */
-  const dragStartsRef = useRef<ReadonlyMap<string, NodePosition> | null>(null);
-
-  /** Remembers where a node drag began, so multi-selection moves together and the drag can be saved as one layout change. */
-  const handleDragStart = (nodeId: string) => {
-    const movingIds = selectedNodeIds.has(nodeId) ? Array.from(selectedNodeIds) : [nodeId];
-    if (!selectedNodeIds.has(nodeId)) {
-      onSetNodeSelection([nodeId], false);
+  const { canvasEdges, edgeFacts } = useMemo(() => {
+    const facts = new Map<string, Omit<StudioEdgeFacts, 'isSelected'>>();
+    const list: FlowEdgeData[] = [];
+    for (const edge of graph.edges) {
+      const fromPosition = positions.get(edge.fromNodeId);
+      const toPosition = positions.get(edge.toNodeId);
+      if (!fromPosition || !toPosition) continue;
+      const isCycleMember = cycles.some((c) => c.has(edge.fromNodeId) && c.has(edge.toNodeId));
+      const isLoopClose = isCycleMember && (direction === 'horizontal' ? toPosition.x <= fromPosition.x : toPosition.y <= fromPosition.y);
+      facts.set(edge.edgeId, { edge, isCycleMember, isLoopClose });
+      list.push({
+        id: edge.edgeId,
+        from: edge.fromNodeId,
+        to: edge.toNodeId,
+        loop: isLoopClose,
+        runState: takenEdgeIds ? (takenEdgeIds.has(edge.edgeId) ? 'taken' : 'untaken') : undefined,
+      });
     }
-    const starts = new Map<string, NodePosition>();
-    for (const id of movingIds) {
-      const p = positions.get(id);
-      if (p) starts.set(id, p);
-    }
-    dragStartsRef.current = starts;
+    return { canvasEdges: list, edgeFacts: facts };
+  }, [graph, positions, cycles, direction, takenEdgeIds]);
+
+  /** Studio's look for one canvas edge (see edgeStyle.ts). */
+  const edgeStyle = (edge: FlowEdgeData) => {
+    const facts = edgeFacts.get(edge.id);
+    return facts ? studioEdgeStyle({ ...facts, isSelected: selectedEdgeId === edge.id }, edge.runState) : {};
   };
 
-  /** Moves a dragged node live, without saving, because a save per pointer move would flood the server. */
-  const handlePositionChange = (nodeId: string, position: NodePosition) => {
-    const starts = dragStartsRef.current;
-    const anchorStart = starts?.get(nodeId);
-    if (!starts || !anchorStart) {
-      onMoveNodes(new Map([[nodeId, position]]));
-      return;
-    }
-    onMoveNodes(translatePositions(starts, starts.keys(), position.x - anchorStart.x, position.y - anchorStart.y));
+  /** Draws one node's body (NodeShape) inside the canvas's node frame. */
+  const renderNode = (context: FlowNodeRenderContext) => {
+    const node = nodesById.get(context.id);
+    if (!node) return null;
+    return (
+      <NodeShape
+        node={node}
+        definition={nodeTypes.get(node.nodeType)}
+        isStart={node.nodeId === graph.startNodeId}
+        isSelected={context.selected}
+        hasBlockingIssue={nodeIdsWithBlockingIssues.has(node.nodeId)}
+        direction={direction}
+        isConnectTarget={context.connectTarget}
+        port={context.port}
+        hovered={context.hovered}
+        focused={context.focused}
+        onRequestAddNext={(nodeId) => setAddMenuForNodeId(nodeId)}
+        readOnly={readOnly}
+        runOverlay={runOverlay?.get(node.nodeId)}
+      />
+    );
   };
 
-  /** Saves the layout once, when the drag ends. */
-  const handleDragEnd = () => {
-    dragStartsRef.current = null;
-  };
+  /** Whether dropping the gesture on `nodeId` would create a legal edge (no self-edge, no duplicate). */
+  const canDrop = (gesture: FlowGesture, nodeId: string): boolean =>
+    gesture.kind === 'connect' ? planConnect(graph, gesture.fromNodeId, nodeId) !== null : planReconnect(graph, gesture.edgeId, gesture.end, nodeId) !== null;
 
-  // --- drag-to-connect / reconnect --------------------------------------------------------------
-  /** Whether dropping the current gesture on `nodeId` would create a legal edge (no self-edge, no duplicate). */
-  const isValidDrop = (g: ConnectGesture, nodeId: string): boolean =>
-    g.kind === 'connect' ? planConnect(graph, g.fromNodeId, nodeId) !== null : planReconnect(graph, g.edgeId, g.end, nodeId) !== null;
-
-  // The window listeners must always see the latest props/state without being re-attached mid-drag.
-  const latestRef = useRef({ gesture, graph, onConnectNodes, onReconnectEdge });
-  latestRef.current = { gesture, graph, onConnectNodes, onReconnectEdge };
-  const gestureActive = gesture !== null;
-
-  useEffect(() => {
-    if (!gestureActive) return;
-
-    /** Tracks the pointer so the connection being drawn follows it. */
-    const onMove = (e: PointerEvent) => {
-      const svg = svgRef.current;
-      const point = svg ? clientToSvgPoint(svg, e.clientX, e.clientY) : null;
-      if (point) setGesture((g) => (g ? { ...g, pointer: point } : g));
-      setHoverTargetId(nodeIdAtClientPoint(e.clientX, e.clientY));
-    };
-    /** Ends a connection drag, connecting to the node under the pointer if there is one. Null means it was cancelled. */
-    const finish = (e: PointerEvent | null) => {
-      const { gesture: g, onConnectNodes: connect, onReconnectEdge: reconnect } = latestRef.current;
-      const targetId = e ? nodeIdAtClientPoint(e.clientX, e.clientY) : null;
-      setGesture(null);
-      setHoverTargetId(null);
-      if (!g || !targetId) return;
-      if (g.kind === 'connect') {
-        connect(g.fromNodeId, targetId);
-      } else {
-        reconnect(g.edgeId, g.end, targetId);
-      }
-    };
-    const onUp = (e: PointerEvent) => finish(e);
-    const onCancel = () => finish(null);
-    /** Cancels a connection drag on Escape. */
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') finish(null);
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [gestureActive]);
-
-  /** Begins drawing a new connection out of a node. */
-  const startConnect = (nodeId: string, e: React.PointerEvent<SVGGElement>) => {
-    const svg = e.currentTarget.ownerSVGElement;
-    const pointer = svg ? clientToSvgPoint(svg, e.clientX, e.clientY) : null;
-    if (!pointer) return;
-    setAddMenuForNodeId(null);
-    setGesture({ kind: 'connect', fromNodeId: nodeId, pointer });
-  };
-
-  /** Begins moving one end of an existing connection to another node. */
-  const startReconnect = (edgeId: string, end: 'from' | 'to', e: React.PointerEvent<SVGGElement>) => {
-    const edge = graph.edges.find((ed) => ed.edgeId === edgeId);
-    const svg = e.currentTarget.ownerSVGElement;
-    const pointer = svg ? clientToSvgPoint(svg, e.clientX, e.clientY) : null;
-    if (!edge || !pointer) return;
-    setAddMenuForNodeId(null);
-    setGesture({ kind: 'reconnect', edgeId, end, fixedNodeId: end === 'from' ? edge.toNodeId : edge.fromNodeId, pointer });
-  };
-
-  /** The rubber-band path for the active gesture, or null. A straight dashed line: it is transient feedback, not a final edge. */
-  const rubberBandPath = (): string | null => {
-    if (!gesture) return null;
-    if (gesture.kind === 'connect') {
-      const from = positions.get(gesture.fromNodeId);
-      if (!from) return null;
-      const offset = computeOutPortOffset(shapeKindFor(gesture.fromNodeId), direction);
-      return `M ${from.x + offset.x} ${from.y + offset.y} L ${gesture.pointer.x} ${gesture.pointer.y}`;
-    }
-    const fixed = positions.get(gesture.fixedNodeId);
-    if (!fixed) return null;
-    const anchor = computeBoundaryPoint(fixed, shapeKindFor(gesture.fixedNodeId), gesture.pointer);
-    // Arrowhead always at the target end: dragging a 'from' end draws pointer -> fixed target.
-    return gesture.end === 'to'
-      ? `M ${anchor.x} ${anchor.y} L ${gesture.pointer.x} ${gesture.pointer.y}`
-      : `M ${gesture.pointer.x} ${gesture.pointer.y} L ${anchor.x} ${anchor.y}`;
-  };
-
-  // --- marquee ---------------------------------------------------------------------------------
-  const handleBackgroundPointerDown = (e: React.PointerEvent<SVGRectElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const svg = e.currentTarget.ownerSVGElement;
-    const start = svg ? clientToSvgPoint(svg, e.clientX, e.clientY) : null;
-    if (!start) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setMarquee({ start, current: start, startClientX: e.clientX, startClientY: e.clientY, additive: e.shiftKey || e.ctrlKey || e.metaKey, moved: false });
-  };
-
-  /** Grows the marquee selection rectangle with the pointer. */
-  const handleBackgroundPointerMove = (e: React.PointerEvent<SVGRectElement>) => {
-    if (!marquee) return;
-    const svg = e.currentTarget.ownerSVGElement;
-    const current = svg ? clientToSvgPoint(svg, e.clientX, e.clientY) : null;
-    if (!current) return;
-    const moved = marquee.moved || Math.hypot(e.clientX - marquee.startClientX, e.clientY - marquee.startClientY) >= MARQUEE_THRESHOLD_PX;
-    setMarquee({ ...marquee, current, moved });
-  };
-
-  /** Finishes a marquee selection, or treats a plain click on empty canvas as clearing the selection. */
-  const handleBackgroundPointerUp = (e: React.PointerEvent<SVGRectElement>) => {
-    const m = marquee;
-    setMarquee(null);
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    if (!m) return;
-    if (!m.moved) {
-      // A plain click on empty canvas. Modified clicks leave the selection alone (a missed
-      // Shift-click should not wipe a carefully built multi-selection).
-      if (!m.additive) onClearSelection();
-      return;
-    }
-    onSetNodeSelection(nodesInRect(positions, rectFromPoints(m.start, m.current)), m.additive);
-  };
-
-  const marqueeRect: Rect | null = marquee?.moved ? rectFromPoints(marquee.start, marquee.current) : null;
-  const rubberBand = rubberBandPath();
-  const { width: contentWidth, height: contentHeight } = computeContentSize(positions);
+  const menuAnchor = addMenuForNodeId ? positions.get(addMenuForNodeId) : undefined;
 
   return (
-    <svg
-      ref={svgRef}
-      role="img"
-      aria-label={readOnly ? "Run graph canvas (read-only)" : "Workflow graph canvas"}
-      viewBox={`0 0 ${contentWidth} ${contentHeight}`}
-      width={contentWidth * zoom}
-      height={contentHeight * zoom}
-      className="overflow-visible bg-bg"
-      data-testid="graph-canvas"
+    <FlowCanvas
+      nodes={canvasNodes}
+      edges={canvasEdges}
+      direction={direction}
+      zoom={zoom}
+      selectedNodeIds={selectedNodeIds}
+      selectedEdgeId={selectedEdgeId}
+      renderNode={renderNode}
+      edgeStyle={edgeStyle}
+      canDrop={canDrop}
+      onSelectNode={onSelectNode}
+      onSelectEdge={onSelectEdge}
+      onSetNodeSelection={onSetNodeSelection}
+      onClearSelection={onClearSelection}
+      onConnect={onConnectNodes}
+      onReconnect={onReconnectEdge}
+      onMoveNodes={onMoveNodes}
+      onGestureStart={() => setAddMenuForNodeId(null)}
+      readOnly={readOnly}
+      showDots={showDots}
+      dotColor="var(--color-ink-muted)"
+      defs={NODE_SHADOW_DEFS}
+      ariaLabel={readOnly ? 'Run graph canvas (read-only)' : 'Workflow graph canvas'}
+      testId="graph-canvas"
+      className="bg-bg"
+      nodeClassName="studio-node-enter"
+      edgeClassName="studio-edge-enter"
     >
-      <defs>
-        <marker id="studio-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-          <path d="M0,0 L8,4 L0,8 z" className="fill-ink-soft" />
-        </marker>
-        <marker id="studio-arrowhead-accent" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-          <path d="M0,0 L8,4 L0,8 z" className="fill-accent" />
-        </marker>
-        {/* BPMN/Flowable-style elevated task cards: a soft drop shadow shared by every node shape, per <filter> rather than re-declared inline on each. */}
-        <filter id="studio-node-shadow" x="-20%" y="-20%" width="140%" height="140%">
-          <feDropShadow dx="0" dy="1" stdDeviation="2" style={{ floodColor: 'var(--color-ink)' }} floodOpacity="0.18" />
-        </filter>
-      </defs>
-
-      {/* Empty-canvas hit target: first in paint order so every node/edge sits above it. */}
-      <rect
-        x={0}
-        y={0}
-        width={contentWidth}
-        height={contentHeight}
-        fill="transparent"
-        data-testid="canvas-background"
-        onPointerDown={readOnly ? undefined : handleBackgroundPointerDown}
-        onPointerMove={readOnly ? undefined : handleBackgroundPointerMove}
-        onPointerUp={readOnly ? undefined : handleBackgroundPointerUp}
-        onPointerCancel={readOnly ? undefined : () => setMarquee(null)}
-        onClick={readOnly ? onClearSelection : undefined}
-      />
-
-      {graph.edges.map((edge) => {
-        const fromPosition = positions.get(edge.fromNodeId);
-        const toPosition = positions.get(edge.toNodeId);
-        if (!fromPosition || !toPosition) {
-          return null;
-        }
-        const owningCycle = cycles.find((c) => c.has(edge.fromNodeId) && c.has(edge.toNodeId));
-        const isCycleMember = owningCycle !== undefined;
-        // "Closes the loop" means it points BACKWARD along whichever axis the flow actually reads
-        // along - x in "horizontal" direction, y in "vertical" (see layout.ts's own LayoutDirection).
-        const isLoopClose =
-          isCycleMember && (direction === 'horizontal' ? toPosition.x <= fromPosition.x : toPosition.y <= fromPosition.y);
-
-        return (
-          <EdgeLine
-            key={edge.edgeId}
-            edgeId={edge.edgeId}
-            conditionType={edge.conditionType}
-            fromPosition={fromPosition}
-            toPosition={toPosition}
-            fromShapeKind={shapeKindFor(edge.fromNodeId)}
-            toShapeKind={shapeKindFor(edge.toNodeId)}
-            isCycleMember={isCycleMember}
-            isLoopClose={isLoopClose}
-            direction={direction}
-            isSelected={selectedEdgeId === edge.edgeId}
-            onSelect={onSelectEdge}
-            onReconnectStart={readOnly ? undefined : startReconnect}
-            runState={takenEdgeIds ? (takenEdgeIds.has(edge.edgeId) ? 'taken' : 'untaken') : undefined}
-            isBeingReconnected={gesture?.kind === 'reconnect' && gesture.edgeId === edge.edgeId}
-          />
-        );
-      })}
-
-      {graph.nodes.map((node) => {
-        const position = positions.get(node.nodeId);
-        if (!position) {
-          return null;
-        }
-        return (
-          <NodeShape
-            key={node.nodeId}
-            node={node}
-            definition={nodeTypes.get(node.nodeType)}
-            position={position}
-            direction={direction}
-            isStart={node.nodeId === graph.startNodeId}
-            isSelected={selectedNodeIds.has(node.nodeId)}
-            isConnectTarget={gesture !== null && hoverTargetId === node.nodeId && isValidDrop(gesture, node.nodeId)}
-            hasBlockingIssue={nodeIdsWithBlockingIssues.has(node.nodeId)}
-            onSelect={onSelectNode}
-            onRequestAddNext={(nodeId) => setAddMenuForNodeId(nodeId)}
-            onPositionChange={handlePositionChange}
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
-            onConnectStart={startConnect}
-            readOnly={readOnly}
-            runOverlay={runOverlay?.get(node.nodeId)}
-          />
-        );
-      })}
-
-      {rubberBand && (
-        <path
-          d={rubberBand}
-          fill="none"
-          className="stroke-accent"
-          strokeWidth={2}
-          strokeDasharray="6 4"
-          markerEnd="url(#studio-arrowhead-accent)"
-          pointerEvents="none"
-          data-testid="rubber-band"
+      {!readOnly && addMenuForNodeId && menuAnchor && (
+        <AddNextNodeMenu
+          anchorPosition={menuAnchor}
+          nodeTypes={nodeTypes}
+          onClose={() => setAddMenuForNodeId(null)}
+          onSelectType={(typeId) => {
+            onAddNextNode(addMenuForNodeId, typeId);
+            setAddMenuForNodeId(null);
+          }}
         />
       )}
-
-      {marqueeRect && (
-        <rect
-          x={marqueeRect.x}
-          y={marqueeRect.y}
-          width={marqueeRect.width}
-          height={marqueeRect.height}
-          className="fill-accent-tint stroke-accent"
-          fillOpacity={0.5}
-          strokeWidth={1}
-          strokeDasharray="4 2"
-          pointerEvents="none"
-          data-testid="marquee"
-        />
-      )}
-
-      {!readOnly && addMenuForNodeId &&
-        (() => {
-          const anchorPosition = positions.get(addMenuForNodeId);
-          if (!anchorPosition) {
-            return null;
-          }
-          return (
-            <AddNextNodeMenu
-              anchorPosition={anchorPosition}
-              nodeTypes={nodeTypes}
-              onClose={() => setAddMenuForNodeId(null)}
-              onSelectType={(typeId) => {
-                onAddNextNode(addMenuForNodeId, typeId);
-                setAddMenuForNodeId(null);
-              }}
-            />
-          );
-        })()}
-    </svg>
+    </FlowCanvas>
   );
 }

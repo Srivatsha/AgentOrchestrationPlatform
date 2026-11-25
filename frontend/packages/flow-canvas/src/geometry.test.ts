@@ -1,4 +1,4 @@
-// File: canvasGeometry.test.ts
+// File: geometry.test.ts
 // Proves the pure canvas math: marquee hit-testing, group translate/nudge clamping, fit-to-screen,
 // center-scroll, and the minimap's forward/inverse transform.
 
@@ -14,8 +14,8 @@ import {
   nudgePositions,
   rectFromPoints,
   translatePositions,
-} from './canvasGeometry';
-import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './layout';
+} from './geometry';
+import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './types';
 
 const positions = new Map<string, NodePosition>([
   ['a', { x: 40, y: 40 }],
