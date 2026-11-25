@@ -2,7 +2,7 @@
 // Composition of the Relational data engine (build-data-engine-relational), kept in its own extension method so each host composition file carries a
 // SINGLE line for it (AddRelationalEngine). It registers:
 //   * the options (configuration section "RelationalEngine"; every value can only LOWER a platform maximum; the retired server and port lists are ignored and logged once);
-//   * the host environment (from IHostEnvironment, else the configuration key "environment", else the safe value Production) and the target policy built
+//   * the host environment (from IHostEnvironment, else the safe value Production; SE-D04: never a configuration key) and the target policy built
 //     from the options plus the platform's own database endpoints taken from the ConnectionStrings section (refused always, R30; no allow-list);
 //   * the platform fingerprint source (S1: the real SqlPlatformFingerprintSource over every ConnectionStrings:* value, fail closed when unreadable) handed to the provider;
 //   * the SqlServer provider adapter (the only place the adapter project is named; the driver itself is referenced only by that project);
@@ -57,7 +57,7 @@ public static class RelationalEngineServiceCollectionExtensions
     public static IServiceCollection AddRelationalEngine(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<RelationalEngineOptions>(configuration.GetSection(RelationalEngineOptions.SectionName));
-        services.TryAddSingleton(sp => new RelationalEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production"));
+        services.TryAddSingleton(sp => new RelationalEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Production"));
         services.TryAddSingleton(sp =>
         {
             var configured = sp.GetRequiredService<IOptions<RelationalEngineOptions>>().Value;

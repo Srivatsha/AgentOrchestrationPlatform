@@ -84,7 +84,8 @@ public sealed class OutboundUrlAllowlistPolicy : IOutboundUrlAllowlistPolicy
     /// Steps:
     /// 1. Re-check the platform endpoints and the host name here too (this is the method the connect callback calls directly and it must not rely on a caller having checked).
     /// 2. Resolve the host via DNS right now (an IP literal is its own answer): deliberately not reusing any earlier answer, since this is the last thing that runs before the socket opens.
-    /// 3. EVERY answer must pass the classifier (one refused answer refuses the host, so a rebinding answer set cannot hide a refused address among good ones); return the first.
+    /// 3. EVERY answer must pass the classifier (one refused answer refuses the host, so a rebinding answer set cannot hide a refused address among good ones).
+    /// 4. No answer may be one of the platform's own endpoints by address and port (SE-D05: an IP literal or alias of a platform server); return the first.
     /// </remarks>
     public async Task<IPAddress> ResolveValidatedAddressAsync(string host, int port, CancellationToken ct)
     {
@@ -113,6 +114,12 @@ public sealed class OutboundUrlAllowlistPolicy : IOutboundUrlAllowlistPolicy
         if (resolved.Length == 0 || resolved.Any(_classifier.IsPrivateOrReserved))
         {
             Reject(host, "a resolved address is a metadata, link-local or loopback address that is not allowed here.", TargetRejectionReason.PrivateAddress);
+        }
+
+        // SE-D05: the platform's own endpoints by RESOLVED address and port too, so an IP literal or another alias of a platform server is refused like its name.
+        if (resolved.Any(address => _platformEndpoints.IsPlatformAddress(address, port)))
+        {
+            Reject(host, "a resolved address is one of this platform's own endpoints.", TargetRejectionReason.PrivateAddress);
         }
 
         return resolved[0];

@@ -183,7 +183,6 @@ public sealed class MailboxWizardEndToEndTests
                 .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "127.0.0.1"))
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["environment"] = "Development",
                     ["CredentialBrokerBaseAddress"] = broker.BaseAddress,
                     ["EmailIntake:Enabled"] = "true",
                     ["EmailIntake:Development:AllowLoopback"] = "true",
@@ -198,6 +197,7 @@ public sealed class MailboxWizardEndToEndTests
             var services = new ServiceCollection();
             services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
             services.AddSingleton<IConfiguration>(configuration);
+            services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
             services.AddAgentRunnerInfrastructureCore(configuration, "Development");
             services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
             services.AddRunnerAuditing();

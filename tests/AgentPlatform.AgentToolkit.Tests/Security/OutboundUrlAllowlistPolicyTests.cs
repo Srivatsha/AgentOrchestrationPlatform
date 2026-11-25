@@ -74,6 +74,25 @@ public sealed class OutboundUrlAllowlistPolicyTests
         await policy.ValidateUrlAsync(new Uri("http://localhost:5001/api"), CancellationToken.None);
     }
 
+    /// <summary>SE-D05: a NAMED platform endpoint is also refused by its resolved address: the bare IP literal of the server and another alias of it (here localhost, which resolves to the address the refresher published) are refused on that port, in every environment.</summary>
+    [Fact]
+    public async Task ValidateUrlAsync_PlatformEndpoint_IpLiteralAndAlias_Refused()
+    {
+        var endpoints = new PlatformEndpointSet(new[] { "platform-api.corp.example:5000", "broker.corp.example:8443" });
+        endpoints.UpdateResolvedAddresses(new (IPAddress, int?)[] { (IPAddress.Parse("10.20.30.40"), 5000), (IPAddress.Parse("127.0.0.1"), 8443), (IPAddress.Parse("::1"), 8443) });
+        var production = new OutboundUrlAllowlistPolicy(NullLogger<OutboundUrlAllowlistPolicy>.Instance, new DefaultNetworkAddressClassifier(false), endpoints, false);
+        var development = new OutboundUrlAllowlistPolicy(NullLogger<OutboundUrlAllowlistPolicy>.Instance, new DefaultNetworkAddressClassifier(true), endpoints, true);
+
+        // the IP literal of the named endpoint
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => production.ValidateUrlAsync(new Uri("https://10.20.30.40:5000/api"), CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => production.ResolveValidatedAddressAsync("10.20.30.40", 5000, CancellationToken.None));
+        // another alias of the named endpoint (localhost resolves to 127.0.0.1 / ::1, the broker's published addresses), refused even in Development where loopback is otherwise allowed
+        await Assert.ThrowsAsync<UnauthorizedTargetException>(() => development.ValidateUrlAsync(new Uri("http://localhost:8443/"), CancellationToken.None));
+        // the same address on another port is not the endpoint
+        await production.ValidateUrlAsync(new Uri("https://10.20.30.40:5001/api"), CancellationToken.None);
+        await development.ValidateUrlAsync(new Uri("http://localhost:8444/"), CancellationToken.None);
+    }
+
     /// <summary>Any scheme other than http/https is rejected outright.</summary>
     /// <param name="url">The URL.</param>
     [Theory]

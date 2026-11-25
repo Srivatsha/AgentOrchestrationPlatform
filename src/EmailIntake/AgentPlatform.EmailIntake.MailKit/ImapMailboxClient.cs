@@ -143,7 +143,7 @@ public sealed class ImapMailboxClientFactory : IMailboxClientFactory
             }
         }
 
-        if (addresses.Length == 0 || addresses.Any(a => !_policy.IsAddressAllowed(a)))
+        if (addresses.Length == 0 || addresses.Any(a => !_policy.IsAddressAllowed(a, port)))
         {
             throw new MailboxException(MailboxErrorCodes.AddressNotAllowed);
         }

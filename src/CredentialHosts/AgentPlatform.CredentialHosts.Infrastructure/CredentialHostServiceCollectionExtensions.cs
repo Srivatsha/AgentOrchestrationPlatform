@@ -1,5 +1,6 @@
 // File: CredentialHostServiceCollectionExtensions.cs
 // The composition surface of the CredentialHosts component. ONLY a host's Program.cs calls this (the project graph keeps every other project off this Infrastructure):
+//   * AddPlatformEndpointAddressRefresh  the host's shared PlatformEndpointSet and its address refresher (SE-D05), composed by the Agent Runner.
 //   * AddCredentialHostPolicy            the decision service (ICredentialHostPolicy, ICredentialScopeBindingReader) over the SQL revision reader. Composed by the Credential
 //                                        Broker, the Agent Runner and the Platform API, each with its OWN platform connection string.
 // There is no list management any more (owner decision 2026-11-20). The connection string is resolved lazily through a delegate: a host applies its vault overlay after services are
@@ -29,6 +30,21 @@ public static class CredentialHostServiceCollectionExtensions
         services.TryAddSingleton<CredentialHostPolicy>();
         services.TryAddSingleton<ICredentialHostPolicy>(sp => sp.GetRequiredService<CredentialHostPolicy>());
         services.TryAddSingleton<ICredentialScopeBindingReader>(sp => sp.GetRequiredService<CredentialHostPolicy>());
+        return services;
+    }
+
+    /// <summary>
+    /// SE-D05: registers the host's ONE shared <see cref="PlatformEndpointSet"/> (derived from the host's own configuration, when no component registered it first) and the hosted refresher
+    /// that resolves its names (and the host's interface addresses for wildcard listen ports) at start-up and periodically, so every egress policy refuses the platform by resolved address.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="settings">The host's flattened configuration (<c>IConfiguration.AsEnumerable()</c>).</param>
+    /// <returns><paramref name="services"/>.</returns>
+    /// <remarks>Steps: TryAdd the set from the settings (the same factory the Toolkit and the browser engine use, so whichever registers first is the one shared instance); add the refresher once.</remarks>
+    public static IServiceCollection AddPlatformEndpointAddressRefresh(this IServiceCollection services, IEnumerable<KeyValuePair<string, string?>> settings)
+    {
+        services.TryAddSingleton(_ => PlatformEndpointSet.FromSettings(settings));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, PlatformEndpointAddressRefresher>());
         return services;
     }
 

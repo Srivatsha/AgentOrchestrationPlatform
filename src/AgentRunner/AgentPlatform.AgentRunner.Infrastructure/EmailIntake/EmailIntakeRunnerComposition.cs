@@ -76,7 +76,11 @@ public static class EmailIntakeRunnerComposition
                 sp.GetService<ILoggerFactory>()?.CreateLogger("EmailIntake").LogWarning("Configuration key {Key} is no longer used: outbound reach is limited by the approved connection's destination and the fixed protections, not by a list.", key);
             }
 
-            return new MailboxTargetPolicy(sp.GetRequiredService<IOptions<EmailIntakeOptions>>().Value, environmentName);
+            // SE-D04: the environment comes from the registered IHostEnvironment only (else Production); SE-D08: the host's shared platform endpoint set.
+            return new MailboxTargetPolicy(
+                sp.GetRequiredService<IOptions<EmailIntakeOptions>>().Value,
+                sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName ?? "Production",
+                sp.GetService<AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet>() ?? AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
         });
         services.AddSingleton<IMailboxClientFactory>(sp => new ImapMailboxClientFactory(sp.GetRequiredService<MailboxTargetPolicy>()));
         services.AddSingleton<IMailboxClientFactory>(sp => new GraphMailboxClientFactory(sp.GetRequiredService<IOptions<EmailIntakeOptions>>().Value, sp.GetRequiredService<MailboxTargetPolicy>()));

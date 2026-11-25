@@ -242,6 +242,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
             .Build();
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(logs));
+        services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
         services.AddAgentRunnerInfrastructureCore(configuration, "Development");
         if (!useRealSessions)
         {

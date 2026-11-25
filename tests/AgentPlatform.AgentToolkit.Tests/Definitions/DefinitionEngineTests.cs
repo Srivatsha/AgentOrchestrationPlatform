@@ -18,6 +18,26 @@ using Xunit;
 
 namespace AgentPlatform.AgentToolkit.Tests.Definitions;
 
+/// <summary>The host environment of a test provider (SE-D04: the Toolkit reads the environment from IHostEnvironment only, never a configuration key).</summary>
+internal sealed class TestHostEnvironment : Microsoft.Extensions.Hosting.IHostEnvironment
+{
+    /// <summary>Creates the environment.</summary>
+    /// <param name="name">The environment name.</param>
+    public TestHostEnvironment(string name) => EnvironmentName = name;
+
+    /// <inheritdoc/>
+    public string EnvironmentName { get; set; }
+
+    /// <inheritdoc/>
+    public string ApplicationName { get; set; } = "AgentToolkit.Tests";
+
+    /// <inheritdoc/>
+    public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+    /// <inheritdoc/>
+    public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+}
+
 /// <summary>Lets the outbound policy accept loopback addresses (test only).</summary>
 internal sealed class AllowLoopbackClassifier : INetworkAddressClassifier
 {
@@ -43,12 +63,12 @@ public sealed class DefinitionEngineTests
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["environment"] = environment,
             ["AgentToolkit:HttpEngineMaxPages"] = maxPages.ToString(),
             ["AgentToolkit:CircuitBreakerFailureThreshold"] = "3",
         }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new TestHostEnvironment(environment));
         services.AddAgentToolkit(configuration, "Server=.;Database=NotUsed;");
         services.AddSingleton<INetworkAddressClassifier, AllowLoopbackClassifier>();
         return services.BuildServiceProvider();
@@ -330,9 +350,10 @@ public sealed class DefinitionEngineTests
     public async Task ProductionClassifier_RefusesLoopbackOutsideDevelopment()
     {
         await using var server = LoopbackServer.Json(Page(0, 1));
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["environment"] = "Production" }).Build();
+        var configuration = new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new TestHostEnvironment("Production"));
         services.AddAgentToolkit(configuration, "Server=.;Database=NotUsed;");
         await using var provider = services.BuildServiceProvider();
 

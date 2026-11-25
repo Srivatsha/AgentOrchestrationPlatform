@@ -405,7 +405,7 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="auth">The manifest's auth block.</param>
     /// <param name="connectorLabel">The audit label of the connector.</param>
     /// <param name="scopeLabel">The credential scope name.</param>
-    /// <param name="hostPolicy">The destination binding outcome of the call (Bound or UnbouacyAllow), recorded with the delivery.</param>
+    /// <param name="hostPolicy">The destination binding outcome of the call (Bound or Unbound), recorded with the delivery.</param>
     /// <param name="host">The normalised destination the decision was made for, recorded with the delivery.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The credential, or the outcome that refuses the call.</returns>

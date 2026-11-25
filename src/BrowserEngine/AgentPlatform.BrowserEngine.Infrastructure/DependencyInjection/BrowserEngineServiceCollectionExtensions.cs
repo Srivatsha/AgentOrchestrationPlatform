@@ -1,7 +1,7 @@
 // File: BrowserEngineServiceCollectionExtensions.cs
 // Composition of the Browser engine (build-browser-engine), kept in its own extension method so the Runner's composition file carries a SINGLE line for it
 // (AddBrowserEngine). The engine is composed in the RUNNER only (BE-C53, BE-C55): the Platform API and the Gateway never reference this project. It registers:
-//   * the options (configuration section "BrowserEngine"), the environment (from IHostEnvironment, else the configuration key "environment", else the safe Production) and
+//   * the options (configuration section "BrowserEngine"), the environment (from IHostEnvironment, else the safe Production; SE-D04: never a configuration key) and
 //     the platform's own endpoints (derived from the host configuration; there are no host or port lists since owner decision 2026-11-20, and BrowserEngine:AllowedPorts is logged
 //     once as retired). Secure text has no gate seam: it types a Credential asset only on the connection's own approved origin (fixed protection D4, in the runtime);
 //   * the Playwright engine (the only place the adapter project is named), the session registry, the capacity limiter, the address classifier (a decorator over the
@@ -59,7 +59,7 @@ public static class BrowserEngineServiceCollectionExtensions
 
             return sp.GetRequiredService<IOptions<BrowserEngineOptions>>().Value;
         });
-        services.TryAddSingleton(sp => new BrowserEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production"));
+        services.TryAddSingleton(sp => new BrowserEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Production"));
         // Owner decision 2026-11-20: no host lists; the platform's own endpoints come from the host's configuration (the Runner registers the same set for the HTTP engine).
         services.TryAddSingleton(_ => AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
 

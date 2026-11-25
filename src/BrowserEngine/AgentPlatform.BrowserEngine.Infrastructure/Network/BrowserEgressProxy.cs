@@ -148,8 +148,8 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
     /// Steps:
     /// 1. Read the request head; require the session credential (anything else is 407 and nothing is forwarded).
     /// 2. Parse a CONNECT target or an absolute-form http request (anything else is 400); count the attempt.
-    /// 3. Apply the egress policy (scheme, port, host on both lists); a refusal is counted and answered.
-    /// 4. Resolve the name ONCE; no answer, or any private or reserved answer, is a refusal.
+    /// 3. Apply the egress policy (scheme, port, the fixed protections and the platform's own endpoints; there is no list); a refusal is counted and answered.
+    /// 4. Resolve the name ONCE; no answer, any private or reserved answer, or any answer that is a platform endpoint's address on that port (SE-D05), is a refusal.
     /// 5. Connect only to a validated address; on CONNECT answer 200, else forward the origin-form head.
     /// 6. Relay bytes both ways until one side closes or the proxy stops.
     /// </remarks>
@@ -198,6 +198,13 @@ public sealed class BrowserEgressProxy : IAsyncDisposable
                 if (addresses.Any(_classifier.IsPrivateOrReserved))
                 {
                     await RefuseAsync(stream, request, decision.Host, "PRIVATE_ADDRESS").ConfigureAwait(false);
+                    return;
+                }
+
+                // SE-D05: an alias of a platform server resolves to its address; refuse by resolved address and port.
+                if (addresses.Any(address => _policy.IsPlatformAddress(address, request.Port)))
+                {
+                    await RefuseAsync(stream, request, decision.Host, "PLATFORM_ENDPOINT").ConfigureAwait(false);
                     return;
                 }
 

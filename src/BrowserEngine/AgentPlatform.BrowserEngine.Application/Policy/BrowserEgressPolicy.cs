@@ -64,7 +64,7 @@ public sealed class BrowserEgressPolicy
     /// 2. Normalise the host (BE-C08): invalid is HOST_INVALID.
     /// 3. Port must be 1 to 65535 (PORT); there is no port list.
     /// 4. An address (in any encoding) must pass the fixed address rules (IP_LITERAL when refused); a name must not be a metadata name, and a loopback name only in Development (HOST_NOT_ALLOWED).
-    /// 5. The platform's own endpoints are refused whatever the host is (PLATFORM_ENDPOINT).
+    /// 5. The platform's own endpoints are refused whatever the host is (PLATFORM_ENDPOINT), by name and, for an address, by address and port (SE-D05); the proxy checks every resolved address again.
     /// </remarks>
     public BrowserEgressDecision Decide(string scheme, string host, int port)
     {
@@ -92,6 +92,11 @@ public sealed class BrowserEgressPolicy
             {
                 return BrowserEgressDecision.Refuse("IP_LITERAL", normalised.Text);
             }
+
+            if (_platformEndpoints.IsPlatformAddress(literal, port))
+            {
+                return BrowserEgressDecision.Refuse("PLATFORM_ENDPOINT", normalised.Text);
+            }
         }
         else if (FixedDestinationProtections.CheckHostName(normalised.Text, _isDevelopment) is not null)
         {
@@ -102,6 +107,12 @@ public sealed class BrowserEgressPolicy
             ? BrowserEgressDecision.Refuse("PLATFORM_ENDPOINT", normalised.Text)
             : BrowserEgressDecision.Allow(normalised.Text);
     }
+
+    /// <summary>True when a RESOLVED address and port is one of the platform's own endpoints (SE-D05): the egress proxy asks this for every address it is about to connect to.</summary>
+    /// <param name="address">The resolved address.</param>
+    /// <param name="port">The destination port.</param>
+    /// <returns>True when the connection must be refused (PLATFORM_ENDPOINT).</returns>
+    public bool IsPlatformAddress(IPAddress address, int port) => _platformEndpoints.IsPlatformAddress(address, port);
 
     /// <summary>Decides an absolute URL (the route layer and the pre-checks): the same rules as <see cref="Decide"/>.</summary>
     /// <param name="url">The URL text.</param>

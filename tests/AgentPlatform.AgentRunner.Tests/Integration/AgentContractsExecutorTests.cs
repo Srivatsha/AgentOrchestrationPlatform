@@ -65,6 +65,7 @@ public sealed class AgentContractsExecutorTests
             .Build();
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddDebug().AddProvider(logs));
+        services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
         services.AddAgentRunnerInfrastructureCore(configuration, "Development");
         ScriptedContractProvider.Replace(services, llm);
         services.AddSingleton<IConnectorRegistry>(registry);

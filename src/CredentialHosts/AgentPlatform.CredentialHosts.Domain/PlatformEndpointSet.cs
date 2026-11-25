@@ -4,6 +4,10 @@
 // and Credential Broker addresses, the host's own listening URLs); it is not a list a user edits and no setting can remove an entry. Pure: no I/O, no configuration type.
 // Matching is on the normalised host name (or literal) and the port; an endpoint given without a port (a database host with a named instance) matches every port; a loopback endpoint
 // matches every loopback spelling (localhost, 127.0.0.1, ::1) on the same port, so "localhost:5000" cannot be dodged with "127.0.0.1:5000".
+// SE-D05 (revision cycle 1): names alone can be dodged with an IP literal or another alias of the same server, so the set ALSO matches by resolved ADDRESS and port. It holds a snapshot of
+// the addresses its endpoints resolve to (IP-literal endpoints from the start; names and, for a wildcard listen URL, the host's own interface addresses on that port, supplied by the host's
+// refresher at start-up and periodically: CredentialHosts.Infrastructure PlatformEndpointAddressRefresher). Every engine compares the RESOLVED destination address and port with
+// IsPlatformAddress at connect time. The snapshot is replaced atomically; this class still does no I/O.
 
 using System.Net;
 
@@ -13,16 +17,90 @@ namespace AgentPlatform.CredentialHosts.Domain;
 public sealed class PlatformEndpointSet
 {
     private readonly List<(string Host, int? Port)> _endpoints = new();
+    private readonly List<(IPAddress Address, int? Port)> _literalAddresses = new();
+    private readonly List<int> _wildcardPorts = new();
+    private volatile IReadOnlyList<(IPAddress Address, int? Port)> _addresses;
 
     /// <summary>Creates a set from endpoint texts (<c>host</c>, <c>host:port</c> or <c>[ipv6]:port</c>).</summary>
     /// <param name="endpoints">The endpoint texts; blank entries are ignored.</param>
     public PlatformEndpointSet(IEnumerable<string> endpoints)
+        : this(endpoints, Array.Empty<int>())
+    {
+    }
+
+    /// <summary>Creates a set from endpoint texts and the ports of wildcard listen URLs (whose addresses are the host's own interface addresses).</summary>
+    /// <param name="endpoints">The endpoint texts; blank entries are ignored.</param>
+    /// <param name="wildcardListenPorts">Ports the host listens on for every local address (<c>*</c>, <c>+</c>, <c>0.0.0.0</c>, <c>[::]</c>).</param>
+    /// <remarks>Steps: parse each endpoint; an IP-literal endpoint contributes its address to the address snapshot at once; remember the wildcard ports for the refresher.</remarks>
+    public PlatformEndpointSet(IEnumerable<string> endpoints, IEnumerable<int> wildcardListenPorts)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentNullException.ThrowIfNull(wildcardListenPorts);
         foreach (var raw in endpoints.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e.Trim()))
         {
-            _endpoints.Add(Parse(raw));
+            var parsed = Parse(raw);
+            _endpoints.Add(parsed);
+            if (IPAddress.TryParse(parsed.Host, out var literal))
+            {
+                _literalAddresses.Add((Canonical(literal), parsed.Port));
+            }
         }
+
+        _wildcardPorts.AddRange(wildcardListenPorts.Where(p => p is >= 1 and <= 65535).Distinct());
+        _addresses = _literalAddresses.ToArray();
+    }
+
+    /// <summary>The endpoint names (not IP literals, not loopback spellings, not SQL Server's local shorthand ".") a refresher resolves, with their ports (null: every port).</summary>
+    public IReadOnlyList<(string Host, int? Port)> NamesToResolve =>
+        _endpoints.Where(e => !IPAddress.TryParse(e.Host, out _) && !IsLoopbackSpelling(e.Host) && e.Host != ".").ToArray();
+
+    /// <summary>The ports of wildcard listen URLs: the host's own interface addresses on these ports are platform endpoints.</summary>
+    public IReadOnlyList<int> WildcardListenPorts => _wildcardPorts;
+
+    /// <summary>The current address snapshot (IP-literal endpoints plus the last resolution).</summary>
+    public IReadOnlyList<(IPAddress Address, int? Port)> ResolvedAddresses => _addresses;
+
+    /// <summary>Replaces the resolved part of the address snapshot (the IP-literal endpoints always stay).</summary>
+    /// <param name="resolved">The addresses the endpoint names resolved to and the host's interface addresses for the wildcard ports, each with its port (null: every port).</param>
+    /// <remarks>Steps: canonicalise (IPv4-mapped IPv6 as IPv4), union with the literal endpoints, publish atomically.</remarks>
+    public void UpdateResolvedAddresses(IEnumerable<(IPAddress Address, int? Port)> resolved)
+    {
+        ArgumentNullException.ThrowIfNull(resolved);
+        _addresses = _literalAddresses.Concat(resolved.Select(r => (Canonical(r.Address), r.Port))).Distinct().ToArray();
+    }
+
+    /// <summary>True when a RESOLVED destination address and port belong to the platform itself (SE-D05): any alias or IP literal of a platform endpoint is caught.</summary>
+    /// <param name="address">The address about to be connected to.</param>
+    /// <param name="port">The destination port.</param>
+    /// <returns>True when matched.</returns>
+    /// <remarks>
+    /// Steps: canonicalise the address; it matches a snapshot entry with the same address and the same port (or an entry with no port); a loopback address also matches any loopback-spelled
+    /// endpoint on that port (as the name rule does).
+    /// </remarks>
+    public bool IsPlatformAddress(IPAddress address, int port)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        var candidate = Canonical(address);
+        foreach (var (known, knownPort) in _addresses)
+        {
+            if ((knownPort is null || knownPort == port) && known.Equals(candidate))
+            {
+                return true;
+            }
+        }
+
+        if (FixedDestinationProtections.IsLoopbackAddress(candidate))
+        {
+            foreach (var (endpointHost, endpointPort) in _endpoints)
+            {
+                if ((endpointPort is null || endpointPort == port) && IsLoopbackSpelling(endpointHost))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>An empty set.</summary>
@@ -133,7 +211,43 @@ public sealed class PlatformEndpointSet
             || s.Key.Equals("urls", StringComparison.OrdinalIgnoreCase)
             || s.Key.Equals("ASPNETCORE_URLS", StringComparison.OrdinalIgnoreCase)
             || (s.Key.StartsWith("Kestrel:Endpoints:", StringComparison.OrdinalIgnoreCase) && s.Key.EndsWith(":Url", StringComparison.OrdinalIgnoreCase))).Select(s => s.Value)));
-        return new PlatformEndpointSet(endpoints);
+        var listenUrls = all.Where(s =>
+            s.Key.Equals("urls", StringComparison.OrdinalIgnoreCase)
+            || s.Key.Equals("ASPNETCORE_URLS", StringComparison.OrdinalIgnoreCase)
+            || (s.Key.StartsWith("Kestrel:Endpoints:", StringComparison.OrdinalIgnoreCase) && s.Key.EndsWith(":Url", StringComparison.OrdinalIgnoreCase))).Select(s => s.Value);
+        return new PlatformEndpointSet(endpoints, WildcardPorts(listenUrls));
+    }
+
+    /// <summary>Reads the ports of wildcard listen URLs (<c>*</c>, <c>+</c>, <c>0.0.0.0</c> or <c>[::]</c> as the host).</summary>
+    /// <param name="urls">Listen URL texts (semicolon-separated values are split).</param>
+    /// <returns>The ports (the scheme default when none is named).</returns>
+    /// <remarks>Steps: split each value; keep the pieces whose host is a wildcard; read the port after replacing the wildcard with a name the URI parser accepts.</remarks>
+    public static IEnumerable<int> WildcardPorts(IEnumerable<string?> urls)
+    {
+        foreach (var text in urls)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                continue;
+            }
+
+            foreach (var piece in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var isWildcard = piece.Contains("://*", StringComparison.Ordinal) || piece.Contains("://+", StringComparison.Ordinal)
+                    || piece.Contains("://0.0.0.0", StringComparison.Ordinal) || piece.Contains("://[::]", StringComparison.Ordinal);
+                if (!isWildcard)
+                {
+                    continue;
+                }
+
+                var normalised = piece.Replace("://*", "://localhost", StringComparison.Ordinal).Replace("://+", "://localhost", StringComparison.Ordinal)
+                    .Replace("://0.0.0.0", "://localhost", StringComparison.Ordinal).Replace("://[::]", "://localhost", StringComparison.Ordinal);
+                if (Uri.TryCreate(normalised, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                {
+                    yield return uri.Port;
+                }
+            }
+        }
     }
 
     /// <summary>Reads host and port from absolute URLs or listen URLs (a '*', '+' or '0.0.0.0' host in a listen URL means every local name and is recorded as loopback).</summary>
@@ -179,6 +293,17 @@ public sealed class PlatformEndpointSet
         }
 
         return (Clean(text), null);
+    }
+
+    /// <summary>The canonical form of an address: IPv4-mapped IPv6 as IPv4, scope id dropped.</summary>
+    private static IPAddress Canonical(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            return address.MapToIPv4();
+        }
+
+        return address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && address.ScopeId != 0 ? new IPAddress(address.GetAddressBytes()) : address;
     }
 
     /// <summary>Removes brackets and one trailing dot.</summary>

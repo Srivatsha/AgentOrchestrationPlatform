@@ -156,13 +156,13 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<HttpApiSessionProvider>();
         services.AddSingleton<ISessionProvider>(sp => sp.GetRequiredService<HttpApiSessionProvider>());
 
-        services.AddAgentToolkit(configuration, connectionString, environmentName); // the same environment drives the fixed protections (loopback only in Development)
+        services.AddAgentToolkit(configuration, connectionString); // SE-D04: the fixed protections (loopback only in Development) follow the registered IHostEnvironment only, else Production
         services.AddDocumentReading(configuration); // build-pdf-document-reading: the Documents/read_document runtime (its own extension).
         // build-connection-wizard part B (W34): EXACTLY ONE relational login source per host. The Broker-leased SQL login is the source in every environment; the Windows integrated source replaces it
         // ONLY when the environment is exactly Development AND RelationalEngine:AllowIntegratedSecurity is true. A failure of the chosen source never falls through to the other.
         services.AddSingleton<AgentPlatform.RelationalEngine.Application.Login.IDatabaseLoginSource>(sp =>
         {
-            var environment = sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production";
+            var environment = sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName ?? "Production"; // SE-D04: never a configuration key
             var integrated = string.Equals(environment, "Development", StringComparison.Ordinal) && configuration.GetValue<bool>("RelationalEngine:AllowIntegratedSecurity");
             if (integrated)
             {
@@ -265,10 +265,13 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.ISecureValueLeaser, BrokerSecureValueLeaser>(); // build-browser-engine: secure text leases (BE-C22), bound to the browser connection
         services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.ICredentialAssetResolver>(_ => new SqlCredentialAssetResolver(connectionString)); // build-destination-simplification: secure text types a Credential asset
         services.AddSingleton<AgentPlatform.BrowserEngine.Application.Execution.IBrowserUploadResolver, RunnerBrowserUploadResolver>(); // build-browser-engine: uploads only from this run's artifacts (BE-C43)
-        services.AddSingleton(AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, environmentName));
+        services.AddSingleton(sp => AgentPlatform.AgentToolkit.Infrastructure.Security.ConnectorEgressPolicy.Build(configuration, sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName ?? "Production")); // SE-D04
         // build-destination-simplification (binding rule): the Runner's host decision service over its own platform connection string. It reads connection revisions only (a credential
         // goes only to the approved revision's destination); DefinitionToolRuntime asks it before any lease and for every page, the connection test worker before the probe lease.
         services.AddCredentialHostPolicy(connectionString);
+        // SE-D05: the platform's own endpoints are refused by RESOLVED address and port too (an IP literal or another alias): one shared PlatformEndpointSet (the Toolkit, the browser engine
+        // and the mailbox policy read it) whose names, and the host's interface addresses for wildcard listen ports, are resolved at start-up and every few minutes.
+        services.AddPlatformEndpointAddressRefresh(configuration.AsEnumerable());
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.DefinitionToolRuntime>();
 
         // Test connection (D11), in the execution zone: the probe, the claim worker and the artifact purge's lease.

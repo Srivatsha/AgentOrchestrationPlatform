@@ -71,7 +71,7 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddSingleton<ConnectorManifestValidator>();
         // build-connection-wizard part B (W38): the manifest validator picks the relational validators for a Relational definition. Pure: no SqlServer adapter, no SQL driver, the Platform API never connects (R40).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator>(sp => new AgentPlatform.AgentCatalog.Application.Connectors.EngineManifestValidator(sp.GetRequiredService<ConnectorManifestValidator>()));
-        services.AddSingleton(sp => BuildBaseUrlPolicy(configuration, HostEnvironmentName(sp, configuration), sp.GetService<ILoggerFactory>()?.CreateLogger("AgentCatalog")));
+        services.AddSingleton(sp => BuildBaseUrlPolicy(configuration, HostEnvironmentName(sp), sp.GetService<ILoggerFactory>()?.CreateLogger("AgentCatalog")));
         // WA-F11: one in-memory per-user window for every file import route (10 per 10 minutes, like import by URL).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.ImportRateLimiter>();
         services.AddScoped<IConnectorDefinitionService, ConnectorDefinitionService>();
@@ -84,7 +84,7 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SqlServerConnectionTypeRegistration>();
         // build-email-intake: the Mailbox type (IMAP over TLS, Graph off by default); "coming soon" until a Runner registers the Mailbox engine (EI-C01).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.MailboxConnectionTypeRegistration>();
-        services.AddSingleton(sp => new AgentPlatform.RelationalEngine.Application.Validation.DatabaseTargetPolicy(BuildRelationalOptions(configuration), HostEnvironmentName(sp, configuration)));
+        services.AddSingleton(sp => new AgentPlatform.RelationalEngine.Application.Validation.DatabaseTargetPolicy(BuildRelationalOptions(configuration), HostEnvironmentName(sp)));
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.RelationalDetailsChecker>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalDetailsStore>(_ => new SqlRelationalDetailsStore(connectionString));
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalJobStore>(_ => new SqlRelationalJobStore(connectionString));
@@ -100,12 +100,11 @@ public static class AgentCatalogServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>The host environment name (IHostEnvironment, else the configuration key "environment", else Production): never a process variable read here.</summary>
+    /// <summary>The host environment name: IHostEnvironment when registered, else Production (SE-D04: never a configuration key or a process variable, so no setting can make a host Development).</summary>
     /// <param name="sp">The service provider.</param>
-    /// <param name="configuration">The host configuration.</param>
     /// <returns>The name.</returns>
-    private static string HostEnvironmentName(IServiceProvider sp, IConfiguration configuration) =>
-        sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production";
+    private static string HostEnvironmentName(IServiceProvider sp) =>
+        sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Production";
 
     /// <summary>Reads the relational options the details check needs (RelationalEngine:PlatformEndpoints and the platform database servers of ConnectionStrings); the Runner decides again at connect time.</summary>
     /// <param name="configuration">The host configuration.</param>

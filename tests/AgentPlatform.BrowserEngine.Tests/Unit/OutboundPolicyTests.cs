@@ -155,6 +155,21 @@ public sealed class OutboundPolicyTests
         Assert.Equal("PLATFORM_ENDPOINT", Policy(platformEndpoints: "broker.corp.example:443").Decide("https", "broker.corp.example", 443).Reason);
     }
 
+    /// <summary>SE-D05: a named platform endpoint is refused by address too: its IP literal (in any encoding the normaliser accepts) on that port is PLATFORM_ENDPOINT once the refresher published its address; another port is allowed.</summary>
+    [Fact]
+    public void PlatformEndpoint_IpLiteral_RefusedByResolvedAddress()
+    {
+        var endpoints = new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(new[] { "platform-api.corp.example:5000" });
+        endpoints.UpdateResolvedAddresses(new (IPAddress, int?)[] { (IPAddress.Parse("10.20.30.40"), 5000) });
+        var policy = new BrowserEgressPolicy(allowPlainHttp: true, isDevelopment: false, endpoints);
+
+        Assert.Equal("PLATFORM_ENDPOINT", policy.Decide("https", "10.20.30.40", 5000).Reason);
+        Assert.Equal("PLATFORM_ENDPOINT", policy.Decide("https", "0x0a141e28", 5000).Reason);
+        Assert.True(policy.Decide("https", "10.20.30.40", 5001).Allowed);
+        Assert.True(policy.IsPlatformAddress(IPAddress.Parse("10.20.30.40"), 5000));
+        Assert.False(policy.IsPlatformAddress(IPAddress.Parse("10.20.30.40"), 443));
+    }
+
     /// <summary>BE-C05: plain http and ws are allowed only when the environment says so; there is no port list (any port 1-65535).</summary>
     [Fact]
     public void PlainHttpOnlyInDevelopmentAndTest()

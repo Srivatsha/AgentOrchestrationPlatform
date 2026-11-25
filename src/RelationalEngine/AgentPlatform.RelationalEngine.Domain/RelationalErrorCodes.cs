@@ -134,7 +134,7 @@ public static class RelationalErrorCodes
         TlsNotAllowed => "This connection's encryption settings are not allowed here, so nothing was run.",
         LoginNotConfigured => "No database login is configured for this connection, so nothing was run.",
         LoginSourceUnavailable => "The database login source is not available here, so nothing was run.",
-        LoginRefused => "The database login was refused, so nothing was run. Check that the credential scope exists and that an Admin has allowed this server for it.",
+        LoginRefused => "The database login was refused, so nothing was run. Check that the credential scope exists, that a Draft was submitted for approval, and that this server is the one a second person approved for the scope.",
         DbLoginFailed => "The database rejected the login.",
         DbUnreachable => "The database server could not be reached.",
         DbTlsFailed => "A secure connection to the database could not be established.",

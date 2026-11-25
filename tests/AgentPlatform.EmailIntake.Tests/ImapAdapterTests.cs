@@ -77,6 +77,21 @@ public sealed class MailboxTargetPolicyTests
         Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("imap.supplier.example", 70000, MailboxSecurityModes.ImplicitTls));
         Assert.Null(policy.CheckServer("imap.supplier.example", 143, MailboxSecurityModes.StartTls));
     }
+
+    /// <summary>SE-D08 and SE-D05: the platform's own endpoints are refused for a mailbox too: by name and port, by an IP literal of a named endpoint on that port, and by resolved address at connect time.</summary>
+    [Fact]
+    public void PlatformEndpoints_Refused()
+    {
+        var endpoints = new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(new[] { "platform-db.corp.example:993" });
+        endpoints.UpdateResolvedAddresses(new (IPAddress, int?)[] { (IPAddress.Parse("10.20.30.40"), 993) });
+        var policy = new MailboxTargetPolicy(new EmailIntakeOptions(), "Production", endpoints);
+
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("platform-db.corp.example", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("10.20.30.40", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Null(policy.CheckServer("10.20.30.40", 2993, MailboxSecurityModes.ImplicitTls));
+        Assert.False(policy.IsAddressAllowed(IPAddress.Parse("10.20.30.40"), 993));
+        Assert.True(policy.IsAddressAllowed(IPAddress.Parse("10.20.30.40"), 2993));
+    }
 }
 
 /// <summary>EI-C06, EI-C10: the connector.</summary>
@@ -92,6 +107,19 @@ public sealed class MailboxConnectorTests
         Assert.Equal(MailboxErrorCodes.ServerNotAllowed, ex.Code);
         var privateDns = new ImapMailboxClientFactory(Adapter.Policy(Adapter.Options(null)), (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") }));
         ex = await Assert.ThrowsAsync<MailboxException>(() => privateDns.ConnectAsync(Adapter.Target("mail.test"), Adapter.Credential(), CancellationToken.None));
+        Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);
+    }
+
+    /// <summary>SE-D05: an alias name (mail.test) that resolves to a platform endpoint's published address is refused ADDRESS_NOT_ALLOWED at connect time, before any connection.</summary>
+    [Fact]
+    public async Task AliasOfPlatformEndpoint_RefusedAtConnect()
+    {
+        var endpoints = new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(new[] { "platform-api.corp.example:6893" });
+        endpoints.UpdateResolvedAddresses(new (IPAddress, int?)[] { (IPAddress.Parse("10.20.30.40"), 6893) });
+        var factory = new ImapMailboxClientFactory(new MailboxTargetPolicy(Adapter.Options(null), "Production", endpoints), (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.20.30.40") }));
+
+        var ex = await Assert.ThrowsAsync<MailboxException>(() => factory.ConnectAsync(Adapter.Target("mail.test", 6893), Adapter.Credential(), CancellationToken.None));
+
         Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);
     }
 

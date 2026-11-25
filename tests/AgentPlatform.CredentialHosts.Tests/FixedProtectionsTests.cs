@@ -29,6 +29,11 @@ public sealed class FixedProtectionsTests
     [InlineData("::ffff:169.254.169.254")]
     [InlineData("64:ff9b::a9fe:a9fe")]
     [InlineData("2002:a9fe:a9fe::1")]
+    [InlineData("::ffff:0:169.254.169.254")] // SE-D06: IPv4-translated
+    [InlineData("::ffff:0:a9fe:a9fe")]
+    [InlineData("64:ff9b:1::169.254.169.254")] // SE-D06: local-use NAT64, /96 layout
+    [InlineData("64:ff9b:1:a9fe:a9:fe00::")] // SE-D06: local-use NAT64, /48 layout (bytes 6, 7, 9, 10)
+    [InlineData("64:ff9b:1::")]
     public void AlwaysRefused_InEveryEnvironment(string address)
     {
         var ip = IPAddress.Parse(address);
@@ -43,6 +48,8 @@ public sealed class FixedProtectionsTests
     [InlineData("127.1.2.3")]
     [InlineData("::1")]
     [InlineData("::ffff:127.0.0.1")]
+    [InlineData("::ffff:0:127.0.0.1")] // SE-D06
+    [InlineData("64:ff9b:1::127.0.0.1")] // SE-D06
     public void Loopback_OnlyInDevelopment(string address)
     {
         var ip = IPAddress.Parse(address);
@@ -60,6 +67,9 @@ public sealed class FixedProtectionsTests
     [InlineData("fc00::1")]
     [InlineData("203.0.113.9")]
     [InlineData("93.184.216.34")]
+    [InlineData("::ffff:0:93.184.216.34")] // SE-D06: a translated public address is judged as that address
+    [InlineData("64:ff9b:1::93.184.216.34")] // SE-D06: a local-use NAT64 /96 public address is not refused for an impossible layout
+    [InlineData("64:ff9b:1:5db8:d8:2200::")] // SE-D06: the same public address in the /48 layout
     public void PrivateAndPublic_Allowed(string address)
     {
         var ip = IPAddress.Parse(address);
@@ -138,5 +148,37 @@ public sealed class FixedProtectionsTests
         Assert.True(set.IsPlatformEndpoint("broker.corp.example", 8443));
         Assert.True(set.IsPlatformEndpoint("127.0.0.1", 5055));
         Assert.False(set.IsPlatformEndpoint("elsewhere.example", 1));
+        Assert.Equal(new[] { 5055 }, set.WildcardListenPorts);
+        Assert.DoesNotContain(set.NamesToResolve, n => n.Host == ".");
+    }
+
+    /// <summary>SE-D05: an IP-literal endpoint is matched by address at once (any spelling of the address, IPv4-mapped included), on its port only; a loopback-spelled endpoint matches every loopback address on its port.</summary>
+    [Fact]
+    public void PlatformAddresses_LiteralEndpoints()
+    {
+        var set = new PlatformEndpointSet(new[] { "10.20.30.40:5000", "[fd00::5]:8443", "localhost:5001" });
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("10.20.30.40"), 5000));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("::ffff:10.20.30.40"), 5000));
+        Assert.False(set.IsPlatformAddress(IPAddress.Parse("10.20.30.40"), 5002));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("fd00::5"), 8443));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("127.0.0.7"), 5001));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("::1"), 5001));
+        Assert.False(set.IsPlatformAddress(IPAddress.Parse("10.9.9.9"), 5000));
+    }
+
+    /// <summary>SE-D05: an ALIAS (another name, or the bare address) of a named platform endpoint is matched once the refresher published the name's addresses; a name without a port matches every port.</summary>
+    [Fact]
+    public void PlatformAddresses_ResolvedNames()
+    {
+        var set = new PlatformEndpointSet(new[] { "platform-api.corp.example:5000", "sqlhost" });
+        Assert.False(set.IsPlatformAddress(IPAddress.Parse("10.1.1.1"), 5000));
+
+        set.UpdateResolvedAddresses(new (IPAddress, int?)[] { (IPAddress.Parse("10.1.1.1"), 5000), (IPAddress.Parse("10.2.2.2"), null) });
+
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("10.1.1.1"), 5000));
+        Assert.False(set.IsPlatformAddress(IPAddress.Parse("10.1.1.1"), 5001));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("10.2.2.2"), 1433));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("10.2.2.2"), 6633));
+        Assert.Equal(2, set.NamesToResolve.Count);
     }
 }
