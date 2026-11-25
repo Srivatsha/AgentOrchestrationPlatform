@@ -79,6 +79,14 @@
     },
     {
       "step": 8,
+      "label": "Browser connections in the Add connection wizard",
+      "chunks": [
+        "(new) build-browser-connection-wizard"
+      ],
+      "note": "Owner 2026-11-25: next after starter agents phase 2 merges, before the capability catalog. Browser type under Services in the wizard: start URL, sign-in (credential scope, target Browser; auth type none is implied), session mode, evidence options; Test opens the start page once; one approval; the Browser definition is generated behind the scenes like REST and SQL. The AP reference workflow needs it for the supplier portal."
+    },
+    {
+      "step": 9,
       "label": "Capability catalog and assistant",
       "chunks": [
         "build-capability-catalog-and-assistant"
@@ -86,7 +94,7 @@
       "note": "Owner 2026-11-25: next after starter agents phase 2 merges, before the AP reference workflow. Part 1: one catalog of what a project can use (published agents with contracts, tools, connector operations, node types, assets, queues) feeding the Studio palette and pickers. Part 2: the assistant explains it and drafts workflow steps from it; never publishes."
     },
     {
-      "step": 9,
+      "step": 10,
       "label": "Browser: use installed Edge or Chrome",
       "chunks": [
         "(new) browser-channel setting"
@@ -94,7 +102,7 @@
       "note": "Proposed 2026-11-25, awaiting owner go-ahead: BrowserEngine:Browser = edge | chrome | bundled; Windows defaults to installed Edge, containers keep the pinned build; live tests prove the protections on Edge."
     },
     {
-      "step": 10,
+      "step": 11,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -102,7 +110,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 11,
+      "step": 12,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -112,7 +120,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 12,
+      "step": 13,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
