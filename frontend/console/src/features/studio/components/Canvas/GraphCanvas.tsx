@@ -173,6 +173,7 @@ export function GraphCanvas({
         sourceTypeId: nodesById.get(edge.fromNodeId)?.nodeType,
         targetTypeId: nodesById.get(edge.toNodeId)?.nodeType,
         direction,
+        crossOffset: direction === 'horizontal' ? toPosition.y - fromPosition.y : toPosition.x - fromPosition.x,
       });
       list.push({
         id: edge.edgeId,

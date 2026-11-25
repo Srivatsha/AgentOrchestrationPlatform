@@ -30,6 +30,20 @@ describe('edgeWords', () => {
   });
 });
 
+describe('sourcePortFor side facing the target', () => {
+  it('sends No out of the left corner when its target sits left of the decision (vertical)', () => {
+    expect(sourcePortFor('OnFailure', 'decision', 'vertical', -200)).toBe('left');
+    expect(sourcePortFor('OnFailure', 'decision', 'vertical', 200)).toBe('right');
+    expect(sourcePortFor('OnFailure', 'decision', 'vertical', 0)).toBe('right');
+  });
+
+  it('sends No out of the top corner when its target sits above the decision (horizontal), and never moves Yes', () => {
+    expect(sourcePortFor('OnFailure', 'decision', 'horizontal', -150)).toBe('top');
+    expect(sourcePortFor('OnFailure', 'decision', 'horizontal', 150)).toBe('bottom');
+    expect(sourcePortFor('OnSuccess', 'decision', 'vertical', -200)).toBe('bottom');
+  });
+});
+
 describe('sourcePortFor', () => {
   it('decision corners, horizontal layout: Yes right, No bottom', () => {
     expect(sourcePortFor('OnSuccess', 'decision', 'horizontal')).toBe('right');
