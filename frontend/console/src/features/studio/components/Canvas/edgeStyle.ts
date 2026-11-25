@@ -58,6 +58,8 @@ export interface StudioEdgeFacts {
   readonly direction?: 'horizontal' | 'vertical';
   /** Target minus source position across the flow (x in vertical layout, y in horizontal); negative means the target sits left of (or above) the source. */
   readonly crossOffset?: number;
+  /** For a decision's No line: whether the same decision's Yes target is in line (decides who takes the flow corner). */
+  readonly yesInLine?: boolean;
 }
 
 /**
@@ -80,21 +82,38 @@ export function edgeWords(conditionType: GraphEdge['conditionType'], sourceTypeI
   return {};
 }
 
+/** Canvas units across the flow within which a target counts as "in line" with its decision. */
+export const ALIGN_TOLERANCE = 60;
+
 /**
  * The side of the source node an edge leaves by, or undefined to let the canvas choose.
  *
  * Steps:
- * 1. A decision sends Yes out of the corner facing the flow (right, or bottom in vertical layout) and No out of a side corner.
- * 2. The side corner faces the target (owner, 2026-11-25): bottom or right by default, top or left when the target sits above or left
- *    of the source by more than a few pixels, so the No line does not cross the Yes line.
- * 3. A parallel fork sends its branches out of the flow corner and its OnFailure line out of the side corner chosen the same way.
+ * 1. Each decision line leaves by the corner facing its target (owner, 2026-11-25), so Yes and No do not cross:
+ *    a target in line with the decision (within ALIGN_TOLERANCE across the flow) is reached from the flow corner (right, or bottom
+ *    in vertical layout); a target off to one side is reached from that side's corner (top or bottom, or left or right).
+ * 2. Yes takes the flow corner when its target is in line. No takes it only when its own target is in line and the Yes target is not
+ *    (`yesInLine` false); otherwise an in-line No uses the default side corner (bottom, or right), as before.
+ * 3. A parallel fork sends its branches out of the flow corner and its OnFailure line out of the side corner facing its target.
  * 4. Every other node, and a decision's Always edge, keeps the canvas's own choice.
  */
-export function sourcePortFor(conditionType: GraphEdge['conditionType'], sourceTypeId: string | undefined, direction: 'horizontal' | 'vertical', crossOffset = 0): PortSide | undefined {
+export function sourcePortFor(
+  conditionType: GraphEdge['conditionType'],
+  sourceTypeId: string | undefined,
+  direction: 'horizontal' | 'vertical',
+  crossOffset = 0,
+  yesInLine = true,
+): PortSide | undefined {
   const flow: PortSide = direction === 'horizontal' ? 'right' : 'bottom';
-  const towardTarget = crossOffset < -8;
-  const cross: PortSide = direction === 'horizontal' ? (towardTarget ? 'top' : 'bottom') : towardTarget ? 'left' : 'right';
-  if (sourceTypeId === DECISION_TYPE_ID) return conditionType === 'OnSuccess' ? flow : conditionType === 'OnFailure' ? cross : undefined;
+  const inLine = Math.abs(crossOffset) < ALIGN_TOLERANCE;
+  const negativeSide: PortSide = direction === 'horizontal' ? 'top' : 'left';
+  const positiveSide: PortSide = direction === 'horizontal' ? 'bottom' : 'right';
+  const cross: PortSide = crossOffset < -8 ? negativeSide : positiveSide;
+  if (sourceTypeId === DECISION_TYPE_ID) {
+    if (conditionType === 'OnSuccess') return inLine ? flow : cross;
+    if (conditionType === 'OnFailure') return inLine && !yesInLine ? flow : cross;
+    return undefined;
+  }
   if (sourceTypeId === PARALLEL_FORK_TYPE_ID) return conditionType === 'OnFailure' ? cross : flow;
   return undefined;
 }
@@ -134,7 +153,7 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
     label,
     labelPosition: isLoopClose ? 'middle' : 'source',
     dashed: tone === 'error',
-    sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset),
+    sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset, facts.yesInLine),
     targetPort: intoJoin ? (direction === 'horizontal' ? 'left' : 'top') : undefined,
     trunk: isLoopClose ? undefined : fan,
     ariaLabel: `Edge ${edge.edgeId}${label ? `, ${label}` : ''}, condition ${edge.conditionType}${isLoopClose ? ', loop-back retry edge' : ''}`,

@@ -32,7 +32,7 @@ import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
 import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
-import { studioEdgeStyle, type StudioEdgeFacts } from './edgeStyle';
+import { ALIGN_TOLERANCE, studioEdgeStyle, type StudioEdgeFacts } from './edgeStyle';
 import { DECISION_TYPE_ID } from '../../domain/nodeTypes/decisionNodeType';
 import { PARALLEL_JOIN_TYPE_ID } from '../../domain/nodeTypes/parallelJoinNodeType';
 import { joinCaption } from './gatewayInfo';
@@ -160,6 +160,18 @@ export function GraphCanvas({
   const { canvasEdges, edgeFacts } = useMemo(() => {
     const facts = new Map<string, Omit<StudioEdgeFacts, 'isSelected'>>();
     const list: FlowEdgeData[] = [];
+    // Which decisions have their Yes target in line with them (then Yes, not No, takes the flow corner).
+    const crossOf = (from: string, to: string) => {
+      const a = positions.get(from);
+      const b = positions.get(to);
+      return a && b ? (direction === 'horizontal' ? b.y - a.y : b.x - a.x) : 0;
+    };
+    const yesInLineBySource = new Map<string, boolean>();
+    for (const edge of graph.edges) {
+      if (edge.conditionType === 'OnSuccess' && nodesById.get(edge.fromNodeId)?.nodeType === DECISION_TYPE_ID) {
+        yesInLineBySource.set(edge.fromNodeId, (yesInLineBySource.get(edge.fromNodeId) ?? false) || Math.abs(crossOf(edge.fromNodeId, edge.toNodeId)) < ALIGN_TOLERANCE);
+      }
+    }
     for (const edge of graph.edges) {
       const fromPosition = positions.get(edge.fromNodeId);
       const toPosition = positions.get(edge.toNodeId);
@@ -174,6 +186,7 @@ export function GraphCanvas({
         targetTypeId: nodesById.get(edge.toNodeId)?.nodeType,
         direction,
         crossOffset: direction === 'horizontal' ? toPosition.y - fromPosition.y : toPosition.x - fromPosition.x,
+        yesInLine: yesInLineBySource.get(edge.fromNodeId) ?? true,
       });
       list.push({
         id: edge.edgeId,

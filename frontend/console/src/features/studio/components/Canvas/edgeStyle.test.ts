@@ -37,10 +37,20 @@ describe('sourcePortFor side facing the target', () => {
     expect(sourcePortFor('OnFailure', 'decision', 'vertical', 0)).toBe('right');
   });
 
-  it('sends No out of the top corner when its target sits above the decision (horizontal), and never moves Yes', () => {
+  it('sends No out of the top corner when its target sits above the decision (horizontal)', () => {
     expect(sourcePortFor('OnFailure', 'decision', 'horizontal', -150)).toBe('top');
     expect(sourcePortFor('OnFailure', 'decision', 'horizontal', 150)).toBe('bottom');
-    expect(sourcePortFor('OnSuccess', 'decision', 'vertical', -200)).toBe('bottom');
+  });
+
+  it('owner screenshot: Yes target off to the right, No target straight below: Yes leaves right, No leaves bottom (vertical)', () => {
+    expect(sourcePortFor('OnSuccess', 'decision', 'vertical', 235)).toBe('right');
+    expect(sourcePortFor('OnFailure', 'decision', 'vertical', 0, false)).toBe('bottom');
+  });
+
+  it('Yes in line keeps the flow corner and an in-line No then uses the side corner', () => {
+    expect(sourcePortFor('OnSuccess', 'decision', 'vertical', 10)).toBe('bottom');
+    expect(sourcePortFor('OnFailure', 'decision', 'vertical', 0, true)).toBe('right');
+    expect(sourcePortFor('OnSuccess', 'decision', 'vertical', -200)).toBe('left');
   });
 });
 
