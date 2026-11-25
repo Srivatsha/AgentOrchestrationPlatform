@@ -691,7 +691,7 @@ that confirmed WA-F01.
 | Malformed scope names read as Unbound | Accepted | `EvaluateAsync` refuses them (`ScopeInvalid`) for every host decision. The only Unbound path is the no-ConnectionId run lease, where the vault segment rule (`StoreBackedSecretBackend.Segment`) refuses issue, so nothing is delivered. |
 | Draft tools only after approval | Accepted | Stricter than the brief. Project access is checked with `CallerProjectAccess` (same 404) before generation. |
 | Contributors recorded by triggers | Accepted in principle, **incomplete**: see WA-F01. | |
-| Withdraw by any `connectors.manage` | Accepted | It only narrows and is audited (Granted first). |
+| Withdraw by any `connectors.manage` | Accepted, amended 2026-11-25 (SE-D12) | Audited (Granted first). Under the destination-binding earliest-claim rule (section 14) it no longer only narrows: on a scope never approved, withdrawing or saving another maker’s earliest Draft makes a later claim the earliest. See section 14, SE-D12. |
 | Private-literal import URL refused as `IMPORT_URL_INVALID` | Accepted | Fixed text with no echo, and the Runner re-checks (connect callback). |
 | Stray Draft definition from the Console file import | Accepted with follow-up | WA-F08. |
 
@@ -1072,6 +1072,7 @@ registered for old records.
   destination (their own host), without a second person. The exposure needs `connectors.manage` and a vault secret already stored under a scope no connection has had approved; it is audited
   (`broker.probe.granted` with revisionState Draft and hostPolicy Bound) and visible to approvers. Closing it means refusing every credential to a Draft until its first approval (a scope could
   then never be tested before approval), or requiring the scope's secret to be stored after the first approval. The owner decides; until then the earliest-claim rule stands.
+  **SE-D12 (Security Engineer, cycle 2 re-review):** in practice "the maker of the earliest submitted Draft" means ANY `connectors.manage` holder: withdraw (`POST /api/v1/connections/submissions/{id}/withdraw`) and saving a Draft are open to every `connectors.manage` holder, so a maker can withdraw or supersede the earliest claim and make their own claim the earliest. Both steps are audited (`submission-withdrawn`, then `broker.probe.granted` Draft/Bound) and it works only before the scope’s first approval. Options for the owner: limit withdraw to the submitter or a tenant Admin, or refuse every credential to a Draft until the first approval. SE-D13 (low, follow-up): a Pending claim on an archived connection stays earliest and blocks other Drafts on a fresh scope (fail closed) until withdrawn.
 - **Follow-ups deferred by the Security Architect (revision cycles 1 and 2):** SE-D07 (supersede triggers on the details tables), revoking writes on migration 0053's deprecated tables, and a
   first-refresh signal for `PlatformEndpointAddressRefresher` (an engine connecting before the first resolution completes sees only the literal endpoints). All are recorded in
   `docs/platform-status.md`.
