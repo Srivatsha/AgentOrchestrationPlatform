@@ -28,6 +28,8 @@ export default {
         'disabled-ink': 'var(--color-disabled-ink)',
         'disabled-line': 'var(--color-disabled-line)',
         'section-head': 'var(--color-section-head)',
+        'group-head': 'var(--color-group-head)',
+        'row-hover': 'var(--color-row-hover)',
         accent: 'var(--color-accent)',
         'accent-hover': 'var(--color-accent-hover)',
         focus: 'var(--color-focus-ring)',

@@ -64,6 +64,11 @@ pairs.push(['table-head-ink', 'table-head', 4.5, 'table header text on its band'
 pairs.push(['header-mark', 'header-bg', 3, 'brand mark (graphic)'], ['header-focus', 'header-bg', 3, 'focus ring on the band (graphic)'], ['header-rule', 'header-bg', 1.5, 'gold rule, decorative (informational)']);
 for (const b of ['bg', 'surface', 'surface-2']) pairs.push(['accent', b, 3, 'focus ring / selected indicator (graphic)']);
 
+// Persona matrix (owner, 2026-11-25): grant badge, muted dot, chips, group header, row/column hover fill.
+pairs.push(['ink', 'group-head', 4.5, 'group header text on its tint'], ['ink-soft', 'surface-2', 4.5, 'Tenant chip'], ['ink', 'row-hover', 4.5, 'row text on hover fill'], ['ink-muted', 'row-hover', 4.5, 'muted text on hover fill']);
+for (const b of ['surface', 'surface-2', 'row-hover']) pairs.push(['ink-muted', b, 3, 'muted "no permission" dot (graphic)']);
+for (const b of ['surface', 'surface-2']) pairs.push(['control-border', b, 3, 'checkbox edge']);
+
 let fail = false;
 for (const [name, t] of [['light', light], ['dark', dark]]) {
   console.log(`\n${name}`);

@@ -6,7 +6,8 @@
  * accessible name). Fixed layout: the user column takes about 30% and the personas share the rest, so there is no sideways scroll at
  * normal widths. The user cell is a plain white cell (name in regular case, email small and muted beneath), not a header cell.
  * Presentational: no client calls, tokens only.
- * Reworked 2026-11-25 (owner feedback): compact rows, standard checkboxes, white user column.
+ * Reworked 2026-11-25 (owner feedback): compact rows, standard checkboxes, white user column. The checkbox look (20px box, control-border
+ * edge, accent fill when checked) is the shared [role=checkbox] rule in src/index.css.
  */
 import type { AdminUser } from '@/shared/api/IAdminUsersClient';
 import type { Persona } from '@/shared/api/IPersonaClient';
@@ -84,11 +85,9 @@ export function PersonaUserGrid({ users, personas, canManage, busyKey, onToggle 
                         data-held={held}
                         disabled={busyKey === cellKey(u.userId, p.roleId)}
                         onClick={() => onToggle(u, p)}
-                        className={`inline-flex h-4 w-4 items-center justify-center rounded-sm border focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ${
-                          held ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-surface hover:border-accent'
-                        }`}
+                        className="inline-flex items-center justify-center align-middle"
                       >
-                        {held && <IconCheck size={12} aria-hidden="true" />}
+                        {held && <IconCheck size={14} strokeWidth={3} aria-hidden="true" />}
                       </button>
                     ) : (
                       <span role="img" aria-label={name} data-held={held} className={held ? 'text-accent' : 'text-ink-muted'}>

@@ -131,7 +131,7 @@ describe('PersonaUserGrid compact layout', () => {
     expect(cell).toHaveTextContent('alex@example.test');
     const box = screen.getByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' });
     expect(box).toHaveAttribute('aria-checked', 'true');
-    expect(box.className).toContain('h-4');
+    expect(box.className).not.toContain('h-4'); // size comes from the shared [role=checkbox] rule (20px)
     expect(screen.getByRole('checkbox', { name: 'Alex Owner: Viewer, not assigned. Click to assign' })).toHaveAttribute('aria-checked', 'false');
   });
 });
@@ -149,8 +149,8 @@ describe('PersonasPage permissions tab', () => {
     const grid = await screen.findByTestId('persona-permission-grid');
     expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Permission', 'Level', 'Admin', 'Viewer']);
     expect(screen.getAllByTestId(/^group-/).map((g) => g.getAttribute('data-testid'))).toEqual(['group-Admin', 'group-Newarea', 'group-Runs', 'group-Workflows']);
-    expect(screen.getByRole('button', { name: /^Runs/ })).toHaveTextContent('Runs(1)');
-    expect(screen.getByRole('button', { name: /^Admin/ })).toHaveTextContent('Admin(1)');
+    expect(screen.getByRole('button', { name: /^Runs/ })).toHaveTextContent('Runs1');
+    expect(screen.getByRole('button', { name: /^Admin/ })).toHaveTextContent('Admin1');
     const row = screen.getByTestId('permission-row-workflows.author');
     expect(within(row).getByText('Author workflows')).toBeInTheDocument();
     expect(within(row).getByText('workflows.author')).toBeInTheDocument();
