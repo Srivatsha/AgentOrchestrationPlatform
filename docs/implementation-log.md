@@ -9,6 +9,10 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-25: Queue consumer merged
+Merges `feat/queue-consumer` (head 07b2d6c8, chunk `build-queue-consumer`, approved after two revision cycles; migration `0060_Queues_ConsumerLinks`): Queue trigger, one start-run seam for cron, webhook and queue starts, item outcome from the run, retries, concurrency within quotas, crash recovery, and the email attachment grant for queue-started runs. The release page keeps the new layout and passes the queue trigger options. Also fixes the persona seed test, which missed the Admin `intake.manage` permission added by email intake.
+- **Merge checks (OwnerTest):** QueueConsumer 63, QueuesService 52, WorkflowRegistry 301, EmailIntake 156, PlatformApi 90, ApprovalsHitl 94, IdentityAccess 52 (after the persona seed fix), full AgentRunner 969 of 970 (CancellationDtfTests passed alone, 16 of 16), WebApiGateway 1261 of 1276 (the 14 allowed-hosts tests retired by destination simplification's 0060 on the shared OwnerTest, plus one class that passed alone), Console 2112 of 2112 and build.
+
 ## 2026-11-25: Test stability merged
 Merges `feat/test-stability` (code head 74442cdc; no production code changed). Branch runs on OwnerTest: AgentRunner 970 of 970 and AgentCatalog 782 of 782 in single full runs. Merge check: WebApiGateway 1251 of 1271; 14 failures are the allowed-hosts tests retired by destination simplification's 0060 already applied to OwnerTest, and the other classes that failed (AssetSecretsGatewayIntegrationTests, AuditEventsHttpTests, AuthAndHealthIntegrationTests, DevAuthGatingTests, TenantSwitcherTests) passed alone, 45 of 45.
 - **Follow-up:** WebApiGateway still has order or load dependent failures in full runs (this run the classes above; the branch run `PrincipalKindHttpTests`, 8 tests, 401 instead of 403). Next step: one full run with service-auth and vault logs captured. Also a cleanup script for leftover private test schemas (cf*, rs*) on OwnerTest.
