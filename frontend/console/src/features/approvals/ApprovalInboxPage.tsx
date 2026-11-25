@@ -64,7 +64,7 @@ export function ApprovalInboxPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         help="approvals"
-        title="Approval inbox"
+        title="Approvals"
         subtitle="Decisions waiting for a person, with the deadline for each. Open one to approve or reject it."
         className="mb-0"
         actions={
@@ -80,7 +80,7 @@ export function ApprovalInboxPage() {
         onChange={(id) => selectView(id as InboxView)}
         tabs={[
           { id: 'pending', label: 'Pending' },
-          { id: 'resolved', label: 'Resolved' },
+          { id: 'resolved', label: 'Decided' },
         ]}
       />
 

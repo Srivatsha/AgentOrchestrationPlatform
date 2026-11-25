@@ -245,9 +245,9 @@ describe('ApprovalInboxPage resolved view', () => {
   it('switches views from the tabs', async () => {
     renderInbox(fakeWith([makeApprovalTask()], undefined, { resolved: [decided] }));
     await screen.findByText('Manager sign-off');
-    fireEvent.click(screen.getByRole('tab', { name: 'Resolved' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
     expect(await screen.findByTestId('resolved-row-done-1')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Resolved' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Decided' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('tab', { name: 'Pending' }));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeInTheDocument();
   });
@@ -278,7 +278,7 @@ describe('ApprovalInboxPage view URL', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Pending' }));
     expect(screen.getByTestId('search')).toHaveTextContent('');
     expect(screen.getByTestId('search').textContent).toBe('');
-    fireEvent.click(screen.getByRole('tab', { name: 'Resolved' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
     expect(screen.getByTestId('search').textContent).toBe('?view=resolved');
   });
 });

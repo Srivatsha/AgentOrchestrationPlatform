@@ -4,7 +4,7 @@ Some workflows pause at a step that needs a person to decide. That step creates 
 
 ## The inbox
 
-The inbox has two tabs, **Pending** and **Resolved**. The tab is held in the page address (`?view=`).
+The inbox has two tabs, **Pending** and **Decided**. The tab is held in the page address (`?view=`).
 
 ### Pending
 
@@ -36,7 +36,7 @@ A decision cannot be undone.
 
 ## Messages you may see
 
-- **This task was already resolved by someone else.** Another person decided it first. Your decision was not applied. Open the Resolved tab to see what they decided.
+- **This task was already resolved by someone else.** Another person decided it first. Your decision was not applied. Open the Decided tab to see what they decided.
 - **You are not allowed to decide this approval. It is assigned to someone else.** The task is assigned to another person or role.
 - **This approval no longer exists. Refresh the list.** The task was removed, for example because the run was cancelled. Refresh the inbox.
 - **You do not have permission to view approvals.** Your personas do not include approvals. Ask an administrator.
