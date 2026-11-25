@@ -467,6 +467,9 @@ if (-not $Vault) {
     elseif ($loginsCreated -eq 'empty') { Write-Host "    Created an empty $devLoginsFile. Start the demo lab (scripts\demo-lab-up.ps1) and delete the file to seed the lab login, or add rows by hand (see docs/local-development.md)." -ForegroundColor Yellow }
     $loginCount = @(Get-DevLoginRows -Path $devLoginsFile).Count
     Write-Host "    $loginCount dev login(s) loaded for the Broker." -ForegroundColor Green
+    if ($loginCount -eq 0) {
+        Write-Host "    WARNING: the Broker will start with ZERO dev logins, so it runs on the in-memory store. SQL connection tests and runs will fail with 'not a SQL username and password'. Fix: start the demo lab (scripts\demo-lab-up.ps1), delete $devLoginsFile and rerun this script, or add a row to that file by hand." -ForegroundColor Red
+    }
     $devLoginsEnv = ". '$PSScriptRoot\dev-logins.ps1'; `$null = Import-DevLogins -Path '$devLoginsFile'; "
 } else {
     Write-Host "    -Vault: no dev logins injected; SQL logins come from the vault's database roles (t<tenant>_relational_<scope>)." -ForegroundColor Yellow

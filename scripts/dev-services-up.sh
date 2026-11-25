@@ -211,6 +211,9 @@ else
     [ "${DEV_LOGINS_STATUS:-}" = "seeded" ] && echo "    Created $LOG_DIR/dev-logins.json with the demo lab reader (tenant 1111..., scope db-read)."
     [ "${DEV_LOGINS_STATUS:-}" = "empty" ] && echo "    Created an empty $LOG_DIR/dev-logins.json (no demo lab env file); add rows by hand, see docs/local-development.md."
     echo "    ${#BROKER_ENV[@]} dev login(s) loaded for the Broker."
+    if [ "${#BROKER_ENV[@]}" -eq 0 ]; then
+        printf '\033[31m    WARNING: the Broker will start with ZERO dev logins, so it runs on the in-memory store. SQL connection tests and runs will fail with "not a SQL username and password". Fix: start the demo lab, delete %s/dev-logins.json and rerun this script, or add a row to that file by hand.\033[0m\n' "$LOG_DIR"
+    fi
     [ "${#BROKER_ENV[@]}" -gt 0 ] && BROKER_ENV+=("Secrets__Provider=Development")
 fi
 (cd "$REPO_ROOT" && env ASPNETCORE_ENVIRONMENT=Development ${BROKER_ENV_PUBLIC_KEY[@]+"${BROKER_ENV_PUBLIC_KEY[@]}"} ${BROKER_ENV[@]+"${BROKER_ENV[@]}"} nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)

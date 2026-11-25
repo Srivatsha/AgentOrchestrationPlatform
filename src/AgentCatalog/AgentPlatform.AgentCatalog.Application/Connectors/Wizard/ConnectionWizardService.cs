@@ -16,6 +16,7 @@ using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentToolkit.Application.Manifests;
+using AgentPlatform.CredentialHosts.Domain;
 using AgentPlatform.RelationalEngine.Application.Discovery;
 using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Logging;
@@ -45,6 +46,7 @@ public sealed class ConnectionWizardService : IConnectionWizardService
     private readonly ILogger<ConnectionWizardService> _logger;
     private readonly RelationalDetailsChecker? _relationalChecker;
     private readonly IRelationalJobStore? _relationalJobs;
+    private readonly ICredentialHostPolicy? _hostPolicy;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">The transactional save.</param>
@@ -57,11 +59,13 @@ public sealed class ConnectionWizardService : IConnectionWizardService
     /// <param name="logger">Audit log (ids only, C17).</param>
     /// <param name="relationalChecker">The relational details rules (SQL Server); null on a host that composes no relational support (a SQL Server save is then refused).</param>
     /// <param name="relationalJobs">Reads the proposal of a completed Discover job (SQL Server); null refuses a save that names one.</param>
+    /// <param name="hostPolicy">The shared destination binding rule, used only to tell the Console whether the saved Draft's credential is already approved for its destination; null reports false.</param>
     public ConnectionWizardService(
         IConnectionWizardStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, ConnectionTypeCatalog types,
         BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionWizardService> logger,
-        RelationalDetailsChecker? relationalChecker = null, IRelationalJobStore? relationalJobs = null)
+        RelationalDetailsChecker? relationalChecker = null, IRelationalJobStore? relationalJobs = null, ICredentialHostPolicy? hostPolicy = null)
     {
+        _hostPolicy = hostPolicy;
         _relationalChecker = relationalChecker;
         _relationalJobs = relationalJobs;
         _store = store;
@@ -199,7 +203,47 @@ public sealed class ConnectionWizardService : IConnectionWizardService
         _logger.LogInformation(
             "Connection wizard: {Action} connection {ConnectionId} (revision {RevisionId}, definition {DefinitionId}) by {UserId} in tenant {TenantId}.",
             saved.Created ? "created" : "saved", saved.ConnectionId, saved.RevisionId, saved.DefinitionId, userId, tenantId);
-        return saved;
+        var approved = await CredentialApprovedForDestinationAsync(tenantId, saved.RevisionId, content, relationalDetails, mailboxDetails, cancellationToken).ConfigureAwait(false);
+        return saved with { CredentialApprovedForDestination = approved };
+    }
+
+    /// <summary>Asks the shared binding rule whether a Test or Discover of the just-saved Draft may use its credential without an early submission (Option 2: the scope is already approved for exactly this destination).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="revisionId">The saved Draft revision.</param>
+    /// <param name="content">The saved revision content (credential pair, base URL).</param>
+    /// <param name="relational">The saved relational details, if any.</param>
+    /// <param name="mailbox">The saved mailbox details, if any (a mailbox probe is not covered by Option 2, so it is reported false).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True only when the rule answers Allow through ApprovedDestination; false for no credential, no policy, an unnormalisable destination or any failure (advice only: the Broker and the Runner decide again).</returns>
+    /// <remarks>Steps: no credential pair, no policy or a mailbox revision is false; derive the destination from the saved details (relational server and port, else the base URL); ask the policy with the ConnectionTest purpose; true only when the decision is the ApprovedDestination allow. A failure is logged by type and reported false.</remarks>
+    private async Task<bool> CredentialApprovedForDestinationAsync(
+        Guid tenantId, Guid revisionId, ConnectionRevisionContent content, RelationalDetailsRecord? relational, MailboxDetailsRecord? mailbox, CancellationToken cancellationToken)
+    {
+        if (_hostPolicy is null || mailbox is not null || content.CredentialTargetType is null || content.CredentialScopeName is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var host = relational is not null
+                ? CredentialHostNormalizer.FromServer(relational.Server, relational.Port).Value
+                : Uri.TryCreate(content.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
+            if (host is null)
+            {
+                return false;
+            }
+
+            var decision = await _hostPolicy.EvaluateAsync(
+                new CredentialHostQuery(tenantId, content.CredentialTargetType, content.CredentialScopeName, host, CredentialRevisionState.Draft, CredentialHostPurpose.ConnectionTest, revisionId),
+                cancellationToken).ConfigureAwait(false);
+            return decision.MayDeliver && decision.ViaApprovedDestination;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Connection wizard: the approved-destination check of revision {RevisionId} failed ({FailureType}); reported as not approved.", revisionId, ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>Reads the proposal of the Discover job a save names: it must be a Completed introspection of THIS connection in the caller's tenant (the same refusal as a missing job otherwise).</summary>

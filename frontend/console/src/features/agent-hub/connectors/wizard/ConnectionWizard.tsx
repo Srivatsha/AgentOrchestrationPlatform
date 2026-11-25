@@ -74,6 +74,8 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const [outcome, setOutcome] = useState<'saved' | 'submitted' | null>(null);
   const [earlySubmitted, setEarlySubmitted] = useState(false);
+  // True when the last save said the credential scope is already approved for exactly this destination: Test and Discover then need no early submission.
+  const [approvedForDestination, setApprovedForDestination] = useState(false);
 
   const index = WIZARD_STEPS.findIndex((s) => s.id === step);
   const fields = card?.formSchema?.fields ?? [];
@@ -139,6 +141,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   function changeValues(next: DetailsValues) {
     setValues(next);
     setEarlySubmitted(false);
+    setApprovedForDestination(false);
     if (tables) setTables(null);
   }
 
@@ -153,6 +156,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
       const next = { connectionId: result.connectionId, revisionId: result.revisionId };
       setSaved(next);
       setEarlySubmitted(false);
+      setApprovedForDestination(result.credentialApprovedForDestination === true);
       return next;
     } catch (e) {
       setFailure(describeFrameworkFailure(e, 'save this connection'));
@@ -168,7 +172,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
    * @remarks Steps: no login or already submitted means nothing to do; otherwise submit the saved Draft (the same call as the final submit, which marks it "still setting up"); on success remember it; on failure return the worded error.
    */
   async function ensureSubmitted(): Promise<FrameworkFailure | null> {
-    if (!saved || (values.scope ?? '').trim() === '' || earlySubmitted) return null;
+    if (!saved || (values.scope ?? '').trim() === '' || earlySubmitted || approvedForDestination) return null;
     try {
       await connectionWizardClient.submit(saved.connectionId);
       setEarlySubmitted(true);
@@ -258,7 +262,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         <div className="rounded-lg border border-line bg-surface p-4 shadow-sm">
           {step === 'type' && <TypeStep cards={types.state.data} chosen={card?.typeKey ?? null} locked={saved !== null} onChoose={choose} />}
           {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={changeValues} onAuth={setAuth} />}
-          {(step === 'test' || step === 'discover') && card && saved && (values.scope ?? '').trim() !== '' && (
+          {(step === 'test' || step === 'discover') && card && saved && (values.scope ?? '').trim() !== '' && !approvedForDestination && (
             <div className="mb-4">
               <EarlySubmitNote scope={(values.scope ?? '').trim()} action={step === 'test' ? 'Testing' : 'Discovering'} />
             </div>

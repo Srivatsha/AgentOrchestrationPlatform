@@ -197,7 +197,8 @@ public sealed class BrokerDatabaseLoginSourceTests
 
         var result = await source.ResolveAsync(RunCall(), default);
 
-        Assert.Equal(RelationalErrorCodes.LoginRefused, result.RefusalCode);
+        // The outcome code is the distinct LOGIN_NOT_SQL_PASSWORD; the audit reason stays SecretShapeInvalid.
+        Assert.Equal(RelationalErrorCodes.LoginNotSqlPassword, result.RefusalCode);
         Assert.Single(broker.Revoked);
         var record = Assert.Single(audit.Records);
         Assert.False(record.Delivered);

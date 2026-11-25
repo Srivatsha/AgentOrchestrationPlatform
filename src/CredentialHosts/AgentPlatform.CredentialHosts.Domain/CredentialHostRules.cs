@@ -10,6 +10,8 @@
 //   6. the revision's own destination cannot be normalised       -> Refuse / HostInvalid
 //   7. destination is not the revision's own (name and port)     -> Refuse / DestinationMismatch
 //   8. ACTIVE revision                                           -> Allow (approved by a second person: its own destination only)
+//   9. DRAFT revision, Test or Discover purpose (Option 2, owner 2026-11-25), destination EXACTLY equals a current Approved destination of the scope
+//                                                                -> Allow (hostPolicy ApprovedDestination), submitted or not. Never for a run purpose.
 //   9. DRAFT revision (D1): no open submission                   -> Refuse / NotSubmitted
 //      9a. the scope was EVER approved (some revision on the pair is Active or Superseded, any connection, archived included):
 //                           the Draft's destination is a CURRENT approved destination (Approved)   -> Allow
@@ -66,6 +68,12 @@ public static class CredentialHostRules
     /// <returns>True when well-formed.</returns>
     public static bool IsValidTargetType(string? targetType) =>
         !string.IsNullOrEmpty(targetType) && targetType.Length <= MaxTargetTypeLength && targetType.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    /// <summary>True for the Test and Discover (probe) purposes that Option 2 covers: a connection test, a wizard sample or test request, a database introspection. Never a run call, browser secure text or mailbox intake.</summary>
+    /// <param name="purpose">The purpose.</param>
+    /// <returns>True for ConnectionTest, SampleRequest, TestRequest and Introspection.</returns>
+    public static bool IsProbePurpose(CredentialHostPurpose purpose) =>
+        purpose is CredentialHostPurpose.ConnectionTest or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest or CredentialHostPurpose.Introspection;
 
     /// <summary>The binding rule.</summary>
     /// <param name="query">The question.</param>
@@ -125,12 +133,19 @@ public static class CredentialHostRules
             return CredentialHostDecision.Allowed;
         }
 
+        var destination = binding.Destination;
+
+        // Option 2 (owner, 2026-11-25): a Draft Test or Discover at EXACTLY a current approved destination of the scope needs no submission.
+        if (IsProbePurpose(query.Purpose) && binding.Approved.Any(approved => destination.SameDestination(approved)))
+        {
+            return CredentialHostDecision.AllowedApprovedDestination;
+        }
+
         if (!binding.HasOpenSubmission)
         {
             return CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted);
         }
 
-        var destination = binding.Destination;
         if (binding.ScopeEverApproved)
         {
             return binding.Approved.Any(approved => destination.SameDestination(approved))

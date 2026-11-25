@@ -180,7 +180,8 @@ public sealed record ScopeClaim(CredentialHost? Destination, DateTime SubmittedA
 /// <summary>The answer. Deliver the credential only when <see cref="MayDeliver"/> is true.</summary>
 /// <param name="Outcome">Allow or Refuse.</param>
 /// <param name="Refusal">The refusal reason (None unless Refuse).</param>
-public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, CredentialHostRefusal Refusal)
+/// <param name="ViaApprovedDestination">True only for an Allow of a Draft revision for a Test or Discover purpose at a destination the scope is already approved for (no submission needed).</param>
+public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, CredentialHostRefusal Refusal, bool ViaApprovedDestination = false)
 {
     /// <summary>True when the credential may be delivered.</summary>
     public bool MayDeliver => Outcome == CredentialHostOutcome.Allow;
@@ -188,8 +189,8 @@ public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, Crede
     /// <summary>Stable audit reason code (the refusal's name); null when not refused.</summary>
     public string? ReasonCode => Refusal == CredentialHostRefusal.None ? null : Refusal.ToString();
 
-    /// <summary>The audit <c>hostPolicy</c> attribute: <c>Bound</c> (delivered to the connection's own destination) or <c>Refused</c>.</summary>
-    public string HostPolicy => MayDeliver ? "Bound" : "Refused";
+    /// <summary>The audit <c>hostPolicy</c> attribute: <c>Bound</c> (delivered to the connection's own destination), <c>ApprovedDestination</c> (a Draft Test or Discover at an already approved destination) or <c>Refused</c>.</summary>
+    public string HostPolicy => !MayDeliver ? "Refused" : ViaApprovedDestination ? "ApprovedDestination" : "Bound";
 
     /// <summary>Builds a refusal.</summary>
     /// <param name="refusal">The reason (must not be None).</param>
@@ -198,6 +199,9 @@ public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, Crede
 
     /// <summary>The Allow decision.</summary>
     public static CredentialHostDecision Allowed { get; } = new(CredentialHostOutcome.Allow, CredentialHostRefusal.None);
+
+    /// <summary>The Allow of a Draft Test or Discover at a destination its scope is already approved for (Option 2 of the setup chunk); audited as ApprovedDestination.</summary>
+    public static CredentialHostDecision AllowedApprovedDestination { get; } = new(CredentialHostOutcome.Allow, CredentialHostRefusal.None, ViaApprovedDestination: true);
 }
 
 /// <summary>

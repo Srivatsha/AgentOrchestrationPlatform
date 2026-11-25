@@ -113,6 +113,64 @@ public sealed class BindingRuleTests
         Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(a, CredentialRevisionState.Draft), Draft(a, T0, false, none, new ScopeClaim(null, T0.AddMinutes(-1)))).Refusal);
     }
 
+    private static CredentialHostQuery ProbeQuery(CredentialHost host, CredentialHostPurpose purpose) =>
+        new(Tenant, "HttpApi", "orders-read", host, CredentialRevisionState.Draft, purpose, Revision);
+
+    /// <summary>Option 2: an unsubmitted Draft at exactly a current approved destination is delivered for every Test and Discover purpose, with the ApprovedDestination audit text; a case or form variant matches through the normaliser.</summary>
+    [Theory]
+    [InlineData(CredentialHostPurpose.ConnectionTest)]
+    [InlineData(CredentialHostPurpose.SampleRequest)]
+    [InlineData(CredentialHostPurpose.TestRequest)]
+    [InlineData(CredentialHostPurpose.Introspection)]
+    public void Draft_Unsubmitted_AtApprovedDestination_ProbePurposes_Allowed(CredentialHostPurpose purpose)
+    {
+        var approved = Host("erp.example.com", 1433);
+        var variant = Host("ERP.Example.com.", 1433);
+        var decision = CredentialHostRules.Decide(ProbeQuery(variant, purpose), Binding("Draft", variant, false, approved));
+
+        Assert.True(decision.MayDeliver);
+        Assert.Equal("ApprovedDestination", decision.HostPolicy);
+        Assert.Null(decision.ReasonCode);
+    }
+
+    /// <summary>Option 2 is exact and probe-only: a different port or server, a never-approved scope, a Superseded-only scope, and every non-probe purpose keep the earlier rules.</summary>
+    [Fact]
+    public void Draft_Unsubmitted_Option2_DoesNotWiden()
+    {
+        var approved = Host("erp.example.com", 1433);
+        var otherPort = Host("erp.example.com", 1434);
+        var otherServer = Host("erp2.example.com", 1433);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(otherPort, CredentialHostPurpose.ConnectionTest), Binding("Draft", otherPort, false, approved)).Refusal);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(otherServer, CredentialHostPurpose.Introspection), Binding("Draft", otherServer, false, approved)).Refusal);
+        // Submitted elsewhere on an approved scope: still bound elsewhere, never the earliest-claim rule.
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(ProbeQuery(otherPort, CredentialHostPurpose.ConnectionTest), Binding("Draft", otherPort, true, approved)).Refusal);
+        // A never-approved scope (nothing in Approved) still needs the submission.
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.ConnectionTest), Binding("Draft", approved, false)).Refusal);
+        // Superseded-only scope: Approved is empty (SE-D10), so the retired destination is not matchable.
+        var supersededOnly = new RevisionBinding("Draft", "HttpApi", "orders-read", approved, null, true, Array.Empty<CredentialHost?>(), Array.Empty<ScopeClaim>());
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.ConnectionTest), supersededOnly).Refusal);
+        // An unnormalisable approved destination never matches.
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.ConnectionTest), Binding("Draft", approved, false, (CredentialHost?)null)).Refusal);
+        foreach (var purpose in new[] { CredentialHostPurpose.RunCall, CredentialHostPurpose.BrowserSecureText, CredentialHostPurpose.MailboxIntake })
+        {
+            Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, purpose), Binding("Draft", approved, false, approved)).Refusal);
+        }
+    }
+
+    /// <summary>The archived-connection binding (SE-D01) is unchanged: whatever the reader reports as Approved (archived Active revisions included) is what Option 2 matches, through the policy.</summary>
+    [Fact]
+    public async Task Policy_Option2_UsesReaderApprovedSet()
+    {
+        var archivedApproved = Host("archived.example.com", 1433);
+        var policy = new CredentialHostPolicy(new FixedReader(Binding("Draft", archivedApproved, false, archivedApproved), false), NullLogger<CredentialHostPolicy>.Instance);
+        var decision = await policy.EvaluateAsync(ProbeQuery(archivedApproved, CredentialHostPurpose.ConnectionTest), CancellationToken.None);
+        Assert.True(decision.MayDeliver);
+        Assert.True(decision.ViaApprovedDestination);
+
+        var run = await policy.EvaluateAsync(ProbeQuery(archivedApproved, CredentialHostPurpose.RunCall), CancellationToken.None);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, run.Refusal);
+    }
+
     /// <summary>A Draft is delivered only for its own destination even when submitted.</summary>
     [Fact]
     public void Draft_OwnDestinationOnly()

@@ -89,6 +89,7 @@ export function describeRelationalOutcome(job: RelationalJob, scope?: string | n
     DB_TIMEOUT: 'The server did not answer in time. Check that it is reachable.',
     DATABASE_MISMATCH: 'The database name does not match the server. Check the database name.',
     LOGIN_SOURCE_UNAVAILABLE: 'The login could not be supplied. Try again; if it persists an Admin can see the reason in the audit.',
+    LOGIN_NOT_SQL_PASSWORD: 'The Credential Broker returned a login that is not a SQL username and password (it is probably running without dev logins): restart with dev-services-up, or store username and password for the credential scope in the vault.',
     ENGINE_NOT_AVAILABLE: 'No Runner offers the SQL Server engine. Ask the platform team.',
     CONNECTION_NOT_FOUND: 'This connection could not be found. Reload the page.',
   };

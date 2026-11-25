@@ -39,7 +39,8 @@ public sealed record WizardSaveRequest(
 /// <param name="DefinitionVersionId">The Draft definition version, or null when the definition did not change (the published manifest already matches).</param>
 /// <param name="RevisionRowVersion">The Draft revision's concurrency token.</param>
 /// <param name="Created">True when the call created the connection.</param>
-public sealed record WizardSaveResult(Guid ConnectionId, Guid RevisionId, Guid DefinitionId, Guid? DefinitionVersionId, string RevisionRowVersion, bool Created);
+/// <param name="CredentialApprovedForDestination">True when the Draft names a credential scope that is already approved for EXACTLY this revision's destination, so a Test or Discover needs no early submission (the shared binding rule's ApprovedDestination case). Set by the service after the save; false otherwise and when no policy is composed.</param>
+public sealed record WizardSaveResult(Guid ConnectionId, Guid RevisionId, Guid DefinitionId, Guid? DefinitionVersionId, string RevisionRowVersion, bool Created, bool CredentialApprovedForDestination = false);
 
 /// <summary>What the service hands the store for one transactional save (already validated).</summary>
 /// <param name="ConnectionId">The connection to update, or null to create one.</param>

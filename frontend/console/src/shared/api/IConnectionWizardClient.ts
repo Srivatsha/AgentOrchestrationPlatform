@@ -142,6 +142,8 @@ export interface WizardSaveResult {
   definitionVersionId: string | null;
   revisionRowVersion: string;
   created: boolean;
+  /** True when the credential scope is already approved for exactly this Draft's destination, so Test and Discover need no early submission (advice; the Broker decides). Absent from older servers. */
+  credentialApprovedForDestination?: boolean;
 }
 
 /** A submission row. */

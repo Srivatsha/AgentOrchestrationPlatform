@@ -17,6 +17,7 @@ public sealed class LoginErrorMessageTests
         Assert.Equal("LOGIN_NOT_CONFIGURED", RelationalErrorCodes.LoginNotConfigured);
         Assert.Equal("LOGIN_SOURCE_UNAVAILABLE", RelationalErrorCodes.LoginSourceUnavailable);
         Assert.Equal("LOGIN_REFUSED", RelationalErrorCodes.LoginRefused);
+        Assert.Equal("LOGIN_NOT_SQL_PASSWORD", RelationalErrorCodes.LoginNotSqlPassword);
         Assert.Equal("DB_LOGIN_FAILED", RelationalErrorCodes.DbLoginFailed);
         Assert.Equal("DB_UNREACHABLE", RelationalErrorCodes.DbUnreachable);
         Assert.Equal("DB_TLS_FAILED", RelationalErrorCodes.DbTlsFailed);
@@ -27,6 +28,7 @@ public sealed class LoginErrorMessageTests
     [InlineData(RelationalErrorCodes.LoginNotConfigured, "No SQL login", "dev-services-up")]
     [InlineData(RelationalErrorCodes.LoginSourceUnavailable, "Credential Broker", "restart dev-services-up")]
     [InlineData(RelationalErrorCodes.LoginRefused, "no SQL login is stored", "dev-services-up")]
+    [InlineData(RelationalErrorCodes.LoginNotSqlPassword, "not a SQL username and password", "restart with dev-services-up")]
     [InlineData(RelationalErrorCodes.DbLoginFailed, "user name or password", "Update the stored login")]
     [InlineData(RelationalErrorCodes.DbUnreachable, "could not be reached", "server name or port")]
     [InlineData(RelationalErrorCodes.DbTlsFailed, "certificate is not trusted", "Trust the server certificate")]
@@ -43,6 +45,7 @@ public sealed class LoginErrorMessageTests
     [InlineData(RelationalErrorCodes.LoginNotConfigured)]
     [InlineData(RelationalErrorCodes.LoginSourceUnavailable)]
     [InlineData(RelationalErrorCodes.LoginRefused)]
+    [InlineData(RelationalErrorCodes.LoginNotSqlPassword)]
     [InlineData(RelationalErrorCodes.DbLoginFailed)]
     [InlineData(RelationalErrorCodes.DbUnreachable)]
     [InlineData(RelationalErrorCodes.DbTlsFailed)]

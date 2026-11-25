@@ -226,7 +226,8 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             fields?.Clear();
             await RevokeAsync(request.TenantId, leaseId, probeLease).ConfigureAwait(false);
             await RecordQuietlyAsync(request, runId, jobId, scopeName, leaseId, purpose, false, "SecretShapeInvalid", hostPolicy, cancellationToken).ConfigureAwait(false);
-            return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginRefused);
+            // A distinct outcome code so the Console can say what is wrong; the audit reason above is unchanged.
+            return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginNotSqlPassword);
         }
 
         var version = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(leaseId.ToString("D"))))[..16].ToLowerInvariant();
