@@ -102,12 +102,13 @@ export function fieldsFor(schemaFields: readonly ParameterField[], values: Revis
  * @param v The values.
  * @param fields The parameter fields.
  * @returns Plain-language problems; empty when the form can be sent.
- * @remarks Steps: base URL must be an https URL; each required parameter filled and each typed parameter a valid number or boolean; credential target and scope both filled or both empty and shaped like names; the cap an integer from 1 to 1,000.
+ * @remarks Steps: base URL must be an http(s) URL (the server refuses http outside Development and Test); each required parameter filled and each typed parameter a valid number or boolean; credential target and scope both filled or both empty and shaped like names; the cap an integer from 1 to 1,000.
  */
 export function validateRevision(v: RevisionFormValues, fields: readonly ParameterField[]): string[] {
   const problems: string[] = [];
   if (v.baseUrl.trim() === '') problems.push('Enter the base URL.');
-  else if (!/^https:\/\/[^\s/?#@]+(:\d+)?(\/[^\s?#]*)?$/i.test(v.baseUrl.trim())) problems.push('The base URL must start with https:// and hold no spaces, user name, query or fragment.');
+  // http:// is let through here: the server allows it only where the platform permits plain http (Development and Test) and refuses it elsewhere with its own message.
+  else if (!/^https?:\/\/[^\s/?#@]+(:\d+)?(\/[^\s?#]*)?$/i.test(v.baseUrl.trim())) problems.push('The base URL must start with https:// (http:// only in a development environment) and hold no spaces, user name, query or fragment.');
   for (const f of fields) {
     const raw = (v.params[f.name] ?? '').trim();
     if (raw === '') {
