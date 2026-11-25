@@ -39,6 +39,9 @@ export const TONE_COLOR: Readonly<Record<EdgeTone, string>> = {
   error: 'var(--color-danger)',
 };
 
+/** Colour of a line the run actually took: success green, never the brand red, which reads as failure (owner, 2026-11-25). */
+export const TAKEN_COLOR = 'var(--color-success)';
+
 /** Colour of the loop-closing edge and its "retry loop" label. */
 export const LOOP_COLOR = 'var(--color-flow-loop)';
 
@@ -135,7 +138,7 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
 
   const color =
     runState === 'taken'
-      ? 'var(--color-accent)'
+      ? TAKEN_COLOR
       : runState === 'untaken'
         ? 'var(--color-ink-muted)'
         : isSelected
@@ -143,7 +146,7 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
           : isLoopClose
             ? LOOP_COLOR
             : (toneColor ?? (isCycleMember ? 'var(--color-accent)' : 'var(--color-ink-soft)'));
-  const labelColor = runState === 'untaken' ? 'var(--color-ink-muted)' : runState === 'taken' ? 'var(--color-accent)' : isLoopClose ? LOOP_COLOR : (toneColor ?? (isCycleMember ? 'var(--color-accent)' : 'var(--color-ink-soft)'));
+  const labelColor = runState === 'untaken' ? 'var(--color-ink-muted)' : runState === 'taken' ? TAKEN_COLOR : isLoopClose ? LOOP_COLOR : (toneColor ?? (isCycleMember ? 'var(--color-accent)' : 'var(--color-ink-soft)'));
 
   const fan = fanOf(sourceTypeId, targetTypeId, edge.conditionType);
   const intoJoin = targetTypeId === PARALLEL_JOIN_TYPE_ID && !isLoopClose;

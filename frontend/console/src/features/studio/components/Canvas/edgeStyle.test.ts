@@ -123,7 +123,7 @@ describe('studioEdgeStyle', () => {
   });
 
   it('keeps the run view colours: taken accent, untaken muted; the word stays', () => {
-    expect(studioEdgeStyle({ edge: edge('Always'), ...plain }, 'taken').color).toBe('var(--color-accent)');
+    expect(studioEdgeStyle({ edge: edge('Always'), ...plain }, 'taken').color).toBe('var(--color-success)');
     const untaken = studioEdgeStyle({ edge: edge('OnFailure'), ...plain, sourceTypeId: 'decision' }, 'untaken');
     expect(untaken.color).toBe('var(--color-ink-muted)');
     expect(untaken.labelColor).toBe('var(--color-ink-muted)');
