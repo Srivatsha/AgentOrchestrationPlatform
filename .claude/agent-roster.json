@@ -3016,6 +3016,22 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-25T09:10:34.658Z"
+    },
+    {
+      "name": "Frontend Architect (canvas)",
+      "type": "architect",
+      "chunk": "build-canvas-connectors",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-25T15:44:53.138Z"
+    },
+    {
+      "name": "UI Dev (canvas)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-canvas-connectors",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-25T15:50:00.000Z"
     }
   ]
 }
