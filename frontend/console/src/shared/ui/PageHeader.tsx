@@ -69,7 +69,7 @@ export function PageHeader({
 }) {
   const inherited = useContext(PageHeaderTabsContext);
   const tabs = embedded ? null : (tabsProp ?? inherited);
-  const frame = embedded ? 'mb-4 pb-2' : `-mx-6 -mt-6 mb-5 border-b border-line bg-surface px-6 ${tabs ? 'pt-3.5' : 'py-3.5'} print:mx-0 print:mt-0`;
+  const frame = embedded ? 'mb-4 pb-2' : `-mx-6 -mt-6 ${/(^| )mb-/.test(className) ? '' : 'mb-5'} border-b border-line bg-surface px-6 ${tabs ? 'pt-3.5' : 'py-3.5'} print:mx-0 print:mt-0`;
   return (
     <header className={`${frame} ${className}`}>
       {breadcrumbs && breadcrumbs.length > 0 && (
