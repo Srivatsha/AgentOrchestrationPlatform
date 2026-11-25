@@ -43,7 +43,7 @@
       "chunks": [
         "build-setup-getting-started"
       ],
-      "note": "Owner 2026-11-25: starts when destination simplification merges. Part A: one-command dev start with working credentials, dev sign-in that scales, plain errors. Part B: System check page, Connections moved to Configure, nav fixes."
+      "note": "MERGED 2026-11-25 (owner approval), no migration. Follow-up: System check page (awaits mockup)."
     },
     {
       "step": 4,
