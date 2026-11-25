@@ -96,9 +96,6 @@ public sealed class EfTenantMembershipReader : ITenantMembershipReader
             FROM tenancy.Users u
             JOIN tenancy.TenantUsers tu ON tu.UserId = u.UserId
             JOIN tenancy.Tenants t ON t.TenantId = tu.TenantId
-            -- Dev seed tenants only (ids 11111111-1111-1111-1111-…): a shared test database holds tens of thousands of
-            -- test-generated tenants and users, which made the dev sign-in list time out (owner, 2026-11-25).
-            WHERE CONVERT(char(36), t.TenantId) LIKE '11111111-1111-1111-1111-%'
             ORDER BY u.DisplayName, u.UserId, t.Name;";
 
         await using var connection = new SqlConnection(_connectionString);
