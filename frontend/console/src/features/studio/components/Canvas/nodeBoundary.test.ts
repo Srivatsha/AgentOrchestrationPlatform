@@ -9,7 +9,9 @@ describe('shapeKindOf', () => {
   it('maps every real node type to the shape NodeShape.tsx actually draws for it', () => {
     expect(shapeKindOf({ typeId: 'decision', category: 'decision' })).toBe('diamond');
     expect(shapeKindOf({ typeId: 'terminal', category: 'control' })).toBe('circle');
-    expect(shapeKindOf({ typeId: 'parallel.fork', category: 'control' })).toBe('rect');
+    expect(shapeKindOf({ typeId: 'parallel.fork', category: 'control' })).toBe('diamond');
+    expect(shapeKindOf({ typeId: 'parallel.join', category: 'control' })).toBe('diamond');
+    expect(shapeKindOf({ typeId: 'loop.foreach', category: 'control' })).toBe('rect');
     expect(shapeKindOf({ typeId: 'toolkit.http', category: 'action' })).toBe('rect');
     expect(shapeKindOf({ typeId: 'approval.human', category: 'human' })).toBe('rect');
     expect(shapeKindOf(undefined)).toBe('rect');

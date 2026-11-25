@@ -42,6 +42,8 @@ export interface FlowEdgeStyle {
   readonly sourcePort?: PortSide;
   /** Force the side the line enters the target by. */
   readonly targetPort?: PortSide;
+  /** Fan-out ('out') or fan-in ('in'): turn on a trunk shared with the other lines of the same fan (see `RouteOptions.trunk`). */
+  readonly trunk?: 'out' | 'in';
   /** Screen-reader name of the edge. */
   readonly ariaLabel?: string;
 }
@@ -74,7 +76,7 @@ export interface FlowEdgeProps {
  * 5. A selected edge with `onReconnectStart` shows a handle on each end.
  */
 export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '' }: FlowEdgeProps) {
-  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort });
+  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk });
   const defaultColor = isSelected ? 'var(--flow-accent, #2563eb)' : 'var(--flow-edge-color, #64748b)';
   const color = style.color ?? (edge.runState === 'untaken' ? 'var(--flow-edge-muted, #94a3b8)' : defaultColor);
   const width = style.width ?? (edge.runState === 'taken' ? 3 : edge.runState === 'untaken' ? 1.25 : isSelected ? 3 : 1.5);

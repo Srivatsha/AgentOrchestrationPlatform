@@ -3,7 +3,7 @@
 // rounded corners, the arrowhead aligned with the last segment, and loops routed below the flow.
 
 import { describe, expect, it } from 'vitest';
-import { ARROW_LENGTH, CORNER_RADIUS, LOOP_CLEARANCE, arrowheadFor, choosePorts, roundedPath, routeEdge } from './routing';
+import { ARROW_LENGTH, CORNER_RADIUS, FAN_TRUNK_GAP, LOOP_CLEARANCE, arrowheadFor, choosePorts, roundedPath, routeEdge, trunkCoordinate } from './routing';
 import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './types';
 
 const rect = (x: number, y: number): { position: NodePosition; shape: 'rect' } => ({ position: { x, y }, shape: 'rect' });
@@ -174,5 +174,55 @@ describe('routeEdge: loops', () => {
     expect(route.points[1].x).toBe(right);
     expect(route.points[2].x).toBe(right);
     expect(route.arrow.angle).toBe(180);
+  });
+});
+
+describe('routeEdge: fan-out and fan-in trunks', () => {
+  const fork = { position: { x: 0, y: 220 }, shape: 'diamond' as const };
+  const join = { position: { x: 960, y: 220 }, shape: 'diamond' as const };
+
+  it('fan-out: every branch turns on the same trunk, FAN_TRUNK_GAP past the fork corner, however far the branch is', () => {
+    const near = routeEdge({ from: fork, to: rect(480, 0), direction: 'horizontal', trunk: 'out' });
+    const far = routeEdge({ from: fork, to: rect(720, 440), direction: 'horizontal', trunk: 'out' });
+    expect(near.points[1].x).toBe(NODE_WIDTH + FAN_TRUNK_GAP);
+    expect(far.points[1].x).toBe(NODE_WIDTH + FAN_TRUNK_GAP);
+    expect(near.points[0]).toEqual(far.points[0]);
+    expect(bends(near.path)).toBe(2);
+  });
+
+  it('fan-in: short and long branches turn on one trunk just before the join and share the last run and arrowhead', () => {
+    const short = routeEdge({ from: rect(480, 0), to: join, direction: 'horizontal', trunk: 'in' });
+    const long = routeEdge({ from: rect(240, 440), to: join, direction: 'horizontal', trunk: 'in' });
+    expect(short.points[short.points.length - 2].x).toBe(960 - FAN_TRUNK_GAP);
+    expect(long.points[long.points.length - 2].x).toBe(960 - FAN_TRUNK_GAP);
+    expect(short.arrow.tip).toEqual(long.arrow.tip);
+    expect(short.arrow.angle).toBe(0);
+  });
+
+  it('a branch level with the fork stays straight', () => {
+    const route = routeEdge({ from: fork, to: rect(480, 220), direction: 'horizontal', trunk: 'out' });
+    expect(route.points).toHaveLength(2);
+  });
+
+  it('vertical layout mirrors it: the trunk is a horizontal run below the fork bottom corner', () => {
+    const vFork = { position: { x: 240, y: 0 }, shape: 'diamond' as const };
+    const route = routeEdge({ from: vFork, to: rect(0, 300), direction: 'vertical', trunk: 'out' });
+    expect(route.points[1].y).toBe(NODE_HEIGHT + FAN_TRUNK_GAP);
+    expect(route.fromSide).toBe('bottom');
+    expect(route.toSide).toBe('top');
+    const inRoute = routeEdge({ from: rect(0, 0), to: { position: { x: 240, y: 600 }, shape: 'diamond' }, direction: 'vertical', trunk: 'in' });
+    expect(inRoute.points[inRoute.points.length - 2].y).toBe(600 - FAN_TRUNK_GAP);
+  });
+
+  it('trunkCoordinate falls back to the midpoint when the ends are closer than two gaps', () => {
+    expect(trunkCoordinate(0, 40, 'out')).toBe(20);
+    expect(trunkCoordinate(0, 200, 'out')).toBe(FAN_TRUNK_GAP);
+    expect(trunkCoordinate(0, 200, 'in')).toBe(200 - FAN_TRUNK_GAP);
+    expect(trunkCoordinate(200, 0, 'out')).toBe(200 - FAN_TRUNK_GAP);
+  });
+
+  it('without a trunk the run stays at the midpoint', () => {
+    const route = routeEdge({ from: fork, to: rect(720, 440), direction: 'horizontal' });
+    expect(route.points[1].x).toBe((NODE_WIDTH + 720) / 2);
   });
 });

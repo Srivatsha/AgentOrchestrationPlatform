@@ -86,6 +86,9 @@
   --color-info-tint: #E3ECF8;
   --color-human: #8A6A00;
   --color-human-tint: #FFF1C2;
+  /* Workflow canvas branch words (build-canvas-connectors): "No" on a decision (orange) and the "retry loop" line (violet). Yes is success, Approved is human, On error is danger. Each is AA on bg, surface and surface-2, and the word always shows. */
+  --color-flow-no: #A84A00;
+  --color-flow-loop: #5B3FA8;
 
   /* Interaction. The danger button is an outline (danger on surface) so it never reads as the red
      primary button; its hover fill is danger-tint. The focus ring follows the accent. */
@@ -197,6 +200,8 @@
     --color-info-tint: #16243A;
     --color-human: #E5B83A;
     --color-human-tint: #33290F;
+    --color-flow-no: #F28C4A;
+    --color-flow-loop: #B9A6F5;
     --color-accent-hover: #EFC85E;
     --color-focus-ring: var(--color-accent);
 
@@ -257,6 +262,8 @@
   --color-info-tint: #16243A;
   --color-human: #E5B83A;
   --color-human-tint: #33290F;
+    --color-flow-no: #F28C4A;
+    --color-flow-loop: #B9A6F5;
   --color-accent-hover: #EFC85E;
   --color-focus-ring: var(--color-accent);
 

@@ -22,7 +22,7 @@
 // below the flow, dot grid, drag, marquee, connect and reconnect gestures, keyboard focus) moved into the
 // reusable package frontend/packages/flow-canvas (imported as @flow-canvas). This file is now the Studio adapter:
 // it maps the workflow graph to the package's nodes and edges, supplies the node renderer (NodeShape.tsx) and the
-// edge style (edgeStyle.ts), says which connections are legal (planConnect / planReconnect), owns the "+" popover,
+// edge style (edgeStyle.ts: plain-word labels, decision corners, fork/join trunks), says which connections are legal (planConnect / planReconnect), owns the "+" popover,
 // and passes the Studio-only props through. The props of this component are unchanged, plus the optional `showDots`.
 
 import { useMemo, useState } from 'react';
@@ -33,6 +33,10 @@ import type { WorkflowGraph } from '../../domain/types';
 import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
 import { studioEdgeStyle, type StudioEdgeFacts } from './edgeStyle';
+import { DECISION_TYPE_ID } from '../../domain/nodeTypes/decisionNodeType';
+import { PARALLEL_JOIN_TYPE_ID } from '../../domain/nodeTypes/parallelJoinNodeType';
+import { joinCaption } from './gatewayInfo';
+import { formatDecisionRule } from './ruleText';
 import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
 import type { LayoutDirection, NodePosition } from './layout';
 import { shapeKindOf } from './nodeBoundary';
@@ -133,18 +137,24 @@ export function GraphCanvas({
         const label = node.displayName ?? node.nodeId;
         const startNote = node.nodeId === graph.startNodeId ? ', start node' : '';
         const runNote = overlay ? `, run status: ${RUN_OVERLAY_LABEL[overlay]}` : '';
+        const ruleNote = node.nodeType === DECISION_TYPE_ID ? `, rule: ${formatDecisionRule(node.properties).full}` : '';
+        const joinNote = node.nodeType === PARALLEL_JOIN_TYPE_ID ? `, ${joinCaption(graph, node.nodeId, runOverlay).waits}` : '';
         return [
           {
             id: node.nodeId,
             position,
             shape: shapeKindOf(definition),
-            ariaLabel: `${label} node (${definition?.displayName ?? node.nodeType})${startNote}${runNote}`,
+            ariaLabel: `${label} node (${definition?.displayName ?? node.nodeType})${startNote}${ruleNote}${joinNote}${runNote}`,
             className: overlay === 'not-reached' ? 'opacity-60' : undefined,
             attributes: { 'data-run-overlay': overlay },
           },
         ];
       }),
     [graph, nodeTypes, positions, runOverlay],
+  );
+  const joinCaptions = useMemo(
+    () => new Map(graph.nodes.filter((n) => n.nodeType === PARALLEL_JOIN_TYPE_ID).map((n) => [n.nodeId, joinCaption(graph, n.nodeId, runOverlay)] as const)),
+    [graph, runOverlay],
   );
 
   const { canvasEdges, edgeFacts } = useMemo(() => {
@@ -156,7 +166,14 @@ export function GraphCanvas({
       if (!fromPosition || !toPosition) continue;
       const isCycleMember = cycles.some((c) => c.has(edge.fromNodeId) && c.has(edge.toNodeId));
       const isLoopClose = isCycleMember && (direction === 'horizontal' ? toPosition.x <= fromPosition.x : toPosition.y <= fromPosition.y);
-      facts.set(edge.edgeId, { edge, isCycleMember, isLoopClose });
+      facts.set(edge.edgeId, {
+        edge,
+        isCycleMember,
+        isLoopClose,
+        sourceTypeId: nodesById.get(edge.fromNodeId)?.nodeType,
+        targetTypeId: nodesById.get(edge.toNodeId)?.nodeType,
+        direction,
+      });
       list.push({
         id: edge.edgeId,
         from: edge.fromNodeId,
@@ -166,7 +183,7 @@ export function GraphCanvas({
       });
     }
     return { canvasEdges: list, edgeFacts: facts };
-  }, [graph, positions, cycles, direction, takenEdgeIds]);
+  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds]);
 
   /** Studio's look for one canvas edge (see edgeStyle.ts). */
   const edgeStyle = (edge: FlowEdgeData) => {
@@ -193,6 +210,7 @@ export function GraphCanvas({
         onRequestAddNext={(nodeId) => setAddMenuForNodeId(nodeId)}
         readOnly={readOnly}
         runOverlay={runOverlay?.get(node.nodeId)}
+        joinCaption={joinCaptions.get(node.nodeId)}
       />
     );
   };

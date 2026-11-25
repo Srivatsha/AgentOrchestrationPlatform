@@ -9,6 +9,10 @@
 // ports only, so it can pass behind a node that sits between them. Loops are the one special case:
 // they are routed underneath the flow (or to its right, in vertical layout) so they do not cut across it.
 //
+// Fan-out and fan-in (pass B): the `trunk` option puts the cross-over run of lines that share one end (a fork's
+// branches, the lines into a join) on one shared trunk, FAN_TRUNK_GAP from that end, so they split and merge
+// at the same place; it mirrors for vertical layout because the run is measured along the flow axis.
+//
 // Pure geometry: no React, no DOM, no application names.
 
 import { portPoint } from './shapes';
@@ -28,6 +32,8 @@ export const LOOP_CLEARANCE = 36;
 const MIN_FORWARD_GAP = 1;
 /** Coordinates closer than this count as the same line. */
 const EPSILON = 0.5;
+/** How far from the shared end a fan trunk runs (see {@link RouteOptions.trunk}), in canvas units. */
+export const FAN_TRUNK_GAP = 24;
 
 /** One end of an edge: where the node is and what outline it has. */
 export interface RouteEnd {
@@ -46,6 +52,13 @@ export interface RouteOptions {
   readonly fromSide?: PortSide;
   /** Force the side the line enters the target by. */
   readonly toSide?: PortSide;
+  /**
+   * Fan-out or fan-in: put the line's one cross-over run on a shared trunk instead of the midpoint, so every line
+   * that fans out of one node ('out': the trunk sits FAN_TRUNK_GAP past the source) or into one node ('in': the
+   * trunk sits that far before the target) turns at the same place. Only applies to a Z-shaped line between two
+   * facing ports; a straight line has no turn, and any other shape ignores it.
+   */
+  readonly trunk?: 'out' | 'in';
   /** Corner radius; defaults to {@link CORNER_RADIUS}. */
   readonly cornerRadius?: number;
 }
@@ -123,6 +136,21 @@ export function choosePorts(from: NodePosition, to: NodePosition, direction: Lay
   return to.x + NODE_WIDTH / 2 >= from.x + NODE_WIDTH / 2 ? { fromSide: 'right', toSide: 'left' } : { fromSide: 'left', toSide: 'right' };
 }
 
+/**
+ * Where a fan trunk runs along the flow axis, between a source coordinate and a target coordinate.
+ *
+ * Steps:
+ * 1. 'out': FAN_TRUNK_GAP from the source toward the target. 'in': FAN_TRUNK_GAP from the target back toward the source.
+ * 2. When the two ends are closer than twice the gap, use the midpoint so the trunk never passes an end.
+ * Vertical layout is the same call with the y coordinates.
+ */
+export function trunkCoordinate(from: number, to: number, end: 'out' | 'in'): number {
+  const span = to - from;
+  if (Math.abs(span) < FAN_TRUNK_GAP * 2) return (from + to) / 2;
+  const sign = span > 0 ? 1 : -1;
+  return end === 'out' ? from + sign * FAN_TRUNK_GAP : to - sign * FAN_TRUNK_GAP;
+}
+
 /** Removes repeated points and points that sit on a straight run, so a "bend" is always a real bend. */
 function simplify(points: readonly Point[]): Point[] {
   const distinct: Point[] = [];
@@ -152,8 +180,9 @@ function simplify(points: readonly Point[]): Point[] {
  * 2. Both ends vertical sides, facing each other: the same, with the axes swapped.
  * 3. One horizontal and one vertical end: one bend, at the corner the two lines share, when both lines point toward it.
  * 4. Anything else (a forced side that points away): leave the source by a short straight stub, arrive by a short stub, and join the two stubs with a right angle.
+ * A `trunk` ('out' or 'in') moves the cross-over run in steps 1 and 2 from the midpoint to the shared trunk (see `trunkCoordinate`).
  */
-function orthogonalPoints(p1: Point, side1: PortSide, p2: Point, side2: PortSide): Point[] {
+function orthogonalPoints(p1: Point, side1: PortSide, p2: Point, side2: PortSide, trunk?: 'out' | 'in'): Point[] {
   const d1 = outward(side1);
   const travelIn: Point = { x: -outward(side2).x, y: -outward(side2).y };
   const dx = p2.x - p1.x;
@@ -162,13 +191,13 @@ function orthogonalPoints(p1: Point, side1: PortSide, p2: Point, side2: PortSide
   if (isHorizontalSide(side1) && isHorizontalSide(side2)) {
     if (d1.x === travelIn.x && dx * d1.x > 0) {
       if (Math.abs(dy) < EPSILON) return [p1, p2];
-      const mx = (p1.x + p2.x) / 2;
+      const mx = trunk ? trunkCoordinate(p1.x, p2.x, trunk) : (p1.x + p2.x) / 2;
       return [p1, { x: mx, y: p1.y }, { x: mx, y: p2.y }, p2];
     }
   } else if (!isHorizontalSide(side1) && !isHorizontalSide(side2)) {
     if (d1.y === travelIn.y && dy * d1.y > 0) {
       if (Math.abs(dx) < EPSILON) return [p1, p2];
-      const my = (p1.y + p2.y) / 2;
+      const my = trunk ? trunkCoordinate(p1.y, p2.y, trunk) : (p1.y + p2.y) / 2;
       return [p1, { x: p1.x, y: my }, { x: p2.x, y: my }, p2];
     }
   } else if (isHorizontalSide(side1)) {
@@ -297,7 +326,7 @@ export function routeEdge(options: RouteOptions): EdgeRoute {
     const chosen = choosePorts(from.position, to.position, direction);
     fromSide = options.fromSide ?? chosen.fromSide;
     toSide = options.toSide ?? chosen.toSide;
-    raw = orthogonalPoints(portPoint(from.position, from.shape, fromSide), fromSide, portPoint(to.position, to.shape, toSide), toSide);
+    raw = orthogonalPoints(portPoint(from.position, from.shape, fromSide), fromSide, portPoint(to.position, to.shape, toSide), toSide, options.trunk);
   }
   const points = simplify(raw);
   const arrow = arrowheadFor(points);

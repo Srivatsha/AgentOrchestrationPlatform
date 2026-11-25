@@ -33,6 +33,11 @@
 // drawn in node-local coordinates and handed to the canvas as its render function (see GraphCanvas.tsx): shape,
 // colours, icon badge, labels, the START tag, the run overlay ring and badge, the selection ring, and the Studio
 // "+" add-next affordance (which is Studio's: it opens Studio's node-type popover).
+//
+// Pass B of build-canvas-connectors (2026-11-25): a decision shows its rule (ruleText.ts, "Set a rule" when
+// unfinished, full text in a tooltip) under its name; a parallel fork or join is drawn as a neutral gateway
+// diamond with a plus (distinct from the amber decision diamond), and a join also shows "waits for all N"
+// and, in run view, "k of N finished" under it (gatewayInfo.ts).
 
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { GraphNode } from '../../domain/types';
@@ -42,6 +47,8 @@ import { NodeTypeIcon } from './nodeTypeIcons';
 import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection } from './layout';
 import type { Point } from '@flow-canvas';
 import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
+import { isParallelGateway, type JoinCaption } from './gatewayInfo';
+import { formatDecisionRule } from './ruleText';
 
 /** How far beyond the connection port the "+" add-next affordance sits, in SVG units (horizontal flow). */
 const ADD_NEXT_GAP = 24;
@@ -69,6 +76,8 @@ export interface NodeShapeProps {
   readonly readOnly?: boolean;
   /** How this node is drawn for a run being watched; absent in Studio's editing canvas. */
   readonly runOverlay?: RunNodeOverlay;
+  /** A parallel join's "waits for all N" (and, in run view, "k of N finished") text; absent on every other node. */
+  readonly joinCaption?: JoinCaption;
 }
 
 /**
@@ -128,12 +137,15 @@ function pickNodeColors(category: string, isTerminal: boolean, properties: Reado
  * 4. Unless read-only, draw the "+" add-next affordance one step beyond the connection port; it shows
  *    while the node is hovered or focused.
  */
-export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay }: NodeShapeProps) {
+export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
+  const isGateway = isParallelGateway(node.nodeType);
+  const isDiamond = isDecision || isGateway;
   const isHuman = category === 'human';
   const isTerminal = isTerminalDefinition(definition);
-  const isTaskCard = !isDecision && !isTerminal;
+  const isTaskCard = !isDiamond && !isTerminal;
+  const rule = isDecision ? formatDecisionRule(node.properties) : undefined;
 
   const { fillClass, strokeClass } = pickNodeColors(category, isTerminal, node.properties, hasBlockingIssue);
   const strokeWidth = isTerminal ? 2 : 1;
@@ -147,9 +159,9 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
 
   return (
     <>
-      {isDecision ? (
+      {isDiamond ? (
         <polygon
-          points={`${NODE_WIDTH / 2},0 ${NODE_WIDTH},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT} 0,${NODE_HEIGHT / 2}`}
+          points={`${NODE_WIDTH / 2},0${NODE_WIDTH},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT} 0,${NODE_HEIGHT / 2}`}
           className={`${fillClass} ${strokeClass}`}
           strokeWidth={strokeWidth}
         />
@@ -177,10 +189,16 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
           <NodeTypeIcon typeId={node.nodeType} size={12} x={-6} y={-6} className="text-surface" />
         </g>
       )}
-      {!isTaskCard && (
-        <g aria-hidden="true" pointerEvents="none">
-          <NodeTypeIcon typeId={node.nodeType} size={13} x={NODE_WIDTH / 2 - 6.5} y={5} className="text-ink-soft" />
-        </g>
+      {isGateway ? (
+        // The gateway plus: a bold + inside the diamond, so a parallel fork or join never reads as a decision.
+        <path d={`M ${NODE_WIDTH / 2 - 7},21 L ${NODE_WIDTH / 2 + 7},21 M ${NODE_WIDTH / 2},14 L ${NODE_WIDTH / 2},28`} className="stroke-ink" strokeWidth={2.5} strokeLinecap="round" fill="none" aria-hidden="true" pointerEvents="none" data-testid={`gateway-plus-${node.nodeId}`} />
+      ) : (
+        !isTaskCard &&
+        !isDecision && (
+          <g aria-hidden="true" pointerEvents="none">
+            <NodeTypeIcon typeId={node.nodeType} size={13} x={NODE_WIDTH / 2 - 6.5} y={5} className="text-ink-soft" />
+          </g>
+        )
       )}
       {isSelected && (
         <rect
@@ -202,7 +220,7 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
         <g data-testid={`node-run-${node.nodeId}`} data-run-visual={runOverlay} pointerEvents="none">
           <title>{RUN_OVERLAY_LABEL[runOverlay]}</title>
           {/* The ring follows the node's own shape (card, diamond or circle) so it never floats around empty space. */}
-          {isDecision ? (
+          {isDiamond ? (
             <polygon
               points={`${NODE_WIDTH / 2},-5 ${NODE_WIDTH + 8},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT + 5} -8,${NODE_HEIGHT / 2}`}
               fill="none"
@@ -234,7 +252,7 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
               strokeDasharray={RUN_BADGE[runOverlay].dash}
             />
           )}
-          <g transform={`translate(${isDecision ? NODE_WIDTH * 0.75 + 2 : isTerminal ? NODE_WIDTH / 2 + 26 : NODE_WIDTH - 6}, ${isDecision ? NODE_HEIGHT * 0.25 - 4 : isTerminal ? NODE_HEIGHT / 2 - 26 : 6})`}>
+          <g transform={`translate(${isDiamond ? NODE_WIDTH * 0.75 + 2 : isTerminal ? NODE_WIDTH / 2 + 26 : NODE_WIDTH - 6}, ${isDiamond ? NODE_HEIGHT * 0.25 - 4 : isTerminal ? NODE_HEIGHT / 2 - 26 : 6})`}>
             <circle r={9} className={`${RUN_BADGE[runOverlay].fill} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`} />
             <path
               d={RUN_BADGE[runOverlay].glyph}
@@ -252,10 +270,39 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
           )}
         </g>
       )}
-      <text x={NODE_WIDTH / 2} y={subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4} textAnchor="middle" className="fill-ink text-sm font-sans">
+      <text
+        x={NODE_WIDTH / 2}
+        y={isDecision ? 25 : isGateway ? 46 : subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4}
+        textAnchor="middle"
+        className={`fill-ink font-sans ${isGateway ? 'text-xs' : 'text-sm'}`}
+      >
         {label}
       </text>
-      {subLabel && (
+      {rule && (
+        <text
+          x={NODE_WIDTH / 2}
+          y={43}
+          textAnchor="middle"
+          className={`font-sans text-xs ${rule.configured ? 'fill-ink-soft' : 'fill-ink-muted italic'}`}
+          data-testid={`decision-rule-${node.nodeId}`}
+        >
+          <title>{rule.full}</title>
+          {rule.text}
+        </text>
+      )}
+      {isGateway && joinCaption && (
+        <g pointerEvents="none" data-testid={`join-caption-${node.nodeId}`}>
+          <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 14} textAnchor="middle" className="fill-ink-soft text-xs font-sans">
+            {joinCaption.waits}
+          </text>
+          {joinCaption.progress && (
+            <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 28} textAnchor="middle" className="fill-ink text-xs font-sans font-semibold" data-testid={`join-progress-${node.nodeId}`}>
+              {joinCaption.progress}
+            </text>
+          )}
+        </g>
+      )}
+      {subLabel && !isDecision && !isGateway && (
         <text x={NODE_WIDTH / 2} y={NODE_HEIGHT / 2 + 12} textAnchor="middle" className="fill-ink-soft text-xs font-sans">
           {subLabel}
         </text>

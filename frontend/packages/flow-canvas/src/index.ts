@@ -19,11 +19,13 @@ export {
   ARROW_HALF_WIDTH,
   ARROW_LENGTH,
   CORNER_RADIUS,
+  FAN_TRUNK_GAP,
   LOOP_CLEARANCE,
   arrowheadFor,
   choosePorts,
   roundedPath,
   routeEdge,
+  trunkCoordinate,
 } from './routing';
 export type { Arrowhead, EdgeRoute, RouteEnd, RouteOptions } from './routing';
 export { computeBoundaryPoint, computeOutPortOffset, nodeCenter, portPoint } from './shapes';

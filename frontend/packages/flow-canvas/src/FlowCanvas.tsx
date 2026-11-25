@@ -20,6 +20,7 @@ import { DotGrid } from './dots';
 import { FlowEdge, type FlowEdgeData, type FlowEdgeStyle } from './FlowEdge';
 import { FlowNodeFrame, type FlowNodeRenderContext } from './FlowNodeFrame';
 import { computeContentSize, nodesInRect, rectFromPoints, translatePositions } from './geometry';
+import { ARROW_LENGTH, arrowheadFor } from './routing';
 import { computeBoundaryPoint, computeOutPortOffset } from './shapes';
 import { clientToSvgPoint, nodeIdAtClientPoint } from './svgCoordinates';
 import type { LayoutDirection, NodePosition, Point, Rect, ShapeKind } from './types';
@@ -270,22 +271,36 @@ export function FlowCanvas({
     setGesture({ kind: 'reconnect', edgeId, end, fixedNodeId: end === 'from' ? edge.to : edge.from, pointer });
   };
 
-  /** The rubber-band path for the active gesture, or null. A straight dashed line: it is transient feedback, not a final edge. */
-  const rubberBandPath = (): string | null => {
+  /**
+   * The rubber band for the active gesture: a straight dashed line from start to arrow tip, or null. It is
+   * transient feedback, not a final edge, so it is not routed; it ends in an arrowhead like a real edge does.
+   *
+   * Steps:
+   * 1. Connect: from the source's out-port to the pointer. Reconnect: dragging the target end goes fixed source to pointer; dragging the source end goes pointer to fixed target.
+   * 2. The arrowhead sits on the end point (`arrowheadFor`), and the line stops at its base.
+   */
+  const rubberBandShape = (): { path: string; arrow: string } | null => {
     if (!gesture) return null;
+    let start: Point;
+    let end: Point;
     if (gesture.kind === 'connect') {
       const from = nodesById.get(gesture.fromNodeId);
       if (!from) return null;
       const offset = computeOutPortOffset(from.shape, direction);
-      return `M ${from.position.x + offset.x} ${from.position.y + offset.y} L ${gesture.pointer.x} ${gesture.pointer.y}`;
+      start = { x: from.position.x + offset.x, y: from.position.y + offset.y };
+      end = gesture.pointer;
+    } else {
+      const fixed = nodesById.get(gesture.fixedNodeId);
+      if (!fixed) return null;
+      const anchor = computeBoundaryPoint(fixed.position, fixed.shape, gesture.pointer);
+      // Dragging a 'from' end draws pointer -> fixed target; the arrow end stays at the target.
+      start = gesture.end === 'to' ? anchor : gesture.pointer;
+      end = gesture.end === 'to' ? gesture.pointer : anchor;
     }
-    const fixed = nodesById.get(gesture.fixedNodeId);
-    if (!fixed) return null;
-    const anchor = computeBoundaryPoint(fixed.position, fixed.shape, gesture.pointer);
-    // Dragging a 'from' end draws pointer -> fixed target; the arrow end stays at the target.
-    return gesture.end === 'to'
-      ? `M ${anchor.x} ${anchor.y} L ${gesture.pointer.x} ${gesture.pointer.y}`
-      : `M ${gesture.pointer.x} ${gesture.pointer.y} L ${anchor.x} ${anchor.y}`;
+    const arrow = arrowheadFor([start, end]);
+    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    const stop = length > ARROW_LENGTH ? { x: end.x - arrow.direction.x * ARROW_LENGTH, y: end.y - arrow.direction.y * ARROW_LENGTH } : end;
+    return { path: `M ${start.x} ${start.y} L ${stop.x} ${stop.y}`, arrow: arrow.points };
   };
 
   /** Starts a marquee on a press of empty canvas. */
@@ -323,7 +338,7 @@ export function FlowCanvas({
   };
 
   const marqueeRect: Rect | null = marquee?.moved ? rectFromPoints(marquee.start, marquee.current) : null;
-  const rubberBand = rubberBandPath();
+  const rubberBand = rubberBandShape();
   const content = computeContentSize(positions);
   const contentWidth = viewport && zoom > 0 ? Math.max(content.width, viewport.width / zoom) : content.width;
   const contentHeight = viewport && zoom > 0 ? Math.max(content.height, viewport.height / zoom) : content.height;
@@ -403,15 +418,10 @@ export function FlowCanvas({
       ))}
 
       {rubberBand && (
-        <path
-          d={rubberBand}
-          fill="none"
-          stroke="var(--flow-accent, #2563eb)"
-          strokeWidth={2}
-          strokeDasharray="6 4"
-          pointerEvents="none"
-          data-testid="rubber-band"
-        />
+        <g pointerEvents="none">
+          <path d={rubberBand.path} fill="none" stroke="var(--flow-accent, #2563eb)" strokeWidth={2} strokeDasharray="6 4" data-testid="rubber-band" />
+          <polygon points={rubberBand.arrow} fill="var(--flow-accent, #2563eb)" stroke="var(--flow-accent, #2563eb)" strokeWidth={1} strokeLinejoin="round" data-testid="rubber-band-arrow" />
+        </g>
       )}
 
       {marqueeRect && (
