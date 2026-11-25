@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-25T09:10:34.658Z",
+  "lastUpdated": "2026-11-25T15:47:45.243Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -503,6 +503,12 @@
       "tier": "10",
       "status": "Completed",
       "assignedAgent": "Security Architect (destinations)"
+    },
+    {
+      "id": "build-setup-getting-started",
+      "tier": "10",
+      "status": "Completed",
+      "assignedAgent": "Backend Architect (setup)"
     }
   ],
   "agents": [
@@ -3016,6 +3022,46 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-25T09:10:34.658Z"
+    },
+    {
+      "name": "Backend Architect (setup)",
+      "type": "architect",
+      "chunk": "build-setup-getting-started",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T13:53:59.804Z"
+    },
+    {
+      "name": "Backend Dev (setup)",
+      "type": "middleware-api-agent",
+      "chunk": "build-setup-getting-started",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T13:53:59.804Z"
+    },
+    {
+      "name": "UI Dev (setup)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-setup-getting-started",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T13:53:59.804Z"
+    },
+    {
+      "name": "QA Engineer (setup)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-setup-getting-started",
+      "presence": "Offline",
+      "status": "Not dispatched",
+      "startedAt": "2026-11-25T13:53:59.804Z"
+    },
+    {
+      "name": "Security Engineer (setup)",
+      "type": "security-agent",
+      "chunk": "build-setup-getting-started",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T15:47:45.241Z"
     }
   ]
 }

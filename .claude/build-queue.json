@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-20",
+  "updated": "2026-11-25",
   "steps": [
     {
       "step": 1,
@@ -47,14 +47,22 @@
     },
     {
       "step": 4,
+      "label": "Studio canvas connectors",
+      "chunks": [
+        "build-canvas-connectors"
+      ],
+      "note": "Owner 2026-11-25: mockup approved. Right-angle connectors only, plain-word branch labels (Yes, No, On error, Approved, retry loop), rule on the diamond, loops below the flow, dot grid with show/hide, Ctrl+wheel and pinch zoom. Built as a reusable package, frontend/packages/flow-canvas (not published until a second project needs it). Console only. Starts after setup and getting started."
+    },
+    {
+      "step": 5,
       "label": "Test stability (speed)",
       "chunks": [
         "build-test-stability"
       ],
-      "note": "MERGED 2026-11-25 (owner approval), migration 0061. Follow-ups: SE-D14 save route, browser navigation timeout code."
+      "note": "Branch feat/test-stability (worktree C:/wt/stab): open findings, revision cap reached 2026-11-24; owner/PO decision pending."
     },
     {
-      "step": 5,
+      "step": 6,
       "label": "Console polish part 3: every nav screen",
       "chunks": [
         "build-console-polish (part 3)"
@@ -62,7 +70,7 @@
       "note": "Owner approved the all-screens mockup 2026-11-24. Starts after test stability."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -70,7 +78,7 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 7,
+      "step": 8,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -78,7 +86,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 8,
+      "step": 9,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -88,7 +96,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 9,
+      "step": 10,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
