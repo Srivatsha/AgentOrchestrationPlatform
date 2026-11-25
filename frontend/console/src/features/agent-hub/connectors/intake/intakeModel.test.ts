@@ -103,12 +103,11 @@ describe('wording', () => {
     }
   });
 
-  it('words HOST_MISMATCH for a mailbox Test and a folder list, with no allowed-hosts hint', () => {
+  it('words HOST_MISMATCH for a mailbox Test and a folder list, with no hint', () => {
     const test = describeMailboxOutcome(mailboxJob({ resultCode: 'HOST_MISMATCH' }));
     expect(test.tone).toBe('failure');
     expect(test.message).toMatch(/nothing connected/);
     expect(test.message).not.toMatch(/does not recognise/);
-    expect(test.suggestAllowedHosts).toBe(false);
     expect(describeMailboxOutcome(folderJob({ resultCode: 'HOST_MISMATCH' })).message).toBe(test.message);
   });
 

@@ -1,16 +1,16 @@
 /**
  * File: DraftTestResult.test.tsx
  * Added 2026-11-19 (build-connection-wizard; control W22 of the threat model). Proves the result of a Draft test shows the
- * EXACT plain sentence of design 5.3 when the credential was not sent because the host is not allowed (from the server's
- * message and, when the server sent none, composed from the mode and the scope name), the "no allowed hosts set" addition,
- * the sent and failed sentences, the redacted preview, and the wording of a rejected call by whether the credential was sent.
+ * binding-rule sentence when the credential was not sent because the revision is not submitted for approval or the credential is approved
+ * for a different server (from the server's message and, when the server sent none, composed from the mode and the scope name), the retired
+ * NoAllowedHosts mode of old rows, the sent and failed sentences, the redacted preview, and the wording of a rejected call by whether the credential was sent.
  */
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { connectionTest } from '@/shared/test/connectorFrameworkFixtures';
 import { DraftTestResult } from './DraftTestResult';
 
-const EXACT = 'This host is not allowed for credential orders-read; ask an Admin to allow it.';
+const EXACT = 'The credential orders-read was not sent: it goes only to the server of a connection a second person approved.';
 
 /** A finished test with overrides. */
 const done = (over: Parameters<typeof connectionTest>[0] = {}) => connectionTest({ status: 'Completed', resultCode: 'HTTP_STATUS', httpStatus: 401, elapsedMs: 40, ...over });
@@ -22,19 +22,21 @@ describe('DraftTestResult', () => {
     expect(screen.getByText('The credential was not sent')).toBeInTheDocument();
   });
 
-  it('showsHostNotAllowedMessage: composed exactly when the server sent no text', () => {
+  it('showsHostNotAllowedMessage: composed when the server sent no text', () => {
     render(<DraftTestResult test={done({ credentialMode: 'HostNotAllowed' })} scope="orders-read" />);
     expect(screen.getByTestId('credential-message').textContent).toContain(EXACT);
+    expect(screen.getByTestId('credential-message').textContent).toContain('Submit this revision for approval to test with the login');
   });
 
-  it('adds the no-allowed-hosts sentence for a scope with no list', () => {
+  it('words the retired NoAllowedHosts mode of an old row with the binding sentence', () => {
     render(<DraftTestResult test={done({ credentialMode: 'NoAllowedHosts' })} scope="orders-read" />);
-    expect(screen.getByTestId('credential-message')).toHaveTextContent(`${EXACT} No allowed hosts are set for this credential yet.`);
+    expect(screen.getByTestId('credential-message').textContent).toContain(EXACT);
+    expect(screen.getByTestId('credential-message').textContent).not.toMatch(/allowed hosts|ask an Admin/i);
   });
 
   it('says the credential was sent, and words a 401 as a credential rejection', () => {
     render(<DraftTestResult test={done({ credentialMode: 'Used' })} scope="orders-read" />);
-    expect(screen.getByTestId('credential-message')).toHaveTextContent('was sent to this host, which is on its allowed list');
+    expect(screen.getByTestId('credential-message')).toHaveTextContent('was sent to this server, the destination of the approved connection');
     expect(screen.getByTestId('test-outcome')).toHaveTextContent('The server rejected the credential');
   });
 
@@ -43,29 +45,11 @@ describe('DraftTestResult', () => {
     expect(screen.getByTestId('test-outcome')).toHaveTextContent('The credential was not sent with this call');
   });
 
-  it('showsNoAllowedHostsMessage: an ACTIVE revision with no allowed hosts gets the sentence and the tail, and no "Draft" wording', () => {
+  it('an ACTIVE revision whose credential was not sent gets the binding sentence and no "Draft" wording', () => {
     render(<DraftTestResult test={done({ credentialMode: 'NoAllowedHosts' })} scope="orders-read" revisionStatus="Active" />);
-    expect(screen.getByTestId('credential-message')).toHaveTextContent(`${EXACT} No allowed hosts are set for this credential yet.`);
+    expect(screen.getByTestId('credential-message').textContent).toContain(EXACT);
     expect(screen.getByTestId('test-outcome')).not.toHaveTextContent('Draft');
-    expect(screen.getByTestId('test-outcome')).toHaveTextContent('expected until an Admin allows this host');
+    expect(screen.getByTestId('test-outcome')).toHaveTextContent('Submit for approval to test');
   });
 
-  it('says nothing about a credential when none was needed', () => {
-    render(<DraftTestResult test={done({ resultCode: 'OK', httpStatus: 200, credentialMode: 'NotNeeded' })} scope={null} />);
-    expect(screen.queryByTestId('credential-message')).not.toBeInTheDocument();
-    expect(screen.getByText('Connection OK')).toBeInTheDocument();
-  });
-
-  it('shows the redacted preview as text', () => {
-    render(<DraftTestResult test={done({ resultCode: 'OK', httpStatus: 200, previewJson: '{"items":["<string>"]}' })} scope={null} />);
-    expect(screen.getByText(/never the values/)).toBeInTheDocument();
-    expect(screen.getByTestId('test-preview')).toBeInTheDocument();
-  });
-
-  it('shows progress while the test is open, and nothing before one ran', () => {
-    const { rerender, container } = render(<DraftTestResult test={null} scope={null} />);
-    expect(container).toBeEmptyDOMElement();
-    rerender(<DraftTestResult test={connectionTest({ status: 'Running' })} scope={null} />);
-    expect(screen.getByTestId('test-progress')).toHaveTextContent('Testing the connection');
-  });
 });

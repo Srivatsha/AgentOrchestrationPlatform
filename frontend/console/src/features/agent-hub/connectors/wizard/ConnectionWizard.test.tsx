@@ -3,7 +3,7 @@
  * Added 2026-11-19 (build-connection-wizard). Component tests of the wizard, step by step, with the wizard client faked:
  * the Type step (cards grouped, coming-soon cards visible but not choosable, also from the keyboard), the Details form
  * drawn from the type's schema (REST and a SQL Server card that plugs in through the same contract), its checks, the
- * save on leaving Details (create, then update), the Test step (plain result, the exact "host not allowed" sentence,
+ * save on leaving Details (create, then update), the Test step (plain result, the binding-rule "credential not sent" sentence,
  * the rate-limit sentence), Discover (add manually, sample request proposal with tick boxes, import by link) and Review
  * (the tools-after-approval note, Save draft, Submit for approval).
  */
@@ -112,13 +112,14 @@ describe('Details step', () => {
     expect(await screen.findByText(/must not contain a user name or password/)).toBeInTheDocument();
   });
 
-  it('offers credentials by name, warns when a scope has no allowed hosts, and asks how it is sent', async () => {
+  it('offers credentials by name, says where the credential goes, and asks how it is sent', async () => {
     mount();
     await toDetails();
     const picker = await screen.findByLabelText('Credential');
     await within(picker).findByRole('option', { name: 'legacy-key' });
     fireEvent.change(picker, { target: { value: 'legacy-key' } });
-    expect(await screen.findByText(/No allowed hosts are set for credential legacy-key\. Active connections still receive it on any permitted host; Draft tests run without it\. Ask an Admin to set allowed hosts\./)).toBeInTheDocument();
+    expect(await screen.findByText(/legacy-key is sent only to the destination of this connection, and only after a second person approves it/)).toBeInTheDocument();
+    expect(screen.queryByText(/allowed hosts/i)).toBeNull();
     fireEvent.change(screen.getByLabelText('Sign-in style'), { target: { value: 'apiKey' } });
     expect(screen.getByLabelText('Header name')).toHaveValue('X-Api-Key');
   });
@@ -189,20 +190,20 @@ describe('Test step', () => {
     expect(client.requestTest.mock.calls[0][1]).toEqual({ revisionId: REV_2, kind: 'testRequest', method: 'GET', path: '/health' });
   });
 
-  it('shows the exact host-not-allowed sentence when the credential was not sent', async () => {
-    const getTest = vi.fn().mockResolvedValue(connectionTest({ revisionId: REV_2, status: 'Completed', resultCode: 'HTTP_STATUS', httpStatus: 401, elapsedMs: 50, credentialMode: 'HostNotAllowed', credentialMessage: 'This host is not allowed for credential orders-read; ask an Admin to allow it.' }));
+  it('shows the binding sentence when the credential was not sent', async () => {
+    const getTest = vi.fn().mockResolvedValue(connectionTest({ revisionId: REV_2, status: 'Completed', resultCode: 'HTTP_STATUS', httpStatus: 401, elapsedMs: 50, credentialMode: 'HostNotAllowed', credentialMessage: 'The credential orders-read was not sent: it goes only to the server of a connection a second person approved.' }));
     mount(fakeWizardClient({ getTest }));
     await toTest();
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
-    expect(await screen.findByText('This host is not allowed for credential orders-read; ask an Admin to allow it.')).toBeInTheDocument();
+    expect(await screen.findByText('The credential orders-read was not sent: it goes only to the server of a connection a second person approved.')).toBeInTheDocument();
   });
 
-  it('Test step: NoAllowedHosts shows the host-not-allowed sentence and its tail', async () => {
+  it('Test step: a retired NoAllowedHosts row shows the binding sentence', async () => {
     const getTest = vi.fn().mockResolvedValue(connectionTest({ revisionId: REV_2, status: 'Completed', resultCode: 'HTTP_STATUS', httpStatus: 401, elapsedMs: 50, credentialMode: 'NoAllowedHosts' }));
     mount(fakeWizardClient({ getTest }));
     await toTest();
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
-    expect(await screen.findByTestId('credential-message')).toHaveTextContent('ask an Admin to allow it. No allowed hosts are set for this credential yet.');
+    expect(await screen.findByTestId('credential-message')).toHaveTextContent('Submit this revision for approval to test with the login');
   });
 
   it('says what is happening while the test is open', async () => {

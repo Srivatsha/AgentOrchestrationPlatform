@@ -4,7 +4,7 @@
  * clients faked: the Mailbox card draws the schema form (server, port, security, mailbox login) with no secret field and no
  * protocol choice, Microsoft 365 is said to be unavailable, the card is "coming soon" and cannot be chosen when the server says so,
  * the save body carries the `mailbox` block with scope target type Mailbox, Test words every outcome (OK with the server's
- * capabilities, a refused login with the allowed-hosts link, an auth failure, the rate limit), Discover lists folder names as plain
+ * capabilities, a refused login explained by the binding rule, an auth failure, the rate limit), Discover lists folder names as plain
  * text, and Review has no "Will read" row and points at the Email intake tab.
  */
 import { fireEvent, screen, waitFor } from '@testing-library/react';
@@ -108,20 +108,13 @@ describe('Mailbox Test', () => {
     expect(await screen.findByTestId('mailbox-outcome')).toHaveAttribute('data-tone', 'success');
   });
 
-  it('words a refused login and, for an Admin, links to Allowed hosts', async () => {
-    mount(fakeIntakeClient({ requestMailboxJob: vi.fn().mockResolvedValue(mailboxJob({ resultCode: 'HOST_NOT_LISTED', keywordsSupported: null, moveSupported: null })) }), [...MANAGE, PERMISSIONS.credentialsHostsManage]);
+  it('words a refused login with the binding rule and no allowed-hosts link', async () => {
+    mount(fakeIntakeClient({ requestMailboxJob: vi.fn().mockResolvedValue(mailboxJob({ resultCode: 'HOST_NOT_LISTED', keywordsSupported: null, moveSupported: null })) }));
     await toTest();
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
-    expect(await screen.findByText(/not on the allowed hosts for login orders-read/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Allowed hosts (new tab)' })).toBeInTheDocument();
-  });
-
-  it('tells a person who is not an Admin to ask one', async () => {
-    mount(fakeIntakeClient({ requestMailboxJob: vi.fn().mockResolvedValue(mailboxJob({ resultCode: 'HOST_NOT_LISTED' })) }));
-    await toTest();
-    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
-    expect(await screen.findByText(/Ask an Admin to open Agent Hub/)).toBeInTheDocument();
+    expect(await screen.findByText(/did not send login orders-read to this server/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Allowed hosts/ })).toBeNull();
+    expect(screen.queryByText(/Ask an Admin to open Agent Hub/)).toBeNull();
   });
 
   it('words an auth failure and the rate limit', async () => {

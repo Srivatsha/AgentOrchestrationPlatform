@@ -54,7 +54,7 @@ describe('ApprovalPanel', () => {
     const settings = await screen.findByTestId('revision-diff');
     expect(within(settings).getByText('Base URL')).toBeInTheDocument();
     expect(within(settings).getByText('https://api2.example.com/v1')).toBeInTheDocument();
-    expect(screen.getByTestId('credential-line')).toHaveTextContent('Credential orders-read will be sent to api2.example.com:443: on the allowed list.');
+    expect(screen.getByTestId('credential-line')).toHaveTextContent('Credential orders-read will be sent only to api2.example.com:443, the destination of this connection.');
     const who = screen.getByTestId('contributors');
     expect(within(who).getAllByRole('listitem')).toHaveLength(2);
     const items = within(who).getAllByRole('listitem');
@@ -65,11 +65,25 @@ describe('ApprovalPanel', () => {
     expect(screen.getByTestId('approval-hashes')).toHaveTextContent('aaaaaaaaaaaaaaaa');
   });
 
-  it('warns when the credential host is not on the allowed list', async () => {
-    mount(submissionView({ credential: { scope: 'orders-read', host: 'evil.example.net:443', hostStatus: 'notListed', text: 'Credential orders-read will be sent to evil.example.net:443: NOT on the allowed list.' } }));
+  it('warns when the credential is not approved for this server', async () => {
+    mount(submissionView({ credential: { scope: 'orders-read', host: 'evil.example.net:443', hostStatus: 'notListed', text: 'Credential orders-read will be sent to evil.example.net:443: not approved for that server.' } }));
     const line = await screen.findByTestId('credential-line');
     expect(line).toHaveAttribute('data-host-status', 'notListed');
-    expect(within(line).getByText('Credential host is not on the allowed list')).toBeInTheDocument();
+    expect(within(line).getByText('Credential is not approved for this server')).toBeInTheDocument();
+  });
+
+  it('shows Waiting for Discover and disables Approve until the tables are chosen', async () => {
+    mount(submissionView({ awaitingDiscovery: true, readyForApproval: false }));
+    expect(await screen.findByTestId('awaiting-discovery-chip')).toHaveTextContent('Waiting for Discover');
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.getByTestId('approve-blocked')).toBeInTheDocument();
+  });
+
+  it('enables Approve when the server says the submission is ready', async () => {
+    mount(submissionView({ awaitingDiscovery: false, readyForApproval: true }));
+    await screen.findByTestId('approval-panel');
+    expect(screen.queryByTestId('awaiting-discovery-chip')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
   });
 
   it('approves after a confirmation, sending the row version and both hashes', async () => {

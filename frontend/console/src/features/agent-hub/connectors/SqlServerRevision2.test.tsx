@@ -3,8 +3,8 @@
  * Added 2026-11-19 (build-connection-wizard part B, revision cycle 2). Tests of the Console side of the cycle-2 server changes:
  * Edit (new draft) on an Active SQL Server connection (the details and the login are saved through the wizard save, the page
  * reloads to show the Draft, an unbound login is warned about, a running test or discovery is worded, the action is hidden
- * without connectors.manage and when a Draft exists), the refused-login sentence per host decision (NotListed, NoAllowedHosts,
- * Listed, Unknown), the wizard's Details warning for a login with no allowed hosts (the server's own text), and Generate draft
+ * without connectors.manage and when a Draft exists), the refused-login sentence per host decision (NotListed,
+ * Listed, Unknown) under the destination binding rule, the wizard's Details note about where a login goes, and Generate draft
  * tools over a SQL Server definition (operation keys come from the definition's tables and views).
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -30,14 +30,7 @@ const SQL_MANIFEST = JSON.stringify({
 });
 const BOUND: CredentialScope = { targetType: 'Relational', scopeName: 'orders-sql', isBound: true, warning: null, activeConnectionCount: 1, allowedHosts: [] };
 const BOUND_2: CredentialScope = { targetType: 'Relational', scopeName: 'orders-sql-2', isBound: true, warning: null, activeConnectionCount: 0, allowedHosts: [] };
-const UNBOUND: CredentialScope = {
-  targetType: 'Relational',
-  scopeName: 'new-sql',
-  isBound: false,
-  warning: 'No allowed hosts are set for login new-sql. A SQL login is never sent without them, whatever the purpose.',
-  activeConnectionCount: 0,
-  allowedHosts: [],
-};
+const OTHER: CredentialScope = { targetType: 'Relational', scopeName: 'new-sql', isBound: true, warning: null, activeConnectionCount: 0, allowedHosts: [] };
 const ACTIVE = revision({ credentialTargetType: 'Relational', credentialScopeName: 'orders-sql' });
 
 /** Mounts a SQL Server connection with an Active revision only (default) or with its Draft. */
@@ -46,7 +39,7 @@ function mount(opts: { draft?: boolean; codes?: readonly string[]; url?: string;
   const connections = fakeConnectionsClient({ getConnection: vi.fn().mockResolvedValue({ connection: SQL_CONNECTION, revisions }) });
   const wizard = opts.wizard ?? fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([SQL_CARD]) });
   const definitions = fakeDefinitionsClient({ getVersion: vi.fn().mockResolvedValue(versionRecord({ engine: 'Relational', provider: 'SqlServer', manifestJson: SQL_MANIFEST })) });
-  const scopes = fakeScopesClient({ list: vi.fn().mockResolvedValue(opts.scopes ?? [BOUND, BOUND_2, UNBOUND]) });
+  const scopes = fakeScopesClient({ list: vi.fn().mockResolvedValue(opts.scopes ?? [BOUND, BOUND_2, OTHER]) });
   renderFramework(<ConnectionDetail connectionId={CONN_ID} onBack={vi.fn()} pollMs={5} />, {
     codes: opts.codes ?? MANAGE,
     url: opts.url ?? '/agent-hub',
@@ -107,13 +100,13 @@ describe('Edit (new draft) on an Active SQL Server connection', () => {
     await waitFor(() => expect(wizard.update).toHaveBeenCalledWith(CONN_ID, expect.objectContaining({ credentialScopeName: 'orders-sql-2', relational: SQL_DETAILS })));
   });
 
-  it('warns before saving when the chosen login has no allowed hosts, with the server text', async () => {
+  it('says where the chosen login goes before saving (the binding rule)', async () => {
     mount();
     const section = await startEdit();
     await within(section).findByRole('option', { name: 'new-sql' });
     fireEvent.change(await within(section).findByLabelText('Database login'), { target: { value: 'new-sql' } });
-    expect(within(section).getByText('No allowed hosts set for this login')).toBeInTheDocument();
-    expect(within(section).getByText(/never sent without them/)).toBeInTheDocument();
+    expect(within(section).getByText('Where this login goes')).toBeInTheDocument();
+    expect(within(section).getByText(/only once a second person approves this revision/)).toBeInTheDocument();
   });
 
   it('words a refusal while a test or discovery is open and keeps the form', async () => {
@@ -162,22 +155,17 @@ describe('Edit (new draft) on an Active SQL Server connection', () => {
 describe('refused login wording per host decision', () => {
   const refused = (hostDecision?: string) => relationalJob({ status: 'Failed', outcomeCode: 'LOGIN_REFUSED', hostDecision });
 
-  it('NotListed names the login and says to ask an Admin to allow the server', () => {
+  it('NotListed names the login and explains the binding rule', () => {
     const o = describeRelationalOutcome(refused('NotListed'), 'orders-sql');
-    expect(o.message).toBe('This server is not on the allowed hosts for login orders-sql; ask an Admin to allow it.');
-    expect(o.suggestAllowedHosts).toBe(true);
+    expect(o.message).toMatch(/did not send login orders-sql to this server/);
+    expect(o.message).toMatch(/Submit for approval to test with the login/);
+    expect(o.message).toMatch(/already approved for a different server; get this revision approved first or test without the login/);
+    expect(o.message).not.toMatch(/allowed hosts|ask an Admin/i);
   });
 
-  it('NoAllowedHosts says the login is never sent', () => {
-    const o = describeRelationalOutcome(refused('NoAllowedHosts'), 'orders-sql');
-    expect(o.message).toMatch(/No allowed hosts are set for login orders-sql, so it is never sent/);
-    expect(o.suggestAllowedHosts).toBe(true);
-  });
-
-  it('Listed says the cause is elsewhere and offers no allowed-hosts link', () => {
+  it('Listed says the cause is elsewhere', () => {
     const o = describeRelationalOutcome(refused('Listed'), 'orders-sql');
-    expect(o.message).toMatch(/is on the allowed hosts for login orders-sql, so the refusal has another cause/);
-    expect(o.suggestAllowedHosts).toBe(false);
+    expect(o.message).toMatch(/login orders-sql is approved for this server, so the refusal has another cause/);
   });
 
   it.each([['Unknown'], [undefined]])('%s gives the generic sentence without the word usually', (d) => {
@@ -188,37 +176,27 @@ describe('refused login wording per host decision', () => {
 
   it('shows the NotListed sentence in the Test tab with the login from the working revision', async () => {
     const wizard = fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([SQL_CARD]), getRelationalJob: vi.fn().mockResolvedValue(refused('NotListed')) });
-    mount({ wizard, url: '/agent-hub?ctab=test', codes: [...MANAGE, PERMISSIONS.credentialsHostsManage] });
-    fireEvent.click(await screen.findByRole('button', { name: 'Run test' }));
-    expect(await screen.findByText('This server is not on the allowed hosts for login orders-sql; ask an Admin to allow it.')).toBeInTheDocument();
-    expect(within(screen.getByTestId('allowed-hosts-hint')).getByRole('link', { name: /Open Allowed hosts/ })).toBeInTheDocument();
-  });
-
-  it('shows no allowed-hosts hint when the server is listed', async () => {
-    const wizard = fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([SQL_CARD]), getRelationalJob: vi.fn().mockResolvedValue(refused('Listed')) });
     mount({ wizard, url: '/agent-hub?ctab=test' });
     fireEvent.click(await screen.findByRole('button', { name: 'Run test' }));
-    await screen.findByTestId('relational-outcome');
+    expect(await screen.findByText(/did not send login orders-sql to this server/)).toBeInTheDocument();
     expect(screen.queryByTestId('allowed-hosts-hint')).toBeNull();
   });
 });
 
-describe('Wizard Details step and a login with no allowed hosts', () => {
-  it('warns with the server text for a SQL Server login that has no allowed hosts', async () => {
+describe('Wizard Details step and where a login goes', () => {
+  it('shows the binding note for a picked SQL Server login', async () => {
     const client = fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([SQL_CARD]) });
     renderFramework(<ConnectionWizard onClose={vi.fn()} onOpenConnection={vi.fn()} pollMs={5} />, {
       codes: MANAGE,
-      clients: { connectionWizardClient: client, credentialScopesClient: fakeScopesClient({ list: vi.fn().mockResolvedValue([BOUND, UNBOUND]) }) },
+      clients: { connectionWizardClient: client, credentialScopesClient: fakeScopesClient({ list: vi.fn().mockResolvedValue([BOUND, OTHER]) }) },
     });
     fireEvent.click(await screen.findByTestId('type-card-sql-server'));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByRole('option', { name: 'new-sql' });
     fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'new-sql' } });
-    expect(screen.getByText('No allowed hosts set for this credential')).toBeInTheDocument();
-    expect(screen.getByText(/never sent without them/)).toBeInTheDocument();
-    expect(screen.queryByText(/Active connections still receive it/)).toBeNull();
-    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-sql' } });
-    expect(screen.queryByText('No allowed hosts set for this credential')).toBeNull();
+    expect(screen.getByText('Where this credential goes')).toBeInTheDocument();
+    expect(screen.getByText(/only to the destination of this connection, and only after a second person approves it/)).toBeInTheDocument();
+    expect(screen.queryByText(/allowed hosts/i)).toBeNull();
   });
 });
 
