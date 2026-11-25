@@ -14,6 +14,7 @@
 // includeArchived malformed = 400 and without tools.archive = 403; where-used omits soft-deleted workflows, finds non-canonical
 // pins, applies its cap after project filtering and reports truncation; agent and tool reads withhold unreachable project names.
 // The persona matrix for the routes is in AgentCatalogRoutePermissionTests.
+// build-destination-simplification (deliverable 4): saving a secure text tool draft (a Credential asset) needs access to the tool's project, else the same 404.
 
 using System.Net;
 using System.Net.Http.Json;
@@ -506,5 +507,40 @@ public sealed class AgentHubServerHttpTests : IClassFixture<AuthAndHealthIntegra
                 Assert.Equal($"hubproj-{projectId:N}", row.GetProperty("projectName").GetString());
             }
         }
+    }
+
+    /// <summary>
+    /// Browser secure text (build-destination-simplification deliverable 4): saving a tool draft whose fixed parameters name a Credential asset needs access to the tool's project
+    /// (the asset is looked up there): a non-member Author gets the same 404 as a missing tool; once a member, the request reaches the catalog's own validation (here the pin is
+    /// unknown, 400). A draft without a secure reference is not gated.
+    /// </summary>
+    [Fact]
+    public async Task SecureTextToolDraft_NeedsAccessToTheToolsProject()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        var projectId = await NewProjectAsync(tenant);
+        var tool = await admin.PostAsJsonAsync("/api/v1/tools", new { name = UniqueName(), description = "d", projectId });
+        var toolId = (await JsonAsync(tool)).GetProperty("toolId").GetGuid();
+        object Draft(bool secure) => new
+        {
+            connectorType = "BrowserAutomation", operationConfigJson = "{}", inputSchemaJson = "{}", sideEffect = "Write",
+            connectorDefinitionVersionId = Guid.NewGuid(), connectionId = Guid.NewGuid(), definitionOperationKey = "type_into",
+            fixedParameters = secure
+                ? (object)new { secureTextRef = new { credentialAsset = "Portal login", field = "password" } }
+                : new { target = new { strictSelector = "#pw" } },
+        };
+
+        var hidden = await author.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", Draft(secure: true));
+        var missing = await author.PutAsJsonAsync($"/api/v1/tools/{Guid.NewGuid()}/draft", Draft(secure: true));
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Assert.Equal(missing.StatusCode, hidden.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await author.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", Draft(secure: false))).StatusCode); // not gated: the unknown pin is refused
+
+        await ExecAsync(
+            "INSERT INTO projects.ProjectMembers (ProjectId, UserId, RoleId, AddedAt, TenantId) SELECT @P, @U, RoleId, SYSUTCDATETIME(), @T FROM tenancy.Roles WHERE Name = 'Author';",
+            ("@P", projectId), ("@U", tenant.Users["Author"]), ("@T", tenant.TenantId));
+        Assert.Equal(HttpStatusCode.BadRequest, (await author.PutAsJsonAsync($"/api/v1/tools/{toolId}/draft", Draft(secure: true))).StatusCode); // a member reaches the catalog's validation
     }
 }
