@@ -68,4 +68,35 @@ public sealed class DashboardController : ControllerBase
             _tenantContext.Current.Value, projectId, windowStart, await _projectAccess.GetListFilterAsync(HttpContext.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
         return Ok(summary);
     }
+
+    /// <summary>Returns daily run-outcome and LLM-cost buckets for the Dashboard charts; requires runs.view. Read-only, not audited (as the summary).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. days must be 7 or 30, otherwise 400.
+    /// 2. When projectId is supplied, resolve it through IProjectReader and IProjectAccessPolicy (via CallerProjectAccess);
+    ///    an unknown or unreachable project returns the same 404 as the summary.
+    /// 3. Call the metrics service with the tenant from claims and the caller's reachable-project filter.
+    /// </remarks>
+    /// <param name="days">7 or 30. Default 7.</param>
+    /// <param name="projectId">Optional project to limit to.</param>
+    [HttpGet("daily")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> GetDaily([FromQuery] int days = 7, [FromQuery] Guid? projectId = null)
+    {
+        if (days is not (7 or 30))
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "days must be 7 or 30.");
+        }
+
+        if (projectId is not null
+            && (await _projects.FindAsync(projectId.Value).ConfigureAwait(false) is null
+                || !await _projectAccess.CanAccessAsync(projectId, HttpContext.RequestAborted).ConfigureAwait(false)))
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "The specified project was not found.");
+        }
+
+        var daily = await _metrics.GetDailyBucketsAsync(
+            _tenantContext.Current.Value, days, projectId, await _projectAccess.GetListFilterAsync(HttpContext.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+        return Ok(daily);
+    }
 }

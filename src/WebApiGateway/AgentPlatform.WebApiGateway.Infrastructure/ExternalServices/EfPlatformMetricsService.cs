@@ -134,6 +134,90 @@ public sealed class EfPlatformMetricsService : IPlatformMetricsService
         return new ProjectMetricsSummary(workflowCount, runs, assetCount, queueItems);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. windowStart = UTC midnight of (today - (days - 1)); the window is days whole UTC days ending today.
+    /// 2. Query one: terminal runs (Completed, Failed, Cancelled) grouped by CAST(CompletedAt AS date) and status,
+    ///    with the summary's tenant, project and access scope.
+    /// 3. Query two: CostLedger grouped by CAST(RecordedAt AS date), tenant and access scoped as the summary's cost
+    ///    tile; when projectId is supplied it also filters CostLedger.ProjectId.
+    /// 4. Build one bucket per day in memory so days with no rows are zeros.
+    /// </remarks>
+    public async Task<DashboardDaily> GetDailyBucketsAsync(Guid tenantId, int days, Guid? projectId, IReadOnlyCollection<Guid>? accessibleProjectIds = null)
+    {
+        var firstDay = DateTime.UtcNow.Date.AddDays(-(days - 1));
+        var windowStart = new DateTimeOffset(firstDay, TimeSpan.Zero);
+        var scoped = accessibleProjectIds is not null;
+
+        var runSql = @"
+            SELECT CAST(rh.CompletedAt AS date) AS Day, rh.Status, COUNT(*) AS Cnt
+            FROM execution.RunHistory rh" + (projectId is null && !scoped ? string.Empty : RunProjectJoin) + @"
+            WHERE rh.TenantId = @TenantId AND rh.Status IN ('Completed', 'Failed', 'Cancelled') AND rh.CompletedAt >= @WindowStart" +
+            (projectId is null ? string.Empty : " AND wd.ProjectId = @ProjectId") + ScopePredicate("wd.ProjectId", accessibleProjectIds) + @"
+            GROUP BY CAST(rh.CompletedAt AS date), rh.Status;";
+
+        var costSql = @"
+            SELECT CAST(RecordedAt AS date) AS Day, ISNULL(SUM(CostUsd), 0) AS Cost
+            FROM observability.CostLedger
+            WHERE TenantId = @TenantId AND RecordedAt >= @WindowStart" +
+            (projectId is null ? string.Empty : " AND ProjectId = @ProjectId") + ScopePredicate("ProjectId", accessibleProjectIds) + @"
+            GROUP BY CAST(RecordedAt AS date);";
+
+        var completed = new Dictionary<DateTime, int>();
+        var failed = new Dictionary<DateTime, int>();
+        var cancelled = new Dictionary<DateTime, int>();
+        var cost = new Dictionary<DateTime, decimal>();
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync().ConfigureAwait(false);
+
+        await using (var command = CreateCommand(connection, runSql, tenantId))
+        {
+            AddWindowStart(command, windowStart);
+            AddScopeParameters(command, accessibleProjectIds);
+            if (projectId is not null)
+            {
+                command.Parameters.Add("@ProjectId", SqlDbType.UniqueIdentifier).Value = projectId.Value;
+            }
+
+            await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            while (await reader.ReadAsync().ConfigureAwait(false))
+            {
+                var day = reader.GetDateTime(0).Date;
+                var target = reader.GetString(1) switch { "Completed" => completed, "Failed" => failed, _ => cancelled };
+                target[day] = reader.GetInt32(2);
+            }
+        }
+
+        await using (var command = CreateCommand(connection, costSql, tenantId))
+        {
+            AddWindowStart(command, windowStart);
+            AddScopeParameters(command, accessibleProjectIds);
+            if (projectId is not null)
+            {
+                command.Parameters.Add("@ProjectId", SqlDbType.UniqueIdentifier).Value = projectId.Value;
+            }
+
+            await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            while (await reader.ReadAsync().ConfigureAwait(false))
+            {
+                cost[reader.GetDateTime(0).Date] = reader.GetDecimal(1);
+            }
+        }
+
+        var buckets = new List<DailyBucket>(days);
+        for (var i = 0; i < days; i++)
+        {
+            var day = firstDay.AddDays(i);
+            buckets.Add(new DailyBucket(
+                day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                completed.GetValueOrDefault(day), failed.GetValueOrDefault(day), cancelled.GetValueOrDefault(day), cost.GetValueOrDefault(day)));
+        }
+
+        return new DashboardDaily(buckets);
+    }
+
     /// <summary>Creates a command on the connection with the tenant parameter already added.</summary>
     /// <param name="connection">The open connection.</param>
     /// <param name="sql">A fixed, parameterized statement.</param>
