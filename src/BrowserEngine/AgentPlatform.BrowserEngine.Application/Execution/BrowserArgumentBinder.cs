@@ -221,7 +221,9 @@ public static class BrowserArgumentBinder
         {
             case "open_browser":
                 {
-                    var url = r.RequiredString("url", 8192);
+                    // url is optional (owner, 2026-11-25): empty means the connection's start page; a relative address is resolved against
+                    // the start URL by the runtime (StartUrlResolver), and the result is checked by the navigation rules as before.
+                    var url = r.OptionalString("url", 8192);
                     var browser = r.OptionalString("browser", 20) ?? "chrome";
                     r.OptionalBool("incognito");
                     if (r.OptionalBool("attachIfRunning") == true)
