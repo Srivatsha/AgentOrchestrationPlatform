@@ -7,6 +7,8 @@
  * Every failure is shown honestly and by kind (no permission, already handled, gone, other); whether a
  * person may decide is the server's call, the page never guesses it.
  *
+ * Updated 2026-11-25 (polish part 3): the tabs sit in the header band; the first is "Waiting for me" (was Pending). A "Team" tab is not offered: the
+ * Gateway has no assignee scope on GET /api/v1/approvals (only state=pending|resolved).
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Tabs (still `?view=`).
  * Updated 2026-11-08 (build-console-design-system review): Tabs are controlled so the URL matches the old behaviour: Pending clears all params, Resolved sets only ?view=resolved.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/approvals`).
@@ -61,27 +63,27 @@ export function ApprovalInboxPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col">
       <PageHeader
         help="approvals"
         title="Approvals"
         subtitle="Decisions waiting for a person, with the deadline for each. Open one to approve or reject it."
-        className="mb-0"
         actions={
           <Toolbar label="Inbox actions">
             <Button onClick={active.refresh}>Refresh</Button>
           </Toolbar>
         }
-      />
-
-      <Tabs
-        label="Approval views"
-        value={view}
-        onChange={(id) => selectView(id as InboxView)}
-        tabs={[
-          { id: 'pending', label: 'Pending' },
-          { id: 'resolved', label: 'Decided' },
-        ]}
+        tabs={
+          <Tabs
+            label="Approval views"
+            value={view}
+            onChange={(id) => selectView(id as InboxView)}
+            tabs={[
+              { id: 'pending', label: 'Waiting for me' },
+              { id: 'resolved', label: 'Decided' },
+            ]}
+          />
+        }
       />
 
       {active.isLoading && <p className="text-ink-soft text-sm">Loading approvals…</p>}

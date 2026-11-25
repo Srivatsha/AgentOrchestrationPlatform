@@ -4,7 +4,7 @@
  * routing table with each fallback chain; switching the model behind an alias is one edit and one save whose PUT
  * body is the full chain; create and delete (with confirmation) work; tenant controls are hidden or disabled
  * without the Admin persona; a server 403 shows a read-only state.
- * Updated 2026-11-13: the page has General, Routes and Usage tabs (`?tab=`); each test opens the tab it needs.
+ * Updated 2026-11-13: the page has Models, Keys and Usage tabs (labels; ids general|routes|usage) (`?tab=`); each test opens the tab it needs.
  */
 import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -33,15 +33,17 @@ function renderPage(llm: FakeLlmSettingsClient, codes: string[] = ADMIN, usage =
 }
 
 describe('ModelsPage', () => {
-  it('opens on General with the key settings, and switches tabs', async () => {
+  it('opens on Models (the routing table) with its New route action in the header band, and switches to Keys', async () => {
     renderPage(new FakeLlmSettingsClient(), ADMIN, new FakeUsageClient(), '');
-    expect(await screen.findByRole('tab', { name: 'General', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Models', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Fallback chain for standard' })).toBeInTheDocument();
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: /new route/i })).toBeInTheDocument();
+    expect(within(screen.getByRole('banner')).getByRole('tablist', { name: 'Model settings' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Keys' }));
     expect(screen.getByRole('checkbox', { name: 'Require project keys' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Tenant default keys' })).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Fallback chain for standard' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Routes' }));
-    expect(await screen.findByRole('table', { name: 'Fallback chain for standard' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Require project keys' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /new route/i })).not.toBeInTheDocument();
   });
 
   it('renders each route with its fallback chain in order', async () => {
@@ -131,7 +133,7 @@ describe('ModelsPage', () => {
     expect(screen.queryByRole('button', { name: /new route/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit route standard' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete route standard' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'General' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Keys' }));
     expect(await screen.findByRole('checkbox', { name: 'Require project keys' })).toBeDisabled();
     expect(screen.getAllByRole('note')[0]).toHaveTextContent('needs the Admin persona');
     expect(screen.queryByLabelText('anthropic API key')).not.toBeInTheDocument();

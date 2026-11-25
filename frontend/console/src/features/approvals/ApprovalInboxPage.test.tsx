@@ -248,7 +248,7 @@ describe('ApprovalInboxPage resolved view', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
     expect(await screen.findByTestId('resolved-row-done-1')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Decided' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('tab', { name: 'Pending' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Waiting for me' }));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeInTheDocument();
   });
 });
@@ -275,7 +275,7 @@ describe('ApprovalInboxPage view URL', () => {
 
   it('choosing Pending clears every query parameter and choosing Resolved sets only ?view=resolved', async () => {
     renderWithProbe('/approvals?view=resolved&other=1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Pending' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Waiting for me' }));
     expect(screen.getByTestId('search')).toHaveTextContent('');
     expect(screen.getByTestId('search').textContent).toBe('');
     fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));

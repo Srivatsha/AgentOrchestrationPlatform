@@ -51,18 +51,20 @@ export function UsersPage() {
     <div className="flex flex-col gap-4">
       <PageHeader help="users" title="Users" subtitle="People in this tenant and the personas they hold. Admins only." className="mb-0" />
 
-      <div>
-        <label className="field-label" htmlFor="users-search">
-          Search users
-        </label>
-        <input
-          id="users-search"
-          type="search"
-          className="field-input max-w-sm"
-          placeholder="Name or email"
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-        />
+      <div className="filter-card">
+        <div>
+          <label className="field-label" htmlFor="users-search">
+            Search users
+          </label>
+          <input
+            id="users-search"
+            type="search"
+            className="field-input w-72 max-w-full"
+            placeholder="Name or email"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+          />
+        </div>
       </div>
 
       {isLoading && <p className="text-sm text-ink-soft">Loading users…</p>}
