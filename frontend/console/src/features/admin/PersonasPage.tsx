@@ -1,73 +1,112 @@
 /**
  * File: PersonasPage.tsx
- * The Personas module -- the highest-blast-radius module in this app
- * (component-technical-specification.md §1's addendum). Lists every persona and what it grants,
- * and lets an authorized caller assign/revoke a persona for a user. Every mutating action here
- * re-validates server-side (build-identity-access-service's IPersonaAssignmentService); a 403 or
- * the last-Admin guard's 409 both surface as real, visible error states, never a silent no-op.
+ * The Personas module -- the highest-blast-radius module in this app (component-technical-specification.md §1's addendum).
+ * Two tabs on the header band, held in the URL (`?tab=`):
+ *  - "Users and personas" (default): a grid with users as rows and personas as columns; a check marks a held persona and, for a
+ *    caller who may manage personas, clicking a cell assigns it or (after a confirmation) revokes it. Searching narrows the users.
+ *  - "Personas and permissions": a read-only grid of personas against permissions, grouped by area.
+ * Every change is re-validated server-side (IPersonaAssignmentService): a 403 and the last-Admin 409 show as plain messages above the
+ * grid and the cell keeps its old state, never a silent no-op or a false success.
  *
- * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Button; the revoke submit is the danger button.
- *
- * Updated 2026-11-08 (build-console-permission-gating): Assign and Revoke each show only when the permission matrix allows `persona.assign` / `persona.revoke`; with neither, a read-only note shows.
- * Updated 2026-11-13 (build-admin-users): each card lists who holds the persona (Admins only, names without email), and Assign/Revoke choose the user by name through the shared PersonaGrantDialog instead of a pasted GUID; the LastAdmin 409 and a 403 show as error states.
- * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/personas`).
+ * Rewritten 2026-11-25 (polish final, owner: "2 tabs, Users to Role Mapping, Role to Permissions mapping as grid"): replaces the persona
+ * cards and the Assign/Revoke dialog buttons. The shared PersonaGrantDialog stays for the Users page.
+ * Earlier history: 2026-11-08 design system and permission gating; 2026-11-13 holders and user pickers; 2026-11-08 "?" help link (`/help/personas`).
  */
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { usePersonas } from '@/shared/hooks/usePersonas';
-import { usePersonaHolders } from './hooks/usePersonaHolders';
-import { Button, PageHeader, Pager, ReadOnlyNote, Toolbar, usePaging } from '@/shared/ui';
-import { PersonaGrantDialog } from './PersonaGrantDialog';
-import { IconLock, IconPersonas } from '@/shared/ui/icons';
-import { useCanDo, useIsReadOnly } from '@/features/auth/permissionMatrix';
+import { useClients } from '@/shared/api/ClientProvider';
+import { PageHeader, Pager, ReadOnlyNote, Tabs, usePaging } from '@/shared/ui';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { IconSearch } from '@/shared/ui/icons';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import type { AdminUser } from '@/shared/api/IAdminUsersClient';
+import type { Persona } from '@/shared/api/IPersonaClient';
+import { useAdminUsers } from './hooks/useAdminUsers';
+import { describePersonaError } from './PersonaGrantDialog';
+import { PersonaUserGrid, cellKey } from './PersonaUserGrid';
+import { PersonaPermissionGrid } from './PersonaPermissionGrid';
+
+/** The two tabs. */
+type PersonasTab = 'users' | 'permissions';
 
 /**
- * The Personas page: every persona, what it grants and who holds it, plus Assign and Revoke for those allowed.
+ * The Personas page.
+ * @returns The page element with its two tabs and their loading, error and empty states.
  * @remarks
  * Steps:
- * 1. Load the personas and read the two action permissions from the matrix.
- * 2. Load the holders only for a caller who may manage personas (the holders route is Admin-only); a failure shows a note, never an empty list.
- * 3. Show the toolbar buttons the user is allowed; with none allowed, show a read-only note.
- * 4. The shared dialog (assign or revoke) picks the user by name and submits; the server re-checks and its refusals show as errors.
+ * 1. Read the tab from `?tab=` (anything but `permissions` is the users tab); load the personas, and the users when the caller may view them.
+ * 2. Users tab: filter users by the search text, page them with the shared Pager, and draw the grid.
+ * 3. A cell click on an unheld persona calls `assign` at once; on a held one it opens a confirmation, then calls `revoke`.
+ * 4. On success reload the users; on failure show `describePersonaError` and change nothing.
+ * 5. Permissions tab: draw the read-only grid under one explanatory line.
  */
 export function PersonasPage() {
+  const { personaClient } = useClients();
+  const [params, setParams] = useSearchParams();
+  const tab: PersonasTab = params.get('tab') === 'permissions' ? 'permissions' : 'users';
   const { personas, isLoading, error } = usePersonas();
   const canAssign = useCanDo('persona.assign');
   const canRevoke = useCanDo('persona.revoke');
-  const readOnly = useIsReadOnly(['persona.assign', 'persona.revoke']);
-  const canSeeHolders = useCanDo('users.view');
-  const { holders, error: holdersError, refresh: refreshHolders } = usePersonaHolders(canSeeHolders);
-  const [mode, setMode] = useState<'assign' | 'revoke' | null>(null);
-  // The persona cards (each with its holders) are a small, fully loaded list: paged client-side with the shared Pager.
-  const paging = usePaging(personas.length);
+  const canManage = canAssign && canRevoke;
+  const canViewUsers = useCanDo('users.view');
+  const { users, isLoading: usersLoading, error: usersError, refresh } = useAdminUsers('', canViewUsers && tab === 'users');
+  const [search, setSearch] = useState('');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ user: AdminUser; persona: Persona } | null>(null);
+
+  const q = search.trim().toLowerCase();
+  const filtered = users.filter((u) => !q || u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
+  const paging = usePaging(filtered.length, { resetKey: q });
+
+  /** Switches tab by rewriting `?tab=`, dropping the other tab's paging parameters. */
+  function selectTab(next: PersonasTab): void {
+    setActionError(null);
+    setParams(next === 'users' ? {} : { tab: next }, { replace: true });
+  }
+
+  /** Runs one assign or revoke for a cell and reports the outcome. */
+  async function change(user: AdminUser, persona: Persona, mode: 'assign' | 'revoke'): Promise<void> {
+    setActionError(null);
+    setBusyKey(cellKey(user.userId, persona.roleId));
+    try {
+      if (mode === 'assign') await personaClient.assign(user.userId, persona.roleId);
+      else await personaClient.revoke(user.userId, persona.roleId);
+      refresh();
+    } catch (e) {
+      setActionError(describePersonaError(e, mode));
+    } finally {
+      setBusyKey(null);
+      setConfirm(null);
+    }
+  }
+
+  /** A cell was clicked: assign straight away, but ask before revoking. */
+  function handleToggle(user: AdminUser, persona: Persona): void {
+    if (user.personas.some((h) => h.personaRoleId === persona.roleId)) setConfirm({ user, persona });
+    else void change(user, persona, 'assign');
+  }
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         help="personas"
         title="Personas"
-        subtitle="Role-based access. Every grant/revoke is re-checked server-side."
+        subtitle="Who holds which persona, and what each persona allows. Every change is re-checked by the server."
         className="mb-0"
-        actions={
-          canAssign || canRevoke ? (
-            <Toolbar label="Persona actions">
-              {canAssign && (
-                <Button variant="primary" onClick={() => setMode('assign')}>
-                  Assign persona
-                </Button>
-              )}
-              {canRevoke && <Button onClick={() => setMode('revoke')}>Revoke persona</Button>}
-            </Toolbar>
-          ) : undefined
+        tabs={
+          <Tabs
+            label="Personas sections"
+            value={tab}
+            onChange={(id) => selectTab(id as PersonasTab)}
+            tabs={[
+              { id: 'users', label: 'Users and personas' },
+              { id: 'permissions', label: 'Personas and permissions' },
+            ]}
+          />
         }
       />
-
-      {readOnly && <ReadOnlyNote>You can view personas, but your personas do not allow assigning or revoking them.</ReadOnlyNote>}
-
-      <div className="rounded-md border border-warning bg-warning-tint px-3 py-2 text-xs text-warning" role="note">
-        <IconLock size={12} className="mr-1 inline" />
-        Mutating actions here are the highest-blast-radius writes in this app. Every grant/revoke is validated against
-        the real server-side permission model, not this page's own judgment.
-      </div>
 
       {isLoading && <p className="text-sm text-ink-soft">Loading personas…</p>}
       {error && (
@@ -75,43 +114,68 @@ export function PersonasPage() {
           {error.message}
         </p>
       )}
-      {holdersError && (
+      {actionError && (
         <p className="text-sm text-danger" role="alert">
-          Could not load who holds each persona: {holdersError.message}
+          {actionError}
         </p>
       )}
 
-      {!isLoading && !error && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {paging.slice(personas).map((p) => {
-            const held = holders.find((h) => h.personaRoleId === p.roleId)?.holders ?? [];
-            return (
-              <div key={p.roleId} className="card">
-                <div className="mb-2 flex items-center gap-2">
-                  <IconPersonas size={16} className="text-accent" />
-                  <span className="font-display text-sm font-semibold text-ink">{p.name}</span>
+      {!isLoading && !error && tab === 'users' && (
+        <>
+          {!canManage && <ReadOnlyNote>You can view personas, but your personas do not allow assigning or revoking them.</ReadOnlyNote>}
+          {!canViewUsers && <p className="text-sm text-ink-soft">You do not have permission to view users.</p>}
+          {usersError && (
+            <p className="text-sm text-danger" role="alert">
+              Could not load users: {usersError.message}
+            </p>
+          )}
+          {canViewUsers && !usersError && (
+            <>
+              <div className="max-w-sm">
+                <label className="field-label" htmlFor="persona-user-search">
+                  Search users
+                </label>
+                <div className="relative">
+                  <IconSearch size={14} aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-muted" />
+                  <input id="persona-user-search" type="search" className="field-input pl-7" placeholder="Name or email" value={search} onChange={(e) => setSearch(e.target.value)} />
                 </div>
-                <div className="flex flex-wrap gap-1">
-                  {p.permissionCodes.map((code) => (
-                    <span key={code} className="rounded-sm bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-soft">
-                      {code}
-                    </span>
-                  ))}
-                </div>
-                {canSeeHolders && !holdersError && (
-                  <div className="mt-3 border-t border-line pt-2" aria-label={`Holders of ${p.name}`}>
-                    <p className="text-xs font-medium text-ink-soft">Held by ({held.length})</p>
-                    <p className="text-sm text-ink">{held.length === 0 ? 'Nobody' : held.map((h) => h.displayName).join(', ')}</p>
-                  </div>
-                )}
               </div>
-            );
-          })}
-        </div>
+              {usersLoading && users.length === 0 && <p className="text-sm text-ink-soft">Loading users…</p>}
+              {!usersLoading && filtered.length === 0 && (
+                <p className="rounded-md border border-line bg-surface p-4 text-sm text-ink-soft" role="status">
+                  {users.length === 0 ? 'No users yet.' : 'No users match this search.'}
+                </p>
+              )}
+              {filtered.length > 0 && (
+                <div>
+                  <PersonaUserGrid users={paging.slice(filtered)} personas={personas} canManage={canManage} busyKey={busyKey} onToggle={handleToggle} />
+                  <Pager paging={paging} label="Users pages" />
+                </div>
+              )}
+            </>
+          )}
+        </>
       )}
-      {!isLoading && !error && <Pager paging={paging} label="Personas pages" />}
 
-      {mode && <PersonaGrantDialog mode={mode} personas={personas} onClose={() => setMode(null)} onChanged={refreshHolders} />}
+      {!isLoading && !error && tab === 'permissions' && (
+        <>
+          <p className="text-sm text-ink-soft">Built-in personas; changing permissions comes later.</p>
+          <PersonaPermissionGrid personas={personas} />
+        </>
+      )}
+
+      {confirm && (
+        <ConfirmDialog
+          title="Revoke persona"
+          tone="danger"
+          confirmLabel="Revoke persona"
+          busy={busyKey !== null}
+          onConfirm={() => void change(confirm.user, confirm.persona, 'revoke')}
+          onCancel={() => setConfirm(null)}
+        >
+          Revoke <strong>{confirm.persona.name}</strong> from <strong>{confirm.user.displayName}</strong>? They lose what that persona allows straight away.
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

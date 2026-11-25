@@ -1,71 +1,159 @@
 /**
  * File: PersonasPage.test.tsx
- * Added 2026-11-08 (build-console-design-system). Component test for the Personas page with the
- * `IPersonaClient` faked: the page header and actions render, and the revoke dialog's submit is the
- * solid danger button while the assign dialog's submit stays primary.
+ * Tests for the redesigned Personas page with `IPersonaClient` and `IAdminUsersClient` faked (never the network): the two tabs on the
+ * header band and their URL state; the users-by-personas grid (checks, accessible cell names, assign at once, revoke after a
+ * confirmation, the last-Admin 409 and a 403 in plain words, cells keep their old state on failure, search by user); the read-only
+ * grid and the no-permission page; and the personas-by-permissions grid (grouping by area, checks, the one explanatory line).
  */
-import { PERMISSIONS } from '@/features/auth/permissions';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PersonasPage } from './PersonasPage';
+import { PersonaUserGrid } from './PersonaUserGrid';
+import { areaTitle, groupPermissions } from './permissionGroups';
 import { ClientProvider } from '@/shared/api/ClientProvider';
-import type { IPersonaClient } from '@/shared/api/IPersonaClient';
-import { FakeAdminUsersClient } from '@/shared/test/fakeClients';
-import { ALL_CODES, AuthContextTestHarness, codesFor } from '@/features/auth/testHarness';
+import { ApiError } from '@/shared/api/errors';
+import { FakeAdminUsersClient, FakePersonaClient } from '@/shared/test/fakeClients';
+import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 
-/** Renders the page over a fake client with one persona. */
-function renderPage(codes: readonly string[] = ALL_CODES) {
-  const personaClient = {
-    listPersonas: vi.fn(async () => [{ roleId: 'r1', name: 'Admin', permissionCodes: [PERMISSIONS.runsView] }]),
-    listAssigned: vi.fn(),
-    assign: vi.fn(),
-    revoke: vi.fn(),
-  } as unknown as IPersonaClient;
+const ADMIN = { roleId: 'r1', name: 'Admin', permissionCodes: ['users.manage', 'workflows.author', 'runs.view'] };
+const VIEWER = { roleId: 'r2', name: 'Viewer', permissionCodes: ['runs.view', 'newarea.thing'] };
+const USERS = [
+  { userId: 'u1', displayName: 'Alex Owner', email: 'alex@example.test', personas: [{ personaRoleId: 'r1', name: 'Admin' }], status: 'Active' },
+  { userId: 'u2', displayName: 'Bo Chen', email: 'bo@example.test', personas: [], status: 'NoPersona' },
+];
+
+/** Renders the page at a URL over recording fakes. */
+function renderPage(persona = new FakePersonaClient([ADMIN, VIEWER]), entry = '/personas', codes: readonly string[] = ALL_CODES) {
+  const admin = new FakeAdminUsersClient(USERS);
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[entry]}>
       <AuthContextTestHarness session={null} permissions={codes}>
-        <ClientProvider clients={{ personaClient, adminUsersClient: new FakeAdminUsersClient() }}>
+        <ClientProvider clients={{ personaClient: persona, adminUsersClient: admin }}>
           <PersonasPage />
         </ClientProvider>
       </AuthContextTestHarness>
     </MemoryRouter>,
   );
+  return { persona, admin };
 }
 
-describe('PersonasPage', () => {
-  it('shows the page heading and both actions', async () => {
+describe('PersonasPage users tab', () => {
+  it('shows the heading, the two tabs and a grid with a check where the user holds the persona', async () => {
     renderPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'Personas' })).toBeInTheDocument();
-    expect(screen.getByRole('toolbar', { name: 'Persona actions' })).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Users and personas', 'Personas and permissions']);
+    expect(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' })).toHaveAttribute('data-held', 'true');
+    expect(screen.getByRole('button', { name: 'Alex Owner: Viewer, not assigned. Click to assign' })).toHaveAttribute('data-held', 'false');
   });
 
-  it('styles the revoke submit as the danger button and the grant submit as primary', async () => {
+  it('assigns at once when an unheld cell is clicked, then reloads the users', async () => {
+    const { persona, admin } = renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bo Chen: Viewer, not assigned. Click to assign' }));
+    await waitFor(() => expect(persona.argsOf('assign')).toEqual([['u2', 'r2']]));
+    await waitFor(() => expect(admin.argsOf('listUsers').length).toBeGreaterThan(1));
+  });
+
+  it('asks before revoking and sends the revoke only after confirming', async () => {
+    const { persona } = renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(persona.argsOf('revoke')).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke persona' }));
+    await waitFor(() => expect(persona.argsOf('revoke')).toEqual([['u1', 'r1']]));
+  });
+
+  it('cancelling the confirmation revokes nothing', async () => {
+    const { persona } = renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(persona.argsOf('revoke')).toHaveLength(0);
+  });
+
+  it('explains the last-Admin 409 in plain words and keeps the cell as it was', async () => {
+    const persona = new FakePersonaClient([ADMIN, VIEWER]);
+    persona.failOn.revoke = new ApiError('Conflict', 409, 'unknown', 'LastAdmin');
+    renderPage(persona);
+    fireEvent.click(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke persona' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('this is the last Admin');
+    expect(screen.getByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' })).toHaveAttribute('data-held', 'true');
+  });
+
+  it('shows a 403 on assign as an error, never a silent no-op', async () => {
+    const persona = new FakePersonaClient([ADMIN, VIEWER]);
+    persona.failOn.assign = new ApiError('Forbidden', 403, 'forbidden');
+    renderPage(persona);
+    fireEvent.click(await screen.findByRole('button', { name: 'Bo Chen: Viewer, not assigned. Click to assign' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are not allowed to grant personas');
+  });
+
+  it('narrows the users by the search text', async () => {
     renderPage();
-    await screen.findByText('Admin');
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke persona' }));
-    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke persona' })).toHaveClass('btn-danger');
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-    fireEvent.click(screen.getByRole('button', { name: 'Assign persona' }));
-    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Grant persona' })).toHaveClass('btn-primary');
+    await screen.findByTestId('persona-user-row-u2');
+    fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'bo@' } });
+    expect(screen.queryByTestId('persona-user-row-u1')).toBeNull();
+    expect(screen.getByTestId('persona-user-row-u2')).toBeInTheDocument();
+  });
+
+  it('shows the shared pager under the grid', async () => {
+    renderPage();
+    await screen.findByTestId('persona-user-grid');
+    expect(screen.getByRole('navigation', { name: 'Users pages' })).toBeInTheDocument();
+  });
+
+  it('shows a read-only note and no grid to someone who may not manage personas', async () => {
+    renderPage(undefined, '/personas', []);
+    expect(await screen.findByText(/do not allow assigning or revoking/)).toBeInTheDocument();
+    expect(screen.queryByTestId('persona-user-grid')).toBeNull();
   });
 });
 
-describe('PersonasPage permission gating', () => {
-  it('shows Assign and Revoke to a user holding the permission', async () => {
-    renderPage(codesFor('persona.assign', 'persona.revoke'));
-    await screen.findByText('Admin');
-    expect(screen.getByRole('button', { name: 'Assign persona' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Revoke persona' })).toBeInTheDocument();
-    expect(screen.queryByText(/do not allow assigning or revoking/)).not.toBeInTheDocument();
+describe('PersonaUserGrid read-only', () => {
+  it('draws the same checks as plain, named text with no buttons', () => {
+    render(<PersonaUserGrid users={USERS} personas={[ADMIN, VIEWER]} canManage={false} busyKey={null} onToggle={() => {}} />);
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.getByRole('img', { name: 'Alex Owner: Admin, assigned' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Bo Chen: Admin, not assigned' })).toBeInTheDocument();
+  });
+});
+
+describe('PersonasPage permissions tab', () => {
+  it('is read-only with the one explanatory line and groups the permissions by area', async () => {
+    renderPage(undefined, '/personas?tab=permissions');
+    expect(await screen.findByText('Built-in personas; changing permissions comes later.')).toBeInTheDocument();
+    const groups = screen.getAllByTestId(/^group-/).map((g) => g.textContent);
+    expect(groups).toEqual(['Admin', 'Newarea', 'Runs', 'Workflows']);
   });
 
-  it('hides both actions and the toolbar and shows a read-only note when none is allowed', async () => {
-    renderPage([]);
-    await screen.findByText('Admin');
-    expect(screen.queryByRole('button', { name: 'Assign persona' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Revoke persona' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('toolbar', { name: 'Persona actions' })).not.toBeInTheDocument();
-    expect(screen.getByText(/do not allow assigning or revoking/)).toBeInTheDocument();
+  it('marks a check where the persona grants the code and a dash where it does not', async () => {
+    renderPage(undefined, '/personas?tab=permissions');
+    expect(await screen.findByRole('img', { name: 'Admin: runs.view, granted' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Viewer: workflows.author, not granted' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Viewer: newarea.thing, granted' })).toBeInTheDocument();
+  });
+
+  it('switching tabs shows the other grid', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Personas and permissions' }));
+    expect(await screen.findByTestId('persona-permission-grid')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Users and personas' }));
+    expect(await screen.findByTestId('persona-user-grid')).toBeInTheDocument();
+  });
+});
+
+describe('permission grouping', () => {
+  it('maps known prefixes to friendly names and capitalises unknown ones', () => {
+    expect(areaTitle('workflows.author')).toBe('Workflows');
+    expect(areaTitle('llm.settings.manage')).toBe('AI models');
+    expect(areaTitle('personas.manage')).toBe('Admin');
+    expect(areaTitle('zebra.go')).toBe('Zebra');
+  });
+
+  it('groups codes under one title, sorted, ignoring duplicates', () => {
+    const g = groupPermissions(['users.view', 'personas.manage', 'runs.view', 'runs.view', 'runs.cancel']);
+    expect(g.map((x) => x.title)).toEqual(['Admin', 'Runs']);
+    expect(g[1].codes).toEqual(['runs.cancel', 'runs.view']);
+    expect(g[0].codes).toEqual(['personas.manage', 'users.view']);
   });
 });
