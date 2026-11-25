@@ -2,6 +2,7 @@
 // Shared arrange code of the host-binding Runner tests (build-connection-wizard W10, W12, W14; binding rule of build-destination-simplification): add a Draft revision next to the
 // Active one (optionally with another destination), submit it for approval or withdraw the submission (a Draft receives its credential only while an open submission exists), and
 // read the audit and lease rows a test asserts on. Plain SQL as the database owner, the way the triggers see it. There is no host list to set up.
+// A Draft copied with the Active revision's scope AND destination is ApprovedDestination (Option 2); give it another destination or a FRESH scope name to test the claim rules.
 
 using System.Text;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
@@ -12,17 +13,28 @@ namespace AgentPlatform.AgentRunner.Tests.Integration;
 /// <summary>Arrange and read helpers for the host-binding tests.</summary>
 internal static class HostBindingSupport
 {
-    /// <summary>Adds a second revision of the rig's connection, still a Draft, with the same credential scope and the same base URL (or <paramref name="baseUrl"/>).</summary>
+    /// <summary>Adds a second revision of the rig's connection, still a Draft, with the same credential scope and the same base URL (or <paramref name="baseUrl"/>, or <paramref name="scopeName"/>).</summary>
     /// <param name="rig">The rig.</param>
     /// <param name="baseUrl">Another base URL for the Draft (a changed destination), or null to copy the Active one.</param>
+    /// <param name="scopeName">Another credential scope name for the Draft, or null to copy the Active one. A scope no Active or Superseded revision uses is FRESH (never approved), so the earliest-claim rule decides and a submitted Draft is audited Bound, not ApprovedDestination.</param>
     /// <returns>The Draft revision id.</returns>
-    public static async Task<Guid> NewDraftAsync(DefinitionRig rig, string? baseUrl = null)
+    public static async Task<Guid> NewDraftAsync(DefinitionRig rig, string? baseUrl = null, string? scopeName = null)
     {
         var draftId = Guid.NewGuid();
         await RowsAsync(
-            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) SELECT @N, ConnectionId, TenantId, 2, N'Draft', COALESCE(@B, BaseUrl), ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy FROM connectors.ConnectionRevisions WHERE RevisionId = @R",
-            ("@N", draftId), ("@R", rig.RevisionId), ("@B", (object?)baseUrl ?? DBNull.Value));
+            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) SELECT @N, ConnectionId, TenantId, 2, N'Draft', COALESCE(@B, BaseUrl), ParametersJson, CredentialTargetType, COALESCE(@S, CredentialScopeName), MaxRecordsPerCall, AuthoredBy FROM connectors.ConnectionRevisions WHERE RevisionId = @R",
+            ("@N", draftId), ("@R", rig.RevisionId), ("@B", (object?)baseUrl ?? DBNull.Value), ("@S", (object?)scopeName ?? DBNull.Value));
         return draftId;
+    }
+
+    /// <summary>Reads the <c>submitted</c> attribute the Broker recorded on the probe grant of a test (only an ApprovedDestination grant carries it).</summary>
+    /// <param name="testId">The connection test.</param>
+    /// <returns>"true", "false", or null when the grant has no such attribute.</returns>
+    public static async Task<string?> ProbeSubmittedFlagAsync(Guid testId)
+    {
+        var rows = await RowsAsync("SELECT JSON_VALUE(Attributes, '$.submitted') FROM audit.AuditEvents WHERE EventType = N'broker.probe.granted' AND JSON_VALUE(Attributes, '$.connectionTestId') = @I", ("@I", testId.ToString("D")));
+        var text = rows.Single().TrimEnd('|');
+        return text == "null" ? null : text;
     }
 
     /// <summary>Submits a Draft revision for approval (an open Pending submission by the maker), as the wizard's submit does.</summary>

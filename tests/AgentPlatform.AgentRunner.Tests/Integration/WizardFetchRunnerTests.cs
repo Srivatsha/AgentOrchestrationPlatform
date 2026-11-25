@@ -5,7 +5,7 @@
 //   address anywhere, loopback only in Development, never the platform's own endpoints). An unknown host is refused by nothing but its own DNS answer.
 //   SampleRequestRunnerTests (W15): the sample request obeys the outbound rules: a metadata literal and a name resolving to loopback outside Development are refused with nothing sent; EVERY redirect, the same
 //     host included, is REDIRECT_NOT_FOLLOWED and the other server sees nothing; the PROPOSAL holds structure only (no value of the URL or of the response); the request path is cleared
-//     when the row completes; the credential travels ONLY to a SUBMITTED Draft's own destination (otherwise the sample runs without it and the API's own 401 gives a proposal with no
+//     when the row completes; the credential travels ONLY to a SUBMITTED Draft's own destination, or to a Draft at exactly a destination the scope is already approved for (Option 2; otherwise the sample runs without it and the API's own 401 gives a proposal with no
 //     response shape); the finished fetch is audited with the host only.
 //   SpecImportByUrlTests (W16): import by URL is fetched BY THE RUNNER only, under the fixed protections, with NO credential header ever (even when the job names a connection that
 //     has a credential), refusing redirects, anything over 2 MiB, wrong content types and signed links; it writes only the importer's proposal (never the raw document), clears the URL
@@ -199,14 +199,14 @@ public sealed class SampleRequestRunnerTests
         return await CreateAsync(RequiresKey(Key), scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", configure: configure, replace: RealAudit(), existingWorld: world);
     }
 
-    /// <summary>W15 under the binding rule (supersedes D7's list): a SUBMITTED Draft's sample request carries the credential to its own destination (the upstream sees the key, the mode is Used and the proposal has a response shape); a Draft that was not submitted gets no key, mode HostNotAllowed, and the API's own 401 gives a proposal with the path and parameters but NO response shape.</summary>
+    /// <summary>W15 under the binding rule (supersedes D7's list): a SUBMITTED Draft's sample request (on a fresh, never approved scope) carries the credential to its own destination (the upstream sees the key, the mode is Used and the proposal has a response shape); a Draft that was not submitted, at a destination the scope is not approved for, gets no key, mode HostNotAllowed, and the API's own 401 gives a proposal with the path and parameters but NO response shape.</summary>
     [Fact]
     public async Task CredentialOnlyForASubmittedDraftsOwnDestination()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke-fresh", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var listedRig = await CredentialRigAsync(world, broker);
-        var listedDraft = await NewDraftAsync(listedRig);
+        var listedDraft = await NewDraftAsync(listedRig, scopeName: "invoke-fresh");
         await SubmitAsync(listedRig, listedDraft);
 
         var listed = await RunSampleAsync(listedRig, listedRig.ConnectionId, listedDraft, "/vendors?page=1");
@@ -219,18 +219,41 @@ public sealed class SampleRequestRunnerTests
         var otherWorld = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var otherBroker = await SecretServingBrokerProcess.StartAsync(otherWorld.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var unlistedRig = await CredentialRigAsync(otherWorld, otherBroker);
-        var unlistedDraft = await NewDraftAsync(unlistedRig); // not submitted for approval
+        await using var elsewhere = LoopbackServer.Start(RequiresKey(Key));
+        var unlistedDraft = await NewDraftAsync(unlistedRig, elsewhere.Origin + "/api/v1"); // not submitted for approval, at a destination the scope is not approved for
 
         var unlisted = await RunSampleAsync(unlistedRig, unlistedRig.ConnectionId, unlistedDraft, "/vendors?page=1");
 
         var refused = await ResultAsync(unlisted);
         Assert.Equal(("HTTP_STATUS", "HostNotAllowed"), (refused.Code, refused.Mode));
-        Assert.False(Assert.Single(unlistedRig.Server.Requests).Headers.ContainsKey("X-Api-Key"));
+        Assert.False(Assert.Single(elsewhere.Requests).Headers.ContainsKey("X-Api-Key"));
+        Assert.Empty(unlistedRig.Server.Requests);
         var proposal = JsonDocument.Parse(refused.Proposal!).RootElement;
         Assert.Equal("/vendors", proposal.GetProperty("path").GetString());
         Assert.False(proposal.TryGetProperty("responseSchema", out _));
         Assert.Empty(await RowsAsync("SELECT LeaseId FROM security.CredentialLeases WHERE ConnectionTestId = @I", ("@I", unlisted)));
         Assert.DoesNotContain(Key, string.Join("\n", await RowsAsync("SELECT * FROM connectors.ConnectionTests WHERE TestId IN (@A, @B)", ("@A", listed), ("@B", unlisted))), StringComparison.Ordinal);
+    }
+
+    /// <summary>Option 2 (owner, 2026-11-25): an UNSUBMITTED Draft at EXACTLY the destination the scope's Active revision is approved for gets the credential for its sample request (the upstream sees the key, the mode is Used, the proposal has a response shape), audited ApprovedDestination with <c>submitted</c> false.</summary>
+    [Fact]
+    public async Task UnsubmittedDraftAtAnApprovedDestination_GetsTheCredential()
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var rig = await CredentialRigAsync(world, broker);
+        var draft = await NewDraftAsync(rig); // same scope and destination as the Active revision, not submitted
+
+        var testId = await RunSampleAsync(rig, rig.ConnectionId, draft, "/vendors?page=1");
+
+        var result = await ResultAsync(testId);
+        Assert.Equal(("OK", "Used"), (result.Code, result.Mode));
+        Assert.Equal(Key, Assert.Single(rig.Server.Requests).Headers["X-Api-Key"]);
+        Assert.True(JsonDocument.Parse(result.Proposal!).RootElement.TryGetProperty("responseSchema", out _));
+        var audit = string.Join("\n", await TestAuditAsync(testId));
+        Assert.Contains("broker.probe.granted|Granted|null|Draft|ApprovedDestination|", audit, StringComparison.Ordinal);
+        Assert.Equal("false", await ProbeSubmittedFlagAsync(testId));
+        Assert.DoesNotContain(Key, string.Join("\n", await RowsAsync("SELECT * FROM connectors.ConnectionTests WHERE TestId = @I", ("@I", testId))), StringComparison.Ordinal);
     }
 }
 

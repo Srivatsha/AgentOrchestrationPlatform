@@ -161,22 +161,24 @@ public sealed class ConnectionTestCredentialTests
         Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(wrong, StringComparison.Ordinal));
     }
 
-    /// <summary>CC-F02: a DRAFT revision (no maker-checker review) is probed WITHOUT a credential: no lease is requested, the upstream sees no key, and its own 401 shows as HTTP_STATUS 401.</summary>
+    /// <summary>CC-F02: an unsubmitted DRAFT revision (no maker-checker review) at a destination the scope is NOT approved for (another server) is probed WITHOUT a credential: no lease is requested, the upstream sees no key, and its own 401 shows as HTTP_STATUS 401. (At the approved destination itself a Draft gets the credential, Option 2: see DraftCredentialedTestTests.)</summary>
     [Fact]
     public async Task DraftRevision_IsProbedWithoutACredential()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var other = LoopbackServer.Start(RequiresKey(Key));
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker, HeaderAuth);
-        // A second revision of the same connection, still a Draft (an Active revision cannot go back to Draft), with the same base URL and credential scope.
+        // A second revision of the same connection, still a Draft (an Active revision cannot go back to Draft), with the same credential scope but ANOTHER base URL (the other server).
         var draftId = Guid.NewGuid();
-        await RowsAsync("INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) SELECT @N, ConnectionId, TenantId, 2, N'Draft', BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy FROM connectors.ConnectionRevisions WHERE RevisionId = @R", ("@N", draftId), ("@R", rig.RevisionId));
+        await RowsAsync("INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) SELECT @N, ConnectionId, TenantId, 2, N'Draft', @B, ParametersJson, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy FROM connectors.ConnectionRevisions WHERE RevisionId = @R", ("@N", draftId), ("@R", rig.RevisionId), ("@B", other.Origin + "/api/v1"));
 
         var testId = await RunTestAsync(rig, draftId);
 
         Assert.Equal(("Completed", "HTTP_STATUS", "401"), await ResultAsync(testId));
-        var request = Assert.Single(rig.Server.Requests);
+        var request = Assert.Single(other.Requests);
         Assert.False(request.Headers.ContainsKey("X-Api-Key"));
+        Assert.Empty(rig.Server.Requests);
         Assert.Empty(await LeasesAsync(testId));
         Assert.DoesNotContain("broker.probe", string.Join("\n", await AuditAsync(testId)), StringComparison.Ordinal);
     }
