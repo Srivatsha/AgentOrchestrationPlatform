@@ -109,8 +109,8 @@ param(
     # The ONE API port (the Platform API: Gateway, Registry and Approvals routes). The Runner is told this address
     # (PlatformApi:BaseAddress) and the Console proxies /api to it (VITE_GATEWAY_URL), so overriding it here keeps all three in step.
     [int]$ApiPort = 5000,
-    # Where the Runner expects the Credential Broker (AgentRunner.Worker's CredentialBrokerBaseAddress
-    # default) - keep in step with that setting if you change it.
+    # The Credential Broker port; the Runner is told it (--CredentialBrokerBaseAddress), so a side-port run never
+    # reaches the owner's Broker on 8443.
     [int]$CredentialBrokerPort = 8443,
 
     # Optional (side-port / worktree runs): pin the Console (Vite) to this port with --strictPort (it fails instead of
@@ -162,7 +162,8 @@ function Close-TrackedWindows {
     # port-cleanup step below) is not a process id and must not be passed to Stop-Process.
     # Legacy labels (Gateway, Registry, RegistryWorker, Approvals) stay so a state file written by an older version of this script is still cleaned up.
     foreach ($label in @('PlatformApi', 'Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals', 'CredentialBroker')) {
-        $windowPid = $tracked.$label
+        # Strict mode: a label this state file never recorded is skipped, not an error.
+        $windowPid = if ($tracked.PSObject.Properties[$label]) { $tracked.$label } else { $null }
         if (-not $windowPid) {
             continue
         }
@@ -421,7 +422,7 @@ Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP 
 # The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
 # reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --ServiceAuth:DevKeyDirectory='$keyDir'"
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --CredentialBrokerBaseAddress=http://localhost:$CredentialBrokerPort --ServiceAuth:DevKeyDirectory='$keyDir'"
 
 Write-Step "Waiting for the Runner to provide its service public key ($publicKeyPath)"
 # The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start
