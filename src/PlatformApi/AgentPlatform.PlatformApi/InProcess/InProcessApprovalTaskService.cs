@@ -98,7 +98,7 @@ public sealed class InProcessApprovalTaskService : GatewayPort.IApprovalTaskServ
     public async Task<IReadOnlyList<Guid>> ListVisibleTaskIdsAsync(GatewayPort.ApprovalListState state, int limit, CancellationToken cancellationToken = default)
     {
         var userId = new HitlIds.UserId(RequireUser());
-        if (state == GatewayPort.ApprovalListState.Pending)
+        if (state is GatewayPort.ApprovalListState.Pending or GatewayPort.ApprovalListState.PendingTeam)
         {
             var pending = await _query.GetPendingForAssigneeAsync(userId).ConfigureAwait(false);
             return pending.Select(p => p.ApprovalTaskId.Value).ToList();
@@ -119,6 +119,12 @@ public sealed class InProcessApprovalTaskService : GatewayPort.IApprovalTaskServ
     public async Task<GatewayPort.ApprovalTaskIdPage> ListVisibleTaskIdsPageAsync(GatewayPort.ApprovalListState state, int page, int pageSize, CancellationToken cancellationToken = default)
     {
         var userId = new HitlIds.UserId(RequireUser());
+        if (state == GatewayPort.ApprovalListState.PendingTeam)
+        {
+            var team = await _query.GetPendingTeamPageAsync(userId, page, pageSize).ConfigureAwait(false);
+            return new GatewayPort.ApprovalTaskIdPage(team.Items.Select(p => p.ApprovalTaskId.Value).ToList(), team.TotalCount);
+        }
+
         if (state == GatewayPort.ApprovalListState.Pending)
         {
             var pending = await _query.GetPendingForAssigneePageAsync(userId, page, pageSize).ConfigureAwait(false);

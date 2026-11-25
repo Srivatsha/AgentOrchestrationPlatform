@@ -60,6 +60,7 @@ public sealed class ApprovalsController : ControllerBase
 
     /// <summary>Lists approval tasks the caller may see.</summary>
     /// <param name="state"><c>pending</c> (default) or <c>resolved</c> (tasks already closed: decided, or cancelled with their run).</param>
+    /// <param name="scope"><c>mine</c> (default: tasks the caller may resolve) or <c>team</c> (pending only: also every pending task of a workflow in a project the caller can reach, whoever it is assigned to; the caller's own tasks stay included).</param>
     /// <param name="limit">Obsolete: accepted for old callers, ignored; use <paramref name="page"/> and <paramref name="pageSize"/>.</param>
     /// <param name="page">1-based page (default 1).</param>
     /// <param name="pageSize">Rows per page, 1 to 100 (default 25).</param>
@@ -72,8 +73,22 @@ public sealed class ApprovalsController : ControllerBase
     /// </remarks>
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicyNames.CanResolveApproval)]
-    public async Task<IActionResult> List([FromQuery] string? state, [FromQuery] int limit = 50, [FromQuery] int? page = null, [FromQuery] int? pageSize = null, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> List([FromQuery] string? state, [FromQuery] int limit = 50, [FromQuery] int? page = null, [FromQuery] int? pageSize = null, CancellationToken cancellationToken = default, [FromQuery] string? scope = null)
     {
+        var teamScope = false;
+        switch (scope?.ToLowerInvariant())
+        {
+            case null:
+            case "":
+            case "mine":
+                break;
+            case "team":
+                teamScope = true;
+                break;
+            default:
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The scope filter must be 'mine' or 'team'.");
+        }
+
         ApprovalListState listState;
         switch (state?.ToLowerInvariant())
         {
@@ -88,6 +103,16 @@ public sealed class ApprovalsController : ControllerBase
                 break;
             default:
                 return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The state filter must be 'pending' or 'resolved'.");
+        }
+
+        if (teamScope)
+        {
+            if (listState != ApprovalListState.Pending)
+            {
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The 'team' scope applies to pending approvals only.");
+            }
+
+            listState = ApprovalListState.PendingTeam;
         }
 
         try

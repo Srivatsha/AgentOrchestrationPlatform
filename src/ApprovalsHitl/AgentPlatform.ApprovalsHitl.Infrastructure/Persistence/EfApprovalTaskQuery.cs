@@ -198,6 +198,52 @@ public sealed class EfApprovalTaskQuery : IApprovalTaskQuery
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
+    /// 1. Resolve the caller's project scope, administrator status and the assignee-rule strings that name them (as the pending page does).
+    /// 2. Build ONE query: Pending, in the tenant (RunHistory join), inside the project scope, and either assignable to the caller
+    ///    (administrator, or a rule that names them) or belonging to a workflow whose project is non-null and reachable by the caller.
+    ///    Tasks of unreachable projects are already excluded by the scope; project-less tasks need the assignee match.
+    /// 3. Count it, then take the page with ORDER BY CreatedAt DESC, id and Skip/Take (OFFSET/FETCH).
+    /// </remarks>
+    public async Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingTeamPageAsync(UserId userId, int page, int pageSize)
+    {
+        var tenantId = _db.TenantContextAccessor.Current.Value;
+        var pendingCode = ApprovalTaskStatus.Pending.ToCode();
+        var scope = await _projectAccess.GetScopeAsync(tenantId, userId.Value, CancellationToken.None).ConfigureAwait(false);
+        var isOverride = await HoldsOverrideRoleAsync(tenantId, userId).ConfigureAwait(false);
+        var rules = isOverride ? new List<string>() : await RuleKeysAsync(tenantId, userId).ConfigureAwait(false);
+        var unrestricted = scope.Unrestricted;
+        var allowed = scope.ProjectIds.ToList();
+
+        var query = InScope(_db.ApprovalTasks, scope)
+            .Where(t => t.Status == pendingCode && _db.RunHistory.Any(rh => rh.RunId == t.RunId));
+        if (!isOverride)
+        {
+            query = query.Where(t => rules.Contains(t.AssigneeRule)
+                || _db.RunHistory.Any(rh => rh.RunId == t.RunId
+                    && _db.WorkflowVersions.Any(v => v.WorkflowVersionId == rh.WorkflowVersionId
+                        && _db.WorkflowDefinitions.Any(d => d.WorkflowId == v.WorkflowId
+                            && d.ProjectId != null && (unrestricted || allowed.Contains(d.ProjectId.Value))))));
+        }
+
+        var (skip, take) = Window(page, pageSize);
+        var total = await query.CountAsync().ConfigureAwait(false);
+        var records = await query
+            .OrderByDescending(t => t.CreatedAt)
+            .ThenBy(t => t.ApprovalTaskId)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        var items = records
+            .Select(r => new ApprovalTaskSummary(new ApprovalTaskId(r.ApprovalTaskId), new RunId(r.RunId), r.NodeId, r.SlaDeadline, r.CreatedAt))
+            .ToList();
+        return new ApprovalTaskPage<ApprovalTaskSummary>(items, total);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
     /// 1. Resolve the caller's project scope, administrator status and assignee-rule strings (as the pending page does).
     /// 2. Build ONE query: not Pending, in the tenant (RunHistory join), inside the project scope, and (unless
     ///    administrator) resolved by the caller or assigned to a rule that names them.

@@ -63,6 +63,17 @@ public interface IApprovalTaskQuery
     Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingForAssigneePageAsync(UserId userId, int page, int pageSize);
 
     /// <summary>
+    /// One page of the "team" pending list: the Pending tasks <see cref="GetPendingForAssigneePageAsync"/> would list, plus every
+    /// Pending task whose workflow belongs to a project the caller can reach (whoever it is assigned to). A task whose workflow has
+    /// no project is shown only when the caller could resolve it. Cut inside the database query like the other pages.
+    /// </summary>
+    /// <param name="userId">The caller.</param>
+    /// <param name="page">The 1-based page (already normalised).</param>
+    /// <param name="pageSize">Rows per page (already normalised to 1..100).</param>
+    /// <returns>The page, newest-created first (task id as the tiebreaker), and the total in the team view.</returns>
+    Task<ApprovalTaskPage<ApprovalTaskSummary>> GetPendingTeamPageAsync(UserId userId, int page, int pageSize);
+
+    /// <summary>
     /// One page of the closed tasks <see cref="GetClosedVisibleToAsync"/> would list, without its window limit: the
     /// visibility rules are part of the query, then the count and the OFFSET/FETCH page are taken over the same rows.
     /// </summary>
