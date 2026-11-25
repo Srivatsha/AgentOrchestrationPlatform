@@ -7,6 +7,9 @@
  */
 import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, Paged } from './types';
 
+/** Which pending list to read: the caller's own tasks, or the whole team's. */
+export type ApprovalScope = 'mine' | 'team';
+
 /** Contract for resolving Human-in-the-Loop tasks raised by a paused run. */
 export interface IApprovalClient {
   /**
@@ -20,9 +23,10 @@ export interface IApprovalClient {
    * Lists ONE page of the pending tasks the caller may resolve (the server pages the list; nothing else is loaded).
    * @param page The 1-based page.
    * @param pageSize Rows per page (25, 50 or 100).
+   * @param scope `mine` (default: what the caller may resolve) or `team` (pending tasks of every workflow in projects the caller can reach, plus the caller's own; the server allows it only for pending).
    * @returns The page's tasks and the total the caller may see.
    */
-  listPendingTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>>;
+  listPendingTasksPage(page: number, pageSize: number, scope?: ApprovalScope): Promise<Paged<ApprovalTask>>;
 
   /**
    * Resolves a pending approval, which raises the external event the paused Durable Task

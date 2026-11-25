@@ -10,7 +10,7 @@
 import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
 import { ApiError } from './errors';
 import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, ApprovalTaskStatus, Paged } from './types';
-import type { IApprovalClient } from './IApprovalClient';
+import type { ApprovalScope, IApprovalClient } from './IApprovalClient';
 
 /** Wire shape of one task: the Gateway's `ApprovalTaskHttpResponse`. */
 export interface ApprovalTaskHttpResponse {
@@ -115,10 +115,11 @@ export class HttpApprovalClient implements IApprovalClient {
 
   /**
    * @inheritdoc
-   * @remarks Steps: GET one page of `/api/v1/approvals?state=pending` and map its rows.
+   * @remarks Steps: GET one page of `/api/v1/approvals?state=pending` (adding `&scope=team` for the team list; the default `mine` sends nothing extra) and map its rows.
    */
-  async listPendingTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
-    const result = await fetchPage<ApprovalTaskHttpResponse>('/api/v1/approvals?state=pending', page, pageSize);
+  async listPendingTasksPage(page: number, pageSize: number, scope: ApprovalScope = 'mine'): Promise<Paged<ApprovalTask>> {
+    const path = scope === 'team' ? '/api/v1/approvals?state=pending&scope=team' : '/api/v1/approvals?state=pending';
+    const result = await fetchPage<ApprovalTaskHttpResponse>(path, page, pageSize);
     return { items: result.items.map(mapApprovalTask), totalCount: result.totalCount };
   }
 

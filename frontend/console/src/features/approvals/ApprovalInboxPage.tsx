@@ -7,8 +7,8 @@
  * Every failure is shown honestly and by kind (no permission, already handled, gone, other); whether a
  * person may decide is the server's call, the page never guesses it.
  *
- * Updated 2026-11-25 (polish part 3): the tabs sit in the header band; the first is "Waiting for me" (was Pending). A "Team" tab is not offered: the
- * Gateway has no assignee scope on GET /api/v1/approvals (only state=pending|resolved).
+ * Updated 2026-11-25 (polish part 3): the tabs sit in the header band; the first is "Waiting for me" (was Pending). Updated 2026-11-25 (polish final): a "Team" tab (`?view=team`) lists the pending tasks of every workflow in projects the
+ * caller can reach (`scope=team`). Rows the caller cannot decide are read-only with the note "Assigned to someone else".
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Tabs (still `?view=`).
  * Updated 2026-11-08 (build-console-design-system review): Tabs are controlled so the URL matches the old behaviour: Pending clears all params, Resolved sets only ?view=resolved.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/approvals`).
@@ -18,13 +18,14 @@ import { Button, PageHeader, Tabs, Toolbar } from '@/shared/ui';
 import { ApprovalTaskList } from './ApprovalTaskList';
 import { ApprovalResolvedList } from './ApprovalResolvedList';
 import { useApprovalTasks } from './hooks/useApprovalTasks';
+import { useTeamApprovals } from './hooks/useTeamApprovals';
 import { useResolvedApprovals } from './hooks/useResolvedApprovals';
 import { useResolveApproval } from './hooks/useResolveApproval';
 import { useAuth } from '@/features/auth/AuthContext';
 import type { ApiError } from '@/shared/api/errors';
 
-/** The two views the inbox offers. */
-type InboxView = 'pending' | 'resolved';
+/** The views the inbox offers. */
+type InboxView = 'pending' | 'team' | 'resolved';
 
 /**
  * Words a failed list load.
@@ -40,22 +41,24 @@ function listErrorText(error: ApiError): string {
  * @returns The page element with explicit loading, empty, error and permission-denied states.
  * @remarks
  * Steps:
- * 1. Read the active view from `?view=`; anything other than "resolved" means pending. The shared `Tabs` is controlled by it, and
- *    choosing Pending clears every parameter while Resolved sets only `?view=resolved` (replacing history entries).
+ * 1. Read the active view from `?view=` (`resolved`, `team`; anything else means pending). The shared `Tabs` is controlled by it, and
+ *    choosing Pending clears every parameter while Resolved and Team set only `?view=resolved` / `?view=team` (replacing history entries).
  * 2. Load only the active view's list (pending on mount, resolved when its tab is opened).
  * 3. After a decision is recorded or found already recorded, reload the pending list.
  */
 export function ApprovalInboxPage() {
   const { session } = useAuth();
   const [params, setParams] = useSearchParams();
-  const view: InboxView = params.get('view') === 'resolved' ? 'resolved' : 'pending';
+  const viewParam = params.get('view');
+  const view: InboxView = viewParam === 'resolved' ? 'resolved' : viewParam === 'team' ? 'team' : 'pending';
 
   // The Gateway scopes the pending list to the caller; the id is only the spec's call shape.
   const pending = useApprovalTasks(session && view === 'pending' ? session.userId : null);
   const resolved = useResolvedApprovals(Boolean(session) && view === 'resolved');
+  const team = useTeamApprovals(Boolean(session) && view === 'team');
   const { resolve, outcomes } = useResolveApproval(pending.setTasks);
 
-  const active = view === 'pending' ? pending : resolved;
+  const active = view === 'pending' ? pending : view === 'team' ? team : resolved;
 
   /** Switches view by rewriting `?view=`, replacing the history entry so Back leaves the inbox. */
   function selectView(next: InboxView) {
@@ -80,6 +83,7 @@ export function ApprovalInboxPage() {
             onChange={(id) => selectView(id as InboxView)}
             tabs={[
               { id: 'pending', label: 'Waiting for me' },
+              { id: 'team', label: 'Team' },
               { id: 'resolved', label: 'Decided' },
             ]}
           />
@@ -96,6 +100,8 @@ export function ApprovalInboxPage() {
         <div className="table-card">
           {view === 'pending' ? (
             <ApprovalTaskList tasks={pending.tasks} paging={pending.paging} outcomes={outcomes} onResolve={resolve} onDecided={pending.refresh} />
+          ) : view === 'team' ? (
+            <ApprovalTaskList tasks={team.tasks} paging={team.paging} outcomes={outcomes} onResolve={resolve} onDecided={team.refresh} teamMode={{ mineIds: team.mineIds }} />
           ) : (
             <ApprovalResolvedList tasks={resolved.tasks} paging={resolved.paging} />
           )}

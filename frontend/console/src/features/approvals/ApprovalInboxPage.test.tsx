@@ -297,3 +297,39 @@ describe('ApprovalInboxPage resolve permission', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('ApprovalInboxPage team view', () => {
+  const mine = makeApprovalTask({ taskId: 'mine-1', nodeName: 'My step' });
+  const theirs = makeApprovalTask({ taskId: 'other-1', nodeName: 'Their step', assignee: 'Sam Rivera', assigneeKind: 'user' });
+
+  it('has the three tabs and asks the server for the team scope', async () => {
+    const client = fakeWith([mine], undefined, { team: [mine, theirs] });
+    renderInbox(client, '/approvals?view=team');
+    expect((await screen.findAllByRole('tab')).map((t) => t.textContent)).toEqual(['Waiting for me', 'Team', 'Decided']);
+    await screen.findByText('Their step');
+    expect(client.pageCalls).toContainEqual({ list: 'team', page: 1, pageSize: expect.any(Number) });
+  });
+
+  it('lets the caller review their own task and shows the others read-only with a plain note', async () => {
+    renderInbox(fakeWith([mine], undefined, { team: [mine, theirs] }), '/approvals?view=team');
+    expect(await screen.findByTestId('someone-else-other-1')).toHaveTextContent('Assigned to someone else');
+    expect(screen.getByRole('button', { name: 'Review approval: My step' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Review approval: Their step' })).toBeNull();
+    expect(within(screen.getByTestId('approval-row-other-1')).getByText('Sam Rivera')).toBeInTheDocument();
+  });
+
+  it('writes only ?view=team when the Team tab is chosen', async () => {
+    render(
+      <AuthContextTestHarness session={SESSION} permissions={[PERMISSIONS.approvalsResolve]}>
+        <ClientProvider clients={{ approvalClient: fakeWith([mine]) }}>
+          <MemoryRouter initialEntries={['/approvals']}>
+            <ApprovalInboxPage />
+            <SearchProbe />
+          </MemoryRouter>
+        </ClientProvider>
+      </AuthContextTestHarness>,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: 'Team' }));
+    expect(screen.getByTestId('search').textContent).toBe('?view=team');
+  });
+});
