@@ -129,6 +129,7 @@ Three executables, one per trust zone (since the Platform API consolidation, `bu
   - creating a task takes 5–10 s when no mail server is reachable, close to the Runner's 15 s timeout;
   - a task left pending on a cancelled run still accepts a late resolve, but nothing executes;
   - none beyond the two above; run data is redacted since `2f15809`.
+- **SLA sweep (small fixes 1, branch `feat/small-fixes-1`):** `EfApprovalTaskStore.GetBreachedUnescalatedPendingTasksAsync` maps rows one by one; a pending row that cannot be read (for example an assignee rule that does not parse, such as `any`) is skipped and logged once per process as a warning with its task id and exception type only ("SLA sweep skipped approval task ..."), and the other breached tasks are still escalated. The skipped row is not escalated until it is fixed or cancelled.
 
 ### Web API Gateway
 - **Runs:** `/api/v1/runs` covers start, the list (with status, workflow, project and date filters, plus `nextCursor`), get, timeline, `cancel` and `rerun`. Rerun uses the currently promoted version and is refused (409) for a deleted workflow.
@@ -488,6 +489,8 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
 - **Tools over a SQL Server connection (revision cycle 2):** `SqlToolCatalogStore` now validates a pinned definition version with the engine-aware validator and the registered engines (`IRegisteredEngineSource`, read before the transaction), so `POST /api/v1/connections/{id}/draft-tools` and normal tool authoring work over an approved SQL Server connection. A Relational pin is stored like every definition-backed tool (connector `HttpApi`, operation `definition`; the Runner dispatches by the pinned version's engine); the input schema is derived from the declaration (`RelationalToolSchemaDeriver`: approved query parameters, the fixed read-table argument set with declared columns, none for describe-schema); fixed parameters are refused for Relational tools (`FIXED_PARAMETERS_INVALID`); the tool is published by a second person as usual.
 
 ### Email intake (since `81405543`, chunk `build-email-intake`)
+
+**Demo lab IMAPS (small fixes 1, branch `feat/small-fixes-1`).** The lab now offers IMAP over TLS on `127.0.0.1:6628` through `demo-lab/imaps-proxy` (smtp4dev has no IMAPS; the proxy terminates TLS with a lab certificate in `demo-lab/.local/imaps` and relays to plaintext 6626 on loopback; Development only). `scripts/demo-lab-up.ps1` starts it and prints the pin for `EmailIntake:Development:PinnedSpkiSha256`; the Runner's `appsettings.Development.json` allows port 6628. No production setting changed.
 
 **What it is.** A mailbox connection plus an intake. The Runner polls one folder and stores each message's allowed attachments in the artifact store. The Platform API then turns each stored message into a queue item or a workflow run, exactly once.
 - Threat model: `docs/architecture/threat-models/email-intake.md`, controls EI-C01 to EI-C49. The owner questions Q1 to Q7 are recorded there as Architect decisions, pending the owner.

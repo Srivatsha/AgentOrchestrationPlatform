@@ -1,0 +1,310 @@
+<#
+.SYNOPSIS
+    Removes test-generated data and leftover private test schemas from AgentPlatformOwnerTest. DEVELOPMENT ONLY. Dry run unless -Apply is given.
+.DESCRIPTION
+    File: dev-cleanup-test-data.ps1. Integration tests on the shared AgentPlatformOwnerTest database create a tenant per test and never remove it, and some
+    create private schemas (cf<10 hex>, rs<10 hex>, dtt<12 hex>) that they cannot always drop. This script cleans both up.
+
+    Safety (all checked before anything is read or written):
+      - The database must be exactly AgentPlatformOwnerTest and the server must be local ('.', 'localhost', '(local)', 127.0.0.1, or the machine name,
+        with or without an instance name). Any other database or server is refused. AgentPlatformDev is never touched. Windows authentication only.
+      - The two dev seed tenants (ids 11111111-1111-1111-1111-...) and everything in them are always kept.
+      - Tenants younger than -MinAgeMinutes (default 60) are kept, so a test run in progress on the same database is not cut under.
+        Do not run -Apply while another suite is running against OwnerTest.
+      - It never creates or drops a database, and never alters a constraint or turns one off.
+
+    What it removes, in dependency order, in batches (-BatchSize rows per statement, default 2000):
+      1. Rows of every table that carries a TenantId column, and of every table that reaches such a table through foreign keys (children such as approval
+         tasks, queue items, run inputs, workflow versions, mailbox messages), for each doomed tenant. The order comes from the live foreign-key graph, children
+         first. Foreign keys that form a cycle (connections, connection revisions, connector definitions; run parent; comment parent) are broken by setting their
+         nullable columns to NULL on the doomed rows first.
+      2. The doomed tenants themselves (tenancy.Tenants), after their memberships (tenancy.TenantUsers, role grants).
+      3. Users who were members only of doomed tenants and are no longer referenced by any foreign key (tenancy.Users). A user still referenced by kept data stays.
+      4. Leftover private test schemas (cf<10 hex>, rs<10 hex>, dtt<12 hex>) with their tables, views, procedures, functions, types and constraints.
+         The fixed-name test schemas (dtapprapitests, dtgwtests, dtpapitests) and the shared dt schema are tests' working schemas and are left alone.
+
+    What it leaves alone, on purpose: audit.AuditEvents and audit.AuditPurgeAnchors. The audit trail is append-only and hash-chained, the application roles are denied
+    UPDATE and DELETE on it, and removing rows would break the chain; its TenantId column has no foreign key, so rows of deleted tenants simply stay. Also left: reference
+    and catalogue tables (ref.*, tenancy.Roles/Permissions, service accounts), and registry.AllowedCredentialScopes (no tenant column and no foreign key to one).
+
+    Dry run (default) prints, per table, how many rows would be deleted, and which schemas would be dropped. -Apply performs the deletes.
+.PARAMETER Server
+    SQL Server instance. Default '.\SRI'. Must be local.
+.PARAMETER Database
+    Must be AgentPlatformOwnerTest (the default). Any other value is refused.
+.PARAMETER Apply
+    Actually delete. Without it nothing is changed.
+.PARAMETER BatchSize
+    Rows per DELETE statement (default 2000).
+.PARAMETER MinAgeMinutes
+    Keep tenants (and schemas) created less than this many minutes ago (default 60).
+.EXAMPLE
+    scripts\dev-cleanup-test-data.ps1
+.EXAMPLE
+    scripts\dev-cleanup-test-data.ps1 -Apply
+#>
+[CmdletBinding()]
+param(
+    [string]$Server = '.\SRI',
+    [string]$Database = 'AgentPlatformOwnerTest',
+    [switch]$Apply,
+    [ValidateRange(100, 20000)][int]$BatchSize = 2000,
+    [ValidateRange(0, 100000)][int]$MinAgeMinutes = 60
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+
+# Refuses any database but AgentPlatformOwnerTest and any non-local server.
+# Steps: exact name match on the database; take the host part of the server (before a backslash or comma); compare it with the local names.
+function Assert-Target {
+    param([string]$Server, [string]$Database)
+    if ($Database -cne 'AgentPlatformOwnerTest') { throw "Refused: this script only cleans AgentPlatformOwnerTest (asked for '$Database')." }
+    $hostPart = ($Server -split '[\\,]')[0].Trim().ToLowerInvariant()
+    $local = @('.', 'localhost', '(local)', '127.0.0.1', [Environment]::MachineName.ToLowerInvariant())
+    if ($local -notcontains $hostPart) { throw "Refused: server '$Server' is not the local machine." }
+}
+
+# Runs a statement that returns no rows and returns the number of rows affected.
+function Invoke-Sql {
+    param([System.Data.SqlClient.SqlConnection]$Conn, [string]$Sql)
+    # A deadlock with a concurrent test run (error 1205) is retried up to 5 times; anything else is thrown.
+    for ($try = 1; $true; $try++) {
+        try {
+            $cmd = $Conn.CreateCommand(); $cmd.CommandText = $Sql; $cmd.CommandTimeout = 900
+            return $cmd.ExecuteNonQuery()
+        } catch {
+            $inner = $_.Exception; while ($null -ne $inner.InnerException) { $inner = $inner.InnerException }
+            if ($try -ge 5 -or -not ($inner -is [System.Data.SqlClient.SqlException]) -or $inner.Number -ne 1205) { throw }
+        }
+    }
+}
+
+# Runs a query and returns its rows as an array of hashtables.
+function Get-Rows {
+    param([System.Data.SqlClient.SqlConnection]$Conn, [string]$Sql)
+    $cmd = $Conn.CreateCommand(); $cmd.CommandText = $Sql; $cmd.CommandTimeout = 900
+    $r = $cmd.ExecuteReader(); $rows = @()
+    try {
+        while ($r.Read()) {
+            $h = @{}
+            for ($i = 0; $i -lt $r.FieldCount; $i++) { $h[$r.GetName($i)] = $(if ($r.IsDBNull($i)) { $null } else { $r.GetValue($i) }) }
+            $rows += , $h
+        }
+    } finally { $r.Dispose() }
+    return , $rows
+}
+
+# Returns one scalar.
+function Get-Scalar {
+    param([System.Data.SqlClient.SqlConnection]$Conn, [string]$Sql)
+    $cmd = $Conn.CreateCommand(); $cmd.CommandText = $Sql; $cmd.CommandTimeout = 900
+    return $cmd.ExecuteScalar()
+}
+
+# Deletes (or NULLs) in batches until no row is left to change; returns the total.
+# Steps: run the batch statement repeatedly; stop when it affects 0 rows.
+function Invoke-Batched {
+    param([System.Data.SqlClient.SqlConnection]$Conn, [string]$Sql)
+    $total = 0
+    while ($true) {
+        $n = Invoke-Sql $Conn $Sql
+        if ($n -le 0) { break }
+        $total += $n
+    }
+    return $total
+}
+
+Assert-Target $Server $Database
+$connString = "Server=$Server;Database=$Database;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=60;Application Name=dev-cleanup-test-data"
+$conn = New-Object System.Data.SqlClient.SqlConnection($connString)
+$conn.Open()
+try {
+    $actualDb = [string](Get-Scalar $conn 'SELECT DB_NAME()')
+    if ($actualDb -cne 'AgentPlatformOwnerTest') { throw "Refused: connected database is '$actualDb'." }
+    $mode = if ($Apply) { 'APPLY (deleting)' } else { 'DRY RUN (nothing is changed; use -Apply to delete)' }
+    Write-Host "dev-cleanup-test-data: $Server / $actualDb : $mode"
+    # A dry run only reads, and must neither block nor deadlock with a test run on the same database.
+    if (-not $Apply) { Invoke-Sql $conn 'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED' | Out-Null }
+
+    # --- 1. Doomed tenants and users ------------------------------------------------------------------------------------------------
+    # Steps: every tenant except the seed ones and the recent ones; users whose every membership is in a doomed tenant (taken now, before memberships go).
+    Invoke-Sql $conn "CREATE TABLE #DoomedTenants (TenantId uniqueidentifier NOT NULL PRIMARY KEY);
+        INSERT #DoomedTenants SELECT TenantId FROM tenancy.Tenants
+          WHERE TenantId NOT LIKE '11111111-1111-1111-1111-%' AND CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME());
+        CREATE TABLE #DoomedUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);
+        INSERT #DoomedUsers SELECT DISTINCT tu.UserId FROM tenancy.TenantUsers tu JOIN #DoomedTenants d ON d.TenantId = tu.TenantId
+          WHERE NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = tu.UserId AND k.TenantId NOT IN (SELECT TenantId FROM #DoomedTenants));" | Out-Null
+    $tenantCount = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM #DoomedTenants')
+    $userCount = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM #DoomedUsers')
+    $keptTenants = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM tenancy.Tenants') - $tenantCount
+    Write-Host "tenants to delete: $tenantCount (keeping ${keptTenants}: the seed tenants and tenants younger than $MinAgeMinutes minutes); users only in those tenants: $userCount"
+
+    # --- 2. Foreign-key graph -------------------------------------------------------------------------------------------------------
+    $tables = @{}
+    foreach ($r in (Get-Rows $conn "SELECT s.name + '.' + t.name AS Name, s.name AS Sch, t.name AS Tbl, CASE WHEN EXISTS (SELECT 1 FROM sys.columns c WHERE c.object_id = t.object_id AND c.name = 'TenantId') THEN 1 ELSE 0 END AS HasTenant FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id")) {
+        $tables[$r.Name] = @{ Name = $r.Name; Sch = $r.Sch; Tbl = $r.Tbl; HasTenant = ($r.HasTenant -eq 1) }
+    }
+    $fks = @{}
+    foreach ($r in (Get-Rows $conn "SELECT fk.object_id AS FkId, OBJECT_SCHEMA_NAME(fk.parent_object_id) + '.' + OBJECT_NAME(fk.parent_object_id) AS Child, OBJECT_SCHEMA_NAME(fk.referenced_object_id) + '.' + OBJECT_NAME(fk.referenced_object_id) AS Parent, pc.name AS ChildCol, rc.name AS ParentCol, pc.is_nullable AS Nullable FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id ORDER BY fk.object_id, fkc.constraint_column_id")) {
+        $k = [string]$r.FkId
+        if (-not $fks.ContainsKey($k)) { $fks[$k] = @{ Child = $r.Child; Parent = $r.Parent; Cols = @() } }
+        $fks[$k].Cols += , @($r.ChildCol, $r.ParentCol, [bool]$r.Nullable)
+    }
+
+    # Scope: tables with TenantId (audit excluded), plus tables that reach a scope table through a foreign key (children first found, repeated to a fixed point).
+    $excluded = @('audit.AuditEvents', 'audit.AuditPurgeAnchors', 'tenancy.Tenants')
+    $scope = @{}
+    foreach ($t in $tables.Values) { if ($t.HasTenant -and ($excluded -notcontains $t.Name)) { $scope[$t.Name] = $true } }
+    do {
+        $added = $false
+        foreach ($f in $fks.Values) {
+            if ($scope.ContainsKey($f.Parent) -and -not $scope.ContainsKey($f.Child) -and ($excluded -notcontains $f.Child)) { $scope[$f.Child] = $true; $added = $true }
+        }
+    } while ($added)
+
+    # Reachability (for cycle detection) over scope tables: child -> parent.
+    $reach = @{}
+    foreach ($n in $scope.Keys) { $reach[$n] = @{} }
+    foreach ($f in $fks.Values) { if ($scope.ContainsKey($f.Child) -and $scope.ContainsKey($f.Parent)) { $reach[$f.Child][$f.Parent] = $true } }
+    $names = @($scope.Keys)
+    foreach ($m in $names) { foreach ($a in $names) { if ($reach[$a].ContainsKey($m)) { foreach ($b in $names) { if ($reach[$m].ContainsKey($b)) { $reach[$a][$b] = $true } } } } }
+
+    # Cyclic edges are those whose parent can reach the child again (or a self reference). Their nullable columns are NULLed first.
+    $nullSteps = @(); $liveEdges = @()
+    foreach ($f in $fks.Values) {
+        if (-not ($scope.ContainsKey($f.Child) -and $scope.ContainsKey($f.Parent))) { continue }
+        $cyclic = ($f.Child -eq $f.Parent) -or ($reach[$f.Parent].ContainsKey($f.Child))
+        $nullable = @($f.Cols | Where-Object { $_[2] } | ForEach-Object { $_[0] })
+        if ($cyclic -and $nullable.Count -gt 0) { $nullSteps += , @($f.Child, $nullable) }
+        else { $liveEdges += , @($f.Child, $f.Parent) }
+    }
+
+    # Order: a table is deleted after every table that references it (Kahn over the remaining edges, children first). Leftovers (a hard cycle) go last and are retried.
+    $pending = @{}; foreach ($n in $names) { $pending[$n] = 0 }
+    foreach ($e in $liveEdges) { if ($e[0] -ne $e[1]) { $pending[$e[1]]++ } }
+    $order = New-Object System.Collections.ArrayList
+    $remaining = @{}; foreach ($n in $names) { $remaining[$n] = $true }
+    while ($remaining.Count -gt 0) {
+        $ready = @($remaining.Keys | Where-Object { $pending[$_] -eq 0 } | Sort-Object)
+        if ($ready.Count -eq 0) { $ready = @($remaining.Keys | Sort-Object); Write-Host "note: unresolved foreign-key cycle among: $($ready -join ', '); they are retried" }
+        foreach ($n in $ready) {
+            [void]$order.Add($n); $remaining.Remove($n)
+            foreach ($e in $liveEdges) { if ($e[0] -eq $n -and $e[0] -ne $e[1] -and $remaining.ContainsKey($e[1])) { $pending[$e[1]]-- } }
+        }
+    }
+
+    # Row selector for a table: rows that belong to a doomed tenant, directly (TenantId) or through the first foreign key to a scope table.
+    # Steps: a table with TenantId tests it against #DoomedTenants; otherwise EXISTS over the parent with the same selector, one alias deeper.
+    $script:aliasSeq = 0
+    function Get-Selector {
+        param([string]$Table, [string]$Alias, [int]$Depth)
+        if ($tables[$Table].HasTenant) { return "$Alias.TenantId IN (SELECT TenantId FROM #DoomedTenants)" }
+        if ($Depth -gt 8) { throw "Foreign-key chain too deep at $Table." }
+        $fk = $fks.Values | Where-Object { $_.Child -eq $Table -and $scope.ContainsKey($_.Parent) -and $_.Parent -ne $Table } | Sort-Object { -[int]$tables[$_.Parent].HasTenant } | Select-Object -First 1
+        if ($null -eq $fk) { throw "No route from $Table to a tenant." }
+        $script:aliasSeq++; $pa = "p$($script:aliasSeq)"
+        $join = ($fk.Cols | ForEach-Object { "$pa.[$($_[1])] = $Alias.[$($_[0])]" }) -join ' AND '
+        return "EXISTS (SELECT 1 FROM [$($tables[$fk.Parent].Sch)].[$($tables[$fk.Parent].Tbl)] $pa WHERE $join AND $(Get-Selector $fk.Parent $pa ($Depth + 1)))"
+    }
+    $sel = @{}
+    foreach ($n in $order) { $sel[$n] = Get-Selector $n 'x' 0 }
+
+    # --- 3. Counts (dry run) or deletes (apply) --------------------------------------------------------------------------------------
+    $report = @()
+    if ($tenantCount -gt 0) {
+        if ($Apply) {
+            foreach ($s in $nullSteps) {
+                $t = $tables[$s[0]]; $set = ($s[1] | ForEach-Object { "x.[$_] = NULL" }) -join ', '
+                $any = ($s[1] | ForEach-Object { "x.[$_] IS NOT NULL" }) -join ' OR '
+                $n = Invoke-Batched $conn "UPDATE TOP ($BatchSize) x SET $set FROM [$($t.Sch)].[$($t.Tbl)] x WHERE ($any) AND $($sel[$s[0]]);"
+                if ($n -gt 0) { Write-Host ("  broke cycle: {0} ({1} rows, columns {2})" -f $s[0], $n, ($s[1] -join ',')) }
+            }
+        }
+        $failed = @()
+        foreach ($n in $order) {
+            $t = $tables[$n]
+            if (-not $Apply) {
+                $c = [long](Get-Scalar $conn "SELECT COUNT_BIG(*) FROM [$($t.Sch)].[$($t.Tbl)] x WHERE $($sel[$n]);")
+                if ($c -gt 0) { $report += [pscustomobject]@{ Table = $n; Rows = $c } }
+            } else {
+                try {
+                    $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) x FROM [$($t.Sch)].[$($t.Tbl)] x WHERE $($sel[$n]);"
+                    if ($c -gt 0) { $report += [pscustomobject]@{ Table = $n; Rows = $c } }
+                } catch { $failed += $n }
+            }
+        }
+        foreach ($n in $failed) {
+            $t = $tables[$n]
+            try {
+                $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) x FROM [$($t.Sch)].[$($t.Tbl)] x WHERE $($sel[$n]);"
+                $report += [pscustomobject]@{ Table = $n; Rows = $c }
+            } catch { Write-Warning "could not clean $n (a foreign key still points at it): $($_.Exception.Message)" }
+        }
+        # Memberships are tables with TenantId and so are already in the scope above. Now the tenants themselves.
+        if ($Apply) {
+            $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) x FROM tenancy.Tenants x WHERE x.TenantId IN (SELECT TenantId FROM #DoomedTenants);"
+            $report += [pscustomobject]@{ Table = 'tenancy.Tenants'; Rows = $c }
+        } else {
+            $report += [pscustomobject]@{ Table = 'tenancy.Tenants'; Rows = [long]$tenantCount }
+        }
+    }
+
+    # Users who were only in doomed tenants and are no longer referenced by any foreign key.
+    # Users still referenced by a row that will survive stay. Set based: collect the referenced ids of surviving rows once (rows of in-scope tables that belong to
+    # doomed tenants will go, so they do not count; this makes a dry run and an apply agree), then use that set.
+    Invoke-Sql $conn 'CREATE TABLE #KeepUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);' | Out-Null
+    if ($userCount -gt 0) {
+        foreach ($f in @($fks.Values | Where-Object { $_.Parent -eq 'tenancy.Users' -and $_.Cols.Count -eq 1 })) {
+            $tb = $tables[$f.Child]; $col = $f.Cols[0][0]
+            $survive = $(if ($sel.ContainsKey($f.Child)) { " AND NOT ($(Get-Selector $f.Child 'r' 0))" } else { '' })
+            Invoke-Sql $conn "INSERT #KeepUsers SELECT DISTINCT r.[$col] FROM [$($tb.Sch)].[$($tb.Tbl)] r WHERE r.[$col] IN (SELECT UserId FROM #DoomedUsers) AND r.[$col] NOT IN (SELECT UserId FROM #KeepUsers)$survive;" | Out-Null
+        }
+    }
+    $userWhere = 'u.UserId IN (SELECT UserId FROM #DoomedUsers) AND u.UserId NOT IN (SELECT UserId FROM #KeepUsers)'
+    if ($userCount -gt 0) {
+        if ($Apply) {
+            $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) u FROM tenancy.Users u WHERE $userWhere;"
+            $report += [pscustomobject]@{ Table = 'tenancy.Users'; Rows = $c }
+        } else {
+            $c = [long](Get-Scalar $conn "SELECT COUNT_BIG(*) FROM tenancy.Users u WHERE $userWhere;")
+            $report += [pscustomobject]@{ Table = 'tenancy.Users (only in doomed tenants, no surviving reference)'; Rows = $c }
+        }
+    }
+
+    Write-Host ''
+    Write-Host $(if ($Apply) { 'Rows deleted:' } else { 'Rows that would be deleted:' })
+    if ($report.Count -eq 0) { Write-Host '  none' } else { $report | Sort-Object Rows -Descending | Format-Table -AutoSize | Out-String -Width 200 | Write-Host }
+
+    # --- 4. Leftover private test schemas --------------------------------------------------------------------------------------------
+    # Steps: pick schemas whose name is exactly cf+10 hex, rs+10 hex or dtt+12 hex and whose newest object is older than the age limit; on apply drop
+    # foreign keys, then views, procedures, functions, tables, table types and sequences, then the schema.
+    $schemas = @(Get-Rows $conn "SELECT s.name AS Name FROM sys.schemas s WHERE (s.name COLLATE Latin1_General_BIN LIKE 'cf[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
+        OR s.name COLLATE Latin1_General_BIN LIKE 'rs[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
+        OR s.name COLLATE Latin1_General_BIN LIKE 'dtt[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')
+        AND NOT EXISTS (SELECT 1 FROM sys.objects o WHERE o.schema_id = s.schema_id AND o.create_date > DATEADD(MINUTE, -$MinAgeMinutes, SYSDATETIME())) ORDER BY s.name")
+    Write-Host "private test schemas $(if ($Apply) { 'to drop' } else { 'that would be dropped' }): $($schemas.Count)"
+    if ($Apply) {
+        $dropped = 0
+        foreach ($s in $schemas) {
+            $name = [string]$s.Name
+            if ($name -notmatch '^(cf[0-9a-f]{10}|rs[0-9a-f]{10}|dtt[0-9a-f]{12})$') { continue }
+            try {
+                $stmts = New-Object System.Collections.ArrayList
+                foreach ($r in (Get-Rows $conn "SELECT 'ALTER TABLE [' + SCHEMA_NAME(t.schema_id) + '].[' + t.name + '] DROP CONSTRAINT [' + fk.name + ']' AS S FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id = fk.parent_object_id WHERE SCHEMA_NAME(t.schema_id) = N'$name'")) { [void]$stmts.Add($r.S) }
+                foreach ($r in (Get-Rows $conn "SELECT CASE o.type WHEN 'V' THEN 'DROP VIEW' WHEN 'P' THEN 'DROP PROCEDURE' WHEN 'U' THEN 'DROP TABLE' WHEN 'SO' THEN 'DROP SEQUENCE' ELSE 'DROP FUNCTION' END + ' [' + SCHEMA_NAME(o.schema_id) + '].[' + o.name + ']' AS S FROM sys.objects o WHERE SCHEMA_NAME(o.schema_id) = N'$name' AND o.type IN ('V','P','FN','IF','TF','U','SO') ORDER BY CASE o.type WHEN 'V' THEN 1 WHEN 'P' THEN 2 WHEN 'U' THEN 4 ELSE 3 END")) { [void]$stmts.Add($r.S) }
+                foreach ($r in (Get-Rows $conn "SELECT 'DROP TYPE [' + SCHEMA_NAME(schema_id) + '].[' + name + ']' AS S FROM sys.types WHERE SCHEMA_NAME(schema_id) = N'$name' AND is_user_defined = 1")) { [void]$stmts.Add($r.S) }
+                foreach ($q in $stmts) { Invoke-Sql $conn $q | Out-Null }
+                Invoke-Sql $conn "DROP SCHEMA [$name]" | Out-Null
+                $dropped++
+            } catch { Write-Warning "could not drop schema ${name}: $($_.Exception.Message)" }
+        }
+        Write-Host "schemas dropped: $dropped"
+    }
+
+    Write-Host ''
+    Write-Host 'Left alone: audit.AuditEvents and audit.AuditPurgeAnchors (append-only, hash-chained; rows of deleted tenants stay), reference tables, service accounts, the seed tenants, the fixed-name test schemas.'
+    if (-not $Apply) { Write-Host 'This was a dry run. Run again with -Apply to delete.' }
+} finally {
+    $conn.Dispose()
+}

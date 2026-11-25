@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- File: AgentPlatform.DemoLab.ImapsProxy.csproj. TLS front for the demo lab mail server's plaintext IMAP port (smtp4dev has no IMAPS).
+       Development only; BCL only, no packages. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>AgentPlatform.DemoLab.ImapsProxy</RootNamespace>
+  </PropertyGroup>
+</Project>

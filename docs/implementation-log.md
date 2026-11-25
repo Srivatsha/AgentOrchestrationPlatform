@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-25: Small fixes 1 (not yet merged: branch `feat/small-fixes-1`, chunk `build-small-fixes-1`)
+Three independent fixes, no migration.
+- **Lab IMAPS.** `demo-lab/imaps-proxy` (new, BCL only) gives the AP demo lab IMAP over TLS on `127.0.0.1:6628`, in front of smtp4dev's plaintext 6626. Self-signed lab certificate generated into `demo-lab/.local/imaps` (git-ignored); the pin is printed by `scripts/demo-lab-up.ps1`. Runner Development `AllowedPorts` gains 6628. Development only. Verified by hand against a side lab (TLS handshake, `LOGIN` OK, `SELECT INBOX`).
+- **SLA sweep.** One approval row with an unreadable assignee (such as `any`) no longer stops the whole sweep: `EfApprovalTaskStore` skips and logs it (task id only, once per process). New test with a bad row between two good ones (`SlaMonitorRealDbIntegrationTests`).
+- **Cleanup script.** `scripts/dev-cleanup-test-data.ps1`: AgentPlatformOwnerTest only, dry run by default, `-Apply` deletes test tenants and everything under them in dependency order, plus leftover `cf*`/`rs*`/`dtt*` schemas. Audit rows are left (append-only, hash-chained). See `docs/local-development.md`.
+
 ## 2026-11-25: Queue consumer merged
 Merges `feat/queue-consumer` (head 07b2d6c8, chunk `build-queue-consumer`, approved after two revision cycles; migration `0060_Queues_ConsumerLinks`): Queue trigger, one start-run seam for cron, webhook and queue starts, item outcome from the run, retries, concurrency within quotas, crash recovery, and the email attachment grant for queue-started runs. The release page keeps the new layout and passes the queue trigger options. Also fixes the persona seed test, which missed the Admin `intake.manage` permission added by email intake.
 - **Merge checks (OwnerTest):** QueueConsumer 63, QueuesService 52, WorkflowRegistry 301, EmailIntake 156, PlatformApi 90, ApprovalsHitl 94, IdentityAccess 52 (after the persona seed fix), full AgentRunner 969 of 970 (CancellationDtfTests passed alone, 16 of 16), WebApiGateway 1261 of 1276 (the 14 allowed-hosts tests retired by destination simplification's 0060 on the shared OwnerTest, plus one class that passed alone), Console 2112 of 2112 and build.

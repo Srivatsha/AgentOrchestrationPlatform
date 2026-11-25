@@ -30,6 +30,9 @@ $script:PortalPort  = [int](Get-LabSetting 'DEMOLAB_PORTAL_PORT' '6620')
 $script:SmtpPort    = [int](Get-LabSetting 'DEMOLAB_SMTP_PORT' '6625')
 $script:ImapPort    = [int](Get-LabSetting 'DEMOLAB_IMAP_PORT' '6626')
 $script:MailUiPort  = [int](Get-LabSetting 'DEMOLAB_MAIL_UI_PORT' '6627')
+# IMAP over TLS (the lab's imaps-proxy in front of the plaintext IMAP port); the certificate and pin live in demo-lab/.local/imaps.
+$script:ImapsPort   = [int](Get-LabSetting 'DEMOLAB_IMAPS_PORT' '6628')
+$script:ImapsDir    = Join-Path $script:LocalDir 'imaps'
 $script:SqlPort     = [int](Get-LabSetting 'DEMOLAB_SQL_PORT' '6633')
 $script:ComposeProject = Get-LabSetting 'DEMOLAB_COMPOSE_PROJECT' 'demolab'
 # The compose file reads these (a shell value wins over the env file), so publish them to this process.
@@ -234,6 +237,7 @@ function Get-ToolAssembly {
         'erp-api'           { 'ErpApi' }
         'supplier-portal'   { 'SupplierPortal' }
         'invoice-generator' { 'InvoiceGenerator' }
+        'imaps-proxy'       { 'ImapsProxy' }
         default { throw "Unknown tool $Tool" }
     }
 }

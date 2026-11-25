@@ -2,7 +2,7 @@
 .SYNOPSIS
     Stops the AP demo lab. DEVELOPMENT ONLY.
 .DESCRIPTION
-    File: demo-lab-down.ps1. Stops the ERP API and portal by their PID files (never by name), stops and removes the
+    File: demo-lab-down.ps1. Stops the ERP API, portal and IMAPS proxy by their PID files (never by name), stops and removes the
     lab containers (both profiles), and keeps the DemoLabErp database unless -DropDatabase is given.
 .PARAMETER RemoveData
     Also remove the container volumes (docker compose down -v).
@@ -19,6 +19,7 @@ param([switch]$RemoveData, [switch]$DropDatabase, [switch]$UseContainerSql)
 Write-Step "repo root: $script:RepoRoot"
 Stop-LabProcess 'erp-api'
 Stop-LabProcess 'supplier-portal'
+Stop-LabProcess 'imaps-proxy'
 
 if (Get-Command docker -ErrorAction SilentlyContinue) {
     $null = & docker info --format '{{.ServerVersion}}' 2>$null
