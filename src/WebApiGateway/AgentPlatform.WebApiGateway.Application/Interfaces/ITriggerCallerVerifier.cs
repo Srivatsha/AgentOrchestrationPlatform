@@ -15,5 +15,6 @@ public interface ITriggerCallerVerifier
     /// <param name="workflowId">The workflow the caller wants to start; null asks only "is this any enabled trigger" (policy-level screening).</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>True only for an enabled trigger whose workflow belongs to <paramref name="tenantId"/>, is not soft-deleted and, when given, is <paramref name="workflowId"/>.</returns>
-    Task<bool> IsEnabledTriggerAsync(Guid tenantId, Guid subjectId, Guid? workflowId, CancellationToken ct);
+    /// <param name="allowedTriggerTypes">When given, the trigger's type must be one of these (for example the queue consumer may only act on "Queue" triggers); null accepts any type.</param>
+    Task<bool> IsEnabledTriggerAsync(Guid tenantId, Guid subjectId, Guid? workflowId, CancellationToken ct, IReadOnlyCollection<string>? allowedTriggerTypes = null);
 }

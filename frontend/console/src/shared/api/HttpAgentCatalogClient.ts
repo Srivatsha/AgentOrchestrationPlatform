@@ -5,6 +5,7 @@
  * (403 becomes kind `forbidden`) and the same-origin `/api` proxy are the same as every other Console client.
  * Updated 2026-11-13 (build-library-console): the Agent Hub's full reads, create, save draft, publish
  * (with the `If-Match` row-version token), archive and where-used.
+ * Updated 2026-11-20 (build-console-polish): `renameAgent` (PATCH name and description).
  */
 import { apiFetch, fetchAllPages, fetchPage } from './httpClient';
 import type { Paged } from './types';
@@ -91,6 +92,17 @@ export class HttpAgentCatalogClient implements IAgentAuthoringClient {
    */
   createAgent(input: { projectId: string | null; name: string; description: string | null }): Promise<{ agentId: string }> {
     return apiFetch<{ agentId: string }>('/api/v1/agents', { method: 'POST', body: input });
+  }
+
+  /**
+   * Renames an agent and/or edits its description.
+   * @param agentId The agent id (never changes).
+   * @param input The new name and description; an empty description clears it.
+   * @returns The updated agent with its versions.
+   * @remarks Steps: PATCH the agent route with `{ name, description }`; the server answers 400/404/409 as `ApiError`s the caller words.
+   */
+  renameAgent(agentId: string, input: { name: string; description: string }): Promise<AgentDetail> {
+    return apiFetch<AgentDetail>(`/api/v1/agents/${encodeURIComponent(agentId)}`, { method: 'PATCH', body: { name: input.name, description: input.description } });
   }
 
   /**

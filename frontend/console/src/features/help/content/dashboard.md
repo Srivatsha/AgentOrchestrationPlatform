@@ -36,3 +36,5 @@ Some numbers are current counts, and some are counted over the time window. The 
 
 - A red error line at the top means the numbers could not be loaded. Select **Refresh**, and if it persists ask an administrator.
 - Queue items count only once a worker takes them. Nothing processes queue items automatically yet, so new items stay in the new count until a worker is connected. See [Queues](/help/queues).
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

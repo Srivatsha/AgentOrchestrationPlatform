@@ -1,0 +1,258 @@
+<title>Swyft Main Screens</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: brand bar, white left nav, cool grey page; detail page = breadcrumb + white header (title, status, actions) with attached underline tabs, then a two-column body: form card and a details rail. */
+:root {
+  --brand: #c8102e; --brand-hover: #a50d26; --brand-soft: #fdecee;
+  --page: #f3f4f6; --surface: #ffffff; --surface-2: #f9fafb;
+  --line: #e2e5ea; --line-strong: #c9ced6;
+  --ink: #111827; --ink-2: #374151; --muted: #6b7280;
+  --ok: #067647; --ok-soft: #ecfdf3; --info: #1d4ed8;
+  --font: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --brand: #e5484d; --brand-hover: #f2555a; --brand-soft: #3b1219;
+  --page: #0f1115; --surface: #171a20; --surface-2: #1d2129;
+  --line: #2a2f38; --line-strong: #3a414d;
+  --ink: #f3f4f6; --ink-2: #d1d5db; --muted: #9ca3af;
+  --ok: #4ade80; --ok-soft: #10261a; --info: #93c5fd; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --brand: #e5484d; --brand-hover: #f2555a; --brand-soft: #3b1219;
+  --page: #0f1115; --surface: #171a20; --surface-2: #1d2129;
+  --line: #2a2f38; --line-strong: #3a414d;
+  --ink: #f3f4f6; --ink-2: #d1d5db; --muted: #9ca3af;
+  --ok: #4ade80; --ok-soft: #10261a; --info: #93c5fd; color-scheme: dark }
+* { box-sizing: border-box; }
+body { background: var(--page); color: var(--ink); font: 14px/1.5 var(--font); }
+.topbar { background: var(--brand); color: #fff; height: 52px; display: flex; align-items: center; gap: 14px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.topbar b { font-size: 17px; letter-spacing: .01em; }
+.topbar .sep { width: 1px; height: 20px; background: rgba(255,255,255,.4); }
+.topbar .right { margin-left: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.pill { border: 1px solid rgba(255,255,255,.55); border-radius: 999px; padding: 3px 10px; }
+.env { background: #fde68a; color: #713f12; border-radius: 4px; padding: 2px 8px; font-weight: 700; font-size: 12px; }
+.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 52px); }
+nav.side { background: var(--surface); border-right: 1px solid var(--line); padding: 16px 10px; }
+nav.side h6 { margin: 18px 10px 6px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 10.5px; letter-spacing: .1em; color: var(--muted); opacity: .8; font-weight: 700; text-transform: uppercase; }
+nav.side h6:first-child { margin-top: 4px; padding-top: 0; border-top: 0; }
+nav.side a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius); color: var(--ink); font-size: 14.5px; font-weight: 500; text-decoration: none; }
+nav.side a:hover { background: var(--surface-2); }
+nav.side a svg { color: var(--muted); flex: none; }
+nav.side a:hover svg { color: var(--ink); }
+nav.side a.on svg { color: var(--brand); }
+nav.side a.on { background: var(--brand-soft); color: var(--brand); font-weight: 600; box-shadow: inset 3px 0 0 var(--brand); }
+main { min-width: 0; }
+.head { background: var(--surface); border-bottom: 1px solid var(--line);
+  padding: 14px max(24px, env(safe-area-inset-right, 0px)) 0 max(24px, env(safe-area-inset-left, 0px)); }
+.crumbs { font-size: 13px; color: var(--muted); display: flex; gap: 6px; }
+.crumbs a { color: var(--muted); text-decoration: none; } .crumbs a:hover { color: var(--brand); }
+.titlerow { display: flex; align-items: flex-start; gap: 16px; margin-top: 8px; flex-wrap: wrap; }
+.titlerow h1 { margin: 0; font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+.chip { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 9px; border: 1px solid; }
+.chip.ok { color: var(--ok); background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.sub { color: var(--muted); margin: 2px 0 0; }
+.actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.btn { font: inherit; font-weight: 600; border-radius: var(--radius); padding: 7px 14px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.btn.primary:hover { background: var(--brand-hover); }
+.btn.ghost { border-color: transparent; color: var(--muted); background: transparent; }
+.btn[disabled] { opacity: .45; cursor: not-allowed; }
+.btn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tabs { display: flex; gap: 4px; margin-top: 14px; overflow-x: auto; }
+.tabs a { padding: 10px 14px; color: var(--muted); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs a:hover { color: var(--ink); }
+.tabs a.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--brand); }
+.count { display: inline-block; min-width: 18px; text-align: center; font-size: 11px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; margin-left: 6px; color: var(--ink-2); }
+.body { padding: 20px max(24px, env(safe-area-inset-right, 0px)) 32px max(24px, env(safe-area-inset-left, 0px)); display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 20px; align-items: start; }
+.note { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: 13px; }
+.note svg { color: var(--info); flex: none; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px rgba(16,24,40,.04); min-width: 0; }
+.card h2 { margin: 0; font-size: 15px; font-weight: 600; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.card .in { padding: 18px; display: grid; gap: 16px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+label { display: grid; gap: 6px; font-weight: 600; font-size: 13px; color: var(--ink-2); }
+label small { font-weight: 400; color: var(--muted); font-size: 12px; }
+input, textarea, select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 8px 10px; width: 100%; }
+input:hover, textarea:hover, select:hover { border-color: var(--muted); }
+textarea { min-height: 72px; resize: vertical; }
+dl { margin: 0; padding: 14px 18px; display: grid; gap: 12px; }
+dt { font-size: 12px; color: var(--muted); }
+dd { margin: 2px 0 0; font-weight: 500; overflow-wrap: anywhere; }
+code { font-size: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.hist { padding: 0 18px 14px; } .hist a { color: var(--brand); text-decoration: none; font-weight: 600; font-size: 13px; }
+@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } nav.side { display: none; } .body { grid-template-columns: 1fr; } .grid2 { grid-template-columns: 1fr; } .actions { margin-left: 0; width: 100%; } }
+</style>
+
+<div class="topbar"><b>Swyft</b><span class="sep"></span><span>Agent orchestration</span>
+  <div class="right"><span class="env">DEV</span><span class="pill">Dev Tenant</span><span>Alex Owner</span></div></div>
+<div class="shell">
+  <nav class="side" aria-label="Main">
+    <h6>Overview</h6><a href="#" class="on"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span>Dashboard</span></a>
+    <h6>Build</h6><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.3 7.2l7.4 3.6M8.3 16.8l7.4-3.6"/></svg><span>Workflow Studio</span></a><a href="#" ><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4.5M12 12l-5.3 5M12 12l5.3 5"/></svg><span>Agent Hub</span></a>
+    <h6>Release</h6><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span>Environments</span></a>
+    <h6>Execution</h6><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/></svg><span>Runs</span></a><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg><span>Approvals</span></a>
+    <h6>Configure</h6><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Projects</span></a><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg><span>Users</span></a><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2A5 5 0 0 1 21 19"/></svg><span>Personas</span></a><a href="#"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>Models</span></a>
+  </nav>
+  <main>
+    <div class="head">
+      <div class="titlerow" style="margin-top:4px">
+        <div>
+          <h1>Dashboard</h1>
+          <p class="sub">What is running, what needs you, and how your workflows are doing.</p>
+        </div>
+        <div class="actions">
+          <select class="btn" aria-label="Project"><option>All projects</option><option>Support</option><option>Currency Convertor</option></select>
+          <select class="btn" aria-label="Period"><option>Last 7 days</option><option>Today</option><option>Last 30 days</option></select>
+          <button class="btn primary" type="button">Start run</button>
+        </div>
+      </div>
+      <div class="tabs" role="tablist" style="margin-top:10px">
+        <a href="#" class="on" role="tab" aria-selected="true">Overview</a><a href="#" role="tab">Runs</a><a href="#" role="tab">Approvals</a><a href="#" role="tab">Queues</a><a href="#" role="tab">Cost</a>
+      </div>
+    </div>
+    <div class="dash">
+      <section class="kpis">
+        <article class="card kpi"><span class="lbl">Runs</span><b>128</b><span class="trend up">+12% vs last week</span></article>
+        <article class="card kpi"><span class="lbl">Success rate</span><b>94%</b><span class="trend up">+3 pts</span></article>
+        <article class="card kpi warn"><span class="lbl">Waiting for you</span><b>5</b><span class="trend">2 due today</span></article>
+        <article class="card kpi"><span class="lbl">Queue backlog</span><b>17</b><span class="trend">oldest 2 h</span></article>
+        <article class="card kpi"><span class="lbl">LLM cost</span><b>$42.10</b><span class="trend down">of $200 budget</span></article>
+      </section>
+      <section class="card col-main">
+        <h2>Recent runs <a class="more" href="#">View all</a></h2>
+        <table>
+          <thead><tr><th>Workflow</th><th>Project</th><th>Status</th><th>Started</th><th>Duration</th></tr></thead>
+          <tbody>
+            <tr><td><a href="#">Invoice Processing</a> <span class="v">v8</span></td><td>Currency Convertor</td><td><span class="chip ok">Completed</span></td><td>7:51 PM</td><td>15 s</td></tr>
+            <tr><td><a href="#">Supplier Portal Download</a> <span class="v">v2</span></td><td>Support</td><td><span class="chip run">Running</span></td><td>7:48 PM</td><td>3 min</td></tr>
+            <tr><td><a href="#">Invoice Exceptions</a> <span class="v">v3</span></td><td>Support</td><td><span class="chip wait">Waiting for approval</span></td><td>7:30 PM</td><td>21 min</td></tr>
+            <tr><td><a href="#">Vendor Sync</a> <span class="v">v1</span></td><td>Support</td><td><span class="chip bad">Failed</span></td><td>6:02 PM</td><td>48 s</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="card col-side">
+        <h2>Waiting for you <a class="more" href="#">Approvals</a></h2>
+        <ul class="list">
+          <li><b>Approve payment over limit</b><span>Invoice Exceptions · INV-1042 · due today</span></li>
+          <li><b>Price mismatch 4.2%</b><span>Invoice Exceptions · INV-1039 · due today</span></li>
+          <li><b>Publish tool demolaberp_read_purchaseorders</b><span>Agent Hub · second person needed</span></li>
+        </ul>
+      </section>
+      <section class="card col-main">
+        <h2>Needs attention</h2>
+        <ul class="list">
+          <li><b>Vendor Sync failed twice today</b><span>Last error: connection timed out · <a href="#">Open run</a></span></li>
+          <li><b>Queue "Invoices" has 17 items waiting</b><span>Oldest 2 h · trigger concurrency 1 · <a href="#">Open queue</a></span></li>
+        </ul>
+      </section>
+      <section class="card col-side">
+        <h2>Services</h2>
+        <ul class="list svc">
+          <li><span class="dot ok"></span>Platform API</li><li><span class="dot ok"></span>Agent Runner</li><li><span class="dot ok"></span>Credential Broker</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+</div>
+<style>
+.dash { padding: 20px max(24px, env(safe-area-inset-right, 0px)) 32px max(24px, env(safe-area-inset-left, 0px)); display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+.kpis { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+.kpi { padding: 14px 16px; display: grid; gap: 2px; }
+.kpi .lbl { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.kpi b { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi.warn { box-shadow: inset 3px 0 0 var(--brand), 0 1px 2px rgba(16,24,40,.04); }
+.trend { font-size: 12px; color: var(--muted); } .trend.up { color: var(--ok); }
+.card h2 { display: flex; align-items: center; } .more { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--brand); text-decoration: none; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+td { padding: 11px 18px; border-bottom: 1px solid var(--line); } tr:last-child td { border-bottom: 0; }
+td a { color: var(--brand); text-decoration: none; font-weight: 600; } .v { color: var(--muted); font-size: 12px; }
+.chip.run { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); background: color-mix(in srgb, var(--info) 10%, transparent); }
+.chip.wait { color: #b45309; border-color: #f2c48d; background: #fff7ed; }
+.chip.bad { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 35%, transparent); background: var(--brand-soft); }
+.list { list-style: none; margin: 0; padding: 6px 18px 14px; display: grid; }
+.list li { display: grid; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--line); } .list li:last-child { border-bottom: 0; }
+.list span { font-size: 12.5px; color: var(--muted); } .list a { color: var(--brand); }
+.svc li { display: flex; align-items: center; gap: 8px; } .dot { width: 8px; height: 8px; border-radius: 50%; } .dot.ok { background: var(--ok); }
+.col-main { grid-column: 1; } .col-side { grid-column: 2; }
+.actions select.btn { padding-right: 28px; }
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash { grid-template-columns: 1fr; } .col-main, .col-side { grid-column: 1; } }
+</style>
+<script>
+// Screen definitions for the mockup: each nav item's main screen in the approved design.
+const S = {
+  'Workflow Studio': { purpose: 'Your workflows. Open one to edit it on the canvas.', actions: ['New workflow'], tabs: [], opens: 'Studio canvas',
+    filters: ['Project: All','Status: All','Search workflows'], cols: ['Workflow','Project','Live in','Draft','Last edited','Runs (7 days)'],
+    rows: [['Invoice Processing','Currency Convertor','Dev v8 · Staging v7','Draft v9','2 min ago','44'],['Supplier Portal Download','Support','Staging v2','—','3 days ago','18'],['Vendor Sync','Support','Dev v1','—','Yesterday','6']] },
+  'Studio canvas': { studio: true },
+  'Agent Hub': { purpose: 'The agents, tools, connectors and node types your workflows are built from.', actions: ['New agent'], tabs: ['Agents','Templates','Tools','Connectors','Node types'],
+    filters: ['Scope: All','Status: All','Search agents'], cols: ['Name','Project','Latest version','Status','Used by'],
+    rows: [['Invoice Classifier','Support','v3','Published','4 workflows'],['Document Extractor','Support','Draft v2','Draft','1 workflow'],['Validator','Tenant-wide','v1','Published','2 workflows']] },
+  'Environments': { purpose: 'Which workflow version is live in Dev, Staging and Prod, and how it got there.', actions: ['Request promotion'], tabs: ['Workflows','Promotions','Triggers'],
+    filters: ['Project: All','Environment: All'], cols: ['Workflow','Dev','Staging','Prod','Last change'],
+    rows: [['Invoice Processing','v8','v7','v6','Promoted v7 to Staging · 2 h ago'],['Vendor Sync','v1','—','—','Created · yesterday'],['Supplier Portal Download','v2','v2','—','Promoted · 3 days ago']] },
+  'Runs': { purpose: 'Every run of your workflows with its current state. Open one to see each step.', actions: ['Refresh','Start run'], tabs: ['Runs','Queues'],
+    filters: ['Status: All','Project: All','Workflow: All','From','To'], cols: ['Workflow','Project','Trigger','Status','Started','Duration'],
+    rows: [['Invoice Processing v8','Currency Convertor','Manual','Completed','7:51 PM','15 s'],['Supplier Portal Download v2','Support','Queue','Running','7:48 PM','3 min'],['Invoice Exceptions v3','Support','Cron','Waiting for approval','7:30 PM','21 min'],['Vendor Sync v1','Support','Webhook','Failed','6:02 PM','48 s']] },
+  'Approvals': { purpose: 'Decisions waiting for you and your team, with the run context to decide.', actions: [], tabs: ['Waiting for me','Team','Decided'],
+    filters: ['Project: All','Due: Any'], cols: ['Task','Workflow','Run','Assigned to','Due'],
+    rows: [['Approve payment over limit','Invoice Exceptions','INV-1042','You','Today 5 PM'],['Price mismatch 4.2%','Invoice Exceptions','INV-1039','You','Today 6 PM'],['Duplicate invoice check','Invoice Exceptions','INV-1031','AP team','Tomorrow']] },
+  'Projects': { purpose: 'Groups of workflows, assets and queues, and who can use them.', actions: ['New project'], tabs: ['Projects','Shared assets'],
+    filters: ['Status: Active','Search projects'], cols: ['Project','Workflows','Members','Runs (7 days)','Status'],
+    rows: [['Support','5','6','84','Active'],['Currency Convertor','3','4','44','Active'],['Archive 2025','0','2','0','Archived']] },
+  'Users': { purpose: 'People in this tenant and the personas they hold.', actions: ['Invite user'], tabs: [],
+    filters: ['Persona: All','Search users'], cols: ['Name','Email','Personas','Projects','Last sign-in'],
+    rows: [['Alice Admin','alice@example.test','Admin','4','Today'],['Aaron Author','aaron@example.test','Author','2','Yesterday'],['Priya Owner','priya@example.test','Project Owner','1','3 days ago']] },
+  'Personas': { purpose: 'Named sets of permissions you assign to people.', actions: ['New persona'], tabs: [],
+    filters: ['Search personas'], cols: ['Persona','Permissions','People','Built-in'],
+    rows: [['Admin','All','2','Yes'],['Author','Build and test workflows','5','Yes'],['Approver','Decide approvals','3','Yes']] },
+  'Models': { purpose: 'Which models your agents may use, the keys behind them, and what they cost.', actions: ['Add model'], tabs: ['Models','Keys','Usage'],
+    filters: ['Provider: All'], cols: ['Alias','Provider model','Projects','Calls (7 days)','Cost (7 days)'],
+    rows: [['standard','Claude Sonnet','All','1,240','$31.20'],['fast','Claude Haiku','All','3,980','$10.90'],['reasoning','Claude Opus','Support','12','$2.40']] },
+};
+const chip = s => { const k = /Completed|Published|Active|Yes/.test(s) ? 'ok' : /Running/.test(s) ? 'run' : /Waiting|Draft/.test(s) ? 'wait' : /Failed|Archived/.test(s) ? 'bad' : ''; return k ? `<span class="chip ${k}">${s}</span>` : s; };
+const dashMain = document.querySelector('main').innerHTML;
+function show(name) {
+  const navName = name === 'Studio canvas' ? 'Workflow Studio' : name;
+  document.querySelectorAll('nav.side a').forEach(a => a.classList.toggle('on', a.textContent.trim() === navName));
+  const main = document.querySelector('main');
+  if (name === 'Dashboard') { main.innerHTML = dashMain; return; }
+  const d = S[name];
+  if (d.studio) {
+    main.innerHTML = `<div class="head"><div class="crumbs"><a href="#" onclick="event.preventDefault();show('Workflow Studio')">Workflow Studio</a><span>/</span><span>Invoice Processing</span></div>
+      <div class="titlerow"><div><h1>Invoice Processing <span class="chip wait">Draft v9</span></h1><p class="sub">Live in Dev v8 · Project Currency Convertor · saved 2 min ago</p></div>
+      <div class="actions"><button class="btn ghost">Validate</button><button class="btn">Test run</button><button class="btn">Save</button><button class="btn primary">Request promotion</button></div></div>
+      <div class="tabs"><a class="on" href="#">Canvas</a><a href="#">Triggers</a><a href="#">Versions</a><a href="#">Comments</a></div></div>
+      <div class="studio"><aside class="card pal"><h2>Steps</h2><ul class="list"><li><b>Agent</b><span>Call a published agent</span></li><li><b>Run tool</b><span>A tool, no model</span></li><li><b>Approval</b><span>Ask a person</span></li><li><b>Decision</b><span>Branch on a value</span></li><li><b>Transform</b><span>Reshape data</span></li></ul></aside>
+      <section class="canvas"><div class="node start">Start</div><div class="edge"></div><div class="node sel">Read invoices<small>Run tool · demolaberp_read_invoices</small></div><div class="edge"></div><div class="node">Validate<small>Agent · Validator v1</small></div><div class="edge"></div><div class="node start">End</div></section>
+      <aside class="card props"><h2>Properties</h2><div class="in"><label>Name <input value="Read invoices"></label><label>Tool <select><option>demolaberp_read_invoices v1</option></select></label><label>Row limit <input value="100"></label></div></aside></div>`;
+    return;
+  }
+  const tabs = d.tabs.length ? `<div class="tabs">${d.tabs.map((t, i) => `<a href="#" class="${i ? '' : 'on'}">${t}</a>`).join('')}</div>` : '<div style="height:14px"></div>';
+  const acts = d.actions.map((a, i) => `<button class="btn ${i === d.actions.length - 1 ? 'primary' : ''}">${a}</button>`).join('');
+  const filters = d.filters.map(f => /Search/.test(f) ? `<input placeholder="${f}">` : /^(From|To)$/.test(f) ? `<input placeholder="${f}: mm/dd/yyyy">` : `<select><option>${f}</option></select>`).join('');
+  main.innerHTML = `<div class="head"><div class="titlerow" style="margin-top:4px"><div><h1>${name}</h1><p class="sub">${d.purpose}</p></div><div class="actions">${acts}</div></div>${tabs}</div>
+    <div class="dash" style="grid-template-columns:1fr"><section class="card filters">${filters}</section>
+    <section class="card"><table><thead><tr>${d.cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${d.rows.map(r => `<tr>${r.map((c, i) => `<td>${i ? chip(c) : `<a href="#" class="open">${c}</a>`}</td>`).join('')}</tr>`).join('')}</tbody></table></section></div>`;
+  if (d.opens) main.querySelectorAll('a.open').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(d.opens); }));
+}
+document.querySelectorAll('nav.side a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); const n = a.textContent.trim(); history.replaceState(null, '', '#' + n.toLowerCase().replace(/ /g, '-')); show(n); }));
+const start = location.hash.slice(1); const match = [...document.querySelectorAll('nav.side a')].find(a => a.textContent.trim().toLowerCase().replace(/ /g, '-') === start);
+if (match) show(match.textContent.trim());
+</script>
+<style>
+.filters { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 14px; }
+.filters select, .filters input { width: auto; min-width: 150px; padding-right: 28px; }
+.studio { display: grid; grid-template-columns: 220px minmax(0, 1fr) 280px; gap: 16px; padding: 16px max(24px, env(safe-area-inset-right, 0px)) 24px max(24px, env(safe-area-inset-left, 0px)); align-items: start; }
+.canvas { min-height: 420px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 18px 18px; display: flex; flex-direction: column; align-items: center; padding: 28px 12px; }
+.node { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 16px; min-width: 210px; text-align: center; font-weight: 600; box-shadow: 0 1px 2px rgba(16,24,40,.06); display: grid; gap: 2px; }
+.node small { font-weight: 400; color: var(--muted); font-size: 12px; }
+.node.sel { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.node.start { min-width: 0; border-radius: 999px; padding: 6px 18px; }
+.edge { width: 2px; height: 26px; background: var(--line-strong); }
+.pal .list li { cursor: grab; }
+@media (max-width: 1100px) { .studio { grid-template-columns: 1fr; } }
+</style>

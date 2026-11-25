@@ -64,3 +64,5 @@ If you may view usage, the page ends with a tenant-wide report of tokens and cos
 ## Agents that call tools
 
 An agent step that calls tools uses the same aliases and the project's own provider key, the same as any other model call. Each model turn is routed, redacted, budgeted and counted separately. How many tool calls an agent may make is a limit on its version, not a model setting; see **Workflow Studio**.
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

@@ -64,6 +64,11 @@ public interface IAgentCatalogWriter
 
     /// <summary>Archives an agent (idempotent). Requires agents.manage.</summary>
     Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken);
+
+    /// <summary>Renames an agent and/or edits its description; the id, project, owner and versions never change. Requires agents.manage.
+    /// A null name or description keeps the stored value; an empty description clears it; an update that changes nothing succeeds.
+    /// Throws a validation error for a blank or over-long name, not-found for a missing or other tenant's agent, and conflict for an archived one.</summary>
+    Task UpdateAgentAsync(Guid agentId, string? name, string? description, CancellationToken cancellationToken);
 }
 
 /// <summary>Read side of the tool catalog.</summary>

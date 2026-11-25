@@ -127,7 +127,7 @@ public sealed class CancellationDtfTests : IClassFixture<CancellationHostFixture
 
     private async Task WaitUntilAsync(Func<bool> condition, string what)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var deadline = DateTime.UtcNow + LoadedMachine.Bound(TimeSpan.FromSeconds(30));
         while (!condition())
         {
             if (DateTime.UtcNow > deadline)

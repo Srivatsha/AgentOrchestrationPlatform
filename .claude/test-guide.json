@@ -552,6 +552,25 @@
       "expect": "Browser steps run in an isolated session per run, outbound traffic goes only to listed hosts, secrets are typed only on the start host (until the allowed-hosts adapter lands), and evidence lands in the run artifacts. Known open follow-up: N5 (threat model R8)."
     },
     {
+      "id": "queue-consumer",
+      "area": "Queues",
+      "status": "branch feat/queue-consumer",
+      "since": "a18c8c87",
+      "title": "Queue trigger: one workflow run per queue item, outcome written back to the item",
+      "where": "Worktree C:wtqueue (branch feat/queue-consumer); Console Release > Environments > workflow > Triggers; Execution > Runs > Queues; Help > Queues",
+      "as": "A user with the workflow author and queue-management permissions in a project that has a promoted workflow",
+      "steps": [
+        "1. Create a queue in the workflow's project (Runs > Queues > New queue, max retries 2). Add two items with JSON content and a reference each.",
+        "2. Release > Environments > the workflow > Triggers. In Add a trigger, pick the queue and Max concurrency 1, then Add queue trigger. The row shows \"Queue: <name>\" and the concurrency. A queue of another project is not in the picker.",
+        "3. Enter a concurrency above your tenant ceiling: the server message is shown in the panel and nothing is created. Change a row's concurrency to 2 and Save.",
+        "4. Runs > Queues > open the queue: each item moves to InProgress then Successful, one run each; the Run column links to the run (project scope kept) and shows the attempt count. The run input is { \"item\": {...}, \"payload\": <content> }.",
+        "5. Failure path: promote a workflow that fails (or add an item that makes it fail). The item shows Failed or New again with the last error as plain text (long text cut, Show more expands), and each retry is a new run until the queue's retry limit.",
+        "6. Disable the trigger: new items stay New. Delete the trigger (any type): a confirmation dialog appears; Cancel keeps it, Delete removes it and the run history stays.",
+        "7. Without the author permission the Triggers tab is read-only: no add, concurrency, enable or delete controls."
+      ],
+      "expect": "One run per item, bounded by the trigger concurrency and tenant quotas; success marks the item Successful, a failed, cancelled or rejected run (or Succeeded=false) fails it with the error and run link and retries up to the limit; deletes always ask first."
+    },
+    {
       "id": "platform-audit",
       "area": "Security",
       "status": "master",
@@ -587,6 +606,42 @@
         "6. Suite: dotnet test tests\\AgentPlatform.EmailIntake.Tests (needs a local IMAPS test server; see the suite header)."
       ],
       "expect": "Each email is taken exactly once, attachments obey the type and size list, credentials never appear in logs, and every step is audited. Microsoft 365 is off by default."
+    },
+    {
+      "id": "console-polish",
+      "area": "Console",
+      "status": "branch",
+      "since": "feat/console-polish",
+      "title": "Console polish: simpler editors, a status line, sticky actions, schemas as a field list, a light theme with depth",
+      "where": "Branch worktree C:\\wt\\polish; Console on a side port (npx vite --port 5190 from frontend/console); Agent Hub > Agents > an agent made from the Classifier / Router template",
+      "as": "Author (agents.manage) and a second user with agents.publish; also view the same pages as a Viewer",
+      "steps": [
+        "Env vars (PowerShell, in the branch worktree): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Console only: no migration. Run npm ci once in frontend/console if node_modules is missing.",
+        "1. Agent Hub > Templates > Classifier / Router > Use template. Open the agent: one status line under the name, six tabs, and Save draft / Publish in a bar that stays at the bottom.",
+        "2. Input and output: the schemas are a field list (no raw JSON). Open More options on a field: pattern, length, range, allowed values. Advanced shows the same schema as JSON; edit it there and the list follows.",
+        "3. Change the instructions: the line becomes \"unsaved changes\"; Publish says to save first. Save draft, then Publish as a second user; as the author of a tool that writes, the line reads \"waiting for approval by someone else\".",
+        "4. Open Version history and Where this agent is used: both are closed until you open them. Open a Tool and a Connection: the same status line and bar. A disabled button says why next to it.",
+        "5. Switch Light and Dark (header user menu): white cards on a tinted page, red primary buttons, visible borders and focus rings, a grey dashed disabled button.",
+        "6. Suite: cd frontend/console; npx vitest run; npm run build."
+      ],
+      "expect": "Each editor reads as short sections with one status line and an always-visible action bar; no internal names (submit_result, $schema, revision) on the main surface; every starter schema opens in the field list; no permission, maker-checker or confirmation behaviour changed."
+    },
+    {
+      "id": "console-polish",
+      "area": "Console",
+      "status": "master",
+      "since": "2026-11-20",
+      "title": "Console polish: enterprise look, detail and list pages, agent rename, connection withdraw and resume",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 and open the Console",
+      "as": "Tenant Admin, plus a user without connectors.manage for the hidden-button checks",
+      "steps": [
+        "1. Light and dark: grey page with white cards, left nav with headings and icons, underline tabs; every dropdown has a white fill, border and chevron.",
+        "2. Agent page: breadcrumb, header with status chip and Save/Publish, Details panel, schema as fields (JSON under Advanced); rename an agent and check its ID and workflows are unchanged.",
+        "3. Detail pages (tool, connection, release workflow, run, project) use the same layout.",
+        "4. Connections: on a Draft SQL Server connection use Discover from Readable items; Submit is blocked with no table chosen; Submit, then Withdraw submission; Continue setup reopens the wizard at Discover.",
+        "5. List pages (Agent Hub tabs, Runs, Approvals, Projects, Users, Personas, Models, Environments, Dashboard) have a white header card and white table and filter cards."
+      ],
+      "expect": "Every screen follows the approved design in both themes, rename never changes an agent ID, and a connection can be withdrawn, resumed and discovered without dead ends."
     }
   ]
 }

@@ -84,6 +84,39 @@ describe('AppShell', () => {
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/runs');
   });
 
+  it('styles the nav the same in light and dark from tokens: small uppercase group headings with a divider above all but the first, a visible icon on every item, a soft brand fill with a bar on the active one', () => {
+    renderShell();
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    // Headings: 10.5px, bold, uppercase, letter-spaced, muted; groups are separated by a thin divider (none above the first).
+    const headings = Array.from(nav.querySelectorAll('div.uppercase'));
+    expect(headings.length).toBe(5);
+    for (const h of headings) expect(h.className).toMatch(/text-nav-heading.*font-bold.*uppercase.*tracking-\[0\.1em\].*text-ink-muted/);
+    const groups = Array.from(nav.querySelectorAll('[data-nav-group]'));
+    for (const g of groups) expect(g.className).toMatch(/border-t.*first:border-t-0/);
+    // Every item has an icon (a decorative svg) in a muted-grey wrapper, and a label.
+    const links = Array.from(nav.querySelectorAll('a'));
+    for (const link of links) {
+      const icon = link.querySelector('svg');
+      expect(icon, link.textContent ?? '').not.toBeNull();
+      expect(icon?.parentElement).toHaveAttribute('aria-hidden', 'true');
+      expect(link.className).toMatch(/text-nav-item/);
+    }
+    // The current page: aria-current, the soft fill, brand text, a 3px bar, and a brand-coloured icon; the others are plain ink with a muted icon.
+    const active = screen.getByRole('link', { name: 'Dashboard' });
+    expect(active).toHaveAttribute('aria-current', 'page');
+    expect(active.className).toMatch(/bg-accent-wash/);
+    expect(active.className).toMatch(/text-accent-text/);
+    expect(active.className).toMatch(/font-semibold/);
+    expect(active.className).toMatch(/inset_3px_0_0_0/);
+    expect(active.querySelector('svg')?.parentElement?.className).toMatch(/text-accent-text/);
+    const other = screen.getByRole('link', { name: 'Runs' });
+    expect(other).not.toHaveAttribute('aria-current');
+    expect(other.className).toMatch(/text-ink\b/);
+    expect(other.className).toMatch(/hover:bg-surface-2/);
+    expect(other.querySelector('svg')?.parentElement?.className).toMatch(/text-ink-muted/);
+    expect(other.querySelector('svg')?.parentElement?.className).toMatch(/group-hover:text-ink/);
+  });
+
   it('frames the page with the application header and footer, the footer outside the main content area', () => {
     renderShell();
     expect(screen.getByRole('banner')).toBeInTheDocument();

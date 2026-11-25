@@ -5,7 +5,9 @@
  * "Promote..." from Versions); the Live config tab (environment from the URL, structure and JSON);
  * the Promotions tab read-only for a user who cannot promote and the server's maker-checker refusal
  * shown verbatim for one who can; the injectable can-promote seam; and the deep links back to Studio
- * and on to Runs.
+ * and on to Runs; and (2026-11-20, polish part 2a) the detail-page layout: breadcrumb back to Environments,
+ * the live chip and subtitle, actions top right, underline tabs attached to the header, a Details card of
+ * facts, and no floating action bar.
  */
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi, type Mock } from 'vitest';
@@ -96,6 +98,9 @@ function renderPage({ url = '/release/workflows/wf-1', permissions = PROMOTER, g
     createCron: vi.fn(),
     createWebhook: vi.fn(),
     setEnabled: vi.fn(),
+    createQueue: vi.fn(),
+    setMaxConcurrency: vi.fn(),
+    remove: vi.fn(),
   };
   const workflowDefinitionClient = { getWorkflow: getWorkflow ?? vi.fn(async () => WORKFLOW) } as unknown as IWorkflowDefinitionClient;
   const tree = (
@@ -128,7 +133,7 @@ describe('WorkflowReleasePage states', () => {
 
   it('shows the project under the workflow name when the server provides it', async () => {
     renderPage({ getWorkflow: async () => ({ ...WORKFLOW, projectId: 'p-1', projectName: 'Claims' }) });
-    expect(await screen.findByText('Project: Claims')).toBeTruthy();
+    expect(await screen.findByText(/^Project: Claims/)).toBeTruthy();
   });
 
   it('says so when the workflow is not found', async () => {
@@ -285,5 +290,48 @@ describe('WorkflowReleasePage deep links', () => {
     fireEvent.click(screen.getByText('Confirm restore'));
     await waitFor(() => expect(versionsClient.restoreVersion).toHaveBeenCalledWith('wf-1', 'v-1'));
     expect((await screen.findByTestId('restored-note')).textContent).toContain('Restored as v3, a new draft. Nothing live changed.');
+  });
+});
+
+describe('WorkflowReleasePage detail layout', () => {
+  it('has a breadcrumb that links back to Environments and ends at the workflow name', async () => {
+    renderPage();
+    const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(nav).getByRole('link', { name: 'Environments' }).getAttribute('href')).toBe('/release/environments');
+    expect(within(nav).getByText('Claims intake').getAttribute('aria-current')).toBe('page');
+  });
+
+  it('shows what is live as a chip and the latest version in the subtitle', async () => {
+    renderPage({ getWorkflow: async () => ({ ...WORKFLOW, projectId: 'p-1', projectName: 'Claims' }) });
+    const chip = await screen.findByTestId('status-chip');
+    expect(chip.textContent).toBe('Live in Dev');
+    expect(chip.getAttribute('data-testid')).toBe('status-chip');
+    expect(chip.getAttribute('data-tone')).toBe('success');
+    expect(screen.getByText('Project: Claims · Latest version v2')).toBeTruthy();
+  });
+
+  it('keeps the actions in the header group top right, and hangs the tabs off the header', async () => {
+    renderPage();
+    const group = await screen.findByRole('group', { name: 'Workflow links' });
+    expect(within(group).getByTestId('open-in-studio')).toBeTruthy();
+    expect(within(group).getByTestId('view-runs')).toBeTruthy();
+    const header = group.closest('header')!;
+    expect(within(header).getByRole('tablist', { name: 'Release sections' })).toBeTruthy();
+  });
+
+  it('shows a Details card with the workflow id, project and the version live in each environment', async () => {
+    renderPage();
+    const card = await screen.findByRole('complementary', { name: 'Details' });
+    await waitFor(() => expect(within(card).getByText('Live in Dev')).toBeTruthy());
+    expect(within(card).getByText('wf-1')).toBeTruthy();
+    expect(within(card).getByText('v1')).toBeTruthy();
+    expect(within(card).getByText('Nothing yet')).toBeTruthy();
+  });
+
+  it('has no floating action bar and Promote stays gated inside the Promotions tab', async () => {
+    renderPage({ url: '/release/workflows/wf-1?tab=promotions', permissions: [PERMISSIONS.workflowsView] });
+    await screen.findByTestId('promotions-read-only');
+    expect(document.querySelector('.sticky')).toBeNull();
+    expect(screen.queryByText(/^Promote v/)).toBeNull();
   });
 });

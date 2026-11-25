@@ -57,7 +57,7 @@ public sealed class AssetSecretBindingAuditTests
     /// <summary>The Runner's audit composition (as the Worker's Program.cs registers it), optionally with a failing store.</summary>
     private static ServiceProvider RunnerAudit(bool failing)
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString() }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:AgentRunner"] = TestDatabase.ConnectionString(), ["Audit:ChainLockTimeoutMs"] = "25000" }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddOptions();

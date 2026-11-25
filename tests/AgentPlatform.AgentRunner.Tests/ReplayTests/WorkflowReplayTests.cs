@@ -187,6 +187,7 @@ public sealed class WorkflowReplayTests
     /// <summary>Polls <c>hitl.ApprovalTasks</c> directly until a row exists for the given run - the real, durable side effect that only exists once the Human Approval node's first invocation has completed and the orchestrator has suspended on <c>WaitForExternalEvent</c>.</summary>
     private static async Task<Guid> WaitForRealApprovalTaskAsync(Guid runId, TimeSpan timeout)
     {
+        timeout = LoadedMachine.Bound(timeout);
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {

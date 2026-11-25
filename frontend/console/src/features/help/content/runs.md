@@ -13,6 +13,8 @@ Each row shows the workflow name and version, the project, how it was triggered,
 - Select **Load more** to see older runs.
 - Select a row to open the run.
 
+A run opens as a page of its own. The breadcrumb **Runs** link returns to the list you came from. The header shows the workflow name, a status chip, when it started, how long it took, the project and trigger, and the **Step details**, **Cancel run** and **Run again** buttons where they apply. A **Details** card on the right holds the run ID, workflow version, project, trigger and times. The graph and timeline are below the header.
+
 The meaning of each status is in the [glossary](/help/glossary#run-statuses).
 
 ## Start a run
@@ -106,3 +108,5 @@ Run again is refused if the workflow has been deleted.
 ## Long lists
 
 The run list loads a batch at a time. The bar under the table shows how many runs are loaded; select **Load more** to fetch older ones.
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

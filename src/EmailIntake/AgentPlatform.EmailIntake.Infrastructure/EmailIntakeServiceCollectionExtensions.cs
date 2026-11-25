@@ -105,6 +105,7 @@ public static class EmailIntakeServiceCollectionExtensions
         services.TryAddSingleton(sp => new SqlIntakeArtifactAccess(() => connectionString(sp)));
         services.TryAddSingleton<IIntakeArtifactReadPolicy>(sp => sp.GetRequiredService<SqlIntakeArtifactAccess>());
         services.TryAddSingleton<IMessageArtifactGrantStore>(sp => sp.GetRequiredService<SqlIntakeArtifactAccess>());
+        services.TryAddSingleton<IQueueItemMessageLookup>(sp => sp.GetRequiredService<SqlIntakeArtifactAccess>());
     }
 
     /// <summary>Registers the audit writer and the event types.</summary>

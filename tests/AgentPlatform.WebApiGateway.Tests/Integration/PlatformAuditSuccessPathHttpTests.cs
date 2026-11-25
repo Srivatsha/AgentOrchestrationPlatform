@@ -280,13 +280,12 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
         var restored = One(rows, "workflows.version.restored", admin);
         Assert.Equal((workflow, v1), (restored.WorkflowId, restored.WorkflowVersionId));
 
-        var triggerCreated = One(rows, "workflows.trigger.created", admin);
+        var triggerCreated = One(rows, "triggers.trigger.created", admin);
         HasAttribute(triggerCreated, "triggerId", triggerId);
         Assert.DoesNotContain(secret, triggerCreated.AllText, StringComparison.Ordinal);
-        var toggles = rows.Where(r => r.EventType == "workflows.trigger.enabled-changed").ToList();
+        var toggles = rows.Where(r => r.EventType is "triggers.trigger.enabled" or "triggers.trigger.disabled").OrderBy(r => r.EventType == "triggers.trigger.enabled" ? 1 : 0).ToList();
         Assert.Equal(2, toggles.Count);
-        HasAttribute(toggles[0], "enabled", false);
-        HasAttribute(toggles[1], "enabled", true);
+        Assert.Equal(new[] { "triggers.trigger.disabled", "triggers.trigger.enabled" }, toggles.Select(r => r.EventType).ToArray());
         Assert.All(toggles, r => HasAttribute(r, "triggerId", triggerId));
 
         var fired = Assert.Single(rows, r => r.EventType == "workflows.trigger.webhook-fired" && r.Outcome == "Granted");
@@ -406,6 +405,7 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
         await AuditFlows.ExpectAsync(HttpStatusCode.OK, draft, "agent draft");
         var agentVersion = (await AuditFlows.JsonAsync(draft)).GetProperty("agentVersionId").GetGuid();
         await AuditFlows.ExpectAsync(HttpStatusCode.NoContent, await maker.SendAsync(await WithEtagAsync(maker, $"/api/v1/agents/versions/{agentVersion}", $"/api/v1/agents/versions/{agentVersion}/publish")), "publish agent");
+        await AuditFlows.ExpectAsync(HttpStatusCode.OK, await maker.PatchAsJsonAsync($"/api/v1/agents/{agentId}", new { name = "renamed " + Guid.NewGuid().ToString("N")[..10] }), "update agent");
         await AuditFlows.ExpectAsync(HttpStatusCode.NoContent, await maker.PostAsync($"/api/v1/agents/{agentId}/archive", null), "archive agent");
 
         using var definition = await maker.PostAsJsonAsync("/api/v1/connector-definitions", new { key = "k" + Guid.NewGuid().ToString("N")[..14], engine = "HttpApi", provider = "generic", displayName = "sk-proj-" + new string('d', 40), description = "d", iconKey = "http", manifest = JsonDocument.Parse(Manifest()).RootElement });
@@ -426,7 +426,8 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
         using var archived = await maker.PostAsync($"/api/v1/connections/{connectionId}/archive", null);
         Assert.True(archived.IsSuccessStatusCode, "archive connection: " + (int)archived.StatusCode + " " + await archived.Content.ReadAsStringAsync());
 
-        var rows = await RowsAsync(marker, "catalog.agent.created", "catalog.agent.published", "catalog.agent.archived", "catalog.connector-definition.version-published", "catalog.connection.created", "catalog.connection.archived");
+        var rows = await RowsAsync(marker, "catalog.agent.created", "catalog.agent.published", "catalog.agent.archived", "catalog.agent.updated", "catalog.connector-definition.version-published", "catalog.connection.created", "catalog.connection.archived");
+        HasAttribute(One(rows, "catalog.agent.updated", admin), "agentId", agentId);
         HasAttribute(One(rows, "catalog.agent.created", admin), "agentId", agentId);
         HasAttribute(One(rows, "catalog.agent.published", admin), "agentVersionId", agentVersion);
         HasAttribute(One(rows, "catalog.agent.archived", admin), "agentId", agentId);

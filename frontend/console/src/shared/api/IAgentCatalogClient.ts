@@ -173,6 +173,13 @@ export interface IAgentAuthoringClient extends IAgentCatalogClient {
   /** Creates an agent owned by the caller; the server takes owner and tenant from the session. Returns the new id. */
   createAgent(input: { projectId: string | null; name: string; description: string | null }): Promise<{ agentId: string }>;
 
+  /**
+   * Renames an agent and/or edits its description (`PATCH /api/v1/agents/{agentId}`, permission agents.manage). The id never changes and the
+   * change is not versioned: it takes effect immediately. Resolves with the updated agent and its versions. Rejects 400 (blank or over-long
+   * name over 200, or description over 1000), 404 (missing or not reachable) and 409 (archived).
+   */
+  renameAgent(agentId: string, input: { name: string; description: string }): Promise<AgentDetail>;
+
   /** Saves the draft (edits the current draft, or starts the next version when there is none). Returns the draft's version id. */
   saveAgentDraft(agentId: string, draft: AgentDraftInput): Promise<{ agentVersionId: string }>;
 

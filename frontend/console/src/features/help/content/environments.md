@@ -14,7 +14,7 @@ Each row is a workflow, with a column for each environment.
 
 ## A workflow's release page
 
-The release page has four tabs. The tab is held in the page address (`?tab=`), so you can link to it. Links at the top go to the workflow's runs and to its draft in Workflow Studio.
+The release page has four tabs. The tab is held in the page address (`?tab=`), so you can link to it. The header shows the workflow's name, a chip for where it is live (or **Not live yet**), its project and latest version, and the links to its runs and to its draft in Workflow Studio. The tabs sit under the header, a **Details** card on the right lists the workflow ID and the version live in each environment, and the breadcrumb **Environments** link takes you back to the list.
 
 ### Live config
 
@@ -58,9 +58,11 @@ Triggers start the workflow without anyone pressing a button.
 
 - **Schedule:** pick a preset or type a cron expression. A bad expression is rejected with a readable message. Schedules are checked about every 15 seconds.
 - **Webhook:** creates a URL that starts the workflow when called. Its **secret is shown only once**, when you create it, so copy it then.
+- **Queue:** processes the items of one queue of the workflow's project, one run per item. Pick the queue and set **Max concurrency** (default 1; the server refuses a number above your tenant's limit and says what the limit is). The row shows the queue name and concurrency, and you can change the concurrency. See [Process queue items with a workflow](/help/queues#process-queue-items-with-a-workflow).
 - Each trigger can be enabled or disabled.
+- **Delete** removes a trigger of any kind after you confirm. Runs it already started keep their history.
 
-Each firing runs the version promoted to Dev, with an empty input. A webhook's request body is not passed to the run.
+Each firing of a schedule or webhook runs the version promoted to Dev, with an empty input. A webhook's request body is not passed to the run. A Queue trigger runs the same promoted version once per item, with the item as the input.
 
 ## Running a workflow
 
@@ -69,3 +71,5 @@ A promotion does not start a run. Start one from [Runs](/help/runs), from a trig
 ## Long lists
 
 Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

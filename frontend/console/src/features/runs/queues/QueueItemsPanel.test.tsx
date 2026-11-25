@@ -3,11 +3,12 @@
  * Added 2026-11-08 (build-queue-operations). Component tests for the queue item list with `IQueueClient`
  * faked (never the network): loading, empty, error and 403 states; per-item error/time/retry columns;
  * re-queue only on Failed/Abandoned with 403 and 409 surfaced; add item; status filter and paging by
- * totalCount; polling merges by item without resetting page or filter; polling pauses on a hidden tab.
+ * totalCount; the run link, attempt count and plain-text truncated last error (build-queue-consumer); polling merges by item without resetting page or filter; polling pauses on a hidden tab.
  */
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueueItemsPanel } from './QueueItemsPanel';
 import { ClientProvider } from '@/shared/api/ClientProvider';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
@@ -41,7 +42,7 @@ function pageOf(items: QueueItemSummary[], totalCount = items.length, page = 0):
 type FakeClient = IQueueClient & { [K in keyof IQueueClient]: IQueueClient[K] & Mock };
 
 /** Renders the panel over a fake client, as a user holding `permissions` (default: the queue permission); returns the client's spies. */
-function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn(), permissions: readonly string[] = [PERMISSIONS.queuesManage]) {
+function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn(), permissions: readonly string[] = [PERMISSIONS.queuesManage], url = '/runs?tab=queues') {
   const client = {
     listQueues: vi.fn(async () => []),
     createQueue: vi.fn(),
@@ -51,11 +52,13 @@ function renderPanel(over: Partial<IQueueClient> = {}, onChanged = vi.fn(), perm
     ...over,
   } as unknown as FakeClient;
   render(
-    <AuthContextTestHarness session={null} permissions={permissions}>
-      <ClientProvider clients={{ queueClient: client }}>
-        <QueueItemsPanel queueId="q1" onChanged={onChanged} />
-      </ClientProvider>
-    </AuthContextTestHarness>,
+    <MemoryRouter initialEntries={[url]}>
+      <AuthContextTestHarness session={null} permissions={permissions}>
+        <ClientProvider clients={{ queueClient: client }}>
+          <QueueItemsPanel queueId="q1" onChanged={onChanged} />
+        </ClientProvider>
+      </AuthContextTestHarness>
+    </MemoryRouter>,
   );
   return { client, onChanged };
 }
@@ -88,7 +91,7 @@ describe('QueueItemsPanel states', () => {
   it('shows last error, start, end and retry count per item', async () => {
     renderPanel({
       listItems: vi.fn(async () =>
-        pageOf([item({ statusName: 'Failed', retryCount: 3, exceptionMessage: 'Timeout calling ERP', startedAt: '2026-11-07T01:00:00Z', endedAt: '2026-11-07T01:05:00Z' })]),
+        pageOf([item({ statusName: 'Failed', retryCount: 3, lastRunId: 'run-1', exceptionMessage: 'Timeout calling ERP', startedAt: '2026-11-07T01:00:00Z', endedAt: '2026-11-07T01:05:00Z' })]),
       ),
     });
     expect(await screen.findByText('Timeout calling ERP')).toBeInTheDocument();
@@ -355,5 +358,39 @@ describe('QueueItemsPanel permission gating', () => {
     expect(await screen.findByText('r-failed')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /re-queue/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /add item/i })).toBeNull();
+  });
+});
+
+describe('QueueItemsPanel run link and last error', () => {
+  it('links to the last run keeping the project scope, and shows the attempt count', async () => {
+    renderPanel(
+      { listItems: vi.fn(async () => pageOf([item({ itemId: 'i-r', reference: 'inv-9', statusName: 'Failed', lastRunId: 'run-77', runAttempts: 3 })])) },
+      vi.fn(),
+      [PERMISSIONS.queuesManage],
+      '/runs?tab=queues&projectId=p1',
+    );
+    const link = await screen.findByRole('link', { name: 'Open the last run of inv-9' });
+    expect(link.getAttribute('href')).toBe('/runs/run-77?projectId=p1');
+    expect(screen.getByTestId('item-run-i-r').textContent).toMatch(/3 attempts/);
+  });
+
+  it('shows no link and no attempts for an item that never started a run', async () => {
+    renderPanel({ listItems: vi.fn(async () => pageOf([item({ itemId: 'i-n', lastRunId: null, runAttempts: 0 })])) });
+    await screen.findByTestId('item-run-i-n');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByTestId('item-run-i-n').textContent).not.toMatch(/attempt/);
+  });
+
+  it('renders the last error as text, never HTML, truncated with an expand control', async () => {
+    const long = '<img src=x onerror=alert(1)> ' + 'boom '.repeat(60);
+    renderPanel({ listItems: vi.fn(async () => pageOf([item({ itemId: 'i-e', statusName: 'Failed', exceptionMessage: long })])) });
+    const cell = await screen.findByTestId('item-error');
+    expect(cell.querySelector('img')).toBeNull();
+    expect(cell.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(cell.textContent).toMatch(/…/);
+    expect(cell.textContent).not.toContain(long);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(screen.getByTestId('item-error').textContent).toContain(long);
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
   });
 });

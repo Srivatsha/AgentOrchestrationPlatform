@@ -19,6 +19,8 @@ export interface CatalogFailure {
   readonly message: string;
   /** True when reloading the item from the server is the right next step. */
   readonly reload: boolean;
+  /** When several things failed together (a rename and a draft save), each one's sentence; the page lists them. */
+  readonly details?: readonly string[];
 }
 
 /**

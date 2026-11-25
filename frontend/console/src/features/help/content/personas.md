@@ -38,3 +38,5 @@ Personas are the most sensitive setting in the Console. The page carries a remin
 ## If you do not see the buttons
 
 The page shows a read-only note: you can view personas, but yours do not allow assigning or revoking them. Ask an Admin.
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

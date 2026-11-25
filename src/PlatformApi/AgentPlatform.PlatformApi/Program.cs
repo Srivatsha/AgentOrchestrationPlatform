@@ -30,6 +30,7 @@ using AgentPlatform.PlatformApi.InProcess;
 using AgentPlatform.PlatformApi.Security.Authentication;
 using AgentPlatform.PlatformApi.Security.Authorization;
 using AgentPlatform.PlatformApi.Security.Principals;
+using AgentPlatform.QueueConsumer.Infrastructure;
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
 using AgentPlatform.Secrets.Infrastructure;
@@ -179,6 +180,22 @@ builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IA
 // (real permission check in the database, trigger confined to its own workflow and tenant). No token is minted anywhere.
 builder.Services.AddScoped<AgentPlatform.WorkflowRegistry.Application.Interfaces.IWorkflowRunTrigger, InProcessWorkflowRunTrigger>();
 
+// build-queue-consumer: the ONE start-run seam every triggered start goes through (cron, webhook and queue items), and the queue worker around it. The worker is a lease-guarded
+// background service (platformapi:queue-consumer) acting as the queue-consumer SERVICE account (svc.queues.consume, svc.runs.start-for-trigger); the host supplies the audit port,
+// the trigger-administration audit port and the engine recovery port (over the Gateway's engine observer and its guarded final-status writer).
+builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.ITriggeredRunStarter, TriggeredRunStarter>();
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.QueueConsumerAuditEventTypes>();
+builder.Services.AddScoped<AgentPlatform.WorkflowRegistry.Application.Interfaces.ITriggerAudit, AgentPlatform.PlatformApi.TriggerAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.QueueConsumer.Application.IQueueConsumerAudit, AgentPlatform.PlatformApi.QueueConsumerAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IEngineRunObserver>(
+    sp => (AgentPlatform.WebApiGateway.Infrastructure.ExternalServices.DurableTaskWorkflowRunDispatcher)sp.GetRequiredService<AgentPlatform.WebApiGateway.Application.Interfaces.IWorkflowRunDispatcher>());
+builder.Services.AddScoped<AgentPlatform.WebApiGateway.Application.Interfaces.IRunStatusRepairWriter>(
+    sp => new AgentPlatform.WebApiGateway.Infrastructure.Persistence.SqlRunStatusRepairStore(
+        sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway") ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required.")));
+builder.Services.AddScoped<AgentPlatform.QueueConsumer.Application.IRunEngineRecovery, AgentPlatform.PlatformApi.EngineRunRecoveryAdapter>();
+builder.Services.AddScoped<AgentPlatform.QueueConsumer.Application.IQueueItemRunStartHook, QueueEmailArtifactGrantHook>(); // email attachment grant before dispatch (QC26 to QC31)
+builder.Services.AddQueueConsumer(builder.Configuration);
+
 // build-email-intake: the intake routes (project-scoped user routes through IProjectAccessPolicy) and the dispatcher that turns stored messages into queue items or
 // runs as the email-intake SERVICE ACCOUNT (database-checked per message, idempotent by email:<MessageId>), under the SQL lease platformapi:intake-dispatcher and
 // gated by EmailIntake:Enabled (default false). No mail library, mail server or Broker is reached from this host (EI-C03).
@@ -200,6 +217,7 @@ if (AgentPlatform.Coordination.Infrastructure.CoordinationServiceCollectionExten
 // exactly one instance runs each at a time.
 builder.Services.AddWorkflowRegistryBackgroundServices(builder.Configuration);
 builder.Services.AddApprovalsHitlBackgroundServices(builder.Configuration);
+builder.Services.AddQueueConsumerBackgroundServices(builder.Configuration);
 
 builder.Services.AddControllers()
     .AddApplicationPart(typeof(RunsController).Assembly)

@@ -76,21 +76,32 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
     VALUES (N'HttpApi', N'definition', N'Definition operation', N'Definitions', N'Runs one read-only operation of a published connector definition (test arrange row mirroring the HttpApi manifest).', @In2, @Out2, N'Read', NULL, N'Normal', N'Available', N'1.0.0', 20, 1, N'Builtin', 1);
 -- migration 0047: the 'definition' row is an internal engine entry (the registrar writes it on every Runner start).
 UPDATE connectors.ConnectorOperations SET IsInternal = 1 WHERE ConnectorType = N'HttpApi' AND OperationKey = N'definition' AND IsInternal = 0;";
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.AddWithValue("@In", RequestInputSchema);
-        command.Parameters.AddWithValue("@Out", RequestOutputSchema);
-        command.Parameters.AddWithValue("@In2", "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":false}");
-        command.Parameters.AddWithValue("@Out2", "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":true}");
-        try
+        // A deadlock (1205) or command timeout (-2) is RETRIED (up to four attempts; the batch is idempotent and a victim is rolled back whole):
+        // under concurrent suites this arrange step was a deadlock victim, which failed unrelated tests.
+        for (var attempt = 1; ; attempt++)
         {
-            await command.ExecuteNonQueryAsync();
-        }
-        catch (SqlException ex) when (ex.Number is 2627 or 2601)
-        {
-            // A parallel test inserted the same row between the existence check and the insert; the wanted state exists.
+            await using var connection = new SqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = 120;
+            command.Parameters.AddWithValue("@In", RequestInputSchema);
+            command.Parameters.AddWithValue("@Out", RequestOutputSchema);
+            command.Parameters.AddWithValue("@In2", "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":false}");
+            command.Parameters.AddWithValue("@Out2", "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"additionalProperties\":true}");
+            try
+            {
+                await command.ExecuteNonQueryAsync();
+                return;
+            }
+            catch (SqlException ex) when (ex.Number is 2627 or 2601)
+            {
+                return; // A parallel test inserted the same row between the existence check and the insert; the wanted state exists.
+            }
+            catch (SqlException ex) when (attempt < 4 && (ex.Number == 1205 || ex.Number == -2))
+            {
+                await Task.Delay(250 * attempt);
+            }
         }
     }
 }

@@ -30,7 +30,7 @@ public sealed class EfTriggerDefinitionRepository : ITriggerDefinitionRepository
     public async Task<IReadOnlyList<TriggerDefinition>> GetEnabledTriggersByTypeAsync(string triggerType, CancellationToken cancellationToken = default)
     {
         var records = await _db.Triggers
-            .Where(t => t.TriggerType == triggerType && t.IsEnabled)
+            .Where(t => t.TriggerType == triggerType && t.IsEnabled && t.DeletedAt == null)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 

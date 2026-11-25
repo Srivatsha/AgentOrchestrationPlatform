@@ -114,6 +114,9 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
     /// <summary>An agent was archived.</summary>
     public const string AgentArchived = "catalog.agent.archived";
 
+    /// <summary>An agent was renamed or its description edited.</summary>
+    public const string AgentUpdated = "catalog.agent.updated";
+
     /// <summary>The tenant agent settings were changed.</summary>
     public const string AgentSettingsUpdated = "catalog.agent.settings-updated";
 
@@ -231,6 +234,7 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(AgentDraftSaved, "catalog", Id("agentId")),
         Def(AgentPublished, "catalog", Id("agentVersionId")),
         Def(AgentArchived, "catalog", Id("agentId")),
+        Def(AgentUpdated, "catalog", Id("agentId")),
         Def(AgentSettingsUpdated, "catalog"),
         Def(AgentTemplateUsed, "catalog", Code("templateId", 100), Id("agentId")),
         Def(ToolCreated, "catalog", Id("toolId")),

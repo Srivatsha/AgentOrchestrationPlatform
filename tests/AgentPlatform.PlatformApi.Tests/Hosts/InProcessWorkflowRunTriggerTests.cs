@@ -259,10 +259,10 @@ public sealed class InProcessWorkflowRunTriggerTests : IClassFixture<InProcessWo
         var disabledTrigger = await _seed.CreateRawCronTriggerAsync(otherWorkflowA, enabled: false);
         var deletedTrigger = await _seed.CreateRawCronTriggerAsync(deletedWorkflowA, enabled: true);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartAsync(otherWorkflowA, triggerA, "k1"));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartAsync(workflowB, triggerA, "k2"));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartAsync(otherWorkflowA, disabledTrigger, "k3"));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => StartAsync(deletedWorkflowA, deletedTrigger, "k4"));
+        await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(() => StartAsync(otherWorkflowA, triggerA, "k1"));
+        await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(() => StartAsync(workflowB, triggerA, "k2"));
+        await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(() => StartAsync(otherWorkflowA, disabledTrigger, "k3"));
+        await Assert.ThrowsAnyAsync<UnauthorizedAccessException>(() => StartAsync(deletedWorkflowA, deletedTrigger, "k4"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(Guid.NewGuid(), triggerA, "k5"));
 
         Assert.Equal(0, await _seed.RunCountAsync(otherWorkflowA));

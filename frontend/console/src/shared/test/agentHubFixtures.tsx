@@ -137,6 +137,7 @@ export function fakeAgentClient(over: Partial<IAgentAuthoringClient> = {}): IAge
     saveAgentDraft: vi.fn().mockResolvedValue({ agentVersionId: AGENT_V2 }),
     publishAgentVersion: vi.fn().mockResolvedValue({ warnings: [] }),
     archiveAgent: vi.fn().mockResolvedValue(undefined),
+    renameAgent: vi.fn().mockResolvedValue({ agent: AGENT_SUMMARY, versions: [] }),
     getAgentUsage: vi.fn().mockResolvedValue([]),
     ...over,
   } as IAgentAuthoringClient & { [K in keyof IAgentAuthoringClient]: Mock };

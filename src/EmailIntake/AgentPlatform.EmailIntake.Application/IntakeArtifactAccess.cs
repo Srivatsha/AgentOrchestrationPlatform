@@ -3,7 +3,8 @@
 // run. A run may read it only when (a) the run was started for that message (execution.RunHistory.IntakeMessageId, written with the run row before the orchestration
 // is scheduled; the workflow target) or (b) a grant row (intake.MessageArtifactGrants) links the message to the run (the queue target: written when a run claims the
 // queue item whose Reference is email:<MessageId>). Same tenant AND same project are always required, and the callers still check the run's project against the
-// artifact's. No queue consumer exists yet, so the grant is offered as a store the consumer will call.
+// artifact's. The queue consumer (build-queue-consumer) writes the grant before it dispatches the run of an item that came from an email; it finds the message server-side
+// through IQueueItemMessageLookup (intake.Messages.QueueItemId), never from the item's Reference.
 
 namespace AgentPlatform.EmailIntake.Application;
 
@@ -29,4 +30,17 @@ public interface IMessageArtifactGrantStore
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>True when the grant exists afterwards; false when tenant or project do not match (nothing written).</returns>
     Task<bool> GrantAsync(Guid tenantId, Guid messageId, Guid runId, CancellationToken cancellationToken);
+}
+
+/// <summary>Finds the intake message a queue item was created for, server-side.</summary>
+public interface IQueueItemMessageLookup
+{
+    /// <summary>Returns the message whose intake.Messages.QueueItemId is the item, in the given tenant AND project; null when there is none.</summary>
+    /// <param name="tenantId">The queue's tenant (derived by the caller from the trigger's workflow).</param>
+    /// <param name="projectId">The queue's project; a null or empty project never matches.</param>
+    /// <param name="queueItemId">The claimed queue item.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The message id, or null for an item that no intake message created (the item's Reference is never consulted).</returns>
+    /// <exception cref="InvalidOperationException">More than one message claims the item (should be impossible): the caller refuses rather than guess.</exception>
+    Task<Guid?> FindMessageIdAsync(Guid tenantId, Guid? projectId, Guid queueItemId, CancellationToken cancellationToken);
 }

@@ -4,7 +4,7 @@ A **project** groups related workflows, assets, queues and runs, so a team can s
 
 ## The Projects page
 
-With no project chosen the page is **All projects**: it lists your projects, starting with a **Shared** entry (see below), and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project: its name and description, a row of totals, and up to seven tabs. The tab is held in the page address (`?tab=`).
+With no project chosen the page is **All projects**: it lists your projects, starting with a **Shared** entry (see below), and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project as a page of its own: a breadcrumb back to **Projects**, its name with an **Active** chip and its description, the project picker and the New project, Edit and Archive project buttons at the top right (each only if you may use it), a row of totals, up to seven tabs attached to the header, and a **Details** card with the project ID and when it was created. The tab is held in the page address (`?tab=`).
 
 ### Totals
 
@@ -98,3 +98,5 @@ Your personas do not include the permission to manage projects. The page then sh
 ## Long lists
 
 Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.
+
+List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

@@ -120,7 +120,9 @@ public sealed class RelationalWizardEndToEndTests
         return Path.Combine(directory?.FullName ?? string.Empty, "demo-lab", "erp-db", "AgentPlatform.DemoLab.ErpDb.csproj");
     }
 
-    private static string AdminString(string database) => $@"Server=.\SRI;Database={database};Trusted_Connection=True;TrustServerCertificate=True;Encrypt=Optional";
+    // Connect Timeout=90 (build-test-stability): this string is also handed to the lab seeder process, which failed with a connection timeout while
+    // other suites loaded the shared SQL Server; SqlClient's 15-second default is too short there.
+    private static string AdminString(string database) => $@"Server=.\SRI;Database={database};Trusted_Connection=True;TrustServerCertificate=True;Encrypt=Optional;Connect Timeout=90";
 
     private static async Task AdminAsync(string database, string sql)
     {
@@ -283,7 +285,7 @@ public sealed class RelationalWizardEndToEndTests
             var logs = new CollectingLoggerProvider();
             var configuration = new ConfigurationBuilder()
                 .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "localhost"))
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["environment"] = "Development", ["CredentialBrokerBaseAddress"] = broker.BaseAddress }) // no server list (owner decision 2026-11-20)
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["environment"] = "Development", ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["Audit:ChainLockTimeoutMs"] = "25000" }) // no server list (owner decision 2026-11-20)
                 .Build();
             var services = new ServiceCollection();
             services.AddLogging(builder => builder.AddProvider(logs));

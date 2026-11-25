@@ -24,5 +24,8 @@ public sealed class TriggerRecordConfiguration : IEntityTypeConfiguration<Trigge
         builder.Property(x => x.ConfigJson).IsRequired();
 
         builder.HasIndex(x => x.WorkflowId).HasDatabaseName("IX_Triggers_Workflow");
+
+        // Soft delete (migration 0060): a deleted trigger is invisible to every read through this context (admin list, scheduler, webhook route, queue worker).
+        builder.HasQueryFilter(x => x.DeletedAt == null);
     }
 }

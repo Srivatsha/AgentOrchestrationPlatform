@@ -128,6 +128,7 @@ export function EnvironmentsPage() {
       <PageHeader
         help="environments"
         title="Environments"
+        subtitle="Which version of each workflow is live in each environment. Open a workflow to promote it."
         className="mb-0"
         actions={
           <Toolbar label="Environment actions">
@@ -137,7 +138,7 @@ export function EnvironmentsPage() {
       />
 
       <form aria-label="Environment filters" onSubmit={(e) => e.preventDefault()}>
-        <Toolbar label="Environment filter controls" className="items-end gap-3">
+        <Toolbar label="Environment filter controls" className="filter-card">
         <div>
           <label className="field-label" htmlFor="env-filter-project">
             Project
@@ -169,7 +170,7 @@ export function EnvironmentsPage() {
         </div>
       )}
       {!isLoading && items.length > 0 && (
-        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+        <div className="table-card">
           <table className="data-table">
             <caption className="sr-only">What is live in each environment, per workflow</caption>
             <thead>

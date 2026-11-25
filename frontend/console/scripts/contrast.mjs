@@ -43,12 +43,18 @@ const pairs = [];
 for (const b of SURF) for (const f of ['ink', 'ink-soft', 'ink-muted']) pairs.push([f, b, 4.5, 'text']);
 pairs.push(['ink', 'accent-wash', 4.5, 'text on selected nav fill'], ['ink-soft', 'accent-wash', 4.5, 'text']);
 pairs.push(['accent-ink', 'accent', 4.5, 'primary button label']);
+// Tabs (build-console-polish): the selected page tab is accent-ink on accent (and on accent-hover when hovered); unselected tabs sit on the surface-2 track and fill with surface on hover.
+pairs.push(['accent-ink', 'accent-hover', 4.5, 'selected page tab, hovered'], ['ink-soft', 'surface-2', 4.5, 'unselected page tab on its track'], ['ink', 'surface', 4.5, 'hovered page tab / selected section tab']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint']) pairs.push(['accent', b, 4.5, 'accent as link / small text']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint', 'accent-wash']) pairs.push(['accent-text', b, 4.5, 'accent text, active tab, selected nav']);
 for (const s of ['success', 'danger', 'warning', 'info']) {
   pairs.push([s, `${s}-tint`, 4.5, `${s} status pill`]);
   for (const b of ['bg', 'surface', 'surface-2']) pairs.push([s, b, 4.5, `${s} text on surface`]);
 }
+// build-console-polish: form-control edges (WCAG 1.4.11 non-text, 3:1), the section strip, and the disabled look.
+for (const b of ['bg', 'surface', 'surface-2', 'section-head']) pairs.push(['control-border', b, 3, 'control border (input, secondary button, checkbox edge)']);
+for (const f of ['ink', 'ink-soft', 'ink-muted']) pairs.push([f, 'section-head', 4.5, 'text on a section header strip']);
+pairs.push(['disabled-ink', 'disabled-bg', 3, 'disabled label (exempt from AA, kept legible)'], ['ink-muted', 'disabled-bg', 3, 'helper text beside a disabled control']);
 pairs.push(['ink', 'accent-tint', 4.5, 'text on accent tint'], ['ink', 'danger-tint', 4.5, 'text in danger alert'], ['ink', 'warning-tint', 4.5, 'text in warning alert'], ['ink', 'success-tint', 4.5, 'text in success alert']);
 for (const b of ['header-bg', 'header-hover', 'header-active']) pairs.push(['header-ink', b, 4.5, 'header ink on the band']);
 pairs.push(['header-badge-ink', 'header-badge-bg', 4.5, 'environment badge on the band'], ['header-badge-prod-ink', 'header-badge-prod-bg', 4.5, 'production badge and alert on the band']);

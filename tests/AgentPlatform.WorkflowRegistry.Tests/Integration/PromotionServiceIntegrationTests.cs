@@ -44,6 +44,11 @@ public class PromotionServiceIntegrationTests : IAsyncLifetime
         _workflowId = Guid.NewGuid();
         _secondUserId = Guid.NewGuid();
 
+        // The promotion tests that promote an HttpApi request node need the connector catalog to hold the HttpApi 'request' operation, which the
+        // Agent Runner (not a migration) registers at start. Arrange it here (idempotent; a no-op when a Runner or an earlier suite created it)
+        // so these tests pass on any migrated database, whatever ran before them.
+        await ConnectorCatalogTestSeed.EnsureHttpApiRequestOperationAsync(TestSupport.ConnectionString);
+
         await using var context = TestSupport.BuildContext();
 
         // A second real tenancy.Users row (raw SQL - tenancy.Users has no EF mapping in this

@@ -85,7 +85,21 @@ describe('Agents tab', () => {
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Billing agent' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create agent' }));
     await waitFor(() => expect(client.createAgent).toHaveBeenCalledWith({ projectId: null, name: 'Billing agent', description: null }));
-    expect(await screen.findByRole('button', { name: 'Back to agents' })).toBeInTheDocument();
+    // The opened agent is its own page: a breadcrumb that links back, and none of the hub chrome (page header, hub tabs, old back link).
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    const back = within(crumbs).getByRole('link', { name: 'Agents' });
+    expect(back.className).toContain('hover:underline');
+    expect(within(crumbs).getByRole('link', { name: 'Agent Hub' })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: 'Agent Hub sections' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Agent Hub' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back to agents' })).toBeNull();
+    expect(await screen.findByRole('tablist', { name: 'Agent sections' })).toBeInTheDocument();
+  });
+
+  it('the hub tabs are attached underline tabs on the list page', async () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient(), toolCatalogClient: fakeToolClient() } });
+    expect(screen.getByRole('tablist', { name: 'Agent Hub sections' })).toHaveAttribute('data-variant', 'underline');
+    await screen.findByRole('heading', { level: 1, name: 'Agent Hub' });
   });
 
   it('Where used lists the workflows that pin the agent', async () => {

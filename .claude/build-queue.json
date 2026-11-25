@@ -23,7 +23,9 @@
         "build-connection-wizard",
         "build-browser-engine",
         "build-platform-audit",
-        "build-email-intake"
+        "build-email-intake",
+        "build-console-polish",
+        "build-queue-consumer"
       ],
       "note": "All merged. MILESTONE: AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target."
     },
@@ -33,10 +35,26 @@
       "chunks": [
         "build-destination-simplification"
       ],
-      "note": "Owner, 2026-11-20: no in-product host lists (egress is the enterprise network's job). A credential goes only to its approved connection's destination; fixed protections in code (platform endpoints, metadata addresses, loopback only in Development); browser secure text types a Credential asset from the vault. Running now beside the queue consumer; before the AP lab workflow phase."
+      "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Built in part on feat/destination-simplification (credentials bound to the approved connection, host lists removed); resumes when the owner says. Merge order after test stability and queue consumer."
     },
     {
       "step": 3,
+      "label": "Test stability (speed)",
+      "chunks": [
+        "build-test-stability"
+      ],
+      "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Fixes written on feat/test-stability (uncommitted work in C:\\wt\\stab); proof runs not finished."
+    },
+    {
+      "step": 4,
+      "label": "Console polish part 3: every nav screen",
+      "chunks": [
+        "build-console-polish (part 3)"
+      ],
+      "note": "Owner approved the all-screens mockup 2026-11-24. Starts after test stability."
+    },
+    {
+      "step": 5,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -44,15 +62,7 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 4,
-      "label": "Queue consumer (narrowed)",
-      "chunks": [
-        "build-queue-consumer"
-      ],
-      "note": "Unfrozen and narrowed by the owner, 2026-11-20. Queue trigger: one run per item, item outcome from the run, retries, concurrency limit within quotas, crash recovery, minimal Studio option, one start-run seam reused later by ADR 0005. Starts when email intake or the platform audit finishes; must land before the AP lab workflow phase."
-    },
-    {
-      "step": 5,
+      "step": 6,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -60,7 +70,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -70,7 +80,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 7,
+      "step": 8,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
@@ -149,7 +159,8 @@
     "Grid sort, filter and hide columns (parked 2026-11-18: avoid adding a grid library; revisit later, hand-built or behind one component)",
     "Run retention: runs never deleted, only purged or archived by date (owner E5, later)",
     "Deterministic agents (parked 2026-11-19, after the AP milestone, when the product matures): small rule-based agents with no LLM, built by an SME or developer (e.g. invoice fetch and update rules), versioned and discoverable like agents, pinned in workflows and callable by LLM agents for a specific rule. Owner keeps the name 'deterministic agent'. Agreed conditions: one Agent object with Kind = Reasoning or Deterministic; kind badge shown everywhere (Agent Hub, Studio, run timeline, audit); no-model rule enforced at publish; LLM agents call them through the existing tool-calling path (same caps, allow-list, audit); typed input and output contracts required (ADR 0002); usage and cost reports show the kind; declarative rules first (decision tables, conditions, connector operations as steps), sandboxed developer code later, after network boundaries. Next step when picked up: ADR 0004.",
-    "Execution machines (ADR 0005, option B accepted 2026-11-19, after the AP milestone with build-deployment-target; owner reviews the build design first): central orchestration, machines never hold SQL connection strings; every runner carries every engine; a run is assigned to one machine and runs there in one session (mailbox, browser, database, report); machine groups assigned per project and environment; non-Prod machines may be shared across tenants, Prod gets its own; ephemeral machines end on a wait and resume on a fresh one; Admin-only move within the group; per-machine enrolment and identity; triggers and run requests say Run on a machine or any machine in the group; LLM calls via a central route. The sub-workflow environment bug (a Prod run resolves a sub-workflow's Dev version) is fixed separately, now."
+    "Execution machines (ADR 0005, option B accepted 2026-11-19, after the AP milestone with build-deployment-target; owner reviews the build design first): central orchestration, machines never hold SQL connection strings; every runner carries every engine; a run is assigned to one machine and runs there in one session (mailbox, browser, database, report); machine groups assigned per project and environment; non-Prod machines may be shared across tenants, Prod gets its own; ephemeral machines end on a wait and resume on a fresh one; Admin-only move within the group; per-machine enrolment and identity; triggers and run requests say Run on a machine or any machine in the group; LLM calls via a central route. The sub-workflow environment bug (a Prod run resolves a sub-workflow's Dev version) is fixed separately, now.",
+    "tenant-admin-vs-project-admin: split admin rights into Tenant Admin and Project Admin (owner 2026-11-25, not immediate; schedule after Keycloak sign-in and before the deployment target)"
   ],
   "milestone": "AP invoice exceptions running end to end on the demo lab (email or portal in, PDF read, ERP lookup, 3-way match, exceptions to a person, metrics), then Keycloak sign-in and one deployment target.",
   "frozen": [

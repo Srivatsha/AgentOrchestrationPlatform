@@ -51,7 +51,7 @@ public static class SqlTestSupport
         {
             var service = new DurableTask.SqlServer.SqlOrchestrationService(
                 new DurableTask.SqlServer.SqlOrchestrationServiceSettings(ConnectionString, schema, schema));
-            await service.DeleteAsync().ConfigureAwait(false);
+            await DtfSchemaGate.RunAsync(() => service.DeleteAsync()).ConfigureAwait(false);
         }
         catch (Exception)
         {

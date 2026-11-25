@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    build-queue-consumer: the Application layer of the queue consumer. The worker cycle, its ports and the pure rules (run input, outcome, error text) live here.
+    It references only other components' Application/Domain projects (never Infrastructure): Queues (claim, link, sweep), Registry (trigger configuration and targets)
+    and the Gateway (the one start-run seam, run exceptions, the shared redaction filter).
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.QueueConsumer.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Application\AgentPlatform.QueuesService.Application.csproj" />
+    <ProjectReference Include="..\..\QueuesService\AgentPlatform.QueuesService.Domain\AgentPlatform.QueuesService.Domain.csproj" />
+    <ProjectReference Include="..\..\WorkflowRegistry\AgentPlatform.WorkflowRegistry.Application\AgentPlatform.WorkflowRegistry.Application.csproj" />
+    <ProjectReference Include="..\..\WebApiGateway\AgentPlatform.WebApiGateway.Application\AgentPlatform.WebApiGateway.Application.csproj" />
+    <ProjectReference Include="..\..\WebApiGateway\AgentPlatform.WebApiGateway.Domain\AgentPlatform.WebApiGateway.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.QueueConsumer.Tests" />
+  </ItemGroup>
+
+</Project>

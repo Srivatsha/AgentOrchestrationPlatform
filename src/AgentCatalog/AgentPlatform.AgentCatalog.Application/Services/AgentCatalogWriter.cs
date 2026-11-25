@@ -233,6 +233,24 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         _logger.LogInformation("Agent catalog: agent {AgentId} archived by {UserId} in tenant {TenantId}.", agentId, userId, tenantId);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require agents.manage; take the tenant from the caller.
+    /// 2. Validate the name and description with the same rules as create (non-blank name of at most 200 characters after trimming,
+    ///    description at most 1000); a null name or description is "keep" and is not validated.
+    /// 3. The store, under a row lock in the tenant, refuses a missing or other tenant's agent (not found) and an archived one (conflict),
+    ///    and writes only when the trimmed values differ. Agent names are not unique today (create does not enforce it either).
+    /// 4. Log the rename by agent id only (names are not logged).
+    /// </remarks>
+    public async Task UpdateAgentAsync(Guid agentId, string? name, string? description, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsManage).ConfigureAwait(false);
+        _validation.ValidateCreateAgent(new CreateAgentRequest(null, name ?? "unchanged", description));
+        await _store.UpdateAgentAsync(tenantId, agentId, name?.Trim(), description?.Trim(), cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Agent catalog: agent {AgentId} updated by {UserId} in tenant {TenantId}.", agentId, userId, tenantId);
+    }
+
     /// <summary>Returns the configured spelling of an alias already known to be valid.</summary>
     private string CanonicalAlias(string alias) =>
         _limits.ModelAliases.First(a => string.Equals(a, alias, StringComparison.OrdinalIgnoreCase));

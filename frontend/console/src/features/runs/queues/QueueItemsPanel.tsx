@@ -8,11 +8,16 @@
  * per-attempt history), a re-queue action for Failed or Abandoned items, an add-item dialog, and live
  * reconciliation by item that never resets the page or filter (see `useQueueItems`).
  *
+ * Updated 2026-11-20 (build-queue-consumer): a Run column (link to the item's most recent run, keeping the project scope
+ * in the URL, plus the number of runs started) and a last error that is plain text, truncated with an expand control.
+ *
  * Updated 2026-11-08 (build-console-design-system): the filter row is a shared `Toolbar`, buttons use the
  * shared `Button`, and Add item and Re-queue are offered only to people holding the queue-management permission
  * (UX only: the Gateway still decides).
  */
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useProjectScope } from '@/features/projects/useProjectScope';
 import { useClients } from '@/shared/api/ClientProvider';
 import { useQueueItems } from '../hooks/useQueueItems';
 import { ApiError } from '@/shared/api/errors';
@@ -53,6 +58,30 @@ function describeFailure(e: unknown, action: string): string {
   return `Could not ${action}.`;
 }
 
+/** Longest error shown before the text is cut and an expand control appears. */
+export const ERROR_PREVIEW_CHARS = 120;
+
+/**
+ * A queue item's last error as plain text. React renders the string as text (never HTML); a long one is cut with
+ * an ellipsis, the full text is the tooltip, and "Show more" / "Show less" expands it in place.
+ * @param text The error message, or null/empty for none.
+ */
+export function ItemErrorText({ text }: { text: string | null }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!text) return <>—</>;
+  const long = text.length > ERROR_PREVIEW_CHARS;
+  return (
+    <span title={long ? text : undefined} data-testid="item-error">
+      {long && !expanded ? `${text.slice(0, ERROR_PREVIEW_CHARS)}…` : text}
+      {long && (
+        <button type="button" className="ml-1 text-accent hover:underline" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </span>
+  );
+}
+
 /** Formats an optional timestamp for a table cell. */
 function when(value: string | null): string {
   return value ? new Date(value).toLocaleString() : '—';
@@ -72,6 +101,7 @@ function when(value: string | null): string {
  */
 export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onChanged?: () => void }) {
   const { queueClient } = useClients();
+  const { projectId: scopeProjectId } = useProjectScope();
   // Add item and Re-queue need the queue-management permission (UX only; the Gateway re-checks).
   const canAddItem = useCanDo('queue.addItem');
   const canRequeue = useCanDo('queue.requeueItem');
@@ -172,6 +202,7 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
                 <th className="pb-1.5 pr-3 font-medium">Reference</th>
                 <th className="pb-1.5 pr-3 font-medium">Priority</th>
                 <th className="pb-1.5 pr-3 font-medium">Retries</th>
+                <th className="pb-1.5 pr-3 font-medium">Run</th>
                 <th className="pb-1.5 pr-3 font-medium">Created</th>
                 <th className="pb-1.5 pr-3 font-medium">Started</th>
                 <th className="pb-1.5 pr-3 font-medium">Ended</th>
@@ -194,10 +225,24 @@ export function QueueItemsPanel({ queueId, onChanged }: { queueId: string; onCha
                     <td className="py-1.5 pr-3 font-mono text-ink-soft">{item.reference || '—'}</td>
                     <td className="py-1.5 pr-3 text-ink-soft">{item.priority}</td>
                     <td className="py-1.5 pr-3 text-ink-soft">{item.retryCount}</td>
+                    <td className="py-1.5 pr-3 text-ink-soft" data-testid={`item-run-${item.itemId}`}>
+                      {item.lastRunId ? (
+                        <Link
+                          to={`/runs/${encodeURIComponent(item.lastRunId)}${scopeProjectId ? `?projectId=${encodeURIComponent(scopeProjectId)}` : ''}`}
+                          className="font-mono text-accent hover:underline"
+                          aria-label={`Open the last run of ${item.reference || item.itemId}`}
+                        >
+                          Open run
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                      {(item.runAttempts ?? 0) > 0 && <span className="ml-1">({item.runAttempts} {item.runAttempts === 1 ? 'attempt' : 'attempts'})</span>}
+                    </td>
                     <td className="py-1.5 pr-3 text-ink-soft">{new Date(item.createdAt).toLocaleString()}</td>
                     <td className="py-1.5 pr-3 text-ink-soft">{when(item.startedAt)}</td>
                     <td className="py-1.5 pr-3 text-ink-soft">{when(item.endedAt)}</td>
-                    <td className="max-w-xs break-words py-1.5 pr-3 text-ink-soft">{item.exceptionMessage || '—'}</td>
+                    <td className="max-w-xs break-words py-1.5 pr-3 text-ink-soft"><ItemErrorText text={item.exceptionMessage} /></td>
                     <td className="py-1.5">
                       {requeueable && canRequeue && (
                         <Button

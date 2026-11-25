@@ -32,7 +32,9 @@ public static class LoopbackVault
     /// 1. Start the listener on the first free loopback port from 62210, once per process.
     /// 2. Add defaults that every host needs when a provider is configured: the user-token signing key and a random LLM provider key ring.
     /// 3. Store the given secrets, overriding the defaults.
-    /// 4. Set Secrets__Provider and the HashiCorp settings (Kubernetes auth with a token file) as process environment variables.
+    /// 4. Set Secrets__Provider and the HashiCorp settings (Kubernetes auth with a token file) as process environment variables, plus a
+    ///    generous Secrets__RequestTimeout (90 seconds) so a loaded machine does not time out the login.
+    /// 5. Serve each request on its own task (see Serve).
     /// </remarks>
     public static void Use(params (string Name, string Value)[] secrets)
     {
@@ -81,6 +83,9 @@ public static class LoopbackVault
             Environment.SetEnvironmentVariable("Secrets__HashiCorp__AuthMethod", "Kubernetes");
             Environment.SetEnvironmentVariable("Secrets__HashiCorp__Role", "tests");
             Environment.SetEnvironmentVariable("Secrets__HashiCorp__JwtPath", jwt);
+            // The adapter's default per-request timeout is 10 seconds; a cold host build on a loaded machine (JIT, thread-pool starvation while
+            // many hosts start) can exceed it, which surfaced as "The secret vault did not answer in time". The maximum the options accept is 120.
+            Environment.SetEnvironmentVariable("Secrets__RequestTimeout", "00:01:30");
             _ = Task.Run(() => Serve(listener));
             return;
         }
@@ -102,17 +107,46 @@ public static class LoopbackVault
                 return;
             }
 
+            // Each request runs on its own task so one slow or stuck exchange never queues the next login behind it.
+            var request = context;
+            _ = Task.Run(() => Respond(request));
+        }
+    }
+
+    /// <summary>Handles one request and always completes and closes its response.</summary>
+    /// <param name="context">The accepted request.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Run the handler.
+    /// 2. On any failure set status 500 (ignoring a response already gone).
+    /// 3. Always close the response, swallowing a client that already disconnected.
+    /// </remarks>
+    private static void Respond(HttpListenerContext context)
+    {
+        try
+        {
+            Handle(context);
+        }
+        catch (Exception)
+        {
             try
-            {
-                Handle(context);
-            }
-            catch (Exception)
             {
                 context.Response.StatusCode = 500;
             }
-            finally
+            catch (Exception)
+            {
+                // the response was already started or closed
+            }
+        }
+        finally
+        {
+            try
             {
                 context.Response.Close();
+            }
+            catch (Exception)
+            {
+                // the client disconnected
             }
         }
     }

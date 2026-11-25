@@ -74,6 +74,7 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         yield return new object[] { "PUT", "/api/v1/agents/{AGENT}/draft", Managers, NotManagers };
         yield return new object[] { "POST", "/api/v1/agents/versions/{RANDOM}/publish", Publishers, NotPublishers };
         yield return new object[] { "POST", "/api/v1/agents/{AGENT}/archive", Managers, NotManagers };
+        yield return new object[] { "PATCH", "/api/v1/agents/{AGENT}", Managers, NotManagers };
         yield return new object[] { "GET", "/api/v1/agents/settings", AdminOnly, NotAdmin };
         yield return new object[] { "PUT", "/api/v1/agents/settings", AdminOnly, NotAdmin };
         yield return new object[] { "GET", "/api/v1/tools", Everyone, NoneOnly };
@@ -107,7 +108,7 @@ public sealed class AgentCatalogRoutePermissionTests : IClassFixture<AuthAndHeal
         }
 
         using var request = new HttpRequestMessage(new HttpMethod(method), url);
-        if (method is "POST" or "PUT")
+        if (method is "POST" or "PUT" or "PATCH")
         {
             request.Content = JsonContent.Create(BodyFor(method, path));
         }
