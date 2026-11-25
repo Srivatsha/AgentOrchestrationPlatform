@@ -112,13 +112,13 @@ Start-LabProcess -Name 'supplier-portal' -Dll (Join-Path $script:PublishDir 'sup
 
 # IMAPS front: email intake refuses plaintext IMAP, and smtp4dev has no IMAPS. The proxy makes its own certificate on first start.
 New-Item -ItemType Directory -Force -Path $script:ImapsDir | Out-Null
-Start-LabProcess -Name 'imaps-proxy' -Dll (Join-Path $script:PublishDir 'imaps-proxyAgentPlatform.DemoLab.ImapsProxy.dll') -EnvVars @{
+Start-LabProcess -Name 'imaps-proxy' -Dll (Join-Path $script:PublishDir 'imaps-proxy\AgentPlatform.DemoLab.ImapsProxy.dll') -EnvVars @{
     ASPNETCORE_ENVIRONMENT = 'Development'
     DEMOLAB_IMAPS_PORT     = "$script:ImapsPort"
     DEMOLAB_IMAP_PORT      = "$script:ImapPort"
     DEMOLAB_IMAPS_DIR      = $script:ImapsDir
 }
-if (-not (Wait-Port -Port $script:ImapsPort -TimeoutSec 30)) { throw "IMAPS proxy ($script:ImapsPort) did not open. See $script:RunDirimaps-proxy.log" }
+if (-not (Wait-Port -Port $script:ImapsPort -TimeoutSec 30)) { throw "IMAPS proxy ($script:ImapsPort) did not open. See $script:RunDir\imaps-proxy.log" }
 
 if (-not (Wait-Http -Url "$script:ErpUrl/api/v1/health" -TimeoutSec 60)) { throw "ERP API health did not answer. See $script:RunDir\erp-api.err.log" }
 if (-not (Wait-Http -Url "$script:PortalUrl/login" -TimeoutSec 60)) { throw "Portal login page did not answer. See $script:RunDir\supplier-portal.err.log" }
