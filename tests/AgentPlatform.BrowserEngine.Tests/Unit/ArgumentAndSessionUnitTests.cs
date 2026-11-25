@@ -87,6 +87,28 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.True(ok.Open.CloseOnFinish);
     }
 
+    /// <summary>Owner 2026-11-25: open_browser without a url (or with an empty one) is accepted; the runtime opens the connection's start page.</summary>
+    [Fact]
+    public void OpenBrowserWithoutUrlIsAccepted()
+    {
+        Assert.True(Bind("open_browser", "{}").IsOk);
+        Assert.True(Bind("open_browser", "{\"url\":\"\"}").IsOk);
+    }
+
+    /// <summary>Owner 2026-11-25: an empty or relative address resolves against the start URL; absolute addresses (any scheme) stay as sent for the navigation rules to judge.</summary>
+    [Theory]
+    [InlineData("", "http://localhost:6620/", "http://localhost:6620/")]
+    [InlineData("/", "http://localhost:6620/portal/", "http://localhost:6620/")]
+    [InlineData("/invoices?page=2", "http://localhost:6620/", "http://localhost:6620/invoices?page=2")]
+    [InlineData("invoices", "https://portal.example.com/app/", "https://portal.example.com/app/invoices")]
+    [InlineData("about:blank", "http://localhost:6620/", "about:blank")]
+    [InlineData("https://other.example.com/x", "http://localhost:6620/", "https://other.example.com/x")]
+    public void StartUrlResolverResolvesEmptyAndRelative(string sent, string start, string expected)
+    {
+        Assert.Equal(expected, StartUrlResolver.Resolve(sent, start));
+        Assert.Equal(sent == "" || !sent.Contains(':'), StartUrlResolver.IsRelative(sent));
+    }
+
     /// <summary>BE-C50: only strictSelector exists; fuzzy, anchor and image are TARGET_KIND_NOT_SUPPORTED, and a selector engine prefix is refused.</summary>
     [Theory]
     [InlineData("{\"fuzzySelector\":\"x\"}", BrowserErrorCodes.TargetKindNotSupported)]

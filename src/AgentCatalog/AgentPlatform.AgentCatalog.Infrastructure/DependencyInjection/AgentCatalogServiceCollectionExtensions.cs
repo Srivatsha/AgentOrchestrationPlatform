@@ -63,6 +63,9 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<IToolCatalogWriter, ToolCatalogWriter>();
         // Starter agent templates (build-starter-agents): shipped definitions are embedded; "use" copies one into the tenant through the writers above.
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Templates.IAgentTemplateService, AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService>();
+        // Phase 2: the template service refuses an unknown Credential asset before creating anything, with the tool store's own asset check.
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Templates.ISecureTextAssetCheck>(_ => new SqlSecureTextAssetCheck(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Templates.ITemplateConnectionToolService, AgentPlatform.AgentCatalog.Application.Templates.TemplateConnectionToolService>();
 
         // Connector authoring (build-connector-framework part 1). IConnectorImporter is registered by AddAgentToolkit (it needs a YAML parser).
         services.AddScoped<IConnectorDefinitionStore>(_ => new SqlConnectorDefinitionStore(connectionString));

@@ -6,16 +6,25 @@
  * result view: the Draft that was created, what happened to each tool (Created, Reused or NotCreated), the remaining steps as a
  * checklist, and links to the new agent draft and any new tool. Using a template never publishes; publishing stays maker-checker.
  * The alias list is read from the Models routes, which only a tenant administrator may read; for anyone else the alias is typed.
+ * Updated 2026-11-25 (build-starter-agents phase 2): a template that builds tools from connections (Data Fetcher, Web Navigator) also
+ * shows the connection picker (and an optional Credential asset), enforces its min and max before sending, and sends the ids and the
+ * asset NAME. The result view names the connection beside each tool when it is known.
+ * Updated 2026-11-25 (build-starter-agents phase 2, revision 2): when a tool is not published yet the first next step is "Publish these
+ * tools first: ..." and each such tool is a direct link under it (publishing the agent is refused until they are published and added).
  */
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useClients } from '@/shared/api/ClientProvider';
-import type { AgentTemplateDetail, AgentTemplateSummary, UseAgentTemplateResult } from '@/shared/api/IAgentTemplateClient';
+import type { AgentTemplateConnectionTools, AgentTemplateDetail, AgentTemplateSummary, UseAgentTemplateResult } from '@/shared/api/IAgentTemplateClient';
 import { useProjects } from '@/shared/hooks/useProjects';
 import { useProjectScope } from '@/features/projects/useProjectScope';
 import { Alert, Button } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { describeUseFailure } from './templateErrors';
+import { TemplateConnectionPicker, validateConnectionChoice } from './TemplateConnectionPicker';
+
+/** The start of the server's first next step when a tool is not published yet (the server words it; the dialog adds a link per tool under it). */
+const PUBLISH_FIRST = 'Publish these tools first';
 
 /** The form's text fields; numbers stay text until validated, as in the agent editor. */
 interface UseForm {
@@ -26,15 +35,20 @@ interface UseForm {
   maxContextTokens: string;
   perResponse: string;
   perNode: string;
+  /** Chosen connection ids (connection templates only). */
+  connectionIds?: string[];
+  /** Chosen Credential asset name, or empty (Web Navigator only). */
+  credentialAsset?: string;
 }
 
 /**
  * Checks the form against the same ranges the agent editor enforces.
  * @param f The form.
+ * @param needs The template's connection needs, or null/undefined for a model-only template (then the connection choice is not checked).
  * @returns The problems, empty when it can be sent. The server re-checks everything.
  */
-export function validateUseForm(f: UseForm): string[] {
-  const problems: string[] = [];
+export function validateUseForm(f: UseForm, needs?: AgentTemplateConnectionTools | null): string[] {
+  const problems: string[] = needs ? validateConnectionChoice(needs, f.connectionIds ?? []) : [];
   const int = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s) : Number.NaN);
   if (f.modelAlias.trim() === '') problems.push('Choose a model alias.');
   if (!(int(f.maxIterations) >= 1)) problems.push('Max iterations must be a whole number of at least 1.');
@@ -49,11 +63,13 @@ export function validateUseForm(f: UseForm): string[] {
 
 /**
  * The result view after a successful copy.
- * @param props The result, and the close callback.
+ * @param props The result, the close callback, and the names of the connections that were chosen (by id).
  * @returns The created draft, tool outcomes, next-steps checklist and links.
  */
-function UseResult({ result, onClose }: { result: UseAgentTemplateResult; onClose(): void }) {
+function UseResult({ result, onClose, connectionNames }: { result: UseAgentTemplateResult; onClose(): void; connectionNames: ReadonlyMap<string, string> }) {
   const created = result.tools.filter((t) => t.outcome === 'Created' && t.toolId);
+  // Tools that exist but are not pinned (still Draft): the server's first next step names them, and each gets a direct link here.
+  const unpublished = result.tools.filter((t) => t.toolId && !t.pinned && t.outcome !== 'NotCreated');
   return (
     <div className="flex flex-col gap-3">
       <Alert tone="success" title="Draft agent created">
@@ -68,6 +84,7 @@ function UseResult({ result, onClose }: { result: UseAgentTemplateResult; onClos
             {result.tools.map((t) => (
               <li key={t.toolName} className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-ink">{t.toolName}</span>
+                {t.connectionId && connectionNames.get(t.connectionId) && <span className="text-xs text-ink-muted">{`on ${connectionNames.get(t.connectionId)}`}</span>}
                 <span className="rounded-sm bg-surface-2 px-2 py-0.5 text-xs text-ink-soft">{t.outcome}</span>
                 <span className="text-xs text-ink-muted">{t.pinned ? 'Added to the agent' : 'Not added to the agent yet'}</span>
               </li>
@@ -78,12 +95,21 @@ function UseResult({ result, onClose }: { result: UseAgentTemplateResult; onClos
       <section aria-label="Next steps">
         <h3 className="text-sm font-semibold text-ink">Next steps</h3>
         <ul className="flex flex-col gap-1 text-sm text-ink-soft">
-          {result.nextSteps.map((s) => (
+          {result.nextSteps.map((s, index) => (
             <li key={s}>
               <label className="flex items-start gap-2">
                 <input type="checkbox" className="mt-1" />
                 <span>{s}</span>
               </label>
+              {index === 0 && unpublished.length > 0 && s.startsWith(PUBLISH_FIRST) && (
+                <p className="ml-6 mt-1 flex flex-wrap gap-2 text-sm" aria-label="Tools to publish">
+                  {unpublished.map((t) => (
+                    <Link key={t.toolId} className="text-brand underline" to={`/agent-hub?tab=tools&tool=${encodeURIComponent(t.toolId as string)}`} onClick={onClose}>
+                      {t.toolName}
+                    </Link>
+                  ))}
+                </p>
+              )}
             </li>
           ))}
         </ul>
@@ -110,12 +136,14 @@ function UseResult({ result, onClose }: { result: UseAgentTemplateResult; onClos
  * Steps:
  * 1. Read the template detail (for the limits and the suggested alias) and, in parallel, the alias list; a failed alias read falls back to typing.
  * 2. Prefill the form once; the project starts as the project in the URL, or All projects.
- * 3. On submit validate locally, then POST; a refusal is shown in the dialog (409, 400, 404, 403) and nothing is created.
+ * 3. On submit validate locally (including the connection min and max), then POST with the connection ids and the Credential asset name; a refusal is shown in the dialog (409, 400, 404, 403) and nothing is created.
  * 4. On success show the result view.
  */
 export function UseTemplateDialog({ template, onClose }: { template: AgentTemplateSummary; onClose(): void }) {
   const id = useId();
-  const { agentTemplateClient, llmSettingsClient } = useClients();
+  const { agentTemplateClient, llmSettingsClient, connectionsClient } = useClients();
+  const [connectionNames, setConnectionNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const needs = template.connectionTools ?? null;
   const { projects } = useProjects();
   const { projectId: scopedProject } = useProjectScope();
   const [detail, setDetail] = useState<AgentTemplateDetail | null>(null);
@@ -143,6 +171,8 @@ export function UseTemplateDialog({ template, onClose }: { template: AgentTempla
           maxContextTokens: String(d.limits.maxContextTokens),
           perResponse: String(d.limits.maxToolCallsPerResponse),
           perNode: String(d.limits.maxToolCallsPerNode),
+          connectionIds: [],
+          credentialAsset: '',
         });
       })
       .catch((e: unknown) => {
@@ -164,7 +194,7 @@ export function UseTemplateDialog({ template, onClose }: { template: AgentTempla
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!form) return;
-    const found = validateUseForm(form);
+    const found = validateUseForm(form, needs);
     setProblems(found);
     if (found.length > 0) return;
     setBusy(true);
@@ -178,7 +208,14 @@ export function UseTemplateDialog({ template, onClose }: { template: AgentTempla
         maxContextTokens: Number(form.maxContextTokens),
         maxToolCallsPerResponse: Number(form.perResponse),
         maxToolCallsPerNode: Number(form.perNode),
+        ...(needs ? { connectionIds: form.connectionIds ?? [] } : {}),
+        ...(needs?.secureTextOptional && form.credentialAsset ? { credentialAsset: form.credentialAsset } : {}),
       });
+      // Names are a convenience for the result view; a failed read just leaves them out.
+      if (needs) {
+        const all = await connectionsClient.listConnections().catch(() => []);
+        setConnectionNames(new Map(all.map((c) => [c.connectionId, c.name])));
+      }
       setResult(created);
     } catch (err) {
       setError(describeUseFailure(err));
@@ -190,7 +227,7 @@ export function UseTemplateDialog({ template, onClose }: { template: AgentTempla
   return (
     <Dialog title={result ? 'Template used' : `Use ${template.name}`} onClose={onClose} widthClass="max-w-2xl">
       {result ? (
-        <UseResult result={result} onClose={onClose} />
+        <UseResult result={result} onClose={onClose} connectionNames={connectionNames} />
       ) : loadError ? (
         <Alert tone="danger">{loadError}</Alert>
       ) : !form || !detail ? (
@@ -241,6 +278,16 @@ export function UseTemplateDialog({ template, onClose }: { template: AgentTempla
                 ))}
             </select>
           </div>
+          {needs && (
+            <TemplateConnectionPicker
+              needs={needs}
+              connectionIds={form.connectionIds ?? []}
+              credentialAsset={form.credentialAsset ?? ''}
+              projectId={form.projectId || null}
+              onConnections={(ids) => set('connectionIds', ids)}
+              onAsset={(name) => set('credentialAsset', name)}
+            />
+          )}
           <fieldset className="grid grid-cols-2 gap-3">
             <legend className="field-label">Limits</legend>
             <div>

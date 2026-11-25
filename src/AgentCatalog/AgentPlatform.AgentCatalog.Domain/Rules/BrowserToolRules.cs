@@ -138,7 +138,9 @@ public static class BrowserToolRules
         {
             foreach (var (name, value) in declared)
             {
-                if (fixedNames.Contains(name) || (secure && (name == "text" || name == "field")))
+                // secureTextRef is never the model's to set (the runtime refuses it from arguments and only a fixed reference is accepted), so it is never in the model's schema either.
+                // Leaving it in made an ordinary, unfixed type_into impossible to publish: its credentialAsset property name trips the publish-time secret scan of the stored schema.
+                if (fixedNames.Contains(name) || name == SecureTextRefName || (secure && (name == "text" || name == "field")))
                 {
                     continue;
                 }

@@ -439,7 +439,14 @@ public sealed class ToolCallingCatalogTests
             return Task.CompletedTask;
         }
 
-        public Task<AgentVersionDefinition?> FindVersionAsync(Guid tenantId, Guid agentVersionId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        /// <summary>No version is known, so the writer treats the agent as having no intended tools.</summary>
+        public Task<AgentVersionDefinition?> FindVersionAsync(Guid tenantId, Guid agentVersionId, CancellationToken cancellationToken) => Task.FromResult<AgentVersionDefinition?>(null);
+
+        /// <summary>Never reached when no version is known.</summary>
+        public Task<IReadOnlyList<IntendedTool>> FindIntendedToolsAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<IntendedTool>>(Array.Empty<IntendedTool>());
+
+        /// <summary>Not used by these tests.</summary>
+        public Task AddTemplateToolsAsync(Guid tenantId, Guid agentId, IReadOnlyCollection<Guid> toolIds, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<IReadOnlyList<AgentSummary>> ListAsync(Guid tenantId, Guid? projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
 

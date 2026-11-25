@@ -8,6 +8,7 @@
  *  - Advanced: the generated definition for developers (its JSON, its versions, a comparison and an export). Legacy
  *    connections (a definition shared by several connections) keep their own definition screen, reachable from here.
  * Updated 2026-11-20 (polish part 2b): the Readable items tab of a Draft relational connection offers "Discover tables and views" (opens the wizard at Discover).
+ * Updated 2026-11-25 (starter agents 2): a user without `connectors.manage` (an approver who only holds connectors.publish) is not offered Generate draft tools or the definition screen link.
  * Everything shown is plain text. Part B: a SQL Server connection's items are tables and views, so the table lists schema.object and what
  * the item does instead of a method and path. Revision 2: the Tools tab works for SQL Server too:
  * it lists the tables and views of the definition and sends their operation keys, and each tick shows schema.object instead of a method and path.
@@ -25,6 +26,7 @@ import { VersionCompare } from '../VersionCompare';
 import { FailureAlert, FrameworkStatusChip, describeFrameworkFailure, formatWhen, type FrameworkFailure } from './connectorDisplay';
 import { ManifestDiff, ManifestViewer } from './DefinitionDetail';
 import { saveJsonText } from './saveFile';
+import { useConnectorAccess } from './useConnectorAccess';
 import { manifestOperationRows } from './wizard/wizardModel';
 
 /** Plain words for a data engine's operation kind. */
@@ -110,7 +112,8 @@ export function ReadableItemsTab({ connection, onDiscover }: { connection: Conne
  */
 export function ConnectionToolsTab({ connection }: { connection: ConnectionSummary }) {
   const { connectionWizardClient } = useClients();
-  const canTools = useHasPermission(PERMISSIONS.toolsManage);
+  const canManage = useConnectorAccess().canManage;
+  const canTools = useHasPermission(PERMISSIONS.toolsManage) && canManage;
   const [, setParams] = useSearchParams();
   const items = useDefinitionItems(connection.definitionId);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
@@ -181,7 +184,7 @@ export function ConnectionToolsTab({ connection }: { connection: ConnectionSumma
               </Button>
             </div>
           ) : (
-            <ReadOnlyNote>Generating tools needs permission to manage tools.</ReadOnlyNote>
+            <ReadOnlyNote>{canManage ? 'Generating tools needs permission to manage tools.' : 'You can view and approve connections, not change them, so generating tools is not offered.'}</ReadOnlyNote>
           )}
         </>
       )}
@@ -220,6 +223,7 @@ export function ConnectionAdvancedTab({ connection }: { connection: ConnectionSu
   const { definition, versions } = state.data;
   const shown = chosen ?? versions[0]?.definitionVersionId ?? null;
   const owned = connection.definitionOwned === true;
+  const canManage = useConnectorAccess().canManage;
 
   /** Opens the standalone definition screen (legacy and developer path). */
   function openDefinition() {
@@ -310,7 +314,7 @@ export function ConnectionAdvancedTab({ connection }: { connection: ConnectionSu
           {(fromId, toId) => <ManifestDiff fromId={fromId} toId={toId} />}
         </VersionCompare>
       </div>
-      {!owned && (
+      {!owned && canManage && (
         <div>
           <Button onClick={openDefinition}>Open the definition screen</Button>
         </div>

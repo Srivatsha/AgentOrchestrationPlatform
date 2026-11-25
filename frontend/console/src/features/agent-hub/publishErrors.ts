@@ -21,6 +21,8 @@ export interface CatalogFailure {
   readonly reload: boolean;
   /** When several things failed together (a rename and a draft save), each one's sentence; the page lists them. */
   readonly details?: readonly string[];
+  /** The tools a TOOLS_NOT_PUBLISHED / TOOLS_NOT_IN_DRAFT refusal names; the page shows each as a link to the tool. */
+  readonly tools?: readonly { toolId: string; name: string }[];
 }
 
 /**
@@ -30,6 +32,7 @@ export interface CatalogFailure {
  * @returns The classified failure.
  * @remarks
  * Steps:
+ * 0. TOOLS_NOT_PUBLISHED and TOOLS_NOT_IN_DRAFT (a template's tools would be left out of the agent) show the server's message and carry the tools for links.
  * 1. A non-ApiError is an unknown failure. The server codes OPERATION_NOT_AVAILABLE (a tool names a Planned operation of a partly available connector) and CONNECTOR_NOT_AVAILABLE (the connector has no Available operation at all) each get their own plain sentence, whatever the status.
  * 2. 428 means the publish carried no version token (reload and try again).
  * 3. 409: a message naming a different person is the maker-checker refusal (shown as the server worded it; reloading will not help); one mentioning reload or a change is a stale version (reload); any other is a plain conflict, shown as worded.
@@ -37,6 +40,10 @@ export interface CatalogFailure {
  */
 export function describeCatalogFailure(error: unknown, action: string): CatalogFailure {
   if (!(error instanceof ApiError)) return { kind: 'unknown', message: `Could not ${action}.`, reload: false };
+  if (error.code === 'TOOLS_NOT_PUBLISHED' || error.code === 'TOOLS_NOT_IN_DRAFT') {
+    // The server's own message says what to do (publish the tools, or add them to the draft); the page links each tool.
+    return { kind: 'conflict', message: error.message, reload: false, tools: error.tools };
+  }
   if (error.code === 'OPERATION_NOT_AVAILABLE') {
     return {
       kind: 'validation',

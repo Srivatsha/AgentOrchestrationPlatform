@@ -37,6 +37,8 @@ import tplExtractor from './content/template-document-extractor.md?raw';
 import tplValidator from './content/template-validator.md?raw';
 import tplClassifier from './content/template-classifier-router.md?raw';
 import tplSummarizer from './content/template-summarizer-reporter.md?raw';
+import tplDataFetcher from './content/template-data-fetcher.md?raw';
+import tplWebNavigator from './content/template-web-navigator.md?raw';
 import keyRotation from './content/key-rotation.md?raw';
 import updatingTheDocs from './content/updating-the-docs.md?raw';
 import { extractHeadings, extractTitle, type GuideHeading } from './slug';
@@ -74,6 +76,8 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   { slug: 'template-validator', group: 'Build', markdown: tplValidator },
   { slug: 'template-classifier-router', group: 'Build', markdown: tplClassifier },
   { slug: 'template-summarizer-reporter', group: 'Build', markdown: tplSummarizer },
+  { slug: 'template-data-fetcher', group: 'Build', markdown: tplDataFetcher },
+  { slug: 'template-web-navigator', group: 'Build', markdown: tplWebNavigator },
   { slug: 'environments', group: 'Release', markdown: environments },
   { slug: 'runs', group: 'Execution', markdown: runs },
   { slug: 'approvals', group: 'Execution', markdown: approvals },

@@ -55,12 +55,16 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
     /// <remarks>
     /// Steps:
     /// 1. Lock the connection (UPDLOCK, HOLDLOCK) in the caller's tenant; an archived one is a conflict. Re-read the Draft bundle under the lock (no Draft is a not-found).
-    /// 2. The definition must be owned (409 DEFINITION_NOT_OWNED) and no submission may be Pending (409 SUBMISSION_ALREADY_PENDING).
-    /// 3. The caller's verify callback must still accept the locked rows (the hashes it audited): otherwise 409 SUBMISSION_STALE.
-    /// 4. Insert the Pending submission with the hashes the callback computes from the locked rows.
+    /// 2. The definition must be owned (409 DEFINITION_NOT_OWNED).
+    /// 3. When a replace id is given but the locked Pending submission is not that one (or none is Pending): 409 SUBMISSION_CHANGED (rolls back; the service writes the Error records, SE-1).
+    ///    When a submission is Pending: if it is the one the caller chose to replace and <paramref name="mayReplace"/> still accepts it over its LOCKED rows, mark it Superseded (decided by the
+    ///    caller) in this transaction; otherwise 409 SUBMISSION_ALREADY_PENDING naming who submitted it (display name only).
+    /// 4. The caller's verify callback must still accept the locked rows (the hashes it audited): otherwise 409 SUBMISSION_STALE (and the replacement rolls back with it).
+    /// 5. Insert the Pending submission with the hashes the callback computes from the locked rows.
     /// </remarks>
     public Task<SubmissionRecord> InsertSubmissionAsync(
-        Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash, CancellationToken cancellationToken) =>
+        Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash,
+        Guid? replaceSubmissionId, Func<SubmissionBundle, bool> mayReplace, CancellationToken cancellationToken) =>
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             await LockConnectionAsync(connection, transaction, tenantId, connectionId, cancellationToken).ConfigureAwait(false);
@@ -70,12 +74,36 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
                 throw new AgentCatalogConflictException("DEFINITION_NOT_OWNED", "This connection uses a shared definition: submit it through the definition and connection routes, not the wizard.");
             }
 
-            await using (var pending = SqlCatalogSupport.Command(
-                connection, transaction, "SELECT CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectionSubmissions WHERE ConnectionId = @C AND Status = N'Pending') THEN 1 ELSE 0 END;", ("@C", connectionId)))
+            var pendingRecord = await ReadPendingAsync(connection, transaction, tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+            if (replaceSubmissionId is not null && pendingRecord?.SubmissionId != replaceSubmissionId)
             {
-                if (Convert.ToInt32(await pending.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1)
+                // SE-1: the submission the caller planned to replace is no longer the waiting one: roll back so no claim of a replacement stands.
+                throw new AgentCatalogConflictException("SUBMISSION_CHANGED", "The waiting submission changed while you were submitting. Reload and try again.");
+            }
+
+            if (pendingRecord is not null)
+            {
+                var replaceable = false;
+                if (replaceSubmissionId == pendingRecord.SubmissionId)
                 {
-                    throw new AgentCatalogConflictException("SUBMISSION_ALREADY_PENDING", "This connection is already waiting for approval: withdraw that submission before submitting again.");
+                    var lockedPending = await LoadSubmissionBundleAsync(connection, transaction, tenantId, pendingRecord, @lock: true, cancellationToken).ConfigureAwait(false);
+                    replaceable = lockedPending is not null && mayReplace(lockedPending);
+                }
+
+                if (!replaceable)
+                {
+                    var submitter = await DisplayNameAsync(connection, transaction, tenantId, pendingRecord.SubmittedBy, cancellationToken).ConfigureAwait(false) ?? "Another person";
+                    throw new AgentCatalogConflictException(
+                        "SUBMISSION_ALREADY_PENDING", $"{submitter} already submitted this connection and it is still pending. Ask {submitter}, or a tenant Admin, to submit again or withdraw it.");
+                }
+
+                await using var supersede = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    "UPDATE connectors.ConnectionSubmissions SET Status = N'Superseded', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S AND TenantId = @T AND Status = N'Pending';",
+                    ("@U", userId), ("@S", pendingRecord.SubmissionId), ("@T", tenantId));
+                if (await supersede.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+                {
+                    throw new AgentCatalogConflictException("SUBMISSION_ALREADY_PENDING", "This connection is already waiting for approval: try again.");
                 }
             }
 
@@ -347,6 +375,52 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
         var mailbox = await SqlMailboxDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
         var activeMailbox = active is null ? null : await SqlMailboxDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, active.RevisionId, cancellationToken).ConfigureAwait(false);
         return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names, details, activeDetails, mailbox, activeMailbox);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps: parameterized SQL over tenancy.TenantUserRoles, RolePermissions and Permissions for the code within the explicit tenant (the grant chain the permission checker reads),
+    /// joined to tenancy.Users for the display name; e-mail is never selected.
+    /// </remarks>
+    public async Task<IReadOnlyList<PersonRef>> ListUsersWithPermissionAsync(Guid tenantId, string permissionCode, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT DISTINCT u.UserId, u.DisplayName
+              FROM tenancy.TenantUserRoles tur
+              INNER JOIN tenancy.RolePermissions rp ON rp.RoleId = tur.RoleId
+              INNER JOIN tenancy.Permissions p ON p.PermissionId = rp.PermissionId
+              INNER JOIN tenancy.Users u ON u.UserId = tur.UserId
+              WHERE tur.TenantId = @T AND p.Code = @P;",
+            ("@T", tenantId), ("@P", permissionCode));
+        var people = new List<PersonRef>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            people.Add(new PersonRef(reader.GetGuid(0), reader.GetString(1)));
+        }
+
+        return people;
+    }
+
+    /// <summary>The connection's Pending submission (at most one, by the unique index), or null.</summary>
+    private static async Task<SubmissionRecord?> ReadPendingAsync(SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var command = SqlCatalogSupport.Command(
+            connection, transaction, "SELECT SubmissionId FROM connectors.ConnectionSubmissions WHERE ConnectionId = @C AND TenantId = @T AND Status = N'Pending';", ("@C", connectionId), ("@T", tenantId));
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid id
+            ? await ReadSubmissionAsync(connection, transaction, tenantId, id, cancellationToken).ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>The display name (never e-mail) of a user who belongs to the tenant, or null.</summary>
+    private static async Task<string?> DisplayNameAsync(SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT u.DisplayName FROM tenancy.Users u INNER JOIN tenancy.TenantUsers tu ON tu.UserId = u.UserId WHERE u.UserId = @U AND tu.TenantId = @T;", ("@U", userId), ("@T", tenantId));
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
     }
 
     /// <summary>Reads one submission of the tenant.</summary>

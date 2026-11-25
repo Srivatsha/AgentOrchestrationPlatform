@@ -10,6 +10,7 @@
  * cross-project view and carries an explicit "All projects" filter.
  *
  * Updated 2026-11-25 (build-setup-getting-started): Configure gains Connections (connections, Advanced definitions, email intakes), moved out of Agent Hub; it shows to holders of connectors.manage.
+ * Updated 2026-11-25 (starter agents 2): Connections also shows to holders of connectors.publish (the Approver persona), who get read-only pages plus Approve.
  * Updated 2026-11-15 (build-console-nav-consolidation): Queues and Assets left the nav (owner decision). Queues are a tab of
  * Runs; assets live under Projects, with a "Shared" entry for tenant-wide ones. The old /queues and /assets routes redirect.
  */
@@ -39,6 +40,8 @@ export interface NavItemDef {
   readonly icon: (size: number) => ReactNode;
   /** When set, only users holding this permission code see the link (UX only; the server still decides). Omitted means everyone signed in. */
   readonly permission?: string;
+  /** When set instead of `permission`, users holding any one of these codes see the link (Connections: connectors.manage or connectors.publish). */
+  readonly anyPermission?: readonly string[];
   /** True when the page reads the project scope, so the link carries the current `?projectId=` (owner decision 2026-11-11). */
   readonly scoped?: boolean;
 }
@@ -86,8 +89,8 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     label: 'Configure',
     items: [
       { to: '/projects', label: 'Projects', icon: (size) => <IconProjects size={size} />, scoped: true },
-      // Connections (build-setup-getting-started, owner 2026-11-25): moved here from Agent Hub; tenant and project admins, i.e. holders of connectors.manage.
-      { to: '/connections', label: 'Connections', icon: (size) => <IconConnections size={size} />, permission: PERMISSIONS.connectorsManage, scoped: true },
+      // Connections (build-setup-getting-started, owner 2026-11-25): moved here from Agent Hub; tenant and project admins, i.e. holders of connectors.manage, or connectors.publish for the read-only approve view.
+      { to: '/connections', label: 'Connections', icon: (size) => <IconConnections size={size} />, anyPermission: [PERMISSIONS.connectorsManage, PERMISSIONS.connectorsPublish], scoped: true },
       { to: '/users', label: 'Users', icon: (size) => <IconUsers size={size} />, permission: PERMISSIONS.personasManage },
       { to: '/personas', label: 'Personas', icon: (size) => <IconPersonas size={size} /> },
       { to: '/models', label: 'Models', icon: (size) => <IconModels size={size} />, permission: PERMISSIONS.llmSettingsManage },

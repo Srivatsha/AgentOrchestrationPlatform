@@ -34,8 +34,11 @@
  * section card, and a Details card (agent id, project, owner, published version, used by, a link to the version history). The page
  * scrolls normally. Name and Description are editable in Basics; saving them calls PATCH /api/v1/agents/{id} (rename first, then the
  * draft; one combined error list). A rename takes effect immediately and is not versioned, so it never needs a publish.
+ * Updated 2026-11-25 (build-starter-agents phase 2, revision 2): a publish refused with TOOLS_NOT_PUBLISHED or TOOLS_NOT_IN_DRAFT shows the server's
+ * message and each named tool as a link to the tool. When the agent detail lists intended tools (from a template) that are now Published but not in
+ * the draft, the draft's tool selection is pre-filled with them (once, after the pinned tools' names are known) and a note says to save to keep them.
  */
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
@@ -237,6 +240,17 @@ export function AgentEditor({ agentId, onBack }: { agentId: string; onBack(): vo
       {failure && (
         <Alert tone="danger" title="Not done">
           <span>{failure.message}</span>
+          {failure.tools && failure.tools.length > 0 && (
+            <ul className="mt-1 list-disc pl-5" data-testid="failure-tools">
+              {failure.tools.map((t) => (
+                <li key={t.toolId}>
+                  <Link className="underline" to={`/agent-hub?tab=tools&tool=${encodeURIComponent(t.toolId)}`}>
+                    {t.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
           {failure.details && failure.details.length > 1 && (
             <ul className="mt-1 list-disc pl-5" data-testid="save-failures">
               {failure.details.map((d) => (
@@ -396,6 +410,26 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
       cancelled = true;
     };
   }, [access.isTenantAdmin, agentAuthoringClient]);
+
+  // The template's intended tools that are Published now but not in the draft are added to the selection once (the user saves to keep them).
+  const preselectDone = useRef(false);
+  const [addedNote, setAddedNote] = useState(false);
+  useEffect(() => {
+    if (preselectDone.current || readOnly || !draft) return;
+    const candidates = (detail.intendedTools ?? []).filter((t) => t.latestStatus === 'Published' && t.latestPublishedVersionId);
+    if (candidates.length === 0) {
+      preselectDone.current = true;
+      return;
+    }
+    // Wait until every pinned version is named, so a tool already pinned at an older version is not added twice.
+    if (!draft.toolVersionIds.every((id) => toolNames.has(id.toLowerCase()))) return;
+    preselectDone.current = true;
+    const pinned = new Set(draft.toolVersionIds.map((id) => (toolNames.get(id.toLowerCase())?.toolId ?? '').toLowerCase()));
+    const toAdd = candidates.filter((t) => !pinned.has(t.toolId.toLowerCase()));
+    if (toAdd.length === 0) return;
+    setForm((f) => ({ ...f, toolVersionIds: [...f.toolVersionIds, ...toAdd.map((t) => t.latestPublishedVersionId as string).filter((id) => !f.toolVersionIds.includes(id))] }));
+    setAddedNote(true);
+  }, [detail.intendedTools, draft, readOnly, toolNames]);
 
   /** Names a tool version for lists and diffs; the id itself while it is not resolved. */
   const toolLabel = (id: string): string => {
@@ -625,15 +659,18 @@ function AgentFormBody({ detail, notices, onChanged, onFailure, onPartial, onArc
       infoLine={infoText}
       infoTestId="agent-info-line"
       aboveBody={
-        showProblems && problems.length > 0 ? (
-          <Alert tone="warning" title="Fix these first">
-            <ul className="list-disc pl-5">
-              {problems.map((p) => (
-                <li key={p}>{p}</li>
-              ))}
-            </ul>
-          </Alert>
-        ) : null
+        <>
+          {addedNote && <Alert tone="info">Added the template&apos;s published tools: save to keep them.</Alert>}
+          {showProblems && problems.length > 0 ? (
+            <Alert tone="warning" title="Fix these first">
+              <ul className="list-disc pl-5">
+                {problems.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </Alert>
+          ) : null}
+        </>
       }
       details={detailsCard}
       overlays={dialogs}

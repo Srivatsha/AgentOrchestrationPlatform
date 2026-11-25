@@ -3086,6 +3086,46 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-25T16:40:00.000Z"
+    },
+    {
+      "name": "Backend Architect (starters 2)",
+      "type": "architect",
+      "chunk": "build-starter-agents",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T17:26:23.461Z"
+    },
+    {
+      "name": "Backend Dev (starters 2)",
+      "type": "middleware-api-agent",
+      "chunk": "build-starter-agents",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T17:45:00.000Z"
+    },
+    {
+      "name": "UI Dev (starters 2)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-starter-agents",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T18:10:00.000Z"
+    },
+    {
+      "name": "QA Engineer (starters 2)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-starter-agents",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T18:30:00.000Z"
+    },
+    {
+      "name": "Security Engineer (starters 2)",
+      "type": "security-agent",
+      "chunk": "build-starter-agents",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T20:00:00.000Z"
     }
   ]
 }

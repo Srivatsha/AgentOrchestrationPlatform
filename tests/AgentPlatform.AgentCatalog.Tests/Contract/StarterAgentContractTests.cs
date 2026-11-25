@@ -23,7 +23,7 @@ public sealed class StarterAgentContractTests
 
     /// <summary>The template ids under test.</summary>
     public static IEnumerable<object[]> TemplateIds() =>
-        new[] { "document-extractor", "validator", "classifier-router", "summarizer-reporter" }.Select(id => new object[] { id });
+        new[] { "document-extractor", "validator", "classifier-router", "summarizer-reporter", "data-fetcher", "web-navigator" }.Select(id => new object[] { id });
 
     /// <summary>A realistic task input that satisfies the template's input schema.</summary>
     /// <param name="id">The template id.</param>
@@ -34,6 +34,8 @@ public sealed class StarterAgentContractTests
         "validator" => "{\"subject\":{\"vendorName\":\"Acme\",\"invoiceNumber\":\"INV-1\"},\"rules\":[\"Quantities must not exceed receipts.\"]}",
         "classifier-router" => "{\"item\":\"my card was charged twice\",\"categories\":[{\"id\":\"billing\",\"description\":\"charges\"},{\"id\":\"tech\",\"description\":\"bugs\"}]}",
         "summarizer-reporter" => "{\"inputs\":{\"a\":1},\"audience\":\"approver\",\"format\":\"markdown\"}",
+        "data-fetcher" => AgentTemplateLoader.Find("data-fetcher")!.ExampleInputJson!,
+        "web-navigator" => AgentTemplateLoader.Find("web-navigator")!.ExampleInputJson!,
         _ => throw new ArgumentOutOfRangeException(nameof(id)),
     };
 
@@ -46,6 +48,8 @@ public sealed class StarterAgentContractTests
         "validator" => "{\"verdict\":\"pass\",\"findings\":[]}",
         "classifier-router" => "{\"category\":\"billing\",\"reason\":\"r\"}",
         "summarizer-reporter" => "{\"title\":\"t\",\"body\":\"b\"}",
+        "data-fetcher" => "{\"found\":true,\"tables\":[{\"name\":\"erp.PurchaseOrders\",\"columns\":[\"PoNumber\",\"Status\"],\"rowCount\":1,\"truncated\":false,\"rows\":[{\"PoNumber\":\"PO-100001\",\"Status\":\"Open\"}]}],\"notes\":[]}",
+        "web-navigator" => "{\"completed\":true,\"values\":{\"invoiceCount\":2},\"rows\":[{\"invoice\":\"INV-1\"},{\"invoice\":\"INV-2\"}],\"finalUrl\":\"https://portal.example.test/invoices\",\"notes\":[]}",
         _ => throw new ArgumentOutOfRangeException(nameof(id)),
     };
 
@@ -58,6 +62,8 @@ public sealed class StarterAgentContractTests
         "validator" => "{\"verdict\":\"fail\",\"findings\":[{\"code\":\"QTY_EXCEEDS_RECEIPT\",\"message\":\"m\"}]}",
         "classifier-router" => "{\"category\":\"billing\"}",
         "summarizer-reporter" => "{\"title\":\"t\"}",
+        "data-fetcher" => "{\"tables\":[]}",
+        "web-navigator" => "{\"values\":{}}",
         _ => throw new ArgumentOutOfRangeException(nameof(id)),
     };
 

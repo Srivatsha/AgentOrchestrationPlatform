@@ -117,6 +117,15 @@ public abstract class CatalogControllerBase : ControllerBase
             HttpContext.AuditFacts().Deny("MAKER_CHECKER"); // build-platform-audit (T2): the refusal's reason on the audited record
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
         }
+        catch (AgentCatalogToolsNotReadyException ex)
+        {
+            // build-starter-agents (phase 2, rev 2): the refusal is audited Denied with its code, like the maker-checker refusal; the tools are ids and names only.
+            HttpContext.AuditFacts().Deny(ex.Code);
+            var notReady = ProblemDetailsFactory.CreateProblemDetails(HttpContext, statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+            notReady.Extensions["code"] = ex.Code;
+            notReady.Extensions["tools"] = ex.Tools.Select(t => new { toolId = t.ToolId, name = t.Name }).ToList();
+            return new ObjectResult(notReady) { StatusCode = StatusCodes.Status409Conflict };
+        }
         catch (AgentCatalogConflictException ex)
         {
             var conflict = ProblemDetailsFactory.CreateProblemDetails(HttpContext, statusCode: StatusCodes.Status409Conflict, title: ex.Message);

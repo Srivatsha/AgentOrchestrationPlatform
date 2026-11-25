@@ -169,6 +169,34 @@ describe('Use template dialog', () => {
     expect(screen.getByRole('link', { name: 'Open tool read_document' })).toHaveAttribute('href', '/agent-hub?tab=tools&tool=tool-1');
   });
 
+  it('puts "Publish these tools first" first, with a direct link to each unpublished tool', async () => {
+    const client = fakeClient({
+      useTemplate: vi.fn().mockResolvedValue({
+        agentId: 'agent-1',
+        draftVersionId: 'dv-1',
+        templateId: 'data-fetcher',
+        templateVersion: 1,
+        tools: [
+          { toolName: 'read_orders', toolId: 'tool-1', toolVersionId: 'tv-1', outcome: 'Created', pinned: false },
+          { toolName: 'read_vendors', toolId: 'tool-2', toolVersionId: 'tv-2', outcome: 'Reused', pinned: false },
+          { toolName: 'read_items', toolId: 'tool-3', toolVersionId: 'tv-3', outcome: 'Reused', pinned: true },
+        ],
+        nextSteps: ['Publish these tools first: read_orders, read_vendors (Agent Hub › Tools).', 'Open the agent draft and add the published tools.', 'Publish the agent version.'],
+      }),
+    });
+    mount(MANAGE, client);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use Document Extractor' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.selectOptions(await within(dialog).findByLabelText('Model alias'), 'standard');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create draft agent' }));
+    const steps = within(await screen.findByRole('region', { name: 'Next steps' })).getAllByRole('listitem');
+    expect(steps[0]).toHaveTextContent('Publish these tools first: read_orders, read_vendors');
+    expect(within(steps[0]).getByRole('link', { name: 'read_orders' })).toHaveAttribute('href', '/agent-hub?tab=tools&tool=tool-1');
+    expect(within(steps[0]).getByRole('link', { name: 'read_vendors' })).toHaveAttribute('href', '/agent-hub?tab=tools&tool=tool-2');
+    expect(within(steps[0]).queryByRole('link', { name: 'read_items' })).not.toBeInTheDocument();
+    expect(within(steps[1]).queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('falls back to a typed alias when the alias list is not readable, and maps a 409 to a clear message', async () => {
     const client = fakeClient({ useTemplate: vi.fn().mockRejectedValue(new ApiError('Template needs the browser engine.', 409, 'unknown')) });
     mount(MANAGE, client, fakeLlm(true));

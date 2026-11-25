@@ -163,8 +163,9 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         var policy = new BrowserEgressPolicy(_environment.AllowsPlainHttp, FixedDestinationProtections.IsDevelopment(_environment.Name), _platformEndpoints);
         var audit = new BrowserAuditContext(call.TenantId, projectId, call.RunId, call.NodeId, connectionId, revision.RevisionId);
 
-        if (bound.Open is { } open)
+        if (bound.Open is { } requested)
         {
+            var open = requested with { Url = StartUrlResolver.Resolve(requested.Url, settings.StartUrl) };
             return await OpenAsync(call, binding, audit, settings, policy, open, cancellationToken).ConfigureAwait(false);
         }
 
@@ -272,6 +273,11 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         else
         {
             command = bound.Command!;
+        }
+
+        if (command is NavigateCommand relative && StartUrlResolver.IsRelative(relative.Url))
+        {
+            command = relative with { Url = StartUrlResolver.Resolve(relative.Url, settings.StartUrl) };
         }
 
         if (command is NavigateCommand navigate && !BrowserNavigationRules.IsAcceptableTarget(navigate.Url, policy))

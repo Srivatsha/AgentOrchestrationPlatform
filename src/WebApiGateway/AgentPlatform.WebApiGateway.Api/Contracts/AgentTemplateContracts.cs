@@ -12,6 +12,8 @@ namespace AgentPlatform.WebApiGateway.Api.Contracts;
 /// <param name="MaxContextTokens">Override of the template's context limit.</param>
 /// <param name="MaxToolCallsPerResponse">Override of the per-response tool-call cap.</param>
 /// <param name="MaxToolCallsPerNode">Override of the per-node tool-call cap.</param>
+/// <param name="ConnectionIds">Connections whose operations become the agent's tools (Data Fetcher: one to five Relational; Web Navigator: exactly one Browser). Each must be an approved connection of the caller's tenant.</param>
+/// <param name="CredentialAsset">The NAME of a Credential asset for the secure sign-in tools (Web Navigator only); never a value.</param>
 public sealed record UseAgentTemplateHttpRequest(
     string? Name,
     Guid? ProjectId,
@@ -19,4 +21,6 @@ public sealed record UseAgentTemplateHttpRequest(
     int? MaxIterations,
     int? MaxContextTokens,
     int? MaxToolCallsPerResponse,
-    int? MaxToolCallsPerNode);
+    int? MaxToolCallsPerNode,
+    IReadOnlyList<Guid>? ConnectionIds = null,
+    string? CredentialAsset = null);

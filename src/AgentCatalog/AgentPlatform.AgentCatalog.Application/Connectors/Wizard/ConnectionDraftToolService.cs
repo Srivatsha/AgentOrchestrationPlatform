@@ -144,7 +144,7 @@ public sealed class ConnectionDraftToolService : IConnectionDraftToolService
     }
 
     /// <summary>A provider-safe tool name: the connection name's letters and digits, an underscore and the operation key, at most 64 characters, with a numeric suffix after a clash.</summary>
-    private static string ToolName(string connectionName, string operationKey, int attempt)
+    public static string ToolName(string connectionName, string operationKey, int attempt)
     {
         var slug = new StringBuilder();
         foreach (var c in connectionName.ToLowerInvariant())

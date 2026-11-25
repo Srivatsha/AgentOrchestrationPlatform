@@ -93,8 +93,86 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
 
         var versions = await ReadVersionsAsync(
             connection, null, "WHERE a.TenantId = @T AND av.AgentId = @A", cancellationToken, ("@T", tenantId), ("@A", agentId)).ConfigureAwait(false);
-        return new AgentDetail(summaries[0], versions);
+        var intended = await ReadIntendedToolsAsync(connection, tenantId, agentId, cancellationToken).ConfigureAwait(false);
+        return new AgentDetail(summaries[0], versions, intended);
     }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<IntendedTool>> FindIntendedToolsAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        return await ReadIntendedToolsAsync(connection, tenantId, agentId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads an agent's intended tools with the status of each tool's newest version and its newest Published version.</summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="tenantId">The caller's tenant; the agent and the tool must both belong to it.</param>
+    /// <param name="agentId">The agent.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The non-archived intended tools ordered by name.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Join agents.AgentTemplateTools to the agent (tenant filter) and to the tool (same tenant, not archived).
+    /// 2. For each tool take the status of its highest version number, and the id of its highest Published version number.
+    /// </remarks>
+    private static async Task<IReadOnlyList<IntendedTool>> ReadIntendedToolsAsync(SqlConnection connection, Guid tenantId, Guid agentId, CancellationToken cancellationToken)
+    {
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT t.ToolId, t.Name,
+                     (SELECT TOP (1) v.Status FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId ORDER BY v.VersionNumber DESC),
+                     (SELECT TOP (1) v.ToolVersionId FROM agents.ToolVersions v WHERE v.ToolId = t.ToolId AND v.Status = 'Published' ORDER BY v.VersionNumber DESC)
+              FROM agents.AgentTemplateTools x
+              INNER JOIN agents.Agents a ON a.AgentId = x.AgentId AND a.TenantId = @T
+              INNER JOIN agents.Tools t ON t.ToolId = x.ToolId AND t.TenantId = @T AND t.ArchivedAt IS NULL
+              WHERE x.AgentId = @A
+              ORDER BY t.Name, t.ToolId;",
+            ("@T", tenantId), ("@A", agentId));
+        var result = new List<IntendedTool>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            result.Add(new IntendedTool(
+                reader.GetGuid(0), reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetGuid(3)));
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require the agent in the caller's tenant (missing or foreign is not found).
+    /// 2. Insert one row per tool that belongs to the same tenant and is not recorded yet (a foreign tool id is silently not written).
+    /// </remarks>
+    public Task AddTemplateToolsAsync(Guid tenantId, Guid agentId, IReadOnlyCollection<Guid> toolIds, CancellationToken cancellationToken) =>
+        SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            await using (var exists = SqlCatalogSupport.Command(
+                connection, transaction, "SELECT COUNT(*) FROM agents.Agents WHERE AgentId = @A AND TenantId = @T;", ("@A", agentId), ("@T", tenantId)))
+            {
+                if (Convert.ToInt32(await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 0)
+                {
+                    throw new AgentCatalogNotFoundException();
+                }
+            }
+
+            foreach (var toolId in toolIds.Distinct())
+            {
+                await using var insert = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"INSERT INTO agents.AgentTemplateTools (AgentId, ToolId)
+                      SELECT @A, t.ToolId FROM agents.Tools t
+                      WHERE t.ToolId = @Tool AND t.TenantId = @T
+                        AND NOT EXISTS (SELECT 1 FROM agents.AgentTemplateTools x WHERE x.AgentId = @A AND x.ToolId = t.ToolId);",
+                    ("@A", agentId), ("@Tool", toolId), ("@T", tenantId));
+                await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return true;
+        }, cancellationToken);
 
     /// <inheritdoc />
     public async Task<Guid> InsertAgentAsync(Guid tenantId, Guid ownerUserId, CreateAgentRequest request, CancellationToken cancellationToken)

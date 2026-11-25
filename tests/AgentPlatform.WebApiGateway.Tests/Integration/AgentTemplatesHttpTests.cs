@@ -51,6 +51,13 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
 
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => await response.Content.ReadFromJsonAsync<JsonElement>();
 
+    /// <summary>True when a built-in connector of the engine has an Available operation in the database (the rule the service uses).</summary>
+    /// <param name="engine">The engine id.</param>
+    private static async Task<bool> EngineRegisteredAsync(string engine) =>
+        await PersonaTenant.ScalarAsync(
+            "SELECT COUNT(*) FROM connectors.ConnectorRegistry r WHERE r.EngineType = @E AND r.Source = N'Builtin' AND r.TenantId IS NULL AND EXISTS (SELECT 1 FROM connectors.ConnectorOperations o WHERE o.ConnectorType = r.ConnectorType AND o.Status = N'Available');",
+            ("@E", engine)) > 0;
+
     /// <summary>Any signed-in agent reader lists the six templates with derived status and tool names.</summary>
     [Fact]
     public async Task List_ReturnsSixTemplatesWithDerivedStatus()
@@ -65,11 +72,20 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         string Status(string id) => items.Single(i => i.GetProperty("templateId").GetString() == id).GetProperty("status").GetString()!;
         Assert.Equal("Available", Status("document-extractor"));
         Assert.Equal("Available", Status("validator"));
-        Assert.Equal("Planned", Status("data-fetcher"));
+        // Phase 2: Data Fetcher and Web Navigator are real templates, Available exactly when their one engine has been registered by a Runner in this database.
+        Assert.Equal(await EngineRegisteredAsync("Relational") ? "Available" : "Planned", Status("data-fetcher"));
+        Assert.Equal(await EngineRegisteredAsync("Browser") ? "Available" : "Planned", Status("web-navigator"));
         var navigator = items.Single(i => i.GetProperty("templateId").GetString() == "web-navigator");
-        var missing = navigator.GetProperty("missingEngines");
-        // the Browser engine is missing until a Runner that runs it has registered the connector in this database (build-browser-engine); the template stays Planned for other reasons too
-        Assert.True(missing.GetArrayLength() == 0 || missing[0].GetString() == "Browser");
+        Assert.Equal("Browser", navigator.GetProperty("requiredEngines")[0].GetString());
+        Assert.Equal(1, navigator.GetProperty("requiredEngines").GetArrayLength());
+        var needs = navigator.GetProperty("connectionTools");
+        Assert.Equal("Browser", needs.GetProperty("engine").GetString());
+        Assert.Equal((1, 1, true), (needs.GetProperty("minConnections").GetInt32(), needs.GetProperty("maxConnections").GetInt32(), needs.GetProperty("secureTextOptional").GetBoolean()));
+        Assert.Equal(8, needs.GetProperty("operations").GetArrayLength());
+        var fetcher = items.Single(i => i.GetProperty("templateId").GetString() == "data-fetcher");
+        Assert.Equal(new[] { "Relational" }, fetcher.GetProperty("requiredEngines").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.True(fetcher.GetProperty("connectionTools").GetProperty("allRead").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, items.Single(i => i.GetProperty("templateId").GetString() == "validator").GetProperty("connectionTools").ValueKind);
         var extractor = items.Single(i => i.GetProperty("templateId").GetString() == "document-extractor");
         Assert.Equal("read_document", extractor.GetProperty("toolNames")[0].GetString());
     }
@@ -130,41 +146,105 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published';", ("@V", draftId)));
     }
 
+    /// <summary>Rev 2: publishing the agent while the template's tool is still Draft is 409 TOOLS_NOT_PUBLISHED with the tool's id and name, and the refusal is audited Denied with that code.</summary>
+    [Fact]
+    public async Task Publish_WhileTheTemplateToolIsDraft_Is409WithTheToolsAndAnAuditedDenial()
+    {
+        await ArrangeDocumentsEngineAsync();
+        var tenant = await PersonaTenant.CreateAsync();
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        var use = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = "Publish gate " + Guid.NewGuid().ToString("N")[..6], modelAlias = "standard" });
+        Assert.Equal(HttpStatusCode.Created, use.StatusCode);
+        var body = await JsonAsync(use);
+        var draftId = body.GetProperty("draftVersionId").GetGuid();
+        var toolId = body.GetProperty("tools")[0].GetProperty("toolId").GetGuid();
+        var toolName = body.GetProperty("tools")[0].GetProperty("toolName").GetString();
+
+        using var approver = await tenant.ClientAsync(_factory, "Approver");
+        var version = await approver.GetAsync($"/api/v1/agents/versions/{draftId}");
+        using var publish = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/agents/versions/{draftId}/publish");
+        publish.Headers.TryAddWithoutValidation("If-Match", version.Headers.ETag!.Tag);
+        var response = await approver.SendAsync(publish);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await JsonAsync(response);
+        Assert.Equal("TOOLS_NOT_PUBLISHED", problem.GetProperty("code").GetString());
+        Assert.Equal("1 tool is still Draft and would not be included: publish it first (Agent Hub › Tools), then publish the agent.", problem.GetProperty("title").GetString());
+        var tool = Assert.Single(problem.GetProperty("tools").EnumerateArray());
+        Assert.Equal((toolId, toolName), (tool.GetProperty("toolId").GetGuid(), tool.GetProperty("name").GetString()));
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published';", ("@V", draftId)));
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(
+            "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'catalog.agent.published' AND Outcome = N'Denied' AND ReasonCode = N'TOOLS_NOT_PUBLISHED';",
+            ("@T", tenant.TenantId)));
+
+        // The detail read carries the intended tool for the editor.
+        var detail = await JsonAsync(await author.GetAsync($"/api/v1/agents/{body.GetProperty("agentId").GetGuid()}"));
+        var intended = Assert.Single(detail.GetProperty("intendedTools").EnumerateArray());
+        Assert.Equal((toolId, "Draft"), (intended.GetProperty("toolId").GetGuid(), intended.GetProperty("latestStatus").GetString()));
+    }
+
     /// <summary>A Planned template answers 409 naming the missing engines, and creates nothing.</summary>
     [Fact]
-    public async Task Use_PlannedTemplate_Is409NamingTheEngines()
+    public async Task Use_ConnectionTemplate_WithoutItsEngine_Is409NamingTheEngine()
     {
         var tenant = await PersonaTenant.CreateAsync();
         using var author = await tenant.ClientAsync(_factory, "Author");
-        // The data fetcher needs Relational and Files; which of them a Runner has registered in the shared database varies (Relational is merged, Files is not), so the engines the refusal must
-        // name are the ones the database does NOT have registered, read with the same rule the service uses (a built-in connector with an Available operation).
-        var missing = new List<string>();
-        foreach (var engine in new[] { "Relational", "Files" })
+        // Which engines a Runner has registered in the shared database varies, so the expectation is read with the same rule the service uses (a built-in connector with an Available operation).
+        foreach (var (template, engine) in new[] { ("data-fetcher", "Relational"), ("web-navigator", "Browser") })
         {
-            var registered = await PersonaTenant.ScalarAsync(
-                "SELECT COUNT(*) FROM connectors.ConnectorRegistry r WHERE r.EngineType = @E AND r.Source = N'Builtin' AND r.TenantId IS NULL AND EXISTS (SELECT 1 FROM connectors.ConnectorOperations o WHERE o.ConnectorType = r.ConnectorType AND o.Status = N'Available');",
-                ("@E", engine));
-            if (registered == 0)
+            if (await EngineRegisteredAsync(engine))
             {
-                missing.Add(engine);
+                continue;
             }
+
+            var response = await author.PostAsJsonAsync($"/api/v1/agent-templates/{template}/use", new { modelAlias = "standard" });
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.Contains(engine, body, StringComparison.Ordinal);
+            Assert.DoesNotContain("Files", body, StringComparison.Ordinal); // phase 2: Data Fetcher no longer needs the unbuilt Files engine
         }
 
-        var response = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard" });
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync();
-        if (missing.Count > 0)
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+    }
+
+    /// <summary>The new request fields reach the service: a template that takes no connection refuses connectionIds and a credential asset with 400 and a stable code, and nothing is created.</summary>
+    [Fact]
+    public async Task Use_ConnectionIdsOnAModelOnlyTemplate_Is400WithACode()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var author = await tenant.ClientAsync(_factory, "Author");
+
+        var withConnection = await author.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { modelAlias = "standard", connectionIds = new[] { Guid.NewGuid() } });
+        var withAsset = await author.PostAsJsonAsync("/api/v1/agent-templates/validator/use", new { modelAlias = "standard", credentialAsset = "Portal login" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, withConnection.StatusCode);
+        Assert.Equal("CONNECTIONS_NOT_ACCEPTED", (await JsonAsync(withConnection)).GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, withAsset.StatusCode);
+        Assert.Equal("CONNECTIONS_NOT_ACCEPTED", (await JsonAsync(withAsset)).GetProperty("code").GetString());
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+    }
+
+    /// <summary>With the engine registered, a connection template refuses no connection (400 CONNECTIONS_REQUIRED), too many (400 TOO_MANY_CONNECTIONS) and an unknown connection (the same 404 as another tenant's), creating nothing.</summary>
+    [Fact]
+    public async Task Use_ConnectionTemplate_RefusesBadConnectionChoices_WhenTheEngineIsRegistered()
+    {
+        if (!await EngineRegisteredAsync("Relational"))
         {
-            // branch 1: at least one engine is missing; the 409 names every missing engine and none that is registered
-            Assert.All(missing, engine => Assert.Contains(engine, body, StringComparison.Ordinal));
-            Assert.All(new[] { "Relational", "Files" }.Except(missing), engine => Assert.DoesNotContain(engine, body, StringComparison.Ordinal));
-        }
-        else
-        {
-            // branch 2: both engines are registered; the template is still refused (409) because it is a shell, not because of an engine
-            Assert.Contains("no instructions or contracts", body, StringComparison.Ordinal);
+            return; // the Planned answer is covered by the test above; this database has no Runner-registered Relational engine
         }
 
+        var tenant = await PersonaTenant.CreateAsync();
+        using var author = await tenant.ClientAsync(_factory, "Author");
+
+        var none = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard" });
+        var many = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard", connectionIds = Enumerable.Range(0, 6).Select(_ => Guid.NewGuid()).ToArray() });
+        var unknown = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard", connectionIds = new[] { Guid.NewGuid() } });
+        var asset = await author.PostAsJsonAsync("/api/v1/agent-templates/data-fetcher/use", new { modelAlias = "standard", connectionIds = new[] { Guid.NewGuid() }, credentialAsset = "Portal login" });
+
+        Assert.Equal((HttpStatusCode.BadRequest, "CONNECTIONS_REQUIRED"), (none.StatusCode, (await JsonAsync(none)).GetProperty("code").GetString()));
+        Assert.Equal((HttpStatusCode.BadRequest, "TOO_MANY_CONNECTIONS"), (many.StatusCode, (await JsonAsync(many)).GetProperty("code").GetString()));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal((HttpStatusCode.BadRequest, "CREDENTIAL_ASSET_NOT_SUPPORTED"), (asset.StatusCode, (await JsonAsync(asset)).GetProperty("code").GetString()));
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.Agents WHERE TenantId = @T;", ("@T", tenant.TenantId)));
     }
 

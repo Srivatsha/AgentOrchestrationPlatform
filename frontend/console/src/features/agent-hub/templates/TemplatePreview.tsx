@@ -3,9 +3,11 @@
  * Added 2026-11-19 (build-starter-agents). The read-only preview of one agent template, in the shared right-hand drawer:
  * purpose, instructions, input and output schemas, limits and the starter tools. Nothing here is editable; copying
  * the template (and then editing the copy) is the Use dialog's job. A Planned template has no output schema yet.
+ * Updated 2026-11-25 (build-starter-agents phase 2): a connection template says which connections it needs, and a template with
+ * an example input shows it as formatted JSON.
  */
 import { useClients } from '@/shared/api/ClientProvider';
-import type { AgentTemplateSummary } from '@/shared/api/IAgentTemplateClient';
+import type { AgentTemplateConnectionTools, AgentTemplateSummary } from '@/shared/api/IAgentTemplateClient';
 import { Button, CodeBlock } from '@/shared/ui';
 import { DetailsDrawer } from '../catalog/DetailsDrawer';
 import { HubLoadNotice } from '../HubParts';
@@ -25,10 +27,20 @@ function pretty(json: string): string {
 }
 
 /**
+ * Words what a template needs from the caller's connections.
+ * @param c The template's connection needs.
+ * @returns For example "Needs connections: Relational, 1 to 5" or "Needs connections: Browser, exactly 1".
+ */
+export function connectionNeedText(c: AgentTemplateConnectionTools): string {
+  const range = c.minConnections === c.maxConnections ? `exactly ${c.minConnections}` : `${c.minConnections} to ${c.maxConnections}`;
+  return `Needs connections: ${c.engine}, ${range}`;
+}
+
+/**
  * The preview drawer.
  * @param props The summary (for the title), why Use is blocked (null when allowed), and the callbacks.
  * @returns A drawer that loads and shows the template in full.
- * @remarks Steps: read the template once; show purpose, instructions, schemas, limits and tools; end with the Use button, disabled with its reason.
+ * @remarks Steps: read the template once; show purpose, the connections it needs, the example input (when it has one), instructions, schemas, limits and tools; end with the Use button, disabled with its reason.
  */
 export function TemplatePreview({ template, blockedReason, onUse, onClose }: { template: AgentTemplateSummary; blockedReason: string | null; onUse(): void; onClose(): void }) {
   const { agentTemplateClient } = useClients();
@@ -44,6 +56,12 @@ export function TemplatePreview({ template, blockedReason, onUse, onClose }: { t
               <h3 className="text-sm font-semibold text-ink">Purpose</h3>
               <p className="text-sm text-ink-soft">{d.purpose}</p>
             </section>
+            {d.summary.connectionTools && (
+              <section aria-label="Connections needed">
+                <h3 className="text-sm font-semibold text-ink">Connections</h3>
+                <p className="text-sm text-ink-soft">{connectionNeedText(d.summary.connectionTools)}</p>
+              </section>
+            )}
             <section aria-label="Instructions">
               <h3 className="text-sm font-semibold text-ink">Instructions</h3>
               <pre className="whitespace-pre-wrap rounded-md border border-line bg-surface-2 p-2 text-xs text-ink-soft">{d.instructions}</pre>
@@ -52,6 +70,12 @@ export function TemplatePreview({ template, blockedReason, onUse, onClose }: { t
               <h3 className="text-sm font-semibold text-ink">Input schema</h3>
               <CodeBlock code={pretty(d.inputSchemaJson)} language="json" label="Input schema" />
             </section>
+            {d.exampleInputJson && (
+              <section aria-label="Example input">
+                <h3 className="text-sm font-semibold text-ink">Example input</h3>
+                <CodeBlock code={pretty(d.exampleInputJson)} language="json" label="Example input" />
+              </section>
+            )}
             <section aria-label="Output schema">
               <h3 className="text-sm font-semibold text-ink">Output schema</h3>
               {d.outputSchemaJson ? <CodeBlock code={pretty(d.outputSchemaJson)} language="json" label="Output schema" /> : <p className="text-sm text-ink-muted">Not available while the template is Planned.</p>}

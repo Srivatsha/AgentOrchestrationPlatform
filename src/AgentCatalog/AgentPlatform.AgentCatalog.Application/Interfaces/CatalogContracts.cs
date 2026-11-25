@@ -62,6 +62,10 @@ public interface IAgentCatalogWriter
     /// <returns>The result: Warnings holds READ_AND_WRITE_TOOLS_COMBINED when the version pins a definition-backed tool and any Write tool (S4 / C45; non-blocking).</returns>
     Task<AgentPublishResult> PublishVersionAsync(Guid agentVersionId, string? expectedRowVersion, CancellationToken cancellationToken);
 
+    /// <summary>Records the tools a template use intended for the agent, so publish can refuse to leave them out (build-starter-agents phase 2). Requires agents.manage.
+    /// A tool already recorded is skipped; a tool of another tenant is never written.</summary>
+    Task RecordTemplateToolsAsync(Guid agentId, IReadOnlyCollection<Guid> toolIds, CancellationToken cancellationToken);
+
     /// <summary>Archives an agent (idempotent). Requires agents.manage.</summary>
     Task ArchiveAgentAsync(Guid agentId, CancellationToken cancellationToken);
 

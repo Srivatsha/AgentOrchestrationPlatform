@@ -80,6 +80,14 @@ public sealed class CatalogCallerGuard
         return (tenantId, userId);
     }
 
+    /// <summary>Returns whether the user holds <paramref name="permissionCode"/> in the tenant, without throwing or logging a denial (used to explain what a caller may do, never to authorize).</summary>
+    /// <param name="tenantId">The validated tenant.</param>
+    /// <param name="userId">The validated caller.</param>
+    /// <param name="permissionCode">One of the code constants on this type.</param>
+    /// <returns>True when the permission is held.</returns>
+    public Task<bool> HoldsAsync(Guid tenantId, Guid userId, string permissionCode) =>
+        _permissions.HasPermissionAsync(tenantId, userId, permissionCode);
+
     /// <summary>Permission code the platform treats as tenant Admin (the same code approvals use to find tenant administrators).</summary>
     public const string TenantAdministrator = "personas.manage";
 

@@ -25,10 +25,11 @@ describe('nav after the consolidation', () => {
     expect(labels('configure')).toEqual(['Projects', 'Connections', 'Users', 'Personas', 'Models']);
   });
 
-  it('puts Connections in Configure (admins only, holders of connectors.manage) and not in Agent Hub', () => {
+  it('puts Connections in Configure (holders of connectors.manage or connectors.publish) and not in Agent Hub', () => {
     const item = NAV_GROUPS.find((g) => g.key === 'configure')!.items.find((i) => i.label === 'Connections')!;
     expect(item.to).toBe('/connections');
-    expect(item.permission).toBe('connectors.manage');
+    expect(item.permission).toBeUndefined();
+    expect(item.anyPermission).toEqual(['connectors.manage', 'connectors.publish']);
     expect(item.scoped).toBe(true);
   });
 

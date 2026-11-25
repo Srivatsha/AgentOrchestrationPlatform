@@ -196,6 +196,19 @@ export interface CredentialLine {
   serverApproved?: boolean;
 }
 
+/** Whether the calling user can approve a submission now, and if not, why and who could (computed by the server for the caller). */
+export interface ApprovalGuidance {
+  canApprove: boolean;
+  /** CAN_APPROVE, NOT_PENDING, NO_PUBLISH_PERMISSION, CONTRIBUTOR, AWAITING_DISCOVERY, CHANGED_SINCE_SUBMITTED or NO_ELIGIBLE_APPROVER. */
+  reasonCode: string;
+  /** A ready plain sentence to show beside a disabled Approve. */
+  reason: string;
+  /** Display names of tenant users who hold connectors.publish and did not work on the draft. */
+  eligibleApprovers: string[];
+  /** True when nobody in the tenant can approve it. */
+  noEligibleApprover: boolean;
+}
+
 /** The approver's view of one submission. */
 export interface SubmissionView {
   submission: SubmissionRecord;
@@ -207,6 +220,8 @@ export interface SubmissionView {
   awaitingDiscovery?: boolean;
   /** False means Approve is refused (for example awaiting Discover); the Approve button is hidden or disabled. */
   readyForApproval?: boolean;
+  /** Whether the caller can approve, and why not (starter agents 2). Absent from an older server: the panel falls back to its own rules. */
+  approval?: ApprovalGuidance;
   /** User ids of everyone who saved any part, plus the submitter. */
   contributors: string[];
   /** The submitter's display name ("Unknown user" when not a member of this tenant). */

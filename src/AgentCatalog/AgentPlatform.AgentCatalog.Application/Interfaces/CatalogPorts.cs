@@ -51,6 +51,13 @@ public interface IAgentCatalogStore
     /// <summary>Sets ArchivedAt if unset. Throws not-found.</summary>
     Task ArchiveAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
 
+    /// <summary>Records the tools a template use intended for the agent (agents.AgentTemplateTools); a tool already recorded is skipped.
+    /// Only tools of the same tenant are written. Throws not-found for a missing or other-tenant agent.</summary>
+    Task AddTemplateToolsAsync(Guid tenantId, Guid agentId, IReadOnlyCollection<Guid> toolIds, CancellationToken cancellationToken);
+
+    /// <summary>The agent's intended (non-archived) tools with the status of each tool's newest version; empty when none or when the agent is not the tenant's.</summary>
+    Task<IReadOnlyList<IntendedTool>> FindIntendedToolsAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
+
     /// <summary>Renames an agent and/or changes its description under a row lock, in the tenant. A null <paramref name="name"/> or
     /// <paramref name="description"/> keeps the stored value; an empty description clears it. Nothing is written when nothing differs.
     /// Throws not-found (missing or another tenant's) or conflict (archived). The id, project, owner and versions never change.</summary>

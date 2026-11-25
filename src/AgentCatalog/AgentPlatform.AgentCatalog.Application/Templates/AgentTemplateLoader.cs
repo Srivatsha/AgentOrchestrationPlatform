@@ -97,12 +97,55 @@ public static class AgentTemplateLoader
                     limits["maxIterations"]!.GetValue<int>(), limits["maxContextTokens"]!.GetValue<int>(),
                     limits["maxToolCallsPerResponse"]!.GetValue<int>(), limits["maxToolCallsPerNode"]!.GetValue<int>()),
                 root["suggestedModelAlias"]?.GetValue<string>(),
-                tools);
+                tools,
+                ReadConnectionTools(root),
+                root["exampleInput"]?.ToJsonString());
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or NullReferenceException or FormatException)
         {
             throw new InvalidOperationException($"Agent template definition '{source}' is malformed: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>Reads the optional connectionTools block of a definition.</summary>
+    /// <param name="root">The definition object.</param>
+    /// <returns>The typed block, or null when the definition has none.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. No block means a template without connection tools.
+    /// 2. Require an engine and sane bounds (1 to 10 connections, min not above max).
+    /// 3. operations is either the word allRead, or a non-empty list of operation keys; secureText is none or optional.
+    /// </remarks>
+    private static AgentTemplateConnectionTools? ReadConnectionTools(JsonObject root)
+    {
+        if (root["connectionTools"] is not JsonObject block)
+        {
+            return null;
+        }
+
+        var min = block["minConnections"]?.GetValue<int>() ?? throw new InvalidOperationException("minConnections missing");
+        var max = block["maxConnections"]?.GetValue<int>() ?? throw new InvalidOperationException("maxConnections missing");
+        if (min < 1 || max < min || max > 10)
+        {
+            throw new InvalidOperationException("connectionTools bounds are invalid");
+        }
+
+        var allRead = block["operations"] is JsonValue word && word.TryGetValue<string>(out var text) && text == "allRead";
+        var operations = allRead
+            ? Array.Empty<string>()
+            : (block["operations"] as JsonArray ?? throw new InvalidOperationException("operations must be allRead or a list")).Select(o => o!.GetValue<string>()).ToArray();
+        if (!allRead && operations.Length == 0)
+        {
+            throw new InvalidOperationException("operations is empty");
+        }
+
+        var secure = block["secureText"]?.GetValue<string>() ?? "none";
+        if (secure is not ("none" or "optional"))
+        {
+            throw new InvalidOperationException("secureText must be none or optional");
+        }
+
+        return new AgentTemplateConnectionTools(Text(block, "engine"), min, max, allRead, operations, secure == "optional");
     }
 
     /// <summary>Reads a required, non-blank string member.</summary>
