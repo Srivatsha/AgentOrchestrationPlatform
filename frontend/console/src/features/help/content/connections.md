@@ -1,6 +1,6 @@
 # Connections
 
-A **connection** binds a [connector definition](/help/connectors) to a real service: a base URL, the definition's parameters and the **name** of a credential. You find connections in **Build > Agent Hub > Connectors > Connections**.
+A **connection** binds a [connector definition](/help/connectors) to a real service: a base URL, the definition's parameters and the **name** of a credential. You find connections in **Configure > Connections** (visible to tenant and project administrators).
 
 **To add a new connection, use [+ Add connection](/help/add-a-connection)**, the wizard for every type. It creates the definition for you and needs only one approval. The list shows each connection's name, type, target, status and tools.
 

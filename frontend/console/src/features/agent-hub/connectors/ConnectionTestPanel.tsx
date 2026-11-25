@@ -25,7 +25,7 @@ import { useConnectorAccess } from './useConnectorAccess';
  * 2. After a 202, poll `getTest` every `pollMs` until the status is Completed or Expired; a failed poll is shown and polling stops.
  * 3. Show progress words while Pending or Running, then the outcome: success, a plain explanation of the failure code, or expired.
  */
-export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: { connectionId: string; revisions: readonly ConnectionRevisionRecord[]; pollMs?: number }) {
+export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500, beforeRun }: { connectionId: string; revisions: readonly ConnectionRevisionRecord[]; pollMs?: number; beforeRun?: () => Promise<FrameworkFailure | null> }) {
   const { connectionsClient, connectionWizardClient } = useClients();
   const access = useConnectorAccess();
   const testable = revisions.filter((r) => r.status === 'Active' || r.status === 'Draft');
@@ -70,6 +70,14 @@ export function ConnectionTestPanel({ connectionId, revisions, pollMs = 1500 }: 
     setTest(null);
     setStarting(true);
     try {
+      // Updated 2026-11-25 (build-setup-getting-started): a Draft with a login is submitted first (same submit route as the header button).
+      if (beforeRun && testable.find((r) => r.revisionId === revisionId)?.status === 'Draft') {
+        const refused = await beforeRun();
+        if (refused) {
+          if (alive.current) setFailure(refused);
+          return;
+        }
+      }
       const requested =
         path.trim() === ''
           ? await connectionsClient.requestTest(connectionId, revisionId || undefined)

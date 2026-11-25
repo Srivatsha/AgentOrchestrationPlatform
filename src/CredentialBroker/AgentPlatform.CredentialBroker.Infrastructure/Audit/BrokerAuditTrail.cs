@@ -75,7 +75,7 @@ public sealed class BrokerAuditEventTypes : IAuditEventTypeProvider
         AuditEventTypeDefinition.Of(LeaseRevoked, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId"), AuditAttributeSpec.Identifier("intakeCycleId"), AuditAttributeSpec.Identifier("mailboxJobId")),
         AuditEventTypeDefinition.Of(RevokeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId"), AuditAttributeSpec.Identifier("intakeCycleId"), AuditAttributeSpec.Identifier("mailboxJobId")),
         AuditEventTypeDefinition.Of(LeaseReaped, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId"), AuditAttributeSpec.Identifier("intakeCycleId"), AuditAttributeSpec.Identifier("mailboxJobId")),
-        AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
+        AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Flag("submitted", loggable: true)),
         AuditEventTypeDefinition.Of(ProbeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
         AuditEventTypeDefinition.Of(ProbeFailed, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true)),
         AuditEventTypeDefinition.Of(
@@ -236,6 +236,11 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
         if (type is BrokerAuditEventTypes.ProbeGranted or BrokerAuditEventTypes.ProbeDenied && entry.RevisionState is { } revisionState)
         {
             attributes["revisionState"] = revisionState;
+        }
+
+        if (type is BrokerAuditEventTypes.ProbeGranted && entry.Submitted is { } submitted)
+        {
+            attributes["submitted"] = submitted;
         }
 
         return attributes;

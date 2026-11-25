@@ -49,7 +49,7 @@ describe('DraftTestResult', () => {
     render(<DraftTestResult test={done({ credentialMode: 'NoAllowedHosts' })} scope="orders-read" revisionStatus="Active" />);
     expect(screen.getByTestId('credential-message').textContent).toContain(EXACT);
     expect(screen.getByTestId('test-outcome')).not.toHaveTextContent('Draft');
-    expect(screen.getByTestId('test-outcome')).toHaveTextContent('Submit for approval to test');
+    expect(screen.getByTestId('test-outcome')).toHaveTextContent('Run test does this for you');
   });
 
 });

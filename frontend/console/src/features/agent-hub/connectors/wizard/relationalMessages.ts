@@ -7,6 +7,7 @@
  * Revision 2: LOGIN_REFUSED is worded per the job's `hostDecision` (NotListed, Listed, Unknown) and names the login
  * (a scope NAME, never a secret) when the caller knows it. Updated 2026-11-25 (build-destination-simplification): there is no allowed-hosts list;
  * a login goes only to the destination of the connection revision a second person approved, so the words explain that rule (NoAllowedHosts is retired).
+ * Updated 2026-11-25 (build-setup-getting-started): every failure text is one plain line, cause plus fix; Run test submits the draft itself.
  */
 import type { RelationalJob } from '@/shared/api/IConnectionWizardClient';
 
@@ -40,11 +41,11 @@ export function describeLoginRefused(decision: string | null | undefined, scope?
   const login = scope && scope.trim() !== '' ? `login ${scope.trim()}` : 'the login you picked';
   switch (decision) {
     case 'NotListed':
-      return { message: `The platform did not send ${login} to this server. Either this revision is not submitted for approval yet (use "Submit for approval to test with the login"), or this login is already approved for a different server; get this revision approved first or test without the login.` };
+      return { message: `${login} was not sent: this draft is not submitted yet, or the login is approved for another server. Submit the draft for approval, or use a login approved for this server.` };
     case 'Listed':
-      return { message: `${login} is approved for this server, so the refusal has another cause: the login itself or the vault. An Admin can see the reason in the audit.` };
+      return { message: `${login} is approved for this server, but no SQL login is stored for it. Store it in the vault; an Admin can see the reason in the audit.` };
     default:
-      return { message: `The platform did not hand the database login to the Runner for this Draft. A login goes only to the server of a connection a second person approved: submit this revision for approval to test with the login. An Admin can see the reason in the audit.` };
+      return { message: `The login was not handed to the Runner: this draft is not submitted yet. Submit it for approval first.` };
   }
 }
 
@@ -78,18 +79,19 @@ export function describeRelationalOutcome(job: RelationalJob, scope?: string | n
   }
   const failed = isTest ? 'Connection test failed' : 'Discovery failed';
   const messages: Record<string, string> = {
-    SERVER_NOT_ALLOWED: "This server isn't allowed: cloud metadata, link-local, the platform's own servers, and loopback outside Development are always refused.",
-    ADDRESS_NOT_ALLOWED: 'This server resolves to an address the platform may not connect to (for example a private or internal address). Use the address of the database server itself.',
-    TLS_NOT_ALLOWED: 'This encryption setting is not allowed here. Use Mandatory or Strict encryption.',
-    DNS_FAILED: 'The server name could not be found. Check the spelling of the server.',
-    DB_UNREACHABLE: 'Could not connect to the server. It may be down, or the port may be wrong or blocked.',
-    DB_TLS_FAILED: 'The secure connection failed. The server certificate may be invalid, expired or not trusted.',
-    DB_LOGIN_FAILED: 'The server refused the login. Check that the login in the vault is current and may open this database.',
-    DB_TIMEOUT: 'The server did not answer in time. It may be slow or unreachable.',
-    DATABASE_MISMATCH: 'The connection reached a server, but the database name does not match what was entered. Check the database name.',
-    LOGIN_SOURCE_UNAVAILABLE: 'The platform could not get the database login from the vault just now. Try again; if it keeps happening, an Admin can see the reason in the audit.',
-    ENGINE_NOT_AVAILABLE: 'No Runner currently offers the SQL Server engine, so this cannot run. Ask the platform team.',
-    CONNECTION_NOT_FOUND: 'This connection or its revision could not be found. Reload the page.',
+    SERVER_NOT_ALLOWED: "This server is always refused (cloud metadata, link-local, platform servers). Use your database server's own address.",
+    ADDRESS_NOT_ALLOWED: 'This server resolves to an address the platform may not connect to. Use the address of the database server itself.',
+    TLS_NOT_ALLOWED: 'This encryption setting is not allowed. Use Mandatory or Strict encryption.',
+    DNS_FAILED: 'The server name was not found. Check its spelling.',
+    DB_UNREACHABLE: 'Could not connect to the server. Check that it is up and the port is right and open.',
+    DB_TLS_FAILED: 'The secure connection failed because the certificate is not trusted. For a Development server, tick "Trust the server certificate".',
+    DB_LOGIN_FAILED: 'The server refused the login. Check the stored user name and password, and that the login can open this database.',
+    DB_TIMEOUT: 'The server did not answer in time. Check that it is reachable.',
+    DATABASE_MISMATCH: 'The database name does not match the server. Check the database name.',
+    LOGIN_SOURCE_UNAVAILABLE: 'The login could not be supplied. Try again; if it persists an Admin can see the reason in the audit.',
+    LOGIN_NOT_SQL_PASSWORD: 'The Credential Broker returned a login that is not a SQL username and password (it is probably running without dev logins): restart with dev-services-up, or store username and password for the credential scope in the vault.',
+    ENGINE_NOT_AVAILABLE: 'No Runner offers the SQL Server engine. Ask the platform team.',
+    CONNECTION_NOT_FOUND: 'This connection could not be found. Reload the page.',
   };
   if (code === 'LOGIN_REFUSED') {
     const refused = describeLoginRefused(job.hostDecision, scope);

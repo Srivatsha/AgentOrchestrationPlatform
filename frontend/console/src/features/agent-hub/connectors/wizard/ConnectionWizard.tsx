@@ -17,6 +17,8 @@
  * Updated 2026-11-25 (build-destination-simplification): with a credential picked, the Test and Discover steps offer "Submit for approval to test"
  * (`EarlySubmit`): a credential goes only to the destination of a submitted revision. A SQL Server Draft is submitted with the placeholder
  * and the final submit from Review follows the choice of tables.
+ * Updated 2026-11-25 (build-setup-getting-started): the separate button is gone. "Run test" and the Discover buttons call `ensureSubmitted`
+ * first (the same submit route), one click each; `EarlySubmitNote` is the one explanatory line. Review's Submit stays the final submit.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -26,7 +28,7 @@ import { HubLoadNotice } from '../../HubParts';
 import { useHubLoad } from '../../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from '../connectorDisplay';
 import { DetailsStep } from './DetailsStep';
-import { EarlySubmit } from './EarlySubmit';
+import { EarlySubmitNote } from './EarlySubmit';
 import { DiscoverStep, type ImportedState } from './DiscoverStep';
 import type { RelationalDiscoverState } from './RelationalTablesPanel';
 import { ReviewStep } from './ReviewStep';
@@ -72,6 +74,8 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const [outcome, setOutcome] = useState<'saved' | 'submitted' | null>(null);
   const [earlySubmitted, setEarlySubmitted] = useState(false);
+  // True when the last save said the credential scope is already approved for exactly this destination: Test and Discover then need no early submission.
+  const [approvedForDestination, setApprovedForDestination] = useState(false);
 
   const index = WIZARD_STEPS.findIndex((s) => s.id === step);
   const fields = card?.formSchema?.fields ?? [];
@@ -137,6 +141,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   function changeValues(next: DetailsValues) {
     setValues(next);
     setEarlySubmitted(false);
+    setApprovedForDestination(false);
     if (tables) setTables(null);
   }
 
@@ -151,12 +156,29 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
       const next = { connectionId: result.connectionId, revisionId: result.revisionId };
       setSaved(next);
       setEarlySubmitted(false);
+      setApprovedForDestination(result.credentialApprovedForDestination === true);
       return next;
     } catch (e) {
       setFailure(describeFrameworkFailure(e, 'save this connection'));
       return null;
     } finally {
       setBusy(false);
+    }
+  }
+
+  /**
+   * Records the early submission before a Test or Discover that uses the login.
+   * @returns null when the job may run (no login, already submitted, or the submit worked); the refusal when the submit failed.
+   * @remarks Steps: no login or already submitted means nothing to do; otherwise submit the saved Draft (the same call as the final submit, which marks it "still setting up"); on success remember it; on failure return the worded error.
+   */
+  async function ensureSubmitted(): Promise<FrameworkFailure | null> {
+    if (!saved || (values.scope ?? '').trim() === '' || earlySubmitted || approvedForDestination) return null;
+    try {
+      await connectionWizardClient.submit(saved.connectionId);
+      setEarlySubmitted(true);
+      return null;
+    } catch (e) {
+      return describeFrameworkFailure(e, 'submit this connection');
     }
   }
 
@@ -240,14 +262,14 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         <div className="rounded-lg border border-line bg-surface p-4 shadow-sm">
           {step === 'type' && <TypeStep cards={types.state.data} chosen={card?.typeKey ?? null} locked={saved !== null} onChoose={choose} />}
           {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={changeValues} onAuth={setAuth} />}
-          {(step === 'test' || step === 'discover') && card && saved && (values.scope ?? '').trim() !== '' && (
+          {(step === 'test' || step === 'discover') && card && saved && (values.scope ?? '').trim() !== '' && !approvedForDestination && (
             <div className="mb-4">
-              <EarlySubmit connectionId={saved.connectionId} scope={(values.scope ?? '').trim()} choosesTablesLater={card.engine === 'Relational'} submitted={earlySubmitted} onSubmitted={() => setEarlySubmitted(true)} />
+              <EarlySubmitNote scope={(values.scope ?? '').trim()} action={step === 'test' ? 'Testing' : 'Discovering'} />
             </div>
           )}
-          {step === 'test' && card && saved && <TestStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} pollMs={pollMs} />}
+          {step === 'test' && card && saved && <TestStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} pollMs={pollMs} beforeRun={ensureSubmitted} />}
           {step === 'discover' && card && saved && (
-            <DiscoverStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} operations={operations} imported={imported} onOperations={setOperations} onImported={setImported} tables={tables} onTables={setTables} pollMs={pollMs} />
+            <DiscoverStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} operations={operations} imported={imported} onOperations={setOperations} onImported={setImported} tables={tables} onTables={setTables} pollMs={pollMs} beforeRun={ensureSubmitted} />
           )}
           {step === 'review' && card && (
             <ReviewStep

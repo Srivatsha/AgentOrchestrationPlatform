@@ -4,8 +4,10 @@
  * project. Its Assets tab is the assets page narrowed to project-less assets (create, edit and delete keep their own gating); its
  * Queues tab links to Runs > Queues narrowed to shared queues, because queues live in Runs now. It is not a project: it has no
  * members, metrics or archive, and the nav scope never treats `shared` as a project id.
+ * Updated 2026-11-25 (build-setup-getting-started): the tab strip starts with "Projects" (back to the list), so Projects and Shared are reached
+ * from the same strip on both pages; the Assets | Queues choice stays in `?tab=`.
  */
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { EmptyState, PageHeader, Tabs, buttonClass } from '@/shared/ui';
 import { IconQueues } from '@/shared/ui/icons';
 import { AssetsPage } from './AssetsPage';
@@ -27,7 +29,8 @@ const SHARED_TABS = [
  * 3. Assets renders the shared-only assets page; Queues renders a panel linking to Runs > Queues filtered to shared.
  */
 export function SharedItemsPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const active = params.get('tab') === 'queues' ? 'queues' : 'assets';
   return (
     <div className="flex flex-col gap-4">
@@ -36,7 +39,17 @@ export function SharedItemsPage() {
         title="Shared"
         subtitle="Assets and queues that belong to the whole tenant, not to one project."
         breadcrumbs={[{ label: 'Projects', to: '/projects' }, { label: 'Shared' }]}
-        tabs={<Tabs label="Shared sections" tabs={SHARED_TABS} urlParam="tab" />}
+        tabs={
+          <Tabs
+            label="Shared sections"
+            tabs={[{ id: 'projects', label: 'Projects' }, ...SHARED_TABS]}
+            value={active}
+            onChange={(id) => {
+              if (id === 'projects') navigate('/projects');
+              else setParams(id === 'assets' ? {} : { tab: id }, { replace: true });
+            }}
+          />
+        }
       />
       <div role="tabpanel" aria-label={active === 'queues' ? 'Queues' : 'Assets'}>
         {active === 'queues' ? (

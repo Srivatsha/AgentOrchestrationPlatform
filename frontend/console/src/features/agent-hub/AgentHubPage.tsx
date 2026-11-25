@@ -1,5 +1,6 @@
 /**
  * File: AgentHubPage.tsx
+ * Updated 2026-11-25 (build-setup-getting-started): Connections moved to Configure > Connections (`/connections`); the Connectors tab, the open-connection page and the Add connection button are gone from here, and old links redirect (see `AgentHubLegacyGate`). Four tabs remain: Agents, Templates, Tools, Node types.
  * Added 2026-11-13 (build-library-console). Build > Agent Hub: where agents, tools, connectors and node types
  * live. Four tabs held in the URL (`?tab=agents|tools|connectors|node-types`); opening an agent, a tool or a connector
  * puts its id in the URL too (`?agent=`, `?tool=` or `?connector=`), so it can be linked to and survives a reload.
@@ -25,13 +26,10 @@ import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
 import { Button, PageHeader, Tabs, type TabDef } from '@/shared/ui';
 import { IconPlus } from '@/shared/ui/icons';
 import { useAgentHubAccess } from './useAgentHubAccess';
-import { useConnectorAccess } from './connectors/useConnectorAccess';
 import { AgentEditor } from './AgentEditor';
 import { AgentsTab } from './AgentsTab';
-import { ConnectorsHub } from './connectors/ConnectorsHub';
 import { NodeTypesTab } from './NodeTypesTab';
 import { TemplatesTab } from './templates/TemplatesTab';
-import { ConnectionDetail } from './connectors/ConnectionDetail';
 import { ToolEditor } from './ToolEditor';
 import { ToolsTab } from './ToolsTab';
 import { useProjectScope } from '@/features/projects/useProjectScope';
@@ -40,13 +38,12 @@ const TABS: TabDef[] = [
   { id: 'agents', label: 'Agents' },
   { id: 'templates', label: 'Templates' },
   { id: 'tools', label: 'Tools' },
-  { id: 'connectors', label: 'Connectors' },
   { id: 'node-types', label: 'Node types' },
 ];
 
 /**
  * The Agent Hub page.
- * @returns The header and the five tabs, or just the agent or tool editor page while one is open.
+ * @returns The header and the four tabs, or just the agent or tool editor page while one is open.
  * @remarks
  * Steps:
  * 1. Read the project scope from the URL; the Agents and Tools lists honour it ("All projects" when unset).
@@ -56,7 +53,6 @@ const TABS: TabDef[] = [
 export function AgentHubPage() {
   const { projectId } = useProjectScope();
   const { canCreateAgent, canCreateTool } = useAgentHubAccess();
-  const connectorAccess = useConnectorAccess();
   const [creating, setCreating] = useState<'agent' | 'tool' | null>(null);
   const [params, setParams] = useSearchParams();
 
@@ -79,27 +75,20 @@ export function AgentHubPage() {
 
   const toolOpen = Boolean(toolId) && params.get('tab') === 'tools';
 
-  const connectionId = params.get('connection');
-  const connectionOpen = Boolean(connectionId) && params.get('tab') === 'connectors' && params.get('section') === 'connections';
-
   // An open agent is a page of its own: the editor brings its own breadcrumb and header, so nothing of the hub chrome is drawn.
   if (agentOpen && agentId) return <AgentEditor agentId={agentId} onBack={() => setParam('agent', null)} />;
 
   // An open tool is a page of its own too (same layout): the editor brings its breadcrumb and header.
   if (toolOpen && toolId) return <ToolEditor toolId={toolId} onBack={() => setParam('tool', null)} />;
 
-  // An open connection is a page of its own too: ConnectionDetail brings its breadcrumb and header.
-  if (connectionOpen && connectionId) return <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} />;
-
   const activeTab = TABS.some((t) => t.id === params.get('tab')) ? (params.get('tab') as string) : 'agents';
-  const addConnectionVisible = activeTab === 'connectors' && params.get('section') === 'connections' && !params.get('add') && connectorAccess.canManage;
 
   return (
     <div className="flex flex-col">
       <PageHeader
         help="agent-hub"
         title="Agent Hub"
-        subtitle="The agents, tools, connectors and node types your workflows are built from."
+        subtitle="The agents, tools and node types your workflows are built from."
         actions={
           <>
             <ProjectDropdown />
@@ -115,12 +104,6 @@ export function AgentHubPage() {
                 New tool
               </Button>
             )}
-            {addConnectionVisible && (
-              <Button variant="primary" onClick={() => setParam('add', '1')}>
-                <IconPlus size={16} />
-                Add connection
-              </Button>
-            )}
           </>
         }
         tabs={<Tabs label="Agent Hub sections" tabs={TABS} urlParam="tab" />}
@@ -129,7 +112,6 @@ export function AgentHubPage() {
         {activeTab === 'agents' && <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} creating={creating === 'agent'} onCreatingChange={(v) => setCreating(v ? 'agent' : null)} />}
         {activeTab === 'templates' && <TemplatesTab />}
         {activeTab === 'tools' && <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} creating={creating === 'tool'} onCreatingChange={(v) => setCreating(v ? 'tool' : null)} />}
-        {activeTab === 'connectors' && <ConnectorsHub addInHeader />}
         {activeTab === 'node-types' && <NodeTypesTab />}
       </div>
     </div>

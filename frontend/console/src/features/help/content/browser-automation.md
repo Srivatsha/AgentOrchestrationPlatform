@@ -6,7 +6,7 @@
 
 ## What the operations do
 
-Find them in **Build > Agent Hub > Connectors > Browser Automation**. Each shows its input and output schema.
+Find them in **Configure > Connections > Advanced > Built-in catalog > Browser Automation**. Each shows its input and output schema.
 
 - **Session:** open browser, go to a URL, back, forward, refresh, close tab, get the page address, answer a dialog, choose a file to upload, wait for the page to load.
 - **Element:** click, type into, set text, hover, check or uncheck, select an item, press a keyboard shortcut, scroll.

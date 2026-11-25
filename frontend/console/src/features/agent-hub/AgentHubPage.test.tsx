@@ -11,25 +11,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { AgentHubPage } from './AgentHubPage';
-import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeConnectorClient, fakeNodeTypeClient, fakeOperationsClient, fakeToolClient, renderHub } from '@/shared/test/agentHubFixtures';
+import { AGENT_SUMMARY, TOOL_SUMMARY, fakeAgentClient, fakeConnectorClient, fakeNodeTypeClient, fakeToolClient, renderHub } from '@/shared/test/agentHubFixtures';
 
 const VIEW = [PERMISSIONS.agentsView];
 const FORBIDDEN = () => Promise.reject(new ApiError('no', 403, 'forbidden'));
 
 describe('AgentHubPage tabs', () => {
-  it('shows the five tabs, in order, and the page header links to the Agent Hub help page', () => {
+  it('shows the four tabs, in order, and the page header links to the Agent Hub help page', () => {
     renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient(), toolCatalogClient: fakeToolClient(), connectorCatalogClient: fakeConnectorClient() } });
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Agents', 'Templates', 'Tools', 'Connectors', 'Node types']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Agents', 'Templates', 'Tools', 'Node types']);
     expect(screen.getByRole('heading', { level: 1, name: 'Agent Hub' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Help for this page' })).toHaveAttribute('href', '/help/agent-hub');
     expect(screen.queryByRole('tab', { name: /knowledge/i })).not.toBeInTheDocument();
   });
 
   it('opens the tab named in the URL', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=connectors', clients: { connectorOperationsClient: fakeOperationsClient() } });
-    expect(await screen.findByRole('button', { name: 'Open Generic HTTP/REST API' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Connectors' })).toHaveAttribute('aria-selected', 'true');
+    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=node-types' });
+    expect(screen.getByRole('tab', { name: 'Node types' })).toHaveAttribute('aria-selected', 'true');
   });
+
 });
 
 describe('Agents tab', () => {
@@ -206,57 +206,6 @@ describe('Tools tab', () => {
     renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { toolCatalogClient: fakeToolClient({ getToolUsage: vi.fn().mockRejectedValue(new ApiError('x', 404, 'not-found')) }) } });
     fireEvent.click(await screen.findByRole('button', { name: 'Where lookup_order is used' }));
     expect(await within(screen.getByRole('dialog')).findByText(/not found, or you cannot reach it/)).toBeInTheDocument();
-  });
-});
-
-describe('Connectors tab', () => {
-  const url = '/agent-hub?tab=connectors';
-
-  it('lists connectors with available and planned operation counts and their platform features', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient() } });
-    const table = await screen.findByRole('table', { name: 'Registered connectors' });
-    const http = within(table).getByRole('button', { name: 'Open Generic HTTP/REST API' }).closest('tr') as HTMLElement;
-    expect(within(http).getByText('Builtin')).toBeInTheDocument();
-    expect(within(http).getByText('1 available')).toBeInTheDocument();
-    expect(within(http).getByText('0 planned')).toBeInTheDocument();
-    const browser = within(table).getByText('BrowserAutomation').closest('tr') as HTMLElement;
-    expect(within(browser).getByText('Browser')).toBeInTheDocument();
-    expect(within(browser).getByText('Migration')).toBeInTheDocument();
-    expect(within(browser).getByText('0 available')).toBeInTheDocument();
-    expect(within(browser).getByText('3 planned')).toBeInTheDocument();
-    expect(within(browser).getByText('None can run yet')).toBeInTheDocument();
-    expect(within(browser).getByText('FileUpload, ScreenRecording, Screenshot')).toBeInTheDocument();
-  });
-
-  it('opens a connector at the filters named in the URL', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, url: '/agent-hub?tab=connectors&connector=BrowserAutomation&cat=Browser+session', clients: { connectorOperationsClient: fakeOperationsClient() } });
-    expect(await screen.findByTestId('operation-inject_javascript')).toBeInTheDocument();
-    expect(screen.queryByTestId('operation-click')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Browser session/ })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('opens a connector into its operations and returns, holding the connector in the URL', async () => {
-    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient() } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Open Browser Automation' }));
-    expect(await screen.findByRole('heading', { level: 2, name: 'Browser Automation' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to connectors' }));
-    expect(await screen.findByRole('table', { name: 'Registered connectors' })).toBeInTheDocument();
-  });
-
-  it('shows loading, empty, error and 403 states', async () => {
-    let resolve!: (v: unknown) => void;
-    const first = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient({ listConnectorSummaries: vi.fn().mockReturnValue(new Promise((r) => (resolve = r))) }) } });
-    expect(screen.getByText('Loading connectors…')).toBeInTheDocument();
-    resolve([]);
-    expect(await screen.findByText('No connectors registered')).toBeInTheDocument();
-    first.unmount();
-    const failing = renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient({ listConnectorSummaries: vi.fn().mockRejectedValue(new ApiError('catalog down', 500, 'unknown')) }) } });
-    expect(await screen.findByText('catalog down')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    failing.unmount();
-    renderHub(<AgentHubPage />, { codes: VIEW, url, clients: { connectorOperationsClient: fakeOperationsClient({ listConnectorSummaries: vi.fn().mockImplementation(FORBIDDEN) }) } });
-    expect(await screen.findByText(/do not have permission to view connectors/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 });
 

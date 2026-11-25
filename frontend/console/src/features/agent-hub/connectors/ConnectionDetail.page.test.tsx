@@ -33,9 +33,10 @@ describe('ConnectionDetail page layout', () => {
     mount();
     await screen.findByRole('heading', { level: 1, name: 'Orders production' });
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(within(crumbs).getByRole('link', { name: 'Agent Hub' })).toBeInTheDocument();
-    expect(within(crumbs).getByRole('link', { name: 'Connectors' })).toBeInTheDocument();
-    expect(within(crumbs).getByRole('link', { name: 'Connections' })).toBeInTheDocument();
+    // One trail only: Connections / the connection's name (no repeated Agent Hub / Connectors links).
+    expect(within(crumbs).getAllByRole('link').map((l) => l.textContent)).toEqual(['Connections']);
+    expect(within(crumbs).getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections');
+    expect(screen.getAllByRole('navigation', { name: 'Breadcrumb' })).toHaveLength(1);
     expect(within(crumbs).getByText('Orders production')).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: 'Back to connections' })).toBeNull();
     const tablist = screen.getByRole('tablist', { name: 'Connection sections' });

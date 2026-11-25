@@ -7,10 +7,12 @@
  * drop it. For a type whose discovery has no Console panel yet (a database, storage or MCP engine that is not enabled)
  * the step says so in words instead of showing a broken control. A database type (option `tables`, part B) shows the "Tables and
  * views" panel instead: a discovery job in the Runner and a tick box per table or view.
+ * Updated 2026-11-25 (build-setup-getting-started): `beforeRun` (the wizard's early submit) is passed to the tables and folders panels.
  */
 import { useState } from 'react';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button } from '@/shared/ui';
+import type { FrameworkFailure } from '../connectorDisplay';
 import { ImportSpecPanel, type ImportedSpec } from './ImportSpecPanel';
 import { MailboxFoldersPanel } from './MailboxPanels';
 import { ManualPanel } from './ManualPanel';
@@ -52,6 +54,7 @@ export function DiscoverStep({
   tables = null,
   onTables,
   pollMs,
+  beforeRun,
 }: {
   card: ConnectionTypeCard;
   values: DetailsValues;
@@ -65,6 +68,8 @@ export function DiscoverStep({
   tables?: RelationalDiscoverState | null;
   onTables?(state: RelationalDiscoverState | null): void;
   pollMs?: number;
+  /** The wizard's early-submit call, run before a login-using discovery (null result means go on). */
+  beforeRun?: () => Promise<FrameworkFailure | null>;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const baseUrl = (values.baseUrl ?? '').trim();
@@ -88,7 +93,7 @@ export function DiscoverStep({
   if (hasFolders) {
     return (
       <div className="flex flex-col gap-4" data-testid="discover-step">
-        <MailboxFoldersPanel connectionId={connectionId} pollMs={pollMs} scopeName={values.scope} />
+        <MailboxFoldersPanel connectionId={connectionId} pollMs={pollMs} scopeName={values.scope} beforeRun={beforeRun} />
       </div>
     );
   }
@@ -97,7 +102,7 @@ export function DiscoverStep({
     return (
       <div className="flex flex-col gap-4" data-testid="discover-step">
         <p className="text-sm text-ink-soft">Choose what this connection can read. You can come back and change it later; the choice is approved together with the connection.</p>
-        <RelationalTablesPanel connectionId={connectionId} state={tables} onState={onTables} pollMs={pollMs} scopeName={values.scope} />
+        <RelationalTablesPanel connectionId={connectionId} state={tables} onState={onTables} pollMs={pollMs} scopeName={values.scope} beforeRun={beforeRun} />
       </div>
     );
   }

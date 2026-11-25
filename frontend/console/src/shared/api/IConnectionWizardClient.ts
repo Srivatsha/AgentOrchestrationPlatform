@@ -142,6 +142,8 @@ export interface WizardSaveResult {
   definitionVersionId: string | null;
   revisionRowVersion: string;
   created: boolean;
+  /** True when the credential scope is already approved for exactly this Draft's destination, so Test and Discover need no early submission (advice; the Broker decides). Absent from older servers. */
+  credentialApprovedForDestination?: boolean;
 }
 
 /** A submission row. */
@@ -190,6 +192,8 @@ export interface CredentialLine {
   /** listed, notListed, noAllowedHosts (legacy) or noCredential. */
   hostStatus: 'listed' | 'notListed' | 'noAllowedHosts' | 'noCredential' | string;
   text: string;
+  /** True when the server's shared binding rule says the scope is already approved for exactly this destination (information only; approval stays required). */
+  serverApproved?: boolean;
 }
 
 /** The approver's view of one submission. */

@@ -2,7 +2,7 @@
 
 The **Relational engine** lets an agent read from a company database through tools that an owner has approved. **SQL Server is the only database it supports today.** It is built for reading: every call is a single read that cannot change data.
 
-> **Database connections are added with the [connection wizard](/help/add-a-connection)** (Agent Hub > Connectors > Connections > + Add connection > **SQL Server**). You fill in the server, port, database, encryption and query cost limit, pick the read-only login by name, **Test**, **Discover** the tables and views to offer, and submit for one approval. The card shows **Coming soon** until your platform's test runner offers the SQL Server engine. This page explains how the engine behaves so you know what to expect.
+> **Database connections are added with the [connection wizard](/help/add-a-connection)** (Configure > Connections > + Add connection > **SQL Server**). You fill in the server, port, database, encryption and query cost limit, pick the read-only login by name, **Test**, **Discover** the tables and views to offer, and submit for one approval. The card shows **Coming soon** until your platform's test runner offers the SQL Server engine. This page explains how the engine behaves so you know what to expect.
 
 ## What a call can do
 
@@ -19,7 +19,7 @@ A refused call never reaches the database. As a second guard, every call runs in
 
 The platform signs in to your database with a login. Use a **read-only login**: one that can read the tables you approve and nothing more. The engine cannot make a login safer than it is.
 - **Development only:** integrated (Windows) security may be used on a developer machine. It is refused everywhere else.
-- **Elsewhere:** the login is stored in the vault and delivered by the Credential Broker for each call. In the wizard you pick it by name; the secret is never entered in the Console or shown. It is sent only to the server of a connection a second person approved, and only to that server. On a draft, use **Submit for approval to test** to try it before approval (see [Add a connection](/help/add-a-connection#where-a-credential-goes)). Cloud metadata, link-local and the platform's own addresses are always refused, and loopback (`localhost`) is allowed in Development only.
+- **Elsewhere:** the login is stored in the vault and delivered by the Credential Broker for each call. In the wizard you pick it by name; the secret is never entered in the Console or shown. It is sent only to the server of a connection a second person approved, and only to that server. On a draft, **Run test** submits it first so you can try it before approval (see [Add a connection](/help/add-a-connection#where-a-credential-goes)). Cloud metadata, link-local and the platform's own addresses are always refused, and loopback (`localhost`) is allowed in Development only.
 
 ## Approved queries
 

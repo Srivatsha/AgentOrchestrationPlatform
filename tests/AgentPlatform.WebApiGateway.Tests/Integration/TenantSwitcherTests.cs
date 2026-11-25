@@ -194,13 +194,37 @@ public sealed class TenantSwitcherTests : IClassFixture<TenantSwitcherTests.DevF
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    /// <summary>The dev listing returns users with their tenants by name in Development.</summary>
+    /// <summary>
+    /// The dev listing (no search) returns the dev seed tenants' members with their tenants, and does not list a user who
+    /// belongs only to non-seed tenants (the listing must not scan a huge user table).
+    /// </summary>
     [Fact]
-    public async Task DevUsers_InDevelopment_ListsUsersWithTheirTenants()
+    public async Task DevUsers_NoSearch_ListsSeedTenantMembersOnly()
     {
-        var (tenantA, tenantB, _, userId) = await TwoTenantUserAsync();
+        var (_, _, _, userId) = await TwoTenantUserAsync();
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT TOP (1) UserId FROM tenancy.TenantUsers WHERE TenantId = '11111111-1111-1111-1111-111111111111' ORDER BY UserId;";
+        var seedUserId = (Guid)(await command.ExecuteScalarAsync())!;
 
         var response = await _dev.CreateClient().GetAsync("/api/v1/dev-auth/users");
+
+        response.EnsureSuccessStatusCode();
+        var body = (await response.Content.ReadFromJsonAsync<DevUsersHttpResponse>())!;
+        Assert.Contains(body.Users, u => u.UserId == seedUserId);
+        Assert.DoesNotContain(body.Users, u => u.UserId == userId);
+        Assert.All(body.Users, u => Assert.NotEmpty(u.Tenants));
+    }
+
+    /// <summary>A search by email prefix finds a non-seed user with all of that user's tenants by name.</summary>
+    [Fact]
+    public async Task DevUsers_WithSearch_FindsNonSeedUserWithTheirTenants()
+    {
+        var (tenantA, tenantB, _, userId) = await TwoTenantUserAsync();
+        var email = $"{userId:N}@webapigateway";
+
+        var response = await _dev.CreateClient().GetAsync($"/api/v1/dev-auth/users?search={Uri.EscapeDataString(email)}");
 
         response.EnsureSuccessStatusCode();
         var body = (await response.Content.ReadFromJsonAsync<DevUsersHttpResponse>())!;

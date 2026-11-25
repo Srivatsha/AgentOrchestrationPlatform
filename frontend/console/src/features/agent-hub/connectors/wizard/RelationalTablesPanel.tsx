@@ -6,12 +6,14 @@
  * Select none work on the whole list; a note says when the list was cut at the platform's bound. The chosen keys and the job id
  * go to the wizard, which sends them in the next save so the generated definition holds exactly those items. A new discovery
  * clears the earlier ticks (they belonged to the earlier job).
+ * Updated 2026-11-25 (build-setup-getting-started): the optional `beforeRun` (the wizard's early submit) runs before a discovery in the same click.
  */
 import { useEffect } from 'react';
 import type { RelationalProposedItem } from '@/shared/api/IConnectionWizardClient';
 import { Alert, Button } from '@/shared/ui';
-import { FailureAlert } from '../connectorDisplay';
+import { FailureAlert, type FrameworkFailure } from '../connectorDisplay';
 import { describeRelationalOutcome, describeRelationalProgress, isJobOpen } from './relationalMessages';
+import { useBeforeRun } from './useBeforeRun';
 import { useRelationalJob } from './useRelationalJob';
 
 /** What the wizard keeps of a finished discovery: the job, its items, whether it was cut, and the keys ticked. */
@@ -40,6 +42,7 @@ export function RelationalTablesPanel({
   pollMs,
   canRun = true,
   scopeName,
+  beforeRun,
 }: {
   connectionId: string;
   state: RelationalDiscoverState | null;
@@ -47,8 +50,10 @@ export function RelationalTablesPanel({
   pollMs?: number;
   canRun?: boolean;
   scopeName?: string | null;
+  beforeRun?: () => Promise<FrameworkFailure | null>;
 }) {
   const { job, failure, running, start } = useRelationalJob(pollMs);
+  const prep = useBeforeRun(beforeRun);
   const finished = job !== null && !isJobOpen(job);
   const outcome = finished ? describeRelationalOutcome(job, scopeName) : null;
 
@@ -71,13 +76,14 @@ export function RelationalTablesPanel({
       <p className="text-sm text-ink-soft">The Runner lists the tables and views this login can read. Tick the ones to offer as read-only items. Nothing is changed in the database.</p>
       {canRun ? (
         <div>
-          <Button variant="primary" disabled={running} onClick={() => void start(connectionId, 'discover')}>
-            {running ? 'Discovering...' : state ? 'Discover again' : 'Discover tables and views'}
+          <Button variant="primary" disabled={running || prep.preparing} onClick={() => void prep.run(() => start(connectionId, 'discover'))}>
+            {running || prep.preparing ? 'Discovering...' : state ? 'Discover again' : 'Discover tables and views'}
           </Button>
         </div>
       ) : (
         <p className="text-xs text-ink-muted">Discovery needs permission to manage connectors.</p>
       )}
+      {prep.prepFailure && <FailureAlert failure={prep.prepFailure} />}
       {failure && <FailureAlert failure={failure} />}
       {job && isJobOpen(job) && (
         <p role="status" className="text-sm text-ink-soft" data-testid="tables-progress">

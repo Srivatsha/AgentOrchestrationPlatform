@@ -503,6 +503,37 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Contains((await AuditAsync(_tenant.TenantId, "connectors.connection.submission-withdrawn")), r => r.Outcome == "Granted");
     }
 
+    /// <summary>Owner decision 2026-11-25: the approver's credential line carries serverApproved, computed on the server by the shared binding rule. False for the first connection of a scope; true for a second
+    /// connection whose destination the scope is already approved for (the save response says credentialApprovedForDestination too). It is information only: the second connection still has to be approved (the approve call is still needed, and the maker may not do it).</summary>
+    [Fact]
+    public async Task CredentialLine_ServerApproved_OnlyWhenTheScopeIsAlreadyApprovedForThisDestination()
+    {
+        var (maker, checker, _) = await AdminsAsync();
+        var scope = await NewScopeAsync();
+        var first = await CreateAsync(maker, scope, ("list_vendors", "/vendors"));
+        var firstSubmitted = await JsonAsync(await maker.PostAsync($"/api/v1/connections/{first.ConnectionId}/submit", null));
+        var firstSubmissionId = firstSubmitted.GetProperty("submissionId").GetGuid();
+        var firstResponse = await checker.GetAsync($"/api/v1/connections/submissions/{firstSubmissionId}");
+        var firstView = await JsonAsync(firstResponse);
+        Assert.False(firstView.GetProperty("credential").TryGetProperty("serverApproved", out var before) && before.GetBoolean());
+        var echo = new { manifestSha256 = firstView.GetProperty("manifestSha256").GetString(), revisionSha256 = firstView.GetProperty("revisionSha256").GetString() };
+        Assert.Equal(HttpStatusCode.NoContent, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{firstSubmissionId}/approve", firstResponse.Headers.ETag!.Tag, echo))).StatusCode);
+
+        var secondCreate = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "rest-api", name = "w-" + Guid.NewGuid().ToString("N")[..10], description = "Wizard test", baseUrl = Base, credentialScopeName = scope,
+            operations = Operations(new[] { ("list_vendors", "/vendors") }),
+        });
+        Assert.Equal(HttpStatusCode.Created, secondCreate.StatusCode);
+        var second = await JsonAsync(secondCreate);
+        Assert.True(second.GetProperty("credentialApprovedForDestination").GetBoolean());
+        var secondSubmitted = await JsonAsync(await maker.PostAsync($"/api/v1/connections/{second.GetProperty("connectionId").GetGuid()}/submit", null));
+        var secondView = await JsonAsync(await checker.GetAsync($"/api/v1/connections/submissions/{secondSubmitted.GetProperty("submissionId").GetGuid()}"));
+
+        Assert.True(secondView.GetProperty("credential").GetProperty("serverApproved").GetBoolean());
+        Assert.Equal("Pending", secondSubmitted.GetProperty("status").GetString());
+    }
+
     /// <summary>W15 over HTTP: a sample request is 202 on the Draft revision; a URL elsewhere is 400 SAMPLE_URL_NOT_UNDER_BASE_URL; a secret in it is 400 TEST_PATH_INVALID with the plain message; the discovery audit carries the host only.</summary>
     [Fact]
     public async Task SampleRequest_OverHttp()

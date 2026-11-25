@@ -1,5 +1,7 @@
 /**
  * File: ConnectorsHub.tsx
+ * Updated 2026-11-25 (build-setup-getting-started): the hub now lives on Configure > Connections (`/connections`), not Agent Hub. A `view` prop picks
+ * what it shows: `connections` (the connections list, wizard and an open connection; no section buttons) or `advanced` (Definitions and the Built-in catalog, with section buttons held in `?section=`).
  * Updated 2026-11-25 (polish part 3): `addInHeader` leaves the Add connection button to the Agent Hub page header band.
  * Added 2026-11-18 (build-connector-framework). The body of the Agent Hub's Connectors tab, now with three sections held
  * in the URL (`?section=catalog|definitions|connections`; no `section` means the built-in catalog, which is unchanged):
@@ -27,9 +29,9 @@ import { ConnectionWizard } from './wizard/ConnectionWizard';
 /** The sections of the Connectors tab. */
 type Section = 'catalog' | 'definitions' | 'connections';
 
-/** The sections listed as buttons. Definitions are not listed: they are an Advanced view reached from a connection (the section still opens from its link, so legacy definitions stay reachable). */
-const SECTIONS: { id: Section; label: string }[] = [
-  { id: 'connections', label: 'Connections' },
+/** The Advanced view's sections, listed as buttons. */
+const ADVANCED_SECTIONS: { id: Section; label: string }[] = [
+  { id: 'definitions', label: 'Definitions' },
   { id: 'catalog', label: 'Built-in catalog' },
 ];
 
@@ -38,14 +40,14 @@ const SECTIONS: { id: Section; label: string }[] = [
  * @returns The section switch and the active section (list or the opened item).
  * @remarks
  * Steps:
- * 1. Read `section` from the URL (unknown or missing means the built-in catalog).
+ * 1. In the `connections` view the section is always connections; in the `advanced` view read `section` from the URL (`catalog`, anything else means definitions).
  * 2. Switching section clears the opened item of the others, keeping the rest of the URL (tab, project).
  * 3. Show the opened item when its id is in the URL, else the section's list.
  */
-export function ConnectorsHub({ addInHeader = false }: { addInHeader?: boolean } = {}) {
+export function ConnectorsHub({ addInHeader = false, view = 'connections' }: { addInHeader?: boolean; view?: 'connections' | 'advanced' } = {}) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('section');
-  const section: Section = raw === 'definitions' || raw === 'connections' ? raw : 'catalog';
+  const section: Section = view === 'connections' ? 'connections' : raw === 'catalog' ? 'catalog' : 'definitions';
 
   /** Sets or clears one parameter, keeping the others. */
   function setParam(name: string, value: string | null) {
@@ -66,8 +68,7 @@ export function ConnectorsHub({ addInHeader = false }: { addInHeader?: boolean }
       (prev) => {
         const next = new URLSearchParams(prev);
         for (const k of ['connector', 'definition', 'connection', 'defQ', 'defStatus', 'connDef', 'add', 'resume', 'ctab']) next.delete(k);
-        if (id === 'catalog') next.delete('section');
-        else next.set('section', id);
+        next.set('section', id);
         return next;
       },
       { replace: false },
@@ -114,20 +115,19 @@ export function ConnectorsHub({ addInHeader = false }: { addInHeader?: boolean }
 
   return (
     <div className="flex flex-col gap-4">
-      <div role="group" aria-label="Connector sections" className="flex flex-wrap gap-1">
-        {SECTIONS.map((s) => (
-          <Button key={s.id} size="sm" variant={section === s.id ? 'primary' : 'secondary'} aria-pressed={section === s.id} onClick={() => choose(s.id)}>
-            {s.label}
-          </Button>
-        ))}
-        <Button size="sm" variant={section === 'definitions' ? 'primary' : 'ghost'} aria-pressed={section === 'definitions'} className="ml-auto" onClick={() => choose('definitions')}>
-          Advanced: Definitions
-        </Button>
-      </div>
+      {view === 'advanced' && (
+        <div role="group" aria-label="Connector sections" className="flex flex-wrap gap-1">
+          {ADVANCED_SECTIONS.map((s) => (
+            <Button key={s.id} size="sm" variant={section === s.id ? 'primary' : 'secondary'} aria-pressed={section === s.id} onClick={() => choose(s.id)}>
+              {s.label}
+            </Button>
+          ))}
+        </div>
+      )}
       {section === 'catalog' && (connectorType ? <ConnectorDetail connectorType={connectorType} onBack={() => setParam('connector', null)} /> : <ConnectorsTab onOpen={(type) => setParam('connector', type)} />)}
       {section === 'definitions' && (definitionId ? <DefinitionDetail definitionId={definitionId} onBack={() => setParam('definition', null)} /> : <DefinitionsSection onOpen={(id) => setParam('definition', id)} />)}
       {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding ? <ConnectionWizard resumeId={params.get('resume')} onClose={closeWizard} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={addInHeader ? undefined : () => setParam('add', '1')} onOpenTools={openTools} />)}
-      {!(connectorType || definitionId || connectionId || adding) && <ArtifactRetentionSetting />}
+      {view === 'connections' && !(connectionId || adding) && <ArtifactRetentionSetting />}
     </div>
   );
 }

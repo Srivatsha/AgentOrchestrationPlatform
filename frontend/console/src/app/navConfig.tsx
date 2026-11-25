@@ -9,6 +9,7 @@
  * tabs (Workflows, Assets, Queues, Runs) still exist inside a project; the standalone Runs page is the
  * cross-project view and carries an explicit "All projects" filter.
  *
+ * Updated 2026-11-25 (build-setup-getting-started): Configure gains Connections (connections, Advanced definitions, email intakes), moved out of Agent Hub; it shows to holders of connectors.manage.
  * Updated 2026-11-15 (build-console-nav-consolidation): Queues and Assets left the nav (owner decision). Queues are a tab of
  * Runs; assets live under Projects, with a "Shared" entry for tenant-wide ones. The old /queues and /assets routes redirect.
  */
@@ -16,6 +17,7 @@ import type { ReactNode } from 'react';
 import {
   IconAgentHub,
   IconApprovals,
+  IconConnections,
   IconDashboard,
   IconModels,
   IconPersonas,
@@ -62,7 +64,7 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     label: 'Build',
     items: [
       { to: '/workflow-studio', label: 'Workflow Studio', icon: (size) => <IconStudio size={size} />, permission: PERMISSIONS.workflowsView, scoped: true },
-      // Agent Hub (build-library-console): agents, tools, connectors and node types. Shown to holders of agents.view.
+      // Agent Hub (build-library-console): agents, templates, tools and node types (connections moved to Configure). Shown to holders of agents.view.
       { to: '/agent-hub', label: 'Agent Hub', icon: (size) => <IconAgentHub size={size} />, permission: PERMISSIONS.agentsView, scoped: true },
     ],
   },
@@ -84,6 +86,8 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     label: 'Configure',
     items: [
       { to: '/projects', label: 'Projects', icon: (size) => <IconProjects size={size} />, scoped: true },
+      // Connections (build-setup-getting-started, owner 2026-11-25): moved here from Agent Hub; tenant and project admins, i.e. holders of connectors.manage.
+      { to: '/connections', label: 'Connections', icon: (size) => <IconConnections size={size} />, permission: PERMISSIONS.connectorsManage, scoped: true },
       { to: '/users', label: 'Users', icon: (size) => <IconUsers size={size} />, permission: PERMISSIONS.personasManage },
       { to: '/personas', label: 'Personas', icon: (size) => <IconPersonas size={size} /> },
       { to: '/models', label: 'Models', icon: (size) => <IconModels size={size} />, permission: PERMISSIONS.llmSettingsManage },

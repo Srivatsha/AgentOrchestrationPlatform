@@ -197,7 +197,8 @@ public sealed class BrokerDatabaseLoginSourceTests
 
         var result = await source.ResolveAsync(RunCall(), default);
 
-        Assert.Equal(RelationalErrorCodes.LoginRefused, result.RefusalCode);
+        // The outcome code is the distinct LOGIN_NOT_SQL_PASSWORD; the audit reason stays SecretShapeInvalid.
+        Assert.Equal(RelationalErrorCodes.LoginNotSqlPassword, result.RefusalCode);
         Assert.Single(broker.Revoked);
         var record = Assert.Single(audit.Records);
         Assert.False(record.Delivered);
@@ -289,6 +290,33 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal(2, broker.Revoked.Count);
         Assert.Equal(new[] { "ConnectionTest", "Introspection" }, audit.Records.Select(r => r.Purpose).ToArray());
         Assert.Equal(new Guid?[] { test.TestId, discover.JobId }, audit.Records.Select(r => r.RelationalJobId).ToArray());
+    }
+
+    /// <summary>Option 2 audit (owner, 2026-11-25): a Draft Test delivered by the ApprovedDestination rule writes a delivery record with hostPolicy ApprovedDestination, revisionState Draft and submitted false; an Active Bound delivery carries revisionState Active and no submitted fact.</summary>
+    [Fact]
+    public async Task ApprovedDestinationDraftDelivery_AuditsPolicyDraftStateAndNotSubmitted()
+    {
+        var (source, _, hosts, audit, _) = BuildWith(out var targets);
+        targets.Default = new RelationalLoginTarget("Draft", "Relational", "db-read", "db1.example.test", 1433);
+        hosts.Decision = CredentialHostDecision.ApprovedDestinationFor(submitted: false);
+
+        var result = await source.ResolveAsync(Job(new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid())), default);
+        result.Login!.Dispose();
+
+        var record = Assert.Single(audit.Records);
+        Assert.True(record.Delivered);
+        Assert.Equal("ApprovedDestination", record.HostPolicy);
+        Assert.Equal("Draft", record.RevisionState);
+        Assert.False(record.Submitted);
+
+        hosts.Decision = CredentialHostDecision.Allowed;
+        targets.Default = new RelationalLoginTarget("Active", "Relational", "db-read", "db1.example.test", 1433);
+        var bound = await source.ResolveAsync(Job(new DatabaseLoginPurpose.ConnectionTest(Guid.NewGuid())), default);
+        bound.Login!.Dispose();
+        var second = audit.Records[1];
+        Assert.Equal("Bound", second.HostPolicy);
+        Assert.Equal("Active", second.RevisionState);
+        Assert.Null(second.Submitted);
     }
 
     /// <summary>W32 (binding rule): a server that is not the approved connection's destination gets NO lease (the decision is made before the lease) and the audit says DestinationMismatch; a request with no server is refused too.</summary>

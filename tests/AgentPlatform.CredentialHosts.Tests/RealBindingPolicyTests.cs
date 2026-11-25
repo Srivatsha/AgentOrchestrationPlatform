@@ -293,6 +293,36 @@ public sealed class RealBindingPolicyTests
         Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, d2, "HttpApi", scope, Host("b.example.test"), CredentialRevisionState.Draft)).Refusal);
     }
 
+    /// <summary>Option 2 through the real reader and SE-D01: a scope approved only on an ARCHIVED connection still lets an UNSUBMITTED Draft at that exact destination Test (ApprovedDestination); its retired Superseded destination, another port and a run purpose are still refused NotSubmitted.</summary>
+    [Fact]
+    public async Task Option2_ArchivedApprovedScope_UnsubmittedDraftAtExactDestination()
+    {
+        var t = await NewTenantAsync2();
+        var (archived, _, scope) = await ActiveHttpAsync(t, "https://old.example.test/");
+        var moved = await NewDraftAsync(t, archived, 2, "https://last.example.test/", "HttpApi", scope);
+        await SubmitAsync(t, archived, moved);
+        await ApproveAsync(t, archived, moved);
+        await ArchiveAsync(t, archived);
+
+        Task<CredentialHostDecision> Probe(Guid revision, CredentialHost host, CredentialHostPurpose purpose) =>
+            Policy().EvaluateAsync(new CredentialHostQuery(t.TenantId, "HttpApi", scope, host, CredentialRevisionState.Draft, purpose, revision), CancellationToken.None);
+
+        var atLast = await NewConnectionAsync(t);
+        var lastDraft = await NewDraftAsync(t, atLast, 1, "https://last.example.test/", "HttpApi", scope);
+        var allowed = await Probe(lastDraft, Host("last.example.test"), CredentialHostPurpose.ConnectionTest);
+        Assert.True(allowed.MayDeliver);
+        Assert.Equal("ApprovedDestination", allowed.HostPolicy);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, (await Probe(lastDraft, Host("last.example.test"), CredentialHostPurpose.RunCall)).Refusal);
+
+        var atOld = await NewConnectionAsync(t);
+        var oldDraft = await NewDraftAsync(t, atOld, 1, "https://old.example.test/", "HttpApi", scope);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, (await Probe(oldDraft, Host("old.example.test"), CredentialHostPurpose.ConnectionTest)).Refusal);
+
+        var atPort = await NewConnectionAsync(t);
+        var portDraft = await NewDraftAsync(t, atPort, 1, "https://last.example.test:8443/", "HttpApi", scope);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, (await Probe(portDraft, Host("last.example.test", 8443), CredentialHostPurpose.ConnectionTest)).Refusal);
+    }
+
     /// <summary>SE-D01/SE-D10: an archived connection's LAST Active destination stays matchable and still binds the scope; its earlier, Superseded destination is not matchable.</summary>
     [Fact]
     public async Task ArchivedConnection_LastActiveDestination_StillMatchesAndBinds()

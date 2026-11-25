@@ -8,7 +8,8 @@
  * and an already-open job have their own sentences. Nothing the database returned is shown. Revision 2: the refused-login sentence follows the job's host decision (not submitted or bound elsewhere, or approved for this server so the cause is elsewhere).
  */
 import { Alert, Button } from '@/shared/ui';
-import { FailureAlert } from '../connectorDisplay';
+import { FailureAlert, type FrameworkFailure } from '../connectorDisplay';
+import { useBeforeRun } from './useBeforeRun';
 import { describeRelationalOutcome, describeRelationalProgress, describeRelationalWarnings, isJobOpen } from './relationalMessages';
 import { useRelationalJob } from './useRelationalJob';
 
@@ -18,13 +19,15 @@ import { useRelationalJob } from './useRelationalJob';
  * @returns The Run test button, the progress words, and the worded result with warnings.
  * @remarks
  * Steps:
+ * 0. When the wizard passes `beforeRun`, Run test first records the early submission; a refusal is shown in one line and no test is requested.
  * 1. Run test posts a test job for the connection's Draft (else Active) revision; the hook polls it.
  * 2. While open say what is happening; at the end word the outcome code.
  * 3. List a plain sentence per warning code (the login can write, alter, execute, is sysadmin, or reaches other databases).
  * 4. For LOGIN_REFUSED explain the binding rule: the login goes only to the server of a connection revision a second person approved.
  */
-export function RelationalTestPanel({ connectionId, pollMs, canRun = true, intro, scopeName }: { connectionId: string; pollMs?: number; canRun?: boolean; intro?: string; scopeName?: string | null }) {
+export function RelationalTestPanel({ connectionId, pollMs, canRun = true, intro, scopeName, beforeRun }: { connectionId: string; pollMs?: number; canRun?: boolean; intro?: string; scopeName?: string | null; beforeRun?: () => Promise<FrameworkFailure | null> }) {
   const { job, failure, running, start } = useRelationalJob(pollMs);
+  const prep = useBeforeRun(beforeRun);
   const finished = job !== null && !isJobOpen(job);
   const outcome = finished ? describeRelationalOutcome(job, scopeName) : null;
   const warnings = finished && job.outcomeCode === 'OK' ? describeRelationalWarnings(job.warningCodes) : [];
@@ -33,13 +36,14 @@ export function RelationalTestPanel({ connectionId, pollMs, canRun = true, intro
       {intro && <p className="text-sm text-ink-soft">{intro}</p>}
       {canRun ? (
         <div>
-          <Button variant="primary" disabled={running} onClick={() => void start(connectionId, 'test')}>
-            {running ? 'Testing...' : 'Run test'}
+          <Button variant="primary" disabled={running || prep.preparing} onClick={() => void prep.run(() => start(connectionId, 'test'))}>
+            {running || prep.preparing ? 'Testing...' : 'Run test'}
           </Button>
         </div>
       ) : (
         <p className="text-xs text-ink-muted">Testing needs permission to manage connectors.</p>
       )}
+      {prep.prepFailure && <FailureAlert failure={prep.prepFailure} />}
       {failure && <FailureAlert failure={failure} />}
       {job && isJobOpen(job) && (
         <p role="status" className="text-sm text-ink-soft" data-testid="relational-progress">

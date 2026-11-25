@@ -52,22 +52,23 @@ public sealed class DevTenantController : ControllerBase
     }
 
     /// <summary>Lists users (name, email) and each user's tenants for the dev sign-in page.</summary>
+    /// <param name="search">Optional name or email prefix (at most 64 characters used); adds up to 50 matching users to the dev seed tenants' members.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>200 with the users, or 404 when dev endpoints are off.</returns>
     /// <remarks>
     /// Steps:
     /// 1. 404 unless dev endpoints are enabled here.
-    /// 2. Read every user that belongs to a tenant, and map to the wire shape.
+    /// 2. Read the dev seed tenants' members plus the search matches (never the whole user table), and map to the wire shape.
     /// </remarks>
     [HttpGet("users")]
-    public async Task<IActionResult> ListUsers(CancellationToken ct)
+    public async Task<IActionResult> ListUsers([FromQuery] string? search, CancellationToken ct)
     {
         if (!DevEndpointGate.IsEnabled(_environment, _configuration))
         {
             return NotFound();
         }
 
-        var users = await _memberships.ListDevSignInUsersAsync(ct).ConfigureAwait(false);
+        var users = await _memberships.ListDevSignInUsersAsync(search, ct).ConfigureAwait(false);
         return Ok(new DevUsersHttpResponse(users
             .Select(u => new DevUserHttpItem(u.UserId, u.DisplayName, u.Email,
                 u.Tenants.Select(t => new DevUserTenantHttpItem(t.TenantId, t.TenantName)).ToList()))

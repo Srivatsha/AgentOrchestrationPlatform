@@ -157,7 +157,7 @@ For Azure Key Vault and Conjur the "lease" is a standing secret: the Broker's ex
 
 ### Dev helper
 
-`scripts/dev-seed-connector-secret.ps1 -TenantId <guid> -ApiKeyFromEnv <ENV NAME>` places a dev-only credential at the tenant-bound name (`credentials/<tenant>/httpapi/invoke` by default; `-TargetType`, `-ScopeName`, `-FieldsJson` override) in the **Development** secret provider and prints how to start the Broker in the same PowerShell session so it serves it. Nothing is written to disk or git; the value goes only to the environment of the Broker you start from that session. A credential left at the old name `credentials/<target>/<scope>` is not found.
+In Development the Broker's dev credentials come from the git-ignored `scripts/.logs/dev-logins.json`, which `scripts/dev-services-up.ps1` loads into the Broker's own process environment as `Secrets__Development__credentials/<tenant>/<kind>/<scope>` (format in `docs/local-development.md`). Nothing is committed and nothing stays in your shell. A credential left at the old name `credentials/<target>/<scope>` is not found.
 
 Known limits and the deferred findings are listed in the threat model (section 5) and in `docs/platform-status.md`.
 

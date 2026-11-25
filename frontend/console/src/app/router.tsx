@@ -20,6 +20,8 @@ import { PersonasPage } from '@/features/admin/PersonasPage';
 import { UsersPage } from '@/features/admin/UsersPage';
 import { ModelsPage } from '@/features/models/ModelsPage';
 import { AgentHubPage } from '@/features/agent-hub/AgentHubPage';
+import { ConnectionsPage } from '@/features/connections/ConnectionsPage';
+import { AgentHubLegacyGate } from '@/features/connections/AgentHubLegacyGate';
 import { HelpPage } from '@/features/help/HelpPage';
 import { EnvironmentsPage } from '@/features/release/pages/EnvironmentsPage';
 import { WorkflowReleasePage } from '@/features/release/pages/WorkflowReleasePage';
@@ -210,7 +212,21 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard permission={PERMISSIONS.agentsView}>
             <ErrorBoundary title="Agent Hub">
-              <AgentHubPage />
+              {/* Old connection/connector/email-intake links (tab=connectors, ?connection=, ...) redirect to /connections. */}
+              <AgentHubLegacyGate>
+                <AgentHubPage />
+              </AgentHubLegacyGate>
+            </ErrorBoundary>
+          </RouteGuard>
+        ),
+      },
+      {
+        // Added 2026-11-25 (build-setup-getting-started, owner decision): Configure > Connections (connections, Advanced: definitions and the catalog). Needs connectors.manage (tenant and project admins); the server re-checks every call.
+        path: 'connections',
+        element: (
+          <RouteGuard permission={PERMISSIONS.connectorsManage}>
+            <ErrorBoundary title="Connections">
+              <ConnectionsPage />
             </ErrorBoundary>
           </RouteGuard>
         ),

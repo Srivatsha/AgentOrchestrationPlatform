@@ -23,8 +23,13 @@ public interface ITenantMembershipReader
     /// <returns><c>true</c> only when a tenancy.TenantUsers row exists.</returns>
     Task<bool> IsMemberAsync(Guid userId, Guid tenantId, CancellationToken ct);
 
-    /// <summary>DEV ONLY: lists every user that belongs to at least one tenant, with tenants by name.</summary>
+    /// <summary>
+    /// DEV ONLY: lists the users for the dev sign-in page, with all their tenants by name: the members of a dev seed tenant
+    /// (tenant id starting 11111111-1111-1111-1111-), plus, when <paramref name="search"/> is given, up to 50 users whose
+    /// display name or email starts with it. Never the whole user table (a large database would time out).
+    /// </summary>
+    /// <param name="search">Optional name or email prefix (trimmed, capped at 64 characters); null or blank adds nothing.</param>
     /// <param name="ct">Propagates cancellation.</param>
     /// <returns>Users ordered by display name.</returns>
-    Task<IReadOnlyList<DevSignInUser>> ListDevSignInUsersAsync(CancellationToken ct);
+    Task<IReadOnlyList<DevSignInUser>> ListDevSignInUsersAsync(string? search, CancellationToken ct);
 }

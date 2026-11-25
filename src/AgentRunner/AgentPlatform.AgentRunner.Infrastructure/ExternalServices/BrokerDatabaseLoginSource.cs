@@ -150,6 +150,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
         }
 
         string? hostPolicy;
+        bool? approvedDestinationSubmitted = null;
         {
             CredentialHostDecision decision;
             try
@@ -165,6 +166,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             }
 
             hostPolicy = decision.HostPolicy ?? decision.ReasonCode;
+            approvedDestinationSubmitted = decision.ViaApprovedDestination ? decision.RevisionSubmitted : null;
             if (!decision.MayDeliver)
             {
                 await RecordQuietlyAsync(request, runId, jobId, scopeName, null, purpose, false, decision.ReasonCode ?? "Refused", hostPolicy, cancellationToken).ConfigureAwait(false);
@@ -226,7 +228,8 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             fields?.Clear();
             await RevokeAsync(request.TenantId, leaseId, probeLease).ConfigureAwait(false);
             await RecordQuietlyAsync(request, runId, jobId, scopeName, leaseId, purpose, false, "SecretShapeInvalid", hostPolicy, cancellationToken).ConfigureAwait(false);
-            return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginRefused);
+            // A distinct outcome code so the Console can say what is wrong; the audit reason above is unchanged.
+            return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginNotSqlPassword);
         }
 
         var version = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(leaseId.ToString("D"))))[..16].ToLowerInvariant();
@@ -237,7 +240,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
         try
         {
             await _audit.RecordAsync(
-                new DatabaseLoginDelivery(request.TenantId, runId, jobId, request.ConnectionId, scopeName, leaseId, purpose, true, null, hostPolicy), required: true, cancellationToken).ConfigureAwait(false);
+                new DatabaseLoginDelivery(request.TenantId, runId, jobId, request.ConnectionId, scopeName, leaseId, purpose, true, null, hostPolicy, policyState.ToString(), approvedDestinationSubmitted), required: true, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

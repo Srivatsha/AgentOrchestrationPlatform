@@ -280,6 +280,65 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
         Assert.Equal(("HostNotAllowed", "Draft", "ScopeBoundElsewhere"), (audit.Reason, audit.RevisionState, audit.HostPolicy));
     }
 
+    /// <summary>Option 2: an UNSUBMITTED Draft at exactly the destination an Active revision of the scope is approved for is leased for its Test; the grant is audited ApprovedDestination. A case or form variant of the host still matches through the normaliser.</summary>
+    [Theory]
+    [InlineData("https://approved.example.test/v1")]
+    [InlineData("https://Approved.Example.TEST/v1")]
+    public async Task UnsubmittedDraft_AtApprovedDestination_Granted_AuditedApprovedDestination(string baseUrl)
+    {
+        var testId = await ProbeTestData.SeedTestAsync(_f.Shared.TenantId, revisionStatus: "Draft", baseUrl: baseUrl);
+
+        var response = await ProbeAsync(_f.Shared.TenantId, new { connectionTestId = testId });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(("approved.example.test", 443), await ApprovedAsync(response));
+        var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.granted");
+        Assert.Equal(("Draft", "ApprovedDestination"), (audit.RevisionState, audit.HostPolicy));
+        Assert.Equal("false", await SubmittedAttributeAsync(testId));
+    }
+
+    /// <summary>Option 2 audit: the same grant for a Draft that WAS submitted says submitted true (the fact is the revision's real state, not a constant).</summary>
+    [Fact]
+    public async Task SubmittedDraft_AtApprovedDestination_AuditsSubmittedTrue()
+    {
+        var testId = await ProbeTestData.SeedTestAsync(_f.Shared.TenantId, revisionStatus: "Draft", baseUrl: "https://approved.example.test/v1");
+        await HostBindingData.SubmitAsync(testId);
+
+        var response = await ProbeAsync(_f.Shared.TenantId, new { connectionTestId = testId });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.granted");
+        Assert.Equal(("Draft", "ApprovedDestination"), (audit.RevisionState, audit.HostPolicy));
+        Assert.Equal("true", await SubmittedAttributeAsync(testId));
+    }
+
+    /// <summary>Reads the submitted attribute of the probe grant of one connection test (JSON text true or false), or null when absent.</summary>
+    private static async Task<string?> SubmittedAttributeAsync(Guid testId)
+    {
+        await using var connection = await BrokerTestData.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT JSON_VALUE(Attributes, '$.submitted') FROM audit.AuditEvents WHERE EventType = 'broker.probe.granted' AND JSON_VALUE(Attributes, '$.connectionTestId') = @I;";
+        command.Parameters.AddWithValue("@I", testId.ToString("D"));
+        var value = await command.ExecuteScalarAsync();
+        return value is null or DBNull ? null : (string)value;
+    }
+
+    /// <summary>Option 2 is exact: an unsubmitted Draft at another port or another server of an ever-approved scope is still refused NotSubmitted, and once submitted it is refused ScopeBoundElsewhere (the earliest-claim rule does not apply to an approved scope).</summary>
+    [Theory]
+    [InlineData("https://approved.example.test:8443/v1")]
+    [InlineData("https://other.example.test/v1")]
+    public async Task UnsubmittedDraft_AtAnotherDestination_StillRefused(string baseUrl)
+    {
+        var testId = await ProbeTestData.SeedTestAsync(_f.Shared.TenantId, revisionStatus: "Draft", baseUrl: baseUrl);
+
+        var response = await ProbeAsync(_f.Shared.TenantId, new { connectionTestId = testId });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await ProbeTestData.LeasesAsync(testId));
+        var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.denied");
+        Assert.Equal(("HostNotAllowed", "Draft", "NotSubmitted"), (audit.Reason, audit.RevisionState, audit.HostPolicy));
+    }
+
     /// <summary>The destination is the revision row's: a request body that names another host is ignored (the grant is for the row's own destination, and a mismatching body cannot widen it).</summary>
     [Fact]
     public async Task DestinationFromRevisionRow_RequestIgnored()

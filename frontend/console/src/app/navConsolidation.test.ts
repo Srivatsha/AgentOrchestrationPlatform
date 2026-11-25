@@ -22,7 +22,14 @@ describe('nav after the consolidation', () => {
 
   it('lists Execution as Runs and Approvals, and Configure as Projects, Users, Personas, Models', () => {
     expect(labels('execution')).toEqual(['Runs', 'Approvals']);
-    expect(labels('configure')).toEqual(['Projects', 'Users', 'Personas', 'Models']);
+    expect(labels('configure')).toEqual(['Projects', 'Connections', 'Users', 'Personas', 'Models']);
+  });
+
+  it('puts Connections in Configure (admins only, holders of connectors.manage) and not in Agent Hub', () => {
+    const item = NAV_GROUPS.find((g) => g.key === 'configure')!.items.find((i) => i.label === 'Connections')!;
+    expect(item.to).toBe('/connections');
+    expect(item.permission).toBe('connectors.manage');
+    expect(item.scoped).toBe(true);
   });
 
   it('leaves Overview, Build and Release unchanged', () => {

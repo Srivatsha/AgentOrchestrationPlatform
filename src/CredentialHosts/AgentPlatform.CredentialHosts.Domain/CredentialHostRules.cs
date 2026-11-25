@@ -10,11 +10,13 @@
 //   6. the revision's own destination cannot be normalised       -> Refuse / HostInvalid
 //   7. destination is not the revision's own (name and port)     -> Refuse / DestinationMismatch
 //   8. ACTIVE revision                                           -> Allow (approved by a second person: its own destination only)
-//   9. DRAFT revision (D1): no open submission                   -> Refuse / NotSubmitted
-//      9a. the scope was EVER approved (some revision on the pair is Active or Superseded, any connection, archived included):
+//   9. DRAFT revision, Test or Discover purpose (Option 2, owner 2026-11-25), destination EXACTLY equals a current Approved destination of the scope
+//                                                                -> Allow (hostPolicy ApprovedDestination), submitted or not. Never for a run purpose.
+//  10. DRAFT revision (D1): no open submission                   -> Refuse / NotSubmitted
+//      10a. the scope was EVER approved (some revision on the pair is Active or Superseded, any connection, archived included):
 //                           the Draft's destination is a CURRENT approved destination (Approved)   -> Allow
 //                           otherwise (open claims are ignored entirely)                           -> Refuse / ScopeBoundElsewhere
-//      9b. fresh scope (never approved): take the EARLIEST submission time among all Pending submissions on the pair, the Draft's own included:
+//      10b. fresh scope (never approved): take the EARLIEST submission time among all Pending submissions on the pair, the Draft's own included:
 //                           every Pending submission at that earliest time names the Draft's destination -> Allow
 //                           otherwise                                                               -> Refuse / ScopeBoundElsewhere
 // Two separate sets, never merged (SE-D09/SE-D10, Security Architect ruling 2026-11-25, revision cycle 2), for the tenant and the same (target type, scope):
@@ -67,12 +69,18 @@ public static class CredentialHostRules
     public static bool IsValidTargetType(string? targetType) =>
         !string.IsNullOrEmpty(targetType) && targetType.Length <= MaxTargetTypeLength && targetType.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
+    /// <summary>True for the Test and Discover (probe) purposes that Option 2 covers: a connection test, a wizard sample or test request, a database introspection. Never a run call, browser secure text or mailbox intake.</summary>
+    /// <param name="purpose">The purpose.</param>
+    /// <returns>True for ConnectionTest, SampleRequest, TestRequest and Introspection.</returns>
+    public static bool IsProbePurpose(CredentialHostPurpose purpose) =>
+        purpose is CredentialHostPurpose.ConnectionTest or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest or CredentialHostPurpose.Introspection;
+
     /// <summary>The binding rule.</summary>
     /// <param name="query">The question.</param>
     /// <param name="binding">What the server read about the query's revision; null when the revision is unknown to the tenant.</param>
     /// <returns>The decision.</returns>
     /// <remarks>
-    /// Steps: see the file header, rows 1 to 9, in order. For a submitted Draft:
+    /// Steps: see the file header, rows 1 to 10, in order. For a submitted Draft:
     /// 1. Ever-approved scope: allow only at a current approved destination; claims are ignored.
     /// 2. Fresh scope: find the earliest Pending submission time (own included); allow only when every claim at that time (the Draft's own counts as matching) names the Draft's destination.
     /// </remarks>
@@ -125,12 +133,19 @@ public static class CredentialHostRules
             return CredentialHostDecision.Allowed;
         }
 
+        var destination = binding.Destination;
+
+        // Option 2 (owner, 2026-11-25): a Draft Test or Discover at EXACTLY a current approved destination of the scope needs no submission.
+        if (IsProbePurpose(query.Purpose) && binding.Approved.Any(approved => destination.SameDestination(approved)))
+        {
+            return CredentialHostDecision.ApprovedDestinationFor(binding.HasOpenSubmission);
+        }
+
         if (!binding.HasOpenSubmission)
         {
             return CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted);
         }
 
-        var destination = binding.Destination;
         if (binding.ScopeEverApproved)
         {
             return binding.Approved.Any(approved => destination.SameDestination(approved))

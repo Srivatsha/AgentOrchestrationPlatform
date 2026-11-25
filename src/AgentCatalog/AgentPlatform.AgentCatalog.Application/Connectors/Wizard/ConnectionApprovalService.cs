@@ -437,7 +437,16 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
             { Refusal: CredentialHostRefusal.ScopeBoundElsewhere } => ("notListed", "another approved connection already sends this credential to a different destination; approving this one sends it to each connection's own destination only"),
             _ => ("notListed", "the destination could not be bound to this connection"),
         };
-        return new CredentialLine(revision.CredentialScopeName, host.Display, status, $"Credential {revision.CredentialScopeName} will be sent to {host.Display}: {phrase}.");
+        // Information only: the shared rule's ApprovedDestination answer (the scope is already approved for exactly this destination). Approval stays required.
+        var serverApproved = false;
+        if (_hostPolicy is not null && mailbox is null)
+        {
+            var probe = await _hostPolicy.EvaluateAsync(
+                new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, CredentialRevisionState.Draft, CredentialHostPurpose.ConnectionTest, revision.RevisionId), cancellationToken).ConfigureAwait(false);
+            serverApproved = probe.MayDeliver && probe.ViaApprovedDestination;
+        }
+
+        return new CredentialLine(revision.CredentialScopeName, host.Display, status, $"Credential {revision.CredentialScopeName} will be sent to {host.Display}: {phrase}.", serverApproved);
     }
 
     /// <summary>Writes one wizard audit record through the audit seam.</summary>

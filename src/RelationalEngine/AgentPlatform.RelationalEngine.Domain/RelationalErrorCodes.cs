@@ -50,6 +50,9 @@ public static class RelationalErrorCodes
     /// <summary>The login source refused the request.</summary>
     public const string LoginRefused = "LOGIN_REFUSED";
 
+    /// <summary>The Broker delivered a secret that is not exactly a SQL username and password (usually a Broker on the in-memory store with no dev logins). The audit reason stays SecretShapeInvalid.</summary>
+    public const string LoginNotSqlPassword = "LOGIN_NOT_SQL_PASSWORD";
+
     /// <summary>The login was rejected by the database (R10).</summary>
     public const string DbLoginFailed = "DB_LOGIN_FAILED";
 
@@ -132,12 +135,13 @@ public static class RelationalErrorCodes
         ServerNotAllowed => "This connection's database server is not allowed by the platform, so nothing was run.",
         AddressNotAllowed => "This connection's database address is not allowed by the platform, so nothing was run.",
         TlsNotAllowed => "This connection's encryption settings are not allowed here, so nothing was run.",
-        LoginNotConfigured => "No database login is configured for this connection, so nothing was run.",
-        LoginSourceUnavailable => "The database login source is not available here, so nothing was run.",
-        LoginRefused => "The database login was refused, so nothing was run. Check that the credential scope exists, that a Draft was submitted for approval, and that this server is the one a second person approved for the scope.",
-        DbLoginFailed => "The database rejected the login.",
-        DbUnreachable => "The database server could not be reached.",
-        DbTlsFailed => "A secure connection to the database could not be established.",
+        LoginNotConfigured => "No SQL login is configured for this connection, so nothing was run. Store the login for its credential scope in the vault (in Development, run dev-services-up: it loads scripts/.logs/dev-logins.json).",
+        LoginSourceUnavailable => "The Credential Broker could not supply the SQL login, so nothing was run. It is not reachable, or it rejected the Runner's key: restart dev-services-up so the Broker and the Runner use the same key pair, or check the Broker is running.",
+        LoginRefused => "The database login was refused, so nothing was run. Most likely no SQL login is stored for the credential scope (store it in the vault; in Development run dev-services-up). Also check that a Draft was submitted for approval and that this server is the one a second person approved for the scope.",
+        LoginNotSqlPassword => "The Credential Broker returned a login that is not a SQL username and password (it is probably running without dev logins): restart with dev-services-up, or store username and password for the credential scope in the vault.",
+        DbLoginFailed => "The database rejected the login: the user name or password stored for this credential is wrong, or the login may not open this database. Update the stored login.",
+        DbUnreachable => "The database server could not be reached. It may be down, or the server name or port may be wrong or blocked.",
+        DbTlsFailed => "A secure connection to the database could not be established: the server certificate is not trusted. For a Development server with a self-signed certificate, tick Trust the server certificate on the connection (Development only).",
         DbTimeout => "The database call timed out.",
         DbPermissionDenied => "The database login lacks permission for this operation.",
         DbObjectNotFound => "An object this operation reads was not found in the database.",
