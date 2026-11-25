@@ -100,7 +100,7 @@ export function PageHeader({
             {help && (
               <Link
                 to={`/help/${help}`}
-                className="btn-ghost btn-sm btn-icon print:hidden"
+                className="help-badge"
                 aria-label="Help for this page"
                 title="Help for this page"
               >

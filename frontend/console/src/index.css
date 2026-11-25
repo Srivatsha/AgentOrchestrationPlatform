@@ -235,6 +235,14 @@
   }
 
   /*
+    Help mark beside a page title: a small round badge (owner, 2026-11-25) in the brand tint, filled on hover, with the
+    global focus ring. Tokens only, so it follows light and dark.
+  */
+  .help-badge {
+    @apply inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-accent-tint bg-accent-wash text-xs font-bold leading-none text-accent-text transition-colors hover:border-accent hover:bg-accent hover:text-accent-ink print:hidden;
+  }
+
+  /*
     Filter bar on a list page: a white card matching the table card (surface, 1px line, 8px radius),
     controls wrapping with a gap. Use on the row that holds the filter fields.
   */

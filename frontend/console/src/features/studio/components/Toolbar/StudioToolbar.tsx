@@ -448,7 +448,7 @@ export function StudioToolbar({
       {help && (
         <Link
           to={`/help/${help}`}
-          className="btn-ghost btn-sm btn-icon flex-shrink-0 print:hidden"
+          className="help-badge"
           aria-label="Help for this page"
           title="Help for this page"
         >
