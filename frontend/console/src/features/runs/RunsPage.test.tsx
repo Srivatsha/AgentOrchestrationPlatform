@@ -6,7 +6,7 @@
  * `queue.create`; without `runs.view` only the Queues tab is offered).
  */
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { RunsPage } from './RunsPage';
 import { ClientProvider } from '@/shared/api/ClientProvider';
@@ -111,5 +111,17 @@ describe('RunsPage permission gating (unchanged)', () => {
     renderRuns('/runs', vi.fn(async () => [queue('invoices', null)]), []);
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queues']);
     expect(await screen.findByText('invoices')).toBeInTheDocument();
+  });
+});
+
+describe('RunsPage header band (polish part 3)', () => {
+  it('draws the Runs | Queues tabs inside the header band of the active tab, with its actions', async () => {
+    renderRuns('/runs', vi.fn(async () => []));
+    const band = screen.getByRole('banner');
+    expect(within(band).getByRole('tablist', { name: 'Runs sections' })).toBeInTheDocument();
+    expect(within(band).getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Queues' }));
+    await waitFor(() => expect(within(screen.getByRole('banner')).getByRole('heading', { level: 1, name: 'Queues' })).toBeInTheDocument());
+    expect(screen.getAllByRole('tablist')).toHaveLength(1);
   });
 });

@@ -83,7 +83,8 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
         help="runs"
         title="Runs"
         subtitle="Every run of your workflows with its current state. Open one to see each step."
-        className="mb-0"
+        embedded={projectId !== null}
+        className={projectId !== null ? '' : 'mb-0'}
         actions={
           <Toolbar label="Run actions">
             <Button onClick={refresh}>Refresh</Button>
