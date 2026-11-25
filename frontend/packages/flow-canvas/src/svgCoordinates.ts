@@ -1,10 +1,10 @@
 // File: svgCoordinates.ts
 // The one DOM helper every pointer gesture on the canvas (node drag, marquee, drag-to-connect,
 // edge reconnect) shares: converting a pointer event's CLIENT coordinates into the SVG's own user
-// space. Extracted from NodeShape.tsx so those gestures cannot drift into slightly different
+// space. Extracted from the node frame so those gestures cannot drift into slightly different
 // conversions.
 
-import type { NodePosition } from './layout';
+import type { NodePosition } from './types';
 
 /**
  * Converts client-space coordinates into this SVG's user-space coordinates via its current screen

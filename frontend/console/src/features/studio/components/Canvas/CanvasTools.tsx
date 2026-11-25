@@ -3,7 +3,7 @@
 // graph is visible), "Tidy" (discard hand-placed positions, back to the auto layout), and a node
 // search box (Ctrl+F focuses it; picking a result selects the node and scrolls it into view).
 // Lives in the canvas overlay, not StudioToolbar, because these act on the VIEW of the graph rather
-// than on the workflow's lifecycle.
+// than on the workflow's lifecycle. Updated 2026-11-25 (build-canvas-connectors): a "Show dots" toggle for the dot grid.
 
 import { useMemo, useState, type RefObject } from 'react';
 import type { GraphNode } from '../../domain/types';
@@ -22,6 +22,9 @@ export interface CanvasToolsProps {
   readonly onPickNode: (nodeId: string) => void;
   /** Lets the page focus the search box from the Ctrl+F shortcut. */
   readonly searchInputRef: RefObject<HTMLInputElement | null>;
+  /** Whether the dot grid is shown (remembered per user by the page). */
+  readonly showDots: boolean;
+  readonly onToggleDots: () => void;
 }
 
 const SAVE_STATUS_LABEL: Record<LayoutSaveStatus, string | null> = {
@@ -39,10 +42,11 @@ const SAVE_STATUS_LABEL: Record<LayoutSaveStatus, string | null> = {
  *    extra ARIA; text keeps them scannable for an ops audience).
  * 2. The search input filters live via searchNodes; ArrowUp/Down move the highlight, Enter picks
  *    it, Escape clears and closes. Results are a listbox so assistive tech announces them.
- * 3. A tiny status line reports layout persistence (saving/saved/error) so a failed save is never
+ * 3. "Show dots" is a toggle button (aria-pressed) that shows or hides the dot grid.
+ * 4. A tiny status line reports layout persistence (saving/saved/error) so a failed save is never
  *    silent - positions are a convenience, so it never blocks, only informs.
  */
-export function CanvasTools({ nodes, onFit, onTidy, tidyDisabled, layoutSaveStatus, onPickNode, searchInputRef }: CanvasToolsProps) {
+export function CanvasTools({ nodes, onFit, onTidy, tidyDisabled, layoutSaveStatus, onPickNode, searchInputRef, showDots, onToggleDots }: CanvasToolsProps) {
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
   const [open, setOpen] = useState(false);
@@ -153,6 +157,16 @@ export function CanvasTools({ nodes, onFit, onTidy, tidyDisabled, layoutSaveStat
         className="h-7 rounded-sm px-2 text-xs text-ink hover:bg-surface-2 disabled:opacity-40"
       >
         Tidy
+      </button>
+      <button
+        type="button"
+        onClick={onToggleDots}
+        aria-pressed={showDots}
+        title={showDots ? 'Hide the dot grid' : 'Show the dot grid'}
+        data-testid="canvas-dots"
+        className={`h-7 rounded-sm px-2 text-xs hover:bg-surface-2 ${showDots ? 'bg-accent-tint text-accent' : 'text-ink'}`}
+      >
+        Show dots
       </button>
     </div>
   );

@@ -1,0 +1,151 @@
+// File: FlowEdge.tsx
+// Draws one edge: the routed right-angle line, its arrowhead, an optional label, and (when selected)
+// a draggable handle on each end for re-attaching it. The line geometry comes from `routeEdge`; what
+// the line SAYS (label text, colour, dash, which side it leaves by) comes from the host's edge style
+// function, so this file never knows what a condition or a node type means.
+//
+// Run view: `runState` marks an edge the run travelled ('taken': thick) or did not ('untaken': thin,
+// dashed). Thickness and dash carry the meaning without colour; the host may add colour through its style.
+//
+// This file only reports presses (select, reconnect start); FlowCanvas owns the gesture and the host owns saving.
+
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import { routeEdge, type RouteEnd } from './routing';
+import type { LayoutDirection, Point, PortSide } from './types';
+
+/** What the canvas needs to know about an edge to draw it. */
+export interface FlowEdgeData {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  /** This edge closes a loop (points back against the flow); it is routed underneath the flow. */
+  readonly loop?: boolean;
+  /** Run view only: whether the watched run travelled this edge. Absent when no run is shown. */
+  readonly runState?: 'taken' | 'untaken';
+}
+
+/** How the host wants one edge to look and read. Every field is optional; the defaults are neutral. */
+export interface FlowEdgeStyle {
+  /** Text drawn on the line. */
+  readonly label?: string;
+  /** Where the label sits: the middle of the line (default) or near the source. */
+  readonly labelPosition?: 'middle' | 'source';
+  /** Any CSS colour or `var(...)` for the line and arrowhead. */
+  readonly color?: string;
+  /** Colour of the label; defaults to the line colour. */
+  readonly labelColor?: string;
+  /** Draw the line dashed. */
+  readonly dashed?: boolean;
+  /** Stroke width; defaults by selection and run state. */
+  readonly width?: number;
+  /** Force the side the line leaves the source by (for example a decision's corner). */
+  readonly sourcePort?: PortSide;
+  /** Force the side the line enters the target by. */
+  readonly targetPort?: PortSide;
+  /** Fan-out ('out') or fan-in ('in'): turn on a trunk shared with the other lines of the same fan (see `RouteOptions.trunk`). */
+  readonly trunk?: 'out' | 'in';
+  /** Screen-reader name of the edge. */
+  readonly ariaLabel?: string;
+}
+
+/** Props for one rendered edge. */
+export interface FlowEdgeProps {
+  readonly edge: FlowEdgeData;
+  readonly from: RouteEnd;
+  readonly to: RouteEnd;
+  readonly direction: LayoutDirection;
+  readonly style: FlowEdgeStyle;
+  readonly isSelected: boolean;
+  readonly onSelect: (edgeId: string) => void;
+  /** Present: a selected edge shows end handles, and this is called when one is pressed. */
+  readonly onReconnectStart?: (edgeId: string, end: 'from' | 'to', e: ReactPointerEvent<SVGGElement>) => void;
+  /** True while one of this edge's ends is being dragged: the edge fades so the rubber band reads as its replacement. */
+  readonly isBeingReconnected?: boolean;
+  /** Extra class for the edge group (the host uses it for an entrance animation). */
+  readonly className?: string;
+  /** Where this line hops over crossing vertical lines (computed by the canvas from every route). */
+  readonly hops?: readonly Point[];
+}
+
+/**
+ * Renders one edge.
+ *
+ * Steps:
+ * 1. Route the line between the two nodes' side ports (`routeEdge`), honouring the style's forced ports and the edge's loop flag.
+ * 2. Pick colour, width and dash from the style, falling back to neutral defaults, then to the run state (taken thick, untaken thin and dashed) and selection.
+ * 3. Draw the path, the arrowhead (a triangle aligned with the last segment, same colour) and the label if any.
+ * 4. The group is a keyboard-focusable button: Enter or Space selects the edge.
+ * 5. A selected edge with `onReconnectStart` shows a handle on each end.
+ */
+export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '', hops }: FlowEdgeProps) {
+  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops });
+  const defaultColor = isSelected ? 'var(--flow-accent, #2563eb)' : 'var(--flow-edge-color, #64748b)';
+  const color = style.color ?? (edge.runState === 'untaken' ? 'var(--flow-edge-muted, #94a3b8)' : defaultColor);
+  const width = style.width ?? (edge.runState === 'taken' ? 3 : edge.runState === 'untaken' ? 1.25 : isSelected ? 3 : 1.5);
+  const dash = edge.runState === 'untaken' ? '5 4' : style.dashed ? '6 4' : undefined;
+  const labelColor = style.labelColor ?? color;
+  const labelAtSource = style.labelPosition === 'source';
+  const labelPoint = labelAtSource ? route.sourceLabelPoint : route.labelPoint;
+  const labelHorizontal = labelAtSource ? route.sourceLabelHorizontal : route.labelHorizontal;
+
+  return (
+    <g
+      role="button"
+      tabIndex={0}
+      aria-label={style.ariaLabel ?? `Edge ${edge.id}`}
+      data-testid={`edge-${edge.id}`}
+      data-run-edge={edge.runState}
+      onClick={() => onSelect(edge.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(edge.id);
+        }
+      }}
+      className={className || undefined}
+      style={{ cursor: 'pointer', outline: 'none', opacity: isBeingReconnected ? 0.3 : undefined }}
+    >
+      {/* A wider invisible stroke so a thin line is easy to hit with the pointer. */}
+      <path d={route.path} fill="none" stroke="transparent" strokeWidth={12} />
+      <path d={route.path} fill="none" stroke={color} strokeWidth={width} strokeDasharray={dash} strokeLinejoin="round" data-testid={`edge-path-${edge.id}`} />
+      <polygon points={route.arrow.points} fill={color} stroke={color} strokeWidth={1} strokeLinejoin="round" data-testid={`edge-arrow-${edge.id}`} />
+      {style.label && (
+        <text
+          x={labelHorizontal ? labelPoint.x : labelPoint.x + 8}
+          y={labelHorizontal ? labelPoint.y - 6 : labelPoint.y + 4}
+          textAnchor={labelHorizontal ? 'middle' : 'start'}
+          fill={labelColor}
+          style={{ fontSize: 'var(--flow-label-size, 12px)', fontFamily: 'var(--flow-font, inherit)' }}
+          data-testid={`edge-label-${edge.id}`}
+        >
+          {style.label}
+        </text>
+      )}
+      {isSelected &&
+        onReconnectStart &&
+        (['from', 'to'] as const).map((end) => {
+          const point = end === 'from' ? route.points[0] : route.points[route.points.length - 1];
+          return (
+            <g
+              key={end}
+              aria-hidden="true"
+              data-testid={`edge-handle-${end}-${edge.id}`}
+              transform={`translate(${point.x}, ${point.y})`}
+              style={{ cursor: 'grab' }}
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                e.stopPropagation();
+                e.preventDefault();
+                onReconnectStart(edge.id, end, e);
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <title>{end === 'from' ? 'Drag to change the source node' : 'Drag to change the target node'}</title>
+              <circle r={10} fill="transparent" />
+              <circle r={5} fill="var(--flow-accent, #2563eb)" stroke="var(--flow-surface, #ffffff)" strokeWidth={1.5} />
+            </g>
+          );
+        })}
+    </g>
+  );
+}

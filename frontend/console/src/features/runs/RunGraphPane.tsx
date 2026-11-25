@@ -10,14 +10,15 @@
  * a person without `workflows.view` still reads the run (the Registry's 403 becomes a plain sentence here).
  * The overlay is a pure function of the timeline (`deriveRunOverlay`), so it follows the page's existing
  * polling with no timer of its own, and stops when that polling stops at a final state.
+  * Updated 2026-11-25 (build-canvas-connectors): Ctrl/Cmd+wheel and trackpad pinch zoom toward the pointer (the package's
+ * useWheelZoom), within this pane's own zoom bounds; a plain wheel still scrolls.
   * Updated 2026-11-12 (owner request): the minimap and zoom controls sit in the bottom-right corner, and the canvas
  * suppresses text selection so clicking or dragging never highlights node labels.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GraphCanvas } from '@/features/studio/components/Canvas/GraphCanvas';
 import { CanvasMinimap } from '@/features/studio/components/Canvas/CanvasMinimap';
-import { computeContentSize } from '@/features/studio/components/Canvas/canvasGeometry';
-import { NODE_HEIGHT, NODE_WIDTH } from '@/features/studio/components/Canvas/layout';
+import { computeContentSize, NODE_HEIGHT, NODE_WIDTH, useWheelZoom } from '@flow-canvas';
 import { buildNodeTypeRegistry } from '@/features/studio/domain/nodeTypes/registry';
 import type { RunOverlay } from '@/features/studio/domain/runs/runOverlay';
 import type { RunGraphState } from './hooks/useRunGraph';
@@ -64,6 +65,8 @@ export function RunGraphPane({ state, versionNumber, overlay, selectedNodeId, on
   const scrollRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const fitted = useRef(false);
+  // Ctrl/Cmd+wheel and pinch zoom toward the pointer on this pane only; a plain wheel scrolls.
+  useWheelZoom({ viewportRef: scrollRef, zoom, onZoomChange: setZoom, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM });
 
   const selectedSet = useMemo(() => new Set(selectedNodeId ? [selectedNodeId] : []), [selectedNodeId]);
 

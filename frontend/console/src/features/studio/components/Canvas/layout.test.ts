@@ -38,6 +38,12 @@ describe('computeLayout', () => {
     expect(computeLayout(linearGraph, 'horizontal')).toEqual(computeLayout(linearGraph));
   });
 
+  it('"vertical" leaves room on the left for loop lines and their label (owner, 2026-11-25)', () => {
+    const positions = computeLayout(linearGraph, 'vertical');
+    expect(Math.min(...Array.from(positions.values()).map((p) => p.x))).toBeGreaterThanOrEqual(140);
+    expect(computeLayout(linearGraph, 'horizontal').get('A')!.x).toBe(40);
+  });
+
   it('"vertical" swaps the axes: layer increases y, same-layer siblings increase x', () => {
     const positions = computeLayout(linearGraph, 'vertical');
     const a = positions.get('A')!;

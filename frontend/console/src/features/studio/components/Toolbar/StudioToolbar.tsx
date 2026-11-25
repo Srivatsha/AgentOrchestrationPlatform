@@ -14,6 +14,7 @@
 // Updated 2026-11-08 (build-console-design-system): the bar is the shared Toolbar with ToolbarGroups and the shared Button; the More menu sits beside it, not inside it.
 // Updated 2026-11-18: the bar wraps onto a second row when the canvas is narrow, instead of widening the page.
 // Updated 2026-11-11 (build-tenant-switcher): an optional `projectSelector` slot leads the bar (the project selector left the application header).
+// Updated 2026-11-25 (build-canvas-connectors, pass C): one row: Undo, Redo | + Add node, Connect, direction | spacer, Focus, More. "+ Add node" is the former "Add disconnected node" (the tip and name line left the row); Focus is optional and hides the app chrome.
 // Updated 2026-11-11 (build-user-docs): an optional `help` guide location adds a small "?" link at the end of the bar (Studio has no PageHeader to carry one).
 
 import { useEffect, useRef, useState } from 'react';
@@ -21,7 +22,7 @@ import { Link } from 'react-router-dom';
 import type { LayoutDirection } from '../Canvas/layout';
 import { Button, Toolbar, ToolbarGroup } from '@/shared/ui';
 import { ACTION_PERMISSIONS } from '@/features/auth/permissionMatrix';
-import { IconPlay, IconSave, IconUpload } from '@/shared/ui/icons';
+import { IconPlay, IconPlus, IconSave, IconUpload } from '@/shared/ui/icons';
 
 /** State of the explicit "Save version" action (the type name is kept from when it was called Publish). */
 export type PublishUiState =
@@ -109,6 +110,11 @@ export interface StudioToolbarProps {
   readonly help?: string;
   /** True when the canvas page header carries Test run, Save and Request promotion (StudioLifecycleActions), so this bar leaves them out. */
   readonly lifecycleInHeader?: boolean;
+  /** Opens the node palette to add an intentionally disconnected node ("+ Add node"); omit to hide the button. */
+  readonly onAddNode?: () => void;
+  /** Focus mode on or off, and its toggle; omit `onToggleFocus` to hide the Focus button. */
+  readonly focusMode?: boolean;
+  readonly onToggleFocus?: () => void;
 }
 
 /** Extra classes for every bar button: never wrap the label, never shrink. The look itself comes from the shared `Button`. */
@@ -268,6 +274,9 @@ export function StudioToolbar({
   openCommentThreads = 0,
   help,
   lifecycleInHeader = false,
+  onAddNode,
+  focusMode = false,
+  onToggleFocus,
 }: StudioToolbarProps) {
   const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = !canAuthor
@@ -338,6 +347,11 @@ export function StudioToolbar({
       </ToolbarGroup>
 
       <ToolbarGroup label="Canvas">
+        {onAddNode && (
+          <Button size="sm" onClick={onAddNode} title="Add a node that is not connected yet; wire it up afterwards" className={BAR_BUTTON} data-testid="add-node-button">
+            <IconPlus size={14} /> Add node
+          </Button>
+        )}
         <Button
           size="sm"
           onClick={onToggleConnectMode}
@@ -430,6 +444,12 @@ export function StudioToolbar({
         {publishState.kind === 'publishing' ? 'Saving…' : 'Save version'}
       </Button>
       </>)}
+
+      {onToggleFocus && (
+        <Button size="sm" onClick={onToggleFocus} aria-pressed={focusMode} title="Hide the navigation and page header to give the canvas the whole window (Esc exits)" variant={toggleVariant(focusMode)} className={BAR_BUTTON} data-testid="focus-button">
+          Focus
+        </Button>
+      )}
 
       <Button
         ref={moreButtonRef}

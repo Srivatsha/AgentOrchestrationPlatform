@@ -18,9 +18,19 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
-    // `@/` points at src/ (tsconfig.app.json paths mirrors this).
-    resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+    // `@/` points at src/ and `@flow-canvas` at the reusable canvas package's entry (tsconfig.app.json paths mirrors both).
+    // The package lives outside this folder, so it has no node_modules above it: `dedupe` makes Vite resolve its bare
+    // `react` imports from THIS project's node_modules, which also guarantees a single React copy.
+    resolve: {
+      alias: {
+        '@flow-canvas': fileURLToPath(new URL('../packages/flow-canvas/src/index.ts', import.meta.url)),
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+      dedupe: ['react', 'react-dom', '@testing-library/react'],
+    },
     server: {
+      // The flow-canvas package sits beside this folder (frontend/packages), outside the default serve root.
+      fs: { allow: [fileURLToPath(new URL('..', import.meta.url))] },
       port: 5174,
       proxy: {
         '/api': {
@@ -49,6 +59,8 @@ export default defineConfig(({ mode }) => {
       // runner) -- Vitest's default glob would otherwise also pick those files up and fail to
       // parse them as its own tests.
       exclude: ['**/node_modules/**', './e2e/**'],
+      // The default pattern plus the reusable canvas package's own tests (one `npx vitest run` covers both).
+      include: ['**/*.{test,spec}.?(c|m)[jt]s?(x)', '../packages/flow-canvas/src/**/*.{test,spec}.{ts,tsx}'],
     },
   };
 });

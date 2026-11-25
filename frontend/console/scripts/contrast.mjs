@@ -47,6 +47,7 @@ pairs.push(['accent-ink', 'accent', 4.5, 'primary button label']);
 pairs.push(['accent-ink', 'accent-hover', 4.5, 'selected page tab, hovered'], ['ink-soft', 'surface-2', 4.5, 'unselected page tab on its track'], ['ink', 'surface', 4.5, 'hovered page tab / selected section tab']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint']) pairs.push(['accent', b, 4.5, 'accent as link / small text']);
 for (const b of ['bg', 'surface', 'surface-2', 'accent-tint', 'accent-wash']) pairs.push(['accent-text', b, 4.5, 'accent text, active tab, selected nav']);
+for (const s of ['flow-no', 'flow-loop', 'human']) for (const b of ['bg', 'surface', 'surface-2']) pairs.push([s, b, 4.5, `canvas ${s} label on surface`]);
 for (const s of ['success', 'danger', 'warning', 'info']) {
   pairs.push([s, `${s}-tint`, 4.5, `${s} status pill`]);
   for (const b of ['bg', 'surface', 'surface-2']) pairs.push([s, b, 4.5, `${s} text on surface`]);

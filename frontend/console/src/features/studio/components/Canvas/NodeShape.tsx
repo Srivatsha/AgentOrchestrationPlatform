@@ -27,96 +27,57 @@
 // which previously kept its accent-colored stroke even with a blocking issue, silently hiding the
 // one thing a node's border color exists to warn about.
 //
-// Drag-to-reposition (added 2026-11-01, per the user's own explicit request - this REVERSES
-// GraphCanvas.tsx's own prior "click-based, not drag" decision, see that file's header): a
-// pointer-only affordance layered on top of the untouched click/keyboard selection flow below.
-// Pointer-down starts tracking; pointer-move live-updates the node's position (converting the
-// pointer's CLIENT coordinates into this node's own SVG user-space coordinates via the owning
-// <svg>'s screen CTM, so it stays correct at any zoom level) by calling onPositionChange on every
-// frame; pointer-up commits the final position (it was already "committed" the whole time, from
-// the caller's point of view - GraphCanvas.tsx's override map IS the live position, there is no
-// separate preview state). A genuine click is told apart from a drag purely by distance moved
-// between pointer-down and pointer-up (DRAG_THRESHOLD_PX) - below it, the pointer-up's trailing
-// click event still selects the node exactly as before; at or above it, that one click is swallowed
-// (suppressNextClickRef) so a drag never ALSO re-selects/toggles whatever was under the cursor when
-// it was released. Keyboard interaction (Enter/Space via onKeyDown) never touches this machinery at
-// all, so a keyboard-only user's path is completely unchanged.
+// Seam with the flow-canvas package (build-canvas-connectors, 2026-11-25): everything about a node that is not
+// what it looks like - the focusable group, click and keyboard selection, pointer drag, the hover connection
+// port, the drop-target state - moved into the package's FlowNodeFrame. This file is now only the node's BODY,
+// drawn in node-local coordinates and handed to the canvas as its render function (see GraphCanvas.tsx): shape,
+// colours, icon badge, labels, the START tag, the run overlay ring and badge, the selection ring, and the Studio
+// "+" add-next affordance (which is Studio's: it opens Studio's node-type popover).
 //
-// Multi-select, group drag and drag-to-connect (added 2026-11-01): a modified click (Shift/Ctrl/Cmd)
-// reports `additive` so the canvas toggles the node in the selection instead of replacing it; a drag
-// reports onDragStart / onPositionChange / onDragEnd and GraphCanvas applies the same delta to the
-// whole selection (this node only reports ITS OWN new position). On hover a small connection port
-// appears on the side the flow runs out of; pressing it hands the gesture to GraphCanvas via
-// onConnectStart, which owns the rubber-band line and drop detection. The inline "+" add-next
-// affordance stays, moved one step further out along the flow so the two never overlap.
+// Pass B of build-canvas-connectors (2026-11-25): a decision shows its rule (ruleText.ts, "Set a rule" when
+// unfinished, full text in a tooltip) under its name; a parallel fork or join is drawn as a neutral gateway
+// diamond with a plus (distinct from the amber decision diamond), and a join also shows "waits for all N"
+// and, in run view, "k of N finished" under it (gatewayInfo.ts).
 
-import { useRef } from 'react';
 import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefinition';
 import type { GraphNode } from '../../domain/types';
 import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
 import { RUN_BADGE } from './runBadgeStyle';
 import { NodeTypeIcon } from './nodeTypeIcons';
-import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
+import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection } from './layout';
+import type { Point } from '@flow-canvas';
 import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
-import { shapeKindOf, computeOutPortOffset } from './nodeBoundary';
-import { clientToSvgPoint } from './svgCoordinates';
+import { isParallelGateway, type JoinCaption } from './gatewayInfo';
+import { formatDecisionRule } from './ruleText';
 
 /** How far beyond the connection port the "+" add-next affordance sits, in SVG units (horizontal flow). */
 const ADD_NEXT_GAP = 24;
 
-/** How far the pointer must move (in CSS pixels, not SVG user units - zoom-independent, matching
- * what a real finger/mouse actually travels on screen) between pointer-down and pointer-up before
- * a gesture counts as a drag instead of a click. Small enough that an intentional drag still
- * starts immediately; large enough that an ordinary click's inevitable sub-pixel mouse jitter never
- * accidentally swallows the click it was supposed to be. */
-const DRAG_THRESHOLD_PX = 4;
-
-/** Everything handlePointerMove/Up need to remember about an in-progress drag, captured once at
- * pointer-down. `moved` flips true the first time the pointer crosses DRAG_THRESHOLD_PX - before
- * that, this is indistinguishable from the start of an ordinary click. */
-interface DragState {
-  readonly svg: SVGSVGElement;
-  readonly startClientX: number;
-  readonly startClientY: number;
-  readonly startSvgX: number;
-  readonly startSvgY: number;
-  readonly startPosition: NodePosition;
-  moved: boolean;
-}
-
-/** Props for one rendered node. */
+/** Props for one rendered node body. */
 export interface NodeShapeProps {
   readonly node: GraphNode;
   readonly definition: INodeTypeDefinition | undefined;
-  readonly position: NodePosition;
   readonly isStart: boolean;
   readonly isSelected: boolean;
   readonly hasBlockingIssue: boolean;
-  /** `additive` is true for a Shift/Ctrl/Cmd click or key press: toggle in the selection instead of replacing it. */
-  readonly onSelect: (nodeId: string, additive: boolean) => void;
-  /** The canvas's flow direction - decides which side the connection port and "+" sit on. */
+  /** The canvas's flow direction - decides which side the "+" sits on. */
   readonly direction: LayoutDirection;
   /** True while this node is the highlighted valid drop target of a drag-to-connect / edge-reconnect gesture. */
   readonly isConnectTarget: boolean;
-  /** Fired once when a pointer gesture on this node first crosses the drag threshold (before the first onPositionChange). */
-  readonly onDragStart: (nodeId: string) => void;
-  /** Fired when a gesture that became a drag ends. */
-  readonly onDragEnd: () => void;
-  /** Fired when the author presses this node's connection port - GraphCanvas takes over the gesture. */
-  readonly onConnectStart: (nodeId: string, e: React.PointerEvent<SVGGElement>) => void;
-  /** Added 2026-10-30 (Workflow Studio UX pass): opens the inline "add next step" popover
-   * anchored to this node - see AddNextNodeMenu.tsx's own header for why this replaces the old
-   * modal-palette + separate connect-mode flow. */
+  /** Where the connection port sits (node-local), from the canvas. */
+  readonly port: Point;
+  /** The pointer is over the node: the "+" shows. */
+  readonly hovered: boolean;
+  /** Keyboard focus is inside the node: the "+" shows. */
+  readonly focused: boolean;
+  /** Opens the inline "add next step" popover anchored to this node - see AddNextNodeMenu.tsx. */
   readonly onRequestAddNext: (nodeId: string) => void;
-  /** Added 2026-11-01 (drag-to-reposition): called live, on every pointer-move while this node is
-   * being dragged, with its new SVG-user-space position - see this file's own header for the
-   * click-vs-drag disambiguation and why there is no separate "commit" callback (the caller's own
-   * override map already treats whatever this reports as the node's live position). */
-  readonly onPositionChange: (nodeId: string, position: NodePosition) => void;
-  /** Read-only mode (run visualizer): no drag, no connection port, no "+" - selection by click or Enter still works. */
+  /** Read-only mode (run visualizer): no "+". */
   readonly readOnly?: boolean;
   /** How this node is drawn for a run being watched; absent in Studio's editing canvas. */
   readonly runOverlay?: RunNodeOverlay;
+  /** A parallel join's "waits for all N" (and, in run view, "k of N finished") text; absent on every other node. */
+  readonly joinCaption?: JoinCaption;
 }
 
 /**
@@ -164,45 +125,27 @@ function pickNodeColors(category: string, isTerminal: boolean, properties: Reado
 }
 
 /**
- * Renders one node as an SVG group.
+ * Renders one node's body (everything inside the canvas's node frame).
  *
  * Steps:
  * 1. Pick the shape per BPMN convention: a diamond "gateway" for "decision", a circle "event" for
- *    "control" (terminal/start-end), and an elevated rounded-rect "task card" (with a drop shadow
- *    and a category-icon badge) for everything else - color comes from pickNodeColors above.
+ *    the terminal type, and an elevated rounded-rect "task card" (with a drop shadow and a
+ *    category-icon badge) for everything else - color comes from pickNodeColors above.
  * 2. Render the node's display name, its type definition's own subLabel if any (e.g. the HITL
  *    sublabel), and a small "START" badge when this is the graph's designated start node.
- * 3. A selected node gets a visible accent focus ring (also reachable via keyboard - this SVG
- *    group is a real, labeled, tabbable button semantically, via role="button"/tabIndex/onKeyDown,
- *    not a mouse-only click target).
- * 4. Wire up pointer drag (see this file's own header) alongside the untouched click/keyboard
- *    selection path - handleActivate is shared by both onClick and onKeyDown exactly as before,
- *    now additionally gated by suppressNextClickRef so the one click trailing a real drag's
- *    pointer-up doesn't ALSO fire a selection.
+ * 3. A selected node gets a visible accent ring; the run overlay (when present) draws its own ring and badge.
+ * 4. Unless read-only, draw the "+" add-next affordance one step beyond the connection port; it shows
+ *    while the node is hovered or focused.
  */
-export function NodeShape({
-  node,
-  definition,
-  position,
-  isStart,
-  isSelected,
-  hasBlockingIssue,
-  onSelect,
-  direction,
-  isConnectTarget,
-  onDragStart,
-  onDragEnd,
-  onConnectStart,
-  onRequestAddNext,
-  onPositionChange,
-  readOnly = false,
-  runOverlay,
-}: NodeShapeProps) {
+export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
+  const isGateway = isParallelGateway(node.nodeType);
+  const isDiamond = isDecision || isGateway;
   const isHuman = category === 'human';
   const isTerminal = isTerminalDefinition(definition);
-  const isTaskCard = !isDecision && !isTerminal;
+  const isTaskCard = !isDiamond && !isTerminal;
+  const rule = isDecision ? formatDecisionRule(node.properties) : undefined;
 
   const { fillClass, strokeClass } = pickNodeColors(category, isTerminal, node.properties, hasBlockingIssue);
   const strokeWidth = isTerminal ? 2 : 1;
@@ -210,115 +153,13 @@ export function NodeShape({
   const label = node.displayName ?? node.nodeId;
   const subLabel = definition?.subLabel;
 
-  const dragStateRef = useRef<DragState | null>(null);
-  const suppressNextClickRef = useRef(false);
-
-  const shapeKind = shapeKindOf(definition);
-  const port = computeOutPortOffset(shapeKind, direction);
   // Horizontal: "+" continues past the port along the flow. Vertical: the port is on the bottom
   // edge, so "+" keeps its original right-edge spot (where AddNextNodeMenu's popover opens).
   const addNext = direction === 'horizontal' ? { x: port.x + ADD_NEXT_GAP, y: port.y } : { x: NODE_WIDTH, y: NODE_HEIGHT / 2 };
 
-  /** Selects the node, adding to the selection when the modifier key is held. */
-  const handleActivate = (additive: boolean) => {
-    if (suppressNextClickRef.current) {
-      // This click is the trailing click event from a drag gesture's pointer-up, not a real
-      // click - swallow exactly this one, then go back to normal (the very next genuine click or
-      // Enter/Space still selects as usual).
-      suppressNextClickRef.current = false;
-      return;
-    }
-    onSelect(node.nodeId, additive);
-  };
-
-  /** Starts a possible drag. It only becomes one past a small threshold, so a slightly shaky click still selects. */
-  const handlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
-    // Ignore a non-primary mouse button (e.g. right-click for a context menu) - touch/pen report
-    // button 0 too, so this never blocks them.
-    if (e.pointerType === 'mouse' && e.button !== 0) {
-      return;
-    }
-    const svg = e.currentTarget.ownerSVGElement;
-    if (!svg) {
-      return;
-    }
-    const startPoint = clientToSvgPoint(svg, e.clientX, e.clientY);
-    if (!startPoint) {
-      return;
-    }
-    dragStateRef.current = {
-      svg,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      startSvgX: startPoint.x,
-      startSvgY: startPoint.y,
-      startPosition: position,
-      moved: false,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  /** Moves the node once the pointer has passed the drag threshold. */
-  const handlePointerMove = (e: React.PointerEvent<SVGGElement>) => {
-    const drag = dragStateRef.current;
-    if (!drag) {
-      return;
-    }
-    const movedClientPx = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
-    if (!drag.moved && movedClientPx < DRAG_THRESHOLD_PX) {
-      return;
-    }
-    if (!drag.moved) {
-      drag.moved = true;
-      onDragStart(node.nodeId);
-    }
-    const currentPoint = clientToSvgPoint(drag.svg, e.clientX, e.clientY);
-    if (!currentPoint) {
-      return;
-    }
-    onPositionChange(node.nodeId, {
-      x: drag.startPosition.x + (currentPoint.x - drag.startSvgX),
-      y: drag.startPosition.y + (currentPoint.y - drag.startSvgY),
-    });
-  };
-
-  /** Ends the drag, or selects the node if the pointer never passed the threshold. */
-  const handlePointerUp = (e: React.PointerEvent<SVGGElement>) => {
-    const drag = dragStateRef.current;
-    dragStateRef.current = null;
-    if (drag?.moved) {
-      suppressNextClickRef.current = true;
-      onDragEnd();
-    }
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
-
   return (
-    <g
-      role="button"
-      tabIndex={0}
-      aria-label={`${label} node (${definition?.displayName ?? node.nodeType})${isStart ? ', start node' : ''}${runOverlay ? `, run status: ${RUN_OVERLAY_LABEL[runOverlay]}` : ''}`}
-      aria-pressed={isSelected}
-      data-node-id={node.nodeId}
-      data-testid={`node-${node.nodeId}`}
-      onClick={(e) => handleActivate(e.shiftKey || e.ctrlKey || e.metaKey)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          handleActivate(e.shiftKey || e.ctrlKey || e.metaKey);
-        }
-      }}
-      onPointerDown={readOnly ? undefined : handlePointerDown}
-      onPointerMove={readOnly ? undefined : handlePointerMove}
-      onPointerUp={readOnly ? undefined : handlePointerUp}
-      onPointerCancel={readOnly ? undefined : handlePointerUp}
-      className={`studio-node-enter group cursor-pointer focus:outline-none ${runOverlay === 'not-reached' ? 'opacity-60' : ''}`}
-      data-run-overlay={runOverlay}
-      transform={`translate(${position.x}, ${position.y})`}
-    >
-      {isDecision ? (
+    <>
+      {isDiamond ? (
         <polygon
           points={`${NODE_WIDTH / 2},0 ${NODE_WIDTH},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT} 0,${NODE_HEIGHT / 2}`}
           className={`${fillClass} ${strokeClass}`}
@@ -348,10 +189,16 @@ export function NodeShape({
           <NodeTypeIcon typeId={node.nodeType} size={12} x={-6} y={-6} className="text-surface" />
         </g>
       )}
-      {!isTaskCard && (
-        <g aria-hidden="true" pointerEvents="none">
-          <NodeTypeIcon typeId={node.nodeType} size={13} x={NODE_WIDTH / 2 - 6.5} y={5} className="text-ink-soft" />
-        </g>
+      {isGateway ? (
+        // The gateway plus: a bold + inside the diamond, so a parallel fork or join never reads as a decision.
+        <path d={`M ${NODE_WIDTH / 2 - 7},21 L ${NODE_WIDTH / 2 + 7},21 M ${NODE_WIDTH / 2},14 L ${NODE_WIDTH / 2},28`} className="stroke-ink" strokeWidth={2.5} strokeLinecap="round" fill="none" aria-hidden="true" pointerEvents="none" data-testid={`gateway-plus-${node.nodeId}`} />
+      ) : (
+        !isTaskCard &&
+        !isDecision && (
+          <g aria-hidden="true" pointerEvents="none">
+            <NodeTypeIcon typeId={node.nodeType} size={13} x={NODE_WIDTH / 2 - 6.5} y={5} className="text-ink-soft" />
+          </g>
+        )
       )}
       {isSelected && (
         <rect
@@ -373,7 +220,7 @@ export function NodeShape({
         <g data-testid={`node-run-${node.nodeId}`} data-run-visual={runOverlay} pointerEvents="none">
           <title>{RUN_OVERLAY_LABEL[runOverlay]}</title>
           {/* The ring follows the node's own shape (card, diamond or circle) so it never floats around empty space. */}
-          {isDecision ? (
+          {isDiamond ? (
             <polygon
               points={`${NODE_WIDTH / 2},-5 ${NODE_WIDTH + 8},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT + 5} -8,${NODE_HEIGHT / 2}`}
               fill="none"
@@ -405,7 +252,7 @@ export function NodeShape({
               strokeDasharray={RUN_BADGE[runOverlay].dash}
             />
           )}
-          <g transform={`translate(${isDecision ? NODE_WIDTH * 0.75 + 2 : isTerminal ? NODE_WIDTH / 2 + 26 : NODE_WIDTH - 6}, ${isDecision ? NODE_HEIGHT * 0.25 - 4 : isTerminal ? NODE_HEIGHT / 2 - 26 : 6})`}>
+          <g transform={`translate(${isDiamond ? NODE_WIDTH * 0.75 + 2 : isTerminal ? NODE_WIDTH / 2 + 26 : NODE_WIDTH - 6}, ${isDiamond ? NODE_HEIGHT * 0.25 - 4 : isTerminal ? NODE_HEIGHT / 2 - 26 : 6})`}>
             <circle r={9} className={`${RUN_BADGE[runOverlay].fill} ${RUN_BADGE[runOverlay].pulse ? 'motion-safe:animate-pulse' : ''}`} />
             <path
               d={RUN_BADGE[runOverlay].glyph}
@@ -423,10 +270,39 @@ export function NodeShape({
           )}
         </g>
       )}
-      <text x={NODE_WIDTH / 2} y={subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4} textAnchor="middle" className="fill-ink text-sm font-sans">
+      <text
+        x={NODE_WIDTH / 2}
+        y={isDecision ? 25 : isGateway ? 46 : subLabel ? NODE_HEIGHT / 2 - 6 : NODE_HEIGHT / 2 + 4}
+        textAnchor="middle"
+        className={`fill-ink font-sans ${isGateway ? 'text-xs' : 'text-sm'}`}
+      >
         {label}
       </text>
-      {subLabel && (
+      {rule && (
+        <text
+          x={NODE_WIDTH / 2}
+          y={43}
+          textAnchor="middle"
+          className={`font-sans text-xs ${rule.configured ? 'fill-ink-soft' : 'fill-ink-muted italic'}`}
+          data-testid={`decision-rule-${node.nodeId}`}
+        >
+          <title>{rule.full}</title>
+          {rule.text}
+        </text>
+      )}
+      {isGateway && joinCaption && (
+        <g pointerEvents="none" data-testid={`join-caption-${node.nodeId}`}>
+          <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 14} textAnchor="middle" className="fill-ink-soft text-xs font-sans">
+            {joinCaption.waits}
+          </text>
+          {joinCaption.progress && (
+            <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 28} textAnchor="middle" className="fill-ink text-xs font-sans font-semibold" data-testid={`join-progress-${node.nodeId}`}>
+              {joinCaption.progress}
+            </text>
+          )}
+        </g>
+      )}
+      {subLabel && !isDecision && !isGateway && (
         <text x={NODE_WIDTH / 2} y={NODE_HEIGHT / 2 + 12} textAnchor="middle" className="fill-ink-soft text-xs font-sans">
           {subLabel}
         </text>
@@ -451,27 +327,6 @@ export function NodeShape({
         aria-hidden="true"
       />
 
-      {/* Drag-to-connect port - on the side the flow runs out of, distinct from the "+" below
-          (solid accent disc = add a NEW step; hollow ring = link to an EXISTING node). Pointer-only:
-          the keyboard path for the same job is the toolbar's Connect mode. */}
-      <g
-        aria-hidden="true"
-        data-testid={`node-port-${node.nodeId}`}
-        className="cursor-crosshair opacity-0 transition-opacity duration-150 group-hover:opacity-100"
-        transform={`translate(${port.x}, ${port.y})`}
-        onPointerDown={(e) => {
-          if (e.pointerType === 'mouse' && e.button !== 0) return;
-          e.stopPropagation();
-          e.preventDefault();
-          onConnectStart(node.nodeId, e);
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <title>Drag to another node to connect</title>
-        <circle r={10} fill="transparent" />
-        <circle r={5.5} className="fill-surface stroke-accent" strokeWidth={2} />
-      </g>
-
       {/* The "add next step" affordance - invisible until the node is hovered/focused, per
           Flowable's own convention of only showing authoring chrome near the element the author is
           actually looking at, not cluttering every node on the canvas at once. */}
@@ -480,7 +335,7 @@ export function NodeShape({
         tabIndex={0}
         aria-label={`Add a step after ${label}`}
         data-testid={`node-add-next-${node.nodeId}`}
-        className="opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+        className={`${hovered || focused ? 'opacity-100' : 'opacity-0'} transition-opacity duration-150 focus:opacity-100`}
         transform={`translate(${addNext.x}, ${addNext.y})`}
         onClick={(e) => {
           e.stopPropagation();
@@ -503,6 +358,6 @@ export function NodeShape({
       </g>
         </>
       )}
-    </g>
+    </>
   );
 }
