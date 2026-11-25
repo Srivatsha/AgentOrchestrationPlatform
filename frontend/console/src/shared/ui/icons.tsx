@@ -390,3 +390,199 @@ export function IconArrowLeft(props: IconProps) {
     </svg>
   );
 }
+
+// Added 2026-11-24 (build-console-polish part 3, step 2): step-type, status and action glyphs for Workflow Studio and the list pages.
+// Same grid, stroke and decorative-by-default rule as the set above.
+
+/** Agent: a robot head with an antenna (the "Agent" step). */
+export function IconAgent(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <rect x="5" y="8" width="14" height="11" rx="3" />
+      <path d="M12 8V5M9.5 13h.01M14.5 13h.01M9.5 16.5h5" />
+      <circle cx="12" cy="4" r="1" />
+    </svg>
+  );
+}
+
+/** Wrench: run a tool, no model. */
+export function IconWrench(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M14.5 6.5a4 4 0 0 0 4.9 5L20 12l-8 8a2.1 2.1 0 0 1-3-3l8-8-.5-.5a4 4 0 0 0-2-3.5l2.5 2.5Z" />
+    </svg>
+  );
+}
+
+/** Approval: a person with a check mark (a human decides). */
+export function IconApproval(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <circle cx="9" cy="8" r="3.25" />
+      <path d="M3.5 19c.4-3 2.6-5 5.5-5 1 0 1.900.2 2.600.6" />
+      <path d="m14.5 17 2 2 4-4.500" />
+    </svg>
+  );
+}
+
+/** Decision: a diamond with two outgoing paths (branch on a value). */
+export function IconDecision(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M12 3l6 6-6 6-6-6 6-6Z" />
+      <path d="M12 15v6M9 21h6" />
+    </svg>
+  );
+}
+
+/** Transform: two opposed arrows (reshape data). */
+export function IconTransform(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M4 8h14M14 4l4 4-4 4" />
+      <path d="M20 16H6M10 12l-4 4 4 4" />
+    </svg>
+  );
+}
+
+/** Start or end: a ringed dot (a run's begin and end point). */
+export function IconTerminal(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="2.5" />
+    </svg>
+  );
+}
+
+/** Globe: an HTTP call to a service. */
+export function IconGlobe(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.500c2.500 2.600 3.500 5.500 3.500 8.500s-1 5.900-3.500 8.500c-2.500-2.600-3.500-5.500-3.500-8.500s1-5.900 3.500-8.500Z" />
+    </svg>
+  );
+}
+
+/** Send: a paper plane (notify a webhook). */
+export function IconSend(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M21 3 10.500 13.500M21 3l-6.500 18-4-7.500L3 9.500 21 3Z" />
+    </svg>
+  );
+}
+
+/** Fork: one path splitting into two (parallel fork). */
+export function IconFork(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <circle cx="12" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="19" r="2" />
+      <path d="M12 7v3c0 1.500-6 2.500-6 7M12 10c0 1.500 6 2.500 6 7" />
+    </svg>
+  );
+}
+
+/** Join: two paths merging into one (parallel join). */
+export function IconJoin(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="18" cy="5" r="2" />
+      <circle cx="12" cy="19" r="2" />
+      <path d="M6 7c0 4.500 6 5.500 6 10M18 7c0 4.500-6 5.500-6 10" />
+    </svg>
+  );
+}
+
+/** Loop: two arrows chasing each other (for each). */
+export function IconLoop(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M17 3l3 3-3 3" />
+      <path d="M4 11V9.500A3.500 3.500 0 0 1 7.500 6H20" />
+      <path d="M7 21l-3-3 3-3" />
+      <path d="M20 13v1.500a3.500 3.500 0 0 1-3.500 3.500H4" />
+    </svg>
+  );
+}
+
+/** Sub-workflow: a small box nested in a larger one (call another workflow). */
+export function IconSubWorkflow(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <rect x="3.500" y="4" width="17" height="16" rx="2.500" />
+      <rect x="8" y="9" width="8" height="6" rx="1.500" />
+    </svg>
+  );
+}
+
+/** Chat bubble: one model turn in a harness conversation. */
+export function IconChat(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M4 5.500A2.500 2.500 0 0 1 6.500 3h11A2.500 2.500 0 0 1 20 5.500v8a2.500 2.500 0 0 1-2.500 2.500H11l-4.500 4v-4h0A2.500 2.500 0 0 1 4 13.500v-8Z" />
+    </svg>
+  );
+}
+
+/** Neutral step glyph: a plain rounded square, the fallback for a step type with no icon of its own. */
+export function IconStep(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <rect x="4.500" y="4.500" width="15" height="15" rx="3.500" />
+    </svg>
+  );
+}
+
+/** Play: a right-pointing triangle (start a run). */
+export function IconPlay(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M7 4.500v15l12-7.500-12-7.500Z" />
+    </svg>
+  );
+}
+
+/** Save: a floppy outline. */
+export function IconSave(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4Z" />
+      <path d="M8 4v5h7V4M8 20v-6h8v6" />
+    </svg>
+  );
+}
+
+/** Check in a circle: completed or passed. */
+export function IconCheckCircle(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <circle cx="12" cy="12" r="8.500" />
+      <path d="m8.500 12.200 2.500 2.500 4.500-5" />
+    </svg>
+  );
+}
+
+/** Upload arrow: promote or publish a version. */
+export function IconUpload(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <path d="M12 16V4M7 9l5-5 5 5" />
+      <path d="M5 20h14" />
+    </svg>
+  );
+}
+
+/** Search: a magnifying glass. */
+export function IconSearch(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <circle cx="11" cy="11" r="6" />
+      <path d="m20 20-4.500-4.500" />
+    </svg>
+  );
+}

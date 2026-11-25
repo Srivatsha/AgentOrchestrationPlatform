@@ -18,7 +18,7 @@ import { useProjectScope } from '@/features/projects/useProjectScope';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
 import { RunStatusBadge } from '@/shared/ui/StatusBadge';
 import { Button, PageHeader } from '@/shared/ui';
-import { IconPlus } from '@/shared/ui/icons';
+import { IconActivity, IconApprovals, IconCheckCircle, IconPlay, IconQueues, IconSparkCost } from '@/shared/ui/icons';
 import { useCanDo } from '@/features/auth/permissionMatrix';
 import { StartRunDialog } from '@/features/runs/StartRunDialog';
 import { formatDuration } from '@/features/studio/domain/runs/runView';
@@ -150,7 +150,7 @@ export function DashboardPage() {
             </Button>
             {canStart && (
               <Button variant="primary" onClick={() => setShowStart(true)}>
-                <IconPlus size={14} />
+                <IconPlay size={14} />
                 Start run
               </Button>
             )}
@@ -169,27 +169,32 @@ export function DashboardPage() {
         <section aria-label="Key figures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <KpiTile
             label="Runs"
+            icon={<IconActivity size={14} />}
             value={summary.runs.queued + summary.runs.running + summary.runs.paused + summary.runs.completed + summary.runs.failed + summary.runs.cancelled}
             sub={`${summary.runs.running + summary.runs.queued} running now · ${periodLabel}${projectNote ? ' · selected project' : ''}`}
           />
           <KpiTile
             label="Success rate"
+            icon={<IconCheckCircle size={14} />}
             value={summary.runs.successRatePercent !== null ? `${summary.runs.successRatePercent.toFixed(0)}%` : '—'}
             sub={`${summary.runs.completed} completed · ${summary.runs.failed} failed`}
           />
           <KpiTile
             label="Waiting for you"
+            icon={<IconApprovals size={14} />}
             value={summary.approvals.pendingCount}
             sub={`${summary.approvals.breachedCount > 0 ? `${summary.approvals.breachedCount} past SLA` : 'None past SLA'}${tenantNote ? ' · all projects' : ''}`}
             attention={summary.approvals.pendingCount > 0}
           />
           <KpiTile
             label="Queue backlog"
+            icon={<IconQueues size={14} />}
             value={summary.queues.newCount}
             sub={`${summary.queues.inProgressCount} in progress${tenantNote ? ' · all projects' : ''}`}
           />
           <KpiTile
             label="LLM cost"
+            icon={<IconSparkCost size={14} />}
             value={`$${summary.cost.totalCostUsd.toFixed(2)}`}
             sub={`${summary.cost.callCount} calls · ${periodLabel}${tenantNote ? ' · all projects' : ''}`}
           />

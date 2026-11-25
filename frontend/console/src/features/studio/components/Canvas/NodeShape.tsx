@@ -55,6 +55,7 @@ import type { INodeTypeDefinition } from '../../domain/nodeTypes/INodeTypeDefini
 import type { GraphNode } from '../../domain/types';
 import { RUN_OVERLAY_LABEL, type RunNodeOverlay } from '../../domain/runs/runOverlay';
 import { RUN_BADGE } from './runBadgeStyle';
+import { NodeTypeIcon } from './nodeTypeIcons';
 import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from './layout';
 import { isTerminalDefinition } from '../../domain/nodeTypes/terminalNodeType';
 import { shapeKindOf, computeOutPortOffset } from './nodeBoundary';
@@ -343,19 +344,13 @@ export function NodeShape({
       )}
       {isTaskCard && (
         <g transform="translate(10, 10)" aria-hidden="true">
-          <circle r={7} className={isHuman ? 'fill-accent' : 'fill-ink-soft'} />
-          {isHuman ? (
-            <>
-              <circle cy={-1.5} r={2} className="fill-surface" />
-              <path d="M-3,4 a3,3 0 0 1 6,0 Z" className="fill-surface" />
-            </>
-          ) : (
-            <path
-              d="M-3.2,-3.2 L-1.5,-3.2 L-1,-4.4 L1,-4.4 L1.5,-3.2 L3.2,-3.2 L3.2,-1.5 L4.4,-1 L4.4,1 L3.2,1.5 L3.2,3.2 L1.5,3.2 L1,4.4 L-1,4.4 L-1.5,3.2 L-3.2,3.2 L-3.2,1.5 L-4.4,1 L-4.4,-1 L-3.2,-1.5 Z"
-              className="fill-surface"
-              transform="scale(0.72)"
-            />
-          )}
+          <circle r={9} className={isHuman ? 'fill-accent' : 'fill-ink-soft'} />
+          <NodeTypeIcon typeId={node.nodeType} size={12} x={-6} y={-6} className="text-surface" />
+        </g>
+      )}
+      {!isTaskCard && (
+        <g aria-hidden="true" pointerEvents="none">
+          <NodeTypeIcon typeId={node.nodeType} size={13} x={NODE_WIDTH / 2 - 6.5} y={5} className="text-ink-soft" />
         </g>
       )}
       {isSelected && (
