@@ -93,7 +93,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     ///    tables are not chosen yet (DISCOVERY_REQUIRED) may be submitted, because under the binding rule (build-destination-simplification, D1) its login is leased for Test and
     ///    Discover only after submission; approval still refuses it until a table or view is chosen (and choosing one supersedes this submission).
     /// 3. Compute both hashes. When a Pending submission exists that is NOT ready (awaiting Discover, or changed since submitted) and the caller is its submitter or a tenant Admin, write the
-    ///    REQUIRED Granted Withdrawn audit record for it (reason REPLACED_ON_RESUBMIT); a ready one, or one of another maker, is never replaced.
+    ///    REQUIRED Granted Withdrawn audit record for it (reason REPLACED_ON_RESUBMIT); a ready one, or one of another maker, is never replaced: that is a Denied Submitted record and the 409
+    ///    SUBMISSION_ALREADY_PENDING before any Granted record is written (SE-3).
     /// 4. Write the REQUIRED Granted Submitted record, then insert the Pending submission under the connection lock, which re-checks that the locked rows still hash the same (409 SUBMISSION_STALE
     ///    otherwise), supersedes the replaced submission in the SAME transaction (when it is still not ready), and otherwise refuses a Pending one (409 SUBMISSION_ALREADY_PENDING naming who submitted it).
     ///    A failure after the audit records writes best-effort Error records.
@@ -122,7 +123,15 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var submissionId = Guid.NewGuid();
 
         // A Pending submission that is not ready (awaiting Discover, or changed since it was submitted) is replaced when its submitter or a tenant Admin submits again.
-        var replace = await FindReplaceableAsync(tenantId, userId, connectionId, cancellationToken).ConfigureAwait(false);
+        var (replace, refused) = await FindReplaceableAsync(tenantId, userId, connectionId, cancellationToken).ConfigureAwait(false);
+        if (refused is not null)
+        {
+            // SE-3: a Pending submission this caller may not replace is refused BEFORE any Granted record is written: a Denied Submitted record only.
+            await DeniedAsync(WizardAuditAction.Submitted, "SUBMISSION_ALREADY_PENDING", tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+            throw new AgentCatalogConflictException(
+                "SUBMISSION_ALREADY_PENDING", $"{refused} already submitted this connection and it is still pending. Ask {refused}, or a tenant Admin, to submit again or withdraw it.");
+        }
+
         if (replace is not null)
         {
             await AuditAsync(
@@ -167,19 +176,20 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// Steps:
     /// 1. Read the connection's newest submission; only a Pending one can be replaced.
     /// 2. Refuse (null) when it is ready for approval: a ready submission is only ever withdrawn, never replaced by a resubmission.
-    /// 3. Refuse (null) unless the caller is the submitter or a tenant Admin (the withdraw rule, SE-D02 (a)). The store re-checks readiness under the connection lock; a refusal there is 409 SUBMISSION_ALREADY_PENDING.
+    /// 3. Not replaceable by this caller (a ready one, or not the submitter and not a tenant Admin): return the submitter's display name so the caller refuses before writing any Granted audit record (SE-3).
+    ///    The store re-checks everything under the connection lock as the backstop.
     /// </remarks>
-    private async Task<SubmissionBundle?> FindReplaceableAsync(Guid tenantId, Guid userId, Guid connectionId, CancellationToken cancellationToken)
+    private async Task<(SubmissionBundle? Replace, string? RefusedSubmitter)> FindReplaceableAsync(Guid tenantId, Guid userId, Guid connectionId, CancellationToken cancellationToken)
     {
         var latestId = await _store.FindLatestSubmissionIdAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false);
         var pending = latestId is { } id ? await _store.ReadSubmissionBundleAsync(tenantId, id, cancellationToken).ConfigureAwait(false) : null;
-        if (pending?.Submission is null || !string.Equals(pending.Submission.Status, "Pending", StringComparison.Ordinal) || IsReady(pending))
+        if (pending?.Submission is null || !string.Equals(pending.Submission.Status, "Pending", StringComparison.Ordinal))
         {
-            return null;
+            return (null, null);
         }
 
-        var mayReplace = userId == pending.Submission.SubmittedBy || await _guard.IsTenantAdministratorAsync(tenantId, userId).ConfigureAwait(false);
-        return mayReplace ? pending : null;
+        var mayReplace = !IsReady(pending) && (userId == pending.Submission.SubmittedBy || await _guard.IsTenantAdministratorAsync(tenantId, userId).ConfigureAwait(false));
+        return mayReplace ? (pending, null) : (null, NameOf(pending, pending.Submission.SubmittedBy));
     }
 
     /// <summary>True when a Pending submission could be approved now: unchanged since it was submitted and not waiting for Discover (the one definition of "ready", shared with the read model).</summary>
@@ -454,7 +464,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <summary>Explains to the CALLER whether they can approve this submission, and if not why, and who in the tenant could (names only).</summary>
     /// <remarks>
     /// Steps:
-    /// 1. Eligible approvers: the tenant's connectors.publish holders (through personas) minus the submitter and the contributors, by the ONE contributor rule approval uses (<see cref="IsSubmitterOrContributor"/>).
+    /// 1. Eligible approvers (names listed only when the caller holds connectors.publish or connectors.manage, SE-4): the tenant's connectors.publish holders (through personas) minus the submitter and the contributors, by the ONE contributor rule approval uses (<see cref="IsSubmitterOrContributor"/>).
     /// 2. The first matching reason wins: not Pending (NOT_PENDING); caller lacks connectors.publish (NO_PUBLISH_PERMISSION); caller is the submitter or a contributor (CONTRIBUTOR);
     ///    awaiting Discover (AWAITING_DISCOVERY, naming the submitter); changed since submitted (CHANGED_SINCE_SUBMITTED); otherwise CAN_APPROVE.
     /// 3. When the caller cannot approve because THEY are the wrong person (no permission, or a contributor) and nobody else is eligible either, the code is NO_ELIGIBLE_APPROVER with the
@@ -467,6 +477,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var eligible = holders.Where(h => !IsSubmitterOrContributor(bundle, h.UserId)).Select(h => h.DisplayName).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).Take(50).ToList();
         var none = eligible.Count == 0;
         var holdsPublish = await _guard.HoldsAsync(tenantId, callerId, CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
+        // SE-4: names go only to callers who work with connections (publish or manage); an agents.view-only caller gets an empty list (NoEligibleApprover and the reason still tell the truth).
+        var mayListNames = holdsPublish || await _guard.HoldsAsync(tenantId, callerId, CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var contributor = IsSubmitterOrContributor(bundle, callerId);
         const string NoOneElse = "No one else in this tenant can approve connections: give someone the Approver or Admin persona.";
 
@@ -484,7 +496,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
             (code, reason) = ("NO_ELIGIBLE_APPROVER", NoOneElse);
         }
 
-        return new ApprovalGuidance(code == "CAN_APPROVE", code, reason, eligible, none);
+        return new ApprovalGuidance(code == "CAN_APPROVE", code, reason, mayListNames ? eligible : new List<string>(), none);
     }
 
     /// <summary>

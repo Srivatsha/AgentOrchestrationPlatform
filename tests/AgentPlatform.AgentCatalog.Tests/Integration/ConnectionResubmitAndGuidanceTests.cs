@@ -102,6 +102,60 @@ public sealed class ConnectionResubmitAndGuidanceTests
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionSubmissions WHERE ConnectionId = @C;", ("@C", saved.ConnectionId)));
     }
 
+    /// <summary>SE-3: a refused other maker leaves a Denied Submitted record (SUBMISSION_ALREADY_PENDING) and no Granted Submitted or Withdrawn record of theirs.</summary>
+    [Fact]
+    public async Task RefusedMaker_LeavesDeniedRecord_AndNoGrantedOne()
+    {
+        var (tenant, _, _, audit, saved, _) = await AwaitingAsync();
+        var otherId = await PersonAsync(tenant, "Other Maker", "Author");
+        var other = Rel(tenant, otherId, MakerCodes, audit);
+        var before = audit.Events.Count;
+
+        await Assert.ThrowsAsync<AgentCatalogConflictException>(() => other.Approvals.SubmitAsync(saved.ConnectionId, default));
+
+        var added = audit.Events.Skip(before).Where(e => e.TenantId == tenant).ToList();
+        Assert.Contains(added, e => e.Action == WizardAuditAction.Submitted && e.Outcome == WizardAuditOutcome.Denied && e.ReasonCode == "SUBMISSION_ALREADY_PENDING");
+        Assert.DoesNotContain(added, e => e.Outcome == WizardAuditOutcome.Granted);
+    }
+
+    /// <summary>SE-1: the store refuses a replace id that is not the waiting Pending submission (409 SUBMISSION_CHANGED) and changes nothing.</summary>
+    [Fact]
+    public async Task Store_StaleReplaceId_IsSubmissionChanged_AndRollsBack()
+    {
+        var (tenant, _, makerId, _, saved, first) = await AwaitingAsync();
+        var store = new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionApprovalStore(CatalogTestSupport.ConnectionString);
+
+        var stale = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => store.InsertSubmissionAsync(
+            tenant, makerId, saved.ConnectionId, Guid.NewGuid(), _ => true, _ => null!, Guid.NewGuid(), _ => true, default));
+        Assert.Equal("SUBMISSION_CHANGED", stale.Code);
+        Assert.Equal("Pending", await StatusAsync(first.SubmissionId));
+
+        await ExecAsync("UPDATE connectors.ConnectionSubmissions SET Status = N'Withdrawn', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE SubmissionId = @S;", ("@S", first.SubmissionId), ("@U", makerId));
+        var none = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => store.InsertSubmissionAsync(
+            tenant, makerId, saved.ConnectionId, Guid.NewGuid(), _ => true, _ => null!, first.SubmissionId, _ => true, default));
+        Assert.Equal("SUBMISSION_CHANGED", none.Code);
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionSubmissions WHERE ConnectionId = @C;", ("@C", saved.ConnectionId)));
+    }
+
+    /// <summary>SE-4: a caller holding only agents.view gets no approver names (the reason and NoEligibleApprover stay).</summary>
+    [Fact]
+    public async Task AgentsViewOnly_GetsNoApproverNames()
+    {
+        var tenant = await CreateTenantAsync();
+        var audit = new RecordingWizardAudit();
+        var alice = Rel(tenant, await PersonAsync(tenant, "Alice Admin", "Admin"), CheckerCodes, audit);
+        await PersonAsync(tenant, "Maya Approver", "Approver");
+        var viewer = Rel(tenant, await PersonAsync(tenant, "View Only", null), new[] { "agents.view" }, audit);
+        var saved = await alice.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+        var submission = await alice.Approvals.SubmitAsync(saved.ConnectionId, default);
+
+        var guidance = (await viewer.Approvals.GetAsync(submission.SubmissionId, default)).Approval!;
+
+        Assert.Empty(guidance.EligibleApprovers);
+        Assert.False(guidance.NoEligibleApprover);
+        Assert.Equal("NO_PUBLISH_PERMISSION", guidance.ReasonCode);
+    }
+
     /// <summary>A READY (not awaiting) Pending submission is never replaced by a resubmission, not even by its submitter or an Admin: only a withdrawal frees it.</summary>
     [Fact]
     public async Task ReadySubmission_IsNeverReplaced()

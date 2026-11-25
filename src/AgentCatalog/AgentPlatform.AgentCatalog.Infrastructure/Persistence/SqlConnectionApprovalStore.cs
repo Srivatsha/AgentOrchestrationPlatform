@@ -56,7 +56,8 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
     /// Steps:
     /// 1. Lock the connection (UPDLOCK, HOLDLOCK) in the caller's tenant; an archived one is a conflict. Re-read the Draft bundle under the lock (no Draft is a not-found).
     /// 2. The definition must be owned (409 DEFINITION_NOT_OWNED).
-    /// 3. When a submission is Pending: if it is the one the caller chose to replace and <paramref name="mayReplace"/> still accepts it over its LOCKED rows, mark it Superseded (decided by the
+    /// 3. When a replace id is given but the locked Pending submission is not that one (or none is Pending): 409 SUBMISSION_CHANGED (rolls back; the service writes the Error records, SE-1).
+    ///    When a submission is Pending: if it is the one the caller chose to replace and <paramref name="mayReplace"/> still accepts it over its LOCKED rows, mark it Superseded (decided by the
     ///    caller) in this transaction; otherwise 409 SUBMISSION_ALREADY_PENDING naming who submitted it (display name only).
     /// 4. The caller's verify callback must still accept the locked rows (the hashes it audited): otherwise 409 SUBMISSION_STALE (and the replacement rolls back with it).
     /// 5. Insert the Pending submission with the hashes the callback computes from the locked rows.
@@ -74,6 +75,12 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
             }
 
             var pendingRecord = await ReadPendingAsync(connection, transaction, tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+            if (replaceSubmissionId is not null && pendingRecord?.SubmissionId != replaceSubmissionId)
+            {
+                // SE-1: the submission the caller planned to replace is no longer the waiting one: roll back so no claim of a replacement stands.
+                throw new AgentCatalogConflictException("SUBMISSION_CHANGED", "The waiting submission changed while you were submitting. Reload and try again.");
+            }
+
             if (pendingRecord is not null)
             {
                 var replaceable = false;
