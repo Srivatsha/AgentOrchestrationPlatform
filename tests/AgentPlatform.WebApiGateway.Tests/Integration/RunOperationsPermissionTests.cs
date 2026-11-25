@@ -78,6 +78,7 @@ public sealed class RunOperationsPermissionTests : IClassFixture<AuthAndHealthIn
         yield return new object[] { "POST", "/api/v1/approvals/PLACEHOLDER/resolve", approvers, notApprovers };
         yield return new object[] { "GET", "/api/v1/connector-catalog", All, noneOnly };
         yield return new object[] { "GET", "/api/v1/dashboard/summary", All, noneOnly };
+        yield return new object[] { "GET", "/api/v1/dashboard/daily", All, noneOnly }; // console polish part 3: same gate as the summary
         yield return new object[] { "GET", "/api/v1/projects/PLACEHOLDER/metrics", All, noneOnly };
         yield return new object[] { "GET", "/api/v1/session/me", All.Append(None).ToArray(), Array.Empty<string>() };
     }
