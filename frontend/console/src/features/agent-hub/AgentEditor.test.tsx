@@ -5,6 +5,11 @@
  * archive, the publish flow with the row version sent as the If-Match token, every refusal (409 changed since you
  * looked with Reload, the maker-checker 409, 428), client-side validation, and the caps block: the tenant maximum
  * hint is shown to a tenant administrator and, for everyone else, the settings client is never called.
+ * Updated 2026-11-20 (owner redesign): the page is its own page (see AgentEditor.status.test.tsx for header, chip and info line); the
+ * Details card, Name and Description editing and the rename call are covered in the `AgentEditor: details and rename` block below.
+ * Updated 2026-11-20 (build-console-polish): the editor is tabs under one status line with a sticky action bar, so these tests
+ * open the tab they need (openTab); schemas are a field list with the JSON text under Advanced; no permission, maker-checker,
+ * confirmation or save assertion was removed.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +22,11 @@ const VIEW = PERMISSIONS.agentsView;
 const AUTHOR = [VIEW, PERMISSIONS.agentsManage];
 const PUBLISHER = [VIEW, PERMISSIONS.agentsManage, PERMISSIONS.agentsPublish];
 const ADMIN = [...PUBLISHER, PERMISSIONS.personasManage];
+
+/** Selects a tab of the editor by the start of its name (the Tools tab also carries a count). */
+function openTab(name: string) {
+  fireEvent.click(screen.getByRole('tab', { name: new RegExp('^' + name) }));
+}
 
 /** Mounts the editor on the sample agent. */
 function mount(codes: readonly string[], agentClient = fakeAgentClient(), toolClient = fakeToolClient()) {
@@ -31,7 +41,8 @@ describe('AgentEditor: reading', () => {
     expect(await screen.findByRole('heading', { name: 'Triage agent' })).toBeInTheDocument();
     expect(screen.getByText('Alex Owner')).toBeInTheDocument();
     expect(screen.getByText('Support')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Draft version 2' })).toBeInTheDocument();
+    expect(screen.getByTestId('status-chip')).toHaveTextContent('Draft v2 · not published');
+    expect(screen.getByText('Sorts incoming tickets · Project Support · Owner Alex Owner')).toBeInTheDocument();
     expect((screen.getByLabelText('Instructions') as HTMLTextAreaElement).value).toContain('Answer in French.');
     const history = screen.getByRole('table', { name: 'Versions of this agent' });
     expect(within(history).getAllByRole('row')).toHaveLength(3);
@@ -119,6 +130,7 @@ describe('AgentEditor: save and validate', () => {
     });
     const { agentClient } = mount(AUTHOR, fakeAgentClient(), tools);
     await screen.findByText('lookup_order v1');
+    openTab('Tools');
     const select = screen.getByLabelText('Add a tool');
     const names = within(select).getAllByRole('option').map((o) => o.textContent);
     expect(names).toContain('send_mail v4');
@@ -259,11 +271,12 @@ describe('AgentEditor: contract schemas', () => {
     const draft = { ...detail.versions[1], inputSchemaJson: IN, outputSchemaJson: OUT };
     mount(AUTHOR, fakeAgentClient({ getAgentDetail: vi.fn().mockResolvedValue({ ...detail, versions: [detail.versions[0], draft] }) }));
     const input = await screen.findByTestId('input-schema-editor');
+    openTab('Input and output');
     const output = screen.getByTestId('output-schema-editor');
     expect((within(input).getByLabelText('Name') as HTMLInputElement).value).toBe('document');
     expect((within(output).getByLabelText('Name') as HTMLInputElement).value).toBe('total');
-    expect(output).toHaveTextContent('submit_result');
-    expect(output).toHaveTextContent('counts toward this agent');
+    expect(output).toHaveTextContent('The fields the agent answers with');
+    expect(output).not.toHaveTextContent('submit_result');
     expect(within(output).getByRole('button', { name: 'Load example: Document Extractor' })).toBeInTheDocument();
     expect(within(output).getByRole('button', { name: 'Load example: Validator' })).toBeInTheDocument();
     expect(within(input).getByRole('button', { name: 'Load example: Document Extractor' })).toBeInTheDocument();
@@ -272,6 +285,7 @@ describe('AgentEditor: contract schemas', () => {
   it('saves schemas built from the form (and an empty schema as null)', async () => {
     const { agentClient } = mount(AUTHOR);
     const output = await screen.findByTestId('output-schema-editor');
+    openTab('Input and output');
     fireEvent.click(within(output).getByRole('button', { name: 'Load example: Document Extractor' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalledTimes(1));
@@ -282,20 +296,24 @@ describe('AgentEditor: contract schemas', () => {
     expect(schema.properties.lines.items.properties.amount).toEqual({ type: 'number' });
   });
 
-  it('loads the Validator example into the output editor; its enum is edited as JSON, with an explanation', async () => {
+  it('loads the Validator example into the output editor; its allowed values open in the field list, not as raw JSON', async () => {
     mount(AUTHOR);
     const output = await screen.findByTestId('output-schema-editor');
+    openTab('Input and output');
     fireEvent.click(within(output).getByRole('button', { name: 'Load example: Validator' }));
-    expect(within(output).getByTestId('output-schema-unsupported')).toHaveTextContent('enum');
-    expect((within(output).getByLabelText('Output schema as JSON') as HTMLTextAreaElement).value).toContain('"verdict"');
+    expect(within(output).queryByTestId('output-schema-unsupported')).toBeNull();
+    expect((within(output).getAllByLabelText('Name')[0] as HTMLInputElement).value).toBe('verdict');
+    expect((within(output).getByLabelText('Allowed value 2') as HTMLInputElement).value).toBe('review');
+    openTab('Advanced');
+    expect((screen.getByLabelText('Output schema as JSON') as HTMLTextAreaElement).value).toContain('"verdict"');
   });
 
   it('checks JSON syntax in the browser and sends nothing for a broken schema', async () => {
     const { agentClient } = mount(AUTHOR);
-    const input = await screen.findByTestId('input-schema-editor');
-    fireEvent.click(within(input).getByRole('button', { name: 'JSON' }));
-    fireEvent.change(within(input).getByLabelText('Input schema as JSON'), { target: { value: '{"type":"object",' } });
-    expect(within(input).getByTestId('input-schema-syntax')).toHaveTextContent(/Not valid JSON/);
+    await screen.findByTestId('input-schema-editor');
+    openTab('Advanced');
+    fireEvent.change(screen.getByLabelText('Input schema as JSON'), { target: { value: '{"type":"object",' } });
+    expect(screen.getByTestId('input-schema-json-syntax')).toHaveTextContent(/Not valid JSON/);
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(await screen.findByText(/Input schema: Not valid JSON/)).toBeInTheDocument();
     expect(agentClient.saveAgentDraft).not.toHaveBeenCalled();
@@ -309,6 +327,7 @@ describe('AgentEditor: contract schemas', () => {
     ];
     const { agentClient } = mount(AUTHOR, fakeAgentClient({ saveAgentDraft: vi.fn().mockRejectedValue(failure) }));
     const output = await screen.findByTestId('output-schema-editor');
+    openTab('Input and output');
     fireEvent.click(within(output).getByRole('button', { name: 'Load example: Validator' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(agentClient.saveAgentDraft).toHaveBeenCalled());
@@ -325,6 +344,7 @@ describe('AgentEditor: contract schemas', () => {
     failure.errors = [{ code: 'SCHEMA_INVALID', path: 'OutputSchemaJson.type', message: 'Bad.' }];
     mount(AUTHOR, fakeAgentClient({ saveAgentDraft: vi.fn().mockRejectedValue(failure) }));
     const output = await screen.findByTestId('output-schema-editor');
+    openTab('Input and output');
     fireEvent.click(within(output).getByRole('button', { name: 'Load example: Document Extractor' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await screen.findByTestId('output-schema-server-errors');
@@ -345,6 +365,7 @@ describe('AgentEditor: contract schemas', () => {
     expect(within(detailInput).getByLabelText('Name')).toBeDisabled();
     expect(within(detailInput).queryByRole('button', { name: 'Add a field' })).toBeNull();
     expect(within(contract).queryByRole('button', { name: /Load example/ })).toBeNull();
+    openTab('Input and output');
     const working = screen.getByTestId('input-schema-editor');
     expect(within(working).queryByRole('button', { name: 'Add a field' })).toBeNull();
   });

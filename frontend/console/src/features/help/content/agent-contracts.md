@@ -6,12 +6,12 @@ A contract is optional. An agent without one works exactly as before: it takes t
 
 ## Input schema and output schema
 
-Each agent version can declare two [JSON Schemas](/help/agent-hub#edit-an-agent), both set in the Agent Hub on the agent editor under **Contract**:
+Each agent version can declare two [JSON Schemas](/help/agent-hub#edit-an-agent), both set in the Agent Hub on the agent editor, under **Input and output**:
 
 - **Input schema**: the fields a workflow step supplies to the agent. Its top level must be an object.
 - **Output schema**: the shape of the agent's **result**.
 
-Each editor has a **Form** view (a list of fields: name, type, required, description, with one level of nesting for an object or a list of objects) and a **JSON** view. The form is for the common case. When a schema uses something the form cannot show (an enum, a reference, deeper nesting) the editor says so and keeps you on the JSON view; nothing is dropped. **Load example** fills in a starting point: a Document Extractor (invoice fields: vendor, invoiceNumber, poNumber, currency, lines, subtotal, tax, total) or a Validator (a verdict with findings). They are templates to edit, not built-in agents.
+Each one is a **field list**: one row per field with its name, type, required and description. **More options** on a row holds allowed values, a pattern, shortest and longest length, smallest and largest value, "may be empty", and "refuse fields that are not listed". An object, or a list of objects, can hold fields of its own, to any depth. Keywords the list does not edit (for example a format, a minimum item count, a reference to a shared definition, or a rule that one of several fields is needed) are kept exactly as written and named under the field, so opening a schema and saving it again changes nothing. The same schema is also available as JSON text under **Advanced**; editing either one updates the other. Only a schema whose top level is not an object schema opens as JSON, with a plain explanation. **Load example** fills in a starting point: a Document Extractor (invoice fields: vendor, invoiceNumber, poNumber, currency, lines, subtotal, tax, total) or a Validator (a verdict with findings). They are templates to edit, not built-in agents.
 
 Schemas are checked for JSON syntax as you type. When you save, the server checks them as JSON Schema and refuses one it cannot enforce. The problem is shown under that schema with its path, for example `$.properties.total.type`. A schema must not contain secrets; one that looks like it does is refused.
 

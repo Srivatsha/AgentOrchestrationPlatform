@@ -18,14 +18,19 @@
  * timeline. The divider can be dragged or moved with the arrow keys, the timeline can be collapsed, and the panes stack on
  * narrow screens. The selected step is held in the URL (`?step=`) and links graph and timeline both ways; a "Step details"
  * button (or selecting a node) opens a drawer that walks the run's steps with Previous and Next.
+ * Updated 2026-11-20 (build-console-polish part 2a): the page is a detail page on the shared DetailPageLayout: breadcrumb "Runs / workflow name"
+ * (the Runs step returns to the list the person came from), a white header (workflow name, a status chip from the run status badge mapping,
+ * a one-line subtitle of start, duration, project and trigger, Step details / Cancel run / Run again top right), and a two-column Details card
+ * at the top of the timeline pane (run id, version, project, trigger, times, the run this re-ran), so the graph keeps its width. The facts that used to head that pane are its rows.
+ * The failure, waiting and cancellation notices sit in the layout's notice strip. The graph, drawer and timeline are unchanged. Display only.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { RunStatusBadge } from '@/shared/ui/StatusBadge';
+import { RUN_STATUS_BADGES } from '@/shared/ui/StatusBadgeRegistry';
 import { RunNodeSteps } from './RunNodeSteps';
 import { HitlWaitingBanner } from '@/features/approvals/HitlWaitingBanner';
 import { assigneeFromRule, assigneeLabel } from '@/features/approvals/approvalFormat';
-import { Button, PageHeader, Toolbar } from '@/shared/ui';
+import { Button, DetailPageLayout, DetailsCard, type DetailFact } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
@@ -278,49 +283,112 @@ export function RunDetailPage() {
     }
   }
 
-  return (
-    <div className="flex flex-col gap-4">
-      <Link to={backTo} className="text-sm text-accent hover:underline">
-        Back to runs
-      </Link>
+  const badge = RUN_STATUS_BADGES[status];
+  const durationText = durationMs !== null && Number.isFinite(durationMs) ? formatDuration(durationMs) : null;
+  const subtitle = [
+    startedAt ? `Started ${when(startedAt)}` : null,
+    durationText ? `${isFinal ? 'took' : 'running for'} ${durationText}` : null,
+    run.projectName,
+    run.trigger,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const facts: DetailFact[] = [
+    { label: 'Run ID', value: run.runId, mono: true, wide: true },
+    { label: 'Workflow version', value: run.workflowVersionNumber !== null ? `v${run.workflowVersionNumber}` : '—' },
+    { label: 'Project', value: run.projectName ?? '—' },
+    { label: 'Trigger', value: run.trigger ?? '—' },
+    { label: 'Started', value: when(startedAt) },
+    { label: 'Completed', value: when(completedAt) },
+    { label: isFinal ? 'Took' : 'Running for', value: durationText ?? '—' },
+    ...(run.rerunOfRunId
+      ? [
+          {
+            label: 'Run again of',
+            value: (
+              <Link to={`/runs/${run.rerunOfRunId}`} state={{ from: backTo }} className="font-mono text-xs text-accent hover:underline">
+                {run.rerunOfRunId}
+              </Link>
+            ),
+          },
+        ]
+      : []),
+  ];
 
-      <PageHeader
-        help="runs"
-        className="mb-0"
-        title={
-          <>
-            {title}
-            {run.workflowVersionNumber !== null && <span className="ml-2 text-base font-normal text-ink-soft">v{run.workflowVersionNumber}</span>}
-          </>
-        }
-        subtitle={<span className="font-mono text-xs text-ink-muted">{run.runId}</span>}
-        actions={
-          <>
-            <RunStatusBadge status={status} />
-            {cancellationRequested && !timeline?.isTerminal && (
-              <span className="rounded-sm bg-warning-tint px-2 py-0.5 text-xs font-medium text-warning" role="status" data-testid="cancellation-requested">
-                Cancellation requested
-              </span>
+  const dialogs = (
+    <>
+      {dialog === 'cancel' && (
+        <Dialog title="Cancel this run?" onClose={closeDialog}>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-ink">
+              The step now running finishes, then cleanup runs and the run ends as Cancelled. Until then the run keeps its current status and shows
+              &ldquo;Cancellation requested&rdquo;. This cannot be undone.
+            </p>
+            <div>
+              <label className="field-label" htmlFor="cancel-reason">
+                Reason (optional)
+              </label>
+              <textarea
+                id="cancel-reason"
+                className="field-input"
+                rows={3}
+                maxLength={MAX_REASON_LENGTH}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </div>
+            {actionError && (
+              <p className="text-sm text-danger" role="alert" data-testid="action-error">
+                {actionError}
+              </p>
             )}
-            <Toolbar label="Run actions">
-                <Button variant="secondary" onClick={openDetails} aria-expanded={drawerOpen} data-testid="run-step-details">
-                  Step details
-                </Button>
-                {showCancel && (
-                  <Button variant="danger-text" className="border border-danger" onClick={() => setDialog('cancel')} data-testid="run-cancel">
-                    Cancel run
-                  </Button>
-                )}
-                {showRerun && (
-                  <Button variant="primary" onClick={() => setDialog('rerun')} data-testid="run-again">
-                    Run again
-                  </Button>
-                )}
-            </Toolbar>
-          </>
-        }
-      />
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-secondary" onClick={closeDialog}>
+                Keep running
+              </button>
+              <button type="button" className="btn-danger" disabled={busy} onClick={() => void confirmCancel()} data-testid="confirm-cancel">
+                {busy ? 'Requesting…' : 'Cancel run'}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
 
+      {dialog === 'rerun' && (
+        <Dialog title="Run again?" onClose={closeDialog}>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-ink" data-testid="rerun-copy">
+              This starts a <span className="font-semibold">new</span> run with this run&apos;s input, using the version{' '}
+              <span className="font-semibold">currently promoted to {RUN_ENVIRONMENT}</span>
+              {run.workflowVersionNumber !== null ? ` (this run used v${run.workflowVersionNumber}, which may no longer be the promoted one)` : ''}. This run is not
+              changed.
+            </p>
+            {actionError && (
+              <p className="text-sm text-danger" role="alert" data-testid="action-error">
+                {actionError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-secondary" onClick={closeDialog}>
+                Close
+              </button>
+              <button type="button" className="btn-primary" disabled={busy} onClick={() => void confirmRerun()} data-testid="confirm-rerun">
+                {busy ? 'Starting…' : 'Run again'}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+
+  const notices = (
+    <>
+      {cancellationRequested && !timeline?.isTerminal && (
+        <span className="w-fit rounded-sm bg-warning-tint px-2 py-0.5 text-xs font-medium text-warning" role="status" data-testid="cancellation-requested">
+          Cancellation requested
+        </span>
+      )}
       {timeline?.isTerminal && timeline.outcome && timeline.outcome !== 'Succeeded' && (
         <p className="rounded-md border border-danger bg-danger-tint px-3 py-2 text-sm text-ink" role="alert" data-testid="run-failure-reason">
           {timeline.outcome === 'Cancelled' ? 'This run was cancelled.' : 'This run failed.'} {timeline.outcomeSummary ?? 'No reason was recorded.'}
@@ -346,8 +414,39 @@ export function RunDetailPage() {
           Waiting on a timer until {when(timeline.waitingUntilUtc)}.
         </p>
       )}
+    </>
+  );
 
-      <div className="flex min-h-[28rem] flex-col gap-3 lg:h-[calc(100vh-20rem)] lg:flex-row lg:gap-0" data-testid="run-split">
+  return (
+    <DetailPageLayout
+      crumbs={[{ label: 'Runs', to: backTo }]}
+      current={title}
+      title={title}
+      chip={{ label: badge.label, tone: badge.tone === 'accent' ? 'info' : badge.tone }}
+      subtitle={subtitle || undefined}
+      subtitleTitle={subtitle}
+      actionsLabel="Run actions"
+      actions={
+        <>
+          <Button variant="secondary" onClick={openDetails} aria-expanded={drawerOpen} data-testid="run-step-details">
+            Step details
+          </Button>
+          {showCancel && (
+            <Button variant="danger-text" className="border border-danger" onClick={() => setDialog('cancel')} data-testid="run-cancel">
+              Cancel run
+            </Button>
+          )}
+          {showRerun && (
+            <Button variant="primary" onClick={() => setDialog('rerun')} data-testid="run-again">
+              Run again
+            </Button>
+          )}
+        </>
+      }
+      notices={notices}
+      overlays={dialogs}
+    >
+      <div className="flex min-h-[28rem] flex-col gap-3 lg:h-[calc(100vh-21rem)] lg:flex-row lg:gap-0" data-testid="run-split">
         <section aria-label="Workflow graph" className="relative flex min-h-[24rem] min-w-0 flex-1 overflow-hidden rounded-md border border-border bg-bg" data-testid="run-graph-section">
           <RunGraphPane
             state={graphState}
@@ -412,33 +511,9 @@ export function RunDetailPage() {
                 Collapse timeline <IconChevronRight size={14} />
               </Button>
             </div>
-            <dl className="grid grid-cols-[auto,1fr] gap-x-6 gap-y-1 text-sm">
-              <dt className="text-ink-soft">Workflow</dt>
-              <dd className="text-ink">{run.workflowName ?? (run.workflowDeleted ? 'Deleted workflow' : '—')}</dd>
-              <dt className="text-ink-soft">Version</dt>
-              <dd className="text-ink">{run.workflowVersionNumber !== null ? `v${run.workflowVersionNumber}` : '—'}</dd>
-              <dt className="text-ink-soft">Project</dt>
-              <dd className="text-ink">{run.projectName ?? '—'}</dd>
-              <dt className="text-ink-soft">Trigger</dt>
-              <dd className="text-ink">{run.trigger ?? '—'}</dd>
-              <dt className="text-ink-soft">Started</dt>
-              <dd className="text-ink">{when(startedAt)}</dd>
-              <dt className="text-ink-soft">Completed</dt>
-              <dd className="text-ink">{when(completedAt)}</dd>
-              <dt className="text-ink-soft">{isFinal ? 'Took' : 'Running for'}</dt>
-              <dd className="text-ink">{durationMs !== null && Number.isFinite(durationMs) ? formatDuration(durationMs) : '—'}</dd>
-              {run.rerunOfRunId && (
-                <>
-                  <dt className="text-ink-soft">Run again of</dt>
-                  <dd>
-                    <Link to={`/runs/${run.rerunOfRunId}`} state={{ from: backTo }} className="font-mono text-xs text-accent hover:underline">
-                      {run.rerunOfRunId}
-                    </Link>
-                  </dd>
-                </>
-              )}
-            </dl>
-
+            <div className="flex-none">
+              <DetailsCard facts={facts} columns={2} />
+            </div>
             {(timeline?.inputPayloadJson ?? run.inputPayloadJson) && (
               <div>
                 <h2 className="mb-1 text-sm font-medium uppercase tracking-wide text-ink-soft">Input</h2>
@@ -504,69 +579,6 @@ export function RunDetailPage() {
           </section>
         )}
       </div>
-
-      {dialog === 'cancel' && (
-        <Dialog title="Cancel this run?" onClose={closeDialog}>
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-ink">
-              The step now running finishes, then cleanup runs and the run ends as Cancelled. Until then the run keeps its current status and shows
-              &ldquo;Cancellation requested&rdquo;. This cannot be undone.
-            </p>
-            <div>
-              <label className="field-label" htmlFor="cancel-reason">
-                Reason (optional)
-              </label>
-              <textarea
-                id="cancel-reason"
-                className="field-input"
-                rows={3}
-                maxLength={MAX_REASON_LENGTH}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </div>
-            {actionError && (
-              <p className="text-sm text-danger" role="alert" data-testid="action-error">
-                {actionError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={closeDialog}>
-                Keep running
-              </button>
-              <button type="button" className="btn-danger" disabled={busy} onClick={() => void confirmCancel()} data-testid="confirm-cancel">
-                {busy ? 'Requesting…' : 'Cancel run'}
-              </button>
-            </div>
-          </div>
-        </Dialog>
-      )}
-
-      {dialog === 'rerun' && (
-        <Dialog title="Run again?" onClose={closeDialog}>
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-ink" data-testid="rerun-copy">
-              This starts a <span className="font-semibold">new</span> run with this run&apos;s input, using the version{' '}
-              <span className="font-semibold">currently promoted to {RUN_ENVIRONMENT}</span>
-              {run.workflowVersionNumber !== null ? ` (this run used v${run.workflowVersionNumber}, which may no longer be the promoted one)` : ''}. This run is not
-              changed.
-            </p>
-            {actionError && (
-              <p className="text-sm text-danger" role="alert" data-testid="action-error">
-                {actionError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={closeDialog}>
-                Close
-              </button>
-              <button type="button" className="btn-primary" disabled={busy} onClick={() => void confirmRerun()} data-testid="confirm-rerun">
-                {busy ? 'Starting…' : 'Run again'}
-              </button>
-            </div>
-          </div>
-        </Dialog>
-      )}
-    </div>
+    </DetailPageLayout>
   );
 }

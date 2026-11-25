@@ -89,6 +89,7 @@ describe('ToolEditor: operation picker', () => {
 
   it('hints the pinned settings from x-operationConfigSchema and inserts a template on request', async () => {
     mountEditor({ version: toolVersion({ operationConfigJson: '{}' }) });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
     const hint = await screen.findByTestId('config-hint');
     expect(within(hint).getByText(/required: method, url/)).toBeInTheDocument();
     fireEvent.click(within(hint).getByRole('button', { name: 'Insert settings template' }));

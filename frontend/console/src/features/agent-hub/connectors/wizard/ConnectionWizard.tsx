@@ -10,11 +10,15 @@
  * Part B (SQL Server): the type's adapter (`typeAdapters.ts`) maps the Details values to the save body (`relational`), the first save
  * carries the details only (a Draft with a placeholder that cannot be submitted), and the save after Discover also carries
  * `discovery` (the job and the ticked keys). Editing Details after a discovery clears it, since its ticks belonged to the old details.
+ * Updated 2026-11-20 (polish part 2b): `resumeId` reopens a saved Draft at the Discover step with its stored name, credential and type details
+ * (relational and mailbox from their details routes, REST from the revision), so Edit / Continue setup and "Discover tables and views" need no new route.
+ * Updated 2026-11-20 (build-console-polish): the steps keep their order and names; the step buttons use the shared disabled look,
+ * the body sits on a raised card, and Back / Next live in the sticky action bar with "Step N of 5" beside them. No logic changed.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
-import { Alert, Button } from '@/shared/ui';
+import { Alert, Button, StickyActionBar } from '@/shared/ui';
 import { HubLoadNotice } from '../../HubParts';
 import { useHubLoad } from '../../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from '../connectorDisplay';
@@ -24,7 +28,8 @@ import type { RelationalDiscoverState } from './RelationalTablesPanel';
 import { ReviewStep } from './ReviewStep';
 import { TestStep } from './TestStep';
 import { TypeStep } from './TypeStep';
-import { DEFAULT_AUTH, WIZARD_STEPS, initialValues, keepManifestOperations, toSaveInput, validateDetails, validateOperations, type AuthChoice, type ChosenOperation, type DetailsValues, type WizardStepId } from './wizardModel';
+import { adapterFor } from './typeAdapters';
+import { DEFAULT_AUTH, WIZARD_STEPS, hasRealReadableItem, initialValues, manifestOperationRows, keepManifestOperations, toSaveInput, validateDetails, validateOperations, type AuthChoice, type ChosenOperation, type DetailsValues, type WizardStepId } from './wizardModel';
 
 /** What the wizard knows about the saved Draft. */
 interface Saved {
@@ -44,8 +49,10 @@ interface Saved {
  * 4. Review saves the final choices and either stops (Save draft) or submits for approval.
  * 5. A visited step can be reopened from the list; steps not reached yet cannot.
  */
-export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClose(): void; onOpenConnection(connectionId: string): void; pollMs?: number }) {
-  const { connectionWizardClient } = useClients();
+export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId = null }: { onClose(): void; onOpenConnection(connectionId: string): void; pollMs?: number; resumeId?: string | null }) {
+  const { connectionWizardClient, connectionsClient, intakeClient, connectorDefinitionsClient } = useClients();
+  const [existingItems, setExistingItems] = useState(false);
+  const [resumed, setResumed] = useState(resumeId === null);
   const types = useHubLoad(() => connectionWizardClient.listTypes(), [connectionWizardClient]);
   const [step, setStep] = useState<WizardStepId>('type');
   const [reached, setReached] = useState(0);
@@ -69,6 +76,49 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
   useEffect(() => {
     setReached((r) => Math.max(r, index));
   }, [index]);
+
+  // Resume: once the type cards are loaded, reopen the saved Draft of `resumeId` at the Discover step with its stored choices.
+  const typeCards = types.state.status === 'ready' ? types.state.data : null;
+  useEffect(() => {
+    if (!resumeId || resumed || !typeCards) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const detail = await connectionsClient.getConnection(resumeId);
+        const draft = detail.revisions.find((r) => r.status === 'Draft');
+        const found = typeCards.find((t) => t.typeKey === detail.connection.typeKey);
+        if (!draft || !found) throw new Error('no draft');
+        const adapter = adapterFor(found);
+        const base: DetailsValues = { ...initialValues(found.formSchema?.fields ?? []), name: detail.connection.name, description: detail.connection.description, scope: draft.credentialScopeName ?? '' };
+        let more: DetailsValues;
+        if (!adapter) more = { baseUrl: draft.baseUrl };
+        else if (found.engine === 'Relational') more = adapter.fromDetails(await connectionWizardClient.getRelationalDetails(resumeId, draft.revisionId));
+        else more = adapter.fromDetails(await intakeClient.getMailboxDetails(resumeId, draft.revisionId));
+        let real = false;
+        if (found.engine === 'Relational') {
+          const def = await connectorDefinitionsClient.getDefinition(detail.connection.definitionId);
+          const newest = def.versions[0];
+          if (newest) real = hasRealReadableItem(manifestOperationRows((await connectorDefinitionsClient.getVersion(newest.definitionVersionId)).manifestJson).map((r) => r.key));
+        }
+        if (cancelled) return;
+        setCard(found);
+        setValues({ ...base, ...more });
+        setSaved({ connectionId: resumeId, revisionId: draft.revisionId });
+        setExistingItems(real);
+        setReached(WIZARD_STEPS.length - 1);
+        setStep('discover');
+        setResumed(true);
+      } catch (e) {
+        if (!cancelled) {
+          setFailure(describeFrameworkFailure(e, 'reopen this draft'));
+          setResumed(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [resumeId, resumed, typeCards, connectionsClient, connectionWizardClient, intakeClient, connectorDefinitionsClient]);
 
   /** Chooses an available type. */
   function choose(c: ConnectionTypeCard) {
@@ -151,9 +201,9 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
   }
 
   return (
-    <section aria-label="Add connection" className="flex flex-col gap-4" data-testid="connection-wizard">
+    <section aria-label={resumeId ? 'Continue setup' : 'Add connection'} className="flex flex-col gap-4" data-testid="connection-wizard">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-xl font-semibold text-ink">Add connection</h2>
+        <h2 className="font-display text-xl font-semibold text-ink">{resumeId ? 'Continue setup' : 'Add connection'}</h2>
         <Button variant="ghost" size="sm" onClick={onClose}>
           Cancel
         </Button>
@@ -168,7 +218,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
                 aria-current={step === s.id ? 'step' : undefined}
                 disabled={!visited}
                 onClick={() => setStep(s.id)}
-                className={`rounded-md border px-3 py-1 text-sm ${step === s.id ? 'border-accent bg-accent-tint font-medium text-ink' : 'border-line bg-surface text-ink-soft'} disabled:opacity-50`}
+                className={`rounded-md border px-3 py-1 text-sm ${step === s.id ? 'border-accent bg-accent-tint font-semibold text-ink' : 'border-control-border bg-surface text-ink-soft'} disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink`}
               >
                 {`${i + 1}. ${s.label}`}
               </button>
@@ -178,8 +228,9 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
       </ol>
       <HubLoadNotice loading={types.state.status === 'loading'} error={types.state.status === 'error' ? types.state.error : null} noun="the connection types" onRetry={types.reload} />
       {failure && <FailureAlert failure={failure} />}
-      {types.state.status === 'ready' && (
-        <div className="rounded-md border border-line bg-surface p-4">
+      {types.state.status === 'ready' && !resumed && <p className="text-sm text-ink-soft">Loading the draft...</p>}
+      {types.state.status === 'ready' && resumed && (
+        <div className="rounded-lg border border-line bg-surface p-4 shadow-sm">
           {step === 'type' && <TypeStep cards={types.state.data} chosen={card?.typeKey ?? null} locked={saved !== null} onChoose={choose} />}
           {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={changeValues} onAuth={setAuth} />}
           {step === 'test' && card && saved && <TestStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} pollMs={pollMs} />}
@@ -196,6 +247,8 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
               tables={tables}
               busy={busy}
               outcome={outcome}
+              existingItems={existingItems}
+              onDiscover={() => setStep('discover')}
               onSave={() => void finish(false)}
               onSubmit={() => void finish(true)}
               onOpen={() => saved && onOpenConnection(saved.connectionId)}
@@ -207,7 +260,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
         <Alert tone="info">A draft of this connection is saved. It is not usable until you submit it and a second person approves it.</Alert>
       )}
       {outcome !== 'submitted' && (
-        <div className="flex items-center gap-2">
+        <StickyActionBar label="Wizard navigation" note={`Step ${index + 1} of ${WIZARD_STEPS.length}: ${WIZARD_STEPS[index].label}`}>
           <Button disabled={index === 0 || busy} onClick={back}>
             Back
           </Button>
@@ -216,7 +269,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs }: { onClos
               {step === 'details' ? (busy ? 'Saving...' : 'Save and continue') : 'Next'}
             </Button>
           )}
-        </div>
+        </StickyActionBar>
       )}
     </section>
   );

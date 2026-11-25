@@ -60,6 +60,19 @@ describe('HttpAgentCatalogClient (Agent Hub)', () => {
     expect(Object.keys(JSON.parse(init(spy).body as string)).sort()).toEqual(['maxContextTokens', 'maxIterations', 'maxToolCallsPerNode', 'maxToolCallsPerResponse', 'modelAlias', 'systemInstructions', 'toolVersionIds']);
   });
 
+  it('renames with a PATCH whose body is exactly name and description, and surfaces 400, 404 and 409 as ApiErrors', async () => {
+    let spy = stubFetch(200, { agent: { agentId: 'a-1', name: 'New' }, versions: [] });
+    const detail = await new HttpAgentCatalogClient().renameAgent('a-1', { name: 'New', description: '' });
+    expect(spy.mock.calls[0][0]).toBe('/api/v1/agents/a-1');
+    expect(init(spy).method).toBe('PATCH');
+    expect(JSON.parse(init(spy).body as string)).toEqual({ name: 'New', description: '' });
+    expect(detail.agent.name).toBe('New');
+    for (const status of [400, 404, 409]) {
+      stubFetch(status, { title: 'refused' });
+      await expect(new HttpAgentCatalogClient().renameAgent('a-1', { name: 'x', description: '' })).rejects.toMatchObject({ status });
+    }
+  });
+
   it('creates, archives and reads usage on the right routes', async () => {
     let spy = stubFetch(201, { agentId: 'a' });
     await new HttpAgentCatalogClient().createAgent({ projectId: null, name: 'n', description: null });

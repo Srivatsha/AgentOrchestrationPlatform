@@ -35,6 +35,10 @@
  * Updated 2026-11-15 (build-console-nav-consolidation): the project list starts with a "Shared" entry (`/projects/shared`, tenant-wide assets and queues),
  * and a project's Queues tab is a link to Runs > Queues filtered to that project instead of an embedded copy of the page.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
+ * Updated 2026-11-20 (build-console-polish part 2a): an open project is a detail page on the shared DetailPageLayout: breadcrumb "Projects / name",
+ * a white header (name, an Active chip, the description as the subtitle, the project selector, New project, Edit and Archive project top right
+ * with their permission gating and confirms unchanged), the section tabs as underline tabs attached to the header, and a Details card (project
+ * id, status, created). The project list ("All projects") keeps the page header and table. Presentational only.
  */
 import { useState } from 'react';
 import { Pager, usePaging } from '@/shared/ui/Pager';
@@ -43,7 +47,7 @@ import { useProjects } from '@/shared/hooks/useProjects';
 import { useProjectMetrics } from './hooks/useProjectMetrics';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
-import { Button, EmptyState, PageHeader, ReadOnlyNote, Tabs, Toolbar, buttonClass } from '@/shared/ui';
+import { Button, DetailPageLayout, DetailsCard, type DetailFact, EmptyState, PageHeader, ReadOnlyNote, Toolbar, buttonClass } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { StatTile } from '@/features/dashboard/StatTile';
@@ -220,178 +224,8 @@ export function ProjectsPage() {
 
   const selectedProject = active.find((p) => p.projectId === selectedProjectId) ?? null;
 
-  return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        help="projects"
-        title="Projects"
-        subtitle="Group workflows, queues, and assets under a project."
-        className="mb-0"
-        actions={
-          <>
-            <ProjectDropdown value={selectedProjectId} onChange={(id) => navigate(id ? `/projects/${id}` : '/projects')} />
-            {canCreate && (
-              <Toolbar label="Project actions">
-                <Button variant="primary" onClick={() => setShowCreate(true)}>
-                  <IconPlus size={16} />
-                  New project
-                </Button>
-              </Toolbar>
-            )}
-          </>
-        }
-      />
-
-      {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
-
-      {isLoading && <p className="text-sm text-ink-soft">Loading projects…</p>}
-      {error && (
-        <p className="text-sm text-danger" role="alert">
-          {error.message}
-        </p>
-      )}
-
-      {!isLoading && !error && active.length === 0 && (
-        <EmptyState
-          icon={<IconProjects size={28} />}
-          title="No projects to show"
-          description="You see only the projects you are a member of. If you expected one, ask an Admin or the project's owner to add you. Or create one to start grouping work."
-        />
-      )}
-
-      {!isLoading && !error && selectedProjectId && !selectedProject && (
-        <p className="text-sm text-ink-soft" role="status">
-          That project was not found, or it has been archived. Choose another from the dropdown above.
-        </p>
-      )}
-
-      {!isLoading && !error && !selectedProjectId && (
-        <div className="overflow-hidden rounded-md border border-line bg-surface">
-          <table className="data-table">
-            <caption className="sr-only">All projects</caption>
-            <thead>
-              <tr>
-                <th scope="col">Project</th>
-                <th scope="col">Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              {/* "Shared" is not a project: it is the home of tenant-wide assets and queues, so it sits first and is marked as such. */}
-              <tr>
-                <td>
-                  <Link to={SHARED_PROJECTS_PATH} className="font-medium text-accent hover:underline focus-visible:underline">
-                    Shared
-                  </Link>
-                </td>
-                <td className="text-ink-soft">Assets and queues that belong to the whole tenant, not to one project.</td>
-              </tr>
-              {paging.slice(active).map((p) => (
-                <tr key={p.projectId}>
-                  <td>
-                    <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline focus-visible:underline">
-                      {p.name}
-                    </Link>
-                  </td>
-                  <td className="text-ink-soft">{p.description ?? ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <Pager paging={paging} label="Projects pages" className="border-t border-line px-3" />
-        </div>
-      )}
-
-      {!selectedProjectId && canRestore && (
-        <div>
-          <Button size="sm" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>
-            <IconArchive size={14} />
-            {showArchived ? 'Hide archived' : 'Show archived'}
-          </Button>
-        </div>
-      )}
-      {!selectedProjectId && canRestore && showArchived && <ArchivedProjectsPanel onRestored={refresh} />}
-
-      {selectedProject && (
-        <>
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-display text-lg font-semibold text-ink">{selectedProject.name}</h2>
-              {selectedProject.description && <p className="text-sm text-ink-soft">{selectedProject.description}</p>}
-            </div>
-            {(canEdit || canArchive) && (
-              <Toolbar label="Selected project actions">
-                {canEdit && (
-                  <Button size="sm" onClick={openEdit}>
-                    <IconEdit size={14} />
-                    Edit
-                  </Button>
-                )}
-                {canArchive && (
-                  <Button variant="danger-text" onClick={() => setConfirmArchive(true)} disabled={archiving}>
-                    <IconArchive size={14} />
-                    {archiving ? 'Archiving…' : 'Archive project'}
-                  </Button>
-                )}
-              </Toolbar>
-            )}
-          </div>
-
-          {archiveError && (
-            <p className="text-sm text-danger" role="alert">
-              {archiveError}
-            </p>
-          )}
-
-          {metricsLoading && <p className="text-sm text-ink-soft">Loading metrics…</p>}
-          {metrics && (
-            <section aria-label="Project metrics" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <StatTile label="Workflows" value={metrics.workflowCount} icon={<IconStudio size={18} />} />
-              <StatTile
-                label="Run success rate"
-                value={metrics.runs.successRatePercent !== null ? `${metrics.runs.successRatePercent.toFixed(0)}%` : '—'}
-                sub={`${metrics.runs.completed} succeeded · ${metrics.runs.failed} failed`}
-                icon={<IconActivity size={18} />}
-                tone={metrics.runs.successRatePercent === null ? 'default' : metrics.runs.successRatePercent >= 90 ? 'success' : 'warning'}
-              />
-              <StatTile label="Assets" value={metrics.assetCount} icon={<IconAssets size={18} />} />
-              <StatTile
-                label="Queue items"
-                value={metrics.queueItems.newCount + metrics.queueItems.inProgressCount}
-                sub={`${metrics.queueItems.successfulCount} done · ${metrics.queueItems.failedCount} failed · ${metrics.queueItems.abandonedCount} abandoned`}
-                icon={<IconQueues size={18} />}
-                tone={metrics.queueItems.failedCount > 0 ? 'warning' : 'default'}
-              />
-            </section>
-          )}
-
-          <Tabs
-            label="Project sections"
-            tabs={visibleTabs.map((t) => ({ id: t.key, label: t.label }))}
-            value={activeTab}
-            onChange={(id) => setActiveTab(id as TabKey)}
-          />
-
-          {activeTab === 'workflows' && <ProjectWorkflowsTab projectId={selectedProject.projectId} />}
-          {activeTab === 'assets' && <AssetsPage projectId={selectedProject.projectId} />}
-          {activeTab === 'queues' && (
-            <EmptyState
-              icon={<IconQueues size={28} />}
-              title="This project's queues live in Runs"
-              description="Queues are managed on the Runs page. Open its Queues tab, filtered to this project."
-              action={
-                <Link to={queuesTabLink(selectedProject.projectId)} className={buttonClass('primary', 'sm')}>
-                  Open project queues
-                </Link>
-              }
-            />
-          )}
-          {activeTab === 'runs' && <RunListPage projectId={selectedProject.projectId} />}
-          {activeTab === 'members' && <ProjectMembersTab projectId={selectedProject.projectId} />}
-          {activeTab === 'ai-keys' && <ProjectAiKeysTab projectId={selectedProject.projectId} />}
-          {activeTab === 'usage' && <ProjectUsageTab projectId={selectedProject.projectId} />}
-        </>
-      )}
-
+  const dialogs = (
+    <>
       {confirmArchive && selectedProject && (
         <ConfirmDialog
           title="Archive project"
@@ -483,6 +317,197 @@ export function ProjectsPage() {
           </div>
         </Dialog>
       )}
+    </>
+  );
+
+  if (selectedProject) {
+    const facts: DetailFact[] = [
+      { label: 'Project ID', value: selectedProject.projectId, mono: true },
+      { label: 'Status', value: 'Active' },
+      { label: 'Created', value: selectedProject.createdAt && !Number.isNaN(new Date(selectedProject.createdAt).getTime()) ? new Date(selectedProject.createdAt).toLocaleDateString() : '—' },
+    ];
+    return (
+      <DetailPageLayout
+        crumbs={[{ label: 'Projects', to: '/projects' }]}
+        current={selectedProject.name}
+        title={selectedProject.name}
+        chip={{ label: 'Active', tone: 'success' }}
+        subtitle={selectedProject.description ?? 'No description'}
+        subtitleTitle={selectedProject.description ?? undefined}
+        actionsLabel="Selected project actions"
+        actions={
+          <>
+            <ProjectDropdown value={selectedProjectId} onChange={(id) => navigate(id ? `/projects/${id}` : '/projects')} />
+            {canCreate && (
+              <Button onClick={() => setShowCreate(true)}>
+                <IconPlus size={16} />
+                New project
+              </Button>
+            )}
+            {canEdit && (
+              <Button onClick={openEdit}>
+                <IconEdit size={14} />
+                Edit
+              </Button>
+            )}
+            {canArchive && (
+              <Button variant="danger-text" onClick={() => setConfirmArchive(true)} disabled={archiving}>
+                <IconArchive size={14} />
+                {archiving ? 'Archiving…' : 'Archive project'}
+              </Button>
+            )}
+          </>
+        }
+        tabs={{ label: 'Project sections', tabs: visibleTabs.map((t) => ({ id: t.key, label: t.label })), value: activeTab, onChange: (id) => setActiveTab(id as TabKey) }}
+        notices={
+          <>
+            {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
+            {archiveError && (
+              <p className="text-sm text-danger" role="alert">
+                {archiveError}
+              </p>
+            )}
+          </>
+        }
+        details={<DetailsCard facts={facts} />}
+        overlays={dialogs}
+      >
+      {metricsLoading && <p className="text-sm text-ink-soft">Loading metrics…</p>}
+      {metrics && (
+        <section aria-label="Project metrics" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <StatTile label="Workflows" value={metrics.workflowCount} icon={<IconStudio size={18} />} />
+          <StatTile
+            label="Run success rate"
+            value={metrics.runs.successRatePercent !== null ? `${metrics.runs.successRatePercent.toFixed(0)}%` : '—'}
+            sub={`${metrics.runs.completed} succeeded · ${metrics.runs.failed} failed`}
+            icon={<IconActivity size={18} />}
+            tone={metrics.runs.successRatePercent === null ? 'default' : metrics.runs.successRatePercent >= 90 ? 'success' : 'warning'}
+          />
+          <StatTile label="Assets" value={metrics.assetCount} icon={<IconAssets size={18} />} />
+          <StatTile
+            label="Queue items"
+            value={metrics.queueItems.newCount + metrics.queueItems.inProgressCount}
+            sub={`${metrics.queueItems.successfulCount} done · ${metrics.queueItems.failedCount} failed · ${metrics.queueItems.abandonedCount} abandoned`}
+            icon={<IconQueues size={18} />}
+            tone={metrics.queueItems.failedCount > 0 ? 'warning' : 'default'}
+          />
+        </section>
+      )}
+
+      {activeTab === 'workflows' && <ProjectWorkflowsTab projectId={selectedProject.projectId} />}
+      {activeTab === 'assets' && <AssetsPage projectId={selectedProject.projectId} />}
+      {activeTab === 'queues' && (
+        <EmptyState
+          icon={<IconQueues size={28} />}
+          title="This project's queues live in Runs"
+          description="Queues are managed on the Runs page. Open its Queues tab, filtered to this project."
+          action={
+            <Link to={queuesTabLink(selectedProject.projectId)} className={buttonClass('primary', 'sm')}>
+              Open project queues
+            </Link>
+          }
+        />
+      )}
+      {activeTab === 'runs' && <RunListPage projectId={selectedProject.projectId} />}
+      {activeTab === 'members' && <ProjectMembersTab projectId={selectedProject.projectId} />}
+      {activeTab === 'ai-keys' && <ProjectAiKeysTab projectId={selectedProject.projectId} />}
+      {activeTab === 'usage' && <ProjectUsageTab projectId={selectedProject.projectId} />}
+      </DetailPageLayout>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        help="projects"
+        title="Projects"
+        subtitle="Group workflows, queues, and assets under a project."
+        className="mb-0"
+        actions={
+          <>
+            <ProjectDropdown value={selectedProjectId} onChange={(id) => navigate(id ? `/projects/${id}` : '/projects')} />
+            {canCreate && (
+              <Toolbar label="Project actions">
+                <Button variant="primary" onClick={() => setShowCreate(true)}>
+                  <IconPlus size={16} />
+                  New project
+                </Button>
+              </Toolbar>
+            )}
+          </>
+        }
+      />
+
+      {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
+
+      {isLoading && <p className="text-sm text-ink-soft">Loading projects…</p>}
+      {error && (
+        <p className="text-sm text-danger" role="alert">
+          {error.message}
+        </p>
+      )}
+
+      {!isLoading && !error && active.length === 0 && (
+        <EmptyState
+          icon={<IconProjects size={28} />}
+          title="No projects to show"
+          description="You see only the projects you are a member of. If you expected one, ask an Admin or the project's owner to add you. Or create one to start grouping work."
+        />
+      )}
+
+      {!isLoading && !error && selectedProjectId && !selectedProject && (
+        <p className="text-sm text-ink-soft" role="status">
+          That project was not found, or it has been archived. Choose another from the dropdown above.
+        </p>
+      )}
+
+      {!isLoading && !error && !selectedProjectId && (
+        <div className="table-card">
+          <table className="data-table">
+            <caption className="sr-only">All projects</caption>
+            <thead>
+              <tr>
+                <th scope="col">Project</th>
+                <th scope="col">Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* "Shared" is not a project: it is the home of tenant-wide assets and queues, so it sits first and is marked as such. */}
+              <tr>
+                <td>
+                  <Link to={SHARED_PROJECTS_PATH} className="font-medium text-accent hover:underline focus-visible:underline">
+                    Shared
+                  </Link>
+                </td>
+                <td className="text-ink-soft">Assets and queues that belong to the whole tenant, not to one project.</td>
+              </tr>
+              {paging.slice(active).map((p) => (
+                <tr key={p.projectId}>
+                  <td>
+                    <Link to={`/projects/${p.projectId}`} className="font-medium text-accent hover:underline focus-visible:underline">
+                      {p.name}
+                    </Link>
+                  </td>
+                  <td className="text-ink-soft">{p.description ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <Pager paging={paging} label="Projects pages" className="border-t border-line px-3" />
+        </div>
+      )}
+
+      {!selectedProjectId && canRestore && (
+        <div>
+          <Button size="sm" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>
+            <IconArchive size={14} />
+            {showArchived ? 'Hide archived' : 'Show archived'}
+          </Button>
+        </div>
+      )}
+      {!selectedProjectId && canRestore && showArchived && <ArchivedProjectsPanel onRestored={refresh} />}
+
+      {dialogs}
     </div>
   );
 }

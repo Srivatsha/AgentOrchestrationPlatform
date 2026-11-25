@@ -162,7 +162,7 @@ describe('Details step', () => {
     mount();
     await toTest();
     fireEvent.click(screen.getByRole('button', { name: '1. Type' }));
-    expect(await screen.findByText(/The type is fixed once the connection is saved as a draft/)).toBeInTheDocument();
+    expect(await screen.findByText(/The type cannot change once a draft is saved/)).toBeInTheDocument();
   });
 });
 
@@ -355,6 +355,10 @@ describe('Discover and Review steps', () => {
     expect(within(review).getByText('https://api.example.com/v1')).toBeInTheDocument();
     expect(within(review).getByText(/Just the base URL/)).toBeInTheDocument();
     expect(within(review).getByText('Tools come after approval')).toBeInTheDocument();
+    // The summary is one short list of label and value rows, with a one-sentence lead above it.
+    const rows = Array.from(review.querySelectorAll('dt')).map((d) => d.textContent);
+    expect(rows).toEqual(['Name', 'Address', 'Credential', 'Will read']);
+    expect(within(review).getByText(/Check this over. Submit it when it looks right/)).toBeInTheDocument();
     fireEvent.click(within(review).getByRole('button', { name: 'Save draft' }));
     expect(await within(review).findByText('Draft saved.')).toBeInTheDocument();
     expect(client.submit).not.toHaveBeenCalled();

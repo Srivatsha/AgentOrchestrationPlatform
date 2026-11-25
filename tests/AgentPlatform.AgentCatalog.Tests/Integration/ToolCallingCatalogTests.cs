@@ -452,6 +452,8 @@ public sealed class ToolCallingCatalogTests
         public Task<Guid> SaveDraftAsync(Guid tenantId, Guid agentId, Guid authorUserId, AgentDraft draft, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task ArchiveAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task UpdateAgentAsync(Guid tenantId, Guid agentId, string? name, string? description, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class FixedTenantForTest : AgentPlatform.MultiTenancy.Application.Interfaces.ITenantContextAccessor

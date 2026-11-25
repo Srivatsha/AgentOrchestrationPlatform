@@ -110,7 +110,7 @@ export function UsageReportView({ groupBy, projectId, label }: { groupBy: readon
 
   return (
     <section aria-label={label} className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="filter-card">
         <div>
           <label className="field-label" htmlFor={`usage-from-${label}`}>
             From

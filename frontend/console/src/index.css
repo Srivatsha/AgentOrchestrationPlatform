@@ -33,6 +33,12 @@
   :focus-visible {
     @apply outline-none ring-2 ring-focus ring-offset-2 ring-offset-bg;
   }
+
+  /* Checkboxes and radios take the brand colour, so a ticked box reads as part of the product. */
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--color-accent);
+  }
 }
 
 @layer components {
@@ -71,6 +77,12 @@
     @apply rounded-lg border border-line bg-surface p-4 shadow-sm;
   }
 
+  /* Data-table card (part 2b): the same raised white surface as .card with the table inside and no padding, so the
+     header band and rows run edge to edge. Used by every list page's table. */
+  .table-card {
+    @apply overflow-x-auto rounded-lg border border-line bg-surface shadow-sm;
+  }
+
   /*
     Buttons. One shared base for every variant (so focus, disabled, spacing and radius change in
     one place), then a fill per variant, then optional size modifiers that combine with any
@@ -85,27 +97,30 @@
   .btn-ghost,
   .btn-danger,
   .btn-danger-text {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent px-3 py-1.5 text-sm font-medium transition-colors;
+    /* Real disabled look (build-console-polish): a flat grey fill with a dashed edge and a not-allowed cursor, clearly
+       different from the enabled button and not just a faded copy. The pointer is NOT blocked, so a title still shows. */
+    @apply disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink disabled:shadow-none;
   }
 
   .btn-primary {
-    @apply bg-accent text-accent-ink hover:bg-accent-hover;
+    @apply bg-accent text-accent-ink shadow-sm enabled:hover:bg-accent-hover;
   }
 
   .btn-secondary {
-    @apply border border-border bg-surface text-ink-soft hover:bg-surface-2 hover:text-ink;
+    @apply border-control-border bg-surface text-ink-soft enabled:hover:bg-surface-2 enabled:hover:text-ink;
   }
 
   .btn-ghost {
-    @apply text-ink-soft hover:bg-surface-2 hover:text-ink;
+    @apply text-ink-soft enabled:hover:bg-surface-2 enabled:hover:text-ink;
   }
 
   .btn-danger {
-    @apply border border-danger bg-surface text-danger hover:bg-danger-tint;
+    @apply border-danger bg-surface text-danger enabled:hover:bg-danger-tint;
   }
 
   .btn-danger-text {
-    @apply px-2 py-1 text-xs text-danger hover:bg-danger-tint;
+    @apply px-2 py-1 text-xs text-danger enabled:hover:bg-danger-tint;
   }
 
   .btn-sm {
@@ -157,7 +172,7 @@
   }
 
   .tab {
-    @apply inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-accent-text;
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap border-b-[3px] border-transparent px-3.5 py-2 text-sm font-medium text-ink-soft transition-colors hover:border-line hover:text-ink aria-selected:border-accent aria-selected:font-semibold aria-selected:text-accent-text;
   }
 
   /*
@@ -182,8 +197,59 @@
     @apply mb-1 block text-xs font-medium uppercase tracking-wide text-ink-soft;
   }
 
+  /* Form controls look editable: white fill, a border at 3:1 or better (control-border), a darker edge on hover, an accent edge on focus (plus the global ring), and a flat grey disabled look. */
   .field-input {
-    @apply w-full rounded-sm border border-border bg-surface px-2.5 py-1.5 text-sm text-ink;
+    @apply w-full rounded-sm border border-control-border bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-muted shadow-sm hover:border-ink focus:border-accent;
+    /* Read-only (not disabled) TEXT values look flat and unboxed, clearly different from an editable field. Limited to input and
+       textarea: browsers match :read-only on every <select>, which flattened all dropdowns and put the chevron over the text. */
+    @apply [&:is(input,textarea):read-only]:border-transparent [&:is(input,textarea):read-only]:bg-transparent [&:is(input,textarea):read-only]:px-0 [&:is(input,textarea):read-only]:shadow-none [&:is(input,textarea):read-only:hover]:border-transparent;
+    @apply disabled:cursor-not-allowed disabled:border-dashed disabled:border-disabled-line disabled:bg-disabled-bg disabled:text-disabled-ink disabled:hover:border-disabled-line;
+  }
+
+  /*
+    Native selects: one shared look for every closed `<select>` (filter bars, forms, dialogs), matching
+    .field-input: white fill, control-border edge, same padding and radius, hover edge, flat disabled
+    look; the global focus ring applies as for any control. The chevron is two currentColor gradients
+    (no image file), so it follows the ink token in light and dark. `select:where(...)` has zero extra
+    specificity, so a Tailwind utility on a select (width, text size) still wins. Multi-row lists
+    (multiple or size) keep the native look.
+  */
+  .field-select,
+  select:where(:not([multiple]):not([size])) {
+    @apply rounded-sm border border-control-border bg-surface py-1.5 pl-2.5 pr-8 text-sm text-ink shadow-sm hover:border-ink focus:border-accent;
+    appearance: none;
+    background-repeat: no-repeat;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%;
+    background-size: 5px 5px, 5px 5px;
+  }
+
+  .field-select:disabled,
+  select:where(:not([multiple]):not([size])):disabled {
+    @apply cursor-not-allowed border-dashed border-disabled-line bg-disabled-bg text-disabled-ink hover:border-disabled-line;
+  }
+
+  /* A select that also carries .field-input keeps the chevron gutter that .field-input's padding would remove. */
+  select.field-input {
+    @apply pr-8;
+  }
+
+  /*
+    Filter bar on a list page: a white card matching the table card (surface, 1px line, 8px radius),
+    controls wrapping with a gap. Use on the row that holds the filter fields.
+  */
+  .filter-card {
+    @apply flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3;
+  }
+
+  /* A section heading inside a page (the title of a Section card, or a heading between blocks). */
+  .section-title {
+    @apply font-display text-lg font-semibold text-ink;
+  }
+
+  /* Helper text under a control: one short sentence. */
+  .field-hint {
+    @apply mt-1 text-xs text-ink-soft;
   }
 
   /*
@@ -221,4 +287,51 @@
   to {
     opacity: 1;
   }
-}
+}  /*
+    Tabs (restyled, build-console-polish). Two variants, both tokens only; the tab ARIA roles are set by the Tabs component.
+    - page (data-variant="page"): top-of-page tabs. A tinted track (surface-2) holds clear segments; the selected segment is a
+      filled brand block (accent fill, accent-ink label, shadow); unselected segments fill with the surface colour on hover.
+    - section (data-variant="section"): in-page switching, lighter. A rule underneath; the selected tab is a raised surface
+      pill with an accent underline; unselected tabs tint on hover.
+    The strip scrolls sideways on narrow screens but never vertically, and shows no scrollbar.
+  */
+  .tab-list {
+    @apply flex gap-1 overflow-x-auto overflow-y-hidden;
+    scrollbar-width: none;
+  }
+
+  .tab-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab-list[data-variant='page'] {
+    @apply w-fit max-w-full rounded-lg border border-line bg-surface-2 p-1;
+  }
+
+  .tab-list[data-variant='section'] {
+    box-shadow: inset 0 -1px 0 var(--color-line);
+  }
+
+  /* underline (redesign 2026-11-20): tabs attached to a bottom rule; the selected tab carries a 2px brand underline that covers the rule. */
+  .tab-list[data-variant='underline'] {
+    @apply gap-1;
+    box-shadow: inset 0 -1px 0 var(--color-line);
+  }
+
+  .tab {
+    @apply inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-sm font-medium text-ink-soft transition-colors hover:text-ink;
+  }
+
+  .tab-list[data-variant='page'] .tab {
+    @apply rounded-md px-3.5 py-1.5 hover:bg-surface hover:shadow-sm aria-selected:bg-accent aria-selected:font-semibold aria-selected:text-accent-ink aria-selected:shadow-md aria-selected:hover:bg-accent-hover aria-selected:hover:text-accent-ink;
+  }
+
+  .tab-list[data-variant='underline'] .tab {
+    @apply border-b-2 border-transparent px-3.5 pb-2.5 pt-2 hover:border-border aria-selected:border-accent aria-selected:font-semibold aria-selected:text-ink;
+  }
+
+  .tab-list[data-variant='section'] .tab {
+    @apply rounded-t-md border-b-2 border-transparent px-3 py-2 hover:bg-surface-2 aria-selected:border-accent aria-selected:bg-surface aria-selected:font-semibold aria-selected:text-ink aria-selected:shadow-sm;
+  }
+
+

@@ -288,6 +288,35 @@ public sealed class AgentsController : CatalogControllerBase
         return NoContent();
     });
 
+    /// <summary>Renames an agent and/or edits its description. The agent id, project, owner and versions never change.</summary>
+    /// <param name="agentId">The agent id.</param>
+    /// <param name="request">The new name and/or description; an omitted (null) field keeps the stored value, an empty description clears it.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 with the updated agent detail (as GET returns it); 400 for a blank or over-long name or over-long description;
+    /// 404 for a missing agent, another tenant's, or one in a project the caller cannot reach; 409 for an archived agent.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Policy agents.manage (the same permission as saving a draft).
+    /// 2. Read the agent in the caller's tenant; missing, or in a project the caller cannot reach, is the same 404.
+    /// 3. The writer validates, then the store updates under a row lock (archived is 409; an unchanged update succeeds without writing).
+    /// 4. Read the agent again and return it with the project name masked as in GET.
+    /// </remarks>
+    [Audited(GatewayAuditEventTypes.AgentUpdated)]
+    [HttpPatch("{agentId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
+    public Task<IActionResult> Update(Guid agentId, [FromBody] UpdateAgentHttpRequest request, CancellationToken cancellationToken) => RunAsync(async () =>
+    {
+        var existing = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
+        if (existing is null || !await _projectAccess.CanAccessAsync(existing.Agent.ProjectId, cancellationToken).ConfigureAwait(false))
+        {
+            return NotFoundProblem();
+        }
+
+        await _writer.UpdateAgentAsync(agentId, request.Name, request.Description, cancellationToken).ConfigureAwait(false);
+        var detail = await _reader.GetAgentAsync(_tenant.Current.Value, agentId, cancellationToken).ConfigureAwait(false);
+        return detail is null ? NotFoundProblem() : Ok(detail with { Agent = await MaskProjectNameAsync(detail.Agent, cancellationToken).ConfigureAwait(false) });
+    });
+
     /// <summary>Runs an action only for a tenant administrator and maps the catalog's exceptions.</summary>
     /// <param name="action">The action body.</param>
     /// <returns>403 for a non-administrator; otherwise the action's result.</returns>

@@ -65,6 +65,7 @@ export function ApprovalInboxPage() {
       <PageHeader
         help="approvals"
         title="Approval inbox"
+        subtitle="Decisions waiting for a person, with the deadline for each. Open one to approve or reject it."
         className="mb-0"
         actions={
           <Toolbar label="Inbox actions">
@@ -90,7 +91,7 @@ export function ApprovalInboxPage() {
         </p>
       )}
       {!active.error && (!active.isLoading || active.tasks.length > 0) && (
-        <div className="rounded-md border border-line bg-surface overflow-hidden">
+        <div className="table-card">
           {view === 'pending' ? (
             <ApprovalTaskList tasks={pending.tasks} paging={pending.paging} outcomes={outcomes} onResolve={resolve} onDecided={pending.refresh} />
           ) : (

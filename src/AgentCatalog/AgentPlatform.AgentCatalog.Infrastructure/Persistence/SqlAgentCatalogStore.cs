@@ -326,6 +326,52 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Lock the agent row (UPDLOCK, HOLDLOCK) filtered by tenant: none means not found; archived is a conflict.
+    /// 2. Work out the new values (null keeps; an empty description becomes NULL).
+    /// 3. Update Name and Description only when they differ from the stored values (binary-exact comparison); nothing else is touched.
+    /// </remarks>
+    public Task UpdateAgentAsync(Guid tenantId, Guid agentId, string? name, string? description, CancellationToken cancellationToken) =>
+        SqlCatalogSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
+        {
+            string currentName;
+            string? currentDescription;
+            await using (var lockCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT Name, Description, ArchivedAt FROM agents.Agents WITH (UPDLOCK, HOLDLOCK) WHERE AgentId = @A AND TenantId = @T;",
+                ("@A", agentId), ("@T", tenantId)))
+            await using (var reader = await lockCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    throw new AgentCatalogNotFoundException();
+                }
+
+                currentName = reader.GetString(0);
+                currentDescription = reader.IsDBNull(1) ? null : reader.GetString(1);
+                if (!reader.IsDBNull(2))
+                {
+                    throw new AgentCatalogConflictException("The agent is archived.");
+                }
+            }
+
+            var newName = name ?? currentName;
+            var newDescription = description is null ? currentDescription : (description.Length == 0 ? null : description);
+            if (string.Equals(newName, currentName, StringComparison.Ordinal) && string.Equals(newDescription, currentDescription, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            await using var update = SqlCatalogSupport.Command(
+                connection, transaction,
+                "UPDATE agents.Agents SET Name = @N, Description = @D WHERE AgentId = @A AND TenantId = @T;",
+                ("@N", newName), ("@D", newDescription), ("@A", agentId), ("@T", tenantId));
+            await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
+
     /// <summary>Reads versions matching a constant WHERE fragment, then their tool links, on an existing connection.</summary>
     private static async Task<IReadOnlyList<AgentVersionDefinition>> ReadVersionsAsync(
         SqlConnection connection, SqlTransaction? transaction, string whereClause, CancellationToken cancellationToken,

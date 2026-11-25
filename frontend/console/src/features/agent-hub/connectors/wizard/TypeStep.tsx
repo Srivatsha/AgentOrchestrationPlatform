@@ -5,7 +5,8 @@
  * ("coming soon") is visible but cannot be chosen: the card is `aria-disabled`, its handler does nothing, and it says
  * "Coming soon" in words, so a keyboard or screen-reader user cannot pick it by accident (it stays focusable so it is
  * announced, unlike a natively disabled button). Once the connection has been saved as a draft the type is fixed, and
- * the other cards say so.
+ * the other cards say so. Updated 2026-11-20 (build-console-polish): an unavailable card uses the shared disabled look (grey, dashed
+ * edge) instead of faded opacity, and says why in words as before.
  */
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
@@ -23,8 +24,8 @@ export function TypeStep({ cards, chosen, locked, onChoose }: { cards: readonly 
   const groups = [...new Set([...GROUP_ORDER, ...cards.map((c) => c.group)])].filter((g) => cards.some((c) => c.group === g));
   return (
     <div className="flex flex-col gap-5" data-testid="type-step">
-      <p className="text-sm text-ink-soft">What do you want to connect to? Pick a type. The next steps ask only what that type needs.</p>
-      {locked && <p className="text-xs text-ink-muted">The type is fixed once the connection is saved as a draft. To use another type, start a new connection.</p>}
+      <p className="text-sm text-ink-soft">What do you want to connect to? Pick one. The next steps ask only what it needs.</p>
+      {locked && <p className="text-xs text-ink-muted">The type cannot change once a draft is saved. To use another type, start a new connection.</p>}
       {groups.map((group) => (
         <fieldset key={group} className="flex flex-col gap-2">
           <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">{group}</legend>
@@ -47,8 +48,8 @@ export function TypeStep({ cards, chosen, locked, onChoose }: { cards: readonly 
                       if (!blocked) onChoose(c);
                     }}
                     className={`flex items-center gap-3 rounded-md border p-3 text-left ${
-                      chosen === c.typeKey ? 'border-accent bg-accent-tint' : 'border-line bg-surface'
-                    } ${blocked ? 'cursor-not-allowed opacity-60' : 'hover:border-accent'}`}
+                      chosen === c.typeKey ? 'border-accent bg-accent-tint' : 'border-control-border bg-surface'
+                    } ${blocked ? 'cursor-not-allowed border-dashed border-disabled-line bg-disabled-bg text-disabled-ink' : 'shadow-sm hover:border-accent'}`}
                   >
                     <TypeIcon iconKey={c.iconKey} size={26} />
                     <span className="flex flex-col">

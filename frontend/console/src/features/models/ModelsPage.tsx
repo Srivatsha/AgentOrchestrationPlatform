@@ -176,7 +176,7 @@ export function ModelsPage() {
                   <>
                     {data.routes.length === 0 && <EmptyState icon={<IconModels size={28} />} title="No routes yet" description="Create a route to map an alias to a model." />}
                     {routePaging.slice(data.routes).map((route) => (
-                      <div key={`${route.routeKind}/${route.routeKey}`} className="overflow-hidden rounded-md border border-line bg-surface">
+                      <div key={`${route.routeKind}/${route.routeKey}`} className="table-card">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
                           <div>
                             <span className="font-medium text-ink">{route.routeKey}</span>{' '}

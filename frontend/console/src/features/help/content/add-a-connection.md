@@ -18,7 +18,11 @@ One approval covers the connection **and** its generated definition. A second pe
 
 - You cannot approve your own submission, and neither can anyone who saved any part of it: **You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.**
 - If the draft is edited after it was submitted, the submission is marked **changed since it was submitted** and must be submitted again.
-- You can **Withdraw** a pending submission; it stays a draft.
+- You can **Withdraw submission** while it is pending (permission to manage connectors; the page asks you to confirm). The draft stays and you can submit it again.
+
+## Continue a draft
+
+A draft connection can be reopened where you left off. On its page, choose **Continue setup** (top right): the wizard opens at **Discover** with the name, credential and details you saved. A SQL Server draft also offers **Discover tables and views** on its **Readable items** tab, and **Cancel** takes you back to the connection. A SQL Server connection with no table or view chosen cannot be submitted, in the wizard or on its page: it says **Choose at least one table or view in Discover** and a button goes there.
 
 ## Tools come after approval
 

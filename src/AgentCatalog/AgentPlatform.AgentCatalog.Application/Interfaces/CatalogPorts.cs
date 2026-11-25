@@ -50,6 +50,11 @@ public interface IAgentCatalogStore
 
     /// <summary>Sets ArchivedAt if unset. Throws not-found.</summary>
     Task ArchiveAsync(Guid tenantId, Guid agentId, CancellationToken cancellationToken);
+
+    /// <summary>Renames an agent and/or changes its description under a row lock, in the tenant. A null <paramref name="name"/> or
+    /// <paramref name="description"/> keeps the stored value; an empty description clears it. Nothing is written when nothing differs.
+    /// Throws not-found (missing or another tenant's) or conflict (archived). The id, project, owner and versions never change.</summary>
+    Task UpdateAgentAsync(Guid tenantId, Guid agentId, string? name, string? description, CancellationToken cancellationToken);
 }
 
 /// <summary>Persistence for tools and their versions.</summary>

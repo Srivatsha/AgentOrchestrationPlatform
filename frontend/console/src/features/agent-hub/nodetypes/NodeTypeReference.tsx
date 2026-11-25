@@ -128,7 +128,7 @@ export function NodeTypeReference({ initialKey = null, urlState = false }: { ini
               }
             />
           ) : (
-            <div className="overflow-x-auto rounded-md border border-line bg-surface">
+            <div className="table-card">
               <table className="data-table">
                 <caption className="sr-only">Node types</caption>
                 <thead>
@@ -196,7 +196,7 @@ function NodeTypeDetail({ descriptor: d }: { descriptor: NodeTypeDescriptor }) {
         {d.properties.length === 0 ? (
           <p className="text-sm text-ink-muted">This node type reads no properties.</p>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-line bg-surface">
+          <div className="table-card">
             <table className="data-table">
               <caption className="sr-only">{`Properties of ${d.displayName}`}</caption>
               <thead>

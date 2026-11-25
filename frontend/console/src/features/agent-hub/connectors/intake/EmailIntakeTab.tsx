@@ -59,7 +59,7 @@ export function EmailIntakeTab({ connection, isActive }: { connection: Connectio
           An intake cannot start until a second person approves this connection. You can prepare intakes now.
         </Alert>
       )}
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="filter-card">
         <div>
           <label className="field-label" htmlFor="intake-project">
             Project

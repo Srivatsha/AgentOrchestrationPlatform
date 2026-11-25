@@ -65,7 +65,7 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
         />
       )}
       {!error && agents.length > 0 && (
-        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+        <div className="table-card">
           <table className="data-table">
             <caption className="sr-only">Agents</caption>
             <thead>
