@@ -224,7 +224,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
     /// 2. No credential wiring (no validator or probe client): the unauthenticated request.
     /// 3. Read and validate the connection's connector manifest (an unreadable one fails closed). Auth type none: unauthenticated (NotNeeded). No credential scope on the revision: unauthenticated (NoScope).
     /// 4. A placement this engine cannot apply (database-login) is refused before any lease: audited, CredentialFailed. No audit sink: fail closed.
-    /// 5. Binding: ask the policy about the final URL's host against the revision's own destination (a Draft only after submission). A refusal sends the request WITHOUT the credential (HostNotAllowed) after
+    /// 5. Binding: ask the policy about the final URL's host against the revision's own destination (a Draft only after submission, except Option 2: an unsubmitted Draft at an exact approved destination of the scope may probe). A refusal sends the request WITHOUT the credential (HostNotAllowed) after
     ///    the required delivery audit (Outcome Error and the reason code).
     /// 6. Allowed: lease the probe credential, build it for the placement (the revealed copy is cleared at once), write the required delivery audit BEFORE the request, send with the
     ///    credential bound to the host, and revoke the lease in a finally on every path.

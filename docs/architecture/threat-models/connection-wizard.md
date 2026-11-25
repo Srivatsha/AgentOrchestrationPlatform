@@ -1035,7 +1035,7 @@ scope whether it was ever approved, its current Active destinations and other re
      at that earliest time names the Draft's destination: the earliest claimant is delivered; a later claim at the SAME destination widens nothing and is delivered; a later claim elsewhere is
      refused; a tie at the earliest time with different destinations refuses every claimant. A refused claim never makes another claim deliverable.
    Withdrawn, superseded or discarded claims never count. An unnormalisable destination in either set never matches (fail closed).
-   **Option 2 (owner-approved 2026-11-25, `build-setup-getting-started`; Security Engineer review pending):** when the scope is already approved for EXACTLY this Draft's destination (the same
+   **Option 2 (owner-approved 2026-11-25, `build-setup-getting-started`; Reviewed by Security Engineer (setup), 2026-11-25: approved.):** when the scope is already approved for EXACTLY this Draft's destination (the same
    normalised server and port as a current Active revision of the scope in the same tenant: the existing Approved set, archived Active revisions included per SE-D01, Superseded ones not per
    SE-D10), a Draft may use the credential for **Test and Discover only** (purposes ConnectionTest, SampleRequest, TestRequest, Introspection) WITHOUT being submitted. Reasoning: the second person
    already approved this credential for this very destination, so the Draft adds no new place the credential can go; the early submission only added a step and a Pending claim. Nothing else
@@ -1049,6 +1049,12 @@ scope whether it was ever approved, its current Active destinations and other re
    computed on the server by the same shared rule (information only; it changes no maker-checker check), and the Console shows "Server already approved for <scope>". An Option 2 delivery also records
    `revisionState` and `submitted` (the Draft's real submission state; false for an unsubmitted Draft) next to hostPolicy `ApprovedDestination` on `broker.probe.granted` and `runner.database.login-delivered`; a refusal is
    still audited Denied (`broker.probe.denied`) or Error (`runner.database.login-delivered`) with its reason, and the Console's automatic early submit is the same `POST /api/v1/connections/{id}/submit`, so it is audited as `connectors.connection.submitted` like a manual one.
+   **Known limits of Option 2 (accepted, Security Engineer review 2026-11-25):**
+   - (a) `CredentialHostNormalizer.FromServer` drops the SQL instance name, so `host\OTHER:port` equals an approved `host\SRI:port`. An unsubmitted Draft could therefore hand the login to
+     another named instance on the same host. Follow-up: keep the instance name in the relational destination.
+   - (b) The scheme is not part of the destination. Plain http is tolerated only in Development and Test.
+   - (c) Scopes and the Approved set are tenant-wide, so a maker in another project of the same tenant can Test or Discover against an approved server without a pending submission. The only
+     trace is the audit. This is an owner decision; restricting the Approved set to the Draft's project is the fix if wanted.
 4. A run lease that names no connection (D2) is refused for Relational, mailbox and browser secure text, and for any scope a connection revision of the tenant references; a plain Credential
    asset scope no connection uses keeps the pre-existing behaviour.
 5. The Runner keeps asserting the socket's actual destination before sending (`CredentialBoundHost`, `BoundServer`, `LOGIN_HOST_MISMATCH`), every page re-decided; no cross-host redirect.
