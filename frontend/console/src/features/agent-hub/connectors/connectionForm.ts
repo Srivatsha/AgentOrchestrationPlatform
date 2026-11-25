@@ -7,6 +7,9 @@
  * (base URL allow-list, secret-like content); these checks only save a round trip. No React and no I/O.
  * Updated 2026-11-19 (build-browser-engine): a parameter declared as an array of text (a Browser connection's outbound
  * hosts) is typed as a comma or space separated list and sent as an array.
+ * Updated 2026-11-25 (build-destination-simplification, SE-D03): a Browser connection's `outboundHosts` is deprecated and
+ * ignored by the platform; its field is marked "no effect" whatever the definition's stored description says. A stored
+ * value is still kept, so an existing revision stays valid.
  */
 import type { ConnectionRevisionInput, ConnectionRevisionRecord } from '@/shared/api/IConnectorFrameworkClient';
 
@@ -16,7 +19,14 @@ export interface ParameterField {
   type: string;
   required: boolean;
   description: string;
+  /** True when the platform ignores this parameter (it is shown as "no effect"). */
+  deprecated?: boolean;
 }
+
+/** Parameters the platform no longer reads, with the sentence shown instead of the definition's description (SE-D03). */
+export const DEPRECATED_PARAMETERS: Readonly<Record<string, string>> = {
+  outboundHosts: "No effect: this setting is deprecated and ignored. Pages may reach any address except cloud metadata, link-local, the platform's own servers and loopback outside Development; network egress is your enterprise network's job.",
+};
 
 /** The form's values; every parameter is held as text and converted by type on submit. */
 export interface RevisionFormValues {
@@ -84,7 +94,7 @@ export function formFromRevision(r: ConnectionRevisionRecord | undefined): Revis
 export function fieldsFor(schemaFields: readonly ParameterField[], values: RevisionFormValues): ParameterField[] {
   const known = new Set(schemaFields.map((f) => f.name));
   const extra = Object.keys(values.params).filter((k) => !known.has(k)).map((name) => ({ name, type: 'string', required: false, description: '' }));
-  return [...schemaFields, ...extra];
+  return [...schemaFields, ...extra].map((f) => (f.name in DEPRECATED_PARAMETERS ? { ...f, required: false, description: DEPRECATED_PARAMETERS[f.name], deprecated: true } : f));
 }
 
 /**

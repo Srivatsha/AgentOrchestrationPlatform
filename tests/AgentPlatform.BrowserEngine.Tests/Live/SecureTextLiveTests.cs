@@ -96,9 +96,9 @@ public sealed class SecureTextLiveTests
         Assert.Equal("{\"succeeded\":true}", result.Data!.ToJsonString());
     }
 
-    /// <summary>BE-C19 (b), (c): a login page on a host that is not the start host is refused, also when the start host redirects there (the redirect target is outbound-allowed); nothing is typed.</summary>
+    /// <summary>BE-C19 (b), (c): a login page on a host that is not the start host is refused, also when the start host redirects there (the page may reach that host: there is no host list); nothing is typed.</summary>
     [LiveFact]
-    public async Task HostNotOnTheListIsRefusedEvenAfterARedirect()
+    public async Task LoginPageOffTheStartOriginIsRefusedEvenAfterARedirect()
     {
         await using var harness = _fixture.NewHarness();
         var direct = await harness.OpenAsync("/login");

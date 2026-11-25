@@ -1,8 +1,8 @@
 // File: BrowserDefinitionRules.cs
 // What a Browser connector DEFINITION and its connections look like (build-browser-engine part 2, threat model 7.7, BE-C01, BE-C32). A Browser definition is a connector definition
 // whose engine is "Browser" and whose provider is "playwright"; it declares NO operations (the 24 operations belong to the engine and the catalog, never to a manifest) and it
-// declares the connection parameters through the same closed schema every definition uses. A Browser CONNECTION revision carries the start URL (its base URL), the outbound host
-// list, the session mode, downloads on or off, the evidence settings (screenshot on failure, per step, trace) and an optional credential scope of target type "Browser". This file
+// declares the connection parameters through the same closed schema every definition uses. A Browser CONNECTION revision carries the start URL (its base URL), the DEPRECATED outbound host
+// list (SE-D03: still accepted so old revisions stay valid, but IGNORED: pages may reach any address except the fixed protections), the session mode, downloads on or off, the evidence settings (screenshot on failure, per step, trace) and an optional credential scope of target type "Browser". This file
 // holds the pure pieces both the platform (ConnectionService) and the tests share: the manifest template and the parameter check. The engine's own parser
 // (BrowserConnectionSettings) applies the same rules again at run time and fails closed.
 
@@ -52,7 +52,7 @@ public static class BrowserDefinitionRules
                 ["additionalProperties"] = false,
                 ["properties"] = new JsonObject
                 {
-                    ["outboundHosts"] = new JsonObject { ["type"] = "array", ["description"] = "Hosts the browser may reach besides the start host (exact names or leading-dot suffixes)." },
+                    ["outboundHosts"] = new JsonObject { ["type"] = "array", ["description"] = "Deprecated and ignored (no effect): pages may reach any address except the fixed protections; network egress is the enterprise network's job." },
                     ["sessionMode"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("perRun", "perNode", "run", "node") },
                     ["acceptDownloads"] = new JsonObject { ["type"] = "boolean" },
                     ["screenshotOnFailure"] = new JsonObject { ["type"] = "boolean" },

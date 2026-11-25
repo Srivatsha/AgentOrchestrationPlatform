@@ -148,7 +148,7 @@ export function browserDefinitionManifest(displayName: string, description: stri
       type: 'object',
       additionalProperties: false,
       properties: {
-        outboundHosts: { type: 'array', description: 'Hosts the browser may reach besides the start host (exact names or leading-dot suffixes).' },
+        outboundHosts: { type: 'array', description: "Deprecated and ignored (no effect): pages may reach any address except the fixed protections; network egress is the enterprise network's job." },
         sessionMode: { type: 'string', enum: ['perRun', 'perNode', 'run', 'node'] },
         acceptDownloads: { type: 'boolean' },
         screenshotOnFailure: { type: 'boolean' },

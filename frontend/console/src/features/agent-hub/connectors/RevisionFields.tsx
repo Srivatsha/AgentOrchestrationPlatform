@@ -4,6 +4,7 @@
  * and the draft editor: base URL, one field per parameter of the definition's connection-parameters schema (typed),
  * the credential target type and scope as NAMES, and the record cap (1 to 1,000). There is deliberately no field that
  * could hold a secret value: the credential is named here and resolved by the Credential Broker at run time.
+ * Updated 2026-11-25 (SE-D03): a deprecated parameter (a Browser connection's outbound hosts) is labelled "(no effect)".
  */
 import { useId } from 'react';
 import { MAX_RECORDS_LIMIT, fieldsFor, scopeNameProblem, type ParameterField, type RevisionFormValues } from './connectionForm';
@@ -43,7 +44,7 @@ export function RevisionFields({
           {fields.map((f) => (
             <div key={f.name}>
               <label className="field-label" htmlFor={`${base}-p-${f.name}`}>
-                {`${f.name}${f.required ? ' (required)' : ''}`}
+                {`${f.name}${f.required ? ' (required)' : ''}${f.deprecated ? ' (no effect)' : ''}`}
               </label>
               {f.type === 'boolean' ? (
                 <select id={`${base}-p-${f.name}`} className="field-input" value={values.params[f.name] ?? ''} onChange={(e) => set({ params: { ...values.params, [f.name]: e.target.value } })}>

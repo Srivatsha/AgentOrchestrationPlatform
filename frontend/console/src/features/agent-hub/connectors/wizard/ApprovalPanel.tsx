@@ -14,6 +14,7 @@
  * Updated 2026-11-19 (part B): a SQL Server connection's details (server, port, database, encryption, read intent, cost limit) appear in
  * the settings table in plain words, and a notable change (the cost limit set to Off or Custom, the server certificate trusted
  * without checks) is highlighted with a word as well as a tint and explained above the table.
+ * Updated 2026-11-25 (SE-D03): a Parameters change that mentions `outboundHosts` says that setting has no effect (it is deprecated and ignored).
  */
 import { contributorLabels } from './wizardModel';
 import { useState } from 'react';
@@ -58,6 +59,16 @@ function plainValue(field: string, value: string | null): string | null {
   if (field === 'trustServerCertificate' || field === 'readIntent') return /^true$/i.test(value) ? 'Yes' : 'No';
   if (field === 'costGuardMode') return value === 'Off' ? 'Off (no limit)' : value === 'Custom' ? 'Custom' : 'Default';
   return value;
+}
+
+/**
+ * Says when a changed setting carries a deprecated parameter the platform ignores.
+ * @param c The changed field.
+ * @returns A sentence for a Parameters change that mentions outboundHosts; otherwise null.
+ */
+export function deprecatedNote(c: { field: string; before: string | null; after: string | null }): string | null {
+  if (c.field !== 'parameters') return null;
+  return `${c.before ?? ''}${c.after ?? ''}`.includes('outboundHosts') ? 'outboundHosts has no effect: it is deprecated and ignored.' : null;
 }
 
 /**
@@ -236,6 +247,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
                   <td>
                     {FIELD_LABEL[c.field] ?? c.field}
                     {notableChange(c) && <span className="ml-1 text-xs font-semibold text-ink">(notable)</span>}
+                    {deprecatedNote(c) && <p className="mt-1 text-xs text-ink-muted">{deprecatedNote(c)}</p>}
                   </td>
                   <td className="break-all font-mono text-xs">{plainValue(c.field, c.before) ?? <span className="font-sans text-ink-muted">None</span>}</td>
                   <td className="break-all font-mono text-xs">{plainValue(c.field, c.after) ?? <span className="font-sans text-ink-muted">None</span>}</td>

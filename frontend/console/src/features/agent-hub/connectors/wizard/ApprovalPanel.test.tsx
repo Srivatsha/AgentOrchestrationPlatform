@@ -12,7 +12,7 @@ import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { CONN_ID, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
 import { SUBMISSION_ID, fakeWizardClient, submissionView } from '@/shared/test/connectionWizardFixtures';
-import { ApprovalPanel } from './ApprovalPanel';
+import { ApprovalPanel, deprecatedNote } from './ApprovalPanel';
 
 const VIEW = [PERMISSIONS.agentsView];
 const PUBLISH = [PERMISSIONS.agentsView, PERMISSIONS.connectorsManage, PERMISSIONS.connectorsPublish];
@@ -141,5 +141,13 @@ describe('ApprovalPanel', () => {
     await screen.findByTestId('approval-panel');
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Withdraw submission' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ApprovalPanel: deprecated parameters (SE-D03)', () => {
+  it('says outboundHosts has no effect when a Parameters change mentions it, and nothing otherwise', () => {
+    expect(deprecatedNote({ field: 'parameters', before: null, after: '{"outboundHosts":["cdn.example.com"]}' })).toMatch(/no effect/);
+    expect(deprecatedNote({ field: 'parameters', before: '{"sessionMode":"perRun"}', after: '{"sessionMode":"perNode"}' })).toBeNull();
+    expect(deprecatedNote({ field: 'baseUrl', before: 'outboundHosts', after: null })).toBeNull();
   });
 });

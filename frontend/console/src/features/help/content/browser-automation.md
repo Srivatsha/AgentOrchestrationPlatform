@@ -28,7 +28,7 @@ A browser session is **one private browser per run** (or one per step, if the co
 First create a **Browser** definition: in **Connectors > Definitions**, choose **New definition** and set **Engine** to **Browser**, then publish it. Then add a connection to it in **Connections**. Its settings include:
 
 - the **start URL** (the base URL);
-- **outbound hosts**: a list of other hosts a page may reach, separated by commas;
+- **outbound hosts**: deprecated and has **no effect** (an old setting the platform now ignores; you can leave it empty);
 - **session mode**: `perRun` (one browser per run) or `perNode` (one per step);
 - whether **downloads** are accepted;
 - **evidence**: screenshot on failure (on by default), screenshot for every step, and a trace (both off by default);
@@ -38,7 +38,7 @@ Changing the connection follows the usual two-person rule: a second person activ
 
 ## Where a page may go
 
-Every request the page makes is checked, not only the first address: scripts, images, frames, background calls and redirects. There is no platform list of allowed hosts. A request to cloud metadata or a link-local address, to one of the platform's own servers, to loopback outside Development, or over anything other than http or https is **blocked** and the step can fail. Private and company-internal addresses are allowed. The connection's own **outbound hosts** setting only widens what that one connection's pages may reach beyond the start host. Only the host is logged. Browser extensions are not available, and the browser has no access to files on the Runner.
+Every request the page makes is checked, not only the first address: scripts, images, frames, background calls and redirects. Pages may reach **any address except the fixed protections**: a request to cloud metadata or a link-local address, to one of the platform's own servers (by name or by address), to loopback outside Development, or over anything other than http or https is **blocked** and the step can fail. Private and company-internal addresses are allowed. There is no list of allowed hosts, on the platform or on the connection (the connection's old **outbound hosts** setting has no effect): limiting where traffic may go is your enterprise network's job (firewalls and proxies). Only the host is logged. Browser extensions are not available, and the browser has no access to files on the Runner.
 
 ## Secure text: a Credential asset
 

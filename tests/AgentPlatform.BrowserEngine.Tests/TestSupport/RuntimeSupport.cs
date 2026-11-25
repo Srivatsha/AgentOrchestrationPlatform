@@ -75,11 +75,22 @@ public sealed class FakeCatalog : IConnectorDefinitionStore, IConnectionStore
     public int FindCalls => Volatile.Read(ref _findCalls);
 
     private int _findCalls;
+    private TaskCompletionSource? _nextFind;
+
+    /// <summary>Arms a signal completed by the NEXT connection read (QA-D09: a test awaits it instead of polling).</summary>
+    /// <returns>A task that completes when the connection is next read.</returns>
+    public Task ArmNextFind()
+    {
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _nextFind, signal);
+        return signal.Task;
+    }
 
     /// <inheritdoc/>
     public Task<ConnectionDetail?> FindAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _findCalls);
+        Interlocked.Exchange(ref _nextFind, null)?.TrySetResult();
         if (tenantId != TenantId || connectionId != ConnectionId)
         {
             return Task.FromResult<ConnectionDetail?>(null);

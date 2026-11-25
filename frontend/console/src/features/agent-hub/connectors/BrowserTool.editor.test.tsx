@@ -4,7 +4,7 @@
  * operation list to the BrowserAutomation catalog (Planned ones disabled), the closed schema is previewed, type_into offers
  * secure text from a Credential asset (shared or of the tool's project; no text box for a secret), the typing origin is stated, the
  * save sends the secure reference as `{ credentialAsset, field }`, and a stored secure tool is read back and shown read-only. Also the
- * Browser engine choice in the new-definition dialog and the array connection parameter.
+ * Browser engine choice in the new-definition dialog and the array connection parameter (deprecated outboundHosts shown as no effect, SE-D03).
  */
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ import { CONNECTION, CONNECTION_DETAIL, CONN_ID, DEFINITION_DETAIL, DEFINITION, 
 import { TOOL_ID, TOOL_SUMMARY, fakeConnectorClient, fakeOperationsClient, fakeToolClient, toolVersion } from '@/shared/test/agentHubFixtures';
 import { ToolEditor } from '../ToolEditor';
 import { CreateDefinitionDialog } from './CreateDefinitionDialog';
-import { formFromRevision, toRevisionInput } from './connectionForm';
+import { DEPRECATED_PARAMETERS, fieldsFor, formFromRevision, toRevisionInput } from './connectionForm';
 
 const AUTHOR = [PERMISSIONS.agentsView, PERMISSIONS.toolsManage];
 
@@ -208,5 +208,15 @@ describe('connectionForm: array parameter', () => {
     expect(toRevisionInput(values, fields).parameters).toEqual({ outboundHosts: ['cdn.example.com', '.static.example.com', 'api.example.com'] });
     const back = formFromRevision(revision({ parametersJson: '{"outboundHosts":["a.example.com","b.example.com"]}' }));
     expect(back.params.outboundHosts).toBe('a.example.com, b.example.com');
+  });
+
+  it('SE-D03: marks outboundHosts as deprecated with no effect, whatever the stored description says, and keeps its value', () => {
+    const values = { baseUrl: 'https://portal.example.com', params: { outboundHosts: 'cdn.example.com' }, credentialTargetType: '', credentialScopeName: '', maxRecords: '10' };
+    const [field] = fieldsFor([{ name: 'outboundHosts', type: 'array', required: true, description: 'Hosts the browser may reach besides the start host.' }], values);
+    expect(field.deprecated).toBe(true);
+    expect(field.required).toBe(false);
+    expect(field.description).toBe(DEPRECATED_PARAMETERS.outboundHosts);
+    expect(field.description).toMatch(/No effect/);
+    expect(toRevisionInput(values, [field]).parameters).toEqual({ outboundHosts: ['cdn.example.com'] });
   });
 });

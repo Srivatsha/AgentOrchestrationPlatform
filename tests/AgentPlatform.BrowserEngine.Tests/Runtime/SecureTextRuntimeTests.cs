@@ -554,11 +554,9 @@ public sealed class SecureTextRuntimeTests
 
         await entry.Gate.WaitAsync(); // another command holds the session
         var findsBefore = h.Catalog.FindCalls;
+        var read = h.Catalog.ArmNextFind(); // QA-D09: signalled by the fake when the call reads the connection (no polling)
         var pending = h.Runtime.RunAsync(h.Call("get_page_url", "{\"sessionId\":\"" + handle + "\"}"), CancellationToken.None);
-        for (var i = 0; i < 500 && h.Catalog.FindCalls == findsBefore; i++)
-        {
-            await Task.Delay(10); // wait until the call has passed its own revision check and is queued on the gate
-        }
+        await read.WaitAsync(TimeSpan.FromSeconds(10)); // the call has passed its own revision check; it now queues on the gate the test holds
 
         Assert.True(h.Catalog.FindCalls > findsBefore, "control: the call read the connection before waiting for the gate");
         Assert.False(pending.IsCompleted, "control: the call is waiting for the gate");

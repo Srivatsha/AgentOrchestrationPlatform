@@ -3,7 +3,8 @@
 // whether downloads are on. In this part the host list and mode are read from the revision's parameters object ("outboundHosts": [...], "sessionMode": "perRun" or
 // "perNode"); part 2 adds the schema, evidence settings and the credential scope's allowed hosts. The start host is ALWAYS part of the outbound list. The settings are
 // parsed FAIL CLOSED: an unparsable base URL or parameters object is a refusal, never a default that opens the network. Deny by default: a revision that lists no host
-// has only its start host.
+// has only its start host. SE-D03 (build-destination-simplification): the outbound host list is DEPRECATED and IGNORED by the egress policy (pages may reach any address except the
+// fixed protections; network egress is the enterprise network's job). It is still parsed (fail closed on a malformed value) so existing revisions stay valid.
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -15,7 +16,7 @@ namespace AgentPlatform.BrowserEngine.Application.Execution;
 /// <summary>The settings of one Browser connection revision.</summary>
 /// <param name="StartUrl">The revision's base URL (the connection's own start page).</param>
 /// <param name="StartHost">The normalised host of the start URL.</param>
-/// <param name="OutboundHosts">The outbound host list: the start host plus the listed hosts, exact names and leading-dot suffixes.</param>
+/// <param name="OutboundHosts">Deprecated and ignored (SE-D03): the start host plus the listed hosts, still parsed so existing revisions stay valid; no egress decision reads it.</param>
 /// <param name="Mode">Per run (default) or per node.</param>
 /// <param name="AcceptDownloads">Whether downloads are on (default false).</param>
 /// <param name="Evidence">The evidence settings (BE-C32): screenshot on failure (on), per step (off), trace (off).</param>
