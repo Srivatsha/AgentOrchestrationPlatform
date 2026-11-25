@@ -54,7 +54,7 @@ const POSITIONS = new Map<string, NodePosition>([
 
 /** Renders the graph, optionally in run view. */
 function renderGraph(runOverlay?: ReadonlyMap<string, RunNodeOverlay>) {
-  render(
+  return render(
     <GraphCanvas
       graph={GRAPH}
       nodeTypes={registry}
@@ -100,6 +100,17 @@ describe('GraphCanvas connectors (pass B)', () => {
     renderGraph();
     expect(screen.getByTestId('decision-rule-check')).toHaveTextContent('match ≥ 95%?');
     expect(screen.getByTestId('decision-rule-empty')).toHaveTextContent('Set a rule');
+  });
+
+  it('draws every diamond as four well-formed corner points (owner found a skewed diamond)', () => {
+    const { container } = renderGraph();
+    const polygons = Array.from(container.querySelectorAll('polygon')).filter((p) => !(p.getAttribute('data-testid') ?? '').includes('arrow'));
+    expect(polygons.length).toBeGreaterThan(0);
+    for (const polygon of polygons) {
+      const pairs = (polygon.getAttribute('points') ?? '').trim().split(/\s+/);
+      expect(pairs).toHaveLength(4);
+      for (const pair of pairs) expect(pair).toMatch(/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/);
+    }
   });
 
   it('draws fork and join as plus gateways and gives branches no label', () => {

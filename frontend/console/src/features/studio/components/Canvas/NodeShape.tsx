@@ -161,7 +161,7 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
     <>
       {isDiamond ? (
         <polygon
-          points={`${NODE_WIDTH / 2},0${NODE_WIDTH},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT} 0,${NODE_HEIGHT / 2}`}
+          points={`${NODE_WIDTH / 2},0 ${NODE_WIDTH},${NODE_HEIGHT / 2} ${NODE_WIDTH / 2},${NODE_HEIGHT} 0,${NODE_HEIGHT / 2}`}
           className={`${fillClass} ${strokeClass}`}
           strokeWidth={strokeWidth}
         />
