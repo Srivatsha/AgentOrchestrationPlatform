@@ -20,7 +20,7 @@ import { DotGrid } from './dots';
 import { FlowEdge, type FlowEdgeData, type FlowEdgeStyle } from './FlowEdge';
 import { FlowNodeFrame, type FlowNodeRenderContext } from './FlowNodeFrame';
 import { computeContentSize, nodesInRect, rectFromPoints, translatePositions } from './geometry';
-import { ARROW_LENGTH, arrowheadFor } from './routing';
+import { ARROW_LENGTH, arrowheadFor, findHops, routeEdge } from './routing';
 import { computeBoundaryPoint, computeOutPortOffset } from './shapes';
 import { clientToSvgPoint, nodeIdAtClientPoint } from './svgCoordinates';
 import type { LayoutDirection, NodePosition, Point, Rect, ShapeKind } from './types';
@@ -151,6 +151,24 @@ export function FlowCanvas({
 }: FlowCanvasProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  // Line jumps: route every edge once, then give each horizontal segment a small hop where another line's vertical segment crosses it.
+  const hopsByEdge = (() => {
+    const routes = new Map<string, readonly Point[]>();
+    for (const edge of edges) {
+      const from = nodesById.get(edge.from);
+      const to = nodesById.get(edge.to);
+      if (!from || !to) continue;
+      const style = edgeStyle(edge);
+      routes.set(edge.id, routeEdge({ from: { position: from.position, shape: from.shape }, to: { position: to.position, shape: to.shape }, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk }).points);
+    }
+    const result = new Map<string, Point[]>();
+    for (const [id, points] of routes) {
+      const others = [...routes].filter(([otherId]) => otherId !== id).map(([, p]) => p);
+      const hops = findHops(points, others);
+      if (hops.length > 0) result.set(id, hops);
+    }
+    return result;
+  })();
   const positions = useMemo(() => new Map(nodes.map((n) => [n.id, n.position])), [nodes]);
   const [gesture, setGesture] = useState<ActiveGesture | null>(null);
   const [hoverTargetId, setHoverTargetId] = useState<string | null>(null);
@@ -375,6 +393,7 @@ export function FlowCanvas({
       />
 
       {edges.map((edge) => {
+        const hops = hopsByEdge.get(edge.id);
         const from = nodesById.get(edge.from);
         const to = nodesById.get(edge.to);
         if (!from || !to) return null;
@@ -391,6 +410,7 @@ export function FlowCanvas({
             onReconnectStart={readOnly ? undefined : startReconnect}
             isBeingReconnected={gesture?.kind === 'reconnect' && gesture.edgeId === edge.id}
             className={edgeClassName}
+            hops={hops}
           />
         );
       })}

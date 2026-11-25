@@ -61,6 +61,8 @@ export interface RouteOptions {
   readonly trunk?: 'out' | 'in';
   /** Corner radius; defaults to {@link CORNER_RADIUS}. */
   readonly cornerRadius?: number;
+  /** Points on this line's horizontal segments where it hops over a crossing vertical line (see `findHops`). */
+  readonly hops?: readonly Point[];
 }
 
 /** The arrowhead: drawn as a small filled triangle, so it can be tested and coloured without SVG markers. */
@@ -219,7 +221,8 @@ function orthogonalPoints(p1: Point, side1: PortSide, p2: Point, side2: PortSide
  * Steps:
  * 1. Horizontal layout, same column and a clear vertical gap: go straight between the facing sides.
  * 2. Horizontal layout otherwise: out the source's bottom, down to LOOP_CLEARANCE below the lower of the two, along, and up into the target's bottom.
- * 3. Vertical layout: the same with the axes swapped, out the right sides and along to the right of both.
+ * 3. Vertical layout: the same with the axes swapped, out the LEFT sides and along to the left of both (owner, 2026-11-25:
+ *    branches fan out to the right, so the left lane is free and the loop no longer crosses a Yes line).
  */
 function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): { points: Point[]; fromSide: PortSide; toSide: PortSide } {
   const fromCentre = { x: from.position.x + NODE_WIDTH / 2, y: from.position.y + NODE_HEIGHT / 2 };
@@ -244,10 +247,64 @@ function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): {
     if (toIsLeft) return { points: [portPoint(from.position, from.shape, 'left'), portPoint(to.position, to.shape, 'right')], fromSide: 'left', toSide: 'right' };
     if (toIsRight) return { points: [portPoint(from.position, from.shape, 'right'), portPoint(to.position, to.shape, 'left')], fromSide: 'right', toSide: 'left' };
   }
-  const p1 = portPoint(from.position, from.shape, 'right');
-  const p2 = portPoint(to.position, to.shape, 'right');
-  const lx = Math.max(p1.x, p2.x) + LOOP_CLEARANCE;
-  return { points: [p1, { x: lx, y: p1.y }, { x: lx, y: p2.y }, p2], fromSide: 'right', toSide: 'right' };
+  const p1 = portPoint(from.position, from.shape, 'left');
+  const p2 = portPoint(to.position, to.shape, 'left');
+  const lx = Math.min(p1.x, p2.x) - LOOP_CLEARANCE;
+  return { points: [p1, { x: lx, y: p1.y }, { x: lx, y: p2.y }, p2], fromSide: 'left', toSide: 'left' };
+}
+
+/** Radius of the small semicircle a horizontal line draws where it crosses a vertical one (Visio-style line jump). */
+export const HOP_RADIUS = 5;
+
+/**
+ * Finds where a line should hop: every point where one of its horizontal segments crosses a vertical segment of another line.
+ *
+ * Steps:
+ * 1. Only horizontal segments hop (the Visio convention), so two crossing lines draw one hop, not two.
+ * 2. A crossing counts only when it is clear of both segments' ends (corner radius plus hop radius on the hopping line,
+ *    a couple of pixels on the other), so lines that merely meet at a shared trunk or port draw no hop.
+ */
+export function findHops(own: readonly Point[], others: readonly (readonly Point[])[]): Point[] {
+  const hops: Point[] = [];
+  const margin = CORNER_RADIUS + HOP_RADIUS;
+  for (let i = 0; i < own.length - 1; i += 1) {
+    const a = own[i];
+    const b = own[i + 1];
+    if (Math.abs(a.y - b.y) >= EPSILON) continue;
+    const minX = Math.min(a.x, b.x) + margin;
+    const maxX = Math.max(a.x, b.x) - margin;
+    for (const other of others) {
+      for (let j = 0; j < other.length - 1; j += 1) {
+        const c = other[j];
+        const d = other[j + 1];
+        if (Math.abs(c.x - d.x) >= EPSILON) continue;
+        const inX = c.x > minX && c.x < maxX;
+        const inY = a.y > Math.min(c.y, d.y) + 2 && a.y < Math.max(c.y, d.y) - 2;
+        if (inX && inY && !hops.some((h) => Math.abs(h.x - c.x) < HOP_RADIUS * 2 && Math.abs(h.y - a.y) < EPSILON)) hops.push({ x: c.x, y: a.y });
+      }
+    }
+  }
+  return hops;
+}
+
+/**
+ * A straight run from `from` to `to`, with a small upward semicircle at every hop that lies on it.
+ *
+ * Steps:
+ * 1. A vertical run, or one with no hop on it, is a plain line.
+ * 2. Otherwise visit the hops in travel order and draw line, arc over the crossing, line.
+ */
+function straightRun(from: Point, to: Point, hops: readonly Point[]): string {
+  if (Math.abs(from.y - to.y) >= EPSILON || hops.length === 0) return ` L ${fmt(to.x)} ${fmt(to.y)}`;
+  const sign = to.x >= from.x ? 1 : -1;
+  const on = hops
+    .filter((h) => Math.abs(h.y - from.y) < EPSILON && (h.x - from.x) * sign > HOP_RADIUS && (to.x - h.x) * sign > HOP_RADIUS)
+    .sort((h1, h2) => (h1.x - h2.x) * sign);
+  let d = '';
+  for (const h of on) {
+    d += ` L ${fmt(h.x - sign * HOP_RADIUS)} ${fmt(from.y)} A ${HOP_RADIUS} ${HOP_RADIUS} 0 0 ${sign > 0 ? 1 : 0} ${fmt(h.x + sign * HOP_RADIUS)} ${fmt(from.y)}`;
+  }
+  return d + ` L ${fmt(to.x)} ${fmt(to.y)}`;
 }
 
 /**
@@ -258,9 +315,10 @@ function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): {
  * 2. For each inner corner, run a straight line to `radius` before the corner (less on a short segment, never more than half of it), then a quadratic curve through the corner to `radius` after it.
  * 3. Finish with a straight line to the last point.
  */
-export function roundedPath(points: readonly Point[], radius: number = CORNER_RADIUS): string {
+export function roundedPath(points: readonly Point[], radius: number = CORNER_RADIUS, hops: readonly Point[] = []): string {
   if (points.length === 0) return '';
   let d = `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
+  let current = points[0];
   for (let i = 1; i < points.length - 1; i += 1) {
     const prev = points[i - 1];
     const corner = points[i];
@@ -270,11 +328,12 @@ export function roundedPath(points: readonly Point[], radius: number = CORNER_RA
     const r = Math.min(radius, inLength / 2, outLength / 2);
     const before = { x: corner.x - ((corner.x - prev.x) / inLength) * r, y: corner.y - ((corner.y - prev.y) / inLength) * r };
     const after = { x: corner.x + ((next.x - corner.x) / outLength) * r, y: corner.y + ((next.y - corner.y) / outLength) * r };
-    d += ` L ${fmt(before.x)} ${fmt(before.y)} Q ${fmt(corner.x)} ${fmt(corner.y)} ${fmt(after.x)} ${fmt(after.y)}`;
+    d += straightRun(current, before, hops) + ` Q ${fmt(corner.x)} ${fmt(corner.y)} ${fmt(after.x)} ${fmt(after.y)}`;
+    current = after;
   }
   if (points.length > 1) {
     const last = points[points.length - 1];
-    d += ` L ${fmt(last.x)} ${fmt(last.y)}`;
+    d += straightRun(current, last, hops);
   }
   return d;
 }
@@ -361,7 +420,7 @@ export function routeEdge(options: RouteOptions): EdgeRoute {
     fromSide,
     toSide,
     points,
-    path: roundedPath(strokePoints, cornerRadius),
+    path: roundedPath(strokePoints, cornerRadius, options.hops ?? []),
     arrow,
     labelPoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
     labelHorizontal: Math.abs(a.y - b.y) < EPSILON,

@@ -11,7 +11,7 @@
 
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { routeEdge, type RouteEnd } from './routing';
-import type { LayoutDirection, PortSide } from './types';
+import type { LayoutDirection, Point, PortSide } from './types';
 
 /** What the canvas needs to know about an edge to draw it. */
 export interface FlowEdgeData {
@@ -63,6 +63,8 @@ export interface FlowEdgeProps {
   readonly isBeingReconnected?: boolean;
   /** Extra class for the edge group (the host uses it for an entrance animation). */
   readonly className?: string;
+  /** Where this line hops over crossing vertical lines (computed by the canvas from every route). */
+  readonly hops?: readonly Point[];
 }
 
 /**
@@ -75,8 +77,8 @@ export interface FlowEdgeProps {
  * 4. The group is a keyboard-focusable button: Enter or Space selects the edge.
  * 5. A selected edge with `onReconnectStart` shows a handle on each end.
  */
-export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '' }: FlowEdgeProps) {
-  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk });
+export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '', hops }: FlowEdgeProps) {
+  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops });
   const defaultColor = isSelected ? 'var(--flow-accent, #2563eb)' : 'var(--flow-edge-color, #64748b)';
   const color = style.color ?? (edge.runState === 'untaken' ? 'var(--flow-edge-muted, #94a3b8)' : defaultColor);
   const width = style.width ?? (edge.runState === 'taken' ? 3 : edge.runState === 'untaken' ? 1.25 : isSelected ? 3 : 1.5);

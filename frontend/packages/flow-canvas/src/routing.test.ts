@@ -3,7 +3,7 @@
 // rounded corners, the arrowhead aligned with the last segment, and loops routed below the flow.
 
 import { describe, expect, it } from 'vitest';
-import { ARROW_LENGTH, CORNER_RADIUS, FAN_TRUNK_GAP, LOOP_CLEARANCE, arrowheadFor, choosePorts, roundedPath, routeEdge, trunkCoordinate } from './routing';
+import { ARROW_LENGTH, CORNER_RADIUS, FAN_TRUNK_GAP, HOP_RADIUS, LOOP_CLEARANCE, arrowheadFor, choosePorts, findHops, roundedPath, routeEdge, trunkCoordinate } from './routing';
 import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './types';
 
 const rect = (x: number, y: number): { position: NodePosition; shape: 'rect' } => ({ position: { x, y }, shape: 'rect' });
@@ -167,13 +167,36 @@ describe('routeEdge: loops', () => {
     expect(route.toSide).toBe('bottom');
   });
 
-  it('vertical layout: runs to the right of both nodes and back in', () => {
+  it('vertical layout: runs to the left of both nodes and back in (owner, 2026-11-25)', () => {
     const route = routeEdge({ from: rect(0, 220), to: rect(240, 0), direction: 'vertical', loop: true });
-    const right = 240 + NODE_WIDTH + LOOP_CLEARANCE;
-    expect(route.fromSide).toBe('right');
-    expect(route.points[1].x).toBe(right);
-    expect(route.points[2].x).toBe(right);
-    expect(route.arrow.angle).toBe(180);
+    const left = 0 - LOOP_CLEARANCE;
+    expect(route.fromSide).toBe('left');
+    expect(route.toSide).toBe('left');
+    expect(route.points[1].x).toBe(left);
+    expect(route.points[2].x).toBe(left);
+    expect(route.arrow.angle).toBe(0);
+  });
+});
+
+describe('line jumps (Visio style)', () => {
+  it('finds a hop where a horizontal segment crosses a vertical segment of another line, clear of both ends', () => {
+    const horizontal = [{ x: 0, y: 100 }, { x: 300, y: 100 }];
+    const vertical = [{ x: 150, y: 0 }, { x: 150, y: 200 }];
+    expect(findHops(horizontal, [vertical])).toEqual([{ x: 150, y: 100 }]);
+    expect(findHops(vertical, [horizontal])).toEqual([]);
+  });
+
+  it('draws no hop where lines only meet at an end (a shared trunk or port)', () => {
+    const horizontal = [{ x: 0, y: 100 }, { x: 300, y: 100 }];
+    expect(findHops(horizontal, [[{ x: 300, y: 0 }, { x: 300, y: 200 }]])).toEqual([]);
+    expect(findHops(horizontal, [[{ x: 150, y: 100 }, { x: 150, y: 200 }]])).toEqual([]);
+  });
+
+  it('draws the hop as a small arc in the path, upward in either travel direction', () => {
+    const hop = [{ x: 150, y: 100 }];
+    expect(roundedPath([{ x: 0, y: 100 }, { x: 300, y: 100 }], CORNER_RADIUS, hop)).toContain(`A ${HOP_RADIUS} ${HOP_RADIUS} 0 0 1 155 100`);
+    expect(roundedPath([{ x: 300, y: 100 }, { x: 0, y: 100 }], CORNER_RADIUS, hop)).toContain(`A ${HOP_RADIUS} ${HOP_RADIUS} 0 0 0 145 100`);
+    expect(roundedPath([{ x: 0, y: 100 }, { x: 300, y: 100 }])).not.toContain(' A ');
   });
 });
 
