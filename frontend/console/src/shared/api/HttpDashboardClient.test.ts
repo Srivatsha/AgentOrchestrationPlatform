@@ -28,6 +28,22 @@ describe('HttpDashboardClient (real client, mocked network)', () => {
     expect(urls[1].searchParams.get('projectId')).toBe('p 1');
   });
 
+  it('getDaily sends days and adds projectId only when one is given', async () => {
+    const urls: URL[] = [];
+    mockServer.use(
+      http.get('/api/v1/dashboard/daily', ({ request }) => {
+        urls.push(new URL(request.url));
+        return HttpResponse.json({ days: [] });
+      }),
+    );
+    await client.getDaily(7);
+    await client.getDaily(30, 'p 1');
+    expect(urls[0].searchParams.get('days')).toBe('7');
+    expect(urls[0].searchParams.has('projectId')).toBe(false);
+    expect(urls[1].searchParams.get('days')).toBe('30');
+    expect(urls[1].searchParams.get('projectId')).toBe('p 1');
+  });
+
   it('getProjectMetrics reads the project metrics route with the id encoded', async () => {
     let path = '';
     mockServer.use(

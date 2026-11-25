@@ -15,7 +15,7 @@ import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } 
 import type { AssetSummary, AssetTypeName, IAssetClient } from '@/shared/api/IAssetClient';
 import type { IPersonaClient, Persona } from '@/shared/api/IPersonaClient';
 import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '@/shared/api/IAdminUsersClient';
-import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '@/shared/api/IDashboardClient';
+import type { DashboardDaily, DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '@/shared/api/IDashboardClient';
 import type { IWorkflowRunReadClient } from '@/shared/api/IWorkflowRunReadClient';
 import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage, Paged } from '@/shared/api/types';
 
@@ -438,6 +438,7 @@ export class FakeAdminUsersClient extends RecordingFake implements IAdminUsersCl
 export class FakeDashboardClient extends RecordingFake implements IDashboardClient {
   summary: DashboardSummary;
   metrics: ProjectMetricsSummary;
+  daily: DashboardDaily = { days: [] };
 
   /**
    * @param summary What `getSummary` returns.
@@ -459,5 +460,11 @@ export class FakeDashboardClient extends RecordingFake implements IDashboardClie
   async getProjectMetrics(projectId: string): Promise<ProjectMetricsSummary> {
     this.record('getProjectMetrics', [projectId]);
     return this.metrics;
+  }
+
+  /** @returns `daily` (default: no days). */
+  async getDaily(days: 7 | 30, projectId?: string | null): Promise<DashboardDaily> {
+    this.record('getDaily', [days, projectId]);
+    return this.daily;
   }
 }

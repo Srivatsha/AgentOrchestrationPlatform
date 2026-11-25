@@ -12,6 +12,8 @@
  * Updated 2026-11-08 (build-console-design-system): PageHeader. Updated 2026-11-08 (build-user-docs): "?" help link.
 
  * Updated 2026-11-24 (build-console-polish part 3): mockup layout, KPI tiles, cards, period select, Start run.
+ * Updated 2026-11-25 (polish final): two trend charts (runs per day by outcome, LLM cost per day) follow the project and the 7 or 30 day period; for
+ * "Today" they show the last 7 days and say so in a caption (a single day has no trend to draw).
  * Updated 2026-11-25 (polish final): "Failed runs (24 h)" replaces the always-on Queue backlog tile (a link to Runs filtered to Failed and since
  * yesterday's date, because the Runs date filter has day granularity); Queue backlog shows only while queue items are waiting.
  */
@@ -30,6 +32,8 @@ import { useDashboardSummary } from './hooks/useDashboardSummary';
 import { useDashboardLists, type ListState } from './hooks/useDashboardLists';
 import { KpiTile } from './KpiTile';
 import { useFailedRuns24h } from './hooks/useFailedRuns24h';
+import { useDashboardDaily } from './hooks/useDashboardDaily';
+import { CostPerDayChart, RunsPerDayChart } from './charts/TrendCharts';
 
 /** The periods on offer. They map to the summary's window in days and to the run lists' start-time filter. */
 const PERIOD_OPTIONS = [
@@ -98,6 +102,10 @@ export function DashboardPage() {
   const [listToken, setListToken] = useState(0);
   const { recentRuns, failedRuns, pendingApprovals } = useDashboardLists(windowDays, selectedProjectId, listToken);
   const failed24h = useFailedRuns24h(selectedProjectId, listToken);
+  // Daily buckets exist for 7 and 30 days; "Today" falls back to the last 7 days, with a caption saying so.
+  const trendDays: 7 | 30 = windowDays === 30 ? 30 : 7;
+  const daily = useDashboardDaily(trendDays, selectedProjectId, listToken);
+  const trendCaption = windowDays === 1 ? 'Showing the last 7 days; a single day has no trend to draw.' : undefined;
   const periodLabel = PERIOD_OPTIONS.find((p) => p.days === windowDays)?.label.toLowerCase() ?? `${windowDays} days`;
   const projectNote = selectedProjectId ? 'Selected project' : undefined;
   const tenantNote = selectedProjectId ? 'All projects' : undefined;
@@ -228,6 +236,11 @@ export function DashboardPage() {
           />
         </section>
       )}
+
+      <section aria-label="Trends" className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <RunsPerDayChart days={daily.days} isLoading={daily.isLoading} failed={daily.error !== null} caption={trendCaption} />
+        <CostPerDayChart days={daily.days} isLoading={daily.isLoading} failed={daily.error !== null} caption={trendCaption} />
+      </section>
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <DashCard title="Recent runs" link={{ to: '/runs', label: 'View all' }}>

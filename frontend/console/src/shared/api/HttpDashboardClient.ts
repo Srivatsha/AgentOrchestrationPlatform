@@ -5,7 +5,7 @@
  * this client is never mock-backed.
  */
 import { apiFetch } from './httpClient';
-import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from './IDashboardClient';
+import type { DashboardDaily, DashboardSummary, IDashboardClient, ProjectMetricsSummary } from './IDashboardClient';
 
 /** HTTP-backed `IDashboardClient`. */
 export class HttpDashboardClient implements IDashboardClient {
@@ -19,5 +19,12 @@ export class HttpDashboardClient implements IDashboardClient {
   /** @inheritdoc */
   async getProjectMetrics(projectId: string): Promise<ProjectMetricsSummary> {
     return apiFetch<ProjectMetricsSummary>(`/api/v1/projects/${encodeURIComponent(projectId)}/metrics`);
+  }
+
+  /** @inheritdoc */
+  async getDaily(days: 7 | 30, projectId?: string | null): Promise<DashboardDaily> {
+    // Steps: send `days`; append projectId (encoded) only when one is selected.
+    const project = projectId ? `&projectId=${encodeURIComponent(projectId)}` : '';
+    return apiFetch<DashboardDaily>(`/api/v1/dashboard/daily?days=${days}${project}`);
   }
 }
