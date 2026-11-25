@@ -10,12 +10,17 @@
  * the first time a block asks for them (see `code/loadLanguage.ts`), and show uncoloured until loaded.
  * Deliberately not an editor: no cursor, no editing, no Monaco or CodeMirror.
  * Updated 2026-11-11 (build-console-brand): the box paints on the code-bg token.
+ * Updated 2026-11-25 (build-run-readability): optional `copyText` (Copy copies this instead of `code`), `search` (case-insensitive highlight),
+ * and, for JSON, display markers from `formatJsonForView`: a "decoded" chip, a clickable "N more" line (`moreMarkers`, `onExpandMore`) and
+ * `masked` placeholders. Display only; the text and `code` are untouched.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from './icons';
 import { computeFolds } from './code/computeFolds';
 import { getLoadedTokenizer, loadLanguage, type Tokenizer } from './code/loadLanguage';
 import { splitTokensIntoLines, TOKEN_CLASS, type CodeLanguage, type Token } from './code/tokens';
+import { decorateTokens } from './code/decorateTokens';
+import type { MoreMarker } from './code/formatJsonForView';
 import { Button } from './Button';
 
 /** Above this many characters the text is shown uncoloured, so a huge payload cannot freeze the page. */
@@ -48,6 +53,105 @@ export interface CodeBlockProps {
   readonly className?: string;
   /** Tailwind max-height class of the scrolling code area; default `max-h-[28rem]`. */
   readonly maxHeightClass?: string;
+  /** Text that Copy puts on the clipboard instead of `code` (for example the as-stored original of a decorated view). */
+  readonly copyText?: string;
+  /** Highlight every case-insensitive match of this text (per line). */
+  readonly search?: string;
+  /** Folded arrays of the text, in order of their marker lines (JSON built by `formatJsonForView`). */
+  readonly moreMarkers?: readonly MoreMarker[];
+  /** Called with a folded array's ordinal when its "N more" line is clicked. */
+  readonly onExpandMore?: (ordinal: number) => void;
+}
+
+/**
+ * Finds the case-insensitive matches of a query in a line.
+ * @param text The line text.
+ * @param query The search text (empty gives no matches).
+ * @returns Start offsets of the non-overlapping matches.
+ */
+export function findMatches(text: string, query: string): number[] {
+  if (!query) return [];
+  const hay = text.toLowerCase();
+  const needle = query.toLowerCase();
+  const found: number[] = [];
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) found.push(at);
+  return found;
+}
+
+/**
+ * Counts the matches of a query across a text, line by line (the same rule the viewer highlights by).
+ * @param text The text.
+ * @param query The search text.
+ * @returns The number of matches.
+ */
+export function countMatches(text: string, query: string): number {
+  if (!query) return 0;
+  return text.split('\n').reduce((n, line) => n + findMatches(line, query).length, 0);
+}
+
+/**
+ * Renders one line's tokens, highlighting search matches that may span token boundaries.
+ * @param tokens The line's tokens.
+ * @param query The search text.
+ * @param more The folded arrays.
+ * @param onMore Click handler of a "more" marker.
+ * @returns The elements of the line.
+ * @remarks
+ * Steps:
+ * 1. Find the match ranges over the joined line text.
+ * 2. Cut each token at the range edges and wrap the covered pieces in `mark`.
+ * 3. `decoded` tokens render as a chip and `more` tokens as a button, never as their marker character.
+ */
+function renderLine(tokens: readonly Token[], query: string, more: readonly MoreMarker[], onMore?: (ordinal: number) => void) {
+  const starts = findMatches(tokens.map((t) => t.text).join(''), query);
+  const len = query.length;
+  let offset = 0;
+  return tokens.map((token, key) => {
+    const from = offset;
+    offset += token.text.length;
+    if (token.kind === 'decoded') {
+      return (
+        <span key={key} className={TOKEN_CLASS.decoded} data-token="decoded" title="This value was a JSON string; shown decoded. Use Show as stored to see the original.">
+          decoded
+        </span>
+      );
+    }
+    if (token.kind === 'more') {
+      const marker = more[token.index ?? 0];
+      return (
+        <button
+          key={key}
+          type="button"
+          data-token="more"
+          onClick={() => marker && onMore?.(marker.ordinal)}
+          className="rounded-sm text-ink-soft hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          ▸ {marker ? marker.remaining : ''} more
+        </button>
+      );
+    }
+    const hits = starts.filter((s) => s < offset && s + len > from);
+    if (hits.length === 0) return renderToken(token, key);
+    const pieces: ReactNode[] = [];
+    let cursor = 0;
+    for (const s of hits) {
+      const a = Math.max(s - from, 0);
+      const b = Math.min(s + len - from, token.text.length);
+      if (a > cursor) pieces.push(token.text.slice(cursor, a));
+      pieces.push(
+        <mark key={`${key}-${s}`} className="rounded-sm bg-warning-tint text-ink" data-match="true">
+          {token.text.slice(a, b)}
+        </mark>,
+      );
+      cursor = b;
+    }
+    if (cursor < token.text.length) pieces.push(token.text.slice(cursor));
+    return (
+      <span key={key} className={TOKEN_CLASS[token.kind]} data-token={token.kind}>
+        {pieces}
+      </span>
+    );
+  });
 }
 
 /**
@@ -88,6 +192,10 @@ export function CodeBlock({
   toolbar = true,
   className = '',
   maxHeightClass = 'max-h-[28rem]',
+  copyText,
+  search = '',
+  moreMarkers = [],
+  onExpandMore,
 }: CodeBlockProps) {
   const [loaded, setLoaded] = useState<{ language: CodeLanguage; tokenizer: Tokenizer } | null>(null);
   const [wrap, setWrap] = useState(defaultWrap);
@@ -111,8 +219,9 @@ export function CodeBlock({
   const tokenizer = getLoadedTokenizer(language) ?? (loaded?.language === language ? loaded.tokenizer : undefined);
   const lines = useMemo(() => {
     const highlight = tokenizer && code.length <= MAX_HIGHLIGHT_CHARS ? tokenizer : undefined;
-    return splitTokensIntoLines(highlight ? highlight(code) : code.length > 0 ? [{ kind: 'plain', text: code }] : []);
-  }, [code, tokenizer]);
+    const tokens = highlight ? highlight(code) : code.length > 0 ? [{ kind: 'plain' as const, text: code }] : [];
+    return splitTokensIntoLines(language === 'json' ? decorateTokens(tokens) : tokens);
+  }, [code, tokenizer, language]);
   const canFold = (collapsible ?? language === 'json') && language === 'json';
   const folds = useMemo(() => (canFold ? computeFolds(lines) : new Map<number, number>()), [canFold, lines]);
 
@@ -146,7 +255,7 @@ export function CodeBlock({
   /** Copies the whole original text and shows "Copied" briefly. */
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(copyText ?? code);
       setCopied(true);
       clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(false), 1800);
@@ -223,7 +332,7 @@ export function CodeBlock({
                 </span>
               )}
               <span className={`min-w-0 flex-1 ${wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}>
-                {lines[i].map(renderToken)}
+                {renderLine(lines[i], search, moreMarkers, onExpandMore)}
                 {isFolded && (
                   <>
                     <button

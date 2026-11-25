@@ -7,12 +7,14 @@
  */
 
 /** What a piece of source text is. `plain` is anything with no colour (whitespace, identifiers, unknown characters). */
-export type TokenKind = 'key' | 'string' | 'number' | 'boolean' | 'null' | 'punct' | 'keyword' | 'comment' | 'plain';
+export type TokenKind = 'key' | 'string' | 'number' | 'boolean' | 'null' | 'punct' | 'keyword' | 'comment' | 'plain' | 'masked' | 'decoded' | 'more';
 
 /** One highlighted run of source text. */
 export interface Token {
   readonly kind: TokenKind;
   readonly text: string;
+  /** Order of a `more` marker in the document (set by `decorateTokens`); unused for other kinds. */
+  readonly index?: number;
 }
 
 /** The languages the viewer can colour. `json` and `text` are built in; the others load on demand. */
@@ -32,6 +34,9 @@ export const TOKEN_CLASS: Readonly<Record<TokenKind, string>> = {
   keyword: 'text-syn-keyword',
   comment: 'text-syn-comment italic',
   plain: 'text-ink',
+  masked: 'rounded-sm bg-warning-tint px-0.5 text-warning',
+  decoded: 'mr-1 rounded-sm bg-surface-2 px-1 text-[10px] text-ink-soft',
+  more: 'text-ink-soft',
 };
 
 /**
@@ -49,7 +54,7 @@ export function splitTokensIntoLines(tokens: readonly Token[]): Token[][] {
     const parts = token.text.split('\n');
     parts.forEach((part, index) => {
       if (index > 0) lines.push([]);
-      if (part.length > 0) lines[lines.length - 1].push({ kind: token.kind, text: part });
+      if (part.length > 0) lines[lines.length - 1].push({ ...token, text: part });
     });
   }
   return lines;

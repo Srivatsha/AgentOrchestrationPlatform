@@ -3153,8 +3153,8 @@
       "name": "UI Dev (runs)",
       "type": "ui-ux-ax-agent",
       "chunk": "build-run-readability",
-      "presence": "Offline",
-      "status": "Waiting",
+      "presence": "Online",
+      "status": "In Progress",
       "startedAt": "2026-11-25T23:21:54.008Z"
     }
   ]

@@ -36,6 +36,8 @@ import { HttpNodeTypeReferenceClient } from './HttpNodeTypeReferenceClient';
 import type { INodeTypeReferenceClient } from './INodeTypeReferenceClient';
 import { HttpRunStepDetailsClient } from './HttpRunStepDetailsClient';
 import type { IRunStepDetailsClient } from './IRunStepDetailsClient';
+import { HttpRunStepsClient } from './HttpRunStepsClient';
+import type { IRunStepsClient } from './IRunStepsClient';
 import { HttpRunsClient, type IRunTimelineReadClient, type IWorkflowRunControlClient } from '@/features/studio/api/runsClient';
 import { HttpWorkflowDefinitionClient, type IWorkflowDefinitionClient } from '@/features/studio/api/workflowDefinitionClient';
 import { HttpVersionsClient, type IVersionsClient } from '@/features/studio/api/versionsClient';
@@ -102,6 +104,8 @@ export interface Clients {
   runTimelineClient: IRunTimelineReadClient;
   /** One step's input, output, attempts and LLM usage, read only when the step details drawer opens a step. */
   runStepDetailsClient: IRunStepDetailsClient;
+  /** The run page's Steps tab: paged steps with totals and issues, and the full-payload routes. */
+  runStepsClient: IRunStepsClient;
   /** Workflow definitions, for the run filters and the Start-a-run picker (Studio's client). */
   workflowDefinitionClient: IWorkflowDefinitionClient;
   /** Which version is promoted, for the Start-a-run dialog (Studio's client). */
@@ -154,6 +158,7 @@ function defaultClients(): Clients {
     runControlClient: runsClient,
     runTimelineClient: runsClient,
     runStepDetailsClient: new HttpRunStepDetailsClient(),
+    runStepsClient: new HttpRunStepsClient(),
     workflowDefinitionClient: new HttpWorkflowDefinitionClient(),
     versionsClient: new HttpVersionsClient(),
     workflowLayoutClient: new HttpWorkflowLayoutClient(),
