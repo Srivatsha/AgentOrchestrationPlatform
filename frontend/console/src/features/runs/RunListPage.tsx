@@ -14,7 +14,7 @@
  */
 import { useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Button, LoadMoreBar, PageHeader, Toolbar } from '@/shared/ui';
+import { Button, PageHeader, Pager, Toolbar } from '@/shared/ui';
 import { workflowOptionLabel } from '@/shared/ui/WorkflowNameWithProject';
 import { RunTable } from './RunTable';
 import { StartRunDialog } from './StartRunDialog';
@@ -32,19 +32,19 @@ import { useProjects } from '@/shared/hooks/useProjects';
 import { useWorkflowOptions } from './hooks/useWorkflowOptions';
 import { useWorkflowRuns } from './hooks/useWorkflowRuns';
 
-/** Rows requested per page. */
+/** Rows requested per page when the URL names no page size. */
 const PAGE_SIZE = 50;
 
 /**
- * Renders the run list page: filters, a dense table, "Load more", and a Start-run action, with
+ * Renders the run list page: filters, a dense table, the shared Pager (rows per page, page, first/previous/next/last), and a Start-run action, with
  * explicit loading, empty, error and permission-denied states.
  * @param projectId Optional project that fixes the list (a Project's Runs tab); null/absent = cross-project.
  * @returns The page element.
  * @remarks
  * Steps:
  * 1. Read the filters from the URL; a fixed `projectId` overrides the URL's.
- * 2. Ask the server for page one of that filter (`useWorkflowRuns`); "Load more" asks for the next.
- * 3. Changing a filter writes it to the URL, which restarts the list from page one.
+ * 2. Ask the server for the page the URL names (`useWorkflowRuns`, `page` and `pageSize` in the URL); the Pager changes it.
+ * 3. Changing a filter writes it to the URL, which returns the list to page one.
  * 4. A back-to-front date range is explained and not sent (the Gateway would answer 400).
  */
 export function RunListPage({ projectId = null }: { projectId?: string | null } = {}) {
@@ -56,7 +56,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
   const params = readFilterParams(searchParams);
   const rangeProblem = dateRangeProblem(params);
   const filter = toRunListFilter(params, projectId);
-  const { runs, isLoading, isLoadingMore, error, hasMore, loadMore, refresh } = useWorkflowRuns(PAGE_SIZE, filter, !rangeProblem);
+  const { runs, isLoading, error, paging, refresh } = useWorkflowRuns(PAGE_SIZE, filter, !rangeProblem);
   const { projects } = useProjects();
   const scopeProjectId = projectId ?? (params.projectId || null);
   const { workflows } = useWorkflowOptions(scopeProjectId);
@@ -191,7 +191,7 @@ export function RunListPage({ projectId = null }: { projectId?: string | null } 
         </div>
       )}
       {!rangeProblem && !isLoading && runs.length > 0 && (
-        <LoadMoreBar label="Runs pages" loaded={runs.length} hasMore={hasMore} loading={isLoadingMore} onLoadMore={loadMore} />
+        <Pager paging={paging} label="Runs pages" />
       )}
 
       {showStart && (

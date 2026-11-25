@@ -13,6 +13,8 @@
  *   `hooks/usePagedQuery`) reads the page and size from the URL, the list asks the server for exactly that page, and
  *   `server.paging(totalCount)` builds the same `paging` object from the server's `totalCount`.
  * Changing `resetKey` (the filter text, say) sends the list back to page 1.
+ * Cursor-paged lists without a total (the run list) pass `{ hasMore }` to `server.paging(total, { hasMore })`: the bar then reads
+ * "Showing 51-100, more available" and has no Last button.
  */
 import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -44,6 +46,11 @@ export interface Paging {
   setPageSize(size: number): void;
   /** Cuts the current page out of a fully loaded list. */
   slice<T>(rows: readonly T[]): T[];
+  /**
+   * True for a cursor-paged list whose total the server does not report (the run list): `totalCount` then counts only rows up to and
+   * including a page known to exist after this one, so the bar says "more available" and has no Last button.
+   */
+  hasMore?: boolean;
 }
 
 /** Options of {@link usePaging}. */
@@ -70,7 +77,7 @@ export interface ServerPaging {
   /** Requested rows per page (25, 50 or 100). */
   pageSize: number;
   /** Builds the {@link Paging} for a Pager once the server has reported the total. */
-  paging(totalCount: number): Paging;
+  paging(totalCount: number, options?: { hasMore?: boolean }): Paging;
 }
 
 /**
@@ -115,7 +122,7 @@ export function useServerPaging(options: UsePagingOptions = {}): ServerPaging {
     );
   }, [resetKey, pageKey, setParams]);
 
-  const paging = (totalCount: number): Paging => {
+  const paging = (totalCount: number, pagingOptions: { hasMore?: boolean } = {}): Paging => {
     const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
     const page = Math.min(requestedPage, pageCount);
 
@@ -145,6 +152,7 @@ export function useServerPaging(options: UsePagingOptions = {}): ServerPaging {
       setPage,
       setPageSize,
       slice: <T,>(rows: readonly T[]) => rows.slice((page - 1) * pageSize, page * pageSize),
+      ...(pagingOptions.hasMore ? { hasMore: true } : {}),
     };
   };
 
@@ -252,7 +260,7 @@ export function Pager({ paging, label, className = '' }: PagerProps) {
   return (
     <nav aria-label={label} className={`flex flex-wrap items-center justify-between gap-3 py-2 text-sm text-ink-soft ${className}`}>
       <p aria-live="polite" className="m-0">
-        Showing {paging.from}-{paging.to} of {paging.totalCount}
+        {paging.hasMore ? `Showing ${paging.from}-${Math.min(paging.to, paging.page * paging.pageSize)}, more available` : `Showing ${paging.from}-${paging.to} of ${paging.totalCount}`}
       </p>
       <div className="flex items-center gap-2">
         <label className="flex items-center gap-1">
@@ -270,7 +278,7 @@ export function Pager({ paging, label, className = '' }: PagerProps) {
           </select>
         </label>
         <span aria-hidden="true">
-          Page {paging.page} of {paging.pageCount}
+          {paging.hasMore ? `Page ${paging.page}` : `Page ${paging.page} of ${paging.pageCount}`}
         </span>
         <Button size="sm" aria-label="First page" disabled={atStart} onClick={() => paging.setPage(1)}>
           &laquo;
@@ -281,7 +289,7 @@ export function Pager({ paging, label, className = '' }: PagerProps) {
         <Button size="sm" aria-label="Next page" disabled={atEnd} onClick={() => paging.setPage(paging.page + 1)}>
           &rsaquo;
         </Button>
-        <Button size="sm" aria-label="Last page" disabled={atEnd} onClick={() => paging.setPage(paging.pageCount)}>
+        <Button size="sm" aria-label="Last page" disabled={atEnd || paging.hasMore === true} title={paging.hasMore ? 'The last page is not known yet' : undefined} onClick={() => paging.setPage(paging.pageCount)}>
           &raquo;
         </Button>
       </div>
