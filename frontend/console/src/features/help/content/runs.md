@@ -107,6 +107,6 @@ Run again is refused if the workflow has been deleted.
 
 ## Long lists
 
-The run list loads a batch at a time. The bar under the table shows how many runs are loaded; select **Load more** to fetch older ones.
+The run list is paged like the other lists: choose 25, 50 or 100 rows per page and use the previous and next buttons. It does not know the total, so the bar says **more available** and has no last-page button. The page and filters are held in the address, and a filter change returns to page 1.
 
 List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.

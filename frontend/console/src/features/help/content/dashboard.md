@@ -1,6 +1,6 @@
 # Dashboard
 
-The Dashboard is the first page after sign-in. It shows five key figures, then the runs, approvals and problems that need a look. You need the permission to view runs to see it.
+The Dashboard is the first page after sign-in. It shows the key figures, two trend charts, then the runs, approvals and problems that need a look. You need the permission to view runs to see it.
 
 ## Period, project and Start run
 
@@ -14,8 +14,13 @@ The Dashboard is the first page after sign-in. It shows five key figures, then t
 - **Runs:** runs queued, running, paused or finished in the period, with how many are running now.
 - **Success rate:** completed runs divided by completed plus failed runs in the period. A dash means none finished.
 - **Waiting for you:** approvals waiting for a decision right now, and how many are past their deadline (SLA). It has an accent bar when any are waiting.
-- **Queue backlog:** queue items waiting to be processed, with how many are in progress.
+- **Failed runs (24 h):** runs that failed in the last 24 hours (it does not follow the period). The number opens Runs filtered to Failed runs since yesterday's date; the Runs date filter works in whole days, so the list can include a few runs just over 24 hours old.
+- **Queue backlog:** queue items waiting to be processed, with how many are in progress. It shows only while some items are waiting.
 - **LLM cost:** model usage cost recorded in the period, in US dollars, with the number of calls.
+
+## Trend charts
+
+**Runs per day by outcome** stacks completed, failed and cancelled runs for each day, and **LLM cost per day** draws the daily cost as a line with the period total. They follow the project and the period (7 or 30 days); for **Today** they show the last 7 days and say so. Hover a day, or tab to it, to read its figures. A chart that cannot load says so and leaves the rest of the page working.
 
 ## Cards
 

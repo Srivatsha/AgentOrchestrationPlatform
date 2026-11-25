@@ -6,6 +6,8 @@ A **project** groups related workflows, assets, queues and runs, so a team can s
 
 With no project chosen the page is **All projects**: it lists your projects, starting with a **Shared** entry (see below), and you open one by selecting its name or by using the project picker at the top right of the page. The picker's address is `/projects/` followed by the project, so a link opens that project. The page then shows the selected project as a page of its own: a breadcrumb back to **Projects**, its name with an **Active** chip and its description, the project picker and the New project, Edit and Archive project buttons at the top right (each only if you may use it), a row of totals, up to seven tabs attached to the header, and a **Details** card with the project ID and when it was created. The tab is held in the page address (`?tab=`).
 
+On **All projects** the table shows each project's **Workflows**, **Members**, **Runs (7 days)** and a **Status** chip. People who may restore projects also get a **Status** filter, **Active** or **Archived**.
+
 ### Totals
 
 - **Workflows:** how many workflows the project has.
@@ -86,7 +88,7 @@ If archiving fails, an error message is shown on the page.
 
 An Admin or an owner of a project can bring it back.
 
-1. On **All projects**, select **Show archived**. Admins see every archived project. Owners see their own.
+1. On **All projects**, set the **Status** filter to **Archived**. Admins see every archived project. Owners see their own.
 2. Select **Restore** on the project and confirm. The project returns to the list and can be selected again.
 
 Restoring deletes nothing. If it fails, for example because you are not allowed, an error message is shown and the project stays archived.

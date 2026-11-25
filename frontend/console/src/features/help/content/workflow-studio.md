@@ -7,7 +7,7 @@ Building a workflow here does not make it run anywhere by itself. A saved versio
 ## Open or create a workflow
 
 1. Open **Workflow Studio** from the left navigation. It opens the list of your workflows: each row shows the workflow, its project, where it is live, its newest draft, when it was last saved and how many runs it had in the last 7 days. Narrow the list with the **Project**, **Status** (Live or Draft only) and **Search** filters, and use **New workflow** at the top right to create one. Select a workflow's name to open it on the canvas.
-2. On the canvas page the breadcrumb **Workflow Studio / name** takes you back to the list. The header has the **Draft** chip, **Test run**, **Save** and **Request promotion**, and the tabs **Canvas**, **Triggers**, **Versions** and **Comments**. Or open a workflow from a project's **Workflows** tab (see [Projects](/help/projects)); the left panel has a **Steps** tab (the palette) and a **Project** tab (the project's workflows, assets and queues).
+2. On the canvas page the breadcrumb **Workflow Studio / name** takes you back to the list. The header has the **Draft** chip, **Test run**, **Save** and **Request promotion**, and the tabs **Canvas**, **Versions** and **Comments**. The project is shown once, under the workflow's name. Triggers are not set here: the link **Triggers are set in Environments** opens the workflow's release page on its Triggers tab. To open a different workflow, go back to the list with the breadcrumb (or open it from a project's **Workflows** tab, see [Projects](/help/projects)); the left panel holds the **Steps** palette.
 3. To create a new workflow, use **+ New workflow** in Studio's Workflows list (on the left; it lists the selected project's workflows, and you pick assets in a step's property editor), or the **New workflow** action on a project's Workflows tab. Both need the workflow author permission. Then open it in Studio. A workflow name must be unique inside its project; the same name can be used in a different project. If the name is refused with "That name isn't available here", choose another (the message deliberately does not say whether the name is used elsewhere).
 4. The **Project** group in Studio's toolbar sets which project's workflows you see. The choice is part of the page address, so a link or a refresh keeps it, and **All projects** shows every workflow you can view. Changing it doesn't reload the workflow you have open.
 
@@ -83,6 +83,10 @@ The chat uses the AI key of the workflow's project, so its usage is counted agai
 5. Select **Run**. The run opens in **Runs**, where you can follow it. See [Runs](/help/runs).
 
 The check for unsaved edits compares the graph's content, so an edit that only moves a step on the canvas is not flagged.
+
+## Long lists
+
+The Workflow Studio list is paged like the other lists (25, 50 or 100 rows per page). Its Status and Search filters are held in the address, and a filter change returns to page 1.
 
 ## Promote
 

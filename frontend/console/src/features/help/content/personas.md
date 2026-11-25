@@ -1,41 +1,33 @@
 # Personas
 
-A **persona** is a named set of permissions, such as Approver or Viewer. A user gets what their personas allow, and the Console shows only what you are allowed to do. This page lists the personas in your tenant, what each grants and, for Admins, who holds each one. Any signed-in user can look at the list. Assigning and revoking needs the permission to manage personas. The [Users](/help/users) page is the other place to do it.
+A **persona** is a named set of permissions, such as Approver or Viewer. A user gets what their personas allow, and the Console shows only what you are allowed to do. This page shows who holds which persona and what each persona grants. Seeing the users needs the permission to manage personas. Assigning and revoking needs the permission to manage personas. The [Users](/help/users) page is the other place to do it.
 
 The server is the authority. The Console hides what you cannot do as a convenience, and the server checks every request again, so a change to your personas applies on your next request. The Console reads your permissions when you sign in, so you may need to sign in again before it shows buttons you have just been given.
 
-## The personas list
+## The two tabs
 
-Each card shows a persona's name and the permission codes it grants. Admins also see **Held by**, the names of the people who hold it, or **Nobody**. Emails are not shown here. If the holders cannot be loaded, the page says so instead of showing **Nobody**. The [glossary](/help/glossary#permissions) explains each code.
+**Users and personas** is a grid: a row for each user, a column for each persona, and a check where the user holds the persona. Use **Search users** to narrow the rows. The personas a tenant starts with are Admin, Project Owner, Author, Approver and Viewer. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
 
-The personas a tenant starts with are Admin, Project Owner, Author, Approver and Viewer. See [Getting started](/help/getting-started#personas-and-what-each-can-do) for what each can do.
+**Personas and permissions** is a read-only grid: a row for each persona, a column for each permission, grouped by area, and a check where the persona grants it. Permissions cannot be changed here yet. The [glossary](/help/glossary#permissions) explains each code.
 
 ## Permissions for AI settings
 
 Two permissions control the AI model settings. **llm.settings.manage** opens [Models](/help/models) and lets you set or delete AI provider keys: Admins for the whole tenant, Project Owners for their own projects. Changing the routing table and the tenant's default keys also needs the Admin persona. **usage.view** shows AI usage (tokens and cost) on a project's Usage tab and on Models. Admins and Project Owners (for their own projects) hold both.
 
-## Assign a persona
+## Assign or revoke a persona
 
-If you hold the permission to manage personas, **Assign persona** is shown.
+If you hold the permission to manage personas, each cell on **Users and personas** is a button.
 
-1. Select **Assign persona**.
-2. Choose the **User** by name. The list shows name and email.
-3. Choose the **Persona**.
-4. Select **Grant persona**. A message confirms **Persona granted**.
+1. Select an empty cell to give that user the persona. It takes effect at once.
+2. Select a checked cell to take the persona away. A confirmation asks first, because the change takes effect immediately.
 
-## Revoke a persona
-
-1. Select **Revoke persona**.
-2. Choose the user, then choose the persona to take away. Only personas that user holds are offered.
-3. Select **Revoke persona** in the dialog. The button is the red one, because the change takes effect immediately.
-
-The server refuses a change it does not allow, and the dialog shows its message. If you are not allowed, it says so. If the person is the **last Admin**, it says the tenant must keep at least one Admin, and nothing changes.
+The server refuses a change it does not allow, and the page shows its message above the grid. If you are not allowed, it says so. If the person is the **last Admin**, it says the tenant must keep at least one Admin, and nothing changes.
 
 ## Take care
 
 Personas are the most sensitive setting in the Console. The page carries a reminder: every grant and revoke is validated by the real server-side permission model, not by the page.
 
-## If you do not see the buttons
+## If you cannot change anything
 
 The page shows a read-only note: you can view personas, but yours do not allow assigning or revoking them. Ask an Admin.
 

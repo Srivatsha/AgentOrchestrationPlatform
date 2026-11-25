@@ -9,7 +9,6 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
 import { AppHeader } from '@/app/chrome/AppHeader';
-import { StudioToolbar } from '@/features/studio/components/Toolbar/StudioToolbar';
 import { ClientProvider } from '@/shared/api/ClientProvider';
 import { AuthContextTestHarness } from '@/features/auth/testHarness';
 import type { IProjectClient } from '@/shared/api/IProjectClient';

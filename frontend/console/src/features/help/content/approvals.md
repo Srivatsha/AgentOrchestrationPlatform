@@ -4,7 +4,11 @@ Some workflows pause at a step that needs a person to decide. That step creates 
 
 ## The inbox
 
-The inbox has two tabs, **Waiting for me** and **Decided**. The tab is held in the page address (`?view=`).
+The inbox has three tabs, **Waiting for me**, **Team** and **Decided**. The tab is held in the page address (`?view=`).
+
+### Team
+
+The **Team** tab lists every pending task of every workflow in the projects you can reach, plus your own. You can open and decide only the tasks that are assigned to you; any other row is read-only and says **Assigned to someone else**.
 
 ### Waiting for me
 
