@@ -3,7 +3,7 @@
  * A small, hand-rolled line-icon set (no external dependency) used throughout the shell and
  * every module's nav/empty-state/status iconography. Stroke-based, 1.5px, currentColor -- so
  * every icon inherits whatever text color its context sets and adapts to both themes for free,
- * the same way `tokens.css`'s palette already does. Kept to exactly the set this app actually
+ * the same way `tokens.css`'s palette already does. Icons are decorative (aria-hidden) unless given an aria-label, aria-labelledby or role. Kept to exactly the set this app actually
  * uses; not a general-purpose icon library.
  */
 import type { SVGProps } from 'react';
@@ -19,7 +19,10 @@ type IconProps = SVGProps<SVGSVGElement> & { size?: number };
  */
 function base(props: IconProps) {
   const { size = 18, ...rest } = props;
+  // Decorative unless the caller names the icon (aria-label, aria-labelledby or a role): then it is left visible to assistive tech.
+  const named = rest['aria-label'] !== undefined || rest['aria-labelledby'] !== undefined || rest.role !== undefined;
   return {
+    ...(named ? {} : { 'aria-hidden': true as const }),
     width: size,
     height: size,
     viewBox: '0 0 24 24',

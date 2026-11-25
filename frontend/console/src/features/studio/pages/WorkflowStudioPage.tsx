@@ -42,9 +42,19 @@
 // Updated 2026-11-11 (build-project-scoping): the project scope is read from the URL (`?projectId=`), not a stored selection; changing it does not reload the open workflow.
 // Updated 2026-11-11 (build-tenant-switcher): the project selector is rendered in the Studio toolbar (it left the application header).
 // Updated 2026-11-11 (build-user-docs): the toolbar carries a "?" link to the Workflow Studio guide page.
+// Updated 2026-11-24 (build-console-polish part 3, step 2): layout only. A white header (breadcrumb back to the Workflow Studio list, name, Draft chip,
+// Test run / Save / Request promotion, and the Canvas / Triggers / Versions / Comments tabs) sits above a Steps palette (with the project browser one tab
+// away), the canvas and the Properties dock. Triggers and Versions show the release page's own panels here; Comments opens the existing comments drawer.
+// Every handler, permission and the canvas behaviour are the existing ones; Validate has no existing action, so it is not offered (validation already shows
+// live in the Properties dock and gates Save).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { TriggersPanel } from '@/features/release/components/TriggersPanel';
+import { VersionHistoryPanel } from '@/features/release/components/VersionHistoryPanel';
+import { StudioCanvasHeader, type StudioTab } from '../components/Header/StudioCanvasHeader';
+import { StudioLeftPane } from '../components/LeftPane/StudioLeftPane';
+import { StudioLifecycleActions } from '../components/Toolbar/StudioToolbar';
 import { useProjectScope } from '@/features/projects/useProjectScope';
 import { IconPlus } from '@/shared/ui/icons';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
@@ -167,7 +177,10 @@ export function WorkflowStudioPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const catalog = useConnectorCatalog();
+  const { triggersClient } = useClients();
   const store = useGraphStore(EMPTY_GRAPH);
+  // Which section of the page is showing; Comments is shown whenever the comments drawer is open.
+  const [studioTab, setStudioTab] = useState<StudioTab>('canvas');
 
   const [workflowId, setWorkflowId] = useState(() => searchParams.get('workflowId') ?? '');
   const [draftLoading, setDraftLoading] = useState(false);
@@ -668,9 +681,80 @@ export function WorkflowStudioPage() {
   // The right pane holds the inspectors (when something needs attention) and, for authors only, the AI chat.
   const hasInspectorContent = Boolean(selectedNode || selectedEdge || blockingIssues.length > 0 || simulationResult);
 
+  const shownTab: StudioTab = collaborationTab ? 'comments' : studioTab;
+  const scopeQuery = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : '';
+  const showSectionPanel = shownTab === 'triggers' || shownTab === 'versions';
+
+  /** Switches section: Comments opens the existing comments drawer over the canvas; the others close it. */
+  function handleTabChange(next: StudioTab): void {
+    if (next === 'comments') {
+      setStudioTab('canvas');
+      setCollaborationTab('comments');
+      return;
+    }
+    setCollaborationTab(null);
+    setStudioTab(next);
+  }
+
   return (
-    <div className="flex h-full -m-6">
-      <StudioResourcesPanel selectedProjectId={selectedProjectId} currentWorkflowId={workflowId} onOpenWorkflow={handleOpenWorkflow} />
+    <div className="-m-6 flex h-full flex-col">
+      <StudioCanvasHeader
+        listHref={`/workflow-studio${scopeQuery}`}
+        name={workflowName ?? (workflowId || 'Workflow')}
+        subtitle={workflowProjectName ? `Project ${workflowProjectName}` : undefined}
+        tab={shownTab}
+        onTabChange={handleTabChange}
+        actions={
+          <StudioLifecycleActions
+            canAuthor={canAuthor}
+            canStartRun={canStartRun}
+            blockingIssueCount={blockingIssues.length}
+            draftLoading={draftLoading}
+            conflictActive={conflict !== null}
+            publishState={publishState}
+            autosaveStatus={autosaveStatus}
+            hasWorkflow={workflowId.trim() !== ''}
+            testRunState={testRunState}
+            onSaveVersion={() => void handlePublish()}
+            onTestRun={() => {
+              resetTestRun();
+              setStudioTab('canvas');
+              setTestRunDialogOpen(true);
+            }}
+            onPromote={handlePromote}
+          />
+        }
+      />
+
+      {shownTab === 'triggers' && workflowId && (
+        <div role="tabpanel" aria-label="Triggers" className="min-h-0 flex-1 overflow-auto p-6">
+          <TriggersPanel workflowId={workflowId} client={triggersClient} />
+        </div>
+      )}
+      {shownTab === 'versions' && workflowId && (
+        <div role="tabpanel" aria-label="Versions" className="min-h-0 flex-1 overflow-auto p-6">
+          <VersionHistoryPanel
+            client={versionsClient}
+            workflowId={workflowId}
+            refreshKey={baseVersionIdRef.current}
+            hasUnsavedChanges={graphJson !== lastSavedGraphJsonRef.current}
+            onRestored={(detail) => {
+              adoptServerVersion(detail);
+              setStudioTab('canvas');
+            }}
+            onPromote={() => handlePromote()}
+          />
+        </div>
+      )}
+
+      <div className={`min-h-0 flex-1 ${showSectionPanel ? 'hidden' : 'flex'}`}>
+      <StudioLeftPane
+        nodeTypes={nodeTypes ?? new Map()}
+        onAddNode={handleAddNode}
+        catalogStatus={catalog.status}
+        catalogErrorMessage={catalog.status === 'error' ? catalog.message : undefined}
+        resources={<StudioResourcesPanel selectedProjectId={selectedProjectId} currentWorkflowId={workflowId} onOpenWorkflow={handleOpenWorkflow} />}
+      />
 
       {/* Center pane: the entire workflow canvas. */}
       <div className="flex-1 min-w-0 flex flex-col">
@@ -700,6 +784,7 @@ export function WorkflowStudioPage() {
           }}
           testRunState={testRunState}
           onPromote={handlePromote}
+          lifecycleInHeader
           onOpenRecentVersions={() => setRecentVersionsOpen(true)}
           conflictActive={conflict !== null}
           onOpenTemplates={() => setTemplatesOpen(true)}
@@ -937,6 +1022,8 @@ export function WorkflowStudioPage() {
           }
         />
       )}
+
+      </div>
 
       {isPaletteOpen && (
         <NodePaletteDialog

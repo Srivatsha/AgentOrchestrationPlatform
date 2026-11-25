@@ -6,14 +6,16 @@ Building a workflow here does not make it run anywhere by itself. A saved versio
 
 ## Open or create a workflow
 
-1. Open **Workflow Studio** from the left navigation.
-2. Pick a workflow from the list on the left, or open it from a project's **Workflows** tab (see [Projects](/help/projects)).
+1. Open **Workflow Studio** from the left navigation. It opens the list of your workflows: each row shows the workflow, its project, where it is live, its newest draft, when it was last saved and how many runs it had in the last 7 days. Narrow the list with the **Project**, **Status** (Live or Draft only) and **Search** filters, and use **New workflow** at the top right to create one. Select a workflow's name to open it on the canvas.
+2. On the canvas page the breadcrumb **Workflow Studio / name** takes you back to the list. The header has the **Draft** chip, **Test run**, **Save** and **Request promotion**, and the tabs **Canvas**, **Triggers**, **Versions** and **Comments**. Or open a workflow from a project's **Workflows** tab (see [Projects](/help/projects)); the left panel has a **Steps** tab (the palette) and a **Project** tab (the project's workflows, assets and queues).
 3. To create a new workflow, use **+ New workflow** in Studio's Workflows list (on the left; it lists the selected project's workflows, and you pick assets in a step's property editor), or the **New workflow** action on a project's Workflows tab. Both need the workflow author permission. Then open it in Studio. A workflow name must be unique inside its project; the same name can be used in a different project. If the name is refused with "That name isn't available here", choose another (the message deliberately does not say whether the name is used elsewhere).
 4. The **Project** group in Studio's toolbar sets which project's workflows you see. The choice is part of the page address, so a link or a refresh keeps it, and **All projects** shows every workflow you can view. Changing it doesn't reload the workflow you have open.
 
 The open workflow is held in the page address, so refreshing keeps you on it.
 
 ## Build
+
+Every step type has a small icon, in the palette, in the add-next menu and on the step itself, always next to its name: an agent, a tool, an approval, a decision, a transform, a start or end, and so on. A step type without an icon of its own shows a plain square. The icons are decoration only; the name carries the meaning. The same line icons mark status chips (completed, waiting, failed), the Dashboard figures and the main actions.
 
 - **Add steps** from the palette, and select a step to edit its properties on the right. Steps include HTTP calls, [running a tool directly](/help/run-a-tool-as-a-step), decisions, transforms, waits, forks and joins, for-each loops, calling another workflow, and a human approval.
 - **Toolkit Action** step: calls one operation of one connector. In the properties, choose the **Connector**, then its **Operation**, and the fields below come from that operation. Today the only operation the platform can run is HttpApi **HTTP request**, which shows **URL**, **HTTP Method**, **Request body** and **Credential scope**. **Planned** connectors and operations (for example Browser Automation) are listed but greyed out with the note "Planned: described only, cannot run yet": you cannot choose them, and a step that names one is reported as a problem (CONNECTOR_NOT_AVAILABLE or OPERATION_NOT_AVAILABLE) and refused again at promotion and at run time. When an operation becomes Available, its fields are generated from its input schema (text, number, true or false, and choice fields), and anything the form cannot show is displayed read-only as the schema. Opening an existing step changes nothing: an older HTTP step with no connector or operation stored still shows HttpApi and **HTTP request**, and it is only rewritten if you change something. If the connector catalog cannot be read, the step still opens with its stored values and shows the error with a **Retry** button; the choice of connector and operation is available again once the catalog loads. If you are not allowed to read the catalog you see a permission note instead.
@@ -66,7 +68,7 @@ The chat uses the AI key of the workflow's project, so its usage is counted agai
 ## Autosave and Save version
 
 - Studio saves your draft automatically while you work. The toolbar shows **Draft saved**, **Autosave paused** or **Autosave failed**. Someone else saving the same workflow can cause a conflict, and Studio tells you.
-- **Save version** records the current graph as a new version in the workflow's history. It is disabled while the draft is loading and while the graph has blocking problems, and you need the author permission.
+- **Save** in the page header (earlier called **Save version**) records the current graph as a new version in the workflow's history. It is disabled while the draft is loading and while the graph has blocking problems, and you need the author permission.
 - Saving a version does not put it live. To run it in an environment, promote it.
 - **More**, then **Restore a recent version** brings an earlier saved version back onto the canvas.
 
@@ -84,5 +86,5 @@ The check for unsaved edits compares the graph's content, so an edit that only m
 
 ## Promote
 
-**Promote…** opens the workflow's release page on its Promotions tab, where the real work happens. See [Environments](/help/environments).
+**Request promotion** in the page header (earlier **Promote…**) opens the workflow's release page on its Promotions tab, where the real work happens. See [Environments](/help/environments).
 

@@ -21,6 +21,7 @@ import { Link } from 'react-router-dom';
 import type { LayoutDirection } from '../Canvas/layout';
 import { Button, Toolbar, ToolbarGroup } from '@/shared/ui';
 import { ACTION_PERMISSIONS } from '@/features/auth/permissionMatrix';
+import { IconPlay, IconSave, IconUpload } from '@/shared/ui/icons';
 
 /** State of the explicit "Save version" action (the type name is kept from when it was called Publish). */
 export type PublishUiState =
@@ -108,6 +109,8 @@ export interface StudioToolbarProps {
   readonly help?: string;
   /** Optional leading control, used for the project selector; omit for none. */
   readonly projectSelector?: ReactNode;
+  /** True when the canvas page header carries Test run, Save and Request promotion (StudioLifecycleActions), so this bar leaves them out. */
+  readonly lifecycleInHeader?: boolean;
 }
 
 /** Extra classes for every bar button: never wrap the label, never shrink. The look itself comes from the shared `Button`. */
@@ -115,6 +118,111 @@ const BAR_BUTTON = 'whitespace-nowrap flex-shrink-0';
 
 /** Shared class for every More-menu item. */
 const MENU_ITEM = 'block w-full rounded-sm px-2 py-1.5 text-left text-sm text-ink hover:bg-surface-2';
+
+/**
+ * Decides whether Save version is disabled, and the title that says why (or what it does).
+ * @param p The author permission, loading, conflict and validation state, and the save state.
+ * @returns `disabled` and `title`.
+ */
+export function saveVersionState(p: {
+  canAuthor: boolean;
+  draftLoading: boolean;
+  conflictActive: boolean;
+  blockingIssueCount: number;
+  publishState: PublishUiState;
+}): { disabled: boolean; title: string } {
+  const disabled = !p.canAuthor || p.draftLoading || p.blockingIssueCount > 0 || p.publishState.kind === 'publishing' || p.conflictActive;
+  const title = !p.canAuthor
+    ? `Your personas do not allow saving workflows (${ACTION_PERMISSIONS['workflow.author']}).`
+    : p.draftLoading
+    ? 'Loading the draft. Save version is available once it has loaded.'
+    : p.conflictActive
+    ? 'A newer version exists. Resolve the conflict above first.'
+    : p.blockingIssueCount > 0
+      ? `Save disabled: ${p.blockingIssueCount} blocking validation issue(s) remain.`
+      : p.publishState.kind === 'publishing'
+        ? 'Saving…'
+        : 'Save the current graph as a new draft version in the Workflow Registry. Use Promote to make a version live.';
+  return { disabled, title };
+}
+
+/** Props of {@link StudioLifecycleActions}: the subset of the toolbar's props these actions need. */
+export type StudioLifecycleActionsProps = Pick<
+  StudioToolbarProps,
+  'canAuthor' | 'canStartRun' | 'blockingIssueCount' | 'draftLoading' | 'conflictActive' | 'publishState' | 'autosaveStatus' | 'hasWorkflow' | 'testRunState' | 'onSaveVersion' | 'onTestRun' | 'onPromote'
+>;
+
+/**
+ * The canvas page header's actions: Test run, Save, Request promotion, with the autosave, save and test-run status text.
+ * Same handlers, test ids, permissions and disabled reasons as the toolbar's own buttons (it is the same behaviour in a new place).
+ * @param props See {@link StudioLifecycleActionsProps}.
+ * @returns A fragment of status text and three buttons, to sit inside the header's action group.
+ * @remarks
+ * Steps:
+ * 1. Show the autosave, save and test-run status text (role=status).
+ * 2. Test run needs an open workflow, the run-start permission and no run starting.
+ * 3. Save is disabled for the reasons `saveVersionState` gives; Request promotion needs an open workflow.
+ */
+export function StudioLifecycleActions(props: StudioLifecycleActionsProps) {
+  const { canAuthor, canStartRun, blockingIssueCount, draftLoading = false, conflictActive, publishState, autosaveStatus, hasWorkflow, testRunState, onSaveVersion, onTestRun, onPromote } = props;
+  const save = saveVersionState({ canAuthor, draftLoading, conflictActive, blockingIssueCount, publishState });
+  return (
+    <>
+      <span role="status" className="max-w-[10rem] min-w-0 truncate text-xs text-ink-muted">
+        {autosaveStatus.kind === 'pending' && 'Draft edited…'}
+        {autosaveStatus.kind === 'saving' && 'Saving draft…'}
+        {autosaveStatus.kind === 'saved' && '✓ Draft saved'}
+        {autosaveStatus.kind === 'blocked' && (
+          <span className="text-warning" title="Fix the connectivity issue below to resume autosaving.">
+            Not autosaved - fix errors
+          </span>
+        )}
+        {autosaveStatus.kind === 'conflict' && (
+          <span className="text-warning" title="Resolve the conflict to resume autosaving.">
+            Autosave paused
+          </span>
+        )}
+        {autosaveStatus.kind === 'failed' && (
+          <span className="text-danger" title={autosaveStatus.message}>
+            Autosave failed
+          </span>
+        )}
+      </span>
+      <span role="status" className="max-w-[12rem] min-w-0 truncate text-xs text-ink-soft" title={publishState.kind === 'failed' ? publishState.message : undefined}>
+        {publishState.kind === 'succeeded' && 'Version saved.'}
+        {publishState.kind === 'failed' && `Save failed: ${publishState.message}`}
+      </span>
+      <span role="status" className="max-w-[16rem] min-w-0 truncate text-xs text-danger" title={testRunState.kind === 'failed' ? testRunState.message : undefined} data-testid="test-run-error">
+        {testRunState.kind === 'failed' && `Test run failed: ${testRunState.message}`}
+      </span>
+      <Button
+        onClick={onTestRun}
+        disabled={!hasWorkflow || !canStartRun || testRunState.kind === 'starting'}
+        title={!canStartRun ? `Your personas do not allow starting runs (${ACTION_PERMISSIONS['run.start']}).` : hasWorkflow ? 'Choose an input and run the version promoted to Dev (not this draft), then open it in Runs' : 'Open a workflow first'}
+        className={BAR_BUTTON}
+        data-testid="test-run-button"
+      >
+        <IconPlay size={14} />
+        {testRunState.kind === 'starting' ? 'Starting…' : 'Test run'}
+      </Button>
+      <Button onClick={onSaveVersion} disabled={save.disabled} title={save.title} className={BAR_BUTTON} data-testid="publish-button">
+        <IconSave size={14} />
+        {publishState.kind === 'publishing' ? 'Saving…' : 'Save'}
+      </Button>
+      <Button
+        variant="primary"
+        onClick={onPromote}
+        disabled={!hasWorkflow}
+        title={hasWorkflow ? "Open this workflow's release page to promote a version, roll back, or see what is live" : 'Open a workflow first'}
+        className={BAR_BUTTON}
+        data-testid="promote-button"
+      >
+        <IconUpload size={14} />
+        Request promotion
+      </Button>
+    </>
+  );
+}
 
 /**
  * Renders the toolbar.
@@ -162,6 +270,7 @@ export function StudioToolbar({
   openCommentThreads = 0,
   help,
   projectSelector,
+  lifecycleInHeader = false,
 }: StudioToolbarProps) {
   const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
   const saveTitle = !canAuthor
@@ -255,6 +364,7 @@ export function StudioToolbar({
         </Button>
       </ToolbarGroup>
 
+      {!lifecycleInHeader && (
       <ToolbarGroup label="Run and release">
       <Button
         size="sm"
@@ -277,9 +387,11 @@ export function StudioToolbar({
         Promote…
       </Button>
       </ToolbarGroup>
+      )}
 
       <div className="flex-1 min-w-0" />
 
+      {!lifecycleInHeader && (<>
       <span role="status" className="text-xs text-ink-muted truncate max-w-[9rem] flex-shrink min-w-0">
         {autosaveStatus.kind === 'pending' && 'Draft edited…'}
         {autosaveStatus.kind === 'saving' && 'Saving draft…'}
@@ -321,6 +433,7 @@ export function StudioToolbar({
       >
         {publishState.kind === 'publishing' ? 'Saving…' : 'Save version'}
       </Button>
+      </>)}
 
       <Button
         ref={moreButtonRef}
