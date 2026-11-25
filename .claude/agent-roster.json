@@ -3067,8 +3067,8 @@
       "name": "Backend Architect (starters 2)",
       "type": "architect",
       "chunk": "build-starter-agents",
-      "presence": "Online",
-      "status": "In Progress",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-25T17:26:23.461Z"
     },
     {
@@ -3083,9 +3083,17 @@
       "name": "UI Dev (starters 2)",
       "type": "ui-ux-ax-agent",
       "chunk": "build-starter-agents",
-      "presence": "Online",
-      "status": "In Progress",
+      "presence": "Offline",
+      "status": "Completed",
       "startedAt": "2026-11-25T18:10:00.000Z"
+    },
+    {
+      "name": "QA Engineer (starters 2)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-starter-agents",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T18:30:00.000Z"
     }
   ]
 }
