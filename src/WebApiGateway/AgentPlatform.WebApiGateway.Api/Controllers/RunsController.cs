@@ -18,6 +18,8 @@ using Microsoft.AspNetCore.Mvc;
 
 using AgentPlatform.IdentityAccess.Application.Models;
 using AgentPlatform.PlatformApi.Security.Authorization;
+using RunStepsQuery = AgentPlatform.WebApiGateway.Application.Models.RunStepsQuery;
+using RunStepsService = AgentPlatform.WebApiGateway.Application.Services.RunStepsService;
 
 namespace AgentPlatform.WebApiGateway.Api.Controllers;
 
@@ -480,6 +482,168 @@ public sealed class RunsController : ControllerBase
                         details.Usage.TotalCompletionTokens,
                         details.Usage.TotalCostUsd),
                 details.WithheldProperties));
+        }
+        catch (RunNotFoundException)
+        {
+            return StepNotFound();
+        }
+    }
+
+    /// <summary>
+    /// build-run-readability (phase A): one page of the run's steps as structured records, with the run's issues and header
+    /// totals. Cheap enough to poll every few seconds while <c>isTerminal</c> is false.
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="steps">The steps service (resolved per request).</param>
+    /// <param name="cancellationToken">Signaled if the caller goes away.</param>
+    /// <param name="page">1-based page, default 1.</param>
+    /// <param name="pageSize">1 to 100, default 25.</param>
+    /// <param name="outcome">all (default) or problems.</param>
+    /// <param name="kind">Agent, Tool, Rule, Decision, Transform, Approval or Other.</param>
+    /// <param name="q">Text search over cleaned fields, at most 100 characters.</param>
+    /// <returns>200 with the page; 400 for a bad page, pageSize, outcome, kind or q; 404 (identical) for an unparseable, missing, other-tenant or unreachable run.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Authorize with CanReadRun; resolve the tenant from validated claims.
+    /// 2. Validate the query (400 on a bad value; nothing about the run is read yet).
+    /// 3. An unparseable run id, then the project-membership gate (EnsureRunVisibleAsync), then the service; RunNotFoundException is the same 404.
+    /// </remarks>
+    [HttpGet("{runId}/steps")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> GetSteps(
+        string runId,
+        [FromServices] IRunStepsService steps,
+        CancellationToken cancellationToken,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        [FromQuery] string? outcome = null,
+        [FromQuery] string? kind = null,
+        [FromQuery] string? q = null)
+    {
+        var tenantId = ResolveTenantId();
+
+        if (page < 1 || pageSize < 1 || pageSize > 100)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "page must be 1 or more and pageSize between 1 and 100.");
+        }
+
+        var problemsOnly = false;
+        if (!string.IsNullOrWhiteSpace(outcome))
+        {
+            if (string.Equals(outcome, "problems", StringComparison.OrdinalIgnoreCase))
+            {
+                problemsOnly = true;
+            }
+            else if (!string.Equals(outcome, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "outcome must be all or problems.");
+            }
+        }
+
+        string? kindFilter = null;
+        if (!string.IsNullOrWhiteSpace(kind))
+        {
+            kindFilter = RunStepsService.KindNames.FirstOrDefault(k => string.Equals(k, kind, StringComparison.OrdinalIgnoreCase));
+            if (kindFilter is null)
+            {
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "kind must be one of " + string.Join(", ", RunStepsService.KindNames) + ".");
+            }
+        }
+
+        if (q is { Length: > 100 })
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "q must be at most 100 characters.");
+        }
+
+        if (!RunId.TryParse(runId, out var parsedRunId))
+        {
+            return StepNotFound();
+        }
+
+        try
+        {
+            await EnsureRunVisibleAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
+            var result = await steps.GetStepsAsync(parsedRunId, tenantId, new RunStepsQuery(page, pageSize, problemsOnly, kindFilter, q), cancellationToken).ConfigureAwait(false);
+            return Ok(RunReadabilityMapper.ToHttp(result));
+        }
+        catch (RunNotFoundException)
+        {
+            return StepNotFound();
+        }
+    }
+
+    /// <summary>
+    /// build-run-readability (phase A): a step's full cleaned input or output for "Show full" (masked, redacted, URL query strings removed, NOT cut).
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="nodeId">The graph node id.</param>
+    /// <param name="steps">The steps service (resolved per request).</param>
+    /// <param name="part">input or output; any other value gets the same 404 as an unknown step (no oracle).</param>
+    /// <param name="cancellationToken">Signaled if the caller goes away.</param>
+    /// <param name="visit">Which visit, default 1.</param>
+    /// <returns>200 with <c>{ text, withheld }</c>; 404 (identical to every other unknown case) otherwise.</returns>
+    [HttpGet("{runId}/steps/{nodeId}/payload")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> GetStepPayload(
+        string runId,
+        string nodeId,
+        [FromServices] IRunStepsService steps,
+        [FromQuery] string? part,
+        CancellationToken cancellationToken,
+        [FromQuery] int visit = 1)
+    {
+        var tenantId = ResolveTenantId();
+        if (!RunId.TryParse(runId, out var parsedRunId))
+        {
+            return StepNotFound();
+        }
+
+        try
+        {
+            await EnsureRunVisibleAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
+            var payload = await steps.GetStepPayloadAsync(parsedRunId, tenantId, nodeId, visit, part ?? string.Empty, cancellationToken).ConfigureAwait(false);
+            return payload is null ? StepNotFound() : Ok(RunReadabilityMapper.ToHttp(payload));
+        }
+        catch (RunNotFoundException)
+        {
+            return StepNotFound();
+        }
+    }
+
+    /// <summary>
+    /// build-run-readability (phase A): an agent tool call's full cleaned arguments or result for "Show full". The text is as the Runner recorded it
+    /// (it cuts each at 2,000 characters when recording), so this route cannot return more than that; it is cleaned and not cut again.
+    /// </summary>
+    /// <param name="runId">The run.</param>
+    /// <param name="nodeId">The graph node id of the agent step.</param>
+    /// <param name="index">The call's 0-based recorded index (the <c>index</c> the steps route reports).</param>
+    /// <param name="steps">The steps service (resolved per request).</param>
+    /// <param name="part">arguments or result; any other value gets the same 404 as an unknown call.</param>
+    /// <param name="cancellationToken">Signaled if the caller goes away.</param>
+    /// <param name="visit">Which visit, default 1.</param>
+    /// <returns>200 with <c>{ text, withheld }</c>; 404 (identical to every other unknown case) otherwise.</returns>
+    [HttpGet("{runId}/steps/{nodeId}/tool-calls/{index:int}/payload")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanReadRun)]
+    public async Task<IActionResult> GetToolCallPayload(
+        string runId,
+        string nodeId,
+        int index,
+        [FromServices] IRunStepsService steps,
+        [FromQuery] string? part,
+        CancellationToken cancellationToken,
+        [FromQuery] int visit = 1)
+    {
+        var tenantId = ResolveTenantId();
+        if (!RunId.TryParse(runId, out var parsedRunId))
+        {
+            return StepNotFound();
+        }
+
+        try
+        {
+            await EnsureRunVisibleAsync(parsedRunId, tenantId, cancellationToken).ConfigureAwait(false);
+            var payload = await steps.GetToolCallPayloadAsync(parsedRunId, tenantId, nodeId, visit, index, part ?? string.Empty, cancellationToken).ConfigureAwait(false);
+            return payload is null ? StepNotFound() : Ok(RunReadabilityMapper.ToHttp(payload));
         }
         catch (RunNotFoundException)
         {

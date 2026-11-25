@@ -177,18 +177,8 @@ public sealed class RunStepDetailsService : IRunStepDetailsService
     /// <param name="masker">The run's secret masker.</param>
     private string? Clean(string? text, IRunSecretMasker masker)
     {
-        if (string.IsNullOrEmpty(text))
-        {
-            return text;
-        }
-
-        // URL removal runs once before the redactor as well as after it: the redactor's email pattern would otherwise
-        // turn "https://user:pass@host/p" into "https://user:[REDACTED_EMAIL]/p" and leave the user name behind. It is
-        // idempotent, so the required final pass (after redaction, before the cut) is unchanged.
-        var masked = masker.Mask(text);
-        var stripped = masked is null ? null : RunUrlQueryRemover.Strip(masked);
-        var redacted = stripped is null ? null : _redactor.Redact(stripped);
-        return redacted is null ? null : RunUrlQueryRemover.Strip(redacted);
+        // The chain itself lives in RunPayloadCleaner so the Steps tab (RunStepsService) uses the identical one.
+        return RunPayloadCleaner.Clean(text, masker, _redactor);
     }
 
     /// <summary>Caps an error message after redaction.</summary>
