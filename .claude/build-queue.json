@@ -51,7 +51,7 @@
       "chunks": [
         "build-canvas-connectors"
       ],
-      "note": "Owner 2026-11-25: mockup approved. Right-angle connectors only, plain-word branch labels (Yes, No, On error, Approved, retry loop), rule on the diamond, loops below the flow, dot grid with show/hide, Ctrl+wheel and pinch zoom. Built as a reusable package, frontend/packages/flow-canvas (not published until a second project needs it). Console only. Starts after setup and getting started."
+      "note": "MERGED 2026-11-25 (owner approval, owner-tested on a side port). Console only. Follow-ups: obstacle avoidance, System check page mockup."
     },
     {
       "step": 5,
@@ -59,7 +59,7 @@
       "chunks": [
         "build-test-stability"
       ],
-      "note": "Branch feat/test-stability (worktree C:/wt/stab): open findings, revision cap reached 2026-11-24; owner/PO decision pending."
+      "note": "MERGED (054f77a7): load-sensitive tests fixed at the source; no production code."
     },
     {
       "step": 6,
@@ -67,7 +67,7 @@
       "chunks": [
         "build-console-polish (part 3)"
       ],
-      "note": "Owner approved the all-screens mockup 2026-11-24. Starts after test stability."
+      "note": "MERGED 2026-11-25 (63425b21), owner-tested."
     },
     {
       "step": 7,
@@ -75,7 +75,7 @@
       "chunks": [
         "build-starter-agents"
       ],
-      "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
+      "note": "Phase 1 merged 8504d6ce. Phase 2 STARTED 2026-11-25 (branch feat/starter-agents-2): Data Fetcher and Web Navigator usable on the relational and browser engines, with demo lab examples."
     },
     {
       "step": 8,
