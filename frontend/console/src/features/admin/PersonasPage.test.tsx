@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PersonasPage } from './PersonasPage';
 import { PersonaUserGrid } from './PersonaUserGrid';
-import { areaTitle, groupPermissions } from './permissionGroups';
+import { areaTitle, groupPermissions, permissionLabel, permissionLevel } from './permissionGroups';
 import { ClientProvider } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
 import { FakeAdminUsersClient, FakePersonaClient } from '@/shared/test/fakeClients';
@@ -43,20 +43,20 @@ describe('PersonasPage users tab', () => {
     renderPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'Personas' })).toBeInTheDocument();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Users and personas', 'Personas and permissions']);
-    expect(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' })).toHaveAttribute('data-held', 'true');
-    expect(screen.getByRole('button', { name: 'Alex Owner: Viewer, not assigned. Click to assign' })).toHaveAttribute('data-held', 'false');
+    expect(await screen.findByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' })).toHaveAttribute('data-held', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Alex Owner: Viewer, not assigned. Click to assign' })).toHaveAttribute('data-held', 'false');
   });
 
   it('assigns at once when an unheld cell is clicked, then reloads the users', async () => {
     const { persona, admin } = renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Bo Chen: Viewer, not assigned. Click to assign' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Bo Chen: Viewer, not assigned. Click to assign' }));
     await waitFor(() => expect(persona.argsOf('assign')).toEqual([['u2', 'r2']]));
     await waitFor(() => expect(admin.argsOf('listUsers').length).toBeGreaterThan(1));
   });
 
   it('asks before revoking and sends the revoke only after confirming', async () => {
     const { persona } = renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
     const dialog = await screen.findByRole('dialog');
     expect(persona.argsOf('revoke')).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke persona' }));
@@ -65,7 +65,7 @@ describe('PersonasPage users tab', () => {
 
   it('cancelling the confirmation revokes nothing', async () => {
     const { persona } = renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(persona.argsOf('revoke')).toHaveLength(0);
   });
@@ -74,17 +74,17 @@ describe('PersonasPage users tab', () => {
     const persona = new FakePersonaClient([ADMIN, VIEWER]);
     persona.failOn.revoke = new ApiError('Conflict', 409, 'unknown', 'LastAdmin');
     renderPage(persona);
-    fireEvent.click(await screen.findByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke persona' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('this is the last Admin');
-    expect(screen.getByRole('button', { name: 'Alex Owner: Admin, assigned. Click to revoke' })).toHaveAttribute('data-held', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' })).toHaveAttribute('data-held', 'true');
   });
 
   it('shows a 403 on assign as an error, never a silent no-op', async () => {
     const persona = new FakePersonaClient([ADMIN, VIEWER]);
     persona.failOn.assign = new ApiError('Forbidden', 403, 'forbidden');
     renderPage(persona);
-    fireEvent.click(await screen.findByRole('button', { name: 'Bo Chen: Viewer, not assigned. Click to assign' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Bo Chen: Viewer, not assigned. Click to assign' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('You are not allowed to grant personas');
   });
 
@@ -113,24 +113,90 @@ describe('PersonaUserGrid read-only', () => {
   it('draws the same checks as plain, named text with no buttons', () => {
     render(<PersonaUserGrid users={USERS} personas={[ADMIN, VIEWER]} canManage={false} busyKey={null} onToggle={() => {}} />);
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     expect(screen.getByRole('img', { name: 'Alex Owner: Admin, assigned' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Bo Chen: Admin, not assigned' })).toBeInTheDocument();
   });
 });
 
+describe('PersonaUserGrid compact layout', () => {
+  it('uses ~40px rows, a plain regular-case user cell, a 30% fixed user column and small checkbox buttons', () => {
+    render(<PersonaUserGrid users={USERS} personas={[ADMIN, VIEWER]} canManage busyKey={null} onToggle={() => {}} />);
+    expect(screen.getByTestId('persona-user-grid').className).toContain('table-fixed');
+    expect(screen.getByTestId('persona-user-row-u1').className).toContain('h-10');
+    const cell = screen.getAllByTestId('persona-user-cell')[0];
+    expect(cell.tagName).toBe('TD');
+    expect(cell.className).not.toContain('uppercase');
+    expect(cell).toHaveTextContent('Alex Owner');
+    expect(cell).toHaveTextContent('alex@example.test');
+    const box = screen.getByRole('checkbox', { name: 'Alex Owner: Admin, assigned. Click to revoke' });
+    expect(box).toHaveAttribute('aria-checked', 'true');
+    expect(box.className).toContain('h-4');
+    expect(screen.getByRole('checkbox', { name: 'Alex Owner: Viewer, not assigned. Click to assign' })).toHaveAttribute('aria-checked', 'false');
+  });
+});
+
 describe('PersonasPage permissions tab', () => {
-  it('is read-only with the one explanatory line and groups the permissions by area', async () => {
+  it('is read-only with both explanatory lines and no editing controls besides group toggles', async () => {
     renderPage(undefined, '/personas?tab=permissions');
     expect(await screen.findByText('Built-in personas; changing permissions comes later.')).toBeInTheDocument();
-    const groups = screen.getAllByTestId(/^group-/).map((g) => g.textContent);
-    expect(groups).toEqual(['Admin', 'Newarea', 'Runs', 'Workflows']);
+    expect(screen.getByText(/Levels follow today.s rules; separate Tenant Admin and Project Admin permissions come later\./)).toBeInTheDocument();
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
+  it('has permissions as rows, personas as columns and groups with counts', async () => {
+    renderPage(undefined, '/personas?tab=permissions');
+    const grid = await screen.findByTestId('persona-permission-grid');
+    expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Permission', 'Level', 'Admin', 'Viewer']);
+    expect(screen.getAllByTestId(/^group-/).map((g) => g.getAttribute('data-testid'))).toEqual(['group-Admin', 'group-Newarea', 'group-Runs', 'group-Workflows']);
+    expect(screen.getByRole('button', { name: /^Runs/ })).toHaveTextContent('Runs(1)');
+    expect(screen.getByRole('button', { name: /^Admin/ })).toHaveTextContent('Admin(1)');
+    const row = screen.getByTestId('permission-row-workflows.author');
+    expect(within(row).getByText('Author workflows')).toBeInTheDocument();
+    expect(within(row).getByText('workflows.author')).toBeInTheDocument();
   });
 
   it('marks a check where the persona grants the code and a dash where it does not', async () => {
     renderPage(undefined, '/personas?tab=permissions');
-    expect(await screen.findByRole('img', { name: 'Admin: runs.view, granted' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Viewer: workflows.author, not granted' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Viewer: newarea.thing, granted' })).toBeInTheDocument();
+    const row = await screen.findByTestId('permission-row-runs.view');
+    expect(within(row).getAllByRole('img', { name: 'has permission' })).toHaveLength(2);
+    const authorRow = screen.getByTestId('permission-row-workflows.author');
+    expect(within(authorRow).getAllByRole('img').map((i) => i.getAttribute('aria-label'))).toEqual(['has permission', 'no permission']);
+  });
+
+  it('collapses and expands a group', async () => {
+    renderPage(undefined, '/personas?tab=permissions');
+    const toggle = await screen.findByRole('button', { name: /^Runs/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('permission-row-runs.view')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('permission-row-runs.view')).toBeInTheDocument();
+  });
+
+  it('shows the level and filters by it', async () => {
+    renderPage(undefined, '/personas?tab=permissions');
+    const runs = await screen.findByTestId('permission-row-runs.view');
+    expect(within(runs).getByText('Project')).toBeInTheDocument();
+    expect(within(screen.getByTestId('permission-row-workflows.author')).getByText('Tenant')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Level'), { target: { value: 'Project' } });
+    expect(screen.getByTestId('permission-row-runs.view')).toBeInTheDocument();
+    expect(screen.queryByTestId('permission-row-workflows.author')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Level'), { target: { value: 'Tenant' } });
+    expect(screen.queryByTestId('permission-row-runs.view')).toBeNull();
+    expect(screen.getByTestId('permission-row-workflows.author')).toBeInTheDocument();
+  });
+
+  it('searches permissions by label or code', async () => {
+    renderPage(undefined, '/personas?tab=permissions');
+    await screen.findByTestId('permission-row-runs.view');
+    fireEvent.change(screen.getByLabelText('Search permissions'), { target: { value: 'author workflows' } });
+    expect(screen.queryByTestId('permission-row-runs.view')).toBeNull();
+    expect(screen.getByTestId('permission-row-workflows.author')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search permissions'), { target: { value: 'newarea.' } });
+    expect(screen.getByTestId('permission-row-newarea.thing')).toBeInTheDocument();
+    expect(screen.queryByTestId('permission-row-workflows.author')).toBeNull();
   });
 
   it('switching tabs shows the other grid', async () => {
@@ -148,6 +214,18 @@ describe('permission grouping', () => {
     expect(areaTitle('llm.settings.manage')).toBe('AI models');
     expect(areaTitle('personas.manage')).toBe('Admin');
     expect(areaTitle('zebra.go')).toBe('Zebra');
+  });
+
+  it('derives labels and levels from codes', () => {
+    expect(permissionLabel('agents.publish')).toBe('Publish agents');
+    expect(permissionLabel('credentials.hosts.manage')).toBe('Manage credential hosts');
+    expect(permissionLabel('newarea.thing')).toBe('Newarea thing');
+    expect(areaTitle('audit.read')).toBe('Audit');
+    expect(permissionLevel('runs.cancel')).toBe('Project');
+    expect(permissionLevel('queues.manage')).toBe('Project');
+    expect(permissionLevel('llm.settings.manage')).toBe('Project');
+    expect(permissionLevel('project.members.manage')).toBe('Project');
+    expect(permissionLevel('agents.publish')).toBe('Tenant');
   });
 
   it('groups codes under one title, sorted, ignoring duplicates', () => {

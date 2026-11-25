@@ -4,7 +4,8 @@
  * Two tabs on the header band, held in the URL (`?tab=`):
  *  - "Users and personas" (default): a grid with users as rows and personas as columns; a check marks a held persona and, for a
  *    caller who may manage personas, clicking a cell assigns it or (after a confirmation) revokes it. Searching narrows the users.
- *  - "Personas and permissions": a read-only grid of personas against permissions, grouped by area.
+ *  - "Personas and permissions": a read-only grid with permissions as rows (grouped by area, collapsible, with a Level column,
+ *    Level filter and search) and personas as columns.
  * Every change is re-validated server-side (IPersonaAssignmentService): a 403 and the last-Admin 409 show as plain messages above the
  * grid and the cell keeps its old state, never a silent no-op or a false success.
  *
@@ -39,7 +40,7 @@ type PersonasTab = 'users' | 'permissions';
  * 2. Users tab: filter users by the search text, page them with the shared Pager, and draw the grid.
  * 3. A cell click on an unheld persona calls `assign` at once; on a held one it opens a confirmation, then calls `revoke`.
  * 4. On success reload the users; on failure show `describePersonaError` and change nothing.
- * 5. Permissions tab: draw the read-only grid under one explanatory line.
+ * 5. Permissions tab: draw the read-only grid (it carries its own filters and explanatory lines).
  */
 export function PersonasPage() {
   const { personaClient } = useClients();
@@ -158,10 +159,7 @@ export function PersonasPage() {
       )}
 
       {!isLoading && !error && tab === 'permissions' && (
-        <>
-          <p className="text-sm text-ink-soft">Built-in personas; changing permissions comes later.</p>
-          <PersonaPermissionGrid personas={personas} />
-        </>
+        <PersonaPermissionGrid personas={personas} />
       )}
 
       {confirm && (

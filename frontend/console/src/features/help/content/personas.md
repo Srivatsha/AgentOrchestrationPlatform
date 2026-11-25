@@ -6,9 +6,9 @@ The server is the authority. The Console hides what you cannot do as a convenien
 
 ## The two tabs
 
-**Users and personas** is a grid: a row for each user, a column for each persona, and a check where the user holds the persona. Use **Search users** to narrow the rows. The personas a tenant starts with are Admin, Project Owner, Author, Approver and Viewer. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
+**Users and personas** is a compact grid: a row for each user (name, with the email small underneath), a column for each persona, and a checked box where the user holds the persona. Use **Search users** to narrow the rows. The personas a tenant starts with are Admin, Project Owner, Author, Approver and Viewer. See [Getting started](/help/getting-started#personas-and-what-each-can-do).
 
-**Personas and permissions** is a read-only grid: a row for each persona, a column for each permission, grouped by area, and a check where the persona grants it. Permissions cannot be changed here yet. The [glossary](/help/glossary#permissions) explains each code.
+**Personas and permissions** is a read-only grid: a row for each permission, a column for each persona, and a check where the persona grants it. Permissions sit in groups by area (Admin, Agents, AI models, Approvals and so on); select a group's name to collapse or expand it, and the number beside it is how many permissions it holds. Each row shows a readable label such as "Publish agents" with the permission code in small grey text beneath. The **Level** column says whether a permission applies to the whole **Tenant** or to a **Project** (runs, queues, assets, project members and AI keys are Project level). Use the **Level** filter (All, Tenant, Project) and **Search permissions** (by label or code) to narrow the rows. Levels follow today's rules; separate Tenant Admin and Project Admin permissions come later. Permissions cannot be changed here yet. The [glossary](/help/glossary#permissions) explains each code.
 
 ## Permissions for AI settings
 
