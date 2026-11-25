@@ -53,7 +53,7 @@ public sealed class RunStatusRecordingDtfTests : IClassFixture<CancellationHostF
 
     private static async Task WaitForStatusAsync(Guid runId, string status)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(45);
+        var deadline = DateTime.UtcNow + LoadedMachine.Bound(TimeSpan.FromSeconds(45));
         while ((await ReadRowAsync(runId)).Status != status)
         {
             if (DateTime.UtcNow > deadline)

@@ -79,7 +79,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     {
         var schema = "cf" + Guid.NewGuid().ToString("N")[..10];
         var service = new SqlOrchestrationService(new SqlOrchestrationServiceSettings(SqlTestSupport.ConnectionString, schema, schema));
-        await service.CreateIfNotExistsAsync().ConfigureAwait(false);
+        await RetryTransientAsync(() => DtfSchemaGate.RunAsync(() => service.CreateIfNotExistsAsync())).ConfigureAwait(false);
 
         var interpreter = new GraphInterpreterService(new EdgeConditionEvaluatorService());
         var orchestration = new WorkflowOrchestration(interpreter, NullLogger<WorkflowOrchestration>.Instance);
@@ -156,6 +156,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     public async Task<RunOutcome> WaitAsync(Guid runId, TimeSpan timeout)
     {
         var started = DateTime.UtcNow;
+        timeout = LoadedMachineTimeout(timeout);
         var state = await _client.WaitForOrchestrationAsync(new OrchestrationInstance { InstanceId = runId.ToString() }, timeout, CancellationToken.None).ConfigureAwait(false)
             ?? throw new TimeoutException($"Run {runId} did not reach a terminal state within {timeout}.");
         if (state.OrchestrationStatus != OrchestrationStatus.Completed)
@@ -177,6 +178,7 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     public async Task<RunOutcome> RunAsync(Guid runId, Guid workflowVersionId, string inputPayloadJson, TimeSpan timeout)
     {
         var started = DateTime.UtcNow;
+        timeout = LoadedMachineTimeout(timeout);
         var instance = await _client.CreateOrchestrationInstanceAsync(
             WorkflowOrchestration.OrchestrationName,
             WorkflowOrchestration.OrchestrationVersion,
@@ -222,7 +224,50 @@ public sealed class InProcessDtfHost : IAsyncDisposable
     {
         await _worker.StopAsync(true).ConfigureAwait(false);
         _worker.Dispose();
-        // Drops ONLY this host's private schema objects - never the shared "dt" schema.
-        await _service.DeleteAsync().ConfigureAwait(false);
+        // Drops ONLY this host's private schema objects - never the shared "dt" schema. Best effort with retries: by now every
+        // test has passed or failed on its own merits, and a drop that times out on a loaded shared database (the schema drop is a
+        // long run of DDL) must not turn into a class-teardown failure; a leftover private schema ("cf" + random) harms nothing.
+        try
+        {
+            await RetryTransientAsync(() => DtfSchemaGate.RunAsync(() => _service.DeleteAsync())).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Cleanup only.
+        }
+    }
+
+    /// <summary>Raises a caller's "wait for the run to finish" bound to at least three minutes.</summary>
+    /// <param name="requested">The bound the test asked for.</param>
+    /// <returns>The larger of the requested bound and 180 seconds.</returns>
+    /// <remarks>
+    /// No test here asserts that a run is SLOW: the bound only says "give up and fail", and a 60 to 90 second bound was
+    /// too tight while other suites hammered the shared SQL Server (runs then failed with cancelled waits although the
+    /// orchestration was merely queued). A run that really hangs still fails, three minutes later.
+    /// </remarks>
+    private static TimeSpan LoadedMachineTimeout(TimeSpan requested) => requested < TimeSpan.FromSeconds(180) ? TimeSpan.FromSeconds(180) : requested;
+
+    /// <summary>Runs a SQL-backed setup or teardown call up to three times, so one timeout or deadlock on the loaded shared database does not fail a whole test class.</summary>
+    /// <param name="action">The call to run (creating or dropping this host's private schema).</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Run the call; return when it succeeds.
+    /// 2. On a SQL or timeout error, wait 2 s then 4 s and try again (both calls are idempotent: create-if-not-exists, delete-if-exists).
+    /// 3. After the third failure, let the error through.
+    /// </remarks>
+    private static async Task RetryTransientAsync(Func<Task> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (attempt < 3 && (ex is Microsoft.Data.SqlClient.SqlException || ex is TimeoutException || ex is InvalidOperationException))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt)).ConfigureAwait(false);
+            }
+        }
     }
 }

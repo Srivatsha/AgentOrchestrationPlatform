@@ -20,6 +20,13 @@ import type { GraphNode, WorkflowGraph } from '@/features/studio/domain/types';
 import { ConnectorDetail } from './ConnectorDetail';
 import { ToolEditor } from './ToolEditor';
 
+/**
+ * Wait options for the first render of a heavy screen (build-test-stability). testing-library's default wait is 1 s, which held on an idle
+ * machine and failed when the whole Console suite ran on 4 workers (the first render of the tool editor or the hub loads many modules).
+ * The wait only says "give up", never what is asserted, so a generous 15 s bound (under the suite's 30 s test timeout) is safe.
+ */
+const SLOW = { timeout: 15000 };
+
 /** An operation the server flags internal. */
 const OP_FLAGGED: ConnectorOperation = { ...OP_REQUEST, operationKey: 'engine_only', displayName: 'Engine only entry', isInternal: true };
 /** The HttpApi definition entry, with no flag (an older server). */
@@ -42,7 +49,7 @@ describe('shared rule', () => {
 describe('internal operations are never offered', () => {
   it('omits them from the Agent Hub operations table', async () => {
     renderHub(<ConnectorDetail connectorType="HttpApi" onBack={() => {}} />, { codes: [PERMISSIONS.agentsView], clients: { connectorOperationsClient: client() } });
-    await screen.findByTestId(`operation-${OP_REQUEST.operationKey}`);
+    await screen.findByTestId(`operation-${OP_REQUEST.operationKey}`, {}, SLOW);
     expect(screen.queryByTestId('operation-engine_only')).not.toBeInTheDocument();
     expect(screen.queryByTestId('operation-definition')).not.toBeInTheDocument();
   });
@@ -56,8 +63,8 @@ describe('internal operations are never offered', () => {
         connectorOperationsClient: client(),
       },
     });
-    const select = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
-    await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(0));
+    const select = (await screen.findByLabelText('Operation', {}, SLOW)) as HTMLSelectElement;
+    await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(0), SLOW);
     expect(within(select).queryByRole('option', { name: /Engine only entry/ })).not.toBeInTheDocument();
     expect(within(select).queryByRole('option', { name: /Definition operation/ })).not.toBeInTheDocument();
     expect(within(select).getAllByRole('option').some((o) => (o as HTMLOptionElement).value === OP_REQUEST.operationKey)).toBe(true);
@@ -70,8 +77,8 @@ describe('internal operations are never offered', () => {
         <ConnectorOperationPicker node={node} onPropertyChange={() => {}} />
       </ClientProvider>,
     );
-    const select = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
-    await waitFor(() => expect(within(select).getAllByRole('option').some((o) => (o as HTMLOptionElement).value === 'request')).toBe(true));
+    const select = (await screen.findByLabelText('Operation', {}, SLOW)) as HTMLSelectElement;
+    await waitFor(() => expect(within(select).getAllByRole('option').some((o) => (o as HTMLOptionElement).value === 'request')).toBe(true), SLOW);
     expect(within(select).queryByRole('option', { name: /Engine only entry/ })).not.toBeInTheDocument();
     expect(within(select).queryByRole('option', { name: /Definition operation/ })).not.toBeInTheDocument();
     expect(CONNECTOR_SUMMARIES.length).toBeGreaterThan(0);

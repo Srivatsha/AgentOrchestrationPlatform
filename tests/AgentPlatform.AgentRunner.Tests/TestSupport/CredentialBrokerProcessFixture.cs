@@ -54,7 +54,9 @@ public sealed class CredentialBrokerProcessFixture : IAsyncLifetime
     /// <exception cref="InvalidOperationException">Thrown if the Broker process never starts accepting connections within the timeout.</exception>
     public async Task InitializeAsync()
     {
-        RunDotnet($"build \"{ApiProjectDirectory}\" -c Debug --nologo", ApiProjectDirectory, TimeSpan.FromMinutes(3));
+        // One build at a time per machine and folder, shared with SecretServingBrokerProcess (see CredentialBrokerBuild): this used to be a
+        // second, unsynchronised `dotnet build` of the same project that could collide with it on a locked obj file.
+        CredentialBrokerBuild.EnsureBuilt();
 
         var dllPath = Path.Combine(ApiProjectDirectory, "bin", "Debug", "net8.0", "AgentPlatform.CredentialBroker.Api.dll");
         if (!File.Exists(dllPath))
@@ -90,7 +92,9 @@ public sealed class CredentialBrokerProcessFixture : IAsyncLifetime
         _process.BeginOutputReadLine();
         _process.BeginErrorReadLine();
 
-        await WaitForPortAsync(Port, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        // 90s, not 30s: start-up slows under load on the shared SQL Server.
+        await WaitForPortAsync(Port, TimeSpan.FromSeconds(90)).ConfigureAwait(false);
+        await CredentialBrokerBuild.WarmUpAsync(BaseAddress).ConfigureAwait(false);
     }
 
     /// <summary>Kills the real Broker process (if still running) - never left dangling across test runs.</summary>
@@ -104,36 +108,6 @@ public sealed class CredentialBrokerProcessFixture : IAsyncLifetime
 
         _process?.Dispose();
         return Task.CompletedTask;
-    }
-
-    /// <summary>Runs a `dotnet` CLI command synchronously to completion, throwing if it fails.</summary>
-    private static void RunDotnet(string arguments, string workingDirectory, TimeSpan timeout)
-    {
-        var startInfo = new ProcessStartInfo("dotnet", arguments)
-        {
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"Failed to start 'dotnet {arguments}'.");
-        // Read both streams concurrently, not sequentially - see this file's own header.
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        Task.WaitAll(outputTask, errorTask);
-        var output = outputTask.Result;
-        var error = errorTask.Result;
-        if (!process.WaitForExit((int)timeout.TotalMilliseconds))
-        {
-            process.Kill(entireProcessTree: true);
-            throw new InvalidOperationException($"'dotnet {arguments}' timed out.");
-        }
-
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"'dotnet {arguments}' failed (exit {process.ExitCode}):\n{output}\n{error}");
-        }
     }
 
     /// <summary>Polls a real TCP connect against localhost:<paramref name="port"/> until it succeeds or the timeout elapses.</summary>

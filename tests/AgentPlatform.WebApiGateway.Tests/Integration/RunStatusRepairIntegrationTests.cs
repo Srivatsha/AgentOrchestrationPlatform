@@ -61,7 +61,20 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
 
         var schema = "rs" + Guid.NewGuid().ToString("N")[..10];
         _service = new SqlOrchestrationService(new SqlOrchestrationServiceSettings(TestSupport.ConnectionString, schema, schema));
-        await _service.CreateIfNotExistsAsync();
+        // Up to three tries: creating the schema is a long run of DDL that can time out or deadlock on the loaded shared database (idempotent).
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await DtfSchemaGate.RunAsync(() => _service.CreateIfNotExistsAsync());
+                break;
+            }
+            catch (Exception) when (attempt < 3)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt));
+            }
+        }
+
         _worker = new TaskHubWorker(_service);
         _worker.AddTaskOrchestrations(new ObjectCreator<TaskOrchestration>[]
         {
@@ -82,10 +95,34 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>Stops the worker and removes the private task hub.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Stop the worker.
+    /// 2. Drop this test's own private schema (random "rs" name, never shared) with up to three tries, and never fail the test on it:
+    ///    the schema drop is a long run of DDL that timed out on the loaded shared database after the test had already passed, and a
+    ///    leftover private schema harms nothing.
+    /// 3. Dispose the service provider.
+    /// </remarks>
     public async Task DisposeAsync()
     {
         await _worker.StopAsync(true);
-        await _service.DeleteAsync();
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                await DtfSchemaGate.RunAsync(() => _service.DeleteAsync());
+                break;
+            }
+            catch (Exception) when (attempt < 3)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt));
+            }
+            catch (Exception)
+            {
+                // Cleanup only.
+            }
+        }
+
         await _root.DisposeAsync();
     }
 
@@ -118,7 +155,7 @@ public sealed class RunStatusRepairIntegrationTests : IAsyncLifetime
 
     private async Task WaitForEngineAsync(Guid runId)
     {
-        var state = await _client.WaitForOrchestrationAsync(new OrchestrationInstance { InstanceId = runId.ToString() }, TimeSpan.FromSeconds(60), CancellationToken.None);
+        var state = await _client.WaitForOrchestrationAsync(new OrchestrationInstance { InstanceId = runId.ToString() }, TimeSpan.FromSeconds(180), CancellationToken.None);
         Assert.NotNull(state);
     }
 

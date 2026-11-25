@@ -92,7 +92,9 @@ internal sealed class SecretServingBrokerProcess : IAsyncDisposable
         process.BeginErrorReadLine();
         try
         {
-            await WaitForPortAsync(port, TimeSpan.FromSeconds(40)).ConfigureAwait(false);
+            // 90s, not 40s: the Broker's start-up (migrations check, key load) runs against the shared SQL Server and slows under load.
+            await WaitForPortAsync(port, TimeSpan.FromSeconds(90)).ConfigureAwait(false);
+            await CredentialBrokerBuild.WarmUpAsync(broker.BaseAddress).ConfigureAwait(false);
         }
         catch
         {
@@ -132,49 +134,8 @@ internal sealed class SecretServingBrokerProcess : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    private static readonly object BuildGate = new();
-    private static bool _built;
-
-    /// <summary>Builds the Broker project ONCE per test process (the first caller builds under a lock, later callers return at once): with many Broker-starting tests in parallel, repeated concurrent builds of the same folder starved the machine and made starts time out.</summary>
-    private static void Build()
-    {
-        lock (BuildGate)
-        {
-            if (_built)
-            {
-                return;
-            }
-
-            BuildCore();
-            _built = true;
-        }
-    }
-
-    /// <summary>Runs one 'dotnet build' of the Broker project and fails the test on a timeout or a non-zero exit.</summary>
-    private static void BuildCore()
-    {
-        var startInfo = new ProcessStartInfo("dotnet", $"build \"{ApiProjectDirectory}\" -c Debug --nologo")
-        {
-            WorkingDirectory = ApiProjectDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start 'dotnet build'.");
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(180_000))
-        {
-            process.Kill(entireProcessTree: true);
-            throw new InvalidOperationException("'dotnet build' of the Credential Broker timed out.");
-        }
-
-        Task.WaitAll(output, error);
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"Building the Credential Broker failed (exit {process.ExitCode}).");
-        }
-    }
+    /// <summary>Builds the Broker project once per test process, exclusively across processes and across the two Broker helpers (see <see cref="CredentialBrokerBuild"/>): concurrent builds of the same folder starved the machine and failed on locked obj files.</summary>
+    private static void Build() => CredentialBrokerBuild.EnsureBuilt();
 
     private static async Task WaitForPortAsync(int port, TimeSpan timeout)
     {

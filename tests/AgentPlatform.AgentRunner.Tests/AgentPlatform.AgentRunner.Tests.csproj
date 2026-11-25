@@ -73,6 +73,16 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!--
+      build-test-stability: xunit.runner.json caps parallel test collections at 4 (the default is one per CPU core, 12 here). Almost every
+      class here starts its own DTF worker and private schema, and several start child Worker or Broker processes, all against the one
+      shared SQL Server instance; at 12-wide a full run produced SQL timeouts and "worker not ready" failures in a different set of
+      classes each time, every one passing alone. Four-wide keeps the run well inside what the instance sustains.
+    -->
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Golden DTF histories recorded by the pre-change orchestration (master 43e10f4); see ReplayTests/PreChangeHistoryReplayTests.cs. -->
     <None Update="ReplayTests\GoldenHistories\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -94,6 +104,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\DtfSchemaGate.cs" Link="TestSupport\DtfSchemaGate.cs" />
     <Compile Include="..\Shared\BrokerTestAuth.cs" Link="TestSupport\BrokerTestAuth.cs" />
     <Compile Include="..\Shared\LoopbackServer.cs" Link="TestSupport\LoopbackServer.cs" />
     <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />

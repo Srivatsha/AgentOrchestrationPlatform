@@ -35,6 +35,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <!-- build-test-stability: PromotionServiceIntegrationTests arranges the Runner-registered HttpApi 'request' operation itself, instead of relying on a Runner or an earlier suite having created it. -->
+    <Compile Include="..\Shared\ConnectorCatalogTestSeed.cs" Link="TestSupport\ConnectorCatalogTestSeed.cs" />
     <Compile Include="..\Shared\MassMembershipSeed.cs" Link="TestSupport\MassMembershipSeed.cs" />
     <Compile Include="..\Shared\BackgroundServicesOffForTests.cs" Link="TestSupport\BackgroundServicesOffForTests.cs" />
     <Compile Include="..\Shared\ApContractFixtures.cs" Link="TestSupport\ApContractFixtures.cs" />

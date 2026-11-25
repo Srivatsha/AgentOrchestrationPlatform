@@ -80,7 +80,8 @@ public sealed class AgentInvokeGoldenPathTests
         public async Task<NodeResult> ExecuteAsync(NodeContext context, CancellationToken cancellationToken)
         {
             Entered.TrySetResult();
-            await Release.Task.WaitAsync(TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+            // 180 s (build-test-stability): the test publishes a second agent version before releasing; on a loaded shared database that took longer than 60 s and the held node failed.
+            await Release.Task.WaitAsync(TimeSpan.FromSeconds(180), cancellationToken).ConfigureAwait(false);
             return NodeResult.Succeeded(context.NodeId, "{\"held\":true}", "released");
         }
     }
@@ -191,7 +192,7 @@ public sealed class AgentInvokeGoldenPathTests
         await using var host = await InProcessDtfHost.StartAsync(new INodeExecutor[] { hold, swappable });
 
         await host.StartAsync(runId, workflowVersionId, "{}");
-        await hold.Entered.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        await hold.Entered.Task.WaitAsync(LoadedMachine.Bound(TimeSpan.FromSeconds(60)));
 
         // A newer published version appears while the run is in flight.
         var version2 = await PublishNextVersionAsync(world, agentId, "INSTRUCTIONS-V2", new[] { tool2 });

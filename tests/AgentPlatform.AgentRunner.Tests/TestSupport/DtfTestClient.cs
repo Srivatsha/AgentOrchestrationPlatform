@@ -65,6 +65,7 @@ public sealed class DtfTestClient
     /// </summary>
     public async Task<OrchestrationState> WaitForTerminalStateAsync(Guid runId, TimeSpan timeout)
     {
+        timeout = LoadedMachine.Bound(timeout);
         var deadline = DateTime.UtcNow + timeout;
         OrchestrationState? last = null;
         while (DateTime.UtcNow < deadline)
@@ -89,6 +90,7 @@ public sealed class DtfTestClient
     /// </summary>
     public async Task WaitUntilRunningAsync(Guid runId, TimeSpan timeout)
     {
+        timeout = LoadedMachine.Bound(timeout);
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
@@ -114,6 +116,7 @@ public sealed class DtfTestClient
     /// </summary>
     public async Task WaitUntilParkedAsync(Guid runId, TimeSpan timeout)
     {
+        timeout = LoadedMachine.Bound(timeout);
         var deadline = DateTime.UtcNow + timeout;
         int scheduled = 0, closed = 0, stableHits = 0, lastTotal = -1;
         while (DateTime.UtcNow < deadline)
