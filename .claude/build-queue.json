@@ -79,11 +79,11 @@
     },
     {
       "step": 8,
-      "label": "Browser connections in the Add connection wizard",
+      "label": "Connections without plumbing: Browser in the wizard, and logins by name",
       "chunks": [
         "(new) build-browser-connection-wizard"
       ],
-      "note": "Owner 2026-11-25: next after starter agents phase 2 merges, before the capability catalog. Browser type under Services in the wizard: start URL, sign-in (credential scope, target Browser; auth type none is implied), session mode, evidence options; Test opens the start page once; one approval; the Browser definition is generated behind the scenes like REST and SQL. The AP reference workflow needs it for the supplier portal."
+      "note": "Owner 2026-11-25: next after starter agents phase 2 merges, before the capability catalog. (1) Browser type in the Add connection wizard: start URL, session mode, evidence; Test opens the start page once; one approval; definition generated behind the scenes; auth type never asked. (2) Logins by name everywhere (Browser, SQL Server, Mailbox): the Sign-in step offers 'Use a saved login' (Credential assets by name) or 'Add a login' (username and password sent once to the vault, never shown again); the platform derives the scope from the connection name and the target type from the connection type, and binds it to the connection's destination. (3) Credential asset form asks only name and the connection it is for; raw target type and scope under Advanced. Security Engineer review required (new Console-to-vault write path)."
     },
     {
       "step": 9,
