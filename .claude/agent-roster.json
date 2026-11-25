@@ -3062,6 +3062,22 @@
       "presence": "Offline",
       "status": "Completed",
       "startedAt": "2026-11-25T15:47:45.241Z"
+    },
+    {
+      "name": "Backend Architect (starters 2)",
+      "type": "architect",
+      "chunk": "build-starter-agents",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-25T17:26:23.461Z"
+    },
+    {
+      "name": "Backend Dev (starters 2)",
+      "type": "middleware-api-agent",
+      "chunk": "build-starter-agents",
+      "presence": "Online",
+      "status": "In Progress",
+      "startedAt": "2026-11-25T17:45:00.000Z"
     }
   ]
 }
