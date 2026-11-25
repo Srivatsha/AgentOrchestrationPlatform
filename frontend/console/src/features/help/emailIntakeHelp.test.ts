@@ -1,7 +1,7 @@
 /**
  * File: emailIntakeHelp.test.ts
  * Added 2026-11-20 (build-email-intake). Proves the "Start a workflow from an email inbox" help page is registered under Build,
- * covers each topic the chunk promises (the credential scope and allowed host, the wizard, second-person approval, creating and
+ * covers each topic the chunk promises (the credential scope and where the login goes, the wizard, second-person approval, creating and
  * starting an intake, what happens to each message, the allow-list and size limits, refused messages, rate limits and the poll
  * floor, untrusted content, Microsoft 365 not available yet), and that "Add a connection" mentions the mailbox type and links to it.
  */
@@ -19,9 +19,11 @@ describe('Email intake help', () => {
     for (const h of ['What you need', 'Add the mailbox connection', 'Create and start an intake', 'What happens to each message', 'Attachments: allowed and refused', 'Rate limits and the poll floor']) expect(headings, h).toContain(h);
   });
 
-  it('covers the credential scope, allowed host, second-person approval and Microsoft 365', () => {
+  it('covers the credential scope, where the login goes, second-person approval and Microsoft 365', () => {
     expect(text).toContain('target type **Mailbox**');
-    expect(text).toContain('allowed hosts');
+    expect(text).toContain('There is no allowed-hosts list to keep');
+    expect(text).toContain('Submit for approval to test');
+    expect(text).not.toContain('Agent Hub > Connectors > Allowed hosts');
     expect(text).toContain('A **second person**');
     expect(text).toContain('**Microsoft 365 is not available yet**');
   });

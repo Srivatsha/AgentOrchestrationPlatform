@@ -3,7 +3,7 @@
 // ({"title"?, "text", "runId", "nodeId"}) to a webhook URL (Slack / Teams / any incoming-webhook
 // receiver). This is the one outbound notification channel the platform really has: the Agent
 // Runner (NotificationWebhookNodeExecutor) re-uses the Agent Toolkit's HTTP connector, so the URL is
-// still checked against the outbound allowlist, credentials still go through the Credential Broker,
+// still checked by the fixed protections (no host list), credentials still go through the Credential Broker,
 // and the connector's timeout/retry/circuit-breaker still apply. No email/SMS channel exists, so none
 // is offered. Disclosed limitation: the Toolkit connector sends Content-Type text/plain, so a
 // receiver that strictly requires application/json may reject the call.
@@ -22,7 +22,7 @@ const schema: JsonSchema = {
     title: 'Webhook URL',
     required: true,
     role: 'input',
-    description: 'https URL of the receiver. Checked against the Toolkit outbound allowlist when the node runs.',
+    description: 'https URL of the receiver. Cloud metadata, link-local and platform-internal addresses are always refused when the node runs.',
   },
   Message: { type: 'string', title: 'Message', required: true, role: 'input', bindable: true, description: 'The notification text, sent as the "text" field. Supports bindings such as {{nodes.fetch.output.statusCode}}.' },
   Title: { type: 'string', title: 'Title (optional)', role: 'input', bindable: true },

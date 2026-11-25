@@ -8,7 +8,7 @@ An **email intake** reads one folder of a mailbox and turns each message into a 
 
 - **IMAP over TLS.** The mailbox must offer IMAP over TLS. The connection allows only **implicit TLS** (port 993) or **STARTTLS**; there is no plain option. **Microsoft 365 is not available yet** (the platform shows it as coming soon).
 - **A mailbox login in the vault.** An **Admin** stores the mailbox's user name and password in the vault under a name, as a login of target type **Mailbox**. The secret is never typed into the Console and never shown in it.
-- **The mail server on the login's allowed hosts.** An Admin adds the server and port under **Agent Hub > Connectors > Allowed hosts** for that login, and a **different Admin** approves it. A login with no allowed hosts is never sent anywhere, so Test says so. The platform operator also keeps a list of mail servers the platform may connect to.
+- **The mail server written in the connection.** There is no allowed-hosts list to keep. The login is sent only to the mail server of a connection revision a second person approved, and only to that server. To test before approval, use **Submit for approval to test** on the connection's Test step. Cloud metadata, link-local and the platform's own addresses are always refused; your network's own rules decide the rest.
 - **A target in the same project:** a queue (`queues.manage`) or a promoted workflow (`runs.start`) that belongs to the project, not a shared one.
 - **Permissions.** Adding the connection needs permission to manage connectors; creating, starting and stopping an intake needs the **intake** permission, which only Admins hold by default.
 
@@ -65,7 +65,7 @@ Open the run whose input came from an email (**Runs**, then the run). The input 
 
 - **The intake is Paused:** read the reason on the intake. Common causes are a connection that is no longer active, a queue or workflow that was deleted or moved, a workflow with no promoted version, or the service account losing its permission. Fix the cause, then **Start again**.
 - **Start says the connection is not active:** a second person must approve the connection first.
-- **The login was not handed to the test runner:** the server is not on the login's allowed hosts, or the login has none. Ask an Admin to add and approve it.
+- **The login was not handed to the test runner:** the connection revision was not submitted for approval yet (use **Submit for approval to test**), or the login is already approved for a different server (get this revision approved first, or test without the login).
 - **The check ends with a server mismatch (`HOST_MISMATCH`):** the server the login was approved for is not the one the intake or test was about to contact, so nothing was sent. This happens when the mailbox details changed in between; run the test again, or check the connection's details.
 - **The server does not accept keywords:** choose **move to a folder**, or use another server. Test shows what yours supports.
 - **Nothing arrives:** check the folder name, the filters and that the intake is **Running**. Messages already marked as handled on the server are not read again.
