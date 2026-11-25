@@ -5,9 +5,11 @@
 //   * a real connection with a real Draft revision whose credential scope HttpApi/invoke belongs to a tenant of the real test database;
 //   * the REAL worker, the REAL binding policy over the REAL revision and submission rows, a REAL Credential Broker process serving the key from the Development secret provider at the
 //     tenant-bound path, and a loopback upstream that answers 200 only with the right X-Api-Key (the rig runs as Development, the only environment where loopback is allowed).
-// Proven: a SUBMITTED Draft is tested WITH its credential at its own destination (Broker lease, delivery audit Bound, lease revoked, response preview is a type skeleton) and the row says
-// CredentialMode Used; a Draft that was not submitted (or whose submission was withdrawn), or a Draft whose destination differs from the one an Active revision already binds the scope
-// to, is tested WITHOUT the credential (no lease, the upstream sees no key, CredentialMode HostNotAllowed) and the refusal is audited with its code (NotSubmitted, ScopeBoundElsewhere);
+// Proven: a SUBMITTED Draft on a fresh (never approved) scope is tested WITH its credential at its own destination (Broker lease, delivery audit Bound, lease revoked, response preview is a
+// type skeleton) and the row says CredentialMode Used; a Draft at EXACTLY a destination the scope is already approved for gets the credential submitted or not (Option 2, owner 2026-11-25:
+// audit ApprovedDestination, with the Broker's `submitted` flag truthful); a Draft that was not submitted (or whose submission was withdrawn) at a destination not approved, or a Draft whose
+// destination differs from the one an Active revision already binds the scope to, is tested WITHOUT the credential (no lease, the upstream sees no key, CredentialMode HostNotAllowed)
+// and the refusal is audited with its code (NotSubmitted, ScopeBoundElsewhere);
 // an Active revision uses the credential for every kind of test; EVERY redirect, same host included, is REDIRECT_NOT_FOLLOWED and the other server saw nothing; the request path is
 // cleared when the row completes; and the key, the Location value, the vault path and the token are in no row, audit record or log line.
 
@@ -35,6 +37,9 @@ public sealed class DraftCredentialedTestTests
 {
     private const string Key = "draft-key-5c2e91a40d7b";
     private const string RedirectMarker = "/redirect-target-marker-31ac";
+
+    /// <summary>A credential scope no Active or Superseded revision of the rig uses: never approved, so only the earliest-claim rule (Bound) can allow a submitted Draft there.</summary>
+    private const string FreshScope = "invoke-fresh";
 
     private static readonly object HeaderAuth = new { type = "apiKey", placement = new { @in = "header", name = "X-Api-Key" } };
 
@@ -98,14 +103,17 @@ public sealed class DraftCredentialedTestTests
         + string.Join("\n", await LeasesAsync(testId))
         + string.Join("\n", rig.Logs.Lines);
 
-    /// <summary>W12 (D1): a SUBMITTED Draft is tested WITH the credential at its own destination: the upstream sees the key, the row says Used, a lease was issued and revoked, the preview is a skeleton, the path is cleared, and both audits say Bound.</summary>
+    /// <summary>
+    /// W12 (D1): a SUBMITTED Draft on a FRESH scope (never approved; its destination is not an approved one, so Option 2 does not apply) is tested WITH the credential at its own destination
+    /// (it is the earliest claim): the upstream sees the key, the row says Used, a lease was issued and revoked, the preview is a skeleton, the path is cleared, and both audits say Bound.
+    /// </summary>
     [Fact]
     public async Task SubmittedDraft_OwnDestination_SendsCredential()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", FreshScope, JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        var draft = await NewDraftAsync(rig);
+        var draft = await NewDraftAsync(rig, scopeName: FreshScope);
         await SubmitAsync(rig, draft);
 
         var testId = await RunTestAsync(rig, draft, new ConnectionTestSpec("TestRequest", "GET", "/vendors?page=1"));
@@ -149,22 +157,56 @@ public sealed class DraftCredentialedTestTests
         Assert.DoesNotContain("broker.probe", audit, StringComparison.Ordinal);
     }
 
-    /// <summary>W12 (D1): a Draft that was NOT submitted for approval is tested without the credential (HostNotAllowed, NotSubmitted), exactly as CC-F02 did for an unapproved revision.</summary>
+    /// <summary>W12 (D1): a Draft that was NOT submitted for approval, at a destination the scope is NOT approved for (another server), is tested without the credential (HostNotAllowed, NotSubmitted), exactly as CC-F02 did for an unapproved revision.</summary>
     [Fact]
     public async Task UnsubmittedDraft_NoCredential()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var other = LoopbackServer.Start(RequiresKey(Key));
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        var draft = await NewDraftAsync(rig);
+        var draft = await NewDraftAsync(rig, other.Origin + "/api/v1");
 
         var testId = await RunTestAsync(rig, draft, ConnectionTestSpec.Reachability);
 
         var result = await ResultAsync(testId);
         Assert.Equal(("Completed", "HTTP_STATUS", "401", "HostNotAllowed"), (result.Status, result.Code, result.HttpStatus, result.Mode));
-        Assert.False(Assert.Single(rig.Server.Requests).Headers.ContainsKey("X-Api-Key"));
+        Assert.False(Assert.Single(other.Requests).Headers.ContainsKey("X-Api-Key"));
+        Assert.Empty(rig.Server.Requests);
         Assert.Empty(await LeasesAsync(testId));
         Assert.Contains("runner.connector.secret-delivered|Error|NotSubmitted|null|Refused|", string.Join("\n", await TestAuditAsync(testId)), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Option 2 (owner, 2026-11-25): a Draft at EXACTLY the destination the scope's Active revision is approved for gets the credential for a probe whether or not it was submitted: the upstream
+    /// sees the key, the row says Used, the lease is revoked, and both audits say ApprovedDestination; the Broker's grant records <c>submitted</c> true or false truthfully.
+    /// </summary>
+    /// <param name="submit">True to submit the Draft first.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DraftAtAnApprovedDestination_GetsTheCredential_AuditedApprovedDestination(bool submit)
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var rig = await RigAsync(world, RequiresKey(Key), broker);
+        var draft = await NewDraftAsync(rig);
+        if (submit)
+        {
+            await SubmitAsync(rig, draft);
+        }
+
+        var testId = await RunTestAsync(rig, draft, ConnectionTestSpec.Reachability);
+
+        var result = await ResultAsync(testId);
+        Assert.Equal(("Completed", "OK", "200", "Used"), (result.Status, result.Code, result.HttpStatus, result.Mode));
+        Assert.Equal(Key, Assert.Single(rig.Server.Requests).Headers["X-Api-Key"]);
+        Assert.NotEqual("null", Assert.Single(await LeasesAsync(testId)).Split('|')[6]); // revoked
+        var audit = string.Join("\n", await TestAuditAsync(testId));
+        Assert.Contains("broker.probe.granted|Granted|null|Draft|ApprovedDestination|", audit, StringComparison.Ordinal);
+        Assert.Contains("runner.connector.secret-delivered|Granted|null|null|ApprovedDestination|localhost:" + rig.Server.Port, audit, StringComparison.Ordinal);
+        Assert.Equal(submit ? "true" : "false", await ProbeSubmittedFlagAsync(testId));
+        Assert.DoesNotContain(Key, await EverythingAsync(rig, testId), StringComparison.Ordinal);
     }
 
     /// <summary>W12: an ACTIVE revision uses the credential for its own destination and both the Broker's probe grant and the Runner's delivery say Bound.</summary>
@@ -324,9 +366,9 @@ public sealed class DraftCredentialedTestTests
     public async Task NothingSecretInRowLogsOrAudit()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", FreshScope, JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        var draft = await NewDraftAsync(rig);
+        var draft = await NewDraftAsync(rig, scopeName: FreshScope);
         await SubmitAsync(rig, draft);
 
         var allowed = await RunTestAsync(rig, draft, new ConnectionTestSpec("TestRequest", "GET", "/vendors"));
@@ -338,7 +380,7 @@ public sealed class DraftCredentialedTestTests
         {
             var everything = await EverythingAsync(rig, testId);
             Assert.DoesNotContain(Key, everything, StringComparison.Ordinal);
-            Assert.DoesNotContain(SecretServingBrokerProcess.SecretName(world.TenantId, "HttpApi", "invoke"), everything, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(SecretServingBrokerProcess.SecretName(world.TenantId, "HttpApi", FreshScope), everything, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("credentials/" + world.TenantId.ToString("D"), everything, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("Bearer ", everything, StringComparison.Ordinal);
         }
@@ -349,9 +391,9 @@ public sealed class DraftCredentialedTestTests
     public async Task EveryAttempt_IsAudited()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", FreshScope, JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        var draft = await NewDraftAsync(rig);
+        var draft = await NewDraftAsync(rig, scopeName: FreshScope);
         await SubmitAsync(rig, draft);
 
         var allowed = await RunTestAsync(rig, draft, new ConnectionTestSpec("TestRequest", "GET", "/vendors"));
