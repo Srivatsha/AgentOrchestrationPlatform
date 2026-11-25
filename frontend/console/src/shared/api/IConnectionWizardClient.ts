@@ -199,6 +199,10 @@ export interface SubmissionView {
   definition: DefinitionDiff;
   revision: RevisionChange[];
   credential: CredentialLine;
+  /** True while a SQL Server revision still holds the pending_discovery placeholder: the approver waits for Discover. */
+  awaitingDiscovery?: boolean;
+  /** False means Approve is refused (for example awaiting Discover); the Approve button is hidden or disabled. */
+  readyForApproval?: boolean;
   /** User ids of everyone who saved any part, plus the submitter. */
   contributors: string[];
   /** The submitter's display name ("Unknown user" when not a member of this tenant). */
@@ -300,40 +304,20 @@ export interface IConnectionWizardClient {
   generateDraftTools(connectionId: string, input: { projectId?: string; operationKeys?: string[] }): Promise<DraftToolResult[]>;
 }
 
-/** One allowed-host entry of a credential scope. */
-export interface AllowedHostEntry {
-  entryId: string;
-  host: string;
-  port: number;
-  isWildcard: boolean;
-  status: 'Pending' | 'Active' | string;
-  addedBy: string;
-  addedAt: string;
-  approvedBy: string | null;
-  approvedAt: string | null;
-  /** The token an approve or remove sends as If-Match. */
-  rowVersion: string;
-}
-
-/** One catalog credential scope with this tenant's allowed-hosts state. */
+/** One catalog credential scope for the credential picker. */
 export interface CredentialScope {
   targetType: string;
   scopeName: string;
-  /** False is the "no allowed hosts set" state. */
+  /** Deprecated: the allowed-hosts feature is gone; the server still returns it. Not used by the Console. */
   isBound: boolean;
   warning: string | null;
   activeConnectionCount: number;
-  allowedHosts: AllowedHostEntry[];
+  /** Deprecated: always empty (the allowed-hosts feature is gone). */
+  allowedHosts: never[];
 }
 
-/** Allowed hosts per credential scope (the credential picker and the Admin screen). */
+/** The credential scope picker. */
 export interface ICredentialScopesClient {
-  /** Lists the scopes (connectors.manage or credentials.hosts.manage). */
+  /** Lists the scopes (connectors.manage). */
   list(targetType?: string): Promise<CredentialScope[]>;
-  /** Adds a Pending entry (credentials.hosts.manage). */
-  addHost(targetType: string, scopeName: string, host: string, port?: number): Promise<AllowedHostEntry>;
-  /** Approves an entry; a different person than the adder (403 MAKER_CHECKER). */
-  approveHost(entryId: string, rowVersion: string): Promise<AllowedHostEntry>;
-  /** Removes an entry at once (204). */
-  removeHost(entryId: string, rowVersion: string): Promise<void>;
 }

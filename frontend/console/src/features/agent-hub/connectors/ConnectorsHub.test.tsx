@@ -2,8 +2,7 @@
  * File: ConnectorsHub.test.tsx
  * Added 2026-11-19 (build-connection-wizard). Tests of the Connectors tab's navigation after the wizard: Connections is
  * listed first, the standalone Definitions screen is an "Advanced" link (still reachable, so legacy definitions keep
- * working), "+ Add connection" opens the wizard held in the URL, and the Allowed hosts section is listed only for an
- * Admin (`credentials.hosts.manage`) and falls back to the catalog for anyone else who opens it by link.
+ * working), "+ Add connection" opens the wizard held in the URL. The Allowed hosts section is gone (a link to it falls back to the catalog).
  */
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -13,7 +12,6 @@ import '@/shared/test/connectionWizardFixtures';
 import { ConnectorsHub } from './ConnectorsHub';
 
 const MANAGE = [PERMISSIONS.agentsView, PERMISSIONS.connectorsManage];
-const ADMIN = [...MANAGE, PERMISSIONS.credentialsHostsManage];
 
 describe('ConnectorsHub', () => {
   it('lists Connections first and offers Definitions only as an Advanced link', async () => {
@@ -37,21 +35,10 @@ describe('ConnectorsHub', () => {
     expect(await screen.findByRole('region', { name: 'Connections' })).toBeInTheDocument();
   });
 
-  it('lists Allowed hosts only for an Admin', async () => {
-    const { unmount } = renderFramework(<ConnectorsHub />, { codes: ADMIN });
-    expect(await screen.findByRole('button', { name: 'Allowed hosts' })).toBeInTheDocument();
-    unmount();
-    renderFramework(<ConnectorsHub />, { codes: MANAGE });
-    await screen.findByRole('group', { name: 'Connector sections' });
-    expect(screen.queryByRole('button', { name: 'Allowed hosts' })).not.toBeInTheDocument();
-  });
-
-  it('opens the Allowed hosts screen for an Admin and not for anyone else, even by link', async () => {
-    const { unmount } = renderFramework(<ConnectorsHub />, { codes: ADMIN, url: '/agent-hub?section=hosts' });
-    expect(await screen.findByRole('region', { name: 'Allowed hosts' })).toBeInTheDocument();
-    unmount();
+  it('has no Allowed hosts section, even by link', async () => {
     renderFramework(<ConnectorsHub />, { codes: MANAGE, url: '/agent-hub?section=hosts' });
     await screen.findByRole('group', { name: 'Connector sections' });
+    expect(screen.queryByRole('button', { name: 'Allowed hosts' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Allowed hosts' })).not.toBeInTheDocument();
   });
 });
