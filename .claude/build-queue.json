@@ -39,6 +39,14 @@
     },
     {
       "step": 3,
+      "label": "Setup and getting started",
+      "chunks": [
+        "build-setup-getting-started"
+      ],
+      "note": "Owner 2026-11-25: starts when destination simplification merges. Part A: one-command dev start with working credentials, dev sign-in that scales, plain errors. Part B: System check page, Connections moved to Configure, nav fixes."
+    },
+    {
+      "step": 4,
       "label": "Test stability (speed)",
       "chunks": [
         "build-test-stability"
@@ -46,7 +54,7 @@
       "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Fixes written on feat/test-stability (uncommitted work in C:\\wt\\stab); proof runs not finished."
     },
     {
-      "step": 4,
+      "step": 5,
       "label": "Console polish part 3: every nav screen",
       "chunks": [
         "build-console-polish (part 3)"
@@ -54,7 +62,7 @@
       "note": "Owner approved the all-screens mockup 2026-11-24. Starts after test stability."
     },
     {
-      "step": 5,
+      "step": 6,
       "label": "Starter agents (narrowed)",
       "chunks": [
         "build-starter-agents"
@@ -62,7 +70,7 @@
       "note": "Phase 1 merged 8504d6ce (templates mechanism; Document Extractor, Validator, Classifier/Router, Summarizer/Reporter usable; Data Fetcher and Web Navigator Planned). Phase 2 (generate tools from connections, connection-based templates, examples) follows the connection wizard."
     },
     {
-      "step": 6,
+      "step": 7,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -70,7 +78,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 7,
+      "step": 8,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -80,7 +88,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 8,
+      "step": 9,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
