@@ -162,7 +162,8 @@ function Close-TrackedWindows {
     # port-cleanup step below) is not a process id and must not be passed to Stop-Process.
     # Legacy labels (Gateway, Registry, RegistryWorker, Approvals) stay so a state file written by an older version of this script is still cleaned up.
     foreach ($label in @('PlatformApi', 'Gateway', 'Registry', 'Console', 'Runner', 'RegistryWorker', 'Approvals', 'CredentialBroker')) {
-        $windowPid = $tracked.$label
+        # Strict mode: a label this state file never recorded is skipped, not an error.
+        $windowPid = if ($tracked.PSObject.Properties[$label]) { $tracked.$label } else { $null }
         if (-not $windowPid) {
             continue
         }
