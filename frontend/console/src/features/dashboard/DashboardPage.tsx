@@ -10,7 +10,10 @@
  * current, tenant-wide counts, and their tiles say so. No "Services" card: the Console has no service-health feed.
  *
  * Updated 2026-11-08 (build-console-design-system): PageHeader. Updated 2026-11-08 (build-user-docs): "?" help link.
+
  * Updated 2026-11-24 (build-console-polish part 3): mockup layout, KPI tiles, cards, period select, Start run.
+ * Updated 2026-11-25 (polish final): "Failed runs (24 h)" replaces the always-on Queue backlog tile (a link to Runs filtered to Failed and since
+ * yesterday's date, because the Runs date filter has day granularity); Queue backlog shows only while queue items are waiting.
  */
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -18,7 +21,7 @@ import { useProjectScope } from '@/features/projects/useProjectScope';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
 import { RunStatusBadge } from '@/shared/ui/StatusBadge';
 import { Button, PageHeader } from '@/shared/ui';
-import { IconActivity, IconApprovals, IconCheckCircle, IconPlay, IconQueues, IconSparkCost } from '@/shared/ui/icons';
+import { IconActivity, IconApprovals, IconCheckCircle, IconPlay, IconQueues, IconSparkCost, IconX } from '@/shared/ui/icons';
 import { useCanDo } from '@/features/auth/permissionMatrix';
 import { StartRunDialog } from '@/features/runs/StartRunDialog';
 import { formatDuration } from '@/features/studio/domain/runs/runView';
@@ -26,6 +29,7 @@ import type { RunSummary } from '@/shared/api/types';
 import { useDashboardSummary } from './hooks/useDashboardSummary';
 import { useDashboardLists, type ListState } from './hooks/useDashboardLists';
 import { KpiTile } from './KpiTile';
+import { useFailedRuns24h } from './hooks/useFailedRuns24h';
 
 /** The periods on offer. They map to the summary's window in days and to the run lists' start-time filter. */
 const PERIOD_OPTIONS = [
@@ -93,9 +97,16 @@ export function DashboardPage() {
   const { summary, isLoading, error, refresh } = useDashboardSummary(windowDays, selectedProjectId);
   const [listToken, setListToken] = useState(0);
   const { recentRuns, failedRuns, pendingApprovals } = useDashboardLists(windowDays, selectedProjectId, listToken);
+  const failed24h = useFailedRuns24h(selectedProjectId, listToken);
   const periodLabel = PERIOD_OPTIONS.find((p) => p.days === windowDays)?.label.toLowerCase() ?? `${windowDays} days`;
   const projectNote = selectedProjectId ? 'Selected project' : undefined;
   const tenantNote = selectedProjectId ? 'All projects' : undefined;
+
+  // The Runs page's date filter is a local day, so "last 24 hours" links to the day before today (a little wider, never narrower).
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const fromDay = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+  const failedRunsHref = `/runs?status=Failed&from=${fromDay}${selectedProjectId ? `&projectId=${encodeURIComponent(selectedProjectId)}` : ''}`;
+  const showQueueTile = summary !== null && summary.queues.newCount > 0;
 
   const attentionRows: { key: string; title: string; detail: ReactNode }[] = [];
   if (summary && summary.approvals.breachedCount > 0) {
@@ -166,7 +177,7 @@ export function DashboardPage() {
       )}
 
       {summary && (
-        <section aria-label="Key figures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <section aria-label="Key figures" className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${showQueueTile ? 'lg:grid-cols-6' : 'lg:grid-cols-5'}`}>
           <KpiTile
             label="Runs"
             icon={<IconActivity size={14} />}
@@ -187,11 +198,28 @@ export function DashboardPage() {
             attention={summary.approvals.pendingCount > 0}
           />
           <KpiTile
-            label="Queue backlog"
-            icon={<IconQueues size={14} />}
-            value={summary.queues.newCount}
-            sub={`${summary.queues.inProgressCount} in progress${tenantNote ? ' · all projects' : ''}`}
+            label="Failed runs (24 h)"
+            icon={<IconX size={14} />}
+            value={
+              failed24h.count === null ? (
+                '—'
+              ) : (
+                <Link to={failedRunsHref} aria-label={`Failed runs in the last 24 hours: ${failed24h.count}. Open them in Runs`} className="hover:underline focus-visible:underline">
+                  {failed24h.count}
+                </Link>
+              )
+            }
+            sub={failed24h.failed ? 'Could not load' : `Last 24 hours${selectedProjectId ? ' · selected project' : ''}`}
+            attention={(failed24h.count ?? 0) > 0}
           />
+          {showQueueTile && (
+            <KpiTile
+              label="Queue backlog"
+              icon={<IconQueues size={14} />}
+              value={summary.queues.newCount}
+              sub={`${summary.queues.inProgressCount} in progress${tenantNote ? ' · all projects' : ''}`}
+            />
+          )}
           <KpiTile
             label="LLM cost"
             icon={<IconSparkCost size={14} />}

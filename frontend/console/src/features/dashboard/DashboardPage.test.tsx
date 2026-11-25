@@ -1,6 +1,6 @@
 /**
  * File: DashboardPage.test.tsx
- * The Dashboard (mockup layout) with faked clients: the five key figures come from the summary, a figure the
+ * The Dashboard (mockup layout) with faked clients: the key figures come from the summary (Failed runs (24 h) always, Queue backlog only while items wait), a figure the
  * summary does not serve is absent (no Services card, no extra tiles), the cards (Recent runs, Waiting for you,
  * Needs attention) show the lists, the period and project pickers reach the data calls, Start run follows the
  * run-start permission, and a 404 for the selected project shows as an alert.
@@ -68,18 +68,32 @@ function renderPage(opts: { getSummary?: IDashboardClient['getSummary']; listRun
 }
 
 describe('DashboardPage', () => {
-  it('shows exactly the five key figures from the summary', async () => {
+  it('shows the key figures from the summary, with Failed runs (24 h) in place of an always-on Queue backlog', async () => {
     renderPage();
     await screen.findAllByTestId('kpi-tile');
     const tiles = screen.getAllByTestId('kpi-tile');
-    expect(tiles).toHaveLength(5);
     const labels = tiles.map((t) => t.querySelector('span')?.textContent);
-    expect(labels).toEqual(['Runs', 'Success rate', 'Waiting for you', 'Queue backlog', 'LLM cost']);
+    expect(labels).toEqual(['Runs', 'Success rate', 'Waiting for you', 'Failed runs (24 h)', 'Queue backlog', 'LLM cost']);
     expect(within(tiles[0]).getByText('15')).toBeTruthy();
     expect(within(tiles[1]).getByText('44%')).toBeTruthy();
     expect(within(tiles[2]).getByText('3')).toBeTruthy();
-    expect(within(tiles[3]).getByText('17')).toBeTruthy();
-    expect(within(tiles[4]).getByText('$42.10')).toBeTruthy();
+    expect(within(tiles[4]).getByText('17')).toBeTruthy();
+    expect(within(tiles[5]).getByText('$42.10')).toBeTruthy();
+  });
+
+  it('counts failed runs from a one-day summary and links to Runs filtered to Failed since yesterday', async () => {
+    const { getSummary } = renderPage({ projectId: 'p-1' });
+    const link = await screen.findByRole('link', { name: /Failed runs in the last 24 hours: 5/ });
+    expect(getSummary).toHaveBeenCalledWith(1, 'p-1');
+    const href = link.getAttribute('href') ?? '';
+    expect(href).toMatch(/^\/runs\?status=Failed&from=\d{4}-\d{2}-\d{2}&projectId=p-1$/);
+  });
+
+  it('hides Queue backlog when no queue item is waiting', async () => {
+    renderPage({ getSummary: vi.fn(async () => makeSummary({ newCount: 0 })) });
+    await screen.findByRole('link', { name: /Failed runs in the last 24 hours/ });
+    expect(screen.queryByText('Queue backlog')).toBeNull();
+    expect(screen.getAllByTestId('kpi-tile')).toHaveLength(5);
   });
 
   it('has no Services card and no tile the summary does not serve', async () => {
@@ -134,7 +148,7 @@ describe('DashboardPage', () => {
     renderPage({ listRuns: vi.fn(async () => { throw new ApiError('no', 403, 'forbidden'); }) });
     const recent = await screen.findByRole('region', { name: 'Recent runs' });
     expect(await within(recent).findByText('Could not load this list.')).toBeTruthy();
-    expect(await screen.findAllByTestId('kpi-tile')).toHaveLength(5);
+    expect(await screen.findAllByTestId('kpi-tile')).toHaveLength(6);
   });
 
   it('shows a 404 for the selected project as an alert', async () => {
