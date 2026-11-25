@@ -20,7 +20,11 @@
 
 namespace AgentPlatform.ApprovalsHitl.Infrastructure.Persistence;
 
+using System.Collections.Concurrent;
+
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 using AgentPlatform.ApprovalsHitl.Application.Interfaces;
 using AgentPlatform.ApprovalsHitl.Application.Models;
@@ -34,12 +38,21 @@ using AgentPlatform.Observability.Application.Telemetry;
 public sealed class EfApprovalTaskStore : IApprovalTaskStore
 {
     private readonly ApprovalsHitlDbContext _db;
+    private readonly ILogger _logger;
+
+    /// <summary>Task ids already reported as unreadable, so a bad row is logged once per process, not once per sweep (rate limit). Capped so it cannot grow without bound.</summary>
+    private static readonly ConcurrentDictionary<Guid, byte> ReportedUnreadable = new();
+
+    /// <summary>Upper bound on remembered unreadable task ids; past it the set is cleared and reporting starts over.</summary>
+    private const int MaxReportedUnreadable = 1000;
 
     /// <summary>Creates the store.</summary>
     /// <param name="db">The tenant-scoped (for request-path methods) EF Core context.</param>
-    public EfApprovalTaskStore(ApprovalsHitlDbContext db)
+    /// <param name="logger">Logger for skipped unreadable rows; optional so existing callers and tests still construct the store with the context alone.</param>
+    public EfApprovalTaskStore(ApprovalsHitlDbContext db, ILogger<EfApprovalTaskStore>? logger = null)
     {
         _db = db;
+        _logger = logger ?? NullLogger<EfApprovalTaskStore>.Instance;
     }
 
     /// <inheritdoc />
@@ -194,6 +207,9 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
     /// 2. Filter to Status = Pending and SlaDeadline in the past as of asOf.
     /// 3. Exclude any task that already has at least one SlaEscalations row - "not yet escalated,"
     ///    per this chunk's own escalate-once policy (see SlaMonitorSweepService.cs).
+    /// 4. Map each row to the domain one by one. A row that cannot be read (for example an AssigneeRule
+    ///    that does not parse, such as "any") is skipped and logged once per process with its task id
+    ///    only, so one bad row never stops the sweep for the good ones.
     /// </remarks>
     public async Task<IReadOnlyList<ApprovalTask>> GetBreachedUnescalatedPendingTasksAsync(DateTimeOffset asOf)
     {
@@ -205,7 +221,41 @@ public sealed class EfApprovalTaskStore : IApprovalTaskStore
             .ToListAsync()
             .ConfigureAwait(false);
 
-        return records.Select(ToDomain).ToList();
+        var tasks = new List<ApprovalTask>(records.Count);
+        foreach (var record in records)
+        {
+            try
+            {
+                tasks.Add(ToDomain(record));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                ReportUnreadable(record.ApprovalTaskId, ex);
+            }
+        }
+
+        return tasks;
+    }
+
+    /// <summary>Logs, at most once per process per task id, that a pending task row could not be read and was skipped.</summary>
+    /// <param name="approvalTaskId">The unreadable task's id (the only identifier logged; no assignee text, no run id).</param>
+    /// <param name="ex">The mapping failure; only its type name is logged.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. When the remembered set is full, clear it (bounded memory).
+    /// 2. Log a warning only when this task id was not already reported.
+    /// </remarks>
+    private void ReportUnreadable(Guid approvalTaskId, Exception ex)
+    {
+        if (ReportedUnreadable.Count >= MaxReportedUnreadable)
+        {
+            ReportedUnreadable.Clear();
+        }
+
+        if (ReportedUnreadable.TryAdd(approvalTaskId, 0))
+        {
+            _logger.LogWarning("SLA sweep skipped approval task {ApprovalTaskId}: its stored row cannot be read ({FailureType}). Fix or cancel the row; it is not escalated until then.", approvalTaskId, ex.GetType().Name);
+        }
     }
 
     /// <inheritdoc />

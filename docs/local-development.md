@@ -327,7 +327,11 @@ To make sure no live test is silently skipped, set `AGENTPLATFORM_REQUIRE_LIVE=1
 
 The Runner polls only when `EmailIntake:Enabled` is true. The Runner's `appsettings.Development.json` sets it, and also allows the loopback server on port 6893.
 
-The demo lab's smtp4dev serves plaintext IMAP, which intake refuses by design (EI-C09).
+**For the demo lab (IMAPS).** The lab's smtp4dev serves only plaintext IMAP (port 6626), which intake refuses by design (EI-C09). `scripts\demo-lab-up.ps1` therefore also starts a small TLS front, `demo-lab/imaps-proxy`, on **127.0.0.1:6628** (implicit TLS), relaying to the plaintext port on loopback. It makes its own certificate on first start (RSA 2048, CN=localhost, SAN localhost and 127.0.0.1, one year) in the git-ignored `demo-lab/.local/imaps/` and writes the pin to `demo-lab/.local/imaps/pin.txt`; the up script prints it. Lab TLS trust is a Development-only setting of the Runner (`EmailIntake:Development`): nothing else changes, and the proxy itself refuses to run outside Development.
+- Connection values (Console: Agent Hub > Connectors > Connections > Mailbox): server `127.0.0.1`, port `6628`, security **implicit TLS**, login = a vault Mailbox login with user `ap-invoices@demo.local` and the password `DEMOLAB_MAIL_PASSWORD` from `demo-lab/.local/demolab.env`, folder `INBOX`. Add `127.0.0.1:6628` to that login's allowed hosts (approved by a second Admin).
+- Runner: `EmailIntake:Development:PinnedSpkiSha256` = the pin from `pin.txt` (put it in user secrets for the Runner, or in your local `appsettings.Development.json`; never commit it). `AllowedPorts` in the Runner's `appsettings.Development.json` already lists 6628. Restart the Runner after setting the pin.
+- Side labs use `DEMOLAB_IMAPS_PORT` (default 6628) next to the other `DEMOLAB_*_PORT` overrides. The plaintext 6626 stays for the lab's own tools (the smoke test, the scoring script).
+- Manual check without the Runner: open a TLS connection to 127.0.0.1:6628 (accept the certificate), read `* OK smtp4dev`, then `a1 LOGIN ap-invoices@demo.local <password>` answers `a1 OK LOGIN completed.`
 
 ## The Browser engine: installing Chromium, enabling it, testing it
 
@@ -377,6 +381,21 @@ The engine is off in the image and off in the Kubernetes base (`infra/k8s/base/e
 (`BrowserEngine__Enabled=true`, the `Localhost` profile, `SYS_CHROOT`, the `/dev/shm` and `browser-work` volumes, larger memory); the dev and staging overlays include it, prod does not (open owner decision).
 Node prerequisites (profile installed under the kubelet seccomp folder, unprivileged user namespaces, Ubuntu 24.04 AppArmor setting, OpenShift SCC) are in `infra/k8s/seccomp/README.md`.
 
+
+## Cleaning test data out of AgentPlatformOwnerTest
+
+Integration tests on the shared `AgentPlatformOwnerTest` database add a tenant (with users, projects, workflows, runs, queues, connections and so on) for almost every test and never remove it, and some tests leave private schemas (`cf<10 hex>`, `rs<10 hex>`, `dtt<12 hex>`) behind. `scripts\dev-cleanup-test-data.ps1` removes both.
+
+```powershell
+scripts\dev-cleanup-test-data.ps1            # dry run: prints how many rows per table and how many schemas would go
+scripts\dev-cleanup-test-data.ps1 -Apply     # deletes, in batches (-BatchSize, default 2000), children before parents
+```
+
+- **Refuses** any database other than `AgentPlatformOwnerTest` (so never `AgentPlatformDev`) and any non-local server. It never creates or drops a database and never changes a constraint.
+- **Keeps** the dev seed tenants (`11111111-1111-1111-1111-...`) and their data, and any tenant or schema younger than `-MinAgeMinutes` (default 60), so a test run in progress is not cut under. Do not run `-Apply` while a suite runs against OwnerTest.
+- **Deletes**, per doomed tenant, every row of every table with a `TenantId` and of every table that reaches one through foreign keys, then the tenants, then users who belonged only to those tenants and are no longer referenced. The order is read from the live foreign-key graph; cyclic keys (connections, revisions, definitions, run rerun link, comment parent) are broken by setting their nullable column to NULL first.
+- **Leaves audit alone.** `audit.AuditEvents` is append-only and hash-chained, the application roles are denied UPDATE and DELETE on it, and removing rows would break the chain. Its `TenantId` has no foreign key, so rows of deleted tenants simply stay. Reference tables, service accounts, `registry.AllowedCredentialScopes` (no tenant column) and the fixed-name test schemas (`dtapprapitests`, `dtgwtests`, `dtpapitests`, `dt`) are also left.
+- Always run the dry run first and read the counts.
 
 ## Isolated databases for build chunks and agents
 

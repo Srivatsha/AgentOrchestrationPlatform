@@ -7,6 +7,7 @@ An **email intake** reads one folder of a mailbox and turns each message into a 
 ## What you need
 
 - **IMAP over TLS.** The mailbox must offer IMAP over TLS. The connection allows only **implicit TLS** (port 993) or **STARTTLS**; there is no plain option. **Microsoft 365 is not available yet** (the platform shows it as coming soon).
+- **Trying it on a development machine.** The AP demo lab offers IMAP over TLS on **127.0.0.1, port 6628** (implicit TLS), with the mailbox login `ap-invoices@demo.local`. Use those values in the connection, and ask your developer to set the lab certificate's pin for the Runner (a development-only setting). Port 6626 in the lab is plain text and is refused.
 - **A mailbox login in the vault.** An **Admin** stores the mailbox's user name and password in the vault under a name, as a login of target type **Mailbox**. The secret is never typed into the Console and never shown in it.
 - **The mail server on the login's allowed hosts.** An Admin adds the server and port under **Agent Hub > Connectors > Allowed hosts** for that login, and a **different Admin** approves it. A login with no allowed hosts is never sent anywhere, so Test says so. The platform operator also keeps a list of mail servers the platform may connect to.
 - **A target in the same project:** a queue (`queues.manage`) or a promoted workflow (`runs.start`) that belongs to the project, not a shared one.

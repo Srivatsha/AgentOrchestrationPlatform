@@ -4,7 +4,7 @@
 .DESCRIPTION
     File: demo-lab-up.ps1. Idempotent: safe to run again. Steps: check docker; start the mail container and wait for it;
     generate local secrets; publish the four lab projects (only when stale); create the DemoLabErp database when missing;
-    seed it and create the read-only and payments-writer logins; start the ERP API (6610) and supplier portal (6620) as background processes
+    seed it and create the read-only and payments-writer logins; start the ERP API (6610), supplier portal (6620) and the IMAPS proxy (6628, TLS in front of the plaintext IMAP port) as background processes
     with PID files and logs in demo-lab/.local/run; verify both respond; print a summary (no secrets).
 .PARAMETER UseContainerSql
     Use the optional SQL Server container (profile demo-lab-mssql, port 6633) instead of the local .\SRI instance.
@@ -30,7 +30,7 @@ function Publish-LabProject {
         Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' }) + @(Get-ChildItem (Join-Path $script:LabRoot 'shared') -Filter *.cs -File)
     $newest = ($sources | Measure-Object -Property LastWriteTime -Maximum).Maximum
     if ((Test-Path $dll) -and (Get-Item $dll).LastWriteTime -gt $newest) { Write-Step "publish ${Name}: up to date"; return }
-    if ($Name -in @('erp-api', 'supplier-portal') -and (Test-Path (Join-Path $script:RunDir "$Name.pid"))) {
+    if ($Name -in @('erp-api', 'supplier-portal', 'imaps-proxy') -and (Test-Path (Join-Path $script:RunDir "$Name.pid"))) {
         Write-Step "$Name is running an older build; stopping it before publishing"
         Stop-LabProcess -Name $Name
     }
@@ -57,7 +57,7 @@ Assert-Docker
 
 # Secrets first, because the compose file reads the mail and sa passwords from the env file.
 Write-Step 'generating local secrets (git-ignored)'
-foreach ($p in 'erp-db', 'erp-api', 'supplier-portal', 'invoice-generator') { Publish-LabProject $p }
+foreach ($p in 'erp-db', 'erp-api', 'supplier-portal', 'invoice-generator', 'imaps-proxy') { Publish-LabProject $p }
 $env:DEMOLAB_ROOT = $script:LabRoot
 Invoke-LabTool 'erp-db' @('secrets')
 Ensure-LabSecret 'DEMOLAB_MAIL_PASSWORD'
@@ -110,6 +110,16 @@ Start-LabProcess -Name 'supplier-portal' -Dll (Join-Path $script:PublishDir 'sup
     DEMOLAB_PORTAL_URL          = $script:PortalUrl
 }
 
+# IMAPS front: email intake refuses plaintext IMAP, and smtp4dev has no IMAPS. The proxy makes its own certificate on first start.
+New-Item -ItemType Directory -Force -Path $script:ImapsDir | Out-Null
+Start-LabProcess -Name 'imaps-proxy' -Dll (Join-Path $script:PublishDir 'imaps-proxy\AgentPlatform.DemoLab.ImapsProxy.dll') -EnvVars @{
+    ASPNETCORE_ENVIRONMENT = 'Development'
+    DEMOLAB_IMAPS_PORT     = "$script:ImapsPort"
+    DEMOLAB_IMAP_PORT      = "$script:ImapPort"
+    DEMOLAB_IMAPS_DIR      = $script:ImapsDir
+}
+if (-not (Wait-Port -Port $script:ImapsPort -TimeoutSec 30)) { throw "IMAPS proxy ($script:ImapsPort) did not open. See $script:RunDir\imaps-proxy.log" }
+
 if (-not (Wait-Http -Url "$script:ErpUrl/api/v1/health" -TimeoutSec 60)) { throw "ERP API health did not answer. See $script:RunDir\erp-api.err.log" }
 if (-not (Wait-Http -Url "$script:PortalUrl/login" -TimeoutSec 60)) { throw "Portal login page did not answer. See $script:RunDir\supplier-portal.err.log" }
 
@@ -118,7 +128,10 @@ Write-Host '==== AP demo lab is up (development only) ===='
 Write-Host "ERP API       $script:ErpUrl   (health: /api/v1/health, OpenAPI: /openapi.json, header X-Api-Key)"
 Write-Host "Supplier portal $script:PortalUrl   (ap-clerk sees every vendor; supplier1..supplier4 see V1001..V1004)"
 Write-Host "Mail UI       $script:MailApi   (mailboxes ap-invoices and ap-notifications)"
-Write-Host "SMTP          127.0.0.1:$script:SmtpPort   IMAP 127.0.0.1:$script:ImapPort   users $script:MailUser, $script:NotifyUser"
+Write-Host "SMTP          127.0.0.1:$script:SmtpPort   IMAP (plaintext, lab tools only) 127.0.0.1:$script:ImapPort   users $script:MailUser, $script:NotifyUser"
+$pinFile = Join-Path $script:ImapsDir 'pin.txt'
+$pin = if (Test-Path $pinFile) { (Get-Content $pinFile -Raw).Trim() } else { '(not written yet: see imaps-proxy.log)' }
+Write-Host "IMAPS         127.0.0.1:$script:ImapsPort   (use this for email intake; EmailIntake:Development:PinnedSpkiSha256 = $pin)"
 Write-Host "SQL           $(if ($UseContainerSql) { "127.0.0.1,$script:SqlPort (container)" } else { '.\SRI' }) database $script:DatabaseName, read-only login $script:ReaderLogin, payments writer login $script:WriterLogin"
 Write-Host "Secrets       $script:EnvFile (git-ignored)"
 if ($ShowSecrets) {

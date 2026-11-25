@@ -32,7 +32,8 @@ Nothing starts by default: every container carries a compose profile, and the ap
 | 6610 | ERP API |
 | 6620 | Supplier portal |
 | 6625 | Mail server, SMTP in (container port 25) |
-| 6626 | Mail server, IMAP (container port 143) |
+| 6626 | Mail server, IMAP in plain text (container port 143); for the lab's own tools only. Email intake refuses it |
+| 6628 | IMAPS (implicit TLS) for email intake: `imaps-proxy` in front of 6626, lab certificate in `.local/imaps` |
 | 6627 | Mail server, web UI and REST API (container port 80) |
 | 6633 | Optional SQL Server container (container port 1433) |
 
@@ -121,6 +122,11 @@ Vendors are picked from the whole ERP, so a portal drop spreads invoices across 
   The REST API is on the same port (`/api/messages?mailboxName=ap-invoices`).
 - **IMAP** 127.0.0.1:6626, plain text (no TLS), user `ap-invoices@demo.local`, password from `demolab.env`, folder `INBOX`.
   `scripts/demo-lab-smoke.ps1` logs in this way and counts `EXISTS`.
+- **IMAPS** 127.0.0.1:6628, implicit TLS, same users and passwords. This is the port for the platform's email intake, which refuses plaintext IMAP.
+  smtp4dev has no IMAPS, so `demo-lab/imaps-proxy` (a small BCL-only process started by `demo-lab-up.ps1`, stopped by `demo-lab-down.ps1`, Development only) terminates TLS and relays to 6626 on loopback.
+  It makes its own self-signed certificate on first start in `demo-lab/.local/imaps/` (git-ignored) and writes the SHA-256 of its public key info to `pin.txt`; `demo-lab-up.ps1` prints it.
+  Intake connection: server `127.0.0.1`, port `6628`, implicit TLS, vault login with `ap-invoices@demo.local` and `DEMOLAB_MAIL_PASSWORD`; Runner `EmailIntake:Development:PinnedSpkiSha256` = the pin
+  (Development only; see `docs/local-development.md`, Email intake test server).
 - **Portal** http://127.0.0.1:6620: sign in as `ap-clerk` (all vendors, with a Vendor column) or `supplier1` to `supplier4`; the list is paged and filterable, each row has a download link.
 
 ## Case types and expected outcomes (the answer key)

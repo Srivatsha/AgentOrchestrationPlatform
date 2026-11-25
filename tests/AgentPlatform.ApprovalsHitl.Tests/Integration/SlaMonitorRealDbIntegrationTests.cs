@@ -143,6 +143,69 @@ public sealed class SlaMonitorRealDbIntegrationTests : IClassFixture<SlaMonitorR
         await AssertRealEscalationRowExistsAsync(task.ApprovalTaskId.Value, _fixture.ManagerUserId);
     }
 
+    /// <summary>
+    /// One pending row with an unparseable assignee ("any") sits among good breached rows: the sweep must skip
+    /// it (no throw), still escalate the good ones, and write no escalation row for the bad one.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Seed a good task, insert a bad row (AssigneeRule 'any') by raw SQL, seed a second good task, all past SLA.
+    /// 2. Run the real sweep against a tenant-free context with a logger-aware store.
+    /// 3. Assert both good tasks have an escalation row and the bad one has none; then cancel the bad row so it cannot leak into other tests.
+    /// </remarks>
+    [Fact]
+    public async Task RunSweepAsync_OneUnreadableRowAmongGoodOnes_SkipsItAndEscalatesTheRest()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        await using var seedDb = TestSupport.BuildTenantScopedContext(_fixture.TenantId);
+        var seedStore = new EfApprovalTaskStore(seedDb);
+        var goodBefore = ApprovalTask.Create(new RunId(_fixture.RunId), "bad-row-before", AssigneeRule.Role("Approver"), TimeSpan.FromHours(1), clock.GetUtcNow());
+        await seedStore.InsertAsync(goodBefore);
+        var badId = Guid.NewGuid();
+        await using (var connection = new SqlConnection(TestSupport.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT INTO hitl.ApprovalTasks (ApprovalTaskId, RunId, NodeId, Status, AssigneeRule, SlaDeadline, CreatedAt) VALUES (@Id, @RunId, 'bad-row', 'Pending', 'any', @Deadline, @Created);";
+            insert.Parameters.AddWithValue("@Id", badId);
+            insert.Parameters.AddWithValue("@RunId", _fixture.RunId);
+            insert.Parameters.AddWithValue("@Deadline", clock.GetUtcNow().UtcDateTime.AddHours(1));
+            insert.Parameters.AddWithValue("@Created", clock.GetUtcNow().UtcDateTime);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        var goodAfter = ApprovalTask.Create(new RunId(_fixture.RunId), "bad-row-after", AssigneeRule.Role("Approver"), TimeSpan.FromHours(1), clock.GetUtcNow());
+        await seedStore.InsertAsync(goodAfter);
+        clock.Advance(TimeSpan.FromHours(2));
+
+        try
+        {
+            await using var sweepDb = TestSupport.BuildTenantFreeContext();
+            var sweep = new SlaMonitorSweepService(new EfApprovalTaskStore(sweepDb), new EfSlaEscalationStore(sweepDb), new EfAssigneeResolutionService(sweepDb), new RecordingNotificationDispatcher(), clock, NullLogger<SlaMonitorSweepService>.Instance);
+
+            var escalated = await sweep.RunSweepAsync(CancellationToken.None);
+
+            Assert.True(escalated >= 2);
+            await AssertRealEscalationRowExistsAsync(goodBefore.ApprovalTaskId.Value, _fixture.ManagerUserId);
+            await AssertRealEscalationRowExistsAsync(goodAfter.ApprovalTaskId.Value, _fixture.ManagerUserId);
+            await using var check = new SqlConnection(TestSupport.ConnectionString);
+            await check.OpenAsync();
+            await using var count = check.CreateCommand();
+            count.CommandText = "SELECT COUNT(*) FROM hitl.SlaEscalations WHERE ApprovalTaskId = @Id;";
+            count.Parameters.AddWithValue("@Id", badId);
+            Assert.Equal(0, (int)(await count.ExecuteScalarAsync())!);
+        }
+        finally
+        {
+            await using var cleanup = new SqlConnection(TestSupport.ConnectionString);
+            await cleanup.OpenAsync();
+            await using var cancel = cleanup.CreateCommand();
+            cancel.CommandText = "UPDATE hitl.ApprovalTasks SET Status = 'Cancelled' WHERE ApprovalTaskId = @Id;";
+            cancel.Parameters.AddWithValue("@Id", badId);
+            await cancel.ExecuteNonQueryAsync();
+        }
+    }
+
     /// <summary>Reads hitl.SlaEscalations back directly via ADO.NET (never through this component's own store) to confirm a real row was written.</summary>
     private static async Task AssertRealEscalationRowExistsAsync(Guid taskId, Guid expectedEscalatedTo)
     {
