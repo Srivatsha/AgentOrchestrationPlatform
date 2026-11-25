@@ -1,40 +1,33 @@
 # Dashboard
 
-The Dashboard is the first page after sign-in. It shows live totals for runs, approvals, queues, cost and recorded sessions. You need the permission to view runs to see it.
+The Dashboard is the first page after sign-in. It shows five key figures, then the runs, approvals and problems that need a look. You need the permission to view runs to see it.
 
-## Time window and project
+## Period, project and Start run
 
-- Choose **24 hours**, **7 days**, **30 days** or **90 days** to set the window. The default is 7 days.
-- Select **Refresh** to reload the numbers.
-- The project picker sits in the page header and its choice is held in the page address (`?projectId=`), so a link or reload keeps it. Choose **All projects** (the default) for the whole tenant. When a project is selected, only the run cards follow it. Every other card covers all projects and is labelled **All projects**. The run cards are labelled **Selected project**.
+- The header has a project picker, a period picker (**Today**, **Last 7 days** or **Last 30 days**; the default is 7 days), **Refresh**, and **Start run** when you have permission to start runs. Start run opens the same dialog as the Runs page and takes you to the new run.
+- The project choice is held in the page address (`?projectId=`), so a link or reload keeps it. Choose **All projects** (the default) for the whole tenant.
+- The period applies to the figures counted over a window (run outcomes, success rate, LLM cost) and to the Recent runs and failed-run lists. Approvals waiting and the queue backlog are current counts, so the period does not change them.
+- The project applies to the run figures and the two run lists. Approvals, queue and cost figures cover all projects, and say so when a project is selected.
 
-## What each card counts
+## Key figures
 
-Some numbers are current counts, and some are counted over the time window. The window only applies where it says so below.
+- **Runs:** runs queued, running, paused or finished in the period, with how many are running now.
+- **Success rate:** completed runs divided by completed plus failed runs in the period. A dash means none finished.
+- **Waiting for you:** approvals waiting for a decision right now, and how many are past their deadline (SLA). It has an accent bar when any are waiting.
+- **Queue backlog:** queue items waiting to be processed, with how many are in progress.
+- **LLM cost:** model usage cost recorded in the period, in US dollars, with the number of calls.
 
-### Run cards
+## Cards
 
-- **Running:** runs that are queued or running right now (running includes dispatched and retrying runs). The line underneath shows how many runs are paused on an approval. This is a current count, not windowed.
-- **Success rate:** completed runs divided by completed plus failed runs, counted over the window. It shows a dash when no run finished in the window. Cancelled runs are not part of it. The line underneath shows the completed and failed counts. The card is highlighted as a warning when the rate is under 90%.
+- **Recent runs:** the latest runs in the period, with status, start time and duration. **View all** opens the Runs page.
+- **Waiting for you:** the first pending approvals, with their deadline. **Approvals** opens the inbox. It covers all projects.
+- **Needs attention:** approvals past their SLA, failed or abandoned queue items, and the latest failed runs, each with a link.
 
-### Approval cards
-
-- **Approvals pending:** approvals waiting for a decision right now, with how many have passed their deadline (SLA). This is a current count. The card turns red when any are overdue.
-- **Median approval time:** the middle time to a decision, for approvals a person decided within the window. A dash means none were decided.
-
-### Queue cards
-
-- **Queue items (new):** items waiting to be processed. The line underneath shows items in progress and abandoned. These are current counts.
-- **Queue throughput:** items that finished successfully within the window. The line underneath shows items that failed in the window and the average processing time.
-
-### Other cards
-
-- **LLM spend:** the model usage cost recorded in the window, in US dollars, with the number of calls.
-- **Recorded sessions:** agent sessions the platform has recorded. The number shown is the active sessions, with how many started in the window. It counts recorded sessions, not live agent activity.
+A card that cannot load says so on its own and leaves the others working.
 
 ## When something looks wrong
 
-- A red error line at the top means the numbers could not be loaded. Select **Refresh**, and if it persists ask an administrator.
-- Queue items count only once a worker takes them. Nothing processes queue items automatically yet, so new items stay in the new count until a worker is connected. See [Queues](/help/queues).
+- A red error line at the top means the key figures could not be loaded. Select **Refresh**, and if it persists ask an administrator.
+- Queue items count only once a worker takes them. See [Queues](/help/queues).
 
 List pages share one layout: a white header with the page title, a one-line purpose and the main action at the top right, then the table on its own white card.
