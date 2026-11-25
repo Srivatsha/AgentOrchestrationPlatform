@@ -13,6 +13,7 @@ using AgentPlatform.WebApiGateway.Api.Audit;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.ProjectsService.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Api.Auth;
+using AgentPlatform.WebApiGateway.Api.Contracts;
 using AgentPlatform.ProjectsService.Domain.Exceptions;
 using AgentPlatform.WebApiGateway.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -30,6 +31,7 @@ namespace AgentPlatform.WebApiGateway.Api.Controllers;
 public sealed class ProjectsController : ControllerBase
 {
     private readonly IProjectReader _reader;
+    private readonly IProjectStatsReader _stats;
     private readonly IProjectService _service;
     private readonly IProjectMembershipService _membership;
     /// <summary>Added 2026-10-30 (flat project scoping), for <see cref="GetMetrics"/> only.</summary>
@@ -47,8 +49,10 @@ public sealed class ProjectsController : ControllerBase
         IPlatformMetricsService metrics,
         ITenantContextAccessor tenantContext,
         CallerProjectAccess projectAccess,
-        IProjectAccessPolicy policy)
+        IProjectAccessPolicy policy,
+        IProjectStatsReader stats)
     {
+        _stats = stats;
         _reader = reader;
         _service = service;
         _membership = membership;
@@ -58,7 +62,7 @@ public sealed class ProjectsController : ControllerBase
         _tenantContext = tenantContext;
     }
 
-    /// <summary>Lists every active project visible to the ambient tenant.</summary>
+    /// <summary>Lists the projects the caller may reach (active by default, or <c>status=archived</c>), each with workflowCount, memberCount, runs7d and status.</summary>
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? status = null)
     {
@@ -73,7 +77,7 @@ public sealed class ProjectsController : ControllerBase
                     _projectAccess.UserId is { } userId
                         ? await _policy.ListOwnedProjectIdsAsync(_tenantContext.Current.Value, userId, HttpContext.RequestAborted).ConfigureAwait(false)
                         : Array.Empty<Guid>());
-            return Ok(await _reader.ListAsync(scope, archived: true).ConfigureAwait(false));
+            return Ok(await WithStatsAsync(await _reader.ListAsync(scope, archived: true).ConfigureAwait(false)).ConfigureAwait(false));
         }
 
         if (status is not null && !string.Equals(status, "active", StringComparison.OrdinalIgnoreCase))
@@ -82,7 +86,26 @@ public sealed class ProjectsController : ControllerBase
         }
 
         var memberScope = await _projectAccess.GetScopeAsync(HttpContext.RequestAborted).ConfigureAwait(false);
-        return Ok(await _reader.ListAsync(memberScope, archived: false).ConfigureAwait(false));
+        return Ok(await WithStatsAsync(await _reader.ListAsync(memberScope, archived: false).ConfigureAwait(false)).ConfigureAwait(false));
+    }
+
+    /// <summary>Adds workflow, member and 7-day run counts to the projects the caller may already see.</summary>
+    /// <param name="projects">The projects the access scope allowed (the only rows that are returned).</param>
+    /// <returns>The same projects, in the same order, with their counts.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the tenant's per-project counts in one set-based round trip (tenant from the validated context, never a parameter).
+    /// 2. Attach counts to the already access-filtered rows only; counts of projects the caller cannot reach are never returned.
+    /// </remarks>
+    private async Task<IReadOnlyList<ProjectListItemHttpResponse>> WithStatsAsync(IReadOnlyList<AgentPlatform.ProjectsService.Application.Models.ProjectSummary> projects)
+    {
+        if (projects.Count == 0)
+        {
+            return Array.Empty<ProjectListItemHttpResponse>();
+        }
+
+        var stats = await _stats.GetForTenantAsync(_tenantContext.Current.Value, DateTime.UtcNow.AddDays(-7), HttpContext.RequestAborted).ConfigureAwait(false);
+        return projects.Select(p => ProjectListItemHttpResponse.From(p, stats)).ToList();
     }
 
     /// <summary>Creates a project. Requires <c>projects.manage</c>, enforced by IProjectService itself.</summary>

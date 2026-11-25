@@ -283,6 +283,7 @@ public static class WebApiGatewayServiceCollectionExtensions
         // (derived server-side so a chat call's project is never a client value).
         services.AddScoped<IWorkflowProjectReader>(_ => new SqlWorkflowProjectReader(connectionString));
         services.AddScoped<IProjectScopeReader>(_ => new SqlProjectScopeReader(connectionString));
+        services.AddScoped<IProjectStatsReader>(_ => new SqlProjectStatsReader(connectionString));
 
         // Health checks against real dependencies, not just process liveness (§3 Deliverables).
         // Registered here, not in Program.cs, so RegistryReachabilityHealthCheck can take the
