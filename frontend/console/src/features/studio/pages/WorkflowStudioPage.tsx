@@ -39,19 +39,18 @@
 // SaveDraftAsync was write-only).
 // Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with the workflow-author permission.
 // Updated 2026-11-15 (build-console-nav-consolidation): the right column is one full-height dock (StudioRightDock) with Properties and Assistant tabs, an optional split, a resizable width and a collapse-to-strip; the panels' content is unchanged.
+// Updated 2026-11-25 (owner, final polish): the Project tab / workflows browser (StudioResourcesPanel) and the Triggers tab left the canvas; the project shows only in the header subtitle.
 // Updated 2026-11-11 (build-project-scoping): the project scope is read from the URL (`?projectId=`), not a stored selection; changing it does not reload the open workflow.
 // Updated 2026-11-25 (polish part 3): the canvas page no longer shows a project picker; the project appears only in the canvas header subtitle ("Project X").
 // Updated 2026-11-11 (build-tenant-switcher): the project selector was rendered in the Studio toolbar (it left the application header).
 // Updated 2026-11-11 (build-user-docs): the toolbar carries a "?" link to the Workflow Studio guide page.
 // Updated 2026-11-24 (build-console-polish part 3, step 2): layout only. A white header (breadcrumb back to the Workflow Studio list, name, Draft chip,
-// Test run / Save / Request promotion, and the Canvas / Triggers / Versions / Comments tabs) sits above a Steps palette (with the project browser one tab
-// away), the canvas and the Properties dock. Triggers and Versions show the release page's own panels here; Comments opens the existing comments drawer.
+// Test run / Save / Request promotion, and the Canvas / Versions / Comments tabs) sits above a Steps palette, the canvas and the Properties dock. Versions shows the release page's own panel here; triggers are set in Environments (a plain link in the header); Comments opens the existing comments drawer.
 // Every handler, permission and the canvas behaviour are the existing ones; Validate has no existing action, so it is not offered (validation already shows
 // live in the Properties dock and gates Save).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { TriggersPanel } from '@/features/release/components/TriggersPanel';
 import { VersionHistoryPanel } from '@/features/release/components/VersionHistoryPanel';
 import { StudioCanvasHeader, type StudioTab } from '../components/Header/StudioCanvasHeader';
 import { StudioLeftPane } from '../components/LeftPane/StudioLeftPane';
@@ -79,7 +78,6 @@ import type { WorkflowTemplate } from '../domain/templates/workflowTemplates';
 import { EdgeInspector } from '../components/PropertyEditor/EdgeInspector';
 import { BoundNodePropertyEditor } from '../components/PropertyEditor/BoundNodePropertyEditor';
 import { NodePaletteDialog } from '../components/Palette/NodePaletteDialog';
-import { StudioResourcesPanel } from '../components/ResourcesPanel/StudioResourcesPanel';
 import { SimulationPanel } from '../components/SimulationPanel/SimulationPanel';
 import { StudioToolbar, type AutosaveStatus, type PublishUiState } from '../components/Toolbar/StudioToolbar';
 import { ValidationPanel } from '../components/ValidationPanel/ValidationPanel';
@@ -177,7 +175,6 @@ export function WorkflowStudioPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const catalog = useConnectorCatalog();
-  const { triggersClient } = useClients();
   const store = useGraphStore(EMPTY_GRAPH);
   // Which section of the page is showing; Comments is shown whenever the comments drawer is open.
   const [studioTab, setStudioTab] = useState<StudioTab>('canvas');
@@ -326,13 +323,6 @@ export function WorkflowStudioPage() {
   const selectedNode = store.graph.nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
   const selectedEdge = store.graph.edges.find((e) => e.edgeId === selectedEdgeId) ?? null;
   const graphJson = useMemo(() => JSON.stringify(store.graph), [store.graph]);
-
-  /** Opens a different workflow: updates the URL (so a refresh keeps it) and lets the effect below
-   * load its real saved draft. Keeps the project scope in the URL. */
-  function handleOpenWorkflow(id: string): void {
-    const scope = selectedProjectId ? `&projectId=${encodeURIComponent(selectedProjectId)}` : '';
-    navigate(`/workflow-studio?workflowId=${encodeURIComponent(id)}${scope}`, { replace: true });
-  }
 
   // Loads the real, previously-saved draft graph whenever the workflow id changes (from the URL,
   // e.g. a Project's "Workflows" tab, or StudioResourcesPanel) - see this file's own header for
@@ -683,7 +673,7 @@ export function WorkflowStudioPage() {
 
   const shownTab: StudioTab = collaborationTab ? 'comments' : studioTab;
   const scopeQuery = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : '';
-  const showSectionPanel = shownTab === 'triggers' || shownTab === 'versions';
+  const showSectionPanel = shownTab === 'versions';
 
   /** Switches section: Comments opens the existing comments drawer over the canvas; the others close it. */
   function handleTabChange(next: StudioTab): void {
@@ -702,6 +692,7 @@ export function WorkflowStudioPage() {
         listHref={`/workflow-studio${scopeQuery}`}
         name={workflowName ?? (workflowId || 'Workflow')}
         subtitle={workflowProjectName ? `Project ${workflowProjectName}` : undefined}
+        triggersHref={workflowId ? `/release/workflows/${encodeURIComponent(workflowId)}?tab=triggers` : undefined}
         tab={shownTab}
         onTabChange={handleTabChange}
         actions={
@@ -726,11 +717,6 @@ export function WorkflowStudioPage() {
         }
       />
 
-      {shownTab === 'triggers' && workflowId && (
-        <div role="tabpanel" aria-label="Triggers" className="min-h-0 flex-1 overflow-auto p-6">
-          <TriggersPanel workflowId={workflowId} client={triggersClient} />
-        </div>
-      )}
       {shownTab === 'versions' && workflowId && (
         <div role="tabpanel" aria-label="Versions" className="min-h-0 flex-1 overflow-auto p-6">
           <VersionHistoryPanel
@@ -753,7 +739,6 @@ export function WorkflowStudioPage() {
         onAddNode={handleAddNode}
         catalogStatus={catalog.status}
         catalogErrorMessage={catalog.status === 'error' ? catalog.message : undefined}
-        resources={<StudioResourcesPanel selectedProjectId={selectedProjectId} currentWorkflowId={workflowId} onOpenWorkflow={handleOpenWorkflow} />}
       />
 
       {/* Center pane: the entire workflow canvas. */}

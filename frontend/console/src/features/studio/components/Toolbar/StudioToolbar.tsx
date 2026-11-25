@@ -16,7 +16,7 @@
 // Updated 2026-11-11 (build-tenant-switcher): an optional `projectSelector` slot leads the bar (the project selector left the application header).
 // Updated 2026-11-11 (build-user-docs): an optional `help` guide location adds a small "?" link at the end of the bar (Studio has no PageHeader to carry one).
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { LayoutDirection } from '../Canvas/layout';
 import { Button, Toolbar, ToolbarGroup } from '@/shared/ui';
@@ -107,8 +107,6 @@ export interface StudioToolbarProps {
   readonly openCommentThreads?: number;
   /** Optional guide location for the "?" link at the end of the bar, e.g. `workflow-studio`. Omit for no link; a link needs a Router. */
   readonly help?: string;
-  /** Optional leading control, used for the project selector; omit for none. */
-  readonly projectSelector?: ReactNode;
   /** True when the canvas page header carries Test run, Save and Request promotion (StudioLifecycleActions), so this bar leaves them out. */
   readonly lifecycleInHeader?: boolean;
 }
@@ -269,7 +267,6 @@ export function StudioToolbar({
   onToggleCollaboration,
   openCommentThreads = 0,
   help,
-  projectSelector,
   lifecycleInHeader = false,
 }: StudioToolbarProps) {
   const saveDisabled = !canAuthor || draftLoading || blockingIssueCount > 0 || publishState.kind === 'publishing' || conflictActive;
@@ -331,7 +328,6 @@ export function StudioToolbar({
   return (
     <>
     <Toolbar label="Studio toolbar" className="flex-wrap gap-1.5 p-2 border-b border-line bg-surface min-w-0">
-      {projectSelector && <ToolbarGroup label="Project">{projectSelector}</ToolbarGroup>}
       <ToolbarGroup label="History">
         <Button size="sm" onClick={onUndo} disabled={!canUndo} className={BAR_BUTTON}>
           Undo

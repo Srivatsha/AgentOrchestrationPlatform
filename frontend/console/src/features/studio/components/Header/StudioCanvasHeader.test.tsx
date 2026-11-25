@@ -1,7 +1,7 @@
 /**
  * File: StudioCanvasHeader.test.tsx
- * Tests for the canvas page header: breadcrumb back to the list, name with the Draft chip, the four tabs (and that picking one is
- * reported), the header actions (Test run, Save, Request promotion with the toolbar's own handlers, test ids and disabled reasons),
+ * Tests for the canvas page header: breadcrumb back to the list, name with the Draft chip, the three tabs (Canvas, Versions, Comments; no Triggers) with a plain link to the workflow's triggers in
+ * Environments (and that picking one is reported), the header actions (Test run, Save, Request promotion with the toolbar's own handlers, test ids and disabled reasons),
  * and that the toolbar leaves those actions out when the header carries them. Decorative icons are aria-hidden.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -28,18 +28,19 @@ const actionProps = (over: Partial<StudioLifecycleActionsProps> = {}): StudioLif
 });
 
 describe('StudioCanvasHeader', () => {
-  it('shows the breadcrumb back to the list, the name, the Draft chip and the four tabs', () => {
+  it('shows the breadcrumb back to the list, the name, the Draft chip and the three tabs', () => {
     const onTabChange = vi.fn();
     render(
       <MemoryRouter>
-        <StudioCanvasHeader listHref="/workflow-studio?projectId=p1" name="Invoice Processing" subtitle="Project Claims" actions={<span>actions</span>} tab="canvas" onTabChange={onTabChange} />
+        <StudioCanvasHeader listHref="/workflow-studio?projectId=p1" name="Invoice Processing" subtitle="Project Claims" triggersHref="/release/workflows/wf-1?tab=triggers" actions={<span>actions</span>} tab="canvas" onTabChange={onTabChange} />
       </MemoryRouter>,
     );
     expect(screen.getByRole('link', { name: 'Workflow Studio' }).getAttribute('href')).toBe('/workflow-studio?projectId=p1');
     expect(screen.getByRole('heading', { level: 1, name: /Invoice Processing/ })).toBeTruthy();
     expect(screen.getByTestId('status-chip').textContent).toBe('Draft');
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Canvas', 'Triggers', 'Versions', 'Comments']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Canvas', 'Versions', 'Comments']);
+    expect(screen.getByRole('link', { name: 'Triggers are set in Environments' }).getAttribute('href')).toBe('/release/workflows/wf-1?tab=triggers');
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('tab', { name: 'Versions' }));
     expect(onTabChange).toHaveBeenCalledWith('versions');

@@ -1,14 +1,13 @@
 /**
  * File: ProjectsPage.selector.test.tsx
- * Proves the project selector's placement: it renders in the Projects page's own header actions and in the
- * Workflow Studio toolbar slot, and the application header no longer contains one.
+ * Proves the project selector's placement: it renders in the Projects page's own header actions, and the application
+ * header no longer contains one. Workflow Studio's canvas has none either (the project shows in its header subtitle).
  */
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProjectsPage } from './ProjectsPage';
-import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
 import { AppHeader } from '@/app/chrome/AppHeader';
 import { StudioToolbar } from '@/features/studio/components/Toolbar/StudioToolbar';
 import { ClientProvider } from '@/shared/api/ClientProvider';
@@ -57,34 +56,4 @@ describe('project selector placement', () => {
     expect(document.querySelectorAll('select')).toHaveLength(1);
   });
 
-  it('renders on Workflow Studio through the toolbar slot', async () => {
-    renderWithProviders(
-      <StudioToolbar
-        canUndo={false}
-        canRedo={false}
-        onUndo={() => {}}
-        onRedo={() => {}}
-        connectMode={false}
-        onToggleConnectMode={() => {}}
-        blockingIssueCount={0}
-        onSaveVersion={() => {}}
-        canAuthor
-        canStartRun
-        publishState={{ kind: 'idle' }}
-        onLoadSample={() => {}}
-        layoutDirection="horizontal"
-        onToggleLayoutDirection={() => {}}
-        configDrawerOpen={false}
-        onToggleConfigDrawer={() => {}}
-        autosaveStatus={{ kind: 'idle' }}
-        conflictActive={false}
-        hasWorkflow
-        onTestRun={() => {}}
-        testRunState={{ kind: 'idle' }}
-        onPromote={() => {}}
-        projectSelector={<ProjectDropdown />}
-      />,
-    );
-    expect(await screen.findByRole('combobox', { name: 'Current project' })).toBeInTheDocument();
-  });
 });
