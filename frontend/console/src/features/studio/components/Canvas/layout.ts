@@ -17,6 +17,8 @@ export type { LayoutDirection, NodePosition };
 const COLUMN_WIDTH = 240;
 const ROW_HEIGHT = 110;
 const LEFT_MARGIN = 40;
+/** Vertical layout leaves room on the left for loop-closing lines, which run down the left side, and their "retry loop" label (owner, 2026-11-25). */
+const VERTICAL_LEFT_MARGIN = 140;
 const TOP_MARGIN = 40;
 
 /**
@@ -74,7 +76,7 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
       node.nodeId,
       direction === 'horizontal'
         ? { x: LEFT_MARGIN + layer * COLUMN_WIDTH, y: TOP_MARGIN + siblingIndex * ROW_HEIGHT }
-        : { x: LEFT_MARGIN + siblingIndex * COLUMN_WIDTH, y: TOP_MARGIN + layer * ROW_HEIGHT },
+        : { x: VERTICAL_LEFT_MARGIN + siblingIndex * COLUMN_WIDTH, y: TOP_MARGIN + layer * ROW_HEIGHT },
     );
   }
 
