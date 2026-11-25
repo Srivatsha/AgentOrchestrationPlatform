@@ -20,4 +20,7 @@ public sealed class TriggerRecord
 
     /// <summary>Whether this trigger is currently active.</summary>
     public bool IsEnabled { get; set; }
+
+    /// <summary>When the trigger was deleted (soft delete, build-queue-consumer); null while it exists. Run history keeps its foreign key to the row.</summary>
+    public DateTime? DeletedAt { get; set; }
 }

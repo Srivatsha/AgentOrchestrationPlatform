@@ -10,7 +10,7 @@ using Microsoft.Data.SqlClient;
 namespace AgentPlatform.EmailIntake.Infrastructure;
 
 /// <summary>The SQL intake artifact read policy and grant store.</summary>
-public sealed class SqlIntakeArtifactAccess : IIntakeArtifactReadPolicy, IMessageArtifactGrantStore
+public sealed class SqlIntakeArtifactAccess : IIntakeArtifactReadPolicy, IMessageArtifactGrantStore, IQueueItemMessageLookup
 {
     private readonly Func<string> _connectionString;
 
@@ -35,6 +35,36 @@ WHERE r.RunId = @R AND r.TenantId = @T
         command.Add("@R", SqlDbType.UniqueIdentifier, runId);
         command.Add("@M", SqlDbType.UniqueIdentifier, messageId);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: a parameterised query on intake.Messages by QueueItemId, tenant AND project (a NULL project makes "ProjectId = @P" unknown, so it never matches; an empty one is refused before the query); TOP 2 so a second claimant is detected.</remarks>
+    public async Task<Guid?> FindMessageIdAsync(Guid tenantId, Guid? projectId, Guid queueItemId, CancellationToken cancellationToken)
+    {
+        if (projectId is null || projectId == Guid.Empty || tenantId == Guid.Empty || queueItemId == Guid.Empty)
+        {
+            return null;
+        }
+
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT TOP 2 MessageId FROM intake.Messages WHERE QueueItemId = @I AND TenantId = @T AND ProjectId = @P;";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@P", SqlDbType.UniqueIdentifier, projectId.Value);
+        command.Add("@I", SqlDbType.UniqueIdentifier, queueItemId);
+        var found = new List<Guid>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            found.Add(reader.GetGuid(0));
+        }
+
+        return found.Count switch
+        {
+            0 => null,
+            1 => found[0],
+            _ => throw new InvalidOperationException("More than one intake message claims the queue item."),
+        };
     }
 
     /// <inheritdoc/>

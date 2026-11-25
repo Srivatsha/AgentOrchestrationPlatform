@@ -2,7 +2,7 @@
 
 A **queue** holds work items: small pieces of work, such as one invoice or one customer record, waiting to be processed one by one. Execution > Runs has two tabs, **Runs** and **Queues**. The **Queues** tab lists the queues in your tenant and the items inside them. Any signed-in user can look at queues. (Queues used to have their own item in the left menu. An old `/queues` link still works: it opens the Queues tab with the same project choice.)
 
-**Important:** today a queue stores items and shows their status, but nothing picks the items up and processes them yet. Items you add stay **New** until a worker that consumes queues is connected. Until then, treat Queues as a place to stage and track work.
+A queue does nothing on its own. Items are processed when a workflow has a **Queue trigger** for the queue: the platform then starts one run per item. Without a Queue trigger, items you add stay **New**. See [Process queue items with a workflow](#process-queue-items-with-a-workflow).
 
 ## The queue list
 
@@ -31,9 +31,11 @@ If you hold the permission to manage queues, **Add item** is shown when a queue 
 
 ## Reading the items
 
-Open a queue to see its items in a table: status, reference, priority, retries, created, started and ended times, and the last error.
+Open a queue to see its items in a table: status, reference, priority, retries, the run, created, started and ended times, and the last error.
 
 - Use the **Status** filter to show only one status. **All** removes the filter.
+- **Run** links to the item's most recent run (**Open run**) and shows how many runs have been started for it. An item no run has started for shows a dash.
+- **Last error** is shown as plain text. A long message is cut short; select **Show more** to read all of it.
 - Use **Previous** and **Next** to page through items.
 - The list refreshes itself every few seconds. It pauses while the browser tab is hidden.
 
@@ -51,7 +53,33 @@ The full list is in the [glossary](/help/glossary#queue-statuses).
 
 ## Retries
 
-Each item remembers how many times it has been retried and its last error. The retry history is only that count and the last error, not a full log.
+Each item remembers how many times it has been retried and its last error. The retry history is only that count and the last error, not a full log. For a run-by-run history, open the item's run from the **Run** column; each retry is a new run.
+
+## Process queue items with a workflow
+
+A workflow processes a queue's items through a **Queue trigger**.
+
+### Create a Queue trigger
+
+1. Open Release > Environments, select the workflow, and open its **Triggers** tab. You need the author permission.
+2. In **Add a trigger**, pick a **Queue**. The list shows the queues of the workflow's own project; a queue of another project, or a shared one, cannot be chosen.
+3. Set **Max concurrency**, how many items may run at the same time. The default is 1 and the minimum is 1. The server caps it at your tenant's limit and refuses a higher number with a message that says what the limit is.
+4. Select **Add queue trigger**.
+
+The trigger row shows the queue name and its concurrency. You can change the concurrency, disable or enable the trigger, or delete it. Delete asks you to confirm and works the same for every kind of trigger. Runs a deleted trigger already started keep their history.
+
+### What happens to each item
+
+- **One run per item.** The platform starts the version promoted to the served environment, once for each item. Concurrency is limited by the trigger's **Max concurrency** and by your tenant's quotas.
+- **The run input** has this shape: `{ "item": { "id", "queueId", "reference", "attempt" }, "payload": <the item's content as JSON> }`. Content that is not JSON arrives as a JSON string. Items over 256 KB are refused.
+- **Item content is data, never instructions.** Use it as input to your steps; do not let it decide what the workflow is allowed to do.
+
+### How an item ends
+
+- A run that completes successfully marks the item **Successful**.
+- A run that fails, is cancelled or is rejected at an approval, or that completes with `Succeeded` set to false, **fails the item**. The item keeps the error and a link to the run.
+- A failed item is retried, up to the queue's **Max retries**. Each retry is a new run, and the **Run** column shows the latest one.
+- When the retries are used up, the item stays **Failed** until a person re-queues it.
 
 ## Re-queue
 
@@ -70,3 +98,7 @@ New queue, Add item and Re-queue are hidden when your personas do not include th
 ## Long lists
 
 Lists show 25 rows at a time. Under the table, choose 25, 50 or 100 rows per page, or use the first, previous, next and last buttons. The page is kept in the address, so Back returns you to it.
+
+## Items that came from an email
+
+When an item was created by an email inbox rule, the run that processes it can read that email's attachments. Each run (and each retry) is given that access for itself; a re-run of a finished run is not.

@@ -61,9 +61,16 @@ public static class QueuesServiceCollectionExtensions
 
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IQueueWriter, EfQueueWriter>();
-        services.AddScoped<IQueueConsumer, EfQueueConsumer>();
-        services.AddScoped<IQueueMaintenanceService, EfQueueMaintenanceService>();
+        services.AddScoped<EfQueueConsumer>();
+        services.AddScoped<IQueueConsumer>(sp => sp.GetRequiredService<EfQueueConsumer>());
+        services.AddScoped<IQueueConsumerOperations>(sp => sp.GetRequiredService<EfQueueConsumer>());
+        services.AddScoped<EfQueueMaintenanceService>();
+        services.AddScoped<IQueueMaintenanceService>(sp => sp.GetRequiredService<EfQueueMaintenanceService>());
+        services.AddScoped<IQueueStaleClaimRecovery>(sp => sp.GetRequiredService<EfQueueMaintenanceService>());
         services.AddScoped<IWorkQueueManagementService, EfWorkQueueManagementService>();
+
+        // build-queue-consumer: the item-to-run link (system-level raw SQL; its tenant comes from each item's own queue row).
+        services.AddScoped<IQueueRunLinkStore>(sp => new SqlQueueRunLinkStore(connectionString, sp.GetRequiredService<TimeProvider>()));
 
         return services;
     }

@@ -94,9 +94,14 @@ public static class WorkflowRegistryServiceCollectionExtensions
         services.AddScoped<ITriggerFireLedger, IdempotentTriggerFireLedger>();
         services.AddScoped<ITrigger, CronTrigger>();
         services.AddScoped<ITrigger, WebhookTrigger>();
+        services.AddScoped<ITrigger, QueueTrigger>();
         services.AddScoped<ITriggerScheduler, TriggerSchedulerService>();
 
         services.AddScoped<ITriggerAdminService, EfTriggerAdminService>();
+
+        // build-queue-consumer: where a Queue trigger's queue and the tenant's concurrency ceiling are read from, and the audit port (a no-op until the host wires the platform audit).
+        services.AddSingleton<IQueueTriggerTargets>(_ => new SqlQueueTriggerTargets(connectionString));
+        services.TryAddScoped<ITriggerAudit, NoopTriggerAudit>();
 
         // The tenant of a trigger-fired run is the tenant of the workflow that owns the trigger (see IWorkflowTenantLookup).
         // The IWorkflowRunTrigger that starts the run is registered by the HOST: the Platform API starts runs in process

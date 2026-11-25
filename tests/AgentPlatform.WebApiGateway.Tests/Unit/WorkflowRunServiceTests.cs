@@ -6,7 +6,9 @@
 // composition is proven separately in Integration/WorkflowRunServiceIntegrationTests.cs.
 
 using AgentPlatform.WebApiGateway.Application.Dtos;
+using AgentPlatform.WebApiGateway.Application.Interfaces;
 using AgentPlatform.WebApiGateway.Application.Services;
+using AgentPlatform.WebApiGateway.Domain.Enums;
 using AgentPlatform.WebApiGateway.Domain.Exceptions;
 using AgentPlatform.WebApiGateway.Domain.ValueObjects;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -189,5 +191,73 @@ public sealed class WorkflowRunServiceTests
         await service.StartRunAsync(new StartRunRequest(new WorkflowId(Guid.NewGuid()), "{}", source), new TenantId(Guid.NewGuid()));
 
         Assert.Equal(source, repository.Inserted.Single().Run.RerunOfRunId);
+    }
+
+    /// <summary>A recording pre-dispatch contributor: notes what the repository and dispatcher held when it ran, optionally throws.</summary>
+    private sealed class RecordingContributor : IRunPreDispatchContributor
+    {
+        private readonly Func<int> _inserted;
+        private readonly Func<int> _dispatched;
+
+        public RecordingContributor(Func<int> inserted, Func<int> dispatched)
+        {
+            _inserted = inserted;
+            _dispatched = dispatched;
+        }
+
+        public Exception? Throw { get; init; }
+
+        public List<(RunPreDispatchContext Context, int InsertedAtCall, int DispatchedAtCall)> Calls { get; } = new();
+
+        public Task BeforeDispatchAsync(RunPreDispatchContext context, CancellationToken cancellationToken)
+        {
+            Calls.Add((context, _inserted(), _dispatched()));
+            return Throw is null ? Task.CompletedTask : throw Throw;
+        }
+    }
+
+    /// <summary>build-queue-consumer QC26: the pre-dispatch contributor runs after the run row is inserted and BEFORE the run is dispatched, with the run's ids; the run is then dispatched.</summary>
+    [Fact]
+    public async Task StartRunAsync_PreDispatchContributor_RunsAfterInsert_BeforeDispatch()
+    {
+        var (service, _, _, repository, dispatcher, _) = Build();
+        var contributor = new RecordingContributor(() => repository.Inserted.Count, () => dispatcher.Dispatched.Count);
+        var workflow = new WorkflowId(Guid.NewGuid());
+        var tenant = new TenantId(Guid.NewGuid());
+
+        var runId = await service.StartRunAsync(new StartRunRequest(workflow, "{}", PreDispatch: contributor), tenant);
+
+        var call = Assert.Single(contributor.Calls);
+        Assert.Equal((1, 0), (call.InsertedAtCall, call.DispatchedAtCall));
+        Assert.Equal((tenant.Value, runId.Value, workflow.Value), (call.Context.TenantId, call.Context.RunId, call.Context.WorkflowId));
+        Assert.Single(dispatcher.Dispatched);
+    }
+
+    /// <summary>build-queue-consumer QC28/QC31: when the contributor throws, the still-Queued run is cancelled, nothing is dispatched, and the original exception reaches the caller.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartRunAsync_PreDispatchContributorThrows_CancelsTheQueuedRun_NeverDispatches(bool refused)
+    {
+        var (service, _, _, repository, dispatcher, _) = Build();
+        Exception fault = refused ? new RunPreDispatchRefusedException("ATTACHMENT_GRANT_REFUSED") : new RunPreDispatchDeferredException("AUDIT_UNAVAILABLE");
+        var contributor = new RecordingContributor(() => repository.Inserted.Count, () => dispatcher.Dispatched.Count) { Throw = fault };
+
+        var thrown = await Assert.ThrowsAnyAsync<Exception>(() => service.StartRunAsync(new StartRunRequest(new WorkflowId(Guid.NewGuid()), "{}", PreDispatch: contributor), new TenantId(Guid.NewGuid())));
+
+        Assert.Same(fault, thrown);
+        Assert.Empty(dispatcher.Dispatched);
+        Assert.Equal(RunStatus.Cancelled, repository.Inserted.Single().Run.Status);
+    }
+
+    /// <summary>Every start without a contributor (the HTTP routes, cron, webhook, rerun) behaves exactly as before: no hook call, dispatched.</summary>
+    [Fact]
+    public async Task StartRunAsync_WithoutContributor_DispatchesAsBefore()
+    {
+        var (service, _, _, _, dispatcher, _) = Build();
+
+        await service.StartRunAsync(new StartRunRequest(new WorkflowId(Guid.NewGuid()), "{}"), new TenantId(Guid.NewGuid()));
+
+        Assert.Single(dispatcher.Dispatched);
     }
 }

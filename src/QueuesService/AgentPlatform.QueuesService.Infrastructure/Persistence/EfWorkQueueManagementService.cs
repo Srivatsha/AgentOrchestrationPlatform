@@ -204,6 +204,17 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
             .ToListAsync()
             .ConfigureAwait(false);
 
+        // The item-to-run link (build-queue-consumer): the latest attempt's run id and the number of runs started, read for this page's items only.
+        var pageIds = records.Select(i => i.ItemId).ToList();
+        var links = await _db.QueueItemRuns.AsNoTracking()
+            .Where(l => pageIds.Contains(l.ItemId))
+            .Select(l => new { l.ItemId, l.Attempt, l.RunId })
+            .ToListAsync()
+            .ConfigureAwait(false);
+        var latestRun = links
+            .GroupBy(l => l.ItemId)
+            .ToDictionary(g => g.Key, g => (RunId: g.OrderByDescending(x => x.Attempt).First().RunId, Attempts: g.Count()));
+
         var items = records.Select(i => new QueueItemSummary(
             i.ItemId,
             i.QueueId,
@@ -214,7 +225,9 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
             new DateTimeOffset(DateTime.SpecifyKind(i.CreatedAt, DateTimeKind.Utc)),
             i.StartedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(i.StartedAt.Value, DateTimeKind.Utc)) : null,
             i.EndedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(i.EndedAt.Value, DateTimeKind.Utc)) : null,
-            i.ExceptionMessage)).ToList();
+            i.ExceptionMessage,
+            latestRun.TryGetValue(i.ItemId, out var link) ? link.RunId : null,
+            latestRun.TryGetValue(i.ItemId, out var counted) ? counted.Attempts : 0)).ToList();
 
         return new QueueItemPage(items, total, safePage, pageSize);
     }

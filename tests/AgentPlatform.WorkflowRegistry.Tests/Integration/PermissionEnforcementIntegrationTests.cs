@@ -216,6 +216,8 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
         yield return new object[] { "GET", "/api/v1/workflows/{wf}/triggers", v };
         yield return new object[] { "POST", "/api/v1/workflows/{wf}/triggers", a };
         yield return new object[] { "PUT", "/api/v1/workflows/{wf}/triggers/{trg}/enabled", a };
+        yield return new object[] { "PUT", "/api/v1/workflows/{wf}/triggers/{trg}", a };
+        yield return new object[] { "DELETE", "/api/v1/workflows/{wf}/triggers/{trg}", a };
     }
 
     private static string[] Holders(string permission) => permission switch
@@ -240,6 +242,7 @@ public sealed class PermissionEnforcementIntegrationTests : IClassFixture<Permis
                 var t when t.EndsWith("/promote", StringComparison.Ordinal) || t.EndsWith("/rollback", StringComparison.Ordinal) => new { environment = "Dev" },
                 var t when t.EndsWith("/triggers", StringComparison.Ordinal) => new { type = "Cron", cronExpression = "0 3 * * *" },
                 var t when t.EndsWith("/enabled", StringComparison.Ordinal) => new { enabled = true },
+                var t when t.EndsWith("/triggers/{trg}", StringComparison.Ordinal) => new { maxConcurrency = 1 },
                 var t when t.EndsWith("/restore", StringComparison.Ordinal) => new { },
                 _ => new { name = $"matrix-{Guid.NewGuid():N}" },
             };

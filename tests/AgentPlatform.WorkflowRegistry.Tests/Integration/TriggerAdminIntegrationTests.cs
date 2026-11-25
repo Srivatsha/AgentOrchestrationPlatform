@@ -56,7 +56,7 @@ public sealed class TriggerAdminIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>Builds the service, with a fixed clock when a test needs one.</summary>
-    private static EfTriggerAdminService Service(WorkflowRegistryDbContext db, TimeProvider? clock = null) => new(db, clock ?? TimeProvider.System);
+    private static EfTriggerAdminService Service(WorkflowRegistryDbContext db, TimeProvider? clock = null) => new(db, clock ?? TimeProvider.System, new AgentPlatform.WorkflowRegistry.Infrastructure.RunTriggering.SqlQueueTriggerTargets(TestSupport.ConnectionString));
 
     /// <summary>A valid cron expression is stored enabled with a next fire time; a bad one is rejected and nothing is stored.</summary>
     [Fact]

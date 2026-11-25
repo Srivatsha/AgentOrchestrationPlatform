@@ -134,6 +134,7 @@ public sealed class PlatformHostFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("BackgroundServices__Lease__VerifyInterval", interval);
         Environment.SetEnvironmentVariable("BackgroundServices__TriggerScheduler__PollInterval", interval);
         Environment.SetEnvironmentVariable("BackgroundServices__SlaMonitor__SweepInterval", interval);
+        Environment.SetEnvironmentVariable("BackgroundServices__QueueConsumer__PollInterval", interval);
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Gateway"] = TestDatabase.ConnectionString(),

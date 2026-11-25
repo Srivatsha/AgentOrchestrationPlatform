@@ -98,6 +98,9 @@ function renderPage({ url = '/release/workflows/wf-1', permissions = PROMOTER, g
     createCron: vi.fn(),
     createWebhook: vi.fn(),
     setEnabled: vi.fn(),
+    createQueue: vi.fn(),
+    setMaxConcurrency: vi.fn(),
+    remove: vi.fn(),
   };
   const workflowDefinitionClient = { getWorkflow: getWorkflow ?? vi.fn(async () => WORKFLOW) } as unknown as IWorkflowDefinitionClient;
   const tree = (

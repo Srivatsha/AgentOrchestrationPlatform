@@ -15,6 +15,8 @@ namespace AgentPlatform.QueuesService.Application.Models;
 /// <param name="StartedAt">When the current (or most recent) claim was taken, if ever.</param>
 /// <param name="EndedAt">When this item reached a terminal state, if it has.</param>
 /// <param name="ExceptionMessage">The most recent failure's message, if any.</param>
+/// <param name="LastRunId">The run of the item's most recent attempt (the Console links to it), or null when no run was ever started for the item (build-queue-consumer).</param>
+/// <param name="RunAttempts">How many runs have been started for the item in total (0 when none).</param>
 public sealed record QueueItemSummary(
     Guid ItemId,
     Guid QueueId,
@@ -25,4 +27,6 @@ public sealed record QueueItemSummary(
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
     DateTimeOffset? EndedAt,
-    string? ExceptionMessage);
+    string? ExceptionMessage,
+    Guid? LastRunId = null,
+    int RunAttempts = 0);

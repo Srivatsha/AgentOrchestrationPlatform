@@ -29,7 +29,7 @@ public sealed class TriggerCallerAuthorizationTests : IClassFixture<AuthAndHealt
     }
 
     /// <summary>Inserts a workflow (optionally soft-deleted) and one trigger for it in <paramref name="tenantId"/>, returning both ids.</summary>
-    private static async Task<(Guid TriggerId, Guid WorkflowId)> CreateTriggerAsync(Guid tenantId, Guid createdBy, bool enabled, bool deleted = false)
+    private static async Task<(Guid TriggerId, Guid WorkflowId)> CreateTriggerAsync(Guid tenantId, Guid createdBy, bool enabled, bool deleted = false, string type = "Cron")
     {
         var workflowId = Guid.NewGuid();
         var triggerId = Guid.NewGuid();
@@ -38,7 +38,7 @@ public sealed class TriggerCallerAuthorizationTests : IClassFixture<AuthAndHealt
         await using var command = connection.CreateCommand();
         command.CommandText = @"
             INSERT INTO registry.WorkflowDefinitions (WorkflowId, TenantId, Name, CreatedBy, CreatedAt, DeletedAt) VALUES (@W, @T, @N, @U, SYSUTCDATETIME(), CASE WHEN @D = 1 THEN SYSUTCDATETIME() END);
-            INSERT INTO registry.Triggers (TriggerId, WorkflowId, TriggerType, ConfigJson, IsEnabled) VALUES (@Trg, @W, 'Cron', '{}', @E);";
+            INSERT INTO registry.Triggers (TriggerId, WorkflowId, TriggerType, ConfigJson, IsEnabled) VALUES (@Trg, @W, @Type, '{}', @E);";
         command.Parameters.AddWithValue("@W", workflowId);
         command.Parameters.AddWithValue("@T", tenantId);
         command.Parameters.AddWithValue("@N", $"trigger-caller-{workflowId:N}");
@@ -46,6 +46,7 @@ public sealed class TriggerCallerAuthorizationTests : IClassFixture<AuthAndHealt
         command.Parameters.AddWithValue("@Trg", triggerId);
         command.Parameters.AddWithValue("@E", enabled);
         command.Parameters.AddWithValue("@D", deleted);
+        command.Parameters.AddWithValue("@Type", type);
         await command.ExecuteNonQueryAsync();
         return (triggerId, workflowId);
     }
@@ -103,5 +104,27 @@ public sealed class TriggerCallerAuthorizationTests : IClassFixture<AuthAndHealt
         Assert.False(await verifier.IsEnabledTriggerAsync(tenantId, disabled, disabledWorkflow, CancellationToken.None));
         Assert.False(await verifier.IsEnabledTriggerAsync(tenantId, foreign, foreignWorkflow, CancellationToken.None));
         Assert.False(await verifier.IsEnabledTriggerAsync(tenantId, Guid.NewGuid(), null, CancellationToken.None));
+    }
+
+    /// <summary>The verifier ties a trigger to the type the acting account may start: a Queue trigger only for "Queue", a Cron or Webhook trigger only for those, none for an empty list, any for null.</summary>
+    [Fact]
+    public async Task EfTriggerCallerVerifier_ChecksTheTriggerType()
+    {
+        var verifier = new EfTriggerCallerVerifier(TestSupport.ConnectionString);
+        var (tenantId, userId) = await TestSupport.CreateTestTenantAsync();
+        var (queue, queueWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: true, type: "Queue");
+        var (cron, cronWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: true, type: "Cron");
+        var (webhook, webhookWorkflow) = await CreateTriggerAsync(tenantId, userId, enabled: true, type: "Webhook");
+        var queueOnly = new[] { "Queue" };
+        var schedulerTypes = new[] { "Cron", "Webhook" };
+
+        Assert.True(await verifier.IsEnabledTriggerAsync(tenantId, queue, queueWorkflow, CancellationToken.None, queueOnly));
+        Assert.False(await verifier.IsEnabledTriggerAsync(tenantId, cron, cronWorkflow, CancellationToken.None, queueOnly));
+        Assert.False(await verifier.IsEnabledTriggerAsync(tenantId, webhook, webhookWorkflow, CancellationToken.None, queueOnly));
+        Assert.True(await verifier.IsEnabledTriggerAsync(tenantId, cron, cronWorkflow, CancellationToken.None, schedulerTypes));
+        Assert.True(await verifier.IsEnabledTriggerAsync(tenantId, webhook, webhookWorkflow, CancellationToken.None, schedulerTypes));
+        Assert.False(await verifier.IsEnabledTriggerAsync(tenantId, queue, queueWorkflow, CancellationToken.None, schedulerTypes));
+        Assert.False(await verifier.IsEnabledTriggerAsync(tenantId, queue, queueWorkflow, CancellationToken.None, Array.Empty<string>()));
+        Assert.True(await verifier.IsEnabledTriggerAsync(tenantId, queue, queueWorkflow, CancellationToken.None, null));
     }
 }

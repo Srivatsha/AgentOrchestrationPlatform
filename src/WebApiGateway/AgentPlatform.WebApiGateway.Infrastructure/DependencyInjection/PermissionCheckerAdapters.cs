@@ -74,3 +74,32 @@ public sealed class AgentCatalogPermissionCheckerAdapter : AgentPlatform.AgentCa
     public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) =>
         _real.HasPermissionAsync(tenantId, userId, permissionCode);
 }
+
+/// <summary>Bridges <see cref="AgentPlatform.QueuesService.Application.Interfaces.IServicePrincipalPermissionChecker"/> (build-queue-consumer) to the principal-aware checker of
+/// Identity &amp; Access, so the queue consumer is answered from the service permission set (tenancy.ServiceAccountPermissions, active account only) and never from personas.</summary>
+public sealed class QueuesServicePrincipalPermissionAdapter : AgentPlatform.QueuesService.Application.Interfaces.IServicePrincipalPermissionChecker
+{
+    private readonly AgentPlatform.IdentityAccess.Application.Interfaces.IPrincipalPermissionChecker _principals;
+
+    /// <summary>Creates the adapter.</summary>
+    /// <param name="principals">The principal-aware permission checker.</param>
+    public QueuesServicePrincipalPermissionAdapter(AgentPlatform.IdentityAccess.Application.Interfaces.IPrincipalPermissionChecker principals) => _principals = principals;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse anything that is not a svc. code or has an empty id (fail closed, no lookup).
+    /// 2. Build a service principal for (tenant, account) and ask the principal-aware checker; the client id is informational only (the lookup is by account id).
+    /// </remarks>
+    public Task<bool> HasPermissionAsync(Guid tenantId, Guid serviceAccountId, string permissionCode)
+    {
+        if (tenantId == Guid.Empty || serviceAccountId == Guid.Empty || string.IsNullOrWhiteSpace(permissionCode) || !permissionCode.StartsWith("svc.", StringComparison.Ordinal))
+        {
+            return Task.FromResult(false);
+        }
+
+        return _principals.HasPermissionAsync(
+            AgentPlatform.IdentityAccess.Application.Models.CallerPrincipal.ForService(tenantId, serviceAccountId, "service-account"),
+            permissionCode);
+    }
+}

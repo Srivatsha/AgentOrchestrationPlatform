@@ -37,11 +37,8 @@ public sealed class RegistryAuditEventTypes : IAuditEventTypeProvider
     /// <summary>An environment was rolled back to an earlier version.</summary>
     public const string WorkflowRolledBack = "workflows.workflow.rolled-back";
 
-    /// <summary>A trigger was created.</summary>
-    public const string TriggerCreated = "workflows.trigger.created";
-
-    /// <summary>A trigger was enabled or disabled.</summary>
-    public const string TriggerEnabledChanged = "workflows.trigger.enabled-changed";
+    // Trigger create, update, enable, disable and delete are audited as triggers.trigger.* (TriggerAuditEventTypes; build-queue-consumer): the route
+    // writes the row itself in the same transaction as the change, so the former workflows.trigger.created and workflows.trigger.enabled-changed are retired.
 
     /// <summary>A webhook trigger was called (shared-secret caller; Denied when the secret or trigger is refused).</summary>
     public const string WebhookFired = "workflows.trigger.webhook-fired";
@@ -56,8 +53,6 @@ public sealed class RegistryAuditEventTypes : IAuditEventTypeProvider
         Def(VersionRestored),
         Def(VersionPromoted, AuditAttributeSpec.Text("environment", 20, loggable: true)),
         Def(WorkflowRolledBack, AuditAttributeSpec.Text("environment", 20, loggable: true)),
-        Def(TriggerCreated, AuditAttributeSpec.Identifier("triggerId", loggable: true)),
-        Def(TriggerEnabledChanged, AuditAttributeSpec.Identifier("triggerId", loggable: true), AuditAttributeSpec.Flag("enabled", loggable: true)),
         Def(WebhookFired, AuditAttributeSpec.Identifier("triggerId", loggable: true), AuditAttributeSpec.Flag("fired", loggable: true)),
     };
 
