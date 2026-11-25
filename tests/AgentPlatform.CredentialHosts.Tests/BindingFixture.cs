@@ -86,10 +86,54 @@ internal static class BindingFixture
     /// <param name="t">The tenant.</param>
     /// <param name="connectionId">The connection.</param>
     /// <param name="revisionId">The Draft revision.</param>
-    public static Task SubmitAsync(BindingTenant t, Guid connectionId, Guid revisionId) =>
+    /// <param name="secondsAgo">How long ago the submission was made (an explicit SubmittedAt, so "first claim wins" tests never depend on clock resolution); 0 = now.</param>
+    public static Task SubmitAsync(BindingTenant t, Guid connectionId, Guid revisionId, int secondsAgo = 0) =>
         ExecAsync(
-            "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U);",
-            ("@T", t.TenantId), ("@C", connectionId), ("@R", revisionId), ("@U", t.Maker));
+            "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy, SubmittedAt) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U, DATEADD(SECOND, -@Ago, SYSUTCDATETIME()));",
+            ("@T", t.TenantId), ("@C", connectionId), ("@R", revisionId), ("@U", t.Maker), ("@Ago", secondsAgo));
+
+    /// <summary>Withdraws a Draft revision's Pending submission (the maker takes it back).</summary>
+    /// <param name="t">The tenant.</param>
+    /// <param name="revisionId">The Draft revision.</param>
+    public static Task WithdrawAsync(BindingTenant t, Guid revisionId) =>
+        ExecAsync(
+            "UPDATE connectors.ConnectionSubmissions SET Status = N'Withdrawn', DecidedBy = @U, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @R AND Status = N'Pending';", ("@U", t.Maker), ("@R", revisionId));
+
+    /// <summary>Archives a connection (as the maker).</summary>
+    /// <param name="t">The tenant.</param>
+    /// <param name="connectionId">The connection.</param>
+    public static Task ArchiveAsync(BindingTenant t, Guid connectionId) =>
+        ExecAsync("UPDATE connectors.Connections SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@U", t.Maker), ("@C", connectionId));
+
+    /// <summary>Creates a connection with one submitted Draft revision carrying relational details.</summary>
+    /// <param name="t">The tenant.</param>
+    /// <param name="scope">The Relational scope.</param>
+    /// <param name="server">The server.</param>
+    /// <param name="port">The port.</param>
+    /// <returns>Connection id and revision id.</returns>
+    public static async Task<(Guid ConnectionId, Guid RevisionId)> SubmittedRelationalDraftAsync(BindingTenant t, string scope, string server, int port)
+    {
+        var connection = await NewConnectionAsync(t);
+        var revision = await NewDraftAsync(t, connection, 1, "https://sql.placeholder.test/", "Relational", scope);
+        await AddRelationalDetailsAsync(t, connection, revision, server, port);
+        await SubmitAsync(t, connection, revision);
+        return (connection, revision);
+    }
+
+    /// <summary>Creates a connection with one submitted Draft revision carrying IMAP mailbox details.</summary>
+    /// <param name="t">The tenant.</param>
+    /// <param name="scope">The Mailbox scope.</param>
+    /// <param name="server">The IMAP server.</param>
+    /// <param name="port">The port.</param>
+    /// <returns>Connection id and revision id.</returns>
+    public static async Task<(Guid ConnectionId, Guid RevisionId)> SubmittedMailboxDraftAsync(BindingTenant t, string scope, string server, int port)
+    {
+        var connection = await NewConnectionAsync(t);
+        var revision = await NewDraftAsync(t, connection, 1, "https://mail.placeholder.test/", "Mailbox", scope);
+        await AddMailboxDetailsAsync(t, connection, revision, server, port);
+        await SubmitAsync(t, connection, revision);
+        return (connection, revision);
+    }
 
     /// <summary>Approves a Draft revision as the checker: the revision becomes Active and the connection points at it (the previous Active revision is superseded first).</summary>
     /// <param name="t">The tenant.</param>

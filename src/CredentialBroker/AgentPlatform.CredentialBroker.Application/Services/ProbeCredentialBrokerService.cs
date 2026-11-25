@@ -9,10 +9,11 @@
 //     relational details: server and port). The request carries ONE id (test or job) and nothing else; both or neither is a malformed request (400, audited).
 //   - Host binding (owner decision 2026-11-20; supersedes the allowed-hosts lists): the credential goes only to the destination of the connection REVISION the row belongs to. The revision id, its
 //     status and its destination (relational details, mailbox details or base URL) are read from rows; ICredentialHostPolicy applies the binding rule. An ACTIVE revision is granted for its own
-//     destination only. A DRAFT revision is granted only when it has an open submission, for its own destination, and while no Active revision of the tenant binds the same scope to a different
-//     destination (D1); otherwise HostNotAllowed with the stable refusal code. A test row's kind must be one of the three known kinds and its method GET or HEAD. A relational job must be a Test or
-//     Introspection job. The lease response carries the normalised server and port the decision was made on
-//     (ApprovedServer / ApprovedPort, WB-F01(b)) so the Runner can compare them with its own read before it dials.
+//     destination only. A DRAFT revision is granted only when it has an open submission, for its own destination, and only when that destination is one of the scope's bound destinations
+//     (every destination ever approved for the scope, on any connection, archived included, and any earlier open claim) or the scope has none (D1, SE-D01, SE-D02); otherwise HostNotAllowed
+//     with the stable refusal code. A test row's kind must be one of the three known kinds and its method GET or HEAD. A relational job must be a Test or Introspection job. Every probe lease
+//     response (connection test, relational job, intake cycle, mailbox job) carries the normalised server and port the decision was made on (ApprovedServer / ApprovedPort, WB-F01(b), QA-D04)
+//     so the Runner can compare them with its own read before it dials.
 //   - ONE denial for an unknown, foreign, unclaimed, finished or scope-less test or job (ProbeNotAvailable): no oracle for another tenant's ids.
 //   - Fail closed: the lease record is persisted, then the REQUIRED audit record (broker.probe.granted) is written; a failure of either revokes the backend lease and issues nothing. A denial's
 //     audit write is best effort (the denial is returned regardless).
@@ -193,9 +194,9 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             obtained.AssociateTenant(tenant);
             obtained.ClampExpiry(obtained.IssuedAt + ttl);
-            if (subject.Host is not null && (subject.RelationalJobId ?? subject.IntakeCycleId ?? subject.MailboxJobId) is not null)
+            if (subject.Host is not null)
             {
-                // WB-F01(b), EI-R01: the destination the decision was made on; the Runner compares it with the server it is about to dial.
+                // WB-F01(b), EI-R01, QA-D04: the destination the decision was made on (every probe kind); the Runner compares it with the server it is about to dial.
                 obtained.AssociateApprovedDestination(subject.Host.Name, subject.Host.Port);
             }
 

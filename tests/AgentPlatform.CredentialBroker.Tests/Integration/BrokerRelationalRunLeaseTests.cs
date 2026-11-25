@@ -2,11 +2,11 @@
 // Host-level proofs of the RUN lease (POST /credentials) for the Relational target type (build-connection-wizard part B, threat model connection-wizard.md 5.6.2, controls W9 and W30 to W32,
 // findings WB-F01(b), WB-F02, QA-B03): the REAL Broker host over the real platform test database, a Development vault holding a { username, password } secret per tenant, and Active relational
 // connections (definition, connection, Active revision, details row) seeded straight into the connector tables. What is proved:
-//   * a listed server on an Active connection is leased, the response carries the normalised server and port the decision was made on (ApprovedServer, ApprovedPort), the lease row exists and
-//     the grant is audited with hostPolicy Listed;
-//   * a FOREIGN tenant's connection id, an UNKNOWN connection id, a connection that is NOT relational (its revision carries another target type) and an UNBOUND scope (WB-F02: a Relational scope with
-//     no list delivers to nobody) are all denied with the SAME fixed body, nothing is leased, and each denial is audited with its own reason;
-//   * a Relational request that names no connection is refused (HostBindingRequired) whether or not the scope has a list.
+//   * an Active connection is leased for its own server and port, the response carries the normalised server and port the decision was made on (ApprovedServer, ApprovedPort), the lease row
+//     exists and the grant is audited with hostPolicy Bound;
+//   * a FOREIGN tenant's connection id, an UNKNOWN connection id and a connection that is NOT relational (its revision carries another target type) are all denied with the SAME fixed body,
+//     nothing is leased, and each denial is audited;
+//   * a Relational request that names no connection is refused (HostBindingRequired) whether or not a connection uses the scope.
 
 namespace AgentPlatform.CredentialBroker.Tests.Integration;
 
@@ -19,17 +19,17 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 
-/// <summary>Hosts the Broker with a relational login for three tenants: two with a bound scope (db1.example.test:1433 listed) and one with no list.</summary>
+/// <summary>Hosts the Broker with a relational login for three tenants: the main one, another (owner of the foreign connection) and one with no connection at all.</summary>
 public sealed class RelationalRunLeaseFixture : IAsyncLifetime
 {
-    /// <summary>A tenant whose Relational scope is bound with db1.example.test:1433 listed; its workflow declares the scope.</summary>
-    public SeededRun Listed { get; private set; } = default!;
+    /// <summary>The main tenant (Active relational connections); its workflow declares the scope.</summary>
+    public SeededRun Primary { get; private set; } = default!;
 
-    /// <summary>Another tenant with the same bound scope (the owner of the foreign connection).</summary>
+    /// <summary>Another tenant with the same scope name (the owner of the foreign connection).</summary>
     public SeededRun Other { get; private set; } = default!;
 
-    /// <summary>A tenant whose Relational scope has NO list (WB-F02).</summary>
-    public SeededRun Unbound { get; private set; } = default!;
+    /// <summary>A tenant with no relational connection at all.</summary>
+    public SeededRun NoConnection { get; private set; } = default!;
 
     /// <summary>The host.</summary>
     public WebApplicationFactory<Program> Factory { get; private set; } = default!;
@@ -40,16 +40,15 @@ public sealed class RelationalRunLeaseFixture : IAsyncLifetime
     /// <inheritdoc/>
     public async Task InitializeAsync()
     {
-        Listed = await BrokerTestData.SeedRunAsync(500, "Running", RelationalProbeData.Scope);
+        Primary = await BrokerTestData.SeedRunAsync(500, "Running", RelationalProbeData.Scope);
         Other = await BrokerTestData.SeedRunAsync(500, "Running", RelationalProbeData.Scope);
-        Unbound = await BrokerTestData.SeedRunAsync(500, "Running", RelationalProbeData.Scope);
-        await HostBindingData.BindAsync(Listed.TenantId, RelationalProbeData.Scope, "db1.example.test", 1433);
-        await HostBindingData.BindAsync(Other.TenantId, RelationalProbeData.Scope, "db1.example.test", 1433);
+        NoConnection = await BrokerTestData.SeedRunAsync(500, "Running", RelationalProbeData.Scope);
+        await HostBindingData.EnsureCatalogScopeAsync(RelationalProbeData.Scope);
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             ServiceTokens.Configure(builder);
             builder.UseSetting("Secrets:Provider", "Development");
-            foreach (var tenant in new[] { Listed, Other, Unbound })
+            foreach (var tenant in new[] { Primary, Other, NoConnection })
             {
                 builder.UseSetting($"Secrets:Development:credentials/{tenant.TenantId:D}/Relational/db-read", "{\"username\":\"wiz_run\",\"password\":\"" + RelationalProbeData.PasswordMarker + "\"}");
             }
@@ -112,12 +111,12 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
 
     /// <summary>WB-F01(b): an Active relational connection is leased for its own server and port; the response names the approved server and port, the lease row exists, and the grant is audited as Bound with no secret.</summary>
     [Fact]
-    public async Task ListedServer_Granted_ReturnsTheDecidedServer()
+    public async Task ActiveConnection_Granted_ReturnsTheDecidedServer()
     {
-        var run = await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running");
-        var connection = await ActiveRelationalConnectionAsync(_f.Listed.TenantId);
+        var run = await BrokerTestData.SeedAnotherRunAsync(_f.Primary, "Running");
+        var connection = await ActiveRelationalConnectionAsync(_f.Primary.TenantId);
 
-        var response = await LeaseAsync(_f.Listed, run, connection);
+        var response = await LeaseAsync(_f.Primary, run, connection);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -133,21 +132,21 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
     /// leased for any of them, and each denial is audited as ConnectionScopeMismatch.
     /// </summary>
     [Fact]
-    public async Task ForeignUnknownNonRelationalAndUnbound_DeniedIdentically_AndAudited()
+    public async Task ForeignUnknownAndNonRelational_DeniedIdentically_AndAudited()
     {
         var foreignConnection = await ActiveRelationalConnectionAsync(_f.Other.TenantId);
-        var httpTest = await ProbeTestData.SeedTestAsync(_f.Listed.TenantId, revisionStatus: "Active");
+        var httpTest = await ProbeTestData.SeedTestAsync(_f.Primary.TenantId, revisionStatus: "Active");
         var nonRelational = await HostBindingData.ActivateConnectionAsync(httpTest);
         var runs = new[]
         {
-            await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running"),
-            await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running"),
-            await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running"),
+            await BrokerTestData.SeedAnotherRunAsync(_f.Primary, "Running"),
+            await BrokerTestData.SeedAnotherRunAsync(_f.Primary, "Running"),
+            await BrokerTestData.SeedAnotherRunAsync(_f.Primary, "Running"),
         };
 
-        var foreign = await LeaseAsync(_f.Listed, runs[0], foreignConnection);
-        var unknown = await LeaseAsync(_f.Listed, runs[1], Guid.NewGuid());
-        var http = await LeaseAsync(_f.Listed, runs[2], nonRelational);
+        var foreign = await LeaseAsync(_f.Primary, runs[0], foreignConnection);
+        var unknown = await LeaseAsync(_f.Primary, runs[1], Guid.NewGuid());
+        var http = await LeaseAsync(_f.Primary, runs[2], nonRelational);
 
         var bodies = new List<string>();
         foreach (var response in new[] { foreign, unknown, http })
@@ -174,27 +173,27 @@ public sealed class BrokerRelationalRunLeaseTests : IClassFixture<RelationalRunL
     [Fact]
     public async Task RelationalRequest_WithoutConnection_Refused()
     {
-        var listedRun = await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running");
-        var unboundRun = await BrokerTestData.SeedAnotherRunAsync(_f.Unbound, "Running");
+        var primaryRun = await BrokerTestData.SeedAnotherRunAsync(_f.Primary, "Running");
+        var noConnectionRun = await BrokerTestData.SeedAnotherRunAsync(_f.NoConnection, "Running");
 
-        var listed = await LeaseAsync(_f.Listed, listedRun, null);
-        var unbound = await LeaseAsync(_f.Unbound, unboundRun, null);
+        var primary = await LeaseAsync(_f.Primary, primaryRun, null);
+        var noConnection = await LeaseAsync(_f.NoConnection, noConnectionRun, null);
 
-        Assert.Equal(HttpStatusCode.Forbidden, listed.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, unbound.StatusCode);
-        Assert.Equal(0, await BrokerTestData.CountLeasesAsync(listedRun));
-        Assert.Equal(0, await BrokerTestData.CountLeasesAsync(unboundRun));
-        Assert.Contains(await AuditAsync(unboundRun), a => a is { EventType: "broker.lease.denied", Reason: "HostBindingRequired" });
+        Assert.Equal(HttpStatusCode.Forbidden, primary.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noConnection.StatusCode);
+        Assert.Equal(0, await BrokerTestData.CountLeasesAsync(primaryRun));
+        Assert.Equal(0, await BrokerTestData.CountLeasesAsync(noConnectionRun));
+        Assert.Contains(await AuditAsync(noConnectionRun), a => a is { EventType: "broker.lease.denied", Reason: "HostBindingRequired" });
     }
 
     /// <summary>Whatever the server is (private, intranet or public), an Active relational connection is leased for its OWN server and port only: the lease names that server, and there is no list to be on.</summary>
     [Fact]
     public async Task AnyServer_IsLeasedForItsOwnDestination()
     {
-        var run = await BrokerTestData.SeedAnotherRunAsync(_f.Listed, "Running");
-        var connection = await ActiveRelationalConnectionAsync(_f.Listed.TenantId, "other.example.test");
+        var run = await BrokerTestData.SeedAnotherRunAsync(_f.Primary, "Running");
+        var connection = await ActiveRelationalConnectionAsync(_f.Primary.TenantId, "other.example.test");
 
-        var response = await LeaseAsync(_f.Listed, run, connection);
+        var response = await LeaseAsync(_f.Primary, run, connection);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

@@ -24,8 +24,8 @@ public sealed record ProbeRequestContract(Guid? ConnectionTestId = null, Guid? R
 /// <param name="IssuedAt">When the backend issued the secret.</param>
 /// <param name="ExpiresAt">The effective expiry: the probe TTL, never above the Broker maximum.</param>
 /// <param name="Secret">The credential: named string fields, delivered once and never stored.</param>
-/// <param name="ApprovedServer">WB-F01(b): for a relational job lease, the normalised host the Broker's host decision approved; null for a connection test lease.</param>
-/// <param name="ApprovedPort">WB-F01(b): the port the Broker's host decision approved; null for a connection test lease.</param>
+/// <param name="ApprovedServer">WB-F01(b): the normalised host the Broker's binding decision approved (the revision's own destination), for every probe kind.</param>
+/// <param name="ApprovedPort">WB-F01(b): the port the Broker's binding decision approved, for every probe kind.</param>
 public sealed record ProbeLeaseContract(
     Guid LeaseId,
     Guid? ConnectionTestId,

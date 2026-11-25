@@ -1,8 +1,10 @@
 // File: BrokerHostBindingTests.cs
 // The destination binding of the Credential Broker (owner decision 2026-11-20, which supersedes controls W8 and W9 of the connection wizard threat model; Security Architect decisions D1 and
 // D2): the Broker decides, from rows it reads itself, that a credential goes only to the destination of the connection revision it is for.
-//   * Probe lease: an Active revision is leased for its own destination; a Draft only after submission, for its own destination, and only while no Active revision of the tenant binds the same
-//     scope to a different destination; the destination comes from the revision row and a request that names one is ignored; a method other than GET or HEAD is refused.
+//   * Probe lease: an Active revision is leased for its own destination (the response's approvedServer/approvedPort); a Draft only after submission, for its own destination, and only when it is
+//     one of the scope's bound destinations (every destination ever approved for the scope, archived connections included, SE-D01) or the scope has none; the destination comes from the
+//     revision row and a request that names one is ignored; a method other than GET or HEAD is refused.
+//   * Run lease: also a Browser connection (its start URL's destination) and a shared scope (each connection its own destination).
 //   * Run lease: the request names a ConnectionId; the Broker loads it in the TOKEN's tenant, requires the revision's pair to equal the requested scope and decides on the revision's own
 //     destination. A scope used by a connection revision (and every Relational, Mailbox or Browser scope) with no connection is HostBindingRequired; a foreign or unknown connection is
 //     indistinguishable from a scope mismatch; an unreferenced scope with no connection keeps the plain behaviour.
@@ -38,18 +40,14 @@ public static class HostBindingData
 {
     private static readonly Guid Maker = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
-    /// <summary>
-    /// The allowed-hosts lists were retired by build-destination-simplification (2026-11-20): there is nothing to bind any more, so this keeps the many fixtures that call it compiling and does nothing
-    /// (it only makes sure the scope exists in the platform catalog).
-    /// </summary>
-    /// <param name="tenantId">The tenant (unused).</param>
-    /// <param name="scope">The scope (added to the platform catalog when missing).</param>
-    /// <param name="host">Unused (the destination now comes from the connection revision).</param>
-    /// <param name="port">Unused.</param>
-    public static async Task BindAsync(Guid tenantId, CredentialScope scope, string host, int port = 443)
+    /// <summary>Makes sure a scope exists in the platform catalog (registry.AllowedCredentialScopes). There is no host to bind any more: the destination comes from the connection revision.</summary>
+    /// <param name="scope">The scope (added when missing).</param>
+    /// <remarks>Steps: insert under UPDLOCK/HOLDLOCK when missing, so two fixtures initialising in parallel cannot both insert the same new scope (a duplicate key failed a fixture once).</remarks>
+    public static async Task EnsureCatalogScopeAsync(CredentialScope scope)
     {
         await using var connection = await BrokerTestData.OpenAsync();
-        await Exec(connection, "IF NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @TT AND ScopeName = @S) INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (@TT, @S);",
+        await Exec(connection, @"INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName)
+SELECT @TT, @S WHERE NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WITH (UPDLOCK, HOLDLOCK) WHERE TargetType = @TT AND ScopeName = @S);",
             ("@TT", scope.TargetType), ("@S", scope.ScopeName));
     }
 
@@ -60,6 +58,14 @@ public static class HostBindingData
         await using var connection = await BrokerTestData.OpenAsync();
         await Exec(connection, @"INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy)
 SELECT t.TenantId, t.ConnectionId, t.RevisionId, REPLICATE('a', 64), REPLICATE('b', 64), @U FROM connectors.ConnectionTests t WHERE t.TestId = @I;", ("@I", testId), ("@U", Maker));
+    }
+
+    /// <summary>Archives the connection of a seeded test (as the dev maker).</summary>
+    /// <param name="testId">A seeded test.</param>
+    public static async Task ArchiveConnectionAsync(Guid testId)
+    {
+        await using var connection = await BrokerTestData.OpenAsync();
+        await Exec(connection, "UPDATE c SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U FROM connectors.Connections c JOIN connectors.ConnectionTests t ON t.ConnectionId = c.ConnectionId WHERE t.TestId = @I;", ("@I", testId), ("@U", Maker));
     }
 
     /// <summary>Makes the connection of a seeded test point at its Active revision (the run lease reads Connections.ActiveRevisionId).</summary>
@@ -89,14 +95,29 @@ SELECT ConnectionId FROM connectors.ConnectionTests WHERE TestId = @I;";
     }
 }
 
-/// <summary>Hosts the Broker with a Development vault holding a probe secret for three tenants: a fresh one, one whose scope an Active connection already uses, and a plain one.</summary>
+/// <summary>
+/// Hosts the Broker with a Development vault holding a probe secret for four tenants: one for Active revisions, one kept free of any approved revision for the Draft grant tests, one whose scope
+/// an Active connection already uses, and a plain one. The Active tenant also has a Browser scope secret.
+/// </summary>
 public sealed class HostBindingFixture : IAsyncLifetime
 {
     /// <summary>The scope every test uses.</summary>
     public static readonly CredentialScope Scope = ProbeTestData.Scope;
 
-    /// <summary>A tenant with no connection at all.</summary>
+    /// <summary>The Browser scope of the browser connection tests (secret held for <see cref="Fresh"/> only).</summary>
+    public static readonly CredentialScope BrowserScope = new("Browser", "bind-browser-site");
+
+    /// <summary>
+    /// The tenant of the ACTIVE-revision tests. Tests seed Active revisions on its default scope at several destinations, and every ever-activated revision binds the scope (SE-D01), so a
+    /// Draft on this tenant's default scope is NOT on a fresh scope: Draft grant tests must use <see cref="DraftOnly"/> (QA-D10).
+    /// </summary>
     public SeededRun Fresh { get; private set; } = default!;
+
+    /// <summary>
+    /// The tenant of the Draft GRANT tests. Its default scope must NEVER get an Active or Superseded revision (nor an earlier open submission at another destination): any of them would bind the
+    /// scope (SE-D01, SE-D02) and turn a fresh-scope grant into ScopeBoundElsewhere (QA-D10).
+    /// </summary>
+    public SeededRun DraftOnly { get; private set; } = default!;
 
     /// <summary>A tenant whose scope an Active connection already binds to approved.example.test:443.</summary>
     public SeededRun Shared { get; private set; } = default!;
@@ -116,7 +137,9 @@ public sealed class HostBindingFixture : IAsyncLifetime
     /// <inheritdoc/>
     public async Task InitializeAsync()
     {
-        Fresh = await BrokerTestData.SeedRunAsync(500, "Running", Scope);
+        Fresh = await BrokerTestData.SeedRunAsync(500, "Running", Scope, BrowserScope);
+        await HostBindingData.EnsureCatalogScopeAsync(BrowserScope);
+        DraftOnly = await BrokerTestData.SeedRunAsync(500, "Running", Scope);
         Shared = await BrokerTestData.SeedRunAsync(500, "Running", Scope);
         Plain = await BrokerTestData.SeedRunAsync(500, "Running", Scope);
         var approved = await ProbeTestData.SeedTestAsync(Shared.TenantId, revisionStatus: "Active", baseUrl: "https://approved.example.test/v1");
@@ -126,10 +149,12 @@ public sealed class HostBindingFixture : IAsyncLifetime
         {
             ServiceTokens.Configure(builder);
             builder.UseSetting("Secrets:Provider", "Development");
-            foreach (var tenant in new[] { Fresh, Shared, Plain })
+            foreach (var tenant in new[] { Fresh, DraftOnly, Shared, Plain })
             {
                 builder.UseSetting($"Secrets:Development:credentials/{tenant.TenantId:D}/{Scope.TargetType}/{Scope.ScopeName}", "{\"apiKey\":\"" + ProbeTestData.SecretMarker + "\"}");
             }
+
+            builder.UseSetting($"Secrets:Development:credentials/{Fresh.TenantId:D}/{BrowserScope.TargetType}/{BrowserScope.ScopeName}", "{\"username\":\"u\",\"password\":\"" + ProbeTestData.SecretMarker + "\"}");
 
             builder.UseSetting("CredentialBrokerPolicy:ReaperInterval", "00:00:00");
         });
@@ -195,9 +220,19 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
         var response = await ProbeAsync(_f.Fresh.TenantId, new { connectionTestId = testId });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(("own.example.test", 443), await ApprovedAsync(response));
         Assert.Single(await ProbeTestData.LeasesAsync(testId));
         var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.granted");
         Assert.Equal(("Active", "Bound"), (audit.RevisionState, audit.HostPolicy));
+    }
+
+    /// <summary>Reads approvedServer and approvedPort of a lease response.</summary>
+    private static async Task<(string? Server, int? Port)> ApprovedAsync(HttpResponseMessage response)
+    {
+        using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var server = body.RootElement.TryGetProperty("approvedServer", out var s) && s.ValueKind == System.Text.Json.JsonValueKind.String ? s.GetString() : null;
+        int? port = body.RootElement.TryGetProperty("approvedPort", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number ? p.GetInt32() : null;
+        return (server, port);
     }
 
     /// <summary>D1: a Draft that was not submitted is denied NotSubmitted: nothing is leased, the answer is the fixed host text and the denial is audited with the refusal code.</summary>
@@ -215,16 +250,17 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
         Assert.Equal(("HostNotAllowed", "Draft", "NotSubmitted"), (audit.Reason, audit.RevisionState, audit.HostPolicy));
     }
 
-    /// <summary>D1: a submitted Draft on a scope no Active revision binds elsewhere is leased for its own destination (a fresh scope can be tested before its first approval); the grant says Draft and Bound.</summary>
+    /// <summary>D1: a submitted Draft on a scope nothing binds (no approved revision, no earlier claim) is leased for its own destination (a fresh scope can be tested before its first approval); the grant says Draft and Bound.</summary>
     [Fact]
     public async Task SubmittedDraft_FreshScope_Granted()
     {
-        var testId = await ProbeTestData.SeedTestAsync(_f.Fresh.TenantId, revisionStatus: "Draft", baseUrl: "https://draft.example.test/v1");
+        var testId = await ProbeTestData.SeedTestAsync(_f.DraftOnly.TenantId, revisionStatus: "Draft", baseUrl: "https://draft.example.test/v1");
         await HostBindingData.SubmitAsync(testId);
 
-        var response = await ProbeAsync(_f.Fresh.TenantId, new { connectionTestId = testId });
+        var response = await ProbeAsync(_f.DraftOnly.TenantId, new { connectionTestId = testId });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(("draft.example.test", 443), await ApprovedAsync(response));
         var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.granted");
         Assert.Equal(("Draft", "Bound"), (audit.RevisionState, audit.HostPolicy));
     }
@@ -255,7 +291,29 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
         var denied = await ProbeAsync(_f.Fresh.TenantId, new { connectionTestId = draftRow, host = "own.example.test", baseUrl = "https://own.example.test/", url = "https://own.example.test/" });
 
         Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        var approved = await ApprovedAsync(granted);
+        Assert.Equal(("own.example.test", 443), approved);
+        Assert.NotEqual("evil.example.org", approved.Server);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    /// <summary>SE-D01 twin: archiving the Active connection does not free its scope. A submitted Draft of another connection on the same scope at another host is denied ScopeBoundElsewhere: 403, nothing leased.</summary>
+    [Fact]
+    public async Task ArchivedActiveConnection_SubmittedDraftElsewhere_DeniedScopeBoundElsewhere()
+    {
+        var tenant = await BrokerTestData.SeedRunAsync(500, "Running", HostBindingFixture.Scope);
+        var approved = await ProbeTestData.SeedTestAsync(tenant.TenantId, revisionStatus: "Active", baseUrl: "https://erp.corp.example.test/v1");
+        await HostBindingData.ActivateConnectionAsync(approved);
+        await HostBindingData.ArchiveConnectionAsync(approved);
+        var testId = await ProbeTestData.SeedTestAsync(tenant.TenantId, revisionStatus: "Draft", baseUrl: "https://attacker.example.test/v1");
+        await HostBindingData.SubmitAsync(testId);
+
+        var response = await ProbeAsync(tenant.TenantId, new { connectionTestId = testId });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await ProbeTestData.LeasesAsync(testId));
+        var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.denied");
+        Assert.Equal(("HostNotAllowed", "Draft", "ScopeBoundElsewhere"), (audit.Reason, audit.RevisionState, audit.HostPolicy));
     }
 
     /// <summary>A probe lease for a method other than GET or HEAD, or an unknown kind, is refused (the table's CHECK makes it unstorable, so the service is tested with a fake reader): HostNotAllowed, nothing issued.</summary>
@@ -405,6 +463,64 @@ public sealed class BrokerRunLeaseHostBindingTests : IClassFixture<HostBindingFi
         Assert.Equal(HttpStatusCode.Forbidden, unknown.StatusCode);
         Assert.Equal(await unknown.Content.ReadAsStringAsync(), await foreign.Content.ReadAsStringAsync());
         Assert.Contains(await AuditAsync(runA), a => a is { EventType: "broker.lease.denied", Reason: "ConnectionScopeMismatch" });
+    }
+
+    /// <summary>Reads approvedServer and approvedPort of a lease response.</summary>
+    private static async Task<(string? Server, int? Port)> ApprovedAsync(HttpResponseMessage response)
+    {
+        using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var server = body.RootElement.TryGetProperty("approvedServer", out var s) && s.ValueKind == System.Text.Json.JsonValueKind.String ? s.GetString() : null;
+        int? port = body.RootElement.TryGetProperty("approvedPort", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number ? p.GetInt32() : null;
+        return (server, port);
+    }
+
+    /// <summary>QA-D05: a Browser connection's Active revision is leased for the destination of its start URL (https://portal.example.test/login is portal.example.test:443), audited Bound.</summary>
+    [Fact]
+    public async Task BrowserConnection_Granted_ForItsStartUrlDestination()
+    {
+        var run = await BrokerTestData.SeedAnotherRunAsync(_f.Fresh, "Running");
+        var connection = await ActiveConnectionAsync(_f.Fresh.TenantId, "https://portal.example.test/login", HostBindingFixture.BrowserScope);
+
+        var response = await LeaseAsync(_f.Fresh with { RunId = run }, connection, HostBindingFixture.BrowserScope.ScopeName, HostBindingFixture.BrowserScope.TargetType);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(("portal.example.test", 443), await ApprovedAsync(response));
+        var audit = Assert.Single(await AuditAsync(run), a => a.EventType == "broker.lease.granted");
+        Assert.Equal(("Bound", connection.ToString("D")), (audit.HostPolicy, audit.ConnectionId));
+    }
+
+    /// <summary>QA-D05 twin: the browser connection's revision carries another Browser scope than the one requested: ConnectionScopeMismatch, nothing issued.</summary>
+    [Fact]
+    public async Task BrowserConnection_ScopeMismatch_Denied()
+    {
+        var run = await BrokerTestData.SeedAnotherRunAsync(_f.Fresh, "Running");
+        var connection = await ActiveConnectionAsync(_f.Fresh.TenantId, "https://portal.example.test/login", new CredentialScope("Browser", "some-other-portal"));
+
+        var response = await LeaseAsync(_f.Fresh with { RunId = run }, connection, HostBindingFixture.BrowserScope.ScopeName, HostBindingFixture.BrowserScope.TargetType);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, await BrokerTestData.CountLeasesAsync(run));
+        Assert.Contains(await AuditAsync(run), a => a is { EventType: "broker.lease.denied", Reason: "ConnectionScopeMismatch" });
+    }
+
+    /// <summary>QA-D06: two Active connections share one scope at different destinations; each lease is approved for its own connection's destination only.</summary>
+    [Fact]
+    public async Task SharedScope_TwoConnections_EachLeasedItsOwnDestination()
+    {
+        var runA = await BrokerTestData.SeedAnotherRunAsync(_f.Fresh, "Running");
+        var runB = await BrokerTestData.SeedAnotherRunAsync(_f.Fresh, "Running");
+        var connectionA = await ActiveConnectionAsync(_f.Fresh.TenantId, "https://shared-a.example.test/v1");
+        var connectionB = await ActiveConnectionAsync(_f.Fresh.TenantId, "https://shared-b.example.test:8443/v1");
+
+        var a = await LeaseAsync(_f.Fresh with { RunId = runA }, connectionA);
+        var b = await LeaseAsync(_f.Fresh with { RunId = runB }, connectionB);
+
+        Assert.Equal(HttpStatusCode.OK, a.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, b.StatusCode);
+        Assert.Equal(("shared-a.example.test", 443), await ApprovedAsync(a));
+        Assert.Equal(("shared-b.example.test", 8443), await ApprovedAsync(b));
+        Assert.Contains(await AuditAsync(runA), x => x is { EventType: "broker.lease.granted", HostPolicy: "Bound" } && x.ConnectionId == connectionA.ToString("D"));
+        Assert.Contains(await AuditAsync(runB), x => x is { EventType: "broker.lease.granted", HostPolicy: "Bound" } && x.ConnectionId == connectionB.ToString("D"));
     }
 
     /// <summary>A scope no connection revision references, with no connection in the request (a plain credential asset read), is leased as before, audited as Unbound.</summary>

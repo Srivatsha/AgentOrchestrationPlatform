@@ -3,9 +3,11 @@
 // platform connection string). Read-only, parameterised, explicit SqlDbType, no AddWithValue. Everything it returns is read from rows, never from a request:
 //   * the revision's own destination: its relational details (server and port), else its mailbox details (IMAP server and port; Graph is graph.microsoft.com:443), else its base URL;
 //   * whether the revision has a Pending submission (a later save supersedes it by trigger, so Pending means "the current content was put to a second person");
-//   * the destinations of every OTHER Active revision of the tenant that references the same credential pair (decision D1, ScopeBoundElsewhere);
+//   * the scope's BOUND destinations (decision D1, ScopeBoundElsewhere; SE-D01 and SE-D02): the destination of every OTHER revision of the tenant on the same credential pair that
+//     was ever activated (Status Active or Superseded; the 0045 check constraint guarantees ActivatedBy/ActivatedAt for exactly those), on ANY connection, ARCHIVED INCLUDED, plus
+//     every other Draft whose Pending submission was made no later than this revision's own ("first claim wins until approval");
 //   * whether any revision of the tenant references a credential pair at all (decision D2, a run lease that names no connection).
-// A stored destination that no longer normalises is returned as null (fail closed: it never equals a real destination and a null "other Active" counts as a different one).
+// A stored destination that no longer normalises is returned as null (fail closed: it never equals a real destination, so it never lets a Draft through).
 // Any SQL failure propagates: the policy turns it into an Unavailable refusal.
 
 using AgentPlatform.CredentialHosts.Application;
@@ -45,9 +47,10 @@ LEFT JOIN connectors.MailboxConnectionDetails md ON md.TenantId = r.TenantId AND
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Select the revision of the tenant (and its non-archived connection) with its relational and mailbox details left-joined, and whether it has a Pending submission. None: return null.
-    /// 2. When the revision carries a credential pair, select the OTHER Active revisions of the tenant for the same pair (target type and scope compared with an EXPLICIT case-insensitive
-    ///    collation, like the Broker's vault path that lower-cases both, so a case variant can never hide a binding).
+    /// 1. Select the revision of the tenant (and its non-archived connection) with its relational and mailbox details left-joined, and the time of its Pending submission (if any). None: return null.
+    /// 2. When the revision carries a credential pair, select the scope's bound destinations: every OTHER revision of the tenant for the same pair (target type and scope compared with an
+    ///    EXPLICIT case-insensitive collation, like the Broker's vault path that lower-cases both, so a case variant can never hide a binding) that is Active or Superseded (ever activated),
+    ///    on any connection whether archived or not, or that is a Draft with a Pending submission made no later than this revision's own (all of them when this revision has none).
     /// 3. Normalise every destination with the shared normaliser; one that fails is null.
     /// </remarks>
     public async Task<RevisionBinding?> ReadAsync(Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
@@ -57,12 +60,12 @@ LEFT JOIN connectors.MailboxConnectionDetails md ON md.TenantId = r.TenantId AND
 
         string status;
         Row own;
-        bool submitted;
+        DateTime? submittedAt;
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = @"
 SELECT r.Status AS Status," + DestinationColumns + @",
-       CASE WHEN EXISTS (SELECT 1 FROM connectors.ConnectionSubmissions s WHERE s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending') THEN 1 ELSE 0 END AS HasOpenSubmission
+       (SELECT MIN(s.SubmittedAt) FROM connectors.ConnectionSubmissions s WHERE s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending') AS OpenSubmittedAt
 FROM connectors.ConnectionRevisions r
 JOIN connectors.Connections c ON c.TenantId = r.TenantId AND c.ConnectionId = r.ConnectionId" + DestinationJoins + @"
 WHERE r.TenantId = @TenantId AND r.RevisionId = @RevisionId AND c.ArchivedAt IS NULL;";
@@ -76,7 +79,7 @@ WHERE r.TenantId = @TenantId AND r.RevisionId = @RevisionId AND c.ArchivedAt IS 
 
             status = reader.GetString(0);
             own = ReadRow(reader, 1);
-            submitted = reader.GetInt32(9) == 1;
+            submittedAt = reader.IsDBNull(9) ? null : reader.GetDateTime(9);
         }
 
         var others = new List<CredentialHost?>();
@@ -85,14 +88,19 @@ WHERE r.TenantId = @TenantId AND r.RevisionId = @RevisionId AND c.ArchivedAt IS 
             await using var command = connection.CreateCommand();
             command.CommandText = @"
 SELECT" + DestinationColumns + @"
-FROM connectors.Connections c
-JOIN connectors.ConnectionRevisions r ON r.ConnectionId = c.ConnectionId AND r.RevisionId = c.ActiveRevisionId AND r.Status = N'Active'" + DestinationJoins + @"
-WHERE c.TenantId = @TenantId AND c.ArchivedAt IS NULL AND r.RevisionId <> @RevisionId
-  AND r.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND r.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName;";
+FROM connectors.ConnectionRevisions r" + DestinationJoins + @"
+WHERE r.TenantId = @TenantId AND r.RevisionId <> @RevisionId
+  AND r.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND r.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName
+  AND (r.Status IN (N'Active', N'Superseded')
+       OR (r.Status = N'Draft' AND EXISTS (
+            SELECT 1 FROM connectors.ConnectionSubmissions s
+            WHERE s.TenantId = r.TenantId AND s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending'
+              AND (@OwnSubmittedAt IS NULL OR s.SubmittedAt <= @OwnSubmittedAt))));";
             command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
             command.Parameters.Add(new SqlParameter("@RevisionId", SqlDbType.UniqueIdentifier) { Value = revisionId });
             command.Parameters.Add(new SqlParameter("@TargetType", SqlDbType.NVarChar, 50) { Value = own.TargetType });
             command.Parameters.Add(new SqlParameter("@ScopeName", SqlDbType.NVarChar, 100) { Value = own.ScopeName });
+            command.Parameters.Add(new SqlParameter("@OwnSubmittedAt", SqlDbType.DateTime2) { Value = (object?)submittedAt ?? DBNull.Value });
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -106,7 +114,7 @@ WHERE c.TenantId = @TenantId AND c.ArchivedAt IS NULL AND r.RevisionId <> @Revis
             _logger.LogError("A stored connection destination does not normalise; it is treated as a mismatch (fail closed).");
         }
 
-        return new RevisionBinding(status, own.TargetType, own.ScopeName, destination, submitted, others);
+        return new RevisionBinding(status, own.TargetType, own.ScopeName, destination, submittedAt is not null, others);
     }
 
     /// <inheritdoc/>

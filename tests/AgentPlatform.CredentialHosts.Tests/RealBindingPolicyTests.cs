@@ -4,6 +4,8 @@
 // a shared scope delivers to each connection's own destination only; a Draft is refused before submission (NotSubmitted), delivered after it for its own destination on a fresh scope,
 // refused again after a later save supersedes the submission, and refused with ScopeBoundElsewhere while an Active revision binds the scope to another destination (reachability
 // without a credential is not decided here, so it still works); a foreign tenant and an archived connection are the same RevisionNotUsable; and the D2 usage question.
+// SE-D01/SE-D02 (revision cycle 1): archiving the Active connection does not free its scope; a Superseded revision's destination stays approved; an earlier open claim of another
+// connection binds the scope until it is withdrawn; relational and mailbox server or port changes are ScopeBoundElsewhere; a Graph mailbox's destination is graph.microsoft.com:443.
 
 using AgentPlatform.CredentialHosts.Application;
 using AgentPlatform.CredentialHosts.Domain;
@@ -146,6 +148,121 @@ public sealed class RealBindingPolicyTests
         var sameDraft = await NewDraftAsync(t, same, 1, "https://approved.example.test/v2", "HttpApi", scope);
         await SubmitAsync(t, same, sameDraft);
         Assert.True((await AskAsync(t, sameDraft, "HttpApi", scope, Host("approved.example.test"), CredentialRevisionState.Draft)).MayDeliver);
+    }
+
+    /// <summary>SE-D01: archiving the Active connection does NOT free its scope. A maker's new connection on the same scope at another host is refused ScopeBoundElsewhere even when submitted; at the archived connection's approved destination it is delivered.</summary>
+    [Fact]
+    public async Task Draft_AfterActiveConnectionArchived_ScopeBoundElsewhere()
+    {
+        var t = await NewTenantAsync2();
+        var (archived, _, scope) = await ActiveHttpAsync(t, "https://erp.corp.example.test/");
+        await ArchiveAsync(t, archived);
+
+        var attacker = await NewConnectionAsync(t);
+        var evil = await NewDraftAsync(t, attacker, 1, "https://attacker.example.test/", "HttpApi", scope);
+        await SubmitAsync(t, attacker, evil);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, evil, "HttpApi", scope, Host("attacker.example.test"), CredentialRevisionState.Draft)).Refusal);
+
+        var same = await NewConnectionAsync(t);
+        var sameDraft = await NewDraftAsync(t, same, 1, "https://erp.corp.example.test/v2", "HttpApi", scope);
+        await SubmitAsync(t, same, sameDraft);
+        Assert.True((await AskAsync(t, sameDraft, "HttpApi", scope, Host("erp.corp.example.test"), CredentialRevisionState.Draft)).MayDeliver);
+    }
+
+    /// <summary>SE-D01: a Superseded revision's destination WAS approved by a second person, so a submitted Draft at that old destination is delivered; a Draft at a destination nobody ever approved for the scope is refused.</summary>
+    [Fact]
+    public async Task Draft_AtSupersededDestination_Allowed_NeverApprovedRefused()
+    {
+        var t = await NewTenantAsync2();
+        var (connection, _, scope) = await ActiveHttpAsync(t, "https://old.example.test/");
+        var moved = await NewDraftAsync(t, connection, 2, "https://new.example.test/", "HttpApi", scope);
+        await SubmitAsync(t, connection, moved);
+        await ApproveAsync(t, connection, moved); // old.example.test is now Superseded, new.example.test Active
+
+        var back = await NewDraftAsync(t, connection, 3, "https://old.example.test/", "HttpApi", scope);
+        await SubmitAsync(t, connection, back);
+        Assert.True((await AskAsync(t, back, "HttpApi", scope, Host("old.example.test"), CredentialRevisionState.Draft)).MayDeliver);
+
+        var other = await NewConnectionAsync(t);
+        var never = await NewDraftAsync(t, other, 1, "https://never.example.test/", "HttpApi", scope);
+        await SubmitAsync(t, other, never);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, never, "HttpApi", scope, Host("never.example.test"), CredentialRevisionState.Draft)).Refusal);
+    }
+
+    /// <summary>SE-D02 ("first claim wins until approval"): on a fresh scope, another connection's EARLIER open submission at a different destination refuses this Draft ScopeBoundElsewhere while the earlier claim is still delivered; withdrawing the earlier submission frees the scope.</summary>
+    [Fact]
+    public async Task Draft_OtherConnectionsOpenSubmission_DifferentDestination_ScopeBoundElsewhere()
+    {
+        var t = await NewTenantAsync2();
+        var scope = await NewScopeAsync();
+        var first = await NewConnectionAsync(t);
+        var firstDraft = await NewDraftAsync(t, first, 1, "https://first.example.test/", "HttpApi", scope);
+        await SubmitAsync(t, first, firstDraft, secondsAgo: 60);
+        var second = await NewConnectionAsync(t);
+        var secondDraft = await NewDraftAsync(t, second, 1, "https://second.example.test/", "HttpApi", scope);
+        await SubmitAsync(t, second, secondDraft);
+
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, secondDraft, "HttpApi", scope, Host("second.example.test"), CredentialRevisionState.Draft)).Refusal);
+        Assert.True((await AskAsync(t, firstDraft, "HttpApi", scope, Host("first.example.test"), CredentialRevisionState.Draft)).MayDeliver);
+
+        await WithdrawAsync(t, firstDraft);
+        Assert.True((await AskAsync(t, secondDraft, "HttpApi", scope, Host("second.example.test"), CredentialRevisionState.Draft)).MayDeliver);
+    }
+
+    /// <summary>QA-D02: a relational Draft on a bound scope is refused when the server changes (sql-a:1433 vs sql-b:1433) or only the port changes (sql-a:1434); the same server and port is delivered.</summary>
+    [Fact]
+    public async Task Relational_Draft_ChangedServer_ScopeBoundElsewhere()
+    {
+        var t = await NewTenantAsync2();
+        var scope = await NewScopeAsync("Relational");
+        var (connection, active) = await SubmittedRelationalDraftAsync(t, scope, "sql-a.corp.example.test", 1433);
+        await ApproveAsync(t, connection, active);
+
+        var (_, otherServer) = await SubmittedRelationalDraftAsync(t, scope, "sql-b.corp.example.test", 1433);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, otherServer, "Relational", scope, Host("sql-b.corp.example.test", 1433), CredentialRevisionState.Draft)).Refusal);
+
+        var (_, otherPort) = await SubmittedRelationalDraftAsync(t, scope, "sql-a.corp.example.test", 1434);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, otherPort, "Relational", scope, Host("sql-a.corp.example.test", 1434), CredentialRevisionState.Draft)).Refusal);
+
+        var (_, same) = await SubmittedRelationalDraftAsync(t, scope, "sql-a.corp.example.test", 1433);
+        Assert.True((await AskAsync(t, same, "Relational", scope, Host("sql-a.corp.example.test", 1433), CredentialRevisionState.Draft)).MayDeliver);
+    }
+
+    /// <summary>QA-D02: the mailbox mirror: imap-a:993 bound; imap-b:993 and imap-a:143 refused; imap-a:993 delivered.</summary>
+    [Fact]
+    public async Task Mailbox_Draft_ChangedServer_ScopeBoundElsewhere()
+    {
+        var t = await NewTenantAsync2();
+        var scope = await NewScopeAsync("Mailbox");
+        var (connection, active) = await SubmittedMailboxDraftAsync(t, scope, "imap-a.corp.example.test", 993);
+        await ApproveAsync(t, connection, active);
+
+        var (_, otherServer) = await SubmittedMailboxDraftAsync(t, scope, "imap-b.corp.example.test", 993);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, otherServer, "Mailbox", scope, Host("imap-b.corp.example.test", 993), CredentialRevisionState.Draft)).Refusal);
+
+        var (_, otherPort) = await SubmittedMailboxDraftAsync(t, scope, "imap-a.corp.example.test", 143);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, (await AskAsync(t, otherPort, "Mailbox", scope, Host("imap-a.corp.example.test", 143), CredentialRevisionState.Draft)).Refusal);
+
+        var (_, same) = await SubmittedMailboxDraftAsync(t, scope, "imap-a.corp.example.test", 993);
+        Assert.True((await AskAsync(t, same, "Mailbox", scope, Host("imap-a.corp.example.test", 993), CredentialRevisionState.Draft)).MayDeliver);
+    }
+
+    /// <summary>QA-D02: a Graph mailbox revision's destination is graph.microsoft.com:443, whatever its base URL says.</summary>
+    [Fact]
+    public async Task Mailbox_Graph_DestinationIsGraphHost()
+    {
+        var t = await NewTenantAsync2();
+        var scope = await NewScopeAsync("Mailbox");
+        var connection = await NewConnectionAsync(t);
+        var revision = await NewDraftAsync(t, connection, 1, "https://mail.placeholder.test/", "Mailbox", scope);
+        await ExecAsync(
+            "INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress) VALUES (@T, @C, @R, N'graph', NULL, 443, NULL, N'ap@corp.example.test');",
+            ("@T", t.TenantId), ("@C", connection), ("@R", revision));
+        await SubmitAsync(t, connection, revision);
+        await ApproveAsync(t, connection, revision);
+
+        Assert.True((await AskAsync(t, revision, "Mailbox", scope, Host("graph.microsoft.com", 443))).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.DestinationMismatch, (await AskAsync(t, revision, "Mailbox", scope, Host("mail.placeholder.test", 443))).Refusal);
     }
 
     /// <summary>A revision of another tenant and one of an archived connection are the same RevisionNotUsable; nothing about them is revealed.</summary>

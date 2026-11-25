@@ -1,6 +1,7 @@
 // File: BindingRuleTests.cs
 // The pure binding rule (owner decision 2026-11-20; Security Architect decisions D1 and D2) and the fail-closed policy over a fake reader: an Active revision gets the credential for its own
-// destination only; a Draft only after submission, only for its own destination and only while no Active revision of the tenant binds the scope elsewhere; every refusal has a stable code.
+// destination only; a Draft only after submission, only for its own destination and only when that destination is one of the scope's bound destinations (or there are none);
+// every refusal has a stable code.
 // A read failure is an Unavailable refusal, never an allow. The real SQL implementation is proven in RealBindingPolicyTests.
 
 using AgentPlatform.CredentialHosts.Application;
@@ -62,6 +63,18 @@ public sealed class BindingRuleTests
         var changed = Host("changed.example.com");
         Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(changed, CredentialRevisionState.Draft), Binding("Draft", changed, true, active)).Refusal);
         Assert.True(CredentialHostRules.Decide(Query(active, CredentialRevisionState.Draft), Binding("Draft", active, true, active)).MayDeliver);
+    }
+
+    /// <summary>SE-D01: a Draft is delivered at ANY one of the scope's bound destinations and refused at a destination that is none of them; an unnormalisable bound destination never matches.</summary>
+    [Fact]
+    public void Draft_BoundDestinations_AreAMembershipTest()
+    {
+        var current = Host("current.example.com");
+        var old = Host("old.example.com");
+        var never = Host("never.example.com");
+        Assert.True(CredentialHostRules.Decide(Query(old, CredentialRevisionState.Draft), Binding("Draft", old, true, current, old)).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(never, CredentialRevisionState.Draft), Binding("Draft", never, true, current, old)).Refusal);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(never, CredentialRevisionState.Draft), Binding("Draft", never, true, (CredentialHost?)null)).Refusal);
     }
 
     /// <summary>A Draft is delivered only for its own destination even when submitted.</summary>

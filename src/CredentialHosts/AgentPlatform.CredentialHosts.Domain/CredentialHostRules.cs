@@ -11,9 +11,17 @@
 //   7. destination is not the revision's own (name and port)     -> Refuse / DestinationMismatch
 //   8. ACTIVE revision                                           -> Allow (approved by a second person: its own destination only)
 //   9. DRAFT revision (D1): no open submission                   -> Refuse / NotSubmitted
-//                           an Active revision of the tenant references the same (target type, scope) with a different destination
+//                           the scope's BOUND destinations (below) are not empty and the Draft's destination is none of them
 //                                                               -> Refuse / ScopeBoundElsewhere
 //                           otherwise                            -> Allow (a fresh scope can be tested after submission, before its first approval)
+// The scope's bound destinations (SE-D01 and SE-D02, Security Architect ruling 2026-11-25) are, for the tenant and the same (target type, scope):
+//   * the destination of EVERY revision that was ever activated by a second person (Status Active or Superseded), on ANY connection, archived or not: archiving a connection,
+//     or superseding its revision, never frees a destination a second person approved for the scope, and never lets a Draft move the credential to a new one;
+//   * the destination of every OTHER Draft revision whose open (Pending) submission was made no later than the Draft's own ("first claim wins until approval": a second maker
+//     cannot test the scope's credential at a different destination while an earlier claim is open; withdrawn, superseded or discarded claims do not count).
+// A Draft is delivered only at one of those destinations (a destination a second person already approved for the scope, or the open first claim), or on a fresh scope.
+// An unnormalisable bound destination never matches (fail closed). Residual (owner decision pending, threat model section 14 R-D5): before a scope's first approval, the FIRST
+// maker to submit a Draft on it can test its credential at that Draft's own destination.
 // The fixed protections (metadata and link-local, loopback outside Development, the platform's own endpoints) are NOT part of this rule: every engine applies
 // FixedDestinationProtections itself, at the socket, because it is the engine that knows the resolved address.
 
@@ -114,8 +122,13 @@ public static class CredentialHostRules
             return CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted);
         }
 
-        return binding.OtherActiveDestinations.Any(other => !binding.Destination.SameDestination(other))
-            ? CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeBoundElsewhere)
-            : CredentialHostDecision.Allowed;
+        if (binding.BoundDestinations.Count == 0)
+        {
+            return CredentialHostDecision.Allowed;
+        }
+
+        return binding.BoundDestinations.Any(bound => binding.Destination.SameDestination(bound))
+            ? CredentialHostDecision.Allowed
+            : CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeBoundElsewhere);
     }
 }
