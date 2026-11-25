@@ -19,9 +19,11 @@
  * operation key, cap) with the connection's credential NAMES and no operation key of the built-in path. Versions that cannot
  * run say why in plain words (`definitionRefusalCode`). The built-in connector path is unchanged.
  * Updated 2026-11-19 (build-browser-engine): a connection with the Browser engine makes a browser tool. The operation comes
- * from the BrowserAutomation catalog, type_into can use secure text from the connection's credential scope (saved as the
- * fixed `secureTextRef`: a scope NAME and a field, never a value), and the closed schema the model gets is shown read-only
+ * from the BrowserAutomation catalog, type_into can use secure text from a Credential asset (saved as the
+ * fixed `secureTextRef`: an asset NAME and a field, never a value), and the closed schema the model gets is shown read-only
  * in place of the free-text input schema (the server derives the saved one).
+ * Updated 2026-11-25 (build-destination-simplification): `secureTextRef` names a Credential asset (`{ credentialAsset, field }`), picked from
+ * the assets of the tool's project or shared, replacing the connection's credential scope; using it needs a second person to publish.
  * Updated 2026-11-20 (build-console-polish): short cards (what the tool does, what the model can send as a field list, settings,
  * credential by name) under ONE status line, a sticky Save draft / Publish bar with real enabled, disabled-with-reason and busy
  * states, and the input schema as JSON text under a collapsed Advanced section; version history, comparison and where-used are
@@ -116,6 +118,7 @@ const EMPTY_PIN: PinValues = {
   fixed: [],
   engine: "",
   secureField: "",
+  secureAsset: "",
 };
 
 const DEFAULT_FORM: ToolForm = {
@@ -162,6 +165,7 @@ function formFrom(v: ToolVersionDefinition | undefined): ToolForm {
       fixed: fixedRowsFromJson(v.fixedParametersJson),
       engine: v.connectorType === BROWSER_CONNECTOR_TYPE ? BROWSER_ENGINE : "",
       secureField: secureTextRefFromJson(v.fixedParametersJson)?.field ?? "",
+      secureAsset: secureTextRefFromJson(v.fixedParametersJson)?.credentialAsset ?? "",
     },
     connectorType: v.connectorType,
     connectorOperationKey:
@@ -243,12 +247,12 @@ function validateForm(f: ToolForm, operation?: ConnectorOperation): string[] {
 function toDraft(f: ToolForm): ToolDraftInput {
   if (f.mode === "definition") {
     // The definition path: exactly the pin fields, the connection's credential names and fixed built-in fields. No operation key, no side effect choice.
-    // A browser tool adds the secure reference (a scope NAME and a field) to the fixed parameters; the scope is always the connection's own.
+    // A browser tool adds the secure reference (a Credential asset NAME and a field) to the fixed parameters; never a value, never chosen by the model.
     const fixedValues = fixedRowsToObject(f.pin.fixed);
     const secureRef =
       f.pin.engine === BROWSER_ENGINE && f.pin.secureField
         ? {
-            credentialScope: f.pin.credentialScopeName,
+            credentialAsset: f.pin.secureAsset ?? "",
             field: f.pin.secureField,
           }
         : undefined;
@@ -481,7 +485,7 @@ function ToolFormBody({
   const needsChecker =
     effectiveSideEffect === "Write" ||
     (defMode
-      ? form.pin.credentialScopeName !== ""
+      ? form.pin.credentialScopeName !== "" || !!form.pin.secureField
       : form.credentialScopeName.trim() !== "");
   const connectorOptions =
     connectors.state.status === "ready" ? connectors.state.data : null;
@@ -813,6 +817,7 @@ function ToolFormBody({
               <DefinitionToolSection
                 values={form.pin}
                 readOnly={readOnly}
+                projectId={tool.projectId}
                 onChange={(patch) =>
                   setForm((f) => ({ ...f, pin: { ...f.pin, ...patch } }))
                 }
@@ -1265,7 +1270,9 @@ function ToolFormBody({
                 className="text-sm text-ink-soft"
                 data-testid="secure-text-readonly"
               >
-                {`Version ${v.versionNumber} types secure text: the ${ref?.field} from credential scope ${ref?.credentialScope}. The value is never shown, and the model cannot change it.`}
+                {ref?.legacyScope
+                  ? `Version ${v.versionNumber} types secure text: the ${ref.field} from credential scope ${ref.legacyScope} (saved before Credential assets; choose an asset to replace it). The value is never shown, and the model cannot change it.`
+                  : `Version ${v.versionNumber} types secure text: the ${ref?.field} from Credential asset ${ref?.credentialAsset}. The value is never shown, and the model cannot change it.`}
               </p>
             );
           })}
