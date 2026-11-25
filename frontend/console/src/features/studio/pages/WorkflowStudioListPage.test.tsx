@@ -52,8 +52,8 @@ function item(id: string, name: string, environments: EnvironmentLiveDto[], proj
 const ROWS = [item('wf-a', 'Invoice Processing', [env('Dev', 8, true), env('Staging', 7)]), item('wf-b', 'Vendor Sync', [env('Dev', null), env('Staging', null)])];
 
 /** Renders the list with fake clients. */
-function renderList(permissions: readonly string[] = [PERMISSIONS.workflowsView, PERMISSIONS.workflowsAuthor], url = '/workflow-studio') {
-  const getOverview = vi.fn(async () => ({ environments: ['Dev', 'Staging'], items: ROWS, nextCursor: null }));
+function renderList(permissions: readonly string[] = [PERMISSIONS.workflowsView, PERMISSIONS.workflowsAuthor], url = '/workflow-studio', rows: ReleaseOverviewItemDto[] = ROWS) {
+  const getOverview = vi.fn(async () => ({ environments: ['Dev', 'Staging'], items: rows, nextCursor: null }));
   const listRuns = vi.fn(async () => ({
     items: [{ workflowId: 'wf-a' }, { workflowId: 'wf-a' }, { workflowId: 'wf-a' }, { workflowId: 'wf-b' }],
     nextCursor: null,
@@ -160,5 +160,31 @@ describe('WorkflowStudioListPage', () => {
     const svgs = row.querySelectorAll('svg');
     expect(svgs.length).toBeGreaterThan(0);
     svgs.forEach((s) => expect(s.getAttribute('aria-hidden')).toBe('true'));
+  });
+});
+
+describe('WorkflowStudioListPage paging and URL filters', () => {
+  const MANY = Array.from({ length: 30 }, (_, i) => item(`wf-${i + 1}`, `Flow ${String(i + 1).padStart(2, '0')}`, [env('Dev', null)]));
+
+  it('shows the shared pager with 25 rows first and the rest on the next page', async () => {
+    renderList(undefined, '/workflow-studio', MANY);
+    await screen.findByTestId('workflow-row-wf-1');
+    const pager = screen.getByRole('navigation', { name: 'Workflows pages' });
+    expect(within(pager).getByText('Showing 1-25 of 30')).toBeTruthy();
+    expect(screen.queryByTestId('workflow-row-wf-26')).toBeNull();
+    fireEvent.click(within(pager).getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByTestId('workflow-row-wf-26')).toBeTruthy();
+    expect(screen.getByTestId('url').textContent).toContain('page=2');
+  });
+
+  it('holds Status and Search in the URL and returns to page 1 when one changes', async () => {
+    renderList(undefined, '/workflow-studio?page=2', MANY);
+    await screen.findByTestId('workflow-row-wf-26');
+    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'flow 0' } });
+    await waitFor(() => expect(screen.getByTestId('url').textContent).toContain('q=flow+0'));
+    expect(screen.getByTestId('url').textContent).not.toContain('page=');
+    expect(await screen.findByTestId('workflow-row-wf-1')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'draft' } });
+    await waitFor(() => expect(screen.getByTestId('url').textContent).toContain('status=draft'));
   });
 });

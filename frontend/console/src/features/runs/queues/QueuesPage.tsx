@@ -17,6 +17,8 @@
  * Updated 2026-11-08 (build-console-permission-gating): New queue shows only when the permission matrix allows `queue.create`; without it the page shows a read-only note.
  * Updated 2026-11-15 (build-console-nav-consolidation): the page is now the Queues tab of Runs (`/runs?tab=queues`), not its own route. A `sharedOnly`
  * prop shows only tenant-wide queues (no project), for the "Shared" scope, with no project selector; New queue then creates a shared queue.
+ * Updated 2026-11-25 (polish final): the queue list is paged with the shared Pager. The queues API returns the whole list (no paging), so it is paged
+ * client-side over the loaded rows (URL parameters `queues-page` and `queues-pageSize`; the page resets when the project scope changes).
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/queues`).
  */
 import { useState } from 'react';
@@ -24,7 +26,7 @@ import { useProjectScope } from '@/features/projects/useProjectScope';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
 import { useQueues } from '@/shared/hooks/useQueues';
 import { useClients } from '@/shared/api/ClientProvider';
-import { Button, EmptyState, PageHeader, ReadOnlyNote, Toolbar } from '@/shared/ui';
+import { Button, EmptyState, PageHeader, Pager, ReadOnlyNote, Toolbar, usePaging } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { QueueItemsPanel } from './QueueItemsPanel';
 import { IconChevronDown, IconChevronRight, IconPlus, IconQueues } from '@/shared/ui/icons';
@@ -49,6 +51,7 @@ export function QueuesPage({
   const projectId = sharedOnly ? null : (fixedProjectId ?? urlScope.projectId);
   const { queues: fetchedQueues, isLoading, error, refresh } = useQueues(projectId);
   const queues = sharedOnly ? fetchedQueues.filter((q) => q.projectId === null) : fetchedQueues;
+  const paging = usePaging(queues.length, { paramPrefix: 'queues-', resetKey: `${projectId ?? ''}|${sharedOnly}` });
   const { queueClient } = useClients();
   const canCreate = useCanDo('queue.create');
   const readOnly = useIsReadOnly(['queue.create']);
@@ -126,7 +129,7 @@ export function QueuesPage({
 
       {queues.length > 0 && (
         <div className="flex flex-col gap-2">
-          {queues.map((q) => {
+          {paging.slice(queues).map((q) => {
             const isOpen = expanded === q.queueId;
             return (
               <div key={q.queueId} className="overflow-hidden rounded-md border border-line bg-surface">
@@ -154,6 +157,7 @@ export function QueuesPage({
           })}
         </div>
       )}
+      {queues.length > 0 && <Pager paging={paging} label="Queues pages" />}
 
       {showCreate && (
         <Dialog title="New queue" onClose={() => setShowCreate(false)}>

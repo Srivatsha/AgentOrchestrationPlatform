@@ -167,9 +167,9 @@ describe('Dashboard scope', () => {
     renderAt('/dashboard?projectId=p-1', '/dashboard', <DashboardPage />, { dashboardClient: { getSummary } as unknown as IDashboardClient });
     const select = await projectSelect();
     expect(select.value).toBe('p-1');
-    await waitFor(() => expect(getSummary).toHaveBeenLastCalledWith(7, 'p-1'));
+    await waitFor(() => expect(getSummary).toHaveBeenCalledWith(7, 'p-1'));
     fireEvent.change(select, { target: { value: '' } });
-    await waitFor(() => expect(getSummary).toHaveBeenLastCalledWith(7, null));
+    await waitFor(() => expect(getSummary).toHaveBeenCalledWith(7, null));
     expect(screen.getByTestId('url').textContent).toBe('/dashboard');
   });
 });

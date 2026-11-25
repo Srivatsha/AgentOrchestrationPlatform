@@ -9,10 +9,12 @@
  * source as Environments), and the runs list for the 7-day count. "Last edited" is when the newest saved version was made;
  * the overview carries no later edit time. New workflow reuses the existing create flow (same client, dialog fields and
  * name-conflict message) and opens the new workflow on the canvas. The Project filter is the URL project scope; Status and
- * Search are held here.
+ * Search are URL parameters too (`status`, `q`), so a link or Back restores them.
+ * Updated 2026-11-25 (polish final): the rows are paged with the shared Pager (client-side over the loaded overview rows: the overview
+ * is read 100 at a time with Load more); a filter change returns to page 1.
  */
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useCanDo } from '@/features/auth/permissionMatrix';
 import { useProjectScope } from '@/features/projects/useProjectScope';
@@ -75,8 +77,18 @@ export function WorkflowStudioListPage() {
   const { projects } = useProjects();
   const { items, isLoading, error, hasMore, loadMore, isLoadingMore } = useReleaseOverview(PAGE_SIZE, projectId);
   const { counts, partial } = useRunCountsLast7Days(projectId);
-  const [status, setStatus] = useState<StatusFilter>('all');
-  const [search, setSearch] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const statusParam = searchParams.get('status');
+  const status: StatusFilter = statusParam === 'live' || statusParam === 'draft' ? statusParam : 'all';
+  const search = searchParams.get('q') ?? '';
+
+  /** Writes one filter to the URL (replace, so each tweak is not a Back step); an empty or default value removes the parameter. */
+  function setFilter(key: 'status' | 'q', value: string): void {
+    const next = new URLSearchParams(searchParams);
+    if (value && value !== 'all') next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  }
 
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
@@ -156,7 +168,7 @@ export function WorkflowStudioListPage() {
             <label className="field-label" htmlFor="studio-filter-status">
               Status
             </label>
-            <select id="studio-filter-status" className="field-input" value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)}>
+            <select id="studio-filter-status" className="field-input" value={status} onChange={(e) => setFilter('status', e.target.value)}>
               <option value="all">All</option>
               <option value="live">Live</option>
               <option value="draft">Draft only</option>
@@ -166,7 +178,7 @@ export function WorkflowStudioListPage() {
             <label className="field-label" htmlFor="studio-filter-search">
               Search
             </label>
-            <input id="studio-filter-search" type="search" className="field-input" placeholder="Search workflows" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input id="studio-filter-search" type="search" className="field-input" placeholder="Search workflows" value={search} onChange={(e) => setFilter('q', e.target.value)} />
           </div>
         </Toolbar>
       </form>
