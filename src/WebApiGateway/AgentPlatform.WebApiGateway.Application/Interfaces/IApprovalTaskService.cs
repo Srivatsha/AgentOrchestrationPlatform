@@ -23,6 +23,12 @@ public enum ApprovalListState
 
     /// <summary>Tasks already closed: resolved, or cancelled with their run.</summary>
     Closed,
+
+    /// <summary>
+    /// The "team" view of pending tasks (scope=team): the tasks the caller may resolve plus every pending task of a workflow in a
+    /// project the caller can reach, whoever it is assigned to. Read-only for the tasks the caller is not an assignee of.
+    /// </summary>
+    PendingTeam,
 }
 
 /// <summary>One page of visible task ids plus the total the caller may see in that list (build-console-pagination).</summary>

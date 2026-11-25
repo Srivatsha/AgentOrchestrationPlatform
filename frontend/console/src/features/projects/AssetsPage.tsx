@@ -207,6 +207,7 @@ export function AssetsPage({
         help="assets"
         title="Assets"
         subtitle="Typed config values workflows look up by name. Credentials never show a value here."
+        embedded={Boolean(fixedProjectId) || sharedOnly}
         className="mb-0"
         actions={
           <>

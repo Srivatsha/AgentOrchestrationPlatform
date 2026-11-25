@@ -3,6 +3,8 @@
  * Added 2026-11-13 (build-library-console). Build > Agent Hub: where agents, tools, connectors and node types
  * live. Four tabs held in the URL (`?tab=agents|tools|connectors|node-types`); opening an agent, a tool or a connector
  * puts its id in the URL too (`?agent=`, `?tool=` or `?connector=`), so it can be linked to and survives a reload.
+ * Updated 2026-11-25 (polish part 3): the hub tabs sit in the header band's tabs slot, and the ACTIVE tab's primary action (New agent, New tool,
+ * Add connection) is in the band's top-right actions beside the project picker; the per-tab purpose lines are gone (one purpose line in the band).
  * Updated 2026-11-20 (owner redesign): an open agent is its own page. While `?agent=` is set on the Agents tab the page renders ONLY the
  * agent editor (breadcrumb, header, section tabs): no page header and no hub tabs above it. The bounded-height plumbing that existed for
  * the editor's action bar is gone; the page scrolls normally. The hub tabs are underline tabs on a rule under the page header.
@@ -17,9 +19,13 @@
  * needs `agents.view`. There is deliberately no tab for knowledge bundles or anything else with no runtime, and
  * no sharing control: sharing agents across projects is a later chunk (build-agent-sharing).
  */
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
-import { PageHeader, Tabs, type TabDef } from '@/shared/ui';
+import { Button, PageHeader, Tabs, type TabDef } from '@/shared/ui';
+import { IconPlus } from '@/shared/ui/icons';
+import { useAgentHubAccess } from './useAgentHubAccess';
+import { useConnectorAccess } from './connectors/useConnectorAccess';
 import { AgentEditor } from './AgentEditor';
 import { AgentsTab } from './AgentsTab';
 import { ConnectorsHub } from './connectors/ConnectorsHub';
@@ -49,6 +55,9 @@ const TABS: TabDef[] = [
  */
 export function AgentHubPage() {
   const { projectId } = useProjectScope();
+  const { canCreateAgent, canCreateTool } = useAgentHubAccess();
+  const connectorAccess = useConnectorAccess();
+  const [creating, setCreating] = useState<'agent' | 'tool' | null>(null);
   const [params, setParams] = useSearchParams();
 
   /** Sets or clears one URL parameter, keeping the others (tab, project). */
@@ -82,26 +91,47 @@ export function AgentHubPage() {
   // An open connection is a page of its own too: ConnectionDetail brings its breadcrumb and header.
   if (connectionOpen && connectionId) return <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} />;
 
+  const activeTab = TABS.some((t) => t.id === params.get('tab')) ? (params.get('tab') as string) : 'agents';
+  const addConnectionVisible = activeTab === 'connectors' && params.get('section') === 'connections' && !params.get('add') && connectorAccess.canManage;
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col">
       <PageHeader
         help="agent-hub"
         title="Agent Hub"
         subtitle="The agents, tools, connectors and node types your workflows are built from."
-        actions={<ProjectDropdown />}
-      />
-      <Tabs label="Agent Hub sections" tabs={TABS} urlParam="tab">
-        {(active) => (
+        actions={
           <>
-            {active === 'agents' && <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} />}
-            {active === 'templates' && <TemplatesTab />}
-            {active === 'tools' &&
-              <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} />}
-            {active === 'connectors' && <ConnectorsHub />}
-            {active === 'node-types' && <NodeTypesTab />}
+            <ProjectDropdown />
+            {activeTab === 'agents' && canCreateAgent && (
+              <Button variant="primary" onClick={() => setCreating('agent')}>
+                <IconPlus size={16} />
+                New agent
+              </Button>
+            )}
+            {activeTab === 'tools' && canCreateTool && (
+              <Button variant="primary" onClick={() => setCreating('tool')}>
+                <IconPlus size={16} />
+                New tool
+              </Button>
+            )}
+            {addConnectionVisible && (
+              <Button variant="primary" onClick={() => setParam('add', '1')}>
+                <IconPlus size={16} />
+                Add connection
+              </Button>
+            )}
           </>
-        )}
-      </Tabs>
+        }
+        tabs={<Tabs label="Agent Hub sections" tabs={TABS} urlParam="tab" />}
+      />
+      <div role="tabpanel" aria-label={TABS.find((t) => t.id === activeTab)?.label}>
+        {activeTab === 'agents' && <AgentsTab projectId={projectId} onOpen={(id) => setParam('agent', id)} creating={creating === 'agent'} onCreatingChange={(v) => setCreating(v ? 'agent' : null)} />}
+        {activeTab === 'templates' && <TemplatesTab />}
+        {activeTab === 'tools' && <ToolsTab projectId={projectId} onOpen={(id) => setParam('tool', id)} creating={creating === 'tool'} onCreatingChange={(v) => setCreating(v ? 'tool' : null)} />}
+        {activeTab === 'connectors' && <ConnectorsHub addInHeader />}
+        {activeTab === 'node-types' && <NodeTypesTab />}
+      </div>
     </div>
   );
 }

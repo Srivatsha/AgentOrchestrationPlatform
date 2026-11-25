@@ -43,6 +43,24 @@ public interface IPlatformMetricsService
     Task<DashboardSummary> GetDashboardSummaryAsync(Guid tenantId, Guid? projectId, DateTimeOffset windowStart, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
 
     /// <summary>
+    /// Daily buckets of run outcomes and LLM cost for the Dashboard charts: one entry per UTC day for the last
+    /// <paramref name="days"/> days including today, oldest first, zero-filled.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Scope to tenantId (from claims), the optional validated projectId and the caller's accessible projects,
+    ///    exactly as the summary does.
+    /// 2. Group terminal runs by the UTC day of CompletedAt and CostLedger by the day of RecordedAt.
+    /// 3. Fill every day of the window, including days with no rows.
+    /// </remarks>
+    /// <param name="tenantId">The caller's tenant from validated claims.</param>
+    /// <param name="days">Number of days (7 or 30), validated by the caller.</param>
+    /// <param name="projectId">Optional project, already validated by the caller.</param>
+    /// <param name="accessibleProjectIds">The caller's reachable project ids, or null when unrestricted.</param>
+    /// <returns>The buckets.</returns>
+    Task<DashboardDaily> GetDailyBucketsAsync(Guid tenantId, int days, Guid? projectId, IReadOnlyCollection<Guid>? accessibleProjectIds = null);
+
+    /// <summary>
     /// All-time metric rollups for one project (ratified in section 19; added 2026-10-30 for the Projects
     /// page's header). Carries no approvals, cost or recorded sessions and is not a replacement for the
     /// project-scoped summary above.

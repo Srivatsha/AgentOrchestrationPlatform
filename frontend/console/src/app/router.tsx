@@ -23,7 +23,7 @@ import { AgentHubPage } from '@/features/agent-hub/AgentHubPage';
 import { HelpPage } from '@/features/help/HelpPage';
 import { EnvironmentsPage } from '@/features/release/pages/EnvironmentsPage';
 import { WorkflowReleasePage } from '@/features/release/pages/WorkflowReleasePage';
-import { WorkflowStudioPage } from '@/features/studio/pages/WorkflowStudioPage';
+import { WorkflowStudioRoute } from '@/features/studio/pages/WorkflowStudioRoute';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
 import { RouteGuard } from '@/features/auth/RouteGuard';
 import { PERMISSIONS } from '@/features/auth/permissions';
@@ -223,7 +223,7 @@ export const router = createBrowserRouter([
         element: (
           <RouteGuard permission={PERMISSIONS.workflowsView}>
             <ErrorBoundary title="Workflow Studio">
-              <WorkflowStudioPage />
+              <WorkflowStudioRoute />
             </ErrorBoundary>
           </RouteGuard>
         ),

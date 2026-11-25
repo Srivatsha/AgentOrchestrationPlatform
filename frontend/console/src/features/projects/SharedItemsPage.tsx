@@ -5,7 +5,7 @@
  * Queues tab links to Runs > Queues narrowed to shared queues, because queues live in Runs now. It is not a project: it has no
  * members, metrics or archive, and the nav scope never treats `shared` as a project id.
  */
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { EmptyState, PageHeader, Tabs, buttonClass } from '@/shared/ui';
 import { IconQueues } from '@/shared/ui/icons';
 import { AssetsPage } from './AssetsPage';
@@ -27,6 +27,8 @@ const SHARED_TABS = [
  * 3. Assets renders the shared-only assets page; Queues renders a panel linking to Runs > Queues filtered to shared.
  */
 export function SharedItemsPage() {
+  const [params] = useSearchParams();
+  const active = params.get('tab') === 'queues' ? 'queues' : 'assets';
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -34,11 +36,10 @@ export function SharedItemsPage() {
         title="Shared"
         subtitle="Assets and queues that belong to the whole tenant, not to one project."
         breadcrumbs={[{ label: 'Projects', to: '/projects' }, { label: 'Shared' }]}
-        className="mb-0"
+        tabs={<Tabs label="Shared sections" tabs={SHARED_TABS} urlParam="tab" />}
       />
-      <Tabs label="Shared sections" tabs={SHARED_TABS} urlParam="tab">
-        {(active) =>
-          active === 'queues' ? (
+      <div role="tabpanel" aria-label={active === 'queues' ? 'Queues' : 'Assets'}>
+        {active === 'queues' ? (
             <EmptyState
               icon={<IconQueues size={28} />}
               title="Shared queues live in Runs"
@@ -51,9 +52,8 @@ export function SharedItemsPage() {
             />
           ) : (
             <AssetsPage sharedOnly />
-          )
-        }
-      </Tabs>
+          )}
+      </div>
     </div>
   );
 }

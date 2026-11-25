@@ -111,6 +111,32 @@ public sealed class ApprovalPagingIntegrationTests : IAsyncLifetime
         Assert.Equal(150, past.TotalCount);
     }
 
+    /// <summary>
+    /// Team scope: the caller's 150 own tasks plus the 10 pending tasks assigned to somebody else in a project the caller belongs to
+    /// (160); the 40 tasks of the non-member project stay hidden; the page is cut in the query with the total taken before the page.
+    /// </summary>
+    [Fact]
+    public async Task PendingTeam_AddsReachableProjectTasksOfOthers_ExcludesUnreachableProject_PagedInQuery()
+    {
+        var query = BuildQuery(out var db);
+        await using var _ = db;
+
+        var page1 = await query.GetPendingTeamPageAsync(new UserId(_user), 1, 100);
+        var page2 = await query.GetPendingTeamPageAsync(new UserId(_user), 2, 100);
+
+        Assert.Equal(160, page1.TotalCount);
+        Assert.Equal(160, page2.TotalCount);
+        Assert.Equal(100, page1.Items.Count);
+        Assert.Equal(60, page2.Items.Count);
+        Assert.Empty(page1.Items.Select(i => i.ApprovalTaskId.Value).Intersect(page2.Items.Select(i => i.ApprovalTaskId.Value)));
+
+        // The "mine" list is unchanged and is a subset of the team list.
+        var mine = (await query.GetPendingForAssigneeAsync(new UserId(_user))).Select(i => i.ApprovalTaskId.Value).ToHashSet();
+        Assert.Equal(150, mine.Count);
+        var team = page1.Items.Concat(page2.Items).Select(i => i.ApprovalTaskId.Value).ToHashSet();
+        Assert.True(mine.IsSubsetOf(team));
+    }
+
     /// <summary>Closed: page 2 of size 25 is 25 rows of a 150 total; tasks in the non-member project and tasks of other assignees are not counted.</summary>
     [Fact]
     public async Task Closed_Page2Size25_Returns25Rows_Total150_FiltersBeforeCount()

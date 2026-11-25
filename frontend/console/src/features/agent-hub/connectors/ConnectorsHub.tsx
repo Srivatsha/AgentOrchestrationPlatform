@@ -1,5 +1,6 @@
 /**
  * File: ConnectorsHub.tsx
+ * Updated 2026-11-25 (polish part 3): `addInHeader` leaves the Add connection button to the Agent Hub page header band.
  * Added 2026-11-18 (build-connector-framework). The body of the Agent Hub's Connectors tab, now with three sections held
  * in the URL (`?section=catalog|definitions|connections`; no `section` means the built-in catalog, which is unchanged):
  * the built-in catalog (read-only, owned by migrations and the Runner), the tenant's connector DEFINITIONS (data,
@@ -44,7 +45,7 @@ const SECTIONS: { id: Section; label: string }[] = [
  * 2. Switching section clears the opened item of the others, keeping the rest of the URL (tab, project).
  * 3. Show the opened item when its id is in the URL, else the section's list.
  */
-export function ConnectorsHub() {
+export function ConnectorsHub({ addInHeader = false }: { addInHeader?: boolean } = {}) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('section');
   const canHosts = useHasPermission(PERMISSIONS.credentialsHostsManage);
@@ -129,7 +130,7 @@ export function ConnectorsHub() {
       </div>
       {section === 'catalog' && (connectorType ? <ConnectorDetail connectorType={connectorType} onBack={() => setParam('connector', null)} /> : <ConnectorsTab onOpen={(type) => setParam('connector', type)} />)}
       {section === 'definitions' && (definitionId ? <DefinitionDetail definitionId={definitionId} onBack={() => setParam('definition', null)} /> : <DefinitionsSection onOpen={(id) => setParam('definition', id)} />)}
-      {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding ? <ConnectionWizard resumeId={params.get('resume')} onClose={closeWizard} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={() => setParam('add', '1')} onOpenTools={openTools} />)}
+      {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding ? <ConnectionWizard resumeId={params.get('resume')} onClose={closeWizard} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={addInHeader ? undefined : () => setParam('add', '1')} onOpenTools={openTools} />)}
       {section === 'hosts' && <AllowedHostsSection />}
       {!(connectorType || definitionId || connectionId || adding) && section !== 'hosts' && <ArtifactRetentionSetting />}
     </div>

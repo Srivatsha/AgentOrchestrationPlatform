@@ -87,6 +87,13 @@ public sealed class InProcessApprovalTaskServiceTests
             return Task.FromResult(new HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>(rows, Pending.Count));
         }
 
+        public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>> GetPendingTeamPageAsync(HitlIds.UserId userId, int page, int pageSize)
+        {
+            Calls.Add("TeamPage");
+            PendingFor = userId;
+            return Task.FromResult(new HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskSummary>(Array.Empty<HitlModels.ApprovalTaskSummary>(), 0));
+        }
+
         public Task<HitlModels.ApprovalTaskPage<HitlModels.ApprovalTaskDetail>> GetClosedVisibleToPageAsync(HitlIds.UserId userId, int page, int pageSize)
         {
             Calls.Add("ClosedPage");

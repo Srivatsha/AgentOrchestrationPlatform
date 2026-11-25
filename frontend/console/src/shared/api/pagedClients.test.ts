@@ -63,6 +63,16 @@ describe('HTTP clients: one server page per call', () => {
     expect(resolved.totalCount).toBe(150);
   });
 
+  it('approvals: the team list adds scope=team and the default sends no scope', async () => {
+    const urls = serve('/api/v1/approvals', [TASK], 3);
+    const client = new HttpApprovalClient();
+    await client.listPendingTasksPage(1, 25, 'team');
+    await client.listPendingTasksPage(1, 25);
+    expect(urls[0].searchParams.get('scope')).toBe('team');
+    expect(urls[0].searchParams.get('state')).toBe('pending');
+    expect(urls[1].searchParams.get('scope')).toBeNull();
+  });
+
   it('users: sends the search with the page and size and returns the server total', async () => {
     const urls = serve('/api/v1/admin/users', [{ userId: 'u' }], 40);
     const result = await new HttpAdminUsersClient().listUsersPage(' bo ', 2, 25);

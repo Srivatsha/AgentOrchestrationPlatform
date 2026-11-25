@@ -10,6 +10,7 @@
 
 import { useMemo, useState } from 'react';
 import { IconInfo } from '@/shared/ui/icons';
+import { NodeTypeIcon } from '../Canvas/nodeTypeIcons';
 import { groupNodeTypes } from '../../domain/nodeTypes/paletteGrouping';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 
@@ -82,8 +83,13 @@ export function NodePalette({ nodeTypes, onAddNode, catalogStatus, catalogErrorM
                 className="flex-1 text-left text-sm px-3 py-2 rounded-md border border-border bg-surface text-ink hover:bg-surface-2"
                 data-testid={`palette-add-${definition.typeId}`}
               >
-                <span className="block font-medium">{definition.displayName}</span>
-                <span className="block text-xs text-ink-muted">{definition.typeId}</span>
+                <span className="flex items-start gap-2">
+                  <NodeTypeIcon typeId={definition.typeId} size={16} className="mt-0.5 flex-none text-ink-muted" />
+                  <span className="min-w-0">
+                    <span className="block font-medium">{definition.displayName}</span>
+                    <span className="block text-xs text-ink-muted">{definition.typeId}</span>
+                  </span>
+                </span>
               </button>
               {onShowReference && (
                 <button

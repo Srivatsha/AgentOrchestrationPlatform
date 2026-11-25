@@ -27,6 +27,7 @@
  *
  * Updated 2026-11-11 (build-project-scoping): the selected project is the `/projects/:projectId` path, not a stored selection; the bare `/projects` is "All projects" and lists the projects instead of silently opening the first.
  * Updated 2026-11-11 (build-tenant-switcher): the project selector (ProjectDropdown) now sits in this page's header actions, not the application header.
+ * Updated 2026-11-25 (polish part 3): the list page's header band carries a "Projects | Shared assets" tab strip (Shared assets opens the Shared page).
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  *
  * Updated 2026-11-08 (build-console-permission-gating): New project, Edit and Archive project each show only when the permission matrix allows `project.create` / `project.edit` / `project.archive`; with none allowed, a read-only note shows.
@@ -34,6 +35,8 @@
  * Updated 2026-11-13 (build-admin-users): a Members tab (list, add by name, remove; controls need `project.members.manage`, server errors show as alerts), a "Show archived" panel with Restore (confirmed), and an empty state that explains project access follows membership.
  * Updated 2026-11-15 (build-console-nav-consolidation): the project list starts with a "Shared" entry (`/projects/shared`, tenant-wide assets and queues),
  * and a project's Queues tab is a link to Runs > Queues filtered to that project instead of an embedded copy of the page.
+ * Updated 2026-11-25 (polish final): the project table adds Workflows, Members, Runs (7 days) and a Status chip (the list now returns them),
+ * and a Status filter (Active or Archived, shown to people who may restore) replaces the "Show archived" button; Archived shows the existing archived panel.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/projects`).
  * Updated 2026-11-20 (build-console-polish part 2a): an open project is a detail page on the shared DetailPageLayout: breadcrumb "Projects / name",
  * a white header (name, an Active chip, the description as the subtitle, the project selector, New project, Edit and Archive project top right
@@ -47,7 +50,7 @@ import { useProjects } from '@/shared/hooks/useProjects';
 import { useProjectMetrics } from './hooks/useProjectMetrics';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
-import { Button, DetailPageLayout, DetailsCard, type DetailFact, EmptyState, PageHeader, ReadOnlyNote, Toolbar, buttonClass } from '@/shared/ui';
+import { Button, DetailPageLayout, DetailsCard, type DetailFact, EmptyState, PageHeader, ReadOnlyNote, StatusChip, Tabs, Toolbar, buttonClass } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { StatTile } from '@/features/dashboard/StatTile';
@@ -108,7 +111,7 @@ export function ProjectsPage() {
   const canSeeKeys = useHasPermission(PERMISSIONS.llmSettingsManage);
   const canSeeUsage = useHasPermission(PERMISSIONS.usageView);
   const canRestore = useCanDo('project.restore');
-  const [showArchived, setShowArchived] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'active' | 'archived'>('active');
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   // The active tab is held in the URL (`?tab=runs`), not component state, so Back from a run
@@ -436,6 +439,7 @@ export function ProjectsPage() {
             )}
           </>
         }
+        tabs={<Tabs label="Projects sections" value="projects" tabs={[{ id: 'projects', label: 'Projects' }, { id: 'shared', label: 'Shared assets' }]} onChange={(id) => id === 'shared' && navigate(SHARED_PROJECTS_PATH)} />}
       />
 
       {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
@@ -447,7 +451,21 @@ export function ProjectsPage() {
         </p>
       )}
 
-      {!isLoading && !error && active.length === 0 && (
+      {!selectedProjectId && canRestore && (
+        <div className="filter-card">
+          <div>
+            <label className="field-label" htmlFor="projects-filter-status">
+              Status
+            </label>
+            <select id="projects-filter-status" className="field-input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'active' | 'archived')}>
+              <option value="active">Active</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {!isLoading && !error && statusFilter === 'active' && active.length === 0 && (
         <EmptyState
           icon={<IconProjects size={28} />}
           title="No projects to show"
@@ -461,7 +479,7 @@ export function ProjectsPage() {
         </p>
       )}
 
-      {!isLoading && !error && !selectedProjectId && (
+      {!isLoading && !error && !selectedProjectId && statusFilter === 'active' && (
         <div className="table-card">
           <table className="data-table">
             <caption className="sr-only">All projects</caption>
@@ -469,6 +487,10 @@ export function ProjectsPage() {
               <tr>
                 <th scope="col">Project</th>
                 <th scope="col">Description</th>
+                <th scope="col">Workflows</th>
+                <th scope="col">Members</th>
+                <th scope="col">Runs (7 days)</th>
+                <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -480,6 +502,10 @@ export function ProjectsPage() {
                   </Link>
                 </td>
                 <td className="text-ink-soft">Assets and queues that belong to the whole tenant, not to one project.</td>
+                <td className="text-ink-muted">—</td>
+                <td className="text-ink-muted">—</td>
+                <td className="text-ink-muted">—</td>
+                <td className="text-ink-muted">—</td>
               </tr>
               {paging.slice(active).map((p) => (
                 <tr key={p.projectId}>
@@ -489,6 +515,12 @@ export function ProjectsPage() {
                     </Link>
                   </td>
                   <td className="text-ink-soft">{p.description ?? ''}</td>
+                  <td className="tabular-nums text-ink-soft">{p.workflowCount ?? '—'}</td>
+                  <td className="tabular-nums text-ink-soft">{p.memberCount ?? '—'}</td>
+                  <td className="tabular-nums text-ink-soft">{p.runs7d ?? '—'}</td>
+                  <td>
+                    <StatusChip label={p.statusCode === 'Archived' ? 'Archived' : 'Active'} tone={p.statusCode === 'Archived' ? 'neutral' : 'success'} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -497,15 +529,7 @@ export function ProjectsPage() {
         </div>
       )}
 
-      {!selectedProjectId && canRestore && (
-        <div>
-          <Button size="sm" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>
-            <IconArchive size={14} />
-            {showArchived ? 'Hide archived' : 'Show archived'}
-          </Button>
-        </div>
-      )}
-      {!selectedProjectId && canRestore && showArchived && <ArchivedProjectsPanel onRestored={refresh} />}
+      {!selectedProjectId && canRestore && statusFilter === 'archived' && <ArchivedProjectsPanel onRestored={refresh} />}
 
       {dialogs}
     </div>

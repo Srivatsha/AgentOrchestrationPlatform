@@ -224,7 +224,7 @@ function Samples() {
       </Section>
 
       <Section title="Page header">
-        <PageHeader
+        <PageHeader embedded
           title="Run history"
           subtitle="Every run in this project, newest first."
           breadcrumbs={[{ label: 'Execution', to: '/runs' }, { label: 'Runs' }]}

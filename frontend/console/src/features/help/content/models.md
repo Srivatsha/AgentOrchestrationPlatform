@@ -5,8 +5,8 @@ The **Models** page (Configure > Models) is where your tenant decides which AI m
 You need the permission to manage LLM settings to open the page. Changing the routing table, the project-keys setting and the tenant default keys also needs the Admin persona. Without it you see the table but no buttons, and a note says why. See [Personas](/help/personas).
 
 The page has three tabs:
-- **General**: the **Require project keys** setting and the tenant default provider keys.
-- **Routes**: the routing table, with **New route**, **Edit** and **Delete**.
+- **Models**: the routing table, with **New route** (at the top right of the page), **Edit** and **Delete**.
+- **Keys**: the **Require project keys** setting and the tenant default provider keys.
 - **Usage**: tokens and cost across every project. It shows only if you have the permission to view usage.
 
 ## The routing table

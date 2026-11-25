@@ -1,5 +1,6 @@
 /**
  * File: AgentsTab.tsx
+ * Updated 2026-11-25 (polish part 3): the purpose line and the New agent button moved into the page header band (state lifted to AgentHubPage).
  * Added 2026-11-13 (build-library-console). The Agent Hub's Agents tab: a dense table of the tenant's agents with
  * name, owning project, owner, latest version, status and a Where used button. New agent is offered only to
  * holders of `agents.manage`. Selecting a name opens the editor (the page holds the selection in the URL).
@@ -12,7 +13,7 @@ import { useClients } from '@/shared/api/ClientProvider';
 import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 import type { AgentSummary } from '@/shared/api/IAgentCatalogClient';
 import { Button, EmptyState } from '@/shared/ui';
-import { IconAgentHub, IconPlus } from '@/shared/ui/icons';
+import { IconAgentHub } from '@/shared/ui/icons';
 import { CreateItemDialog } from './CreateItemDialog';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf, latestVersionLabel } from './HubParts';
 import { UsageDialog } from './UsagePanels';
@@ -29,7 +30,7 @@ import { useAgentHubAccess } from './useAgentHubAccess';
  * 3. New agent creates through the client and opens the editor on the new id.
  * 4. Where used opens a dialog that reads the usage route on demand.
  */
-export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onOpen(agentId: string): void }) {
+export function AgentsTab({ projectId, onOpen, creating: creatingProp, onCreatingChange }: { projectId: string | null; onOpen(agentId: string): void; creating?: boolean; onCreatingChange?(v: boolean): void }) {
   const { agentAuthoringClient } = useClients();
   const { canCreateAgent } = useAgentHubAccess();
   const {
@@ -42,20 +43,14 @@ export function AgentsTab({ projectId, onOpen }: { projectId: string | null; onO
     resetKey: projectId ?? '',
     failureMessage: 'Could not load this.',
   });
-  const [creating, setCreating] = useState(false);
+  // The "New agent" button lives in the page header (AgentHubPage), which holds this flag; standalone use keeps it here.
+  const [localCreating, setLocalCreating] = useState(false);
+  const creating = creatingProp ?? localCreating;
+  const setCreating = onCreatingChange ?? setLocalCreating;
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
 
   return (
     <section aria-label="Agents" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-ink-soft">Reusable agents. A workflow pins one exact Published version of an agent.</p>
-        {canCreateAgent && (
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <IconPlus size={16} />
-            New agent
-          </Button>
-        )}
-      </div>
       <HubLoadNotice loading={isLoading} error={error} noun="agents" onRetry={reload} />
       {!isLoading && !error && agents.length === 0 && (
         <EmptyState

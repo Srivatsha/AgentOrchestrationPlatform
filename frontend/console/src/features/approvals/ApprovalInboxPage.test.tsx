@@ -245,10 +245,10 @@ describe('ApprovalInboxPage resolved view', () => {
   it('switches views from the tabs', async () => {
     renderInbox(fakeWith([makeApprovalTask()], undefined, { resolved: [decided] }));
     await screen.findByText('Manager sign-off');
-    fireEvent.click(screen.getByRole('tab', { name: 'Resolved' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
     expect(await screen.findByTestId('resolved-row-done-1')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Resolved' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('tab', { name: 'Pending' }));
+    expect(screen.getByRole('tab', { name: 'Decided' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Waiting for me' }));
     expect(await screen.findByRole('button', { name: 'Review approval: Manager sign-off' })).toBeInTheDocument();
   });
 });
@@ -275,10 +275,10 @@ describe('ApprovalInboxPage view URL', () => {
 
   it('choosing Pending clears every query parameter and choosing Resolved sets only ?view=resolved', async () => {
     renderWithProbe('/approvals?view=resolved&other=1');
-    fireEvent.click(await screen.findByRole('tab', { name: 'Pending' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Waiting for me' }));
     expect(screen.getByTestId('search')).toHaveTextContent('');
     expect(screen.getByTestId('search').textContent).toBe('');
-    fireEvent.click(screen.getByRole('tab', { name: 'Resolved' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Decided' }));
     expect(screen.getByTestId('search').textContent).toBe('?view=resolved');
   });
 });
@@ -295,5 +295,41 @@ describe('ApprovalInboxPage resolve permission', () => {
     expect(review).toBeDisabled();
     fireEvent.click(review);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('ApprovalInboxPage team view', () => {
+  const mine = makeApprovalTask({ taskId: 'mine-1', nodeName: 'My step' });
+  const theirs = makeApprovalTask({ taskId: 'other-1', nodeName: 'Their step', assignee: 'Sam Rivera', assigneeKind: 'user' });
+
+  it('has the three tabs and asks the server for the team scope', async () => {
+    const client = fakeWith([mine], undefined, { team: [mine, theirs] });
+    renderInbox(client, '/approvals?view=team');
+    expect((await screen.findAllByRole('tab')).map((t) => t.textContent)).toEqual(['Waiting for me', 'Team', 'Decided']);
+    await screen.findByText('Their step');
+    expect(client.pageCalls).toContainEqual({ list: 'team', page: 1, pageSize: expect.any(Number) });
+  });
+
+  it('lets the caller review their own task and shows the others read-only with a plain note', async () => {
+    renderInbox(fakeWith([mine], undefined, { team: [mine, theirs] }), '/approvals?view=team');
+    expect(await screen.findByTestId('someone-else-other-1')).toHaveTextContent('Assigned to someone else');
+    expect(screen.getByRole('button', { name: 'Review approval: My step' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Review approval: Their step' })).toBeNull();
+    expect(within(screen.getByTestId('approval-row-other-1')).getByText('Sam Rivera')).toBeInTheDocument();
+  });
+
+  it('writes only ?view=team when the Team tab is chosen', async () => {
+    render(
+      <AuthContextTestHarness session={SESSION} permissions={[PERMISSIONS.approvalsResolve]}>
+        <ClientProvider clients={{ approvalClient: fakeWith([mine]) }}>
+          <MemoryRouter initialEntries={['/approvals']}>
+            <ApprovalInboxPage />
+            <SearchProbe />
+          </MemoryRouter>
+        </ClientProvider>
+      </AuthContextTestHarness>,
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: 'Team' }));
+    expect(screen.getByTestId('search').textContent).toBe('?view=team');
   });
 });

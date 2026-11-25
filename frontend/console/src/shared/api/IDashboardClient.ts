@@ -29,6 +29,22 @@ export interface ProjectMetricsSummary {
   queueItems: { newCount: number; inProgressCount: number; successfulCount: number; failedCount: number; abandonedCount: number; averageProcessingSeconds: number | null };
 }
 
+/** One UTC day of the Dashboard trend charts, matching `DashboardDailyDay` on the Gateway. */
+export interface DashboardDay {
+  /** The UTC day, `yyyy-MM-dd`. */
+  date: string;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  /** LLM cost of the day in US dollars. */
+  llmCostUsd: number;
+}
+
+/** The trend data: one entry per day, oldest first, zero-filled. */
+export interface DashboardDaily {
+  days: DashboardDay[];
+}
+
 /** Read-only contract for the Dashboard landing page. */
 export interface IDashboardClient {
   /** Fetches every Dashboard card's data for the ambient tenant in one call.
@@ -38,4 +54,12 @@ export interface IDashboardClient {
 
   /** Fetches one project's all-time metrics (workflow count, run status breakdown, asset count, queue item counts). */
   getProjectMetrics(projectId: string): Promise<ProjectMetricsSummary>;
+
+  /**
+   * Fetches the daily run outcomes and LLM cost for the trend charts (`GET /api/v1/dashboard/daily`).
+   * @param days The period: 7 or 30 days.
+   * @param projectId Optional project scope; omit for all projects.
+   * @returns One entry per UTC day, oldest first, zero-filled.
+   */
+  getDaily(days: 7 | 30, projectId?: string | null): Promise<DashboardDaily>;
 }

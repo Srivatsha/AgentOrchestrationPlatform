@@ -86,9 +86,10 @@ const CHIP_TONE: Record<StatusLineTone, string> = {
  * @param props The words and the tone (success, warning, info, danger, neutral).
  * @returns A rounded pill carrying `data-testid="status-chip"` and `data-tone`.
  */
-export function StatusChip({ label, tone }: { label: string; tone: StatusLineTone }) {
+export function StatusChip({ label, tone, icon }: { label: string; tone: StatusLineTone; icon?: ReactNode }) {
   return (
-    <span data-testid="status-chip" data-tone={tone} className={`rounded-full border border-transparent px-2.5 py-0.5 text-xs font-semibold ${CHIP_TONE[tone]}`}>
+    <span data-testid="status-chip" data-tone={tone} className={`inline-flex items-center gap-1 rounded-full border border-transparent px-2.5 py-0.5 text-xs font-semibold ${CHIP_TONE[tone]}`}>
+      {icon && <span aria-hidden="true">{icon}</span>}
       {label}
     </span>
   );
@@ -106,6 +107,8 @@ export interface DetailFact {
   note?: string;
   /** Span the whole row when the card has two columns (a long id). */
   wide?: boolean;
+  /** Optional decorative line icon (sized 14) shown before the label; the label stays. */
+  icon?: ReactNode;
 }
 
 /**
@@ -120,7 +123,14 @@ export function DetailsCard({ facts, footer, columns = 1 }: { facts: readonly De
       <dl className={`grid gap-3 p-4 text-sm ${columns === 2 ? 'grid-cols-2' : ''}`}>
         {facts.map((f) => (
           <div key={f.label} className={columns === 2 && f.wide ? 'col-span-2' : undefined}>
-            <dt className="text-xs text-ink-muted">{f.label}</dt>
+            <dt className="flex items-center gap-1 text-xs text-ink-muted">
+              {f.icon && (
+                <span aria-hidden="true" className="flex-none">
+                  {f.icon}
+                </span>
+              )}
+              {f.label}
+            </dt>
             <dd className="mt-0.5">
               {f.mono ? (
                 <code className="block w-fit max-w-full break-all rounded-sm border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10.5px] tracking-tighter text-ink">{f.value}</code>

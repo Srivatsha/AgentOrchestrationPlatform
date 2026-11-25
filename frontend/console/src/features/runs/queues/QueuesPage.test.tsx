@@ -3,11 +3,12 @@
  * Added 2026-11-08 (build-queue-operations). Component tests for the Queues page with `IQueueClient`
  * faked: loading, empty, error and 403 states for the queue list, and the abandoned count beside the
  * other per-status counts.
+ * Updated 2026-11-25 (polish final): the list is paged with the shared Pager (client-side over the loaded list).
  * Updated 2026-11-11 (build-user-docs): the page's "?" link points at its guide page.
  */
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { ALL_CODES, AuthContextTestHarness, codesFor } from '@/features/auth/testHarness';
 import { QueuesPage } from './QueuesPage';
 import { ClientProvider } from '@/shared/api/ClientProvider';
@@ -89,5 +90,27 @@ describe('QueuesPage permission gating', () => {
     expect(screen.queryByRole('button', { name: /new queue/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('toolbar', { name: 'Queue actions' })).not.toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent(/do not allow creating/);
+  });
+});
+
+describe('QueuesPage paging', () => {
+  const many = Array.from({ length: 30 }, (_, i) => queue({ queueId: `q${i + 1}`, name: `queue-${String(i + 1).padStart(2, '0')}` }));
+
+  it('shows the shared pager, 25 rows first, and the rest on the next page', async () => {
+    renderPage(async () => many);
+    await screen.findByText('queue-01');
+    const pager = screen.getByRole('navigation', { name: 'Queues pages' });
+    expect(within(pager).getByText('Showing 1-25 of 30')).toBeInTheDocument();
+    expect(screen.queryByText('queue-26')).toBeNull();
+    fireEvent.click(within(pager).getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('queue-26')).toBeInTheDocument();
+    expect(screen.queryByText('queue-01')).toBeNull();
+  });
+
+  it('a larger page size shows every queue', async () => {
+    renderPage(async () => many);
+    await screen.findByText('queue-01');
+    fireEvent.change(screen.getByLabelText('Rows per page'), { target: { value: '50' } });
+    expect(await screen.findByText('queue-30')).toBeInTheDocument();
   });
 });

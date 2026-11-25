@@ -15,7 +15,7 @@ import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } 
 import type { AssetSummary, AssetTypeName, IAssetClient } from '@/shared/api/IAssetClient';
 import type { IPersonaClient, Persona } from '@/shared/api/IPersonaClient';
 import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '@/shared/api/IAdminUsersClient';
-import type { DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '@/shared/api/IDashboardClient';
+import type { DashboardDaily, DashboardSummary, IDashboardClient, ProjectMetricsSummary } from '@/shared/api/IDashboardClient';
 import type { IWorkflowRunReadClient } from '@/shared/api/IWorkflowRunReadClient';
 import type { ApprovalDecision, ApprovalTask, ApprovalTaskDetail, RunDetail, RunSummaryPage, Paged } from '@/shared/api/types';
 
@@ -59,6 +59,8 @@ export class FakeWorkflowRunReadClient implements IWorkflowRunReadClient {
 /** Optional scripted behaviour for `FakeApprovalClient`: closed tasks, per-task details, and failures. */
 export interface FakeApprovalOptions {
   resolved?: ApprovalTask[];
+  /** The team-scope pending list (`scope=team`); defaults to the pending tasks. */
+  team?: ApprovalTask[];
   details?: Record<string, ApprovalTaskDetail>;
   pendingError?: Error;
   resolvedError?: Error;
@@ -106,12 +108,16 @@ export class FakeApprovalClient implements IApprovalClient {
   }
 
   /** Every page the grids asked for, in call order: which list, the page and the page size. */
-  public readonly pageCalls: { list: 'pending' | 'resolved'; page: number; pageSize: number }[] = [];
+  public readonly pageCalls: { list: 'pending' | 'resolved' | 'team'; page: number; pageSize: number }[] = [];
 
   /** @returns One slice of the pending `tasks` (page and size as asked) and the full count; throws `options.pendingError` when set. */
-  async listPendingTasksPage(page: number, pageSize: number): Promise<Paged<ApprovalTask>> {
-    this.pageCalls.push({ list: 'pending', page, pageSize });
+  async listPendingTasksPage(page: number, pageSize: number, scope: 'mine' | 'team' = 'mine'): Promise<Paged<ApprovalTask>> {
+    this.pageCalls.push({ list: scope === 'team' ? 'team' : 'pending', page, pageSize });
     if (this.options.pendingError) throw this.options.pendingError;
+    if (scope === 'team') {
+      const team = this.options.team ?? this.tasks;
+      return { items: team.slice((page - 1) * pageSize, page * pageSize), totalCount: team.length };
+    }
     return { items: this.tasks.slice((page - 1) * pageSize, page * pageSize), totalCount: this.tasks.length };
   }
 
@@ -432,6 +438,7 @@ export class FakeAdminUsersClient extends RecordingFake implements IAdminUsersCl
 export class FakeDashboardClient extends RecordingFake implements IDashboardClient {
   summary: DashboardSummary;
   metrics: ProjectMetricsSummary;
+  daily: DashboardDaily = { days: [] };
 
   /**
    * @param summary What `getSummary` returns.
@@ -453,5 +460,11 @@ export class FakeDashboardClient extends RecordingFake implements IDashboardClie
   async getProjectMetrics(projectId: string): Promise<ProjectMetricsSummary> {
     this.record('getProjectMetrics', [projectId]);
     return this.metrics;
+  }
+
+  /** @returns `daily` (default: no days). */
+  async getDaily(days: 7 | 30, projectId?: string | null): Promise<DashboardDaily> {
+    this.record('getDaily', [days, projectId]);
+    return this.daily;
   }
 }

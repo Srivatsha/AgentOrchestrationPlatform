@@ -39,6 +39,58 @@
   input[type='radio'] {
     accent-color: var(--color-accent);
   }
+
+  /* Shared checkbox (owner, 2026-11-25): a 20px box with the control-border token (3:1 on every surface), so it is visible
+     in light mode; accent fill with an accent-ink check when checked or mixed; hover border; disabled look; the global
+     focus ring still applies. Native input semantics (checked, indeterminate, disabled) are kept; the check is a pseudo
+     element drawn with borders, so no colour literal is needed. Buttons with role=checkbox share the box and fill. */
+  input[type='checkbox'],
+  [role='checkbox'] {
+    @apply h-5 w-5 shrink-0 cursor-pointer rounded border-2 bg-surface;
+    border-color: var(--color-control-border);
+  }
+  input[type='checkbox'] {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    display: inline-block;
+    vertical-align: middle;
+  }
+  input[type='checkbox']:hover:not(:disabled),
+  [role='checkbox']:hover:not(:disabled) {
+    border-color: var(--color-accent);
+  }
+  input[type='checkbox']:checked,
+  input[type='checkbox']:indeterminate,
+  [role='checkbox'][aria-checked='true'] {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-accent-ink);
+  }
+  input[type='checkbox']:checked::after {
+    content: '';
+    position: absolute;
+    left: 5px;
+    top: 1px;
+    width: 5px;
+    height: 10px;
+    border: solid var(--color-accent-ink);
+    border-width: 0 2.5px 2.5px 0;
+    transform: rotate(45deg);
+  }
+  input[type='checkbox']:indeterminate:not(:checked)::after {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 7px;
+    width: 10px;
+    height: 2.5px;
+    background-color: var(--color-accent-ink);
+  }
+  input[type='checkbox']:disabled,
+  [role='checkbox']:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
 }
 
 @layer components {
@@ -69,6 +121,21 @@
 
   .data-table tbody tr:hover {
     @apply bg-surface-2;
+  }
+
+  /* Persona matrix (owner, 2026-11-25): zebra rows (the sticky first cell shares the row fill), a row hover fill, and a column
+     hover fill (the grid sets data-hot on the cells of the hovered persona column). Fills only, so nothing shifts. */
+  .matrix-grid tbody tr.perm-row:nth-child(odd) > td {
+    @apply bg-surface-2;
+  }
+  .matrix-grid tbody tr.perm-row:nth-child(even) > td {
+    @apply bg-surface;
+  }
+  .matrix-grid tbody tr.perm-row:hover > td {
+    @apply bg-row-hover;
+  }
+  .matrix-grid tbody td[data-hot='true'] {
+    @apply bg-row-hover;
   }
 
   /* Shared surface card -- the Dashboard's stat tiles, every module's list panel, and every
@@ -232,6 +299,14 @@
   /* A select that also carries .field-input keeps the chevron gutter that .field-input's padding would remove. */
   select.field-input {
     @apply pr-8;
+  }
+
+  /*
+    Help mark beside a page title: a small round badge (owner, 2026-11-25) in the brand tint, filled on hover, with the
+    global focus ring. Tokens only, so it follows light and dark.
+  */
+  .help-badge {
+    @apply inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-accent-tint bg-accent-wash text-xs font-bold leading-none text-accent-text transition-colors hover:border-accent hover:bg-accent hover:text-accent-ink print:hidden;
   }
 
   /*

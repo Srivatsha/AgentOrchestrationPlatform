@@ -60,6 +60,8 @@
   --color-disabled-line: #D1D5DB;
   /* Section header strip inside a card (title row of a Section) and the status line fill. */
   --color-section-head: #F9FAFB;
+  --color-group-head: #E6EBF1;
+  --color-row-hover: #EEF2F7;
 
   /* Brand accent: red fill with white text. accent-text is the red used as text on tints and
      surfaces (links, selected tab, selected nav); accent-wash is the selected-nav fill. */
@@ -175,6 +177,8 @@
     --color-disabled-ink: #858B93;
     --color-disabled-line: #343A41;
     --color-section-head: #1B1F24;
+    --color-group-head: #262D36;
+    --color-row-hover: #1E2329;
 
     /* Gold accent with dark ink. No red accent in dark mode; red lives only in the header band. */
     --color-accent: #E5B83A;
@@ -233,6 +237,8 @@
   --color-disabled-ink: #858B93;
   --color-disabled-line: #343A41;
   --color-section-head: #1B1F24;
+  --color-group-head: #262D36;
+  --color-row-hover: #1E2329;
 
   /* Gold accent with dark ink. No red accent in dark mode; red lives only in the header band. */
   --color-accent: #E5B83A;

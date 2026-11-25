@@ -4,10 +4,11 @@
  * URL (`?tab=runs|queues`, `runs` the default). The Runs tab is the existing run list and the Queues tab is the existing Queues
  * page, both unchanged in behaviour; Queues left the left nav and live here. The project scope (`?projectId=`, or none for
  * "All projects") is shared by both tabs and survives a tab switch because the tab strip keeps every other parameter.
+ * Updated 2026-11-25 (polish part 3): the strip is rendered inside the header band of the active tab's page (through `PageHeaderTabsProvider`), not above it.
  * `?shared=1` narrows the Queues tab to tenant-wide queues (no project), the view the Projects page's "Shared" entry links to.
  */
 import { useSearchParams } from 'react-router-dom';
-import { Button, Tabs } from '@/shared/ui';
+import { Button, PageHeaderTabsProvider, Tabs } from '@/shared/ui';
 import { IconProjects } from '@/shared/ui/icons';
 import { RunListPage } from './RunListPage';
 import { QueuesPage } from './queues/QueuesPage';
@@ -52,12 +53,13 @@ export function RunsPage() {
     );
   }
   const tabs = runsAnswer === 'allowed' ? RUNS_TABS : RUNS_TABS.filter((t) => t.id === 'queues');
+  const rawTab = searchParams.get('tab');
+  const active = tabs.some((t) => t.id === rawTab) ? rawTab : tabs[0].id;
 
   return (
-    <div className="flex flex-col gap-4">
-      <Tabs label="Runs sections" tabs={tabs} urlParam="tab">
-        {(active) =>
-          active === 'queues' ? (
+    <PageHeaderTabsProvider value={<Tabs label="Runs sections" tabs={tabs} urlParam="tab" />}>
+      <div role="tabpanel" aria-label={active === 'queues' ? 'Queues' : 'Runs'}>
+        {active === 'queues' ? (
             <div className="flex flex-col gap-4">
               {shared && (
                 <div className="flex items-center gap-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-ink-soft" role="status">
@@ -72,9 +74,8 @@ export function RunsPage() {
             </div>
           ) : (
             <RunListPage />
-          )
-        }
-      </Tabs>
-    </div>
+          )}
+      </div>
+    </PageHeaderTabsProvider>
   );
 }

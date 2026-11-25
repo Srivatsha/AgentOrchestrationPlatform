@@ -54,7 +54,7 @@ If you do not hold the promote permission, the buttons are hidden and the page t
 
 ### Triggers
 
-Triggers start the workflow without anyone pressing a button.
+Triggers start the workflow without anyone pressing a button. This is the only place triggers are set; Workflow Studio's canvas links here.
 
 - **Schedule:** pick a preset or type a cron expression. A bad expression is rejected with a readable message. Schedules are checked about every 15 seconds.
 - **Webhook:** creates a URL that starts the workflow when called. Its **secret is shown only once**, when you create it, so copy it then.

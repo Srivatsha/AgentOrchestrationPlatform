@@ -15,6 +15,12 @@ export interface ProjectSummary {
   statusCode: 'Active' | 'Archived';
   createdBy: string;
   createdAt: string;
+  /** The list also returns these (additive, 2026-11-25); optional so older payloads and fixtures still type-check. */
+  status?: 'Active' | 'Archived';
+  workflowCount?: number;
+  memberCount?: number;
+  /** Runs started in the last 7 days. */
+  runs7d?: number;
 }
 
 /** One project membership grant, matching `ProjectMember` on the Gateway. */

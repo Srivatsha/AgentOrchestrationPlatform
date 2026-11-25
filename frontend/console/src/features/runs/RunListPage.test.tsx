@@ -2,7 +2,7 @@
  * File: RunListPage.test.tsx
  * Component tests for the Execution console's run list with client INTERFACES faked: loading, empty,
  * filtered-empty, error and 403 states; filters held in the URL and sent to the server (no client-side
- * filtering); "All projects" explicit; cursor pagination with Load more; the Start run dialog.
+ * filtering); "All projects" explicit; server paging through the shared Pager (page and size in the URL, offset cursor, reset to page 1 on a filter change); the Start run dialog.
  */
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { describe, expect, it, vi } from 'vitest';
@@ -160,18 +160,41 @@ describe('RunListPage filters and paging', () => {
     expect(listRuns).not.toHaveBeenCalled();
   });
 
-  it('loads the next page with the server cursor and appends it', async () => {
+  it('shows the shared pager and asks for the next page with the offset cursor', async () => {
     const listRuns = vi
       .fn<IWorkflowRunReadClient['listRuns']>()
       .mockResolvedValueOnce({ items: [makeRun({ runId: 'r-1', workflowName: 'First flow' })], nextCursor: '50' })
       .mockResolvedValueOnce({ items: [makeRun({ runId: 'r-2', workflowName: 'Second flow' })], nextCursor: null });
     renderPage({ listRuns });
     await screen.findByRole('link', { name: 'First flow' });
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    const pager = screen.getByRole('navigation', { name: 'Runs pages' });
+    expect(within(pager).getByText(/more available/)).toBeInTheDocument();
+    expect(within(pager).getByRole('button', { name: 'Last page' })).toBeDisabled();
+    fireEvent.click(within(pager).getByRole('button', { name: 'Next page' }));
     await screen.findByRole('link', { name: 'Second flow' });
     expect(listRuns).toHaveBeenLastCalledWith('50', 50, expect.anything());
-    expect(screen.getByRole('link', { name: 'First flow' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'First flow' })).toBeNull();
+    expect(screen.getByTestId('url')).toHaveTextContent('page=2');
+    expect(within(screen.getByRole('navigation', { name: 'Runs pages' })).getByRole('button', { name: 'Next page' })).toBeDisabled();
+  });
+
+  it('requests the page the URL names, and a new page size starts again from page 1', async () => {
+    const listRuns = vi.fn(async (): Promise<RunSummaryPage> => ({ items: [makeRun()], nextCursor: null }));
+    renderPage({ listRuns, initialUrl: '/runs?page=3' });
+    await waitFor(() => expect(listRuns).toHaveBeenCalledWith('100', 50, expect.anything()));
+    fireEvent.change(await screen.findByLabelText('Rows per page'), { target: { value: '25' } });
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(null, 25, expect.anything()));
+    expect(screen.getByTestId('url').textContent).not.toContain('page=3');
+  });
+
+  it('returns to page 1 when a filter changes', async () => {
+    const listRuns = vi.fn(async (): Promise<RunSummaryPage> => ({ items: [makeRun()], nextCursor: null }));
+    renderPage({ listRuns, initialUrl: '/runs?page=2' });
+    await waitFor(() => expect(listRuns).toHaveBeenCalledWith('50', 50, expect.anything()));
+    fireEvent.change(await screen.findByLabelText('Status'), { target: { value: 'Failed' } });
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(null, 50, expect.objectContaining({ status: 'Failed' })));
+    expect(screen.getByTestId('url').textContent).not.toContain('page=');
+    expect(screen.getByTestId('url').textContent).toContain('status=Failed');
   });
 });
 

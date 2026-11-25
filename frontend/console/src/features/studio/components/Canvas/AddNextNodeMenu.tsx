@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { groupNodeTypes } from '../../domain/nodeTypes/paletteGrouping';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
+import { NodeTypeIcon } from './nodeTypeIcons';
 import { NODE_HEIGHT, NODE_WIDTH, type NodePosition } from './layout';
 
 const MENU_WIDTH = 200;
@@ -92,8 +93,9 @@ export function AddNextNodeMenu({ anchorPosition, nodeTypes, onSelectType, onClo
                 key={definition.typeId}
                 type="button"
                 onClick={() => onSelectType(definition.typeId)}
-                className="block w-full rounded-sm px-2 py-1.5 text-left text-xs text-ink hover:bg-accent-tint hover:text-accent"
+                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-ink hover:bg-accent-tint hover:text-accent"
               >
+                <NodeTypeIcon typeId={definition.typeId} size={14} className="flex-none text-ink-muted" />
                 {definition.displayName}
               </button>
             ))}

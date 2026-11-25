@@ -27,7 +27,7 @@ If your project access is limited, workflows in projects you cannot reach are no
 
 ## Create an agent
 
-1. Open the **Agents** tab and select **New agent**.
+1. Open the **Agents** tab and select **New agent** (top right of the page).
 2. Enter a name and a description, and choose the project (or Tenant-wide). Select **Create agent**.
 3. The editor opens. Fill in the **Instructions**, choose the tools, set the limits, and select **Save draft**.
 

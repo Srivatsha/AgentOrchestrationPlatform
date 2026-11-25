@@ -29,6 +29,7 @@ import { LiveConfigTab } from '../components/LiveConfigTab';
 import { PromotionPanel } from '../components/PromotionPanel';
 import { TriggersPanel } from '../components/TriggersPanel';
 import { VersionHistoryPanel } from '../components/VersionHistoryPanel';
+import { IconKey, IconProjects, IconRelease } from '@/shared/ui/icons';
 import { useCanPromote } from '../useCanPromote';
 
 /** The tabs, in display order. The id is what the URL carries. */
@@ -167,9 +168,10 @@ export function WorkflowReleasePage() {
   const chip = live === null ? undefined : liveEnvs.length > 0 ? { label: `Live in ${liveEnvs.map((e) => e.environment).join(', ')}`, tone: 'success' as const } : { label: 'Not live yet', tone: 'neutral' as const };
   const subtitle = [workflow.projectName ? `Project: ${workflow.projectName}` : null, live?.latestVersion != null ? `Latest version v${live.latestVersion}` : null].filter(Boolean).join(' · ');
   const facts: DetailFact[] = [
-    { label: 'Workflow ID', value: workflow.workflowId, mono: true },
-    { label: 'Project', value: workflow.projectName ?? 'None' },
+    { label: 'Workflow ID', value: workflow.workflowId, mono: true, icon: <IconKey size={14} /> },
+    { label: 'Project', value: workflow.projectName ?? 'None', icon: <IconProjects size={14} /> },
     ...(live?.environments ?? []).map((e) => ({
+      icon: <IconRelease size={14} />,
       label: `Live in ${e.environment}`,
       value: e.versionNumber !== null ? `v${e.versionNumber}` : 'Nothing yet',
     })),
