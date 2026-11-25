@@ -691,7 +691,7 @@ that confirmed WA-F01.
 | Malformed scope names read as Unbound | Accepted | `EvaluateAsync` refuses them (`ScopeInvalid`) for every host decision. The only Unbound path is the no-ConnectionId run lease, where the vault segment rule (`StoreBackedSecretBackend.Segment`) refuses issue, so nothing is delivered. |
 | Draft tools only after approval | Accepted | Stricter than the brief. Project access is checked with `CallerProjectAccess` (same 404) before generation. |
 | Contributors recorded by triggers | Accepted in principle, **incomplete**: see WA-F01. | |
-| Withdraw by any `connectors.manage` | Accepted, amended 2026-11-25 (SE-D12) | Audited (Granted first). Under the destination-binding earliest-claim rule (section 14) it no longer only narrows: on a scope never approved, withdrawing or saving another maker’s earliest Draft makes a later claim the earliest. See section 14, SE-D12. |
+| Withdraw only by the submitter or a tenant Admin | Fixed 2026-11-25 (owner decision SE-D02 (a)) | Another maker gets 403 MAKER_CHECKER, audited Denied (`ConnectionApprovalTests.Withdraw_OnlySubmitterOrTenantAdmin`). Still open: Audited (Granted first). Under the destination-binding earliest-claim rule (section 14) it no longer only narrows: on a scope never approved, withdrawing or saving another maker’s earliest Draft makes a later claim the earliest. See section 14, SE-D12. |
 | Private-literal import URL refused as `IMPORT_URL_INVALID` | Accepted | Fixed text with no echo, and the Runner re-checks (connect callback). |
 | Stray Draft definition from the Console file import | Accepted with follow-up | WA-F08. |
 
@@ -1068,7 +1068,7 @@ registered for old records.
   `FreshScope_TieAtEarliestTime_DifferentDestinations_BothRefused`; `BrokerProbeHostBindingTests.ApprovedScope_TwoSubmittedDraftsAtEvil_BothDeniedScopeBoundElsewhere`).
   **SE-D10 closed:** only current approved destinations match; a Superseded revision's destination is refused (`RealBindingPolicyTests.Draft_AtSupersededDestination_Refused_AtCurrentActiveAllowed`).
   The submission is visible to approvers and audited, and the Draft cannot run workflows.
-- **Remaining exposure, owner decision pending (SE-D02):** before a scope's FIRST approval, the maker of the earliest submitted Draft on it can test the scope's credential at that Draft's own
+- **Owner decision SE-D02 (2026-11-25): option (a)**, withdraw limited to the submitter or a tenant Admin (done). **Still open (follow-up SE-D14):** another maker can still SAVE the earliest Draft, which supersedes its submission (0054 trigger) and frees the claim; the save paths need the same submitter-or-Admin rule while a submission is Pending. Original exposure: before a scope's FIRST approval, the maker of the earliest submitted Draft on it can test the scope's credential at that Draft's own
   destination (their own host), without a second person. The exposure needs `connectors.manage` and a vault secret already stored under a scope no connection has had approved; it is audited
   (`broker.probe.granted` with revisionState Draft and hostPolicy Bound) and visible to approvers. Closing it means refusing every credential to a Draft until its first approval (a scope could
   then never be tested before approval), or requiring the scope's secret to be stored after the first approval. The owner decides; until then the earliest-claim rule stands.

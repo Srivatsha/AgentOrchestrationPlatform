@@ -240,6 +240,21 @@ public sealed class ConnectionApprovalTests
         Assert.Equal("SUBMISSION_NOT_PENDING", withdrawnTwice.Code);
     }
 
+    /// <summary>Owner decision SE-D02 (a): another maker cannot withdraw someone else's submission (403, audited Denied); a tenant Admin can.</summary>
+    [Fact]
+    public async Task Withdraw_OnlySubmitterOrTenantAdmin()
+    {
+        var (_, maker, _, _, submission) = await SubmittedAsync();
+        var otherMaker = await AnotherAsync(maker, MakerCodes);
+        var admin = await AnotherAsync(maker, MakerCodes.Append("personas.manage"));
+
+        await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => otherMaker.Approvals.WithdrawAsync(submission.SubmissionId, default));
+        Assert.Equal("Pending", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", submission.SubmissionId)));
+
+        await admin.Approvals.WithdrawAsync(submission.SubmissionId, default);
+        Assert.Equal("Withdrawn", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", submission.SubmissionId)));
+    }
+
     /// <summary>W19 (server): the review view shows the whole generated definition when new, the revision against nothing, the credential line, the contributors and the two hashes; after an approval a second round shows only the DIFFERENCE with the methods of added, removed and changed operations.</summary>
     [Fact]
     public async Task SubmissionView_HasDiffHostAndContributors()

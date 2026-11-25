@@ -79,4 +79,14 @@ public sealed class CatalogCallerGuard
 
         return (tenantId, userId);
     }
+
+    /// <summary>Permission code the platform treats as tenant Admin (the same code approvals use to find tenant administrators).</summary>
+    public const string TenantAdministrator = "personas.manage";
+
+    /// <summary>Returns whether the user is a tenant Admin in the tenant (holds <see cref="TenantAdministrator"/> through database personas).</summary>
+    /// <param name="tenantId">The validated tenant.</param>
+    /// <param name="userId">The validated caller.</param>
+    /// <returns>True when the user is a tenant Admin.</returns>
+    public Task<bool> IsTenantAdministratorAsync(Guid tenantId, Guid userId) =>
+        _permissions.HasPermissionAsync(tenantId, userId, TenantAdministrator);
 }

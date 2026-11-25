@@ -18,7 +18,7 @@ One approval covers the connection **and** its generated definition. A second pe
 
 - You cannot approve your own submission, and neither can anyone who saved any part of it: **You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.**
 - If the draft is edited after it was submitted, the submission is marked **changed since it was submitted** and must be submitted again.
-- You can **Withdraw submission** while it is pending (permission to manage connectors; the page asks you to confirm). The draft stays and you can submit it again.
+- You can **Withdraw submission** while it is pending if you submitted it, or if you are a tenant Admin (the page asks you to confirm). The draft stays and you can submit it again.
 
 ## Continue a draft
 

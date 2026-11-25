@@ -8,7 +8,7 @@
 //     version, with or without a Draft revision: A saves, B saves, A approves is refused), must send If-Match
 //     (the Draft revision's token) and ECHO both hashes of what was shown; under the lock the hashes are recomputed (409 SUBMISSION_STALE on any difference), the validators run
 //     again over the locked content, and only then are the version published and the revision activated, atomically. SQL triggers repeat the contributor and author rules.
-//   * Withdraw (connectors.manage): returns a Pending submission to Draft (it narrows; any manager may).
+//   * Withdraw (connectors.manage): returns a Pending submission to Draft; only the submitter or a tenant Admin may (owner decision SE-D02 (a), 403 MAKER_CHECKER otherwise).
 //   * The read model shows the approver the generated definition (the whole manifest when new, else the diff with methods of added and removed operations), the revision diff, the
 //     credential line "Credential <scope> will be sent to <host:port>: this connection's destination only" (or that another approved connection binds the credential elsewhere), the contributors and the two hashes.
 // Every decision is audited through IConnectionWizardAudit: the Granted record is written FIRST and required (on failure nothing is applied), a refusal is audited Denied with its code,
@@ -212,6 +212,14 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var bundle = await _store.ReadSubmissionBundleAsync(tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var submission = bundle.Submission!;
+        if (userId != submission.SubmittedBy && !await _guard.IsTenantAdministratorAsync(tenantId, userId).ConfigureAwait(false))
+        {
+            // Owner decision SE-D02 (a): another maker must not withdraw a Draft to make their own the earliest claim on a credential.
+            var refusal = new ConnectorMakerCheckerException("Only the person who submitted this connection, or a tenant Admin, can withdraw it.");
+            await DeniedAsync(WizardAuditAction.Withdrawn, CodeOf(refusal), tenantId, bundle.Connection.ConnectionId, cancellationToken, submissionId, submission.RevisionId, submission.DefinitionVersionId).ConfigureAwait(false);
+            throw refusal;
+        }
+
         await AuditAsync(
             new WizardAuditEvent(WizardAuditAction.Withdrawn, WizardAuditOutcome.Granted, null, tenantId, bundle.Connection.ConnectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId),
             required: true, cancellationToken).ConfigureAwait(false);
