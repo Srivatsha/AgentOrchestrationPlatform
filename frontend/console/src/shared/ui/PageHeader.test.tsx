@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { PageHeader } from './PageHeader';
+import { PageHeader, PageHeaderTabsProvider } from './PageHeader';
 import { Tabs } from './Tabs';
 
 describe('PageHeader', () => {
@@ -69,5 +69,20 @@ describe('PageHeader', () => {
     expect(band.className).toContain('border-b');
     expect(band).toContainElement(screen.getByRole('tablist', { name: 'Hub sections' }));
     expect(band).toContainElement(screen.getByRole('button', { name: 'New agent' }));
+  });
+
+  it('draws tabs provided by a host page through the context, but not when embedded', () => {
+    const tabs = <Tabs label="Host sections" tabs={[{ id: 'a', label: 'A' }]} />;
+    render(
+      <MemoryRouter>
+        <PageHeaderTabsProvider value={tabs}>
+          <PageHeader title="Runs" />
+          <PageHeader title="Inner" embedded />
+        </PageHeaderTabsProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByRole('tablist')).toHaveLength(1);
+    const embedded = screen.getByRole('heading', { name: 'Inner' }).closest('header');
+    expect(embedded?.className).not.toMatch(/-mx-6|bg-surface/);
   });
 });
