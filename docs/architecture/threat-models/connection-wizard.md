@@ -94,7 +94,7 @@ host permission; trusted within the tenant but never alone: every path that lets
 
 > **Superseded (owner decision 2026-11-20, `build-destination-simplification`, not yet merged: `feat/destination-simplification`).** The per-scope allowed-hosts lists of this
 > section (storage, routes, permission, "no allowed hosts set" state) are retired: nothing reads `security.CredentialScopeAllowedHosts` or `CredentialScopeHostBindings` (the 0053 tables
-> stay, unread), the routes and `credentials.hosts.manage` are removed (migration 0060). The binding rule of section 14 replaces D7. The normaliser of 5.1.2 stays in use.
+> stay, unread), the routes and `credentials.hosts.manage` are removed (migration 0061). The binding rule of section 14 replaces D7. The normaliser of 5.1.2 stays in use.
 
 #### 5.1.1 Storage (migration owned by Data Dev; provisional name `0053_Security_CredentialScopeAllowedHosts.sql`, next free number at finish)
 

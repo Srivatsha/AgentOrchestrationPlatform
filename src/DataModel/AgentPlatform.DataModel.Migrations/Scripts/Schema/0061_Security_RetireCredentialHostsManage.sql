@@ -1,6 +1,6 @@
--- File: 0060_Security_RetireCredentialHostsManage.sql
--- build-destination-simplification (owner decision 2026-11-20; Security Architect decision D5). PROVISIONAL NUMBER: the file name is the only thing that carries the number, so taking the next
--- free number at merge time is a rename (the script is idempotent).
+-- File: 0061_Security_RetireCredentialHostsManage.sql
+-- build-destination-simplification (owner decision 2026-11-20; Security Architect decision D5). Numbered 0061 at the merge with master (first written as 0060;
+-- build-queue-consumer took 0060_Queues_ConsumerLinks). The script is idempotent.
 --
 -- WHAT THIS DOES
 --   Retires the permission credentials.hosts.manage (seeded by 0053 to the Admin role): the per-scope allowed-hosts feature is gone, so the permission, every role grant of it and its catalog

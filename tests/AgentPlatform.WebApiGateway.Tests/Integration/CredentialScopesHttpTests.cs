@@ -3,7 +3,7 @@
 //   * W23 the picker (GET /api/v1/credential-scopes) lists the platform's catalog scopes with this tenant's Active use counts, needs connectors.manage, refuses a service principal and never
 //         calls the Broker or a vault. Every scope reads as bound with no warning and no entries: a credential goes only to the destination of the connection a second person approved, so
 //         nothing is listed per scope.
-//   * The retired allowed-hosts routes (add, approve, remove) no longer exist, even for an Admin, and the credentials.hosts.manage permission is gone (migration 0060).
+//   * The retired allowed-hosts routes (add, approve, remove) no longer exist, even for an Admin, and the credentials.hosts.manage permission is gone (migration 0061).
 // The picker is authenticated-only on the route (its rule is answered inside the action), so this class adds nothing to the route-enumeration persona matrix.
 
 using System.IdentityModel.Tokens.Jwt;
@@ -134,7 +134,7 @@ public sealed class CredentialScopesHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM security.CredentialScopeAllowedHosts WHERE TenantId = @T;", ("@T", _tenant.TenantId)));
     }
 
-    /// <summary>Migration 0060 retired credentials.hosts.manage: no permission row and no role grant remain.</summary>
+    /// <summary>Migration 0061 retired credentials.hosts.manage: no permission row and no role grant remain.</summary>
     [Fact]
     public async Task HostsManagePermission_IsRetired()
     {

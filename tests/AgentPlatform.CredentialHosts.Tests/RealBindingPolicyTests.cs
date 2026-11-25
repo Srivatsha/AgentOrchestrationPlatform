@@ -178,7 +178,7 @@ public sealed class RealBindingPolicyTests
         Assert.Equal(CredentialScopeBindingState.Unbound, await policy.GetStateAsync(foreign.TenantId, "HttpApi", scope, CancellationToken.None));
     }
 
-    /// <summary>Migration 0060: the retired permission credentials.hosts.manage is in no catalog row and no role grant.</summary>
+    /// <summary>Migration 0061: the retired permission credentials.hosts.manage is in no catalog row and no role grant.</summary>
     [Fact]
     public async Task RetiredPermission_IsGone()
     {
