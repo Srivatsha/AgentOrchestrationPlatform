@@ -1,26 +1,37 @@
 /**
  * File: DashboardPage.tsx
- * The Console's landing page -- real data from the real `GET /api/v1/dashboard/summary` endpoint
- * (component-technical-specification.md §19, Tier 4.5). Every number here is a live rollup; none
- * of it is mocked. Revised 2026-11-08: the Runs cards follow the selected project; every other card is
- * tenant-wide and says so; "Recorded sessions" counts recorded agent sessions, not live agent work.
+ * The Console's landing page, laid out as the owner-approved main-screens mockup: a white header (title, purpose,
+ * project and period pickers, Start run), five key figures, then the cards Recent runs, Waiting for you,
+ * Needs attention. Every number is live data from clients the Console already has (the dashboard summary,
+ * the run list and the approvals list); nothing is mocked.
  *
- * Updated 2026-11-08 (build-console-design-system): uses PageHeader and a Toolbar for the time window and Refresh.
- * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/dashboard`).
+ * What the picks cover, honestly: the project picker scopes the run figures and the two run lists; the period
+ * scopes the windowed figures (run outcomes, cost) and the run lists. Approvals waiting and the queue backlog are
+ * current, tenant-wide counts, and their tiles say so. No "Services" card: the Console has no service-health feed.
+ *
+ * Updated 2026-11-08 (build-console-design-system): PageHeader. Updated 2026-11-08 (build-user-docs): "?" help link.
+ * Updated 2026-11-24 (build-console-polish part 3): mockup layout, KPI tiles, cards, period select, Start run.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useProjectScope } from '@/features/projects/useProjectScope';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
+import { RunStatusBadge } from '@/shared/ui/StatusBadge';
+import { Button, PageHeader } from '@/shared/ui';
+import { IconPlus } from '@/shared/ui/icons';
+import { useCanDo } from '@/features/auth/permissionMatrix';
+import { StartRunDialog } from '@/features/runs/StartRunDialog';
+import { formatDuration } from '@/features/studio/domain/runs/runView';
+import type { RunSummary } from '@/shared/api/types';
 import { useDashboardSummary } from './hooks/useDashboardSummary';
-import { Button, PageHeader, Toolbar, ToolbarGroup } from '@/shared/ui';
-import { StatTile } from './StatTile';
-import { IconActivity, IconApprovals, IconClock, IconQueues, IconRuns, IconSparkCost } from '@/shared/ui/icons';
+import { useDashboardLists, type ListState } from './hooks/useDashboardLists';
+import { KpiTile } from './KpiTile';
 
-const WINDOW_OPTIONS = [
-  { label: '24 hours', days: 1 },
-  { label: '7 days', days: 7 },
-  { label: '30 days', days: 30 },
-  { label: '90 days', days: 90 },
+/** The periods on offer. They map to the summary's window in days and to the run lists' start-time filter. */
+const PERIOD_OPTIONS = [
+  { label: 'Today', days: 1 },
+  { label: 'Last 7 days', days: 7 },
+  { label: 'Last 30 days', days: 30 },
 ];
 
 /** Formats an average processing time in seconds as "45s", "3m 20s" or "1h 5m"; "—" when null.
@@ -33,44 +44,117 @@ export function formatProcessingTime(seconds: number | null): string {
   return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`;
 }
 
-/** The landing page. Steps: read the project scope from the URL (absent = All projects), offer the project selector, load the summary scoped to it (runs only),
- * and label the non-run cards "All projects" while a project is selected. */
+/** A titled card with an optional link at the right of its heading. */
+function DashCard({ title, link, className = '', children }: { title: string; link?: { to: string; label: string }; className?: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className={`min-w-0 rounded-lg border border-line bg-surface shadow-sm ${className}`}>
+      <h2 className="flex items-center border-b border-line px-4 py-3 text-[15px] font-semibold text-ink">
+        {title}
+        {link && (
+          <Link to={link.to} className="ml-auto text-sm font-semibold text-accent hover:underline">
+            {link.label}
+          </Link>
+        )}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+/** A card's loading, failed or empty line, or null when the list has rows. */
+function listNotice(state: ListState<unknown>, empty: string): ReactNode {
+  if (state.isLoading) return <p className="px-4 py-3 text-sm text-ink-soft">Loading…</p>;
+  if (state.failed) return <p className="px-4 py-3 text-sm text-ink-soft" role="status">Could not load this list.</p>;
+  if (state.items.length === 0) return <p className="px-4 py-3 text-sm text-ink-soft">{empty}</p>;
+  return null;
+}
+
+/** Run duration for the table, "—" while unfinished. */
+function durationOf(run: RunSummary): string {
+  return run.startedAt && run.completedAt ? formatDuration(run.completedAt.getTime() - run.startedAt.getTime()) : '—';
+}
+
+/**
+ * The landing page.
+ * @returns The page.
+ * @remarks
+ * Steps:
+ * 1. Read the project scope from the URL (absent = All projects) and keep the period in state.
+ * 2. Load the summary and the card lists for that project and period.
+ * 3. Render the header, the five key figures (each only from data the summary serves), then the cards.
+ * 4. Start run opens the Runs page's own dialog (same permission, same promoted-version rule) and opens the new run.
+ */
 export function DashboardPage() {
   const { projectId: selectedProjectId } = useProjectScope();
-  const allProjects = selectedProjectId ? 'All projects' : undefined;
-  const thisProject = selectedProjectId ? 'Selected project' : undefined;
+  const navigate = useNavigate();
+  const canStart = useCanDo('run.start');
   const [windowDays, setWindowDays] = useState(7);
+  const [showStart, setShowStart] = useState(false);
   const { summary, isLoading, error, refresh } = useDashboardSummary(windowDays, selectedProjectId);
+  const [listToken, setListToken] = useState(0);
+  const { recentRuns, failedRuns, pendingApprovals } = useDashboardLists(windowDays, selectedProjectId, listToken);
+  const periodLabel = PERIOD_OPTIONS.find((p) => p.days === windowDays)?.label.toLowerCase() ?? `${windowDays} days`;
+  const projectNote = selectedProjectId ? 'Selected project' : undefined;
+  const tenantNote = selectedProjectId ? 'All projects' : undefined;
+
+  const attentionRows: { key: string; title: string; detail: ReactNode }[] = [];
+  if (summary && summary.approvals.breachedCount > 0) {
+    attentionRows.push({
+      key: 'sla',
+      title: `${summary.approvals.breachedCount} approval${summary.approvals.breachedCount === 1 ? '' : 's'} past the SLA deadline`,
+      detail: <Link to="/approvals" className="text-accent hover:underline">Open approvals</Link>,
+    });
+  }
+  if (summary && summary.queues.abandonedCount + summary.queues.failedCount > 0) {
+    attentionRows.push({
+      key: 'queue',
+      title: `${summary.queues.failedCount} failed and ${summary.queues.abandonedCount} abandoned queue item${summary.queues.failedCount + summary.queues.abandonedCount === 1 ? '' : 's'}`,
+      detail: <Link to="/runs?tab=queues" className="text-accent hover:underline">Open queues</Link>,
+    });
+  }
+  for (const run of failedRuns.items) {
+    attentionRows.push({
+      key: run.runId,
+      title: `${run.workflowName ?? 'Workflow'}${run.workflowVersionNumber !== null ? ` v${run.workflowVersionNumber}` : ''} failed`,
+      detail: <Link to={`/runs/${run.runId}`} className="text-accent hover:underline">Open run</Link>,
+    });
+  }
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         help="dashboard"
         title="Dashboard"
-        subtitle="Live rollups across runs, approvals, queues, cost, and recorded sessions."
+        subtitle="What is running, what needs you, and how your workflows are doing."
         className="mb-0"
         actions={
-          <Toolbar label="Dashboard controls">
-            <ToolbarGroup label="Time window">
-              {WINDOW_OPTIONS.map((opt) => (
-                <Button
-                  key={opt.days}
-                  size="sm"
-                  variant={windowDays === opt.days ? 'primary' : 'ghost'}
-                  aria-pressed={windowDays === opt.days}
-                  onClick={() => setWindowDays(opt.days)}
-                >
-                  {opt.label}
-                </Button>
-              ))}
-            </ToolbarGroup>
-            <ToolbarGroup label="Project">
-              <ProjectDropdown />
-            </ToolbarGroup>
-            <ToolbarGroup>
-              <Button onClick={refresh}>Refresh</Button>
-            </ToolbarGroup>
-          </Toolbar>
+          <>
+            <ProjectDropdown />
+            <label className="flex items-center text-sm">
+              <span className="sr-only">Period</span>
+              <select className="field-input py-1 text-sm" value={windowDays} onChange={(e) => setWindowDays(Number(e.target.value))}>
+                {PERIOD_OPTIONS.map((opt) => (
+                  <option key={opt.days} value={opt.days}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              onClick={() => {
+                refresh();
+                setListToken((t) => t + 1);
+              }}
+            >
+              Refresh
+            </Button>
+            {canStart && (
+              <Button variant="primary" onClick={() => setShowStart(true)}>
+                <IconPlus size={14} />
+                Start run
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -82,72 +166,120 @@ export function DashboardPage() {
       )}
 
       {summary && (
-        <>
-          <section aria-label={selectedProjectId ? 'Run status (selected project)' : 'Run status'} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatTile
-              label="Running"
-              value={summary.runs.running + summary.runs.queued}
-              sub={`${summary.runs.paused} paused on approval`}
-              scope={thisProject}
-              icon={<IconRuns size={18} />}
-            />
-            <StatTile
-              label="Success rate"
-              value={summary.runs.successRatePercent !== null ? `${summary.runs.successRatePercent.toFixed(0)}%` : '—'}
-              sub={`${summary.runs.completed} completed · ${summary.runs.failed} failed`}
-              scope={thisProject}
-              icon={<IconActivity size={18} />}
-              tone={summary.runs.successRatePercent === null ? 'default' : summary.runs.successRatePercent >= 90 ? 'success' : 'warning'}
-            />
-            <StatTile
-              label="Approvals pending"
-              value={summary.approvals.pendingCount}
-              sub={summary.approvals.breachedCount > 0 ? `${summary.approvals.breachedCount} breached SLA` : 'None breached'}
-              scope={allProjects}
-              icon={<IconApprovals size={18} />}
-              tone={summary.approvals.breachedCount > 0 ? 'danger' : 'default'}
-            />
-            <StatTile
-              label="Recorded sessions"
-              value={summary.agentActivity.activeSessionCount}
-              sub={`${summary.agentActivity.totalSessionCountInWindow} started in window`}
-              scope={allProjects}
-              icon={<IconActivity size={18} />}
-            />
-          </section>
+        <section aria-label="Key figures" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <KpiTile
+            label="Runs"
+            value={summary.runs.queued + summary.runs.running + summary.runs.paused + summary.runs.completed + summary.runs.failed + summary.runs.cancelled}
+            sub={`${summary.runs.running + summary.runs.queued} running now · ${periodLabel}${projectNote ? ' · selected project' : ''}`}
+          />
+          <KpiTile
+            label="Success rate"
+            value={summary.runs.successRatePercent !== null ? `${summary.runs.successRatePercent.toFixed(0)}%` : '—'}
+            sub={`${summary.runs.completed} completed · ${summary.runs.failed} failed`}
+          />
+          <KpiTile
+            label="Waiting for you"
+            value={summary.approvals.pendingCount}
+            sub={`${summary.approvals.breachedCount > 0 ? `${summary.approvals.breachedCount} past SLA` : 'None past SLA'}${tenantNote ? ' · all projects' : ''}`}
+            attention={summary.approvals.pendingCount > 0}
+          />
+          <KpiTile
+            label="Queue backlog"
+            value={summary.queues.newCount}
+            sub={`${summary.queues.inProgressCount} in progress${tenantNote ? ' · all projects' : ''}`}
+          />
+          <KpiTile
+            label="LLM cost"
+            value={`$${summary.cost.totalCostUsd.toFixed(2)}`}
+            sub={`${summary.cost.callCount} calls · ${periodLabel}${tenantNote ? ' · all projects' : ''}`}
+          />
+        </section>
+      )}
 
-          <section aria-label="Queue and cost" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatTile
-              label="Queue items (new)"
-              value={summary.queues.newCount}
-              sub={`${summary.queues.inProgressCount} in progress · ${summary.queues.abandonedCount} abandoned`}
-              scope={allProjects}
-              icon={<IconQueues size={18} />}
-            />
-            <StatTile
-              label="Queue throughput"
-              value={summary.queues.successfulCount}
-              sub={`${summary.queues.failedCount} failed · avg ${formatProcessingTime(summary.queues.averageProcessingSeconds)}`}
-              scope={allProjects}
-              icon={<IconQueues size={18} />}
-              tone={summary.queues.failedCount > 0 ? 'warning' : 'default'}
-            />
-            <StatTile
-              label="LLM spend"
-              value={`$${summary.cost.totalCostUsd.toFixed(2)}`}
-              sub={`${summary.cost.callCount} calls`}
-              scope={allProjects}
-              icon={<IconSparkCost size={18} />}
-            />
-            <StatTile
-              label="Median approval time"
-              value={summary.approvals.medianResolutionMinutes !== null ? `${summary.approvals.medianResolutionMinutes.toFixed(0)}m` : '—'}
-              sub="Time to decision"
-              scope={allProjects}
-              icon={<IconClock size={18} />}
-            />
-          </section>
-        </>
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <DashCard title="Recent runs" link={{ to: '/runs', label: 'View all' }}>
+          {listNotice(recentRuns, 'No runs in this period.') ?? (
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <caption className="sr-only">Recent runs</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Workflow</th>
+                    <th scope="col">Project</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Started</th>
+                    <th scope="col">Duration</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentRuns.items.map((run) => (
+                    <tr key={run.runId}>
+                      <td>
+                        <Link to={`/runs/${run.runId}`} className="font-medium text-accent hover:underline">
+                          {run.workflowName ?? 'Unnamed workflow'}
+                        </Link>
+                        {run.workflowVersionNumber !== null && <span className="ml-2 text-xs text-ink-soft">v{run.workflowVersionNumber}</span>}
+                      </td>
+                      <td className="text-ink-soft">{run.projectName ?? '—'}</td>
+                      <td>
+                        <RunStatusBadge status={run.status} />
+                      </td>
+                      <td className="text-ink-soft">{run.startedAt ? run.startedAt.toLocaleString() : '—'}</td>
+                      <td className="text-ink-soft">{durationOf(run)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </DashCard>
+
+        <DashCard title="Waiting for you" link={{ to: '/approvals', label: 'Approvals' }}>
+          {listNotice(pendingApprovals, 'Nothing is waiting for a decision.') ?? (
+            <ul className="grid px-4 pb-2">
+              {pendingApprovals.items.map((task) => (
+                <li key={task.taskId} className="grid gap-0.5 border-b border-line py-2.5 last:border-b-0">
+                  <b className="text-sm font-semibold text-ink">{task.nodeName}</b>
+                  <span className="text-xs text-ink-soft">
+                    {task.workflowName ?? 'Workflow'} · {task.slaBreached ? 'past SLA, was due ' : 'due '}
+                    {task.slaDueAt.toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {tenantNote && <p className="px-4 pb-3 text-xs text-ink-muted">Shows all projects.</p>}
+        </DashCard>
+
+        <DashCard title="Needs attention">
+          {summary || failedRuns.failed ? (
+            attentionRows.length > 0 ? (
+              <ul className="grid px-4 pb-2">
+                {attentionRows.map((row) => (
+                  <li key={row.key} className="grid gap-0.5 border-b border-line py-2.5 last:border-b-0">
+                    <b className="text-sm font-semibold text-ink">{row.title}</b>
+                    <span className="text-xs text-ink-soft">{row.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-4 py-3 text-sm text-ink-soft">Nothing needs attention.</p>
+            )
+          ) : (
+            <p className="px-4 py-3 text-sm text-ink-soft">Loading…</p>
+          )}
+        </DashCard>
+      </div>
+
+      {showStart && (
+        <StartRunDialog
+          projectId={selectedProjectId}
+          onClose={() => setShowStart(false)}
+          onStarted={(runId) => {
+            setShowStart(false);
+            navigate(`/runs/${runId}`, { state: { from: '/dashboard' } });
+          }}
+        />
       )}
     </div>
   );
