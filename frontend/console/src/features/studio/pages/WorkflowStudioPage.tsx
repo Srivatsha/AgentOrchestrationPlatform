@@ -40,7 +40,8 @@
 // Updated 2026-11-08 (build-console-design-system): canvas actions and zoom are shared Toolbars; the AI chat pane is shown only to people with the workflow-author permission.
 // Updated 2026-11-15 (build-console-nav-consolidation): the right column is one full-height dock (StudioRightDock) with Properties and Assistant tabs, an optional split, a resizable width and a collapse-to-strip; the panels' content is unchanged.
 // Updated 2026-11-11 (build-project-scoping): the project scope is read from the URL (`?projectId=`), not a stored selection; changing it does not reload the open workflow.
-// Updated 2026-11-11 (build-tenant-switcher): the project selector is rendered in the Studio toolbar (it left the application header).
+// Updated 2026-11-25 (polish part 3): the canvas page no longer shows a project picker; the project appears only in the canvas header subtitle ("Project X").
+// Updated 2026-11-11 (build-tenant-switcher): the project selector was rendered in the Studio toolbar (it left the application header).
 // Updated 2026-11-11 (build-user-docs): the toolbar carries a "?" link to the Workflow Studio guide page.
 // Updated 2026-11-24 (build-console-polish part 3, step 2): layout only. A white header (breadcrumb back to the Workflow Studio list, name, Draft chip,
 // Test run / Save / Request promotion, and the Canvas / Triggers / Versions / Comments tabs) sits above a Steps palette (with the project browser one tab
@@ -57,7 +58,6 @@ import { StudioLeftPane } from '../components/LeftPane/StudioLeftPane';
 import { StudioLifecycleActions } from '../components/Toolbar/StudioToolbar';
 import { useProjectScope } from '@/features/projects/useProjectScope';
 import { IconPlus } from '@/shared/ui/icons';
-import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
 import { useWorkflowAutosave } from '../state/useWorkflowAutosave';
 import { useAgentVersionInfo } from '../state/useAgentVersionPins';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -760,7 +760,6 @@ export function WorkflowStudioPage() {
       <div className="flex-1 min-w-0 flex flex-col">
         <StudioToolbar
           help="workflow-studio"
-          projectSelector={<ProjectDropdown />}
           canUndo={store.canUndo}
           canRedo={store.canRedo}
           onUndo={store.undo}
