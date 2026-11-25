@@ -66,41 +66,19 @@ public sealed class AgentTemplateServiceTests
         Assert.Equal(6, list.Count);
         Assert.All(new[] { "document-extractor", "validator", "classifier-router", "summarizer-reporter" },
             id => Assert.Equal(AgentTemplateStatus.Available, list.Single(t => t.TemplateId == id).Status));
-        var fetcher = list.Single(t => t.TemplateId == "data-fetcher");
-        Assert.Equal(AgentTemplateStatus.Planned, fetcher.Status);
-        // The data fetcher needs Relational and Files. Which of them is registered depends on the Runners that have registered their connectors in the shared database (the Relational engine is merged, the
-        // Files engine is not), so the expected MissingEngines is derived from the SAME source the service uses, in the template's order; the status is Planned in every branch (the template is a shell).
+        // Phase 2: Data Fetcher and Web Navigator are real templates. Their status is derived from the SAME source the service uses (Relational is merged; Browser registers when a Runner with the engine
+        // has written the connector), so the expectation follows the registered engines instead of a hard-coded value.
         var registered = await new SqlRegisteredEngineSource(ConnectionString).GetAsync(default);
-        var expectedMissing = new[] { "Relational", "Files" }.Where(engine => !registered.IsEngineAvailable(engine)).ToArray();
-        Assert.Equal(expectedMissing, fetcher.MissingEngines);
-        var fetcherRefusal = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync("data-fetcher", Defaults, default));
-        if (expectedMissing.Length > 0)
-        {
-            // branch 1 (an engine is still missing, at least Files today): the refusal names every missing engine and no registered one
-            Assert.All(expectedMissing, engine => Assert.Contains(engine, fetcherRefusal.Message, StringComparison.Ordinal));
-            Assert.All(new[] { "Relational", "Files" }.Except(expectedMissing), engine => Assert.DoesNotContain(engine, fetcherRefusal.Message, StringComparison.Ordinal));
-        }
-        else
-        {
-            // branch 2 (both engines registered): still refused, now because the template is a shell and not because an engine is missing
-            Assert.Contains("no instructions or contracts", fetcherRefusal.Message, StringComparison.Ordinal);
-        }
-
+        var fetcher = list.Single(t => t.TemplateId == "data-fetcher");
+        Assert.Equal(registered.IsEngineAvailable("Relational") ? AgentTemplateStatus.Available : AgentTemplateStatus.Planned, fetcher.Status);
+        Assert.Equal(registered.IsEngineAvailable("Relational") ? Array.Empty<string>() : new[] { "Relational" }, fetcher.MissingEngines);
+        Assert.Equal("Relational", fetcher.ConnectionTools!.Engine);
+        Assert.True(fetcher.ConnectionTools.AllRead);
         var navigator = list.Single(t => t.TemplateId == "web-navigator");
-        // The Web Navigator is a SHELL (no instructions or schemas): it stays Planned and refused whether or not a Runner with the Browser engine has registered the connector in this
-        // database (the Architect's ruling for build-browser-engine). Only MissingEngines depends on that registration; the status never does.
-        Assert.Equal(AgentTemplateStatus.Planned, navigator.Status);
-        var browserRegistered = await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectorRegistry r WHERE r.EngineType = 'Browser' AND r.Source = 'Builtin' AND r.TenantId IS NULL AND EXISTS (SELECT 1 FROM connectors.ConnectorOperations o WHERE o.ConnectorType = r.ConnectorType AND o.Status = 'Available');") > 0;
-        if (browserRegistered)
-        {
-            Assert.Empty(navigator.MissingEngines);
-            var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync("web-navigator", Defaults, default));
-            Assert.Contains("no instructions or contracts", refused.Message, StringComparison.Ordinal); // refused because it is a shell, not because an engine is missing
-        }
-        else
-        {
-            Assert.Equal(new[] { "Browser" }, navigator.MissingEngines);
-        }
+        Assert.Equal(registered.IsEngineAvailable("Browser") ? AgentTemplateStatus.Available : AgentTemplateStatus.Planned, navigator.Status);
+        Assert.Equal(registered.IsEngineAvailable("Browser") ? Array.Empty<string>() : new[] { "Browser" }, navigator.MissingEngines);
+        Assert.Equal(8, navigator.ConnectionTools!.Operations.Count);
+        Assert.True(navigator.ConnectionTools.SecureTextOptional);
 
         var extractor = list.Single(t => t.TemplateId == "document-extractor");
         Assert.Equal(new[] { "read_document" }, extractor.ToolNames);
@@ -226,7 +204,7 @@ public sealed class AgentTemplateServiceTests
         var templates = TemplatesFor(tenant, user, AuthorCodes, new DocumentsOnly());
         var ex = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync(id, Defaults, default));
         Assert.Contains(missingEngine, ex.Message, StringComparison.Ordinal);
-        Assert.Contains("Files", ex.Message, StringComparison.Ordinal); // both required engines are named
+        Assert.DoesNotContain("Files", ex.Message, StringComparison.Ordinal); // phase 2: the Files engine is not required
         Assert.Contains("Planned", ex.Message, StringComparison.Ordinal);
         Assert.Equal(0, await AgentCountAsync(tenant));
     }
@@ -264,8 +242,11 @@ public sealed class AgentTemplateServiceTests
         Assert.NotNull(detail.OutputSchemaJson);
         Assert.Equal("read_document", Assert.Single(detail.Tools).ToolName);
         Assert.Equal(AgentTemplateStatus.Available, detail.Summary.Status);
-        var planned = await templates.GetAsync("data-fetcher", default);
-        Assert.Equal(AgentTemplateStatus.Planned, planned.Summary.Status);
+        var fetcher = await templates.GetAsync("data-fetcher", default);
+        Assert.False(string.IsNullOrWhiteSpace(fetcher.Instructions));
+        Assert.NotNull(fetcher.ExampleInputJson);
+        Assert.Equal(new[] { "Relational" }, fetcher.Summary.RequiredEngines);
+        Assert.NotNull(fetcher.Summary.ConnectionTools);
     }
 
     /// <summary>Another tenant cannot see the copy; a project in the caller's tenant works and scopes the agent; a foreign project id is refused with nothing created.</summary>
@@ -510,26 +491,27 @@ public sealed class AgentTemplateServiceTests
         var templates = new AgentTemplateService(
             GuardFor(tenant, author, AuthorCodes), new SqlRegisteredEngineSource(ConnectionString), actor.Agents, new RacingToolWriter(actor.Tools), actor.ToolReader,
             SettingsService(limits), new CatalogValidation(limits), limits,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentTemplateService>.Instance);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentTemplateService>.Instance,
+            ConnectionToolsFor(tenant, author, AuthorCodes, limits, actor));
         var result = await templates.UseAsync("document-extractor", Defaults, default);
         var tool = Assert.Single(result.Tools);
         Assert.Equal(("read_document_2", "Created"), (tool.ToolName, tool.Outcome));
         Assert.Equal(2, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
     }
 
-    /// <summary>S9: a template with no instructions or schemas is Planned and refused even when every engine is registered, and nothing is created.</summary>
+    /// <summary>Phase 2: with every engine registered the two connection templates are Available (they are no longer shells), and a use with no connection is refused with a code before anything is created.</summary>
     [Theory]
     [InlineData("data-fetcher")]
     [InlineData("web-navigator")]
-    public async Task Use_ShellTemplate_IsRefusedEvenWithEveryEngineRegistered(string id)
+    public async Task ConnectionTemplate_IsAvailableWithItsEngine_AndNeedsAConnection(string id)
     {
         var tenant = await CreateTenantAsync();
         var user = await CreateUserAsync();
         var templates = TemplatesFor(tenant, user, AuthorCodes, new AllEngines());
         var summary = (await templates.ListAsync(default)).Single(t => t.TemplateId == id);
-        Assert.Equal(AgentTemplateStatus.Planned, summary.Status);
-        var ex = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => templates.UseAsync(id, Defaults, default));
-        Assert.Contains("Planned", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(AgentTemplateStatus.Available, summary.Status);
+        var ex = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => templates.UseAsync(id, Defaults, default));
+        Assert.Equal("CONNECTIONS_REQUIRED", ex.Code);
         Assert.Equal(0, await AgentCountAsync(tenant));
         Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
     }

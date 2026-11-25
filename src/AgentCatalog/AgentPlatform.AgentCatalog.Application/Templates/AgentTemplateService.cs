@@ -10,6 +10,8 @@
 //     (never duplicated); otherwise a tenant-level draft tool is created. The agent draft can only pin PUBLISHED tool versions (the store refuses a
 //     draft tool), so an unpublished tool is reported in the result and in the next steps, and the agent draft is still created.
 //   * Provenance is recorded in the agent's description ("Created from template <id> version <n>."), so no schema change is needed.
+//   * Connection templates (phase 2: Data Fetcher, Web Navigator): "use" takes connection ids (and a Credential asset NAME). ITemplateConnectionToolService first PLANS (reads only: count,
+//     tenant, engine, approval, operations, asset), so a refusal happens before any agent or tool exists; after the agent is created it reuses or creates exactly the planned tools.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Interfaces;
@@ -59,6 +61,7 @@ public sealed class AgentTemplateService : IAgentTemplateService
     private readonly CatalogValidation _validation;
     private readonly AgentCatalogLimits _limits;
     private readonly ILogger<AgentTemplateService> _logger;
+    private readonly ITemplateConnectionToolService _connectionTools;
 
     /// <summary>Creates the service.</summary>
     /// <param name="guard">Resolves the validated caller and checks permissions.</param>
@@ -70,6 +73,7 @@ public sealed class AgentTemplateService : IAgentTemplateService
     /// <param name="validation">Content rules, run before anything is written.</param>
     /// <param name="limits">Catalog limits.</param>
     /// <param name="logger">Records uses and refusals.</param>
+    /// <param name="connectionTools">Plans and applies the tools over the caller's connections (connection templates).</param>
     public AgentTemplateService(
         CatalogCallerGuard guard,
         IRegisteredEngineSource engines,
@@ -79,8 +83,10 @@ public sealed class AgentTemplateService : IAgentTemplateService
         ITenantAgentSettingsService settings,
         CatalogValidation validation,
         AgentCatalogLimits limits,
-        ILogger<AgentTemplateService> logger)
+        ILogger<AgentTemplateService> logger,
+        ITemplateConnectionToolService connectionTools)
     {
+        _connectionTools = connectionTools;
         _guard = guard;
         _engines = engines;
         _agents = agents;
@@ -119,7 +125,7 @@ public sealed class AgentTemplateService : IAgentTemplateService
         var engines = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
         return new AgentTemplateDetail(
             Summarize(template, engines), template.Purpose, template.Instructions, template.InputSchemaJson, template.OutputSchemaJson,
-            template.Limits, template.SuggestedModelAlias, template.MinimumTools);
+            template.Limits, template.SuggestedModelAlias, template.MinimumTools, template.ExampleInputJson);
     }
 
     /// <inheritdoc />
@@ -127,6 +133,8 @@ public sealed class AgentTemplateService : IAgentTemplateService
     /// Steps:
     /// 1. Require agents.manage; take tenant and user from the caller. Find the template (unknown is not found).
     /// 2. Refuse a Planned template (409): naming the missing engines when there are any; a shell with no instructions or schemas is refused even when its engines exist. Availability is read now, not cached.
+    /// 2b. For a connection template, PLAN the connection tools (reads only): count, tenant, engine, approval, operations and Credential asset are checked now, so a refusal
+    ///    (400 or 409 with a stable code, 404 for a missing or foreign connection) leaves no agent and no tool behind.
     /// 3. Build the agent draft from the template: instructions, schemas, alias, and limits (template defaults lowered to the tenant maximum and the
     ///    catalog bounds; explicit overrides kept as given), and validate it BEFORE anything is written, so a bad override leaves nothing behind.
     /// 4. Create the agent (the writer validates the project in the caller's tenant), with provenance in the description.
@@ -158,6 +166,7 @@ public sealed class AgentTemplateService : IAgentTemplateService
             throw new AgentCatalogConflictException($"The template '{template.Name}' is Planned and cannot be used yet: it has no instructions or contracts.");
         }
 
+        var plan = await _connectionTools.PlanAsync(tenantId, template, request, cancellationToken).ConfigureAwait(false);
         var tenantMaximum = (await _settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
         var draft = new AgentDraft(
             template.Instructions,
@@ -184,6 +193,15 @@ public sealed class AgentTemplateService : IAgentTemplateService
             foreach (var tool in template.MinimumTools)
             {
                 var outcome = await ResolveToolAsync(tenantId, tool, request.ProjectId, cancellationToken).ConfigureAwait(false);
+                used.Add(outcome);
+                if (outcome is { Pinned: true, ToolVersionId: { } versionId })
+                {
+                    pinned.Add(versionId);
+                }
+            }
+
+            foreach (var outcome in await _connectionTools.ApplyAsync(tenantId, plan, request.ProjectId, cancellationToken).ConfigureAwait(false))
+            {
                 used.Add(outcome);
                 if (outcome is { Pinned: true, ToolVersionId: { } versionId })
                 {
@@ -218,7 +236,7 @@ public sealed class AgentTemplateService : IAgentTemplateService
             template.TemplateId, template.TemplateVersion, template.Name, template.Description, template.Category,
             missing.Count == 0 && !IsShell(template) ? AgentTemplateStatus.Available : AgentTemplateStatus.Planned,
             template.RequiredEngines, missing, template.MinimumTools.Select(t => t.ToolName).ToArray(),
-            PropertySummary(template.InputSchemaJson), PropertySummary(template.OutputSchemaJson));
+            PropertySummary(template.InputSchemaJson), PropertySummary(template.OutputSchemaJson), template.ConnectionTools);
     }
 
     /// <summary>True for a Planned shell: a template with empty instructions or no schemas can never be used, whatever engines are registered.</summary>

@@ -60,7 +60,7 @@ public sealed class AgentTemplatesController : CatalogControllerBase
     /// <param name="templateId">The template slug.</param>
     /// <param name="request">Optional name, project, model alias and limit overrides.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
-    /// <returns>201 <see cref="UseAgentTemplateResult"/>; 404 unknown template or unreachable project; 409 Planned template; 400 invalid override.</returns>
+    /// <returns>201 <see cref="UseAgentTemplateResult"/>; 404 unknown template, unreachable project, or a missing or foreign connection; 409 Planned template, an unapproved or archived connection, or a missing operation (stable code); 400 invalid override, wrong connection count or engine, or an unusable Credential asset (stable code).</returns>
     /// <remarks>
     /// Steps:
     /// 1. Refuse (404) a project the caller cannot reach; an absent body means all defaults.
@@ -82,7 +82,7 @@ public sealed class AgentTemplatesController : CatalogControllerBase
             templateId,
             new UseAgentTemplateRequest(
                 request.Name, request.ProjectId, request.ModelAlias, request.MaxIterations, request.MaxContextTokens,
-                request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode),
+                request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode, request.ConnectionIds, request.CredentialAsset),
             cancellationToken).ConfigureAwait(false);
         return Created($"/api/v1/agents/{result.AgentId}", result);
     });

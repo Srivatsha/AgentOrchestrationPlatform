@@ -229,12 +229,34 @@ internal static class CatalogTestSupport
     {
         var codeList = codes.ToArray();
         var limits = new AgentCatalogLimits();
-        var actor = ActAs(tenantId, userId, codeList, limits);
+        // The same stand-in source (when given) also drives the tool store's pin validation, so a connection template test does not depend on which engines a Runner registered in the shared database.
+        var actor = ActAs(tenantId, userId, codeList, limits, engines);
         return new AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService(
             GuardFor(tenantId, userId, codeList),
             engines ?? new SqlRegisteredEngineSource(ConnectionString),
             actor.Agents, actor.Tools, actor.ToolReader, SettingsService(limits), new CatalogValidation(limits), limits,
-            NullLogger<AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService>.Instance);
+            NullLogger<AgentPlatform.AgentCatalog.Application.Templates.AgentTemplateService>.Instance,
+            ConnectionToolsFor(tenantId, userId, codeList, limits, actor));
+    }
+
+    /// <summary>Builds the real connection-tools half of the template service over the real stores, with the tool writer of <paramref name="actor"/>.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller's user id.</param>
+    /// <param name="codes">The permission codes the caller holds.</param>
+    /// <param name="limits">The catalog limits.</param>
+    /// <param name="actor">The actor whose tool writer and reader are used.</param>
+    /// <returns>The service.</returns>
+    public static AgentPlatform.AgentCatalog.Application.Templates.TemplateConnectionToolService ConnectionToolsFor(
+        Guid tenantId, Guid userId, IEnumerable<string> codes, AgentCatalogLimits limits, Actor actor)
+    {
+        var connections = new SqlConnectionStore(ConnectionString);
+        var definitions = new SqlConnectorDefinitionStore(ConnectionString);
+        var draftTools = new AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionDraftToolService(
+            connections, definitions, actor.Tools, GuardFor(tenantId, userId, codes),
+            NullLogger<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionDraftToolService>.Instance);
+        return new AgentPlatform.AgentCatalog.Application.Templates.TemplateConnectionToolService(
+            connections, definitions, draftTools, actor.Tools, actor.ToolReader, new SqlSecureTextAssetCheck(ConnectionString), limits,
+            NullLogger<AgentPlatform.AgentCatalog.Application.Templates.TemplateConnectionToolService>.Instance);
     }
 
     /// <summary>Arranges the runtime-registered Documents connector and its Available read_document operation, as the Runner's registrar writes them.</summary>

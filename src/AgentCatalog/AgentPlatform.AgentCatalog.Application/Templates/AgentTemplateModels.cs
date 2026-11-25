@@ -33,6 +33,18 @@ public sealed record AgentTemplateLimits(int MaxIterations, int MaxContextTokens
 /// <param name="InputSchemaJson">The tool's argument schema as compact JSON text.</param>
 public sealed record AgentTemplateTool(string ToolName, string ConnectorType, string OperationKey, string SideEffect, string Description, string InputSchemaJson);
 
+/// <summary>
+/// What a template needs from the caller's connections (phase 2): the engine, how many connections, and which operations become the agent's tools. It names no connection:
+/// the caller picks the connections when using the template.
+/// </summary>
+/// <param name="Engine">The engine every chosen connection must belong to, for example Relational or Browser.</param>
+/// <param name="MinConnections">Fewest connections the caller must choose (at least 1).</param>
+/// <param name="MaxConnections">Most connections the caller may choose.</param>
+/// <param name="AllRead">True when every read operation of each connection's published definition becomes a tool (Relational).</param>
+/// <param name="Operations">The operation keys that become tools when AllRead is false (Browser); empty when AllRead.</param>
+/// <param name="SecureTextOptional">True when the caller may name a Credential asset, which adds the secure username and password type-into tools (Browser).</param>
+public sealed record AgentTemplateConnectionTools(string Engine, int MinConnections, int MaxConnections, bool AllRead, IReadOnlyList<string> Operations, bool SecureTextOptional);
+
 /// <summary>A platform-shipped agent template, as loaded from its embedded definition.</summary>
 /// <param name="TemplateId">Stable slug, for example document-extractor.</param>
 /// <param name="TemplateVersion">Version of the shipped definition (a change to shipped content raises it).</param>
@@ -47,6 +59,8 @@ public sealed record AgentTemplateTool(string ToolName, string ConnectorType, st
 /// <param name="Limits">Shipped default limits.</param>
 /// <param name="SuggestedModelAlias">A suggested logical model alias, or null for the tenant default route.</param>
 /// <param name="MinimumTools">The generic tools the agent needs, none that need a connection.</param>
+/// <param name="ConnectionTools">What the template needs from the caller's connections, or null for a template with no connection tools.</param>
+/// <param name="ExampleInputJson">A worked example of the input (compact JSON text, valid against the input schema), or null.</param>
 public sealed record AgentTemplate(
     string TemplateId,
     int TemplateVersion,
@@ -60,7 +74,9 @@ public sealed record AgentTemplate(
     string? OutputSchemaJson,
     AgentTemplateLimits Limits,
     string? SuggestedModelAlias,
-    IReadOnlyList<AgentTemplateTool> MinimumTools);
+    IReadOnlyList<AgentTemplateTool> MinimumTools,
+    AgentTemplateConnectionTools? ConnectionTools = null,
+    string? ExampleInputJson = null);
 
 /// <summary>One template in the Agent Hub list.</summary>
 /// <param name="TemplateId">Stable slug.</param>
@@ -74,6 +90,7 @@ public sealed record AgentTemplate(
 /// <param name="ToolNames">Names of the tools the template needs.</param>
 /// <param name="InputSummary">Top-level input property names with their types, or empty.</param>
 /// <param name="OutputSummary">Top-level output property names with their types, or empty.</param>
+/// <param name="ConnectionTools">What the template needs from the caller's connections (the Console shows its pickers from this), or null.</param>
 public sealed record AgentTemplateSummary(
     string TemplateId,
     int TemplateVersion,
@@ -85,7 +102,8 @@ public sealed record AgentTemplateSummary(
     IReadOnlyList<string> MissingEngines,
     IReadOnlyList<string> ToolNames,
     IReadOnlyList<string> InputSummary,
-    IReadOnlyList<string> OutputSummary);
+    IReadOnlyList<string> OutputSummary,
+    AgentTemplateConnectionTools? ConnectionTools = null);
 
 /// <summary>A template with everything needed to preview it.</summary>
 /// <param name="Summary">The list view of the template.</param>
@@ -96,6 +114,7 @@ public sealed record AgentTemplateSummary(
 /// <param name="Limits">Shipped default limits.</param>
 /// <param name="SuggestedModelAlias">Suggested alias, or null.</param>
 /// <param name="Tools">The tools, with their descriptions and schemas.</param>
+/// <param name="ExampleInputJson">A worked example of the input, or null.</param>
 public sealed record AgentTemplateDetail(
     AgentTemplateSummary Summary,
     string Purpose,
@@ -104,7 +123,8 @@ public sealed record AgentTemplateDetail(
     string? OutputSchemaJson,
     AgentTemplateLimits Limits,
     string? SuggestedModelAlias,
-    IReadOnlyList<AgentTemplateTool> Tools);
+    IReadOnlyList<AgentTemplateTool> Tools,
+    string? ExampleInputJson = null);
 
 /// <summary>What the caller supplies when using a template. Tenant, owner and author are never fields.</summary>
 /// <param name="Name">Optional agent name; the template name is used when blank.</param>
@@ -114,6 +134,8 @@ public sealed record AgentTemplateDetail(
 /// <param name="MaxContextTokens">Override of the template default, or null.</param>
 /// <param name="MaxToolCallsPerResponse">Override of the template default, or null.</param>
 /// <param name="MaxToolCallsPerNode">Override of the template default, or null.</param>
+/// <param name="ConnectionIds">The connections whose operations become the agent's tools (templates with connection tools only; null or empty for the others). Each must be an approved connection of the caller's tenant.</param>
+/// <param name="CredentialAsset">The NAME of a Credential asset for the secure username and password tools (Web Navigator only), never a value; null for none.</param>
 public sealed record UseAgentTemplateRequest(
     string? Name,
     Guid? ProjectId,
@@ -121,7 +143,9 @@ public sealed record UseAgentTemplateRequest(
     int? MaxIterations = null,
     int? MaxContextTokens = null,
     int? MaxToolCallsPerResponse = null,
-    int? MaxToolCallsPerNode = null);
+    int? MaxToolCallsPerNode = null,
+    IReadOnlyList<Guid>? ConnectionIds = null,
+    string? CredentialAsset = null);
 
 /// <summary>How one template tool was handled by a copy.</summary>
 /// <param name="ToolName">The tool's name in the tenant.</param>
@@ -129,7 +153,8 @@ public sealed record UseAgentTemplateRequest(
 /// <param name="ToolVersionId">The tool version (draft or published), or null.</param>
 /// <param name="Outcome">Reused (an existing tenant tool for the operation), Created (a new draft tool) or NotCreated (the caller may not create tools).</param>
 /// <param name="Pinned">True when the agent draft pins the tool's published version; false when it still has to be published and added.</param>
-public sealed record UsedTemplateTool(string ToolName, Guid? ToolId, Guid? ToolVersionId, string Outcome, bool Pinned);
+/// <param name="ConnectionId">The connection the tool runs over, or null for a generic tool.</param>
+public sealed record UsedTemplateTool(string ToolName, Guid? ToolId, Guid? ToolVersionId, string Outcome, bool Pinned, Guid? ConnectionId = null);
 
 /// <summary>The result of using a template.</summary>
 /// <param name="AgentId">The new agent.</param>
