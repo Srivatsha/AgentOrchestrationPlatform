@@ -1,7 +1,7 @@
 // File: SpecImportService.cs
 // ISpecImportService: "import a spec by URL" on the Platform API side (build-connection-wizard, connection-wizard.md section 5.4, control W16). The Platform API NEVER fetches (C27):
 // it validates the URL (fast feedback; the Runner repeats every rule), inserts a Pending row of connectors.SpecImportJobs under the per-user and per-tenant limits and audits the
-// request. The Runner's SpecImportWorker fetches (outbound allow-list, no credential, no redirects, 2 MiB, 15 s, content-type allow-list) and converts with the offline importer. Later
+// request. The Runner's SpecImportWorker fetches (fixed outbound protections, no credential, no redirects, 2 MiB, 15 s, content-type allow-list) and converts with the offline importer. Later
 // this service reads the metadata-only proposal back, and ACCEPT turns it into a Draft definition version AS THE REQUESTING USER through the existing import pipeline (the same
 // validator, the same key and engine rules, C4: the importer is the author). No raw document is ever stored here or by the Runner.
 
@@ -44,7 +44,7 @@ public sealed class SpecImportService : ISpecImportService
     /// <param name="store">Import job persistence.</param>
     /// <param name="connections">Checks that a named connection is in the caller's tenant.</param>
     /// <param name="definitions">The existing definition import pipeline (validator, author rules).</param>
-    /// <param name="baseUrlPolicy">The platform URL policy (scheme tolerance, ports, host allow-list).</param>
+    /// <param name="baseUrlPolicy">The platform URL policy (scheme tolerance and the fixed destination protections; no host list).</param>
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (host only, C17).</param>
     /// <param name="audit">The platform audit seam; null refuses a request (it would be unaudited).</param>

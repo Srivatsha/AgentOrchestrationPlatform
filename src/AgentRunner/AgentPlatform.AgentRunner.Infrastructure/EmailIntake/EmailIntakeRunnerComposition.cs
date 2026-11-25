@@ -62,17 +62,26 @@ public static class EmailIntakeRunnerComposition
     /// <param name="connectionString">The platform connection string.</param>
     /// <returns>The services.</returns>
     /// <remarks>
-    /// Steps: the core; the target policy (fail closed: without a classifier every non-loopback address counts as private); the IMAP and Graph factories; the parser;
+    /// Steps: the core; the target policy (the fixed protections; the retired server and port lists are logged once); the IMAP and Graph factories; the parser;
     /// the credential source over the Broker client (which must support probe leases); finally decorate the connector registry and the definition source so the startup
     /// catalog registration reports the Mailbox engine (needs AddAgentToolkit first).
     /// </remarks>
     public static IServiceCollection AddEmailIntakeRunner(this IServiceCollection services, IConfiguration configuration, string environmentName, string connectionString)
     {
         services.AddEmailIntakeRunnerCore(configuration, environmentName, connectionString, configuration["ServiceAuth:ClientId"] ?? "agent-runner");
-        services.TryAddSingleton(sp => new MailboxTargetPolicy(
-            sp.GetRequiredService<IOptions<EmailIntakeOptions>>().Value,
-            environmentName,
-            address => sp.GetService<INetworkAddressClassifier>()?.IsPrivateOrReserved(address) ?? true));
+        services.TryAddSingleton(sp =>
+        {
+            foreach (var key in EmailIntakeOptions.RetiredKeys.Where(k => configuration.GetSection(k).Exists()))
+            {
+                sp.GetService<ILoggerFactory>()?.CreateLogger("EmailIntake").LogWarning("Configuration key {Key} is no longer used: outbound reach is limited by the approved connection's destination and the fixed protections, not by a list.", key);
+            }
+
+            // SE-D04: the environment comes from the registered IHostEnvironment only (else Production); SE-D08: the host's shared platform endpoint set.
+            return new MailboxTargetPolicy(
+                sp.GetRequiredService<IOptions<EmailIntakeOptions>>().Value,
+                sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName ?? "Production",
+                sp.GetService<AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet>() ?? AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
+        });
         services.AddSingleton<IMailboxClientFactory>(sp => new ImapMailboxClientFactory(sp.GetRequiredService<MailboxTargetPolicy>()));
         services.AddSingleton<IMailboxClientFactory>(sp => new GraphMailboxClientFactory(sp.GetRequiredService<IOptions<EmailIntakeOptions>>().Value, sp.GetRequiredService<MailboxTargetPolicy>()));
         services.TryAddSingleton<IMailParser>(_ => new MimeKitMailParser());

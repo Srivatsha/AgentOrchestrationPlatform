@@ -22,6 +22,9 @@ using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Polly;
 using Polly.Extensions.Http;
@@ -37,8 +40,8 @@ public static class AgentToolkitServiceCollectionExtensions
     /// <param name="services">The DI container being configured.</param>
     /// <param name="configuration">
     /// Configuration providing the "AgentToolkitDatabase" connection string and the
-    /// "AgentToolkit" section (bound to <see cref="AgentToolkitOptions"/> — in particular, its
-    /// deny-by-default <c>AllowedHosts</c> outbound allowlist).
+    /// "AgentToolkit" section (bound to <see cref="AgentToolkitOptions"/>). There is no outbound host list any more:
+    /// outbound reach is limited by the approved connection's destination and the fixed protections.
     /// </param>
     /// <returns><paramref name="services"/>, for chaining.</returns>
     /// <remarks>
@@ -67,6 +70,8 @@ public static class AgentToolkitServiceCollectionExtensions
     /// connection string (the Agent Runner's ConnectionStrings:AgentRunner) passes it, so the catalog it registers into is the
     /// database it runs against and never silently the dev database.
     /// </param>
+    /// <remarks>SE-D04: the fixed protections' environment (loopback only in exactly Development) comes from the registered <see cref="IHostEnvironment"/> only, else Production; no parameter,
+    /// configuration key or process variable can make the outbound policy Development.</remarks>
     public static IServiceCollection AddAgentToolkit(this IServiceCollection services, IConfiguration configuration, string? fallbackConnectionString = null)
     {
         services.AddOptions<AgentToolkitOptions>()
@@ -82,7 +87,15 @@ public static class AgentToolkitServiceCollectionExtensions
         services.AddScoped<IConnectorOperationCatalogService, ConnectorOperationCatalogService>();
         services.AddScoped<IConnectorRegistrationService, ConnectorRegistrationService>();
         services.AddSingleton<IConnectorDefinitionSource, Manifests.EmbeddedConnectorDefinitionSource>();
-        services.AddSingleton<IOutboundUrlAllowlistPolicy, Security.OutboundUrlAllowlistPolicy>();
+        // Owner decision 2026-11-20: the outbound policy is the fixed protections only (no host list). The environment name comes from IHostEnvironment (never a setting).
+        services.TryAddSingleton(_ => PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
+        services.AddSingleton<IOutboundUrlAllowlistPolicy>(sp =>
+        {
+            Security.ConnectorEgressPolicy.LogRetiredKeys(configuration, sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentToolkit"));
+            return new Security.OutboundUrlAllowlistPolicy(
+                sp.GetRequiredService<ILogger<Security.OutboundUrlAllowlistPolicy>>(), sp.GetRequiredService<INetworkAddressClassifier>(), sp.GetRequiredService<PlatformEndpointSet>(),
+                IsDevelopment(sp));
+        });
         services.AddSingleton<IOutputSummarizer, DefaultOutputSummarizer>();
         services.AddSingleton<AgentPlatform.AgentToolkit.Application.Manifests.IConnectorImporter, Import.ConnectorImporter>();
 
@@ -108,7 +121,7 @@ public static class AgentToolkitServiceCollectionExtensions
         // The definition path's engine (build-connector-framework D6): its OWN named client sharing the allowlist policy and the SSRF-safe connect
         // callback, with redirects, decompression, proxy and cookies off. Per-host circuit breakers and rate limits live in HttpEngineResilience.
         // Registered only in hosts that call AddAgentToolkit (the Runner); the Platform API has no such client (C27).
-        services.AddSingleton<INetworkAddressClassifier, Security.DefaultNetworkAddressClassifier>();
+        services.TryAddSingleton<INetworkAddressClassifier>(sp => new Security.DefaultNetworkAddressClassifier(IsDevelopment(sp)));
         services.AddSingleton<HttpEngineResilience>();
         services.AddSingleton<IHttpDefinitionEngine, HttpDefinitionEngine>();
         services.AddHttpClient(HttpDefinitionEngine.HttpClientName, client =>
@@ -223,7 +236,7 @@ public static class AgentToolkitServiceCollectionExtensions
             throw new Domain.Exceptions.UnauthorizedTargetException("credential-bound-host", "the destination is not the host the credential was bound to", Domain.Exceptions.TargetRejectionReason.HostBindingMismatch);
         }
 
-        var validatedAddress = await allowlistPolicy.ResolveValidatedAddressAsync(host, ct).ConfigureAwait(false);
+        var validatedAddress = await allowlistPolicy.ResolveValidatedAddressAsync(host, port, ct).ConfigureAwait(false);
 
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
@@ -237,6 +250,12 @@ public static class AgentToolkitServiceCollectionExtensions
             throw;
         }
     }
+
+    /// <summary>True when the registered host environment is exactly Development; with no IHostEnvironment registered the answer is Production (false). SE-D04.</summary>
+    /// <param name="sp">The service provider.</param>
+    /// <returns>True only for "Development".</returns>
+    private static bool IsDevelopment(IServiceProvider sp) =>
+        FixedDestinationProtections.IsDevelopment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Production");
 
     /// <summary>Builds the shared retry policy for transient HTTP failures (network errors, 5xx, 408).</summary>
     /// <param name="options">The bound <see cref="AgentToolkitOptions"/>, supplying the retry count.</param>

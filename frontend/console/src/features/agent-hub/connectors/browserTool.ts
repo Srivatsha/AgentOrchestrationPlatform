@@ -2,8 +2,8 @@
  * File: browserTool.ts
  * Added 2026-11-19 (build-browser-engine). Pure helpers behind the tool editor's browser path: the constants that name the
  * Browser engine and the BrowserAutomation connector, reading an operation's declared parameters from its catalog input
- * schema, reading and writing the fixed `secureTextRef` (a credential SCOPE NAME and a field, never a value), the host a
- * secure value may be typed on, and a preview of the CLOSED schema the model is offered once some parameters are fixed.
+ * schema, reading and writing the fixed `secureTextRef` (a CREDENTIAL ASSET name and a field, never a value; Updated 2026-11-25,
+ * build-destination-simplification: it replaced the credential scope name), the host a secure value may be typed on, and a preview of the CLOSED schema the model is offered once some parameters are fixed.
  * The server derives and enforces the real schema (BrowserToolRules); this preview only shows the author what to expect.
  * No React and no I/O.
  */
@@ -29,8 +29,11 @@ export type SecureField = 'username' | 'password';
 
 /** The fixed secure reference as the save route takes it. */
 export interface SecureTextRef {
-  credentialScope: string;
+  /** The name of a Credential asset (a pointer to a vault scope, never a secret). Empty for a version saved before assets were used. */
+  credentialAsset: string;
   field: SecureField;
+  /** Only for an older version that named a credential scope directly; shown read-only. */
+  legacyScope?: string;
 }
 
 /** A JSON object as parsed from text. */
@@ -88,7 +91,8 @@ export function secureTextRefFromJson(fixedParametersJson: string | null | undef
   if (typeof ref !== 'object' || ref === null) return null;
   const r = ref as JsonObject;
   const field = r.field === 'username' ? 'username' : 'password';
-  return typeof r.credentialScope === 'string' ? { credentialScope: r.credentialScope, field } : null;
+  if (typeof r.credentialAsset === 'string') return { credentialAsset: r.credentialAsset, field };
+  return typeof r.credentialScope === 'string' ? { credentialAsset: '', field, legacyScope: r.credentialScope } : null;
 }
 
 /**
@@ -144,7 +148,7 @@ export function browserDefinitionManifest(displayName: string, description: stri
       type: 'object',
       additionalProperties: false,
       properties: {
-        outboundHosts: { type: 'array', description: 'Hosts the browser may reach besides the start host (exact names or leading-dot suffixes).' },
+        outboundHosts: { type: 'array', description: "Deprecated and ignored (no effect): pages may reach any address except the fixed protections; network egress is the enterprise network's job." },
         sessionMode: { type: 'string', enum: ['perRun', 'perNode', 'run', 'node'] },
         acceptDownloads: { type: 'boolean' },
         screenshotOnFailure: { type: 'boolean' },

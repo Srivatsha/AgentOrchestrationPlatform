@@ -123,7 +123,7 @@ public sealed class SessionLifecycleAndIsolationTests
     {
         await using var harness = _fixture.NewHarness(o => new BrowserEngineOptions
         {
-            WorkRoot = o.WorkRoot, BrowsersPath = o.BrowsersPath, AllowedPorts = o.AllowedPorts, IdleTimeoutSeconds = 3, MaxLifetimeSeconds = 60, MaxSessionsPerRunner = 4, MaxSessionsPerTenant = 4, MaxSessionsPerRun = 4,
+            WorkRoot = o.WorkRoot, BrowsersPath = o.BrowsersPath, IdleTimeoutSeconds = 3, MaxLifetimeSeconds = 60, MaxSessionsPerRunner = 4, MaxSessionsPerTenant = 4, MaxSessionsPerRun = 4,
         });
         var idle = await harness.OpenAsync();
         await Task.Delay(4000);

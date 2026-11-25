@@ -2,7 +2,8 @@
 // Where screenshots, traces and downloads go (build-browser-engine; BE-C34, BE-C36, BE-C38): the artifact store, in the run's scope, with their real content types (image/png,
 // image/jpeg, application/zip, application/octet-stream) after migration 0055. The seam keeps the engine independent of the store. Evidence is retained and purged with the
 // run, size-capped by the store, and never stored without a signature check. A quota or backend failure comes back as a code, never a throw. The same file holds the two other
-// ports the secure paths need: the upload resolver (BE-C43) and the secure value leaser (BE-C22).
+// ports the secure paths need: the upload resolver (BE-C43), the Credential asset resolver and the secure value leaser (BE-C22; build-destination-simplification deliverable 4:
+// secure text names a Credential asset, and the lease names the browser connection so the Broker binds it to the approved revision).
 
 namespace AgentPlatform.BrowserEngine.Application.Execution;
 
@@ -67,17 +68,36 @@ public interface ISecureValueLease : IAsyncDisposable
     Commands.SecretText? Reveal(string field);
 }
 
-/// <summary>Leases a credential scope's secret from the Credential Broker for one step.</summary>
+/// <summary>What a Credential asset points at (build-destination-simplification deliverable 4): a vault scope, never a secret.</summary>
+/// <param name="AssetId">The asset's id (audited; never a value).</param>
+/// <param name="TargetType">The Broker target type the asset points at.</param>
+/// <param name="ScopeName">The Broker scope name the asset points at.</param>
+public sealed record CredentialAssetPointer(Guid AssetId, string TargetType, string ScopeName);
+
+/// <summary>Resolves the Credential asset a secure text step names, for the run's tenant and project.</summary>
+public interface ICredentialAssetResolver
+{
+    /// <summary>Finds the Credential asset by name: the run's project's asset when one exists, else the shared (tenant) asset.</summary>
+    /// <param name="tenantId">The run's tenant (from the validated run context, never from the model).</param>
+    /// <param name="projectId">The run's project, or <see cref="Guid.Empty"/> when the run has none (only shared assets are then reachable).</param>
+    /// <param name="assetName">The asset name fixed on the tool.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The pointer, or null when no such asset is reachable or the winning row is not a Credential asset (one answer).</returns>
+    Task<CredentialAssetPointer?> ResolveAsync(Guid tenantId, Guid projectId, string assetName, CancellationToken cancellationToken);
+}
+
+/// <summary>Leases a Credential asset's secret from the Credential Broker for one step, bound to the browser connection.</summary>
 public interface ISecureValueLeaser
 {
-    /// <summary>Leases the scope with the Browser target type for the run's tenant only.</summary>
+    /// <summary>Leases the asset's scope for the run's tenant only, naming the browser connection so the Broker binds the lease to its Active revision and start-URL destination.</summary>
     /// <param name="tenantId">The run's tenant.</param>
     /// <param name="runId">The run.</param>
     /// <param name="nodeId">The node.</param>
-    /// <param name="scopeName">The tool version's pinned scope.</param>
+    /// <param name="connectionId">The pinned browser connection (the Broker refuses a browser lease without one, D2).</param>
+    /// <param name="asset">The resolved Credential asset (target type and scope).</param>
     /// <param name="timeToLive">The step timeout plus a margin (the Broker clamps it).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The lease; disposing it revokes the lease.</returns>
     /// <exception cref="Exception">The lease was denied or failed; the caller reports a fixed code and types nothing.</exception>
-    Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, string scopeName, TimeSpan timeToLive, CancellationToken cancellationToken);
+    Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, Guid connectionId, CredentialAssetPointer asset, TimeSpan timeToLive, CancellationToken cancellationToken);
 }

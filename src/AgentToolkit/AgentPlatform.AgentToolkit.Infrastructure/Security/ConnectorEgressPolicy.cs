@@ -1,41 +1,56 @@
 // File: ConnectorEgressPolicy.cs
-// Builds the base-URL policy (build-connector-framework C21) for a host that RUNS connections: the Runner re-applies it to every definition call and
-// every connection test, so a policy that tightened after a revision was activated takes effect at once. It reads the same configuration the
-// Platform API's authoring side reads (Connectors:AllowInsecureHttp, Connectors:AllowedPorts and the host allow-list AgentToolkit:AllowedHosts) but
-// takes the environment name from the host, not from a process variable, so "never http in Production" holds whatever the process environment says.
+// Builds the base-URL policy (build-connector-framework C21) for a host that RUNS connections: the Runner re-applies it to every definition call and every connection test, so a rule that
+// tightened after a revision was activated takes effect at once. Owner decision 2026-11-20: there is no host allow-list and no port list; what remains is Connectors:AllowInsecureHttp
+// (not a host list; honoured only in Development and Test), the environment name taken from the host (never a setting or a process variable) and the platform's own endpoints derived from
+// the host's own configuration. A host that still carries the retired keys (AgentToolkit:AllowedHosts, Connectors:AllowedPorts) logs ONCE that they are no longer used.
 
 using AgentPlatform.AgentToolkit.Application.Manifests;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentToolkit.Infrastructure.Security;
 
 /// <summary>Builds the C21 base-URL policy for the running side.</summary>
 public static class ConnectorEgressPolicy
 {
+    /// <summary>The configuration keys retired by build-destination-simplification (key names only are ever logged).</summary>
+    public static readonly string[] RetiredKeys = { "AgentToolkit:AllowedHosts", "Connectors:AllowedPorts" };
+
     /// <summary>Builds the policy.</summary>
     /// <param name="configuration">The host configuration.</param>
     /// <param name="environmentName">The host environment name.</param>
+    /// <param name="logger">Receives the one-time "key no longer used" notice; may be null.</param>
     /// <returns>The policy.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Read Connectors:AllowInsecureHttp; force it false in every environment except Development and Test (CC-F11: a staging or custom-named environment
-    ///    must not send a credential over http). Plain http to a loopback host is not special-cased: loopback targets stay refused by the egress policy.
-    /// 2. Read Connectors:AllowedPorts, defaulting to 443 (and 80 when http is allowed).
-    /// 3. Match hosts like the outbound policy: exact name, or a leading-dot entry as a subdomain suffix, case-insensitive.
+    /// 1. Read Connectors:AllowInsecureHttp; force it false in every environment except Development and Test (CC-F11: a staging or custom-named environment must not send a credential over http).
+    /// 2. Loopback is allowed only when the environment name is exactly Development.
+    /// 3. The platform's own endpoints come from the host's own configuration (connection strings, Platform API and Broker addresses, listen URLs).
+    /// 4. Retired keys, when present, are logged once by name; they change nothing.
     /// </remarks>
-    public static BaseUrlPolicy Build(IConfiguration configuration, string environmentName)
+    public static BaseUrlPolicy Build(IConfiguration configuration, string environmentName, ILogger? logger = null)
     {
+        LogRetiredKeys(configuration, logger);
         var allowHttp = configuration.GetValue<bool>("Connectors:AllowInsecureHttp")
             && BaseUrlPolicy.IsHttpTolerated(environmentName);
-        var ports = configuration.GetSection("Connectors:AllowedPorts").Get<int[]>() is { Length: > 0 } configured
-            ? configured.ToHashSet()
-            : (allowHttp ? new HashSet<int> { 443, 80 } : new HashSet<int> { 443 });
-        var hosts = configuration.GetSection("AgentToolkit:AllowedHosts").Get<string[]>() ?? Array.Empty<string>();
-        return new BaseUrlPolicy(
-            allowHttp,
-            ports,
-            host => hosts.Any(entry => entry.StartsWith('.')
-                ? host.EndsWith(entry, StringComparison.OrdinalIgnoreCase)
-                : string.Equals(entry, host, StringComparison.OrdinalIgnoreCase)));
+        return new BaseUrlPolicy(allowHttp, FixedDestinationProtections.IsDevelopment(environmentName), PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
+    }
+
+    /// <summary>Logs, once per call, the names of retired configuration keys that are present (never their values).</summary>
+    /// <param name="configuration">The host configuration.</param>
+    /// <param name="logger">The logger; null logs nothing.</param>
+    /// <param name="extraKeys">More retired keys to look for (another component's).</param>
+    public static void LogRetiredKeys(IConfiguration configuration, ILogger? logger, params string[] extraKeys)
+    {
+        if (logger is null)
+        {
+            return;
+        }
+
+        foreach (var key in RetiredKeys.Concat(extraKeys).Where(k => configuration.GetSection(k).Exists()))
+        {
+            logger.LogWarning("Configuration key {Key} is no longer used: outbound reach is limited by the approved connection's destination and the fixed protections, not by a list.", key);
+        }
     }
 }

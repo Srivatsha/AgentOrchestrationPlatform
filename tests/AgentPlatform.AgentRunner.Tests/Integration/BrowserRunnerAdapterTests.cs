@@ -1,10 +1,13 @@
 // File: BrowserRunnerAdapterTests.cs
 // build-browser-engine part 2: the Runner's two REAL adapters for the Browser engine's ports, exercised over fakes of what lies behind them (the Broker client and the artifact reader).
-//   BrokerSecureValueLeaser (BE-C22): asks the Broker for target type Browser and the tool's scope, for the run, inside the run's tenant scope; hands out a fresh redacted holder per
+//   BrokerSecureValueLeaser (BE-C22, build-destination-simplification deliverable 4): asks the Broker for the Credential asset's target type and scope, for the run, NAMING THE
+//     BROWSER CONNECTION (the Broker binds the lease to its Active revision and start-URL destination), inside the run's tenant scope; hands out a fresh redacted holder per
 //     Reveal and clears the dictionary the secret returned; revokes exactly once when disposed, on every path, inside the tenant scope again; a Broker refusal is an exception (the
 //     engine reports CREDENTIAL_UNAVAILABLE) and no lease is left behind.
 //   RunnerBrowserUploadResolver (BE-C43): resolves only artifacts of the run's own tenant, project and run; anything else (another run, another project, not an id, a path, a
 //     screenshot or trace content type, over 16 MiB, more than ten) is ONE answer, null.
+//   SqlCredentialAssetResolver (deliverable 4, against the test database): the run's project Credential asset wins over the shared one; another project's asset, another tenant's,
+//     a non-Credential asset and a missing name are ONE answer, null; no value column is read.
 
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
@@ -12,6 +15,8 @@ using AgentPlatform.AgentRuntime.Application.Interfaces;
 using AgentPlatform.AgentRuntime.Application.Models;
 using AgentPlatform.Artifacts.Application.Interfaces;
 using AgentPlatform.Artifacts.Domain;
+using AgentPlatform.BrowserEngine.Application.Execution;
+using Microsoft.Data.SqlClient;
 using Xunit;
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
@@ -54,7 +59,7 @@ public sealed class BrowserRunnerAdapterTests
         }
     }
 
-    /// <summary>BE-C22: the lease is requested for target Browser and the tool's scope inside the run's tenant scope; each Reveal is a fresh holder; the lease is revoked exactly once, in the tenant scope.</summary>
+    /// <summary>BE-C22: the lease is requested for the asset's target type and scope and the browser connection, inside the run's tenant scope; each Reveal is a fresh holder; the lease is revoked exactly once, in the tenant scope.</summary>
     [Fact]
     public async Task BrokerLeaseIsRequestedForTheTenantAndRevokedOnce()
     {
@@ -63,7 +68,8 @@ public sealed class BrowserRunnerAdapterTests
         var run = Guid.NewGuid();
         var leaser = new BrokerSecureValueLeaser(broker);
 
-        var lease = await leaser.LeaseAsync(tenant, run, "node-1", "portal-login", TimeSpan.FromSeconds(45), default);
+        var connection = Guid.NewGuid();
+        var lease = await leaser.LeaseAsync(tenant, run, "node-1", connection, new CredentialAssetPointer(Guid.NewGuid(), "Browser", "portal-login"), TimeSpan.FromSeconds(45), default);
         var password = lease.Reveal("password")!;
         var again = lease.Reveal("password")!;
         Assert.Equal("S3cr3t-PW", password.Reveal());
@@ -77,6 +83,7 @@ public sealed class BrowserRunnerAdapterTests
         var request = Assert.Single(broker.Requests);
         Assert.Equal(("Browser", "portal-login"), (request.Scope.TargetType, request.Scope.ScopeName));
         Assert.Equal(run, request.RunId.Value);
+        Assert.Equal(connection, request.ConnectionId); // the Broker binds the lease to this connection's Active revision (D2 refuses a browser lease without one)
         Assert.Equal(TimeSpan.FromSeconds(45), request.RequestedTtl);
         Assert.Equal(tenant, broker.TenantsAtRequest.Single());
         Assert.Equal(1, broker.Revokes);
@@ -90,7 +97,7 @@ public sealed class BrowserRunnerAdapterTests
     {
         var broker = new FakeBroker { Refuse = true };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new BrokerSecureValueLeaser(broker).LeaseAsync(Guid.NewGuid(), Guid.NewGuid(), "n", "portal-login", TimeSpan.FromSeconds(30), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new BrokerSecureValueLeaser(broker).LeaseAsync(Guid.NewGuid(), Guid.NewGuid(), "n", Guid.NewGuid(), new CredentialAssetPointer(Guid.NewGuid(), "Browser", "portal-login"), TimeSpan.FromSeconds(30), default));
 
         Assert.Equal(0, broker.Revokes);
     }
@@ -160,5 +167,57 @@ public sealed class BrowserRunnerAdapterTests
         Assert.Null(await resolver.ResolveAsync(Guid.NewGuid(), run, new[] { mine.ArtifactId.ToString("D") }, default)); // another tenant
         Assert.Null(await resolver.ResolveAsync(tenant, run, Enumerable.Repeat(mine.ArtifactId.ToString("D"), 11).ToArray(), default));
         Assert.Null(await resolver.ResolveAsync(tenant, run, new[] { mine.ArtifactId.ToString("D"), otherRun.ArtifactId.ToString("D") }, default)); // one bad reference refuses all
+    }
+
+    /// <summary>Runs one statement against the test database.</summary>
+    private static async Task ExecAsync(string sql, params (string Name, object? Value)[] parameters)
+    {
+        await using var connection = new SqlConnection(TestDatabase.ConnectionString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Deliverable 4: the real resolver over assets.Assets: project row wins, shared rows reach every project, and every other case is the same null.</summary>
+    [Fact]
+    public async Task CredentialAssetResolverAppliesTenantAndProjectScope()
+    {
+        var (tenant, otherTenant, user, projectA, projectB) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        foreach (var t in new[] { tenant, otherTenant })
+        {
+            await ExecAsync("INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@T, @N, 'us-dev', SYSUTCDATETIME());", ("@T", t), ("@N", "asset-resolver-" + t.ToString("N")));
+        }
+
+        await ExecAsync("INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName) VALUES (@U, @E, @S, 'Asset resolver');", ("@U", user), ("@E", user.ToString("N") + "@runner.tests.local"), ("@S", "asset-resolver-" + user.ToString("N")));
+        foreach (var p in new[] { projectA, projectB })
+        {
+            await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);", ("@P", p), ("@T", tenant), ("@N", "proj-" + p.ToString("N")), ("@U", user));
+        }
+
+        const string insert = "INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, @P, @N, 5, N'Browser', @S);";
+        var (shared, overridden, onlyB, foreign) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await ExecAsync(insert, ("@A", shared), ("@T", tenant), ("@P", null), ("@N", "Portal login"), ("@S", "portal-login"));
+        await ExecAsync(insert, ("@A", overridden), ("@T", tenant), ("@P", projectA), ("@N", "Portal login"), ("@S", "portal-login-a"));
+        await ExecAsync(insert, ("@A", onlyB), ("@T", tenant), ("@P", projectB), ("@N", "B login"), ("@S", "portal-login-b"));
+        await ExecAsync(insert, ("@A", foreign), ("@T", otherTenant), ("@P", null), ("@N", "Foreign login"), ("@S", "portal-login"));
+        await ExecAsync("INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue) VALUES (@T, NULL, N'Plain text', 1, N'not a credential');", ("@T", tenant));
+
+        var resolver = new SqlCredentialAssetResolver(TestDatabase.ConnectionString());
+
+        Assert.Equal(new CredentialAssetPointer(overridden, "Browser", "portal-login-a"), await resolver.ResolveAsync(tenant, projectA, "Portal login", default)); // project wins
+        Assert.Equal(new CredentialAssetPointer(shared, "Browser", "portal-login"), await resolver.ResolveAsync(tenant, projectB, "Portal login", default));      // shared reaches B
+        Assert.Equal(new CredentialAssetPointer(shared, "Browser", "portal-login"), await resolver.ResolveAsync(tenant, Guid.Empty, "Portal login", default));    // a project-less run: shared only
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "B login", default));          // another project's asset
+        Assert.Null(await resolver.ResolveAsync(tenant, Guid.Empty, "B login", default));
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "Foreign login", default));    // another tenant's asset
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "Plain text", default));       // not a Credential asset
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, "Missing login", default));
+        Assert.Null(await resolver.ResolveAsync(tenant, projectA, new string('x', 201), default));
     }
 }

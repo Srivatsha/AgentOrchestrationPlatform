@@ -53,6 +53,7 @@ public sealed class AgentContractsEndToEndTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
         services.AddAgentRunnerInfrastructureCore(BuildConfiguration("http://localhost:1"), "Development");
         ScriptedContractProvider.Replace(services, model);
         services.AddSingleton<IConnectorRegistry>(new RecordingConnectorRegistry());

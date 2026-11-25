@@ -78,7 +78,7 @@ public sealed class ConnectionService : IConnectionService
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
     /// <param name="testAudit">Writes the platform audit record of every test request and refusal (build-connection-wizard W14). Null (hosts that do not compose the platform audit) refuses a test request that needs one: see <see cref="RequestConnectionTestAsync"/>.</param>
-    /// <param name="hostPolicy">The allowed-hosts policy, used only for the advisory "will the credential be used" answer recorded in the audit. Null records "Unknown".</param>
+    /// <param name="hostPolicy">The destination binding rule, used only for the advisory "will the credential be used" answer recorded in the audit. Null records "Unknown".</param>
     /// <param name="discoveryAudit">Writes connectors.discovery.requested for a sample request (kind SampleRequest, host only). Null skips it.</param>
     public ConnectionService(
         IConnectionStore store, BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionService> logger,
@@ -507,8 +507,8 @@ public sealed class ConnectionService : IConnectionService
         }
 
         var decision = await _hostPolicy.EvaluateAsync(
-            new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, state, purpose.Value), cancellationToken).ConfigureAwait(false);
-        return (revision.Status, decision.MayDeliver ? "Used" : decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts" : "HostNotAllowed");
+            new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, state, purpose.Value, revision.RevisionId), cancellationToken).ConfigureAwait(false);
+        return (revision.Status, decision.MayDeliver ? "Used" : "HostNotAllowed");
     }
 
     /// <summary>The name of the query parameter the manifest's credential occupies (apiKey in query placement), or null.</summary>
@@ -540,10 +540,10 @@ public sealed class ConnectionService : IConnectionService
             return test;
         }
 
-        // The plain message of connection-wizard.md 5.3: the credential was NOT used because its scope does not allow this host.
+        // The plain message: the credential was NOT used because it goes only to the destination of an approved connection.
         var revision = await _store.FindRevisionAsync(tenantId, test.RevisionId, cancellationToken).ConfigureAwait(false);
-        var message = "This host is not allowed for credential " + (revision?.CredentialScopeName ?? "this scope") + "; ask an Admin to allow it."
-            + (test.CredentialMode == "NoAllowedHosts" ? " No allowed hosts are set for this credential yet." : string.Empty);
+        var message = "Credential " + (revision?.CredentialScopeName ?? "this scope") + " was not sent: it goes only to the destination of an approved connection (submit this connection for approval first, and keep its destination unchanged while another approved connection uses the credential)."
+            ;
         return test with { CredentialMessage = message };
     }
 

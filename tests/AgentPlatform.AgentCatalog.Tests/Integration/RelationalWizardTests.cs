@@ -22,6 +22,7 @@ using Xunit;
 using static AgentPlatform.AgentCatalog.Tests.Integration.CatalogTestSupport;
 using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectionWizardSupport;
 using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectorServiceSupport;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
@@ -81,7 +82,7 @@ internal static class RelationalWizardSupport
     public const string Server = "db1.example.test";
 
     /// <summary>The operator policy of the Platform API for these tests: one allowed server, Production rules (TLS required).</summary>
-    public static readonly DatabaseTargetPolicy TargetPolicy = new(new RelationalEngineOptions { AllowedServers = new List<string> { Server } }, "Production");
+    public static readonly DatabaseTargetPolicy TargetPolicy = new(new RelationalEngineOptions(), "Production");
 
     /// <summary>Builds the real services for a caller.</summary>
     public static RelActor Act(Guid tenantId, Guid userId, IEnumerable<string> codes, RecordingWizardAudit audit, RecordingRelationalAudit relAudit, bool engineRegistered = true)
@@ -198,14 +199,15 @@ public sealed class RelationalWizardTests
         Assert.Contains(SqlServerConnectionTypeRegistration.PendingDiscoveryKey, await TextAsync("SELECT ManifestJson FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V;", ("@V", saved.DefinitionVersionId)) ?? string.Empty, StringComparison.Ordinal);
     }
 
-    /// <summary>W39: the details are policy-checked and typed: an unlisted server, optional TLS in Production, a Custom guard with no limit, a limit on Default and a secret-looking value are refused with stable codes and nothing is stored.</summary>
+    /// <summary>W39: the details are policy-checked and typed: a server refused by a fixed protection or malformed, optional TLS in Production, a Custom guard with no limit, a limit on Default and a secret-looking value are refused with stable codes and nothing is stored.</summary>
     [Fact]
     public async Task Details_PolicyChecked_AndTyped()
     {
         var (tenant, maker, _) = await RelationalWizardSupport.NewTenantAsync();
         var cases = new (RelationalDetailsInput Input, string Code)[]
         {
-            (RelationalWizardSupport.Details(server: "elsewhere.example.test"), "SERVER_NOT_ALLOWED"),
+            (RelationalWizardSupport.Details(server: "169.254.169.254"), "ADDRESS_NOT_ALLOWED"), // a fixed protection (metadata address); there is no server list
+            (RelationalWizardSupport.Details(server: "h;Database=master"), "SERVER_NOT_ALLOWED"),
             (RelationalWizardSupport.Details(encrypt: "Optional"), "TLS_NOT_ALLOWED"),
             (RelationalWizardSupport.Details(guard: "Custom"), "COST_GUARD_LIMIT_INVALID"),
             (RelationalWizardSupport.Details(guard: "Default", limit: 5), "COST_GUARD_LIMIT_INVALID"),
@@ -275,14 +277,21 @@ public sealed class RelationalWizardTests
         Assert.True(frozen.Code is "NO_DRAFT_REVISION" or "DETAILS_FROZEN", frozen.Code);
     }
 
-    /// <summary>W40: a Discover tick generates the owned definition from the finished job's proposal (only the ticked operations), the placeholder alone cannot be submitted, and a job of ANOTHER connection or an unfinished one is refused.</summary>
+    /// <summary>W40: a Discover tick generates the owned definition from the finished job's proposal (only the ticked operations); the placeholder alone can be SUBMITTED (so the login can
+    /// be leased for Test and Discover under the binding rule, D1) but never APPROVED (DISCOVERY_REQUIRED); and a job of ANOTHER connection or an unfinished one is refused.</summary>
     [Fact]
-    public async Task DiscoverTick_GeneratesTheDefinition_AndThePlaceholderCannotBeSubmitted()
+    public async Task DiscoverTick_GeneratesTheDefinition_AndThePlaceholderCannotBeApproved()
     {
         var (_, maker, checker) = await RelationalWizardSupport.NewTenantAsync();
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
-        var invalid = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Approvals.SubmitAsync(saved.ConnectionId, default));
+        var placeholder = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+        var placeholderView = await checker.Approvals.GetAsync(placeholder.SubmissionId, default);
+        Assert.True(placeholderView.AwaitingDiscovery); // the read model never offers the placeholder for approval
+        Assert.False(placeholderView.ReadyForApproval);
+        var invalid =await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
+            checker.Approvals.ApproveAsync(placeholder.SubmissionId, placeholderView.RevisionRowVersion, new ApprovalEcho(placeholderView.ManifestSha256, placeholderView.RevisionSha256), default));
         Assert.Contains(invalid.Details!, d => d.Code == "DISCOVERY_REQUIRED");
+        Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
 
         var requested = await maker.Relational.RequestJobAsync(saved.ConnectionId, "discover", default);
         var notFinished = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, selection: new RelationalDiscoverySelection(requested.JobId, new[] { "read_orders" })), default));
@@ -303,6 +312,9 @@ public sealed class RelationalWizardTests
         Assert.Equal("databaseLogin", document.RootElement.GetProperty("auth").GetProperty("type").GetString());
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
+        Assert.Equal((false, true), (view.AwaitingDiscovery, view.ReadyForApproval)); // tables chosen: a second person may approve
+        Assert.Equal("Superseded", (await checker.Approvals.GetAsync(placeholder.SubmissionId, default)).Submission.Status);
+        Assert.False((await checker.Approvals.GetAsync(placeholder.SubmissionId, default)).AwaitingDiscovery); // only a Pending placeholder is flagged
         await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
         Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", resaved.RevisionId)));
         Assert.Equal("Published", await TextAsync("SELECT Status FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V;", ("@V", resaved.DefinitionVersionId)));
@@ -402,15 +414,16 @@ public sealed class RelationalJobTests
     }
 
     /// <summary>
-    /// Item 10 (Console support): a finished job whose outcome is LOGIN_REFUSED carries a non-secret HostDecision so the Console can word the refusal precisely: Listed (the server is on the list, so the cause is
-    /// elsewhere), NotListed (the scope has a list without this server), NoAllowedHosts (no list yet: an Admin pair must list the server). Any other outcome carries none, and the question asked is the job's own scope,
-    /// revision state and purpose.
+    /// Item 10 (Console support): a finished job whose outcome is LOGIN_REFUSED carries a non-secret HostDecision so the Console can word the refusal precisely, from the binding rule: Listed (the login is bound
+    /// to this server, so the cause is elsewhere), NotListed (not submitted, another destination, or the scope is approved for a different destination), Unknown (unreadable). Any other
+    /// outcome carries none, and the question asked is the job's own scope, revision state and purpose.
     /// </summary>
     [Theory]
     [InlineData("Allowed", "Listed")]
-    [InlineData("HostNotListed", "NotListed")]
-    [InlineData("NoListDraft", "NoAllowedHosts")]
-    [InlineData("NoListNotPermitted", "NoAllowedHosts")]
+    [InlineData("NotSubmitted", "NotListed")]
+    [InlineData("DestinationMismatch", "NotListed")]
+    [InlineData("ScopeBoundElsewhere", "NotListed")]
+    [InlineData("Unavailable", "Unknown")]
     public async Task LoginRefusedJob_CarriesTheHostDecision(string decisionName, string expected)
     {
         var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
@@ -420,7 +433,7 @@ public sealed class RelationalJobTests
             "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J; UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Failed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'LOGIN_REFUSED' WHERE JobId = @J;",
             ("@J", job.JobId));
         var decision = decisionName == "Allowed"
-            ? AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Allowed(Guid.NewGuid())
+            ? AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Allowed
             : AgentPlatform.CredentialHosts.Domain.CredentialHostDecision.Refuse(Enum.Parse<AgentPlatform.CredentialHosts.Domain.CredentialHostRefusal>(decisionName));
         var policy = new ScriptedHostPolicy(decision);
         var guard = GuardFor(maker.TenantId, maker.UserId, ConnectionWizardSupport.MakerCodes);
@@ -637,8 +650,8 @@ public sealed class RelationalConnectionDetailsTests
         await Assert.ThrowsAsync<AgentCatalogAuthorizationException>(() => viewer.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(), default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => outsider.Relational.GetDetailsAsync(saved.ConnectionId, saved.RevisionId, default));
         await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => outsider.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(), default));
-        var policy = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(server: "elsewhere.example.test"), default));
-        Assert.Contains(policy.Details!, d => d.Code == "SERVER_NOT_ALLOWED");
+        var policy = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Relational.PutDraftDetailsAsync(saved.ConnectionId, RelationalWizardSupport.Details(server: "169.254.169.254"), default));
+        Assert.Contains(policy.Details!, d => d.Code == "ADDRESS_NOT_ALLOWED");
         Assert.DoesNotContain(typeof(RelationalDetailsRecord).GetProperties(), p => System.Text.RegularExpressions.Regex.IsMatch(p.Name, "pass|secret|user|login|key|token|credential|connectionstring", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
         Assert.DoesNotContain(typeof(RelationalDetailsInput).GetProperties(), p => System.Text.RegularExpressions.Regex.IsMatch(p.Name, "pass|secret|user|login|key|token|credential|connectionstring", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
 

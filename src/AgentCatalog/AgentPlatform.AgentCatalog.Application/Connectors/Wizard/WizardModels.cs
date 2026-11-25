@@ -167,7 +167,7 @@ public sealed record RevisionChange(string Field, string? Before, string? After)
 /// <summary>The line about the credential the approver reads.</summary>
 /// <param name="Scope">The credential scope name, or null for none.</param>
 /// <param name="Host">The host and port the credential would be sent to.</param>
-/// <param name="HostStatus">listed, notListed, noAllowedHosts (legacy: an Active connection still receives it) or noCredential.</param>
+/// <param name="HostStatus">listed (the credential goes only to this connection's destination), notListed (cannot be bound to this destination, or already approved for a different one) or noCredential.</param>
 /// <param name="Text">The sentence the Console shows.</param>
 public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text);
 
@@ -183,10 +183,16 @@ public sealed record CredentialLine(string? Scope, string? Host, string HostStat
 /// <param name="RevisionRowVersion">The Draft revision's token (the If-Match of the approval).</param>
 /// <param name="SubmitterName">The submitter's display name.</param>
 /// <param name="ContributorNames">The same people as <paramref name="Contributors"/>, in the same order, with display names.</param>
+/// <param name="AwaitingDiscovery">
+/// True when a Pending SQL Server submission still carries the discovery placeholder (no table or view chosen yet). Such a submission exists only so the Draft's login can be
+/// used for Test and Discover (build-destination-simplification, D1); approval refuses it (DISCOVERY_REQUIRED), so the Console shows "waiting for Discover" and never asks a
+/// second person to approve it. Choosing tables saves a new Draft and supersedes the submission.
+/// </param>
+/// <param name="ReadyForApproval">True only when a second person can approve now: the submission is Pending, unchanged since submitted, and not <paramref name="AwaitingDiscovery"/>.</param>
 public sealed record SubmissionView(
     SubmissionRecord Submission, bool ChangedSinceSubmitted, DefinitionDiff Definition, IReadOnlyList<RevisionChange> Revision, CredentialLine Credential,
     IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion,
-    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null);
+    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null, bool AwaitingDiscovery = false, bool ReadyForApproval = false);
 
 /// <summary>What the approver sends back: the two hashes of what they were shown.</summary>
 /// <param name="ManifestSha256">The manifest hash.</param>

@@ -29,10 +29,10 @@ function mount(opts: { manifest?: string; draft?: boolean; codes?: readonly stri
 }
 
 describe('Draft connection: continue setup and discovery', () => {
-  it('blocks Submit while only the placeholder is readable and links to Discover', async () => {
+  it('lets a placeholder-only Draft be submitted early to test, and links to Discover for the tables', async () => {
     mount();
     expect((await screen.findAllByText('Choose at least one table or view in Discover')).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Submit for approval' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Submit for approval to test' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Go to Discover' }));
     expect(await screen.findByTestId('connection-wizard')).toBeInTheDocument();
     expect(await screen.findByTestId('tables-panel')).toBeInTheDocument();

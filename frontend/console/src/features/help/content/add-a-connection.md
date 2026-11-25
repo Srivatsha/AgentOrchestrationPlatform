@@ -8,7 +8,7 @@ A connection only **reads**. It can never change anything in the service it conn
 
 1. **Type.** Pick what you are connecting to. The cards are grouped as **Databases**, **Files and storage** and **Services**. A type that is not enabled yet shows **Coming soon** and cannot be chosen. Once you have saved a draft the type is fixed; to use another type, start a new connection.
 2. **Details.** A short form for that type: a name, the address, and a **credential picked by name**. The secret itself stays in the vault and is never typed or shown here. Leaving this step saves a **draft** of the connection, which the next steps need.
-3. **Test.** The platform's test runner sends one read-only request (or checks that the address is reachable) and tells you in plain words what happened: the status, the time, and a short **redacted preview** of the answer. The preview shows the shape of the answer, never the values. Testing is optional and you can skip it. Tests are rate limited (10 per 10 minutes for you, 20 per hour for a connection); if you hit the limit, wait a while.
+3. **Test.** The platform's test runner sends one read-only request (or checks that the address is reachable) and tells you in plain words what happened: the status, the time, and a short **redacted preview** of the answer. The preview shows the shape of the answer, never the values. If you picked a credential, the step first offers **Submit for approval to test**: see [Testing with the credential](#testing-with-the-credential). Testing is optional and you can skip it. Tests are rate limited (10 per 10 minutes for you, 20 per hour for a connection); if you hit the limit, wait a while.
 4. **Discover.** Choose what the connection can read, with tick boxes. See the section for your type below.
 5. **Review.** A summary of what will be saved. **Save draft** keeps your work for later. **Submit for approval** sends it to a second person.
 
@@ -18,11 +18,11 @@ One approval covers the connection **and** its generated definition. A second pe
 
 - You cannot approve your own submission, and neither can anyone who saved any part of it: **You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.**
 - If the draft is edited after it was submitted, the submission is marked **changed since it was submitted** and must be submitted again.
-- You can **Withdraw submission** while it is pending (permission to manage connectors; the page asks you to confirm). The draft stays and you can submit it again.
+- You can **Withdraw submission** while it is pending if you submitted it, or if you are a tenant Admin (the page asks you to confirm). The draft stays and you can submit it again.
 
 ## Continue a draft
 
-A draft connection can be reopened where you left off. On its page, choose **Continue setup** (top right): the wizard opens at **Discover** with the name, credential and details you saved. A SQL Server draft also offers **Discover tables and views** on its **Readable items** tab, and **Cancel** takes you back to the connection. A SQL Server connection with no table or view chosen cannot be submitted, in the wizard or on its page: it says **Choose at least one table or view in Discover** and a button goes there.
+A draft connection can be reopened where you left off. On its page, choose **Continue setup** (top right): the wizard opens at **Discover** with the name, credential and details you saved. A SQL Server draft also offers **Discover tables and views** on its **Readable items** tab, and **Cancel** takes you back to the connection. A SQL Server connection with no table or view chosen cannot be **approved**: it says **Choose at least one table or view in Discover** and a button goes there. You can still submit it early with **Submit for approval to test**, which lets you test and discover with the login; the approver sees it as **Waiting for Discover** with **Approve** unavailable, until you choose tables and submit again.
 
 ## Tools come after approval
 
@@ -32,18 +32,20 @@ A tool can only use an approved connection. After the approval, open the connect
 
 A connection has five tabs: **Details** (its settings, revisions and, for a submitted connection, the approval), **Readable items** (what it can read), **Tools**, **Test**, and **Advanced** (the generated definition's JSON, its versions, a comparison and an export). Connections created before the wizard keep working and stay reachable: their Advanced tab links to the definition screen, which is now under **Advanced: Definitions** beside the Connections list.
 
-## Allowed hosts
+## Where a credential goes
 
-A credential is only ever sent to a host that its credential scope allows. An **Admin** keeps the list under **Connectors > Allowed hosts** (the section is hidden for everyone else).
+There is no list of allowed hosts to keep. The rule is simple: **a credential is sent only to the server of a connection that a second person approved, and only to that server.** The server is the one written in the connection (its base URL, its database server and port, or its mail server), never one typed into a test request.
 
-- A new host is **Pending** until a **different Admin** approves it: **A different Admin must approve this host: you added it yourself.**
-- A host can be a name, a name with a port, or a wildcard such as `*.example.com` (one level only; the page shows a warning for it).
-- **Remove** takes effect at once and asks you to confirm. Removing the last host does not turn the restriction off.
-- A scope with no hosts shows **No allowed hosts set**: active connections still receive it on any permitted host until an Admin sets the list. Tests and sample requests are different: they never send the credential to a scope with no list, whether the connection is a draft or already approved.
+- Changing a connection's server makes a **new revision** that needs approval again. A credential shared by several connections goes to each connection's own approved server only.
+- A few addresses are **always refused**, with no setting that changes it: cloud metadata and link-local addresses, the platform's own servers, and loopback (`localhost`) outside a Development install. Private and company-internal addresses are fine: reaching them is the job of your network's own rules.
+- Nothing about the secret changes: it stays in the vault, is never typed or shown here, and every use is recorded in the audit.
 
 ## Testing with the credential
 
-A test, or a sample request in Discover, is sent **with its real credential** only when the address is on the credential scope's allowed list. This holds for a draft and for an approved (active) connection alike. Otherwise it still runs, **without** the credential, and says so: **This host is not allowed for credential orders-read; ask an Admin to allow it.** If the scope has no list at all, the message adds: **No allowed hosts are set for this credential yet.** So a test request or sample request needs an allowed-hosts list to send the credential, even for an approved connection. A 401 or 403 in that case is expected, because nothing was sent. Ask an Admin to set the list, then test again. A test only ever reads (GET or HEAD), never follows a redirect, and never shows the secret or the full answer.
+A test, or a sample request in Discover, is sent **with its real credential** only after the draft has been **submitted for approval**, and only to the draft's own server. That is why the Test step of the wizard shows **Submit for approval to test** as soon as you picked a credential. Choosing it submits the saved draft early; a second person can then approve it, but you can already test.
+
+- If the draft was **not submitted**, or the credential is **already approved for a different server**, the test still runs but **without** the credential, and says so: *The credential orders-read was not sent: it goes only to the server of a connection a second person approved. Submit this revision for approval to test with the login, or, if it is already approved for a different server, get this revision approved first or test without the login.* A 401 or 403 in that case is expected, because nothing was sent.
+- A test only ever reads (GET or HEAD), never follows a redirect, and never shows the secret or the full answer.
 
 ## REST API
 
@@ -52,7 +54,7 @@ Use this for any web API that answers JSON.
 - **Details:** a name, the **Base URL** (for example `https://api.example.com/v1`), an optional credential and how it is sent (a bearer token, user name and password, or an API key in a header), an optional **Test request path** such as `/health`, and the records-per-call cap (1 to 1,000).
 - **Discover** offers three ways:
   - **From a sample request**: paste the address of one call that works, under your base URL. Do not put keys or tokens in it. The test runner calls it once and proposes the method, the path (with ids turned into parameters) and the shape of the answer, as names and types only. Tick it, adjust the key and name if you like, and add it.
-  - **Import a spec**: upload an OpenAPI 3 or Postman file (up to 2 MiB), or give a **link** to one. A file is checked by the platform and **nothing is saved** by choosing it: no definition is created until you save the connection and it is approved. A link is fetched by the test runner only, from hosts the platform allows, with no redirects and no credential; signed or credentialed links are refused, so upload the file instead. Every operation found is ticked; untick what you do not want. See [Import an API description](/help/import-connector).
+  - **Import a spec**: upload an OpenAPI 3 or Postman file (up to 2 MiB), or give a **link** to one. A file is checked by the platform and **nothing is saved** by choosing it: no definition is created until you save the connection and it is approved. A link is fetched by the test runner only, with no redirects and no credential (cloud metadata, link-local and the platform's own addresses are refused); signed or credentialed links are refused, so upload the file instead. Every operation found is ticked; untick what you do not want. See [Import an API description](/help/import-connector).
   - **Add manually**: type a key, a name, GET or HEAD, and a path.
 
 ## SQL Server
@@ -61,7 +63,7 @@ The **SQL Server** card is available once your platform's test runner offers the
 
 **Before you start**
 - Ask for a **read-only login** for the database and have an Admin store it in the vault. In the wizard you pick it **by name** under **Database login**; its user name and password are never typed or shown in the Console.
-- The server must be on the platform's allowed server list, and on the **allowed hosts** of the login you pick (see below).
+- There is no server list to ask for: the login goes only to the server you enter here, once a second person approves the connection (see [Where a credential goes](#where-a-credential-goes)).
 
 **Details**
 - **Name** and **Description**. A connection only reads data; it can never write.
@@ -72,15 +74,15 @@ The **SQL Server** card is available once your platform's test runner offers the
 - **Query cost limit:** **Default** refuses queries the server estimates as very expensive. **Custom** lets you enter your own limit from 1 to 10,000 (the limit box appears only then). **Off** removes the limit. Custom and Off are part of what the approver sees, so a second person confirms them.
 - **Database login:** the vault login, picked by name.
 
-Leaving Details saves a **draft**. The draft cannot be submitted yet: it has no tables chosen.
+Leaving Details saves a **draft**. The draft cannot be **approved** yet: it has no tables chosen. To try the login first, use **Submit for approval to test** on the Test step (below).
 
-**Allowed hosts for the server.** The login is sent only to a server on its allowed hosts list, which an Admin keeps under **Connectors > Allowed hosts** (add the server and port, and a different Admin approves it). A login with **no allowed hosts at all is never sent anywhere**, to a draft test or to a live connection: every use is refused until an Admin adds and approves a host. When you pick such a login in Details, the wizard warns you before you save. If the server is not listed, Test says so in words that match the case: *This server is not on the allowed hosts for login orders-sql; ask an Admin to allow it.* (the login has a list, the server is not on it), *No allowed hosts are set for login orders-sql, so it is never sent* (the login has no list yet), or, when the server is listed, that the cause is something else (the login itself or the vault; an Admin can see the reason in the audit). An Admin with the right sees a link to the Allowed hosts screen where it helps.
+**Submit for approval to test.** The login is sent only to the server of a submitted revision. So on the **Test** step (and on Discover) the wizard offers **Submit for approval to test**: it submits the draft early, with no tables chosen yet. After that, **Run test** and **Discover tables and views** use the vault login against that server. You do not need anyone to approve first. On a developer machine, for example a database at `localhost\SRI` port 1433, Details, Save and continue, **Submit for approval to test**, **Run test**, then **Next** to Discover works with no other setup (loopback is allowed in Development only). If a test says the platform did not send the login, read the sentence: the revision is not submitted yet, or the login is already approved for a different server (get this revision approved first, or test without the login), or, when the login is approved for this server, the cause is something else (the login itself or the vault; an Admin can see the reason in the audit).
 
 **Test.** The test runner connects once from the execution zone with the vault login and tells you in plain words what happened (the server could not be found, the login was refused, the database name does not match, and so on). It also checks the login's rights and **warns when it can do more than read**, for example: *This login can write data. Use a read-only login.* It can also warn that the login can change the database structure, run stored procedures, is a server administrator, or can reach other databases. Fix the login, then test again. Testing is optional; it is rate limited like other tests.
 
-**Discover.** Choose **Discover tables and views**. The test runner lists the tables and views the login can read, with the number of columns of each. Tick the ones to offer, or use **Select all** and **Select none**. If the database is very large the list is cut and says so. At least one table or view must be ticked: submitting without one says **Choose at least one table or view in Discover before submitting.** If you change the server or database afterwards, the earlier list no longer applies and you discover again.
+**Discover.** Choose **Discover tables and views**. The test runner lists the tables and views the login can read, with the number of columns of each. Tick the ones to offer, or use **Select all** and **Select none**. If the database is very large the list is cut and says so. At least one table or view must be ticked before the connection can be approved. A draft submitted early shows **Waiting for Discover** to the approver, with **Approve** unavailable. When you tick tables and submit again from **Review**, the earlier submission is replaced and the approver can approve. If you change the server or database afterwards, the earlier list no longer applies and you discover again.
 
-**One approval.** Submit sends the connection, its details (server, port, database, encryption and the cost limit) and the tables you ticked to a second person with publish rights. They see every detail, and a cost limit turned **Off** (or set to Custom) is highlighted as a notable change. Approving makes the connection active and publishes its generated definition in one step.
+**One approval.** The final **Submit for approval** (on Review) sends the connection, its details (server, port, database, encryption and the cost limit) and the tables you ticked to a second person with publish rights. They see every detail, and a cost limit turned **Off** (or set to Custom) is highlighted as a notable change. Approving makes the connection active and publishes its generated definition in one step.
 
 **After the wizard.** On the connection's **Details** tab you can change the server, database, encryption and cost limit of a **draft**; once a revision is submitted or approved its details are **frozen** and shown read-only. To change a **live** (Active) connection, choose **Edit (new draft)**: you can change the details **and the database login**, and **Save as new draft** starts the next draft revision. The live revision keeps running, unchanged, until a second person approves the draft; test the draft and submit it from the approval panel like a new connection. While a test or discovery is running, saving is refused with *Wait for the running test or discovery to finish, then save again.* **Tools:** once the connection is approved, the **Tools** tab lists its tables and views and **Generate draft tools** makes a draft tool for each one you tick, to review and publish in Agent Hub. **Readable items** lists the tables and views (schema and name, and what each does). The **Test** tab runs the same test as the wizard.
 
@@ -89,7 +91,7 @@ Leaving Details saves a **draft**. The draft cannot be submitted yet: it has no 
 The **Mailbox (email)** card is available once your platform's test runner offers the mailbox engine; until then it shows **Coming soon**. A mailbox connection lets an **email intake** read one folder of an inbox and start a queue item or a workflow run from each message. See [Start a workflow from an email inbox](/help/start-a-workflow-from-an-email-inbox). Unlike the other types, an intake does more than read: after it stores a message it **marks it on the server** (a keyword, or a move to a folder) so the message is handled once.
 
 - **Details:** a name, the **IMAP server**, the **port** (993 by default), the **security** (**implicit TLS** or **STARTTLS**; there is no plain option) and the **mailbox login**, picked by name (target type **Mailbox**). The user name and password stay in the vault and are never typed or shown. **Microsoft 365 is not available yet.**
-- **Allowed hosts:** like any login, it is sent only to a server on its allowed hosts, which an Admin keeps under **Connectors > Allowed hosts**. A login with none is never sent anywhere.
+- **Where the login goes:** like any login, it is sent only to the mail server of an approved revision. On the Test step use **Submit for approval to test** first; the test then signs in with the vault login.
 - **Test:** signs in and opens the inbox without reading a message, and says whether the server accepts custom keywords and MOVE.
 - **Discover:** **List folders** shows the folder names (at most 200). Nothing is ticked here; you choose the folder when you create an intake.
 - **Review and approval:** a second person must approve the connection, as for every type. After that, its **Email intake** tab creates and runs intakes. A mailbox has no tools, so it has no Readable items or Tools tab.
@@ -102,9 +104,9 @@ PostgreSQL, Oracle, MongoDB, Amazon S3, Azure Blob, Upload file and MCP server a
 
 - **The name is taken:** connection names are unique in your tenant. Pick another.
 - **This definition belongs to a connection:** the definition screens (Advanced: Definitions) cannot save into, or import into, a definition the wizard generated. Change it in that connection's wizard, or read it on the connection's **Advanced** tab.
-- **Host not allowed:** ask an Admin to add the host under Allowed hosts, or check the base URL.
+- **This address isn't allowed:** cloud metadata, link-local and the platform's own addresses, and loopback outside Development, are always refused. Check the base URL or server.
 - **Redirect:** redirects are never followed. Use the final address.
 - **Too many tests:** wait a while and try again.
-- **SQL Server: the login was not handed to the test runner:** read the sentence: either the server is not on the allowed hosts of the login you picked, or the login has no allowed hosts at all (it is then never sent). Ask an Admin to add and approve the server under Allowed hosts.
+- **SQL Server: the login was not handed to the test runner:** read the sentence: either this revision was not submitted for approval (use **Submit for approval to test**), or the login is already approved for a different server (get this revision approved first, or test without the login).
 - **SQL Server: Wait for the running test or discovery to finish, then save again:** a test or discovery is still open on the connection. Wait for it, then save.
-- **SQL Server: cannot submit:** tick at least one table or view in Discover.
+- **SQL Server: cannot approve (Waiting for Discover):** tick at least one table or view in Discover, then submit again from Review.

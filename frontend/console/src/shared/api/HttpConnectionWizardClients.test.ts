@@ -133,27 +133,4 @@ describe('HttpCredentialScopesClient', () => {
     await new HttpCredentialScopesClient().list('HttpApi');
     expect(url(spy)).toBe('/api/v1/credential-scopes?targetType=HttpApi');
   });
-
-  it('adds a host with or without a port', async () => {
-    let spy = stubFetch(201, {});
-    await new HttpCredentialScopesClient().addHost('HttpApi', 'orders-read', 'api.example.com', 8443);
-    expect(url(spy)).toBe('/api/v1/credential-scopes/HttpApi/orders-read/allowed-hosts');
-    expect(bodyOf(spy)).toEqual({ host: 'api.example.com', port: 8443 });
-    spy = stubFetch(201, {});
-    await new HttpCredentialScopesClient().addHost('HttpApi', 'orders-read', 'api.example.com');
-    expect(bodyOf(spy)).toEqual({ host: 'api.example.com' });
-  });
-
-  it('approves and removes with a quoted If-Match', async () => {
-    let spy = stubFetch(200, {});
-    await new HttpCredentialScopesClient().approveHost('e1', '00000000000000E1');
-    expect(url(spy)).toBe('/api/v1/credential-scopes/allowed-hosts/e1/approve');
-    expect(init(spy).method).toBe('POST');
-    expect(init(spy).headers['If-Match']).toBe('"00000000000000E1"');
-    spy = stubFetch(204);
-    await new HttpCredentialScopesClient().removeHost('e1', '00000000000000E1');
-    expect(url(spy)).toBe('/api/v1/credential-scopes/allowed-hosts/e1');
-    expect(init(spy).method).toBe('DELETE');
-    expect(init(spy).headers['If-Match']).toBe('"00000000000000E1"');
-  });
 });

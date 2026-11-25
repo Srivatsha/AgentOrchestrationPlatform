@@ -3,8 +3,8 @@
  * Added 2026-11-19 (build-connection-wizard part B). Component tests of the SQL Server plug-in of the connection wizard, with the
  * wizard client faked: the available SQL Server card draws the schema form (cost limit only for Custom, the trust flag tagged
  * Development only), the first save carries the details only and the save after Discover also carries the discovery, the Test
- * step words every outcome (including the allowed-hosts link for a refused login, the login's warnings and the rate limit), the
- * Discover panel's tick boxes become the keys, and a submit without ticks says to choose a table. No secret field exists.
+ * step words every outcome (including the binding-rule sentence for a refused login, the login's warnings and the rate limit), the
+ * Discover panel's tick boxes become the keys, a submit without ticks says to choose a table, and "Submit for approval to test" submits the Draft early so the login can be tested. No secret field exists.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -132,30 +132,22 @@ describe('SQL Server Test step', () => {
     expect(client.requestRelationalJob).toHaveBeenCalledWith(CONN_ID, 'test');
   });
 
-  it('explains a refused login and links an Admin to the allowed hosts screen', async () => {
-    const client = mount({ getRelationalJob: vi.fn().mockResolvedValue(relationalJob({ status: 'Failed', outcomeCode: 'LOGIN_REFUSED', elapsedMs: null, hostDecision: 'NotListed' })) }, [...MANAGE, PERMISSIONS.credentialsHostsManage]);
+  it('explains a refused login with the binding rule and no allowed-hosts link', async () => {
+    const client = mount({ getRelationalJob: vi.fn().mockResolvedValue(relationalJob({ status: 'Failed', outcomeCode: 'LOGIN_REFUSED', elapsedMs: null, hostDecision: 'NotListed' })) });
     await toTest(client);
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
     const outcome = await screen.findByTestId('relational-outcome');
     expect(outcome).toHaveAttribute('data-code', 'LOGIN_REFUSED');
-    expect(within(outcome).getByText(/This server is not on the allowed hosts for the login you picked; ask an Admin to allow it/)).toBeInTheDocument();
-    const link = within(screen.getByTestId('allowed-hosts-hint')).getByRole('link', { name: /Open Allowed hosts/ });
-    expect(link.getAttribute('href')).toContain('section=hosts');
-  });
-
-  it('tells a user who cannot manage hosts to ask an Admin, with no link', async () => {
-    const client = mount({ getRelationalJob: vi.fn().mockResolvedValue(relationalJob({ status: 'Failed', outcomeCode: 'LOGIN_REFUSED' })) });
-    await toTest(client);
-    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
-    const hint = await screen.findByTestId('allowed-hosts-hint');
-    expect(within(hint).queryByRole('link')).toBeNull();
-    expect(within(hint).getByText(/Ask an Admin/)).toBeInTheDocument();
+    expect(within(outcome).getByText(/did not send the login you picked to this server/)).toBeInTheDocument();
+    expect(within(outcome).getByText(/get this revision approved first or test without the login/)).toBeInTheDocument();
+    expect(screen.queryByTestId('allowed-hosts-hint')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Allowed hosts/ })).toBeNull();
   });
 
   it.each([
     ['DB_LOGIN_FAILED', /server refused the login/],
     ['DNS_FAILED', /server name could not be found/],
-    ['SERVER_NOT_ALLOWED', /allowed server list/],
+    ['SERVER_NOT_ALLOWED', /always refused/],
     ['DATABASE_MISMATCH', /database name does not match/],
   ])('words the %s outcome', async (code, text) => {
     const client = mount({ getRelationalJob: vi.fn().mockResolvedValue(relationalJob({ status: 'Failed', outcomeCode: code })) });
@@ -224,6 +216,41 @@ describe('SQL Server Discover step', () => {
   });
 });
 
+describe('SQL Server early submit to test', () => {
+  it('offers Submit for approval to test once a login is picked, submits the saved Draft, and the Test then runs', async () => {
+    const submit = vi.fn().mockResolvedValue({});
+    const client = mount({ submit });
+    await toDetails();
+    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-read' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    const block = await screen.findByTestId('early-submit');
+    expect(block).toHaveTextContent(/orders-read is sent only to the destination/);
+    fireEvent.click(within(block).getByRole('button', { name: 'Submit for approval to test' }));
+    const done = await screen.findByTestId('early-submit-done');
+    expect(submit).toHaveBeenCalledWith(CONN_ID);
+    expect(done).toHaveTextContent(/Waiting for Discover/);
+    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
+    await waitFor(() => expect(client.requestRelationalJob).toHaveBeenCalledWith(CONN_ID, 'test'));
+  });
+
+  it('shows no early-submit block when no login is picked', async () => {
+    const client = mount();
+    await toTest(client);
+    expect(screen.queryByTestId('early-submit')).toBeNull();
+  });
+
+  it('words a refused early submit and stays on the button', async () => {
+    const submit = vi.fn().mockRejectedValue(new ApiError('Nope', 403, 'forbidden'));
+    mount({ submit });
+    await toDetails();
+    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-read' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    fireEvent.click(await within(await screen.findByTestId('early-submit')).findByRole('button', { name: 'Submit for approval to test' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByTestId('early-submit-done')).toBeNull();
+  });
+});
+
 describe('SQL Server submit', () => {
   it('refuses to submit before a table or view is chosen and links back to Discover', async () => {
     const submit = vi.fn();
@@ -249,7 +276,7 @@ describe('SQL Server submit', () => {
     const review = await screen.findByTestId('review-step');
     fireEvent.click(within(review).getByRole('button', { name: 'Submit for approval' }));
     await waitFor(() => expect(submit).toHaveBeenCalledWith(CONN_ID));
-    expect(await screen.findByText('Choose at least one table or view in Discover before submitting.')).toBeInTheDocument();
+    expect(await screen.findByText(/waiting for Discover. Choose at least one table or view in Discover, then submit for approval again/)).toBeInTheDocument();
   });
 
   it('words a server that is not allowed when saving the details', async () => {
@@ -257,6 +284,6 @@ describe('SQL Server submit', () => {
     mount({ create });
     await toDetails();
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    expect(await screen.findByText(/not on the platform's allowed server list/)).toBeInTheDocument();
+    expect(await screen.findByText(/This server isn't allowed: cloud metadata, link-local/)).toBeInTheDocument();
   });
 });

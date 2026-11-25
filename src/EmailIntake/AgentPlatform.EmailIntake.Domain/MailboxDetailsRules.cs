@@ -3,7 +3,7 @@
 // connection's protocol, server, port, security mode and Graph mailbox address. Both callers use it: the intake routes' PUT draft/mailbox-details
 // (IntakeService.ValidateDetails) and the connection wizard's one-transaction save and approval (AgentCatalog's MailboxDetailsChecker), so a detail the wizard
 // accepts is exactly a detail the details route accepts. No plaintext mode exists: IMAP is implicitTls (993 by default) or startTls; Graph is always 443.
-// Shape only: the operator's server list is applied by the Runner (MailboxTargetPolicy) and the credential scope's allowed hosts by the Broker.
+// Shape only: the fixed protections are applied by the Runner (MailboxTargetPolicy), and the Runner and the Broker send the login only to this revision's server and port.
 
 namespace AgentPlatform.EmailIntake.Domain;
 

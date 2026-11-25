@@ -38,8 +38,6 @@ public sealed class CatalogCallerGuard
     /// <summary>Permission code: publish a connector definition version and activate a connection revision (migration 0045).</summary>
     public const string ConnectorsPublish = "connectors.publish";
 
-    /// <summary>Permission code: add, approve and remove the allowed hosts of a credential scope (build-connection-wizard; Admin only; migration 0053).</summary>
-    public const string CredentialHostsManage = "credentials.hosts.manage";
 
     private readonly ITenantContextAccessor _tenant;
     private readonly ICallerContextAccessor _caller;
@@ -81,4 +79,14 @@ public sealed class CatalogCallerGuard
 
         return (tenantId, userId);
     }
+
+    /// <summary>Permission code the platform treats as tenant Admin (the same code approvals use to find tenant administrators).</summary>
+    public const string TenantAdministrator = "personas.manage";
+
+    /// <summary>Returns whether the user is a tenant Admin in the tenant (holds <see cref="TenantAdministrator"/> through database personas).</summary>
+    /// <param name="tenantId">The validated tenant.</param>
+    /// <param name="userId">The validated caller.</param>
+    /// <returns>True when the user is a tenant Admin.</returns>
+    public Task<bool> IsTenantAdministratorAsync(Guid tenantId, Guid userId) =>
+        _permissions.HasPermissionAsync(tenantId, userId, TenantAdministrator);
 }

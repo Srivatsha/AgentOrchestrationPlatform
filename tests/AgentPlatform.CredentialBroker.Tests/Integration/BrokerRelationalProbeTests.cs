@@ -2,9 +2,10 @@
 // Host-level proofs of the run-less PROBE lease for relational Test and Introspection jobs (build-connection-wizard part B, threat model connection-wizard.md 5.6.2, control W31): the REAL Broker
 // host over the real platform test database (AGENTPLATFORM_TEST_DATABASE), a Development vault holding a { username, password } secret per tenant, and job rows seeded straight into
 // connectors.RelationalIntrospectionJobs with their revision and details. What is proved: a Running job of the token's tenant is leased the credential with the fixed probe TTL; one open lease
-// per job (a filtered unique index backs it); an unknown, foreign, unclaimed or finished job gets ONE identical denial; a Draft revision is leased only for a server on a BOUND scope's allowed-hosts
-// list; both ids, neither id and an empty id are a 400; the grant is audited with the relationalJobId attribute and no secret value reaches any audit column or attribute.
-// WB-F02: an UNBOUND Relational scope is refused for every purpose and state. WB-F01(b): the lease response carries the normalised server and port the decision was made on.
+// per job (a filtered unique index backs it); an unknown, foreign, unclaimed or finished job gets ONE identical denial; a Draft revision is leased only after submission, for its own server, and
+// only when that server is one of the scope's bound destinations (or the scope has none; QA-D03: another server is ScopeBoundElsewhere); both ids, neither id and an empty id are a 400; the
+// grant is audited with the relationalJobId attribute and no secret value reaches any audit column or attribute. WB-F01(b): the lease response carries the normalised server and port the
+// decision was made on.
 // QA-B09: two concurrent requests for one job produce exactly one lease (the filtered unique index and the outstanding check back it).
 
 namespace AgentPlatform.CredentialBroker.Tests.Integration;
@@ -44,7 +45,7 @@ public static class RelationalProbeData
     /// <param name="port">The details' port.</param>
     /// <param name="withDetails">False seeds a revision with no details row.</param>
     /// <returns>The job id.</returns>
-    public static async Task<Guid> SeedJobAsync(Guid tenantId, string status = "Running", string kind = "Test", string revisionStatus = "Active", string server = "db1.example.test", int port = 1433, bool withDetails = true)
+    public static async Task<Guid> SeedJobAsync(Guid tenantId, string status = "Running", string kind = "Test", string revisionStatus = "Active", string server = "db1.example.test", int port = 1433, bool withDetails = true, bool submitted = true)
     {
         var definitionId = Guid.NewGuid();
         var connectionId = Guid.NewGuid();
@@ -67,6 +68,12 @@ public static class RelationalProbeData
         if (revisionStatus == "Active")
         {
             await Exec(connection, "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @C, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@R", revisionId), ("@C", CheckerUserId));
+        }
+
+        if (revisionStatus == "Draft" && submitted)
+        {
+            await Exec(connection, "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U);",
+                ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@U", DevUserId));
         }
 
         await Exec(connection, "INSERT INTO connectors.RelationalIntrospectionJobs (JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind) VALUES (@J, @T, @C, @R, @U, @K);",
@@ -129,20 +136,20 @@ SELECT ConnectionId FROM connectors.RelationalIntrospectionJobs WHERE JobId = @I
     }
 }
 
-/// <summary>Hosts the Broker with a Development vault holding a relational login for three tenants.</summary>
+/// <summary>Hosts the Broker with a Development vault holding a relational login for four tenants.</summary>
 public sealed class RelationalProbeFixture : IAsyncLifetime
 {
-    /// <summary>Tenant A: quota 500, scope BOUND with db1.example.test:1433 listed (WB-F02: a Relational scope with no list delivers to nobody).</summary>
+    /// <summary>Tenant A: quota 500, ACTIVE revisions only (db1.example.test:1433 and other.example.test:1433), so its scope is bound to those destinations (SE-D01).</summary>
     public SeededRun TenantA { get; private set; } = default!;
 
-    /// <summary>A tenant whose Relational scope has NO list (WB-F02).</summary>
-    public SeededRun Unbound { get; private set; } = default!;
+    /// <summary>A tenant with Active and Draft revisions, all at db1.example.test:1433 (the same destination, so a submitted Draft is never ScopeBoundElsewhere).</summary>
+    public SeededRun Mixed { get; private set; } = default!;
 
     /// <summary>Tenant B: another tenant with the same scope name.</summary>
     public SeededRun TenantB { get; private set; } = default!;
 
-    /// <summary>A tenant whose scope is bound with db1.example.test:1433 listed.</summary>
-    public SeededRun Listed { get; private set; } = default!;
+    /// <summary>A tenant with DRAFT revisions only: it must never get an Active revision (nor an earlier open submission at another server), or its fresh-scope Draft grant would become ScopeBoundElsewhere.</summary>
+    public SeededRun Drafts { get; private set; } = default!;
 
     /// <summary>The host.</summary>
     public WebApplicationFactory<Program> Factory { get; private set; } = default!;
@@ -155,15 +162,14 @@ public sealed class RelationalProbeFixture : IAsyncLifetime
     {
         TenantA = await BrokerTestData.SeedRunAsync(500, "Running");
         TenantB = await BrokerTestData.SeedRunAsync(500, "Running");
-        Listed = await BrokerTestData.SeedRunAsync(500, "Running");
-        Unbound = await BrokerTestData.SeedRunAsync(500, "Running");
-        await HostBindingData.BindAsync(Listed.TenantId, RelationalProbeData.Scope, "db1.example.test", 1433);
-        await HostBindingData.BindAsync(TenantA.TenantId, RelationalProbeData.Scope, "db1.example.test", 1433);
+        Drafts = await BrokerTestData.SeedRunAsync(500, "Running");
+        Mixed = await BrokerTestData.SeedRunAsync(500, "Running");
+        await HostBindingData.EnsureCatalogScopeAsync(RelationalProbeData.Scope);
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             ServiceTokens.Configure(builder);
             builder.UseSetting("Secrets:Provider", "Development");
-            foreach (var tenant in new[] { TenantA, TenantB, Listed, Unbound })
+            foreach (var tenant in new[] { TenantA, TenantB, Drafts, Mixed })
             {
                 builder.UseSetting($"Secrets:Development:credentials/{tenant.TenantId:D}/Relational/db-read", "{\"username\":\"wiz_probe\",\"password\":\"" + RelationalProbeData.PasswordMarker + "\"}");
             }
@@ -321,40 +327,47 @@ public sealed class BrokerRelationalProbeTests : IClassFixture<RelationalProbeFi
         Assert.Empty(await RelationalProbeData.LeasesAsync(foreign));
     }
 
-    /// <summary>W31: a Draft revision is leased only for a server on a BOUND scope's list; an unlisted server and an unbound scope are HostNotAllowed and nothing is issued.</summary>
+    /// <summary>D1 (replaces W31's list rule): a Draft relational revision is leased for its own server and port only after submission; an unsubmitted Draft is HostNotAllowed (NotSubmitted) and nothing is issued.</summary>
     [Fact]
-    public async Task RelationalJob_DraftNeedsListedServer()
+    public async Task RelationalJob_DraftNeedsSubmission()
     {
-        var listed = await RelationalProbeData.SeedJobAsync(_f.Listed.TenantId, revisionStatus: "Draft", server: "db1.example.test");
-        var unlisted = await RelationalProbeData.SeedJobAsync(_f.Listed.TenantId, revisionStatus: "Draft", server: "other.example.test");
-        var unbound = await RelationalProbeData.SeedJobAsync(_f.Unbound.TenantId, revisionStatus: "Draft");
+        var submitted = await RelationalProbeData.SeedJobAsync(_f.Drafts.TenantId, revisionStatus: "Draft", server: "db1.example.test");
+        var unsubmitted = await RelationalProbeData.SeedJobAsync(_f.Drafts.TenantId, revisionStatus: "Draft", server: "other.example.test", submitted: false);
 
-        Assert.Equal(HttpStatusCode.OK, (await ProbeJobAsync(_f.Listed.TenantId, listed)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeJobAsync(_f.Listed.TenantId, unlisted)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeJobAsync(_f.Unbound.TenantId, unbound)).StatusCode);
-        Assert.Empty(await RelationalProbeData.LeasesAsync(unlisted));
-        Assert.Empty(await RelationalProbeData.LeasesAsync(unbound));
-        Assert.Contains(await AuditAsync(unlisted), a => a.EventType == "broker.probe.denied" && a.Reason == "HostNotAllowed");
+        Assert.Equal(HttpStatusCode.OK, (await ProbeJobAsync(_f.Drafts.TenantId, submitted)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeJobAsync(_f.Drafts.TenantId, unsubmitted)).StatusCode);
+        Assert.Empty(await RelationalProbeData.LeasesAsync(unsubmitted));
+        Assert.Contains(await AuditAsync(unsubmitted), a => a.EventType == "broker.probe.denied" && a.Reason == "HostNotAllowed");
     }
 
     /// <summary>
-    /// WB-F02: a Relational scope with NO list delivers to nobody: a Test or Discover job on an ACTIVE or a DRAFT revision is denied HostNotAllowed, nothing is leased, and the audit says
-    /// NoListNotPermitted (Active) or NoListDraft (Draft). There is no legacy behaviour to keep for relational logins.
+    /// A Test or Discover job is leased for its revision's own server and port: an ACTIVE revision always (no list to be on), a DRAFT only after submission; an unsubmitted Draft is denied
+    /// HostNotAllowed with the audit policy NotSubmitted. Nothing is leased for a denial.
     /// </summary>
     /// <param name="kind">Test or Introspection.</param>
     /// <param name="revisionStatus">Active or Draft.</param>
+    /// <param name="submitted">Whether the Draft was submitted.</param>
+    /// <param name="expectedStatus">The HTTP status.</param>
+    /// <param name="expectedPolicy">The audit policy of a denial, or null for a grant.</param>
     [Theory]
-    [InlineData("Test", "Active", "NoListNotPermitted")]
-    [InlineData("Introspection", "Active", "NoListNotPermitted")]
-    [InlineData("Test", "Draft", "NoListDraft")]
-    [InlineData("Introspection", "Draft", "NoListDraft")]
-    public async Task RelationalJob_UnboundScope_RefusesEveryPurpose(string kind, string revisionStatus, string expectedPolicy)
+    [InlineData("Test", "Active", true, HttpStatusCode.OK, null)]
+    [InlineData("Introspection", "Active", true, HttpStatusCode.OK, null)]
+    [InlineData("Test", "Draft", false, HttpStatusCode.Forbidden, "NotSubmitted")]
+    [InlineData("Introspection", "Draft", false, HttpStatusCode.Forbidden, "NotSubmitted")]
+    [InlineData("Test", "Draft", true, HttpStatusCode.OK, null)]
+    public async Task RelationalJob_BoundToItsOwnDestination(string kind, string revisionStatus, bool submitted, HttpStatusCode expectedStatus, string? expectedPolicy)
     {
-        var jobId = await RelationalProbeData.SeedJobAsync(_f.Unbound.TenantId, kind: kind, revisionStatus: revisionStatus);
+        var jobId = await RelationalProbeData.SeedJobAsync(_f.Mixed.TenantId, kind: kind, revisionStatus: revisionStatus, submitted: submitted);
 
-        var response = await ProbeJobAsync(_f.Unbound.TenantId, jobId);
+        var response = await ProbeJobAsync(_f.Mixed.TenantId, jobId);
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(expectedStatus, response.StatusCode);
+        if (expectedPolicy is null)
+        {
+            Assert.Single(await RelationalProbeData.LeasesAsync(jobId));
+            return;
+        }
+
         Assert.Empty(await RelationalProbeData.LeasesAsync(jobId));
         await using var connection = await BrokerTestData.OpenAsync();
         await using var command = connection.CreateCommand();
@@ -365,15 +378,39 @@ public sealed class BrokerRelationalProbeTests : IClassFixture<RelationalProbeFi
         Assert.Equal(("HostNotAllowed", expectedPolicy), (reader.GetString(0), reader.GetString(1)));
     }
 
-    /// <summary>W31: an Active revision on a bound scope whose list lacks the server is denied, and one whose list has it is leased (the list decides).</summary>
+    /// <summary>An Active relational revision is leased for its own server whatever it is (the destination is the revision row's; there is no list to be on), and the lease names that server.</summary>
     [Fact]
-    public async Task RelationalJob_ActiveListedGranted_ActiveUnlistedDenied()
+    public async Task RelationalJob_ActiveRevision_GrantedForItsOwnServer()
     {
-        var listed = await RelationalProbeData.SeedJobAsync(_f.Listed.TenantId);
-        var unlisted = await RelationalProbeData.SeedJobAsync(_f.Listed.TenantId, server: "other.example.test");
+        var own = await RelationalProbeData.SeedJobAsync(_f.TenantA.TenantId, server: "other.example.test");
 
-        Assert.Equal(HttpStatusCode.OK, (await ProbeJobAsync(_f.Listed.TenantId, listed)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeJobAsync(_f.Listed.TenantId, unlisted)).StatusCode);
+        var response = await ProbeJobAsync(_f.TenantA.TenantId, own);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("other.example.test", body.RootElement.GetProperty("approvedServer").GetString());
+        Assert.Equal(1433, body.RootElement.GetProperty("approvedPort").GetInt32());
+    }
+
+    /// <summary>QA-D03: a submitted Draft relational revision pointed at ANOTHER server while an Active connection (Connections.ActiveRevisionId set) binds the scope to db1.example.test is refused: 403, no lease, audit hostPolicy ScopeBoundElsewhere.</summary>
+    [Fact]
+    public async Task RelationalJob_SubmittedDraft_OtherServer_ScopeBoundElsewhere()
+    {
+        var active = await RelationalProbeData.SeedJobAsync(_f.TenantA.TenantId, server: "db1.example.test");
+        await RelationalProbeData.ActivateConnectionOfJobAsync(active);
+        var jobId = await RelationalProbeData.SeedJobAsync(_f.TenantA.TenantId, revisionStatus: "Draft", server: "db2.attacker.example.test");
+
+        var response = await ProbeJobAsync(_f.TenantA.TenantId, jobId);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await RelationalProbeData.LeasesAsync(jobId));
+        await using var connection = await BrokerTestData.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT ReasonCode, JSON_VALUE(Attributes, '$.hostPolicy') FROM audit.AuditEvents WHERE JSON_VALUE(Attributes, '$.relationalJobId') = @I AND EventType = N'broker.probe.denied';";
+        command.Parameters.AddWithValue("@I", jobId.ToString("D"));
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(("HostNotAllowed", "ScopeBoundElsewhere"), (reader.GetString(0), reader.GetString(1)));
     }
 
     /// <summary>W31: both ids, neither id and an all-zero id are a 400, and the refusal is audited.</summary>

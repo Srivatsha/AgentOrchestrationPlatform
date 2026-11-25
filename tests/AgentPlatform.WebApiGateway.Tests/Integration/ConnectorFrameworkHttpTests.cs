@@ -32,15 +32,6 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _tenant = null!;
 
-    static ConnectorFrameworkHttpTests()
-    {
-        // The host reads its allow-list while it registers services, before test configuration applies; an environment variable is read then.
-        // Q12: this process-wide variable is set once and deliberately NOT restored. The shared GatewayFactory host is built lazily, by whichever test class
-        // first needs it, and reads the value at that moment, so a per-class restore would race with the host that is still running. The value is a fixed
-        // reserved test host name (api.example.test), harmless to every other class in this project.
-        Environment.SetEnvironmentVariable("AgentToolkit__AllowedHosts__0", AllowedHost);
-    }
-
     /// <summary>Creates the class over the shared real host.</summary>
     /// <param name="factory">The real, running Gateway host.</param>
     public ConnectorFrameworkHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
@@ -249,10 +240,11 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
         Assert.DoesNotContain(_tenant.TenantId.ToString(), exported, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("1.0.1", JsonDocument.Parse(exported).RootElement.GetProperty("version").GetString());
 
-        // connections: a bad base URL is a 400 with coded errors; a good one creates a draft revision a second person activates
-        var bad = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "c-" + Key(), baseUrl = "https://evil.example.org/", parameters = new { region = "eu" } });
+        // connections: a base URL refused by a fixed protection (a cloud metadata address; there is no host list) is a 400 with coded errors; a good one creates a draft
+        // revision a second person activates
+        var bad = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "c-" + Key(), baseUrl = "https://169.254.169.254/", parameters = new { region = "eu" } });
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
-        Assert.Equal("BASE_URL_HOST_NOT_ALLOWED", (await JsonAsync(bad)).GetProperty("errors")[0].GetProperty("code").GetString());
+        Assert.Equal("BASE_URL_PRIVATE_ADDRESS", (await JsonAsync(bad)).GetProperty("errors")[0].GetProperty("code").GetString());
 
         var connection = await maker.PostAsJsonAsync("/api/v1/connections", new { definitionId, name = "c-" + Key(), description = "d", baseUrl = $"https://{AllowedHost}/v1", parameters = new { region = "eu" }, credentialTargetType = "HttpApi", credentialScopeName = "invoke", maxRecordsPerCall = 200 });
         Assert.Equal(HttpStatusCode.Created, connection.StatusCode);

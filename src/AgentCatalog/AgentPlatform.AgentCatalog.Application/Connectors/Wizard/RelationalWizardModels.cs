@@ -95,9 +95,9 @@ public sealed record RelationalProposedItem(string Key, string DisplayName, stri
 /// <param name="ColumnCount">Columns proposed.</param>
 /// <param name="Truncated">True when a bound cut the proposal.</param>
 /// <param name="Items">The proposed tables and views of a completed introspection; null otherwise.</param>
-/// <param name="HostDecision">Non-secret advisory for the Console to word LOGIN_REFUSED precisely, set only on a finished job whose outcome is LOGIN_REFUSED: Listed (the server is on the scope's allowed-hosts list, so the refusal is
-/// something else: the scope, the vault or the Broker), NotListed (the scope has a list and this server is not on it), NoAllowedHosts (the scope has no list yet: an Admin pair must list the server first) or Unknown (the decision could
-/// not be read). It is computed at read time from the same host policy the Runner and the Broker use; it is advice, not the decision (the Broker decides).</param>
+/// <param name="HostDecision">Non-secret advisory for the Console to word LOGIN_REFUSED precisely, set only on a finished job whose outcome is LOGIN_REFUSED: Listed (the login is bound to this connection's server, so the refusal is
+/// something else: the login, the vault or the Broker), NotListed (the destination binding rule refused: the revision was not submitted for approval, or the login is already approved for a different destination) or Unknown (the decision could
+/// not be read). It is computed at read time from the same binding rule the Runner and the Broker use; it is advice, not the decision (the Broker decides). NoAllowedHosts is retired.</param>
 public sealed record RelationalJobView(
     Guid JobId, Guid ConnectionId, Guid RevisionId, string Kind, string Status, string? OutcomeCode, string? Message, IReadOnlyList<string> WarningCodes, long? ElapsedMs,
     int? ObjectCount, int? ColumnCount, bool? Truncated, IReadOnlyList<RelationalProposedItem>? Items, string? HostDecision = null);

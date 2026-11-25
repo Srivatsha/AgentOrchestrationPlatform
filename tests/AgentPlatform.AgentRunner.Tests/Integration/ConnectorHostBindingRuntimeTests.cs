@@ -1,14 +1,16 @@
 // File: ConnectorHostBindingRuntimeTests.cs
-// Control W10 of the connection wizard threat model (docs/architecture/threat-models/connection-wizard.md 5.2): at RUN time a credential is delivered only to a host on its scope's
-// allowed-hosts list. The REAL Runner container (real manifest validator, HTTP engine, host policy over the real list tables, and, where a lease matters, the REAL session provider
-// and a REAL Credential Broker process), a loopback upstream, and a published definition-backed tool:
-//   * CredentialNeverReachesUnlistedHost   a bound scope whose list does not name the connection's host: the call is refused BEFORE any lease is requested (no lease row, no Broker
-//                                          event), nothing is sent, and the upstream saw no credential; the withheld credential is audited with its reason code.
-//   * LegacyUnbound_Active_Delivers_WithHostPolicyAudit   a scope with no list keeps today's behaviour for an ACTIVE revision, and both the Broker's grant and the Runner's delivery
-//                                          are audited with hostPolicy NoListLegacyAllow (the Broker also records the connection the lease was for).
-//   * ListedHost_Active_Delivers            a listed host receives the credential; the audit says Listed.
+// Control W10 under the binding rule (owner decision 2026-11-20, build-destination-simplification; supersedes the allowed-hosts design of connection-wizard.md 5.2): at RUN time a
+// credential is delivered only to the destination of the connection revision a second person approved. The REAL Runner container (real manifest validator, HTTP engine, binding policy
+// over the real revision rows, and, where a lease matters, the REAL session provider and a REAL Credential Broker process), a loopback upstream (the rig runs as Development, the only
+// environment where loopback is allowed), and a published definition-backed tool:
+//   * ActiveRevision_OwnDestination_Delivers_AndBothAuditsSayBound   the Active revision's own destination receives the credential; the Broker's grant (with the connection) and the
+//                                          Runner's delivery are both audited with hostPolicy Bound. No list, no setting.
+//   * SharedScope_EachConnectionGetsItsOwnDestinationOnly   a second Active connection of the tenant uses the same scope with another destination: the rig's call still delivers to
+//                                          its own destination, and the real policy refuses the rig's revision for the other connection's destination (DestinationMismatch).
+//   * CredentialNeverReachesAnotherDestination   a credentialed engine call guarded by the rig's revision but aimed at another server is refused before any socket (the other server
+//                                          saw nothing).
 //   * PagingNextLink_NeverCarriesCredentialElsewhere   a next link to another origin never gets a request (the second server saw nothing), and the host decision is asked AGAIN for
-//                                          every page: a list that stops allowing the host between pages stops the call before the second request is sent.
+//                                          every page: a decision that stops allowing the host between pages stops the call before the second request is sent.
 
 using System.Net;
 using System.Security.Cryptography;
@@ -53,41 +55,35 @@ public sealed class ConnectorHostBindingRuntimeTests
         services.AddRunnerAuditing();
     };
 
+    /// <summary>Builds the rig over a real Broker process, with the Runner's platform audit, and declares the scope on the run's workflow version.</summary>
+    /// <param name="world">The tenant world.</param>
+    /// <param name="upstream">The upstream handler.</param>
+    /// <param name="broker">The real Broker process.</param>
+    /// <returns>The rig.</returns>
     private static async Task<DefinitionRig> RigAsync(AgentInvokeTestSupport.World world, Func<HttpListenerContext, SeenRequest, Task> upstream, SecretServingBrokerProcess broker)
     {
         var rig = await DefinitionRig.CreateAsync(
             upstream, scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/items", existingWorld: world, replace: RunnerAudit(),
-            configure: new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["AgentToolkit:AllowedHosts:1"] = "127.0.0.1" });
+            configure: new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress });
         // The Broker's run lease also needs the run's workflow version to DECLARE the scope (promotion does this for a real workflow).
         await RowsAsync("INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', N'invoke' FROM execution.RunHistory WHERE RunId = @R;", ("@R", rig.RunId));
         return rig;
     }
 
-    /// <summary>W10: a bound scope whose list does not name the connection's host refuses the call before any lease: no lease, no request sent, no Broker event, and the withheld credential is audited.</summary>
-    [Fact]
-    public async Task CredentialNeverReachesUnlistedHost()
+    /// <summary>Adds a second connection of the rig's tenant and definition with an Active revision on the same scope and another destination.</summary>
+    /// <param name="rig">The rig.</param>
+    /// <param name="baseUrl">The other connection's base URL.</param>
+    private static async Task AddOtherConnectionAsync(DefinitionRig rig, string baseUrl)
     {
-        var world = await AgentInvokeTestSupport.CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
-        await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        await BindAsync(rig, "other.example.test", 443);
-
-        var outcome = await rig.CallAsync();
-
-        Assert.False(outcome.IsOk);
-        Assert.True(outcome.Refused);
-        Assert.Equal(DefinitionRunCodes.CredentialHostNotAllowed, outcome.ErrorCode);
-        Assert.Empty(rig.Server.Requests);
-        Assert.Equal("0|", Assert.Single(await RowsAsync("SELECT COUNT(*) FROM security.CredentialLeases WHERE RunId = @R", ("@R", rig.RunId))));
-        var audit = string.Join("\n", await RunAuditAsync(rig.RunId));
-        Assert.Contains("runner.connector.secret-delivered|Error|HostNotListed|Refused|localhost:" + rig.Server.Port, audit, StringComparison.Ordinal);
-        Assert.DoesNotContain("broker.lease", audit, StringComparison.Ordinal);
-        Assert.DoesNotContain(Key, audit + string.Join("\n", rig.Logs.Lines), StringComparison.Ordinal);
+        var connectionId = Guid.NewGuid();
+        await RowsAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
+            ("@C", connectionId), ("@T", rig.World.TenantId), ("@D", rig.DefinitionId), ("@N", "other-" + connectionId.ToString("N")), ("@U", rig.World.Author.UserId));
+        await DefinitionRig.InsertActiveRevisionAsync(rig.World, connectionId, Guid.NewGuid(), 1, baseUrl, "HttpApi", "invoke", 100, previousRevisionId: null);
     }
 
-    /// <summary>W10: an ACTIVE revision on a scope with no list delivers as before; the Broker's grant (with the connection) and the Runner's delivery both say NoListLegacyAllow.</summary>
+    /// <summary>W10: the Active revision's own destination receives the credential; the Broker's grant (with the connection) and the Runner's delivery both say Bound.</summary>
     [Fact]
-    public async Task LegacyUnbound_Active_Delivers_WithHostPolicyAudit()
+    public async Task ActiveRevision_OwnDestination_Delivers_AndBothAuditsSayBound()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
@@ -98,27 +94,47 @@ public sealed class ConnectorHostBindingRuntimeTests
         Assert.True(outcome.IsOk, outcome.ErrorMessage);
         Assert.Equal(Key, Assert.Single(rig.Server.Requests).Headers["X-Api-Key"]);
         var audit = string.Join("\n", await RunAuditAsync(rig.RunId));
-        Assert.Contains("broker.lease.granted|Granted|null|NoListLegacyAllow|null|" + rig.ConnectionId.ToString("D"), audit, StringComparison.Ordinal);
-        Assert.Contains("runner.connector.secret-delivered|Granted|null|NoListLegacyAllow|localhost:" + rig.Server.Port, audit, StringComparison.Ordinal);
+        Assert.Contains("broker.lease.granted|Granted|null|Bound|null|" + rig.ConnectionId.ToString("D"), audit, StringComparison.Ordinal);
+        Assert.Contains("runner.connector.secret-delivered|Granted|null|Bound|localhost:" + rig.Server.Port, audit, StringComparison.Ordinal);
         Assert.DoesNotContain(Key, audit + string.Join("\n", rig.Logs.Lines), StringComparison.Ordinal);
     }
 
-    /// <summary>W10: a host on the bound list receives the credential and both audit records say Listed.</summary>
+    /// <summary>Deliverable 1 (shared scope): another Active connection uses the same scope with another destination; the rig's call delivers to its own destination only, and the real
+    /// policy refuses the rig's revision for the other connection's destination.</summary>
     [Fact]
-    public async Task ListedHost_Active_Delivers()
+    public async Task SharedScope_EachConnectionGetsItsOwnDestinationOnly()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var rig = await RigAsync(world, RequiresKey(Key), broker);
-        await BindAsync(rig, "localhost", rig.Server.Port);
+        await AddOtherConnectionAsync(rig, "https://other.example.test/api/v1");
 
         var outcome = await rig.CallAsync();
 
         Assert.True(outcome.IsOk, outcome.ErrorMessage);
         Assert.Equal(Key, Assert.Single(rig.Server.Requests).Headers["X-Api-Key"]);
-        var audit = string.Join("\n", await RunAuditAsync(rig.RunId));
-        Assert.Contains("broker.lease.granted|Granted|null|Listed|null|" + rig.ConnectionId.ToString("D"), audit, StringComparison.Ordinal);
-        Assert.Contains("runner.connector.secret-delivered|Granted|null|Listed|localhost:" + rig.Server.Port, audit, StringComparison.Ordinal);
+        var policy = rig.Provider.GetRequiredService<ICredentialHostPolicy>();
+        var elsewhere = await policy.EvaluateAsync(
+            new CredentialHostQuery(world.TenantId, "HttpApi", "invoke", CredentialHostNormalizer.FromUrl(new Uri("https://other.example.test/api/v1")).Value!, CredentialRevisionState.Active, CredentialHostPurpose.RunCall, rig.RevisionId),
+            default);
+        Assert.False(elsewhere.MayDeliver);
+        Assert.Equal(CredentialHostRefusal.DestinationMismatch, elsewhere.Refusal);
+    }
+
+    /// <summary>W10: a credentialed engine call guarded by the rig's revision (the real binding policy) but aimed at another server is refused before any socket; that server saw nothing.</summary>
+    [Fact]
+    public async Task CredentialNeverReachesAnotherDestination()
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        await using var other = LoopbackServer.Json("{\"items\":[]}");
+        await using var rig = await DefinitionRig.CreateAsync((context, seen) => LoopbackServer.WriteAsync(context, 200, "application/json", DefinitionRig.Items(1)), scope: "invoke", auth: HeaderAuth, existingWorld: world);
+        var engine = rig.Provider.GetRequiredService<IHttpDefinitionEngine>();
+        var guard = new CredentialHostGuard(rig.Provider.GetRequiredService<ICredentialHostPolicy>(), world.TenantId, "HttpApi", "invoke", CredentialRevisionState.Active, CredentialHostPurpose.RunCall, rig.RevisionId);
+
+        var refused = await engine.ExecuteAsync(PagedRequest(other.Origin, HeaderCredential(), guard), default);
+
+        Assert.Equal(DefinitionRunCodes.CredentialHostNotAllowed, refused.ErrorCode);
+        Assert.Empty(other.Requests);
     }
 
     private sealed class CountingPolicy : ICredentialHostPolicy
@@ -135,7 +151,7 @@ public sealed class ConnectorHostBindingRuntimeTests
         {
             Asked++;
             Hosts.Add(query.Host.Display);
-            return Task.FromResult(Asked <= _allowFirst ? CredentialHostDecision.Allowed(Guid.NewGuid()) : CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed));
+            return Task.FromResult(Asked <= _allowFirst ? CredentialHostDecision.Allowed : CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch));
         }
     }
 
@@ -148,7 +164,7 @@ public sealed class ConnectorHostBindingRuntimeTests
     private static ConnectorCredential HeaderCredential() =>
         ConnectorCredential.Create(new ManifestAuth("apiKey", "header", "X-Api-Key", null), new Dictionary<string, string> { ["apiKey"] = Key }).Credential!;
 
-    /// <summary>W10: a next link to another origin never gets a request (the second server saw nothing); and the host decision is asked for EVERY page, so a list that stops allowing the host stops the call before the second request.</summary>
+    /// <summary>W10: a next link to another origin never gets a request (the second server saw nothing); and the host decision is asked for EVERY page, so a decision that stops allowing the host stops the call before the second request.</summary>
     [Fact]
     public async Task PagingNextLink_NeverCarriesCredentialElsewhere()
     {

@@ -28,26 +28,28 @@ A browser session is **one private browser per run** (or one per step, if the co
 First create a **Browser** definition: in **Connectors > Definitions**, choose **New definition** and set **Engine** to **Browser**, then publish it. Then add a connection to it in **Connections**. Its settings include:
 
 - the **start URL** (the base URL);
-- **outbound hosts**: a list of other hosts a page may reach, separated by commas;
+- **outbound hosts**: deprecated and has **no effect** (an old setting the platform now ignores; you can leave it empty);
 - **session mode**: `perRun` (one browser per run) or `perNode` (one per step);
 - whether **downloads** are accepted;
 - **evidence**: screenshot on failure (on by default), screenshot for every step, and a trace (both off by default);
-- an optional **credential scope** for logins (use the target type `Browser`).
+- an optional **credential scope** for logins (use the target type `Browser`; the login a step types comes from a **Credential asset**, see below).
 
 Changing the connection follows the usual two-person rule: a second person activates a revision.
 
-## Outbound hosts
+## Where a page may go
 
-Every request the page makes is checked, not only the first address: scripts, images, frames, background calls and redirects. A request to a host that is not allowed, to a private or internal address, or over anything other than http or https is **blocked** and the step can fail. Only the host is logged. Browser extensions are not available, and the browser has no access to files on the Runner.
+Every request the page makes is checked, not only the first address: scripts, images, frames, background calls and redirects. Pages may reach **any address except the fixed protections**: a request to cloud metadata or a link-local address, to one of the platform's own servers (by name or by address), to loopback outside Development, or over anything other than http or https is **blocked** and the step can fail. Private and company-internal addresses are allowed. There is no list of allowed hosts, on the platform or on the connection (the connection's old **outbound hosts** setting has no effect): limiting where traffic may go is your enterprise network's job (firewalls and proxies). Only the host is logged. Browser extensions are not available, and the browser has no access to files on the Runner.
 
-## Secure text and the allowed-host rule
+## Secure text: a Credential asset
 
-To sign in, a tool can type a **secure text**: the username or password of a credential scope. In the tool editor (**Tool > Connection from a definition > Type into**) tick **Type a secure value from the connection's credential scope**, then choose **Username** or **Password**.
+To sign in, a tool can type a **secure text**: the username or password of a **Credential asset**. A Credential asset is a pointer to a login in the vault, set up once on the [Assets](/help/assets) page (type **Credential**), the same idea as a credential asset in UiPath. It never holds the secret. In the tool editor (**Tool > Connection from a definition > Type into**) tick **Type a secure value from a Credential asset**, then choose the **Credential asset** (the ones in the tool's project and the shared ones are listed) and **Username** or **Password**. The tool saves the asset's name and the field only.
 
-- You never type the secret. The editor has no box for it. The scope is always the **connection's own scope**; no other scope is accepted.
-- The **model never supplies** the value or the reference, and the model no longer sees the `text` argument.
-- The value is typed **only on a page whose host is allowed**. Today that is the connection's **start host**, checked at the moment of typing, after any redirects. On any other host, or inside a frame from another site, the step is **refused**.
-- Every use and every refusal is recorded in the audit log. The value is never logged, never returned, and never in step details.
+- You never type the secret. The editor has no box for it.
+- The **model never chooses** the asset or the reference, never supplies the value, and no longer sees the `text` argument.
+- At the moment of typing, the Runner looks up the asset, asks the Credential Broker for the secret for that run's tenant and project, types it, and gives the lease back. The value never reaches the model, the logs, traces or screenshots.
+- The value is typed **only on the browser connection's own site**: the origin of its start URL, checked at the moment of typing in every frame, after any redirects. On any other site, or inside a frame from another origin, the step is **refused**, so a hostile page cannot harvest it.
+- Using a Credential asset means a different person must publish the tool, as for any tool that uses a credential.
+- Every use and every refusal is recorded in the audit log.
 
 ## Evidence and masking
 

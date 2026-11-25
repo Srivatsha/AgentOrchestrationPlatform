@@ -1,11 +1,11 @@
 // File: BrokerIntakeLeaseTests.cs
 // Host-level proofs of the run-less lease of an email intake cycle (build-email-intake, threat model docs/architecture/threat-models/email-intake.md 5.3, control EI-C05):
 // the REAL Broker host over the platform test database (AGENTPLATFORM_TEST_DATABASE), a Development vault holding { username, password } per tenant, and intake rows
-// seeded straight into intake.Intakes / intake.IntakeCycles with a Mailbox connection, its ACTIVE revision and mailbox details. What is proved: a listed host is granted
-// with the cycle TTL (clamped to 10 minutes); an UNBOUND scope is refused (a new capability: no legacy allow); an unlisted host is refused; an unknown, foreign, stale
-// or finished cycle, or a cycle of a stopped intake, gets ONE identical denial; one open lease per cycle; two ids or none are a 400; no secret reaches the audit.
-// Review cycle 1: the lease names its approved destination (EI-R01; for a mailbox job the job's details snapshot, even when the Draft was edited since); mailbox job
-// refusals (foreign, not Running, archived, Draft without a list; EI-R07); intake cycles have their own cap, separate from the probe cap (EI-R06).
+// seeded straight into intake.Intakes / intake.IntakeCycles with a Mailbox connection, its ACTIVE revision and mailbox details. What is proved: an Active connection's cycle
+// is granted for its own destination with the cycle TTL (clamped to 10 minutes); an unknown, foreign, stale or finished cycle, or a cycle of a stopped intake, gets ONE
+// identical denial; one open lease per cycle; two ids or none are a 400; no secret reaches the audit. The lease names its approved destination (EI-R01; for a mailbox job
+// the job's details snapshot, refused when the Draft was edited since); mailbox job refusals (foreign, not Running, archived, unsubmitted Draft; EI-R07); a submitted Draft
+// at another server than the scope's approved one is ScopeBoundElsewhere (QA-D03); intake cycles have their own cap, separate from the probe cap (EI-R06).
 
 namespace AgentPlatform.CredentialBroker.Tests.Integration;
 
@@ -79,8 +79,9 @@ VALUES (@I, @T, @P, @C, @N, @St, CASE WHEN @St = N'Paused' THEN N'TEST' END, N'I
     /// <param name="revisionStatus">Draft (default) or Active.</param>
     /// <param name="jobStatus">Running (default: claimed) or Pending.</param>
     /// <param name="archived">True to archive the connection.</param>
+    /// <param name="submitted">True (default) to put a Draft revision to a second person first (a Pending submission): a Draft is leased a credential only after submission.</param>
     /// <returns>The job id.</returns>
-    public static async Task<Guid> SeedJobAsync(Guid tenantId, string snapshotServer = "imap.example.test", string? detailsServer = null, string revisionStatus = "Draft", string jobStatus = "Running", bool archived = false)
+    public static async Task<Guid> SeedJobAsync(Guid tenantId, string snapshotServer = "imap.example.test", string? detailsServer = null, string revisionStatus = "Draft", string jobStatus = "Running", bool archived = false, bool submitted = true)
     {
         var definitionId = Guid.NewGuid();
         var connectionId = Guid.NewGuid();
@@ -100,6 +101,12 @@ VALUES (@I, @T, @P, @C, @N, @St, CASE WHEN @St = N'Paused' THEN N'TEST' END, N'I
         {
             await Exec(connection, "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @C, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R; UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @Conn;",
                 ("@R", revisionId), ("@C", CheckerUserId), ("@Conn", connectionId));
+        }
+
+        if (revisionStatus == "Draft" && submitted)
+        {
+            await Exec(connection, "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U);",
+                ("@T", tenantId), ("@C", connectionId), ("@R", revisionId), ("@U", DevUserId));
         }
 
         await Exec(connection, @"INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, Status, ClaimedAt, ClaimedBy, Protocol, ServerName, Port, SecurityMode)
@@ -167,13 +174,13 @@ VALUES (@J, @T, @C, @R, N'Test', @U, @St, CASE WHEN @St = N'Running' THEN SYSUTC
 /// <summary>Hosts the Broker with a Development vault holding a mailbox login for three tenants; the intake cycle TTL is configured at 30 minutes to prove the clamp.</summary>
 public sealed class IntakeLeaseFixture : IAsyncLifetime
 {
-    /// <summary>A tenant whose scope is bound with imap.example.test:993 listed.</summary>
-    public SeededRun Listed { get; private set; } = default!;
+    /// <summary>The main tenant: Active cycles and submitted Draft jobs, all at imap.example.test:993 (so a submitted Draft at that destination is never ScopeBoundElsewhere).</summary>
+    public SeededRun Primary { get; private set; } = default!;
 
-    /// <summary>A tenant whose scope is NOT bound.</summary>
-    public SeededRun Unbound { get; private set; } = default!;
+    /// <summary>A second tenant: Active cycles at imap.example.test and mail.other.example.test, and an unsubmitted Draft.</summary>
+    public SeededRun Plain { get; private set; } = default!;
 
-    /// <summary>Another tenant (bound) for the foreign-id case.</summary>
+    /// <summary>Another tenant for the foreign-id case.</summary>
     public SeededRun Other { get; private set; } = default!;
 
     /// <summary>The host.</summary>
@@ -185,16 +192,15 @@ public sealed class IntakeLeaseFixture : IAsyncLifetime
     /// <inheritdoc/>
     public async Task InitializeAsync()
     {
-        Listed = await BrokerTestData.SeedRunAsync(500, "Running");
-        Unbound = await BrokerTestData.SeedRunAsync(500, "Running");
+        Primary = await BrokerTestData.SeedRunAsync(500, "Running");
+        Plain = await BrokerTestData.SeedRunAsync(500, "Running");
         Other = await BrokerTestData.SeedRunAsync(500, "Running");
-        await HostBindingData.BindAsync(Listed.TenantId, IntakeLeaseData.Scope, "imap.example.test", 993);
-        await HostBindingData.BindAsync(Other.TenantId, IntakeLeaseData.Scope, "imap.example.test", 993);
+        await HostBindingData.EnsureCatalogScopeAsync(IntakeLeaseData.Scope);
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             ServiceTokens.Configure(builder);
             builder.UseSetting("Secrets:Provider", "Development");
-            foreach (var tenant in new[] { Listed, Unbound, Other })
+            foreach (var tenant in new[] { Primary, Plain, Other })
             {
                 builder.UseSetting($"Secrets:Development:credentials/{tenant.TenantId:D}/Mailbox/mailbox-intake", "{\"username\":\"ap@example.test\",\"password\":\"" + IntakeLeaseData.PasswordMarker + "\"}");
             }
@@ -235,12 +241,12 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
 
     private Task<HttpResponseMessage> ProbeAsync(Guid tenant, Guid cycleId) => PostAsync("/credentials/probe", new { intakeCycleId = cycleId }, tenant);
 
-    /// <summary>EI-C05: a listed host is granted; the lease names the cycle and no run; no secret reaches the audit; revoke closes it.</summary>
+    /// <summary>EI-C05: an intake cycle of an Active connection is granted for its own destination; the lease names the cycle and no run; no secret reaches the audit; revoke closes it.</summary>
     [Fact]
-    public async Task ListedHost_Granted()
+    public async Task IntakeCycle_Granted_LeaseNamesItsDestination()
     {
-        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId);
-        var response = await ProbeAsync(_f.Listed.TenantId, cycle);
+        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Primary.TenantId);
+        var response = await ProbeAsync(_f.Primary.TenantId, cycle);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("Mailbox", body.RootElement.GetProperty("targetType").GetString());
@@ -260,27 +266,31 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
             Assert.Equal(1, (int)(await command.ExecuteScalarAsync())!);
         }
 
-        var revoke = await PostAsync("/credentials/revoke", new { leaseId = lease.LeaseId }, _f.Listed.TenantId);
+        var revoke = await PostAsync("/credentials/revoke", new { leaseId = lease.LeaseId }, _f.Primary.TenantId);
         Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
         Assert.NotNull(Assert.Single(await IntakeLeaseData.LeasesAsync(cycle)).RevokedAt);
     }
 
-    /// <summary>EI-C05: an UNBOUND scope is refused even for an Active revision (no legacy allow for the new MailboxIntake purpose).</summary>
+    /// <summary>Owner decision 2026-11-20: there is no list to be on. A tenant with no list and no setting is granted for its Active revision's own destination, and the lease names exactly that destination.</summary>
     [Fact]
-    public async Task UnboundScope_Denied()
+    public async Task ActiveRevision_GrantedForItsOwnDestination_WithNoList()
     {
-        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Unbound.TenantId);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeAsync(_f.Unbound.TenantId, cycle)).StatusCode);
-        Assert.Empty(await IntakeLeaseData.LeasesAsync(cycle));
+        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Plain.TenantId);
+        var response = await ProbeAsync(_f.Plain.TenantId, cycle);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
     }
 
-    /// <summary>EI-C05: a server that the bound scope does not list is refused.</summary>
+    /// <summary>The destination is the Active revision's own details, whatever the server is: the lease names it, never anything from the request.</summary>
     [Fact]
-    public async Task UnlistedHost_Denied()
+    public async Task ApprovedDestination_IsTheRevisionsOwn()
     {
-        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId, server: "attacker.example.test");
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeAsync(_f.Listed.TenantId, cycle)).StatusCode);
-        Assert.Empty(await IntakeLeaseData.LeasesAsync(cycle));
+        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Plain.TenantId, server: "mail.other.example.test");
+        var response = await ProbeAsync(_f.Plain.TenantId, cycle);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("mail.other.example.test", body.RootElement.GetProperty("approvedServer").GetString());
     }
 
     /// <summary>EI-C05: unknown, foreign, stale (older than two minutes), finished, and stopped-intake cycles get ONE identical denial.</summary>
@@ -288,13 +298,13 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
     public async Task ForeignOrStaleCycle_DeniedIdentically()
     {
         var foreign = await IntakeLeaseData.SeedCycleAsync(_f.Other.TenantId);
-        var stale = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId, ageMinutes: 5);
-        var finished = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId, cycleStatus: "Completed");
-        var stopped = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId, intakeStatus: "Stopped");
+        var stale = await IntakeLeaseData.SeedCycleAsync(_f.Primary.TenantId, ageMinutes: 5);
+        var finished = await IntakeLeaseData.SeedCycleAsync(_f.Primary.TenantId, cycleStatus: "Completed");
+        var stopped = await IntakeLeaseData.SeedCycleAsync(_f.Primary.TenantId, intakeStatus: "Stopped");
         var texts = new List<string>();
         foreach (var id in new[] { Guid.NewGuid(), foreign, stale, finished, stopped })
         {
-            var response = await ProbeAsync(_f.Listed.TenantId, id);
+            var response = await ProbeAsync(_f.Primary.TenantId, id);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
             using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             texts.Add(problem.RootElement.GetProperty("detail").GetString()!);
@@ -308,9 +318,9 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
     [Fact]
     public async Task OneOpenLeasePerCycle()
     {
-        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId);
-        Assert.Equal(HttpStatusCode.OK, (await ProbeAsync(_f.Listed.TenantId, cycle)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeAsync(_f.Listed.TenantId, cycle)).StatusCode);
+        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Primary.TenantId);
+        Assert.Equal(HttpStatusCode.OK, (await ProbeAsync(_f.Primary.TenantId, cycle)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await ProbeAsync(_f.Primary.TenantId, cycle)).StatusCode);
         Assert.Single(await IntakeLeaseData.LeasesAsync(cycle));
     }
 
@@ -318,18 +328,18 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
     [Fact]
     public async Task TtlClamped()
     {
-        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId);
-        Assert.Equal(HttpStatusCode.OK, (await ProbeAsync(_f.Listed.TenantId, cycle)).StatusCode);
+        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Primary.TenantId);
+        Assert.Equal(HttpStatusCode.OK, (await ProbeAsync(_f.Primary.TenantId, cycle)).StatusCode);
         var lease = Assert.Single(await IntakeLeaseData.LeasesAsync(cycle));
         Assert.Equal(TimeSpan.FromMinutes(10), lease.ExpiresAt - lease.IssuedAt);
     }
 
-    /// <summary>EI-R01: a mailbox job whose snapshot server is listed is granted, and the lease's approved destination is the job's snapshot (server and port).</summary>
+    /// <summary>EI-R01: a submitted Draft mailbox job whose snapshot equals the revision's details is granted, and the lease's approved destination is the job's snapshot (server and port).</summary>
     [Fact]
     public async Task MailboxJob_Granted_ApprovedDestinationIsSnapshot()
     {
-        var job = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId);
-        var response = await JobProbeAsync(_f.Listed.TenantId, job);
+        var job = await IntakeLeaseData.SeedJobAsync(_f.Primary.TenantId);
+        var response = await JobProbeAsync(_f.Primary.TenantId, job);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
@@ -337,36 +347,55 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
         Assert.Single(await IntakeLeaseData.JobLeasesAsync(job));
     }
 
-    /// <summary>EI-R01 edit race (Broker side): the Draft details were changed after the job was requested. (a) Snapshot listed, details now an unlisted host: the Broker
-    /// decides on the snapshot and approves the SNAPSHOT server, never the edited one. (b) Snapshot unlisted, details now listed: refused, no lease.</summary>
+    /// <summary>EI-R01 edit race (Broker side): the Draft details were changed after the job was requested, so the job's snapshot is no longer the revision's destination. The binding rule decides
+    /// on the revision row: a snapshot that differs from the revision's current details is refused in BOTH directions (DestinationMismatch), and no lease is issued.</summary>
     [Fact]
-    public async Task MailboxJob_EditRace_BrokerDecidesOnSnapshot()
+    public async Task MailboxJob_EditRace_SnapshotDifferingFromTheRevisionIsRefused()
     {
-        var listedSnapshot = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "imap.example.test", detailsServer: "attacker.example.test");
-        var granted = await JobProbeAsync(_f.Listed.TenantId, listedSnapshot);
-        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
-        using (var body = JsonDocument.Parse(await granted.Content.ReadAsStringAsync()))
-        {
-            Assert.Equal("imap.example.test", body.RootElement.GetProperty("approvedServer").GetString());
-        }
+        // its own tenant: these submitted Drafts are open claims at attacker.example.test, which must not bind the shared fixture tenants' scope (SE-D02)
+        var tenant = (await BrokerTestData.SeedRunAsync(500, "Running")).TenantId;
+        var snapshotOld = await IntakeLeaseData.SeedJobAsync(tenant, snapshotServer: "imap.example.test", detailsServer: "attacker.example.test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(tenant, snapshotOld)).StatusCode);
+        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(snapshotOld));
 
-        var unlistedSnapshot = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, snapshotServer: "attacker.example.test", detailsServer: "imap.example.test");
-        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Listed.TenantId, unlistedSnapshot)).StatusCode);
-        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(unlistedSnapshot));
+        var snapshotAttacker = await IntakeLeaseData.SeedJobAsync(tenant, snapshotServer: "attacker.example.test", detailsServer: "imap.example.test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(tenant, snapshotAttacker)).StatusCode);
+        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(snapshotAttacker));
+    }
+
+    /// <summary>QA-D03: an Active mailbox connection (Connections.ActiveRevisionId set) binds the scope to imap.example.test; a submitted Draft mailbox job at another server is refused: 403, no lease, audit hostPolicy ScopeBoundElsewhere.</summary>
+    [Fact]
+    public async Task MailboxJob_SubmittedDraft_OtherServer_ScopeBoundElsewhere()
+    {
+        var tenant = (await BrokerTestData.SeedRunAsync(500, "Running")).TenantId;
+        await IntakeLeaseData.SeedCycleAsync(tenant, server: "imap.example.test");
+        var job = await IntakeLeaseData.SeedJobAsync(tenant, snapshotServer: "imap.attacker.example.test");
+
+        var response = await JobProbeAsync(tenant, job);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await IntakeLeaseData.JobLeasesAsync(job));
+        await using var connection = await BrokerTestData.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT ReasonCode, JSON_VALUE(Attributes, '$.hostPolicy') FROM audit.AuditEvents WHERE JSON_VALUE(Attributes, '$.mailboxJobId') = @I AND EventType = N'broker.probe.denied';";
+        command.Parameters.AddWithValue("@I", job.ToString("D"));
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(("HostNotAllowed", "ScopeBoundElsewhere"), (reader.GetString(0), reader.GetString(1)));
     }
 
     /// <summary>EI-R07: mailboxJobId refusals: another tenant's job, a job not Running (Pending), and a job of an archived connection get ONE identical denial; a Draft job
-    /// on a scope with no allowed-hosts list is refused too (Draft needs a listed host). None gets a lease.</summary>
+    /// that was not submitted for approval is refused too (D1). None gets a lease.</summary>
     [Fact]
     public async Task MailboxJob_Refusals()
     {
         var foreign = await IntakeLeaseData.SeedJobAsync(_f.Other.TenantId);
-        var pending = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, jobStatus: "Pending");
-        var archived = await IntakeLeaseData.SeedJobAsync(_f.Listed.TenantId, archived: true);
+        var pending = await IntakeLeaseData.SeedJobAsync(_f.Primary.TenantId, jobStatus: "Pending");
+        var archived = await IntakeLeaseData.SeedJobAsync(_f.Primary.TenantId, archived: true);
         var texts = new List<string>();
         foreach (var id in new[] { Guid.NewGuid(), foreign, pending, archived })
         {
-            var response = await JobProbeAsync(_f.Listed.TenantId, id);
+            var response = await JobProbeAsync(_f.Primary.TenantId, id);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
             using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             texts.Add(problem.RootElement.GetProperty("detail").GetString()!);
@@ -375,8 +404,8 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
 
         Assert.Single(texts.Distinct());
 
-        var draftNoList = await IntakeLeaseData.SeedJobAsync(_f.Unbound.TenantId);
-        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Unbound.TenantId, draftNoList)).StatusCode);
+        var draftNoList = await IntakeLeaseData.SeedJobAsync(_f.Plain.TenantId, submitted: false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await JobProbeAsync(_f.Plain.TenantId, draftNoList)).StatusCode);
         Assert.Empty(await IntakeLeaseData.JobLeasesAsync(draftNoList));
     }
 
@@ -386,10 +415,10 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
     [Fact]
     public async Task BothIdsOrNeither_400()
     {
-        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Listed.TenantId);
-        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/credentials/probe", new { intakeCycleId = cycle, relationalJobId = Guid.NewGuid() }, _f.Listed.TenantId)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/credentials/probe", new { }, _f.Listed.TenantId)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/credentials/probe", new { intakeCycleId = Guid.Empty }, _f.Listed.TenantId)).StatusCode);
+        var cycle = await IntakeLeaseData.SeedCycleAsync(_f.Primary.TenantId);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/credentials/probe", new { intakeCycleId = cycle, relationalJobId = Guid.NewGuid() }, _f.Primary.TenantId)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/credentials/probe", new { }, _f.Primary.TenantId)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync("/credentials/probe", new { intakeCycleId = Guid.Empty }, _f.Primary.TenantId)).StatusCode);
         Assert.Empty(await IntakeLeaseData.LeasesAsync(cycle));
     }
 }
@@ -397,10 +426,10 @@ public sealed class BrokerIntakeLeaseTests : IClassFixture<IntakeLeaseFixture>
 /// <summary>Hosts the Broker with a probe cap AND an intake cycle cap of two per tenant per hour (EI-R06: separate caps), for two tenants.</summary>
 public sealed class IntakeProbeCapFixture : IAsyncLifetime
 {
-    /// <summary>A tenant whose Mailbox scope is bound with imap.example.test:993 listed (cycles first, then jobs).</summary>
+    /// <summary>A tenant whose cycles and jobs all use imap.example.test:993 (cycles first, then jobs).</summary>
     public SeededRun Tenant { get; private set; } = default!;
 
-    /// <summary>A second bound tenant (jobs first, then cycles).</summary>
+    /// <summary>A second tenant (jobs first, then cycles).</summary>
     public SeededRun Second { get; private set; } = default!;
 
     /// <summary>The host.</summary>
@@ -414,8 +443,7 @@ public sealed class IntakeProbeCapFixture : IAsyncLifetime
     {
         Tenant = await BrokerTestData.SeedRunAsync(500, "Running");
         Second = await BrokerTestData.SeedRunAsync(500, "Running");
-        await HostBindingData.BindAsync(Tenant.TenantId, IntakeLeaseData.Scope, "imap.example.test", 993);
-        await HostBindingData.BindAsync(Second.TenantId, IntakeLeaseData.Scope, "imap.example.test", 993);
+        await HostBindingData.EnsureCatalogScopeAsync(IntakeLeaseData.Scope);
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             ServiceTokens.Configure(builder);

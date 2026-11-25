@@ -51,7 +51,7 @@ internal sealed class RefusingPolicy : IOutboundUrlAllowlistPolicy
         throw new UnauthorizedTargetException(_host, "text that mentions private, DNS resolution failed and the allowlist all at once", _reason);
 
     /// <inheritdoc/>
-    public Task<IPAddress> ResolveValidatedAddressAsync(string host, CancellationToken cancellationToken) =>
+    public Task<IPAddress> ResolveValidatedAddressAsync(string host, int port, CancellationToken cancellationToken) =>
         throw new UnauthorizedTargetException(_host, "text that mentions private, DNS resolution failed and the allowlist all at once", _reason);
 }
 
@@ -163,8 +163,7 @@ public sealed class ConnectorFrameworkReviewTests
     public async Task ProbeWithTheRealPolicy_DnsFailureIsDnsFailed()
     {
         await using var rig = await CreateAsync(
-            (c, _) => Json(c, Items(1)),
-            configure: new Dictionary<string, string?> { ["AgentToolkit:AllowedHosts:1"] = "no-such-host.invalid", ["AgentToolkit:AllowedHosts:2"] = "private-name.invalid" });
+            (c, _) => Json(c, Items(1)));
         var probe = rig.Provider.GetRequiredService<ConnectionProbe>();
 
         Assert.Equal("DNS_FAILED", (await probe.ProbeAsync($"http://no-such-host.invalid:{rig.Server.Port}/v1", default)).ResultCode);
@@ -254,12 +253,7 @@ public sealed class ConnectorFrameworkReviewTests
         try
         {
             await using var rig = await CreateAsync(
-                (c, _) => Json(c, Items(1)),
-                configure: new Dictionary<string, string?>
-                {
-                    ["Connectors:AllowedPorts:1"] = closedPort.ToString(),
-                    ["Connectors:AllowedPorts:2"] = garbagePort.ToString(),
-                });
+                (c, _) => Json(c, Items(1)));
             var closed = await AddConnectionAsync(rig, $"http://localhost:{closedPort}/v1");
             var tls = await AddConnectionAsync(rig, $"https://localhost:{garbagePort}/v1");
             var closedTest = await InsertTestAsync(rig, closed);
@@ -313,7 +307,7 @@ public sealed class ConnectorFrameworkReviewTests
         Assert.Equal("artifact_not_found", JsonDocument.Parse(missing.Json).RootElement.GetProperty("error").GetString());
     }
 
-    /// <summary>S9 / C28: the Runner's real provider resolves the address classifier to the DEFAULT one (loopback, link-local and private ranges refused), and no file under src registers an INetworkAddressClassifier except the Toolkit's composition: a test-only classifier cannot reach a production host by accident.</summary>
+    /// <summary>S9 / C28: the Runner's real provider resolves the address classifier to the DEFAULT one (the fixed protections: loopback outside Development, link-local and metadata refused; private ranges allowed), and no file under src registers an INetworkAddressClassifier except the Toolkit's composition: a test-only classifier cannot reach a production host by accident.</summary>
     [Fact]
     public void RunnerProvider_UsesTheDefaultAddressClassifier_AndNoOtherSourceFileRegistersOne()
     {
@@ -329,7 +323,7 @@ public sealed class ConnectorFrameworkReviewTests
         var classifier = provider.GetRequiredService<INetworkAddressClassifier>();
         Assert.Equal("DefaultNetworkAddressClassifier", classifier.GetType().Name);
         Assert.True(classifier.IsPrivateOrReserved(IPAddress.Loopback));
-        Assert.True(classifier.IsPrivateOrReserved(IPAddress.Parse("10.1.2.3")));
+        Assert.False(classifier.IsPrivateOrReserved(IPAddress.Parse("10.1.2.3"))); // private and intranet addresses are allowed (fixed protections, build-destination-simplification)
         Assert.True(classifier.IsPrivateOrReserved(IPAddress.Parse("169.254.169.254")));
         Assert.False(classifier.IsPrivateOrReserved(IPAddress.Parse("93.184.216.34")));
 

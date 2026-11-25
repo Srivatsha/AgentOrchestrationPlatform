@@ -28,12 +28,6 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _tenant = null!;
 
-    static ConnectionTestRequestTests()
-    {
-        // Same reserved test host as ConnectorFrameworkHttpTests, set before any host is built (the host reads its allow-list while it registers services).
-        Environment.SetEnvironmentVariable("AgentToolkit__AllowedHosts__0", AllowedHost);
-    }
-
     /// <summary>Creates the class over the shared real host.</summary>
     /// <param name="factory">The real, running Platform API host.</param>
     public ConnectionTestRequestTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;
@@ -324,10 +318,11 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
         Assert.All(rows, r => Assert.DoesNotContain("zz-unique-path-marker", r.Raw, StringComparison.Ordinal));
         var granted = rows[2];
         Assert.Equal(("testrequest", "Draft"), (granted.Kind, granted.State));
-        Assert.Contains(granted.Mode, new[] { "NoAllowedHosts", "HostNotAllowed", "Used", "Unknown" });
+        Assert.Contains(granted.Mode, new[] { "HostNotAllowed", "Used", "Unknown" });
     }
 
-    /// <summary>W12/W22 (server side): a test that ran without its credential because the host is not allowed carries the exact plain sentence of the design; a test that used it carries none.</summary>
+    /// <summary>W12/W22 (server side, binding rule): a test that ran without its credential carries the plain sentence that the credential goes only to the destination of an approved connection
+    /// (old rows with the retired NoAllowedHosts mode read the same); a test that used it carries none.</summary>
     [Fact]
     public async Task TestReadBack_CarriesThePlainMessage_WhenTheCredentialWasWithheld()
     {
@@ -356,8 +351,9 @@ public sealed class ConnectionTestRequestTests : IClassFixture<AuthAndHealthInte
         var noList = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/tests/{await FinishedAsync("NoAllowedHosts")}"));
         var used = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/tests/{await FinishedAsync("Used")}"));
 
-        Assert.Equal("This host is not allowed for credential invoke; ask an Admin to allow it.", notAllowed.GetProperty("credentialMessage").GetString());
-        Assert.Equal("This host is not allowed for credential invoke; ask an Admin to allow it. No allowed hosts are set for this credential yet.", noList.GetProperty("credentialMessage").GetString());
+        const string Expected = "Credential invoke was not sent: it goes only to the destination of an approved connection (submit this connection for approval first, and keep its destination unchanged while another approved connection uses the credential).";
+        Assert.Equal(Expected, notAllowed.GetProperty("credentialMessage").GetString());
+        Assert.Equal(Expected, noList.GetProperty("credentialMessage").GetString());
         Assert.Equal(JsonValueKind.Null, used.GetProperty("credentialMessage").ValueKind);
         Assert.Equal("HostNotAllowed", notAllowed.GetProperty("credentialMode").GetString());
     }

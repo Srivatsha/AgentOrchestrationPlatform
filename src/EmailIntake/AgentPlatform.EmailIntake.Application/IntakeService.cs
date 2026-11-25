@@ -445,7 +445,7 @@ public sealed class IntakeService
     public async Task<MailboxDetails> GetDetailsAsync(Guid connectionId, Guid revisionId, CancellationToken cancellationToken) =>
         await _store.GetDetailsAsync(_caller.TenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw new IntakeNotFoundException();
 
-    /// <summary>Saves the Draft revision's mailbox details (shape only here; the Runner applies the operator lists and the Broker the scope's hosts).</summary>
+    /// <summary>Saves the Draft revision's mailbox details (shape only here; the Runner applies the fixed protections, and the Runner and the Broker bind the login to the approved revision's server and port).</summary>
     /// <param name="connectionId">The connection.</param>
     /// <param name="details">The details.</param>
     /// <param name="cancellationToken">Cancellation.</param>

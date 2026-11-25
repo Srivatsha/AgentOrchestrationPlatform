@@ -293,7 +293,7 @@ describe('ConnectionTestPanel', () => {
   });
 
   it.each([
-    ['HOST_NOT_ALLOWED', /not on the platform's allowed list/],
+    ['HOST_NOT_ALLOWED', /always refused/],
     ['PRIVATE_ADDRESS', /private or internal network address/],
     ['DNS_FAILED', /host name could not be found/],
     ['CONNECT_FAILED', /Could not connect to the server/],

@@ -50,6 +50,7 @@ public sealed class RunnerAssetAuditCompositionTests
             services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
         }
 
+        services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
         services.AddAgentRunnerInfrastructureCore(configuration, "Development");
         services.AddAgentRunnerWorkerHost();
         if (withAuditing)

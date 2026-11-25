@@ -42,6 +42,8 @@ public sealed class EfProbeRelationalJobReader : IProbeRelationalJobReader
         public string? ServerName { get; set; }
 
         public int? ServerPort { get; set; }
+
+        public Guid? RevisionId { get; set; }
     }
 
     /// <inheritdoc/>
@@ -53,12 +55,12 @@ public sealed class EfProbeRelationalJobReader : IProbeRelationalJobReader
     {
         var rows = await _db.Database.SqlQuery<Row>($@"
 SELECT j.JobId AS JobId, j.TenantId AS TenantId, j.Status AS Status, j.JobKind AS JobKind, r.Status AS RevisionStatus, r.CredentialTargetType AS TargetType,
-       r.CredentialScopeName AS ScopeName, d.ServerName AS ServerName, d.Port AS ServerPort
+       r.CredentialScopeName AS ScopeName, d.ServerName AS ServerName, d.Port AS ServerPort, j.RevisionId AS RevisionId
 FROM connectors.RelationalIntrospectionJobs j
 JOIN connectors.ConnectionRevisions r ON r.ConnectionId = j.ConnectionId AND r.RevisionId = j.RevisionId
 LEFT JOIN connectors.RelationalConnectionDetails d ON d.TenantId = j.TenantId AND d.ConnectionId = j.ConnectionId AND d.RevisionId = j.RevisionId
 WHERE j.JobId = {jobId}").ToListAsync().ConfigureAwait(false);
         var row = rows.FirstOrDefault();
-        return row is null ? null : new ProbeRelationalJobSnapshot(row.JobId, row.TenantId, row.Status, row.JobKind, row.RevisionStatus, row.TargetType, row.ScopeName, row.ServerName, row.ServerPort);
+        return row is null ? null : new ProbeRelationalJobSnapshot(row.JobId, row.TenantId, row.Status, row.JobKind, row.RevisionStatus, row.TargetType, row.ScopeName, row.ServerName, row.ServerPort, row.RevisionId);
     }
 }

@@ -125,7 +125,7 @@ public sealed class ConnectionServiceTests
         Assert.Contains((await Refused(Revision("invoke") with { CredentialTargetType = "Database" })).Details!, d => d.Code == "CREDENTIAL_TARGET_INVALID");
         Assert.Contains((await Refused(Revision() with { CredentialScopeName = "invoke" })).Details!, d => d.Code == "CREDENTIAL_PAIR");
         Assert.Contains((await Refused(Revision("Bad Scope!"))).Details!, d => d.Code == "CREDENTIAL_SCOPE_INVALID");
-        Assert.Contains((await Refused(Revision(baseUrl: "https://evil.example.org/"))).Details!, d => d.Code == "BASE_URL_HOST_NOT_ALLOWED");
+        Assert.Contains((await Refused(Revision(baseUrl: "https://169.254.169.254/"))).Details!, d => d.Code == "BASE_URL_PRIVATE_ADDRESS"); // a fixed protection, not a list
         Assert.Contains((await Refused(Revision(baseUrl: "https://" + AllowedHost + "/?a=1"))).Details!, d => d.Code == "BASE_URL_QUERY");
         Assert.Contains((await Refused(Revision(cap: 1001))).Details!, d => d.Code == "MAX_RECORDS_INVALID");
         await maker.Connections.CreateAsync(definitionId, "good-" + Guid.NewGuid().ToString("N")[..8], "", Revision("invoke", cap: 1000), default);

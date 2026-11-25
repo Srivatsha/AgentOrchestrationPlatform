@@ -68,8 +68,8 @@ builder.Services.AddSecretsAuditing();
 builder.Services.AddBrokerSecretStore(builder.Configuration, builder.Environment);
 builder.Services.AddCredentialBroker(builder.Configuration, builder.Environment);
 
-// build-connection-wizard (allowed hosts per credential scope): the host decision service reads the lists with the Broker's own platform connection string, resolved at use time
-// (after the vault overlay, and after any test host override). The Broker only READS the lists (runner_restrictions denies writes).
+// build-destination-simplification (binding rule): the host decision service reads connection revisions with the Broker's own platform connection string, resolved at use time
+// (after the vault overlay, and after any test host override). A credential is issued only for the destination of the revision it belongs to.
 builder.Services.AddCredentialHostPolicy(sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("CredentialBrokerDatabase")
     ?? @"Server=.\SRI;Database=AgentPlatformDev;Trusted_Connection=True;TrustServerCertificate=True;");
 

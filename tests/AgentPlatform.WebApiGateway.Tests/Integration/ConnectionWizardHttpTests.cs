@@ -6,7 +6,7 @@
 //   * the wizard save routes (201 with ids and the revision token; 400 CONNECTION_TYPE_NOT_AVAILABLE; 409 DEFINITION_NOT_OWNED for a legacy connection);
 //   * the ONE approval over HTTP: submit 201, review view, approve 403 MAKER_CHECKER for the submitter and for a co-editor, 428 without If-Match, 409 SUBMISSION_STALE for the wrong
 //     hashes, 204 for a second person; the legacy publish and activate routes answer 409 USE_CONNECTION_APPROVAL for owned objects; every decision is audited with the hashes;
-//   * the credential line of the review reflects the scope's allowed hosts (the real host policy);
+//   * the credential line of the review names the connection's own destination (the real binding policy; no host list);
 //   * the sample request and import by URL routes: 202 and the coded 400s (SAMPLE_URL_NOT_UNDER_BASE_URL, TEST_PATH_INVALID, IMPORT_URL_SIGNED, IMPORT_URL_INVALID), the job private to its
 //     requester, accept 409 before the Runner finished, and the audit records carry the host only;
 //   * draft tools from the Review step (409 CONNECTION_NOT_APPROVED before approval, 201 after, 404 for a project the caller cannot reach);
@@ -92,8 +92,6 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
-                ["Connectors:AllowedPorts:0"] = "443",
             }));
             builder.ConfigureTestServices(services => PinEngines(services, relational: false)); // QA-B01: the part A contract does not depend on what the shared database has registered.
         });
@@ -259,8 +257,6 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         var type = "WizQaRel" + Guid.NewGuid().ToString("N")[..10];
         using var real = _fixture.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
-            ["Connectors:AllowedPorts:0"] = "443",
         })));
         var client = real.CreateClient();
         var token = await client.PostAsJsonAsync("/api/v1/dev-auth/token", new DevTokenHttpRequest(_tenant.Users["Viewer"], _tenant.TenantId));
@@ -306,7 +302,7 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
             typeKey = "rest-api", name = "renamed-" + Guid.NewGuid().ToString("N")[..6], baseUrl = Base, credentialScopeName = "invoke", operations = Operations(("only_one", "/one")),
         });
         var soon = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "sql-server", name = "x", baseUrl = Base });
-        var bad = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = "bad-" + Guid.NewGuid().ToString("N")[..6], baseUrl = "https://evil.example/v1", operations = Operations(("a", "/a")) });
+        var bad = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = "bad-" + Guid.NewGuid().ToString("N")[..6], baseUrl = "https://169.254.169.254/v1", operations = Operations(("a", "/a")) }); // a fixed protection (metadata address), not a list
         var denied = await viewer.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "rest-api", name = "v", baseUrl = Base });
 
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
@@ -393,8 +389,6 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
-                ["Connectors:AllowedPorts:0"] = "443",
             }));
             builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
         });
@@ -451,8 +445,6 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
-                ["Connectors:AllowedPorts:0"] = "443",
             }));
             builder.ConfigureTestServices(services => PinEngines(services, relational: false, mailbox: true));
         });
@@ -487,27 +479,20 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Contains(await AuditAsync(_tenant.TenantId, "connectors.test.requested"), r => r.Outcome == "Granted" && r.Attributes.Contains("MailboxTest", StringComparison.Ordinal));
     }
 
-    /// <summary>W19 server side over HTTP: the credential line follows the scope's allowed hosts: before any list the scope is unbound ("no allowed hosts set (legacy)"), after a host is added by one Admin and approved by another it says "on the allowed list"; a withdrawn submission is 204 and then not approvable.</summary>
+    /// <summary>W19 server side over HTTP (binding rule, build-destination-simplification): the approver's credential line names the connection's own destination and says the credential goes
+    /// there only, with no list to maintain; a withdrawn submission is 204 and then not approvable.</summary>
     [Fact]
-    public async Task CredentialLine_FollowsTheAllowedHosts_AndWithdraw()
+    public async Task CredentialLine_NamesTheOwnDestination_AndWithdraw()
     {
         var (maker, checker, _) = await AdminsAsync();
         var scope = await NewScopeAsync();
         var created = await CreateAsync(maker, scope, ("list_vendors", "/vendors"));
         var first = await JsonAsync(await maker.PostAsync($"/api/v1/connections/{created.ConnectionId}/submit", null));
-        var beforeView = await JsonAsync(await checker.GetAsync($"/api/v1/connections/submissions/{first.GetProperty("submissionId").GetGuid()}"));
-
-        Assert.Equal("noAllowedHosts", beforeView.GetProperty("credential").GetProperty("hostStatus").GetString());
-        Assert.Contains($"Credential {scope} will be sent to api.example.test:443", beforeView.GetProperty("credential").GetProperty("text").GetString());
-
-        var add = await maker.PostAsJsonAsync($"/api/v1/credential-scopes/HttpApi/{scope}/allowed-hosts", new { host = "api.example.test" });
-        Assert.Equal(HttpStatusCode.Created, add.StatusCode);
-        var entry = await JsonAsync(add);
-        Assert.Equal(HttpStatusCode.OK, (await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/credential-scopes/allowed-hosts/{entry.GetProperty("entryId").GetGuid()}/approve", add.Headers.ETag!.Tag))).StatusCode);
-
         var afterView = await JsonAsync(await checker.GetAsync($"/api/v1/connections/submissions/{first.GetProperty("submissionId").GetGuid()}"));
+
         Assert.Equal("listed", afterView.GetProperty("credential").GetProperty("hostStatus").GetString());
-        Assert.Contains("on the allowed list", afterView.GetProperty("credential").GetProperty("text").GetString());
+        Assert.Contains($"Credential {scope} will be sent to api.example.test:443", afterView.GetProperty("credential").GetProperty("text").GetString());
+        Assert.Contains("this connection's destination only", afterView.GetProperty("credential").GetProperty("text").GetString());
 
         var submissionId = first.GetProperty("submissionId").GetGuid();
         Assert.Equal(HttpStatusCode.NoContent, (await maker.PostAsync($"/api/v1/connections/submissions/{submissionId}/withdraw", null)).StatusCode);
@@ -550,7 +535,7 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.DoesNotContain("vendors", discovery.Attributes, StringComparison.Ordinal);
     }
 
-    /// <summary>W16 over HTTP: a request is 202 with a Pending job; a signed link is 400 IMPORT_URL_SIGNED, a bad host 400 IMPORT_URL_INVALID; a second open job is 409; the job is private to its requester (another Admin gets 404); accept before the Runner finished is 409 IMPORT_NOT_READY; the audit carries the host only.</summary>
+    /// <summary>W16 over HTTP: a request is 202 with a Pending job; a signed link is 400 IMPORT_URL_SIGNED, a metadata address 400 IMPORT_URL_INVALID; a second open job is 409; the job is private to its requester (another Admin gets 404); accept before the Runner finished is 409 IMPORT_NOT_READY; the audit carries the host only.</summary>
     [Fact]
     public async Task ImportByUrl_OverHttp()
     {
@@ -558,7 +543,7 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         const string url = "https://api.example.test/specs/openapi.json";
 
         var signed = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url = url + "?X-Amz-Signature=abc123" });
-        var offList = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url = "https://evil.example/o.json" });
+        var offList = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url = "https://169.254.169.254/o.json" }); // a fixed protection, not a list
         var accepted = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url = url + "?version=2" });
         var second = await maker.PostAsJsonAsync("/api/v1/connector-definitions/import/url", new { format = "openapi", url });
 

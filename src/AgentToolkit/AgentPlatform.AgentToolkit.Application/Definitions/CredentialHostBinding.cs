@@ -1,5 +1,5 @@
 // File: CredentialHostBinding.cs
-// What the HTTP engine needs to decide again, for EVERY page URL (C33), whether a credential may go to a host (build-connection-wizard W10; threat model
+// What the HTTP engine needs to decide again, for EVERY page URL (C33), whether a credential may go to a destination (owner decision 2026-11-20, which supersedes build-connection-wizard W10 and the threat model
 // connection-wizard.md 5.2): the policy, the tenant, the credential pair and the revision state. A thin helper over ICredentialHostPolicy; no I/O of its own and no HTTP type
 // (this Application project must never reference System.Net.Http: the manifest validator's no-fetch test enforces it). The matching request option the connect callback asserts,
 // ConnectorRequestOptions.CredentialBoundHost, lives in the Infrastructure project next to the engine and the callback.
@@ -15,8 +15,9 @@ namespace AgentPlatform.AgentToolkit.Application.Definitions;
 /// <param name="ScopeName">The credential scope name of the tool.</param>
 /// <param name="RevisionState">The state of the connection revision the call runs on (Active for a run call).</param>
 /// <param name="Purpose">Why the credential is wanted (RunCall).</param>
+/// <param name="RevisionId">The connection revision the call runs on (the binding rule reads the approved destination from its row).</param>
 public sealed record CredentialHostGuard(
-    ICredentialHostPolicy Policy, Guid TenantId, string TargetType, string ScopeName, CredentialRevisionState RevisionState, CredentialHostPurpose Purpose)
+    ICredentialHostPolicy Policy, Guid TenantId, string TargetType, string ScopeName, CredentialRevisionState RevisionState, CredentialHostPurpose Purpose, Guid? RevisionId = null)
 {
     /// <summary>Decides whether the credential may be sent to the destination of <paramref name="uri"/> right now.</summary>
     /// <param name="uri">The final request URL of one page.</param>
@@ -31,7 +32,7 @@ public sealed record CredentialHostGuard(
             return (null, CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid));
         }
 
-        var decision = await Policy.EvaluateAsync(new CredentialHostQuery(TenantId, TargetType, ScopeName, host, RevisionState, Purpose), cancellationToken).ConfigureAwait(false);
+        var decision = await Policy.EvaluateAsync(new CredentialHostQuery(TenantId, TargetType, ScopeName, host, RevisionState, Purpose, RevisionId), cancellationToken).ConfigureAwait(false);
         return (host, decision);
     }
 }

@@ -3,7 +3,7 @@
  * Added 2026-11-19 (build-connection-wizard). Step 3 of the wizard: ask the Runner to test the saved Draft with a
  * plain-language result. The test is one read-only request (or a reachability check) sent from the execution zone, never
  * from this page. The result says what happened in words, says exactly when the credential was NOT sent because the
- * host is not on the credential's allowed list, shows a short redacted preview, and has its own sentence for the rate
+ * revision is not submitted for approval or the credential is approved for a different server, shows a short redacted preview, and has its own sentence for the rate
  * limit. Testing is optional: the user can go on without it. A SQL Server type (test kind `relationalTest`) shows the relational
  * test panel instead: a Runner job with the vault login, worded per outcome code with the login's warnings (part B).
  */

@@ -75,11 +75,22 @@ public sealed class FakeCatalog : IConnectorDefinitionStore, IConnectionStore
     public int FindCalls => Volatile.Read(ref _findCalls);
 
     private int _findCalls;
+    private TaskCompletionSource? _nextFind;
+
+    /// <summary>Arms a signal completed by the NEXT connection read (QA-D09: a test awaits it instead of polling).</summary>
+    /// <returns>A task that completes when the connection is next read.</returns>
+    public Task ArmNextFind()
+    {
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _nextFind, signal);
+        return signal.Task;
+    }
 
     /// <inheritdoc/>
     public Task<ConnectionDetail?> FindAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _findCalls);
+        Interlocked.Exchange(ref _nextFind, null)?.TrySetResult();
         if (tenantId != TenantId || connectionId != ConnectionId)
         {
             return Task.FromResult<ConnectionDetail?>(null);
@@ -257,7 +268,7 @@ public sealed class RuntimeHarness
     /// <param name="extraLogProvider">An extra logger provider (for example NLog) every component also logs to, or null.</param>
     public RuntimeHarness(Func<BrowserEngineOptions, BrowserEngineOptions>? configure = null, IReadOnlyDictionary<string, string>? environment = null, IBrowserEngine? engine = null, long freeMemoryMegabytes = long.MaxValue, IBrowserSessionAudit? audit = null, ILoggerProvider? extraLogProvider = null)
     {
-        Options = new BrowserEngineOptions { Enabled = true, WorkRoot = Path.Combine(Path.GetTempPath(), "be-rt-" + Guid.NewGuid().ToString("N")), AllowedPorts = new[] { 7801 } };
+        Options = new BrowserEngineOptions { Enabled = true, WorkRoot = Path.Combine(Path.GetTempPath(), "be-rt-" + Guid.NewGuid().ToString("N")) };
         if (configure is not null)
         {
             Options = configure(Options);
@@ -281,7 +292,7 @@ public sealed class RuntimeHarness
         Registration = new BrowserEngineRegistration(Engine, Options, name => environment is not null && environment.TryGetValue(name, out var value) ? value : null, factory.CreateLogger<BrowserEngineRegistration>());
         Runtime = new BrowserToolRuntime(
             Catalog, Catalog, Attribution, Sessions, Registration, Evidence, Sink, Options, new BrowserEnvironment("Test"),
-            new BrowserOperatorHosts(new[] { "allowed.test", "other.test", ".sub.test" }), auditSeam, factory.CreateLogger<BrowserToolRuntime>(), Leaser, DeliveryAudit, Uploads);
+            AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty, auditSeam, factory.CreateLogger<BrowserToolRuntime>(), Leaser, DeliveryAudit, Uploads, Assets);
     }
 
     /// <summary>The options.</summary>
@@ -295,6 +306,9 @@ public sealed class RuntimeHarness
 
     /// <summary>The Broker double.</summary>
     public FakeLeaser Leaser { get; } = new();
+
+    /// <summary>The Credential asset resolver double (build-destination-simplification deliverable 4; tests add the assets they need).</summary>
+    public FakeAssets Assets { get; } = new();
 
     /// <summary>The upload resolver double.</summary>
     public FakeUploads Uploads { get; } = new();

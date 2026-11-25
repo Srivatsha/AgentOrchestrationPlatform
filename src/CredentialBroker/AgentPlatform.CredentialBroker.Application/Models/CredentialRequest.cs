@@ -23,8 +23,8 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// </param>
 /// <param name="ConnectionId">
 /// build-connection-wizard (W9): the connection whose revision the credential is for. The Broker loads it IN THE TOKEN'S TENANT, takes its Active revision, requires the
-/// revision's (target type, scope) to equal <paramref name="Scope"/> and derives the destination host from that revision row. Required for a scope that has an allowed-hosts
-/// list; optional (legacy) for one that has none.
+/// revision's (target type, scope) to equal <paramref name="Scope"/> and derives the destination host from that revision row (the binding rule). Required for relational,
+/// mailbox and browser credentials and for any scope a connection revision of the tenant references (D2); optional only for a plain Credential asset scope no connection uses.
 /// </param>
 public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, BrokerCaller Caller, TimeSpan? RequestedTtl = null, Guid? ConnectionId = null);
 
@@ -38,4 +38,5 @@ public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, Broke
 /// <param name="BaseUrl">The Active revision's base URL (HTTP connections).</param>
 /// <param name="ServerName">The relational details' server of that revision, when it has details (relational connections); otherwise null.</param>
 /// <param name="ServerPort">The relational details' port, when it has details.</param>
-public sealed record RunLeaseConnection(Guid ConnectionId, string? TargetType, string? ScopeName, string BaseUrl, string? ServerName = null, int? ServerPort = null);
+/// <param name="RevisionId">The Active revision id (the credential host policy decides on the revision row).</param>
+public sealed record RunLeaseConnection(Guid ConnectionId, string? TargetType, string? ScopeName, string BaseUrl, string? ServerName = null, int? ServerPort = null, Guid? RevisionId = null);

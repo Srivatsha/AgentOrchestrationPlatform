@@ -7,22 +7,24 @@
 //   3. RELOADS everything from the ids and the claimed row's tenant (the connection and its revision; nothing in the row is trusted but the ids, the kind, the method and the
 //      path, and the path is validated again here);
 //   4. sends ONE request: the base URL itself (reachability) or base URL plus the validated path (test request), GET or HEAD only, through the outbound rules, with EVERY
-//      redirect refused, authenticated with the connection's credential when its connector manifest declares one AND the allowed-hosts rule permits (below);
+//      redirect refused, authenticated with the connection's credential when its connector manifest declares one AND the binding rule permits (below);
 //   5. writes only a generic result code, the HTTP status, the elapsed time, the credential mode and a bounded type-skeleton preview (the columns of migrations 0045 and 0053
 //      allow nothing else), and clears the request path.
 // A connection or revision that is archived, discarded or gone completes the row as Expired.
 //
-// Sample request (build-connection-wizard part A2, control W15): a row of Kind SampleRequest is the same one GET or HEAD under the same rules (Draft credential only on a listed host, every redirect
+// Sample request (build-connection-wizard part A2, control W15): a row of Kind SampleRequest is the same one GET or HEAD under the same rules (a Draft's credential only after submission and only to its own destination, every redirect
 // refused), and the probe also builds a PROPOSAL of an operation (method, path template, parameter names and types, a schema of types: SampleRequestProposalBuilder; no value of the URL or the
 // response) which is written to ProposalJson with the other result columns. The request path is cleared with the row, and runner.connector.fetch-completed records the finished fetch (host only).
 //
-// Credentialed test. When the connector manifest's auth type is not "none" and the revision names a credential scope, the worker FIRST asks the allowed-hosts policy about the
-// FINAL URL's host (purpose ConnectionTest, state from the revision: Draft or Active). Allowed (a listed host, or an Active revision on a scope with no list), it leases the
-// credential from the Credential Broker's RUN-LESS probe route (POST /credentials/probe: the claimed test id and nothing else; the Broker derives tenant, scope, revision state
-// AND the host from the claimed row and decides again), applies it to the one request by the placement code a real call uses, binds it to the host (the connect callback
-// asserts it), ALWAYS revokes the lease in a finally, and writes the Runner-side delivery audit record (required) BEFORE anything is sent. Refused (an unlisted host, a Draft on a
-// scope with no list, an unreadable list), it sends the request WITHOUT the credential, records CredentialMode HostNotAllowed (or NoAllowedHosts for a Draft on an unbound scope)
-// and writes the required delivery audit with Outcome Error and the refusal code; the Console then shows "This host is not allowed for credential <scope>; ask an Admin to allow it."
+// Credentialed test. When the connector manifest's auth type is not "none" and the revision names a credential scope, the worker FIRST asks the binding policy about the
+// FINAL URL's host (purpose ConnectionTest, state from the revision: Draft or Active). The binding rule (owner decision 2026-11-20) delivers a credential only to the destination
+// of the revision it belongs to: an Active revision's approved destination, or a SUBMITTED Draft's own destination while no Active revision of the tenant binds the scope elsewhere.
+// Allowed, it leases the credential from the Credential Broker's RUN-LESS probe route (POST /credentials/probe: the claimed test id and nothing else; the Broker derives tenant,
+// scope, revision state AND the destination from the claimed row and decides again), applies it to the one request by the placement code a real call uses, binds it to the host
+// (the connect callback asserts it), ALWAYS revokes the lease in a finally, and writes the Runner-side delivery audit record (required) BEFORE anything is sent. Refused (another
+// destination, an unsubmitted Draft, a scope bound elsewhere, an unreadable binding), it sends the request WITHOUT the credential, records CredentialMode HostNotAllowed (the
+// retired NoAllowedHosts is only read from old rows) and writes the required delivery audit with Outcome Error and the refusal code; the Platform API then explains that the
+// credential goes only to the destination of an approved connection.
 // Any other problem on the credential path (lease denied or failed, a placement this engine cannot apply such as database-login, a missing secret field, an audit write that failed,
 // an unreadable manifest) is the generic CONNECT_FAILED with no status and CredentialMode CredentialFailed, with a reason code only in the platform audit. No body, header, secret,
 // Location value or exception text reaches the result, the logs or the row.
@@ -67,7 +69,7 @@ public sealed class ConnectionTestWorker
     /// <param name="validator">Validates the connector manifest to read its auth block. Null (with <paramref name="probeLeases"/>) means no credential wiring: every probe is unauthenticated.</param>
     /// <param name="probeLeases">Leases and revokes the run-less probe credential at the Broker. Null means no credential wiring.</param>
     /// <param name="audit">Records the delivery of the credential (required write). Null with a credentialed manifest means the probe fails closed (CONNECT_FAILED).</param>
-    /// <param name="hostPolicy">The allowed-hosts policy. Null with a credentialed manifest and scope means the host is refused (the test runs without the credential): a credential is never leased without a host decision.</param>
+    /// <param name="hostPolicy">The credential binding policy (the credential goes only to the revision's own destination). Null with a credentialed manifest and scope means the host is refused (the test runs without the credential): a credential is never leased without a host decision.</param>
     /// <param name="fetchAudit">Records the finished sample request in the platform audit (runner.connector.fetch-completed). Null skips it.</param>
     public ConnectionTestWorker(
         string connectionString,
@@ -122,7 +124,7 @@ public sealed class ConnectionTestWorker
 
     /// <summary>The finished test: the generic probe result, what was done about the credential, and the preview.</summary>
     /// <param name="Result">Code, status and elapsed time.</param>
-    /// <param name="CredentialMode">NotNeeded, Used, NoScope, HostNotAllowed, NoAllowedHosts or CredentialFailed.</param>
+    /// <param name="CredentialMode">NotNeeded, Used, NoScope, HostNotAllowed or CredentialFailed (the retired NoAllowedHosts is never written any more).</param>
     /// <param name="PreviewJson">The type-skeleton preview, or null.</param>
     /// <param name="ProposalJson">The operation proposal of a sample request, or null.</param>
     private sealed record TestOutcome(ProbeResult Result, string CredentialMode, string? PreviewJson = null, string? ProposalJson = null, int BytesRead = 0);
@@ -222,7 +224,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
     /// 2. No credential wiring (no validator or probe client): the unauthenticated request.
     /// 3. Read and validate the connection's connector manifest (an unreadable one fails closed). Auth type none: unauthenticated (NotNeeded). No credential scope on the revision: unauthenticated (NoScope).
     /// 4. A placement this engine cannot apply (database-login) is refused before any lease: audited, CredentialFailed. No audit sink: fail closed.
-    /// 5. Allowed hosts: ask the policy about the final URL's host. A refusal sends the request WITHOUT the credential (HostNotAllowed, or NoAllowedHosts for a Draft on an unbound scope) after
+    /// 5. Binding: ask the policy about the final URL's host against the revision's own destination (a Draft only after submission). A refusal sends the request WITHOUT the credential (HostNotAllowed) after
     ///    the required delivery audit (Outcome Error and the reason code).
     /// 6. Allowed: lease the probe credential, build it for the placement (the revealed copy is cleared at once), write the required delivery audit BEFORE the request, send with the
     ///    credential bound to the host, and revoke the lease in a finally on every path.
@@ -303,7 +305,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
             return new TestOutcome(CredentialPathFailed(), "CredentialFailed");
         }
 
-        // Allowed hosts (W12): decided on the FINAL URL's host BEFORE any lease. No policy is a refusal (ListUnavailable), never an allow.
+        // Destination binding (owner decision 2026-11-20, supersedes W12): decided on the FINAL URL's destination BEFORE any lease. No policy is a refusal (Unavailable), never an allow.
         var uri = new Uri(finalUrl);
         var host = CredentialHostNormalizer.FromUrl(uri).Value;
         // WA-F10: every known kind is mapped explicitly; an unknown kind is refused (no credential), never treated as a reachability test.
@@ -317,20 +319,20 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         var decision = host is null || purpose is null
             ? CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid)
             : _hostPolicy is null
-                ? CredentialHostDecision.Refuse(CredentialHostRefusal.ListUnavailable)
+                ? CredentialHostDecision.Refuse(CredentialHostRefusal.Unavailable)
                 : await _hostPolicy.EvaluateAsync(
                     new CredentialHostQuery(
                         claim.TenantId, revision.CredentialTargetType, revision.CredentialScopeName, host,
                         string.Equals(revision.Status, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft,
-                        // WA-F02: SampleRequest and TestRequest never get a credential from an unbound scope, even on an Active revision; only Reachability keeps the legacy no-list behaviour.
-                        purpose!.Value),
+                        // The binding rule reads the revision row: a Draft only after submission, for its own destination only (D1).
+                        purpose!.Value, claim.RevisionId),
                     cancellationToken).ConfigureAwait(false);
         if (!decision.MayDeliver)
         {
-            var mode = decision.Refusal is CredentialHostRefusal.NoListDraft or CredentialHostRefusal.NoListNotPermitted ? "NoAllowedHosts" : "HostNotAllowed";
+            const string mode = "HostNotAllowed";
             try
             {
-                await RecordDeliveryAsync(claim, detail, revision, null, false, decision.ReasonCode ?? "HostNotListed", placement, required: true, "Refused", host?.Display, cancellationToken).ConfigureAwait(false);
+                await RecordDeliveryAsync(claim, detail, revision, null, false, decision.ReasonCode ?? "Refused", placement, required: true, "Refused", host?.Display, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -425,7 +427,7 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
     /// <param name="reason">The fixed reason code of a failed or refused delivery.</param>
     /// <param name="placement">The placement label.</param>
     /// <param name="required">True: a failed write throws.</param>
-    /// <param name="hostPolicy">Listed, NoListLegacyAllow or Refused.</param>
+    /// <param name="hostPolicy">Bound or Refused.</param>
     /// <param name="host">The normalised destination, or null.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     private Task RecordDeliveryAsync(Claim claim, ConnectionDetail detail, ConnectionRevisionRecord revision, Guid? leaseId, bool delivered, string? reason, string placement, bool required, string? hostPolicy, string? host, CancellationToken cancellationToken) =>

@@ -26,14 +26,11 @@ public sealed class HttpApiConnectorContractTests : ToolConnectorContractTestsBa
 {
     private readonly ServiceProvider _serviceProvider;
 
-    /// <summary>Builds a DI container wired via <c>AddAgentToolkit</c>, with "api.github.com" as the only allowlisted outbound host.</summary>
+    /// <summary>Builds a DI container wired via <c>AddAgentToolkit</c> (no outbound host list exists since build-destination-simplification; only the fixed protections apply).</summary>
     public HttpApiConnectorContractTests()
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AgentToolkit:AllowedHosts:0"] = "api.github.com"
-            })
+            .AddInMemoryCollection(new Dictionary<string, string?>())
             .Build();
 
         var services = new ServiceCollection();
@@ -109,18 +106,15 @@ public sealed class HttpApiConnectorContractTests : ToolConnectorContractTestsBa
         Assert.Equal(ConnectorErrorCategory.TargetRejected, result.ErrorCategory);
     }
 
-    /// <summary>Even a hostname explicitly allowlisted by name (a real operator misconfiguration risk) is still rejected once it resolves to loopback — the IP-classification check cannot be overridden by the name allowlist.</summary>
+    /// <summary>A hostname that resolves to loopback is rejected outside Development: the fixed address protections cannot be overridden by any configuration (the host list is retired).</summary>
     [Fact]
     public async Task InvokeAsync_TargetResolvesToLoopback_ReturnsTargetRejected_EvenIfHostnameAllowlisted()
     {
-        // Defense-in-depth proof: allowlist "localhost" by name, and confirm the connector still
-        // refuses it, because the IP-classification check runs independently of the host-name
-        // allowlist match (see OutboundUrlAllowlistPolicyTests for the policy-level equivalent).
+        // Fixed-protection proof: no list names "localhost" (lists are retired), and the connector still
+        // refuses it, because the IP-classification check is a fixed rule in code
+        // (see OutboundUrlAllowlistPolicyTests for the policy-level equivalent).
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AgentToolkit:AllowedHosts:0"] = "localhost"
-            })
+            .AddInMemoryCollection(new Dictionary<string, string?>())
             .Build();
         var services = new ServiceCollection();
         services.AddAgentToolkit(configuration);

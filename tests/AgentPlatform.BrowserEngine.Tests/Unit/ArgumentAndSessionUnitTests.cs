@@ -2,7 +2,7 @@
 // [UNIT] tests of argument binding, the selector grammar, the session registry, the capacity limiter, the error codes and the launch profile. No browser.
 //   * BE-C16: a handle is bound to tenant, project, run and connection and every miss is identical; handles are unique and 128-bit.
 //   * BE-C17: only BROWSER_BUSY is retryable; every code has fixed text.
-//   * BE-C18, BE-C28: secureTextRef is refused everywhere (type_into: SECURE_TEXT_NOT_AVAILABLE in this part; others invalid_arguments).
+//   * BE-C18, BE-C28: secureTextRef only from the tool (a Credential asset; the retired scope shape is SECURE_TEXT_ASSET_REQUIRED), never from the model, only on type_into.
 //   * BE-C13: attachIfRunning refused; edge and firefox BROWSER_NOT_SUPPORTED; BE-C45 no channel.
 //   * BE-C50: image, anchor and fuzzy targets refused TARGET_KIND_NOT_SUPPORTED.
 //   * BE-C03, BE-C04, BE-C10, BE-C14, BE-C39, BE-C40: the launch profile is constant and safe.
@@ -29,31 +29,39 @@ public sealed class ArgumentAndSessionUnitTests
     /// <summary>Binds an operation's arguments the way the runtime does.</summary>
     private static BoundBrowserCall Bind(string op, string json, string? fixedJson = null) => BrowserArgumentBinder.Bind(op, json, fixedJson, 30_000, 30_000);
 
-    /// <summary>BE-C18, BE-C28: a model argument carrying secureTextRef is refused by every operation, type_into included, as invalid_arguments, before anything is merged or leased.</summary>
+    /// <summary>BE-C18, BE-C28 (asset model): a model argument carrying secureTextRef (asset or scope shape) is refused by every operation, type_into included, as invalid_arguments, before anything is merged or leased.</summary>
     [Fact]
     public void ModelCannotSupplySecureTextRef()
     {
-        var secure = "\"secureTextRef\":{\"credentialScope\":\"x\"}";
-        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "," + secure + "}").ErrorCode);
-        foreach (var op in new[] { "set_text", "click", "send_hotkey", "select_item", "handle_dialog", "navigate_to_url", "get_text" })
+        foreach (var secure in new[] { "\"secureTextRef\":{\"credentialAsset\":\"x\"}", "\"secureTextRef\":{\"credentialScope\":\"x\"}" })
         {
-            Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind(op, "{\"target\":" + Target + ",\"text\":\"x\",\"keys\":[\"a\"],\"action\":\"accept\",\"url\":\"https://a\"," + secure + "}").ErrorCode);
+            Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "," + secure + "}").ErrorCode);
+            Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "," + secure + "}", "{\"secureTextRef\":{\"credentialAsset\":\"fixed\"}}").ErrorCode); // cannot override the fixed asset either
+            foreach (var op in new[] { "set_text", "click", "send_hotkey", "select_item", "handle_dialog", "navigate_to_url", "get_text" })
+            {
+                Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind(op, "{\"target\":" + Target + ",\"text\":\"x\",\"keys\":[\"a\"],\"action\":\"accept\",\"url\":\"https://a\"," + secure + "}").ErrorCode);
+            }
         }
     }
 
-    /// <summary>BE-C18, BE-C28: a tool-fixed secureTextRef binds to a secure request on type_into only (scope and field, no literal text beside it); every other operation refuses it.</summary>
+    /// <summary>BE-C18, BE-C28 (asset model): a tool-fixed secureTextRef binds to a secure request on type_into only (Credential asset and field, no literal text beside it); the retired
+    /// credentialScope shape is SECURE_TEXT_ASSET_REQUIRED (never mapped); every other operation refuses it.</summary>
     [Fact]
     public void FixedSecureTextRefBindsOnlyOnTypeInto()
     {
-        var bound = Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\",\"field\":\"username\"}}");
+        var bound = Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\",\"field\":\"username\"}}");
         Assert.True(bound.IsOk);
-        Assert.Equal(("x", "username"), (bound.Secure!.CredentialScope, bound.Secure.Field));
-        Assert.Equal("password", Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").Secure!.Field);
-        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + ",\"text\":\"plain\"}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").ErrorCode);
-        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\",\"extra\":1}}").ErrorCode);
-        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\",\"field\":\"token\"}}").ErrorCode);
+        Assert.Equal(("Portal login", "username"), (bound.Secure!.CredentialAsset, bound.Secure.Field));
+        Assert.Equal("password", Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialAsset\":\"x\"}}").Secure!.Field);
+        Assert.Equal(BrowserErrorCodes.SecureTextAssetRequired, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.SecureTextAssetRequired, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\",\"credentialAsset\":\"y\"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.SecureTextAssetRequired, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialAsset\":\"  \"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.SecureTextAssetRequired, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialAsset\":\"" + new string('a', 201) + "\"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + ",\"text\":\"plain\"}", "{\"secureTextRef\":{\"credentialAsset\":\"x\"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialAsset\":\"x\",\"extra\":1}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("type_into", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialAsset\":\"x\",\"field\":\"token\"}}").ErrorCode);
         Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("click", "{\"target\":" + Target + "}", "{\"sessionId\":\"bs_x\"}").ErrorCode); // a handle cannot be fixed by an author
-        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("set_text", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialScope\":\"x\"}}").ErrorCode);
+        Assert.Equal(BrowserErrorCodes.InvalidArguments, Bind("set_text", "{\"target\":" + Target + "}", "{\"secureTextRef\":{\"credentialAsset\":\"x\"}}").ErrorCode);
     }
 
     /// <summary>Fixed parameters win over the model's arguments.</summary>
@@ -254,7 +262,7 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.Equal(TimeSpan.FromMinutes(30), options.EffectiveIdleTimeout());
         Assert.Equal(TimeSpan.FromHours(2), options.EffectiveMaxLifetime());
         Assert.Equal(10, options.EffectivePagesPerSession());
-        Assert.Equal(new[] { 443 }, new BrowserEngineOptions { AllowedPorts = Array.Empty<int>() }.EffectiveAllowedPorts());
+        Assert.Contains("BrowserEngine:AllowedPorts", BrowserEngineOptions.RetiredKeys); // retired (logged once when present), never read
         Assert.Equal(768, options.EffectiveRendererHeapMegabytes()); // the default
         Assert.Equal(768, new BrowserEngineOptions { RendererHeapMegabytes = 99_999 }.EffectiveRendererHeapMegabytes()); // can only be lowered
         Assert.Equal(128, new BrowserEngineOptions { RendererHeapMegabytes = 128 }.EffectiveRendererHeapMegabytes());

@@ -42,6 +42,8 @@ public sealed class EfProbeTestReader : IProbeTestReader
         public string? RequestMethod { get; set; }
 
         public string? RevisionBaseUrl { get; set; }
+
+        public Guid? RevisionId { get; set; }
     }
 
     /// <inheritdoc/>
@@ -53,11 +55,11 @@ public sealed class EfProbeTestReader : IProbeTestReader
     {
         var rows = await _db.Database.SqlQuery<Row>($@"
 SELECT t.TestId AS TestId, t.TenantId AS TenantId, t.Status AS Status, r.Status AS RevisionStatus, r.CredentialTargetType AS TargetType, r.CredentialScopeName AS ScopeName,
-       t.Kind AS Kind, t.RequestMethod AS RequestMethod, r.BaseUrl AS RevisionBaseUrl
+       t.Kind AS Kind, t.RequestMethod AS RequestMethod, r.BaseUrl AS RevisionBaseUrl, t.RevisionId AS RevisionId
 FROM connectors.ConnectionTests t
 JOIN connectors.ConnectionRevisions r ON r.ConnectionId = t.ConnectionId AND r.RevisionId = t.RevisionId
 WHERE t.TestId = {testId}").ToListAsync().ConfigureAwait(false);
         var row = rows.FirstOrDefault();
-        return row is null ? null : new ProbeTestSnapshot(row.TestId, row.TenantId, row.Status, row.RevisionStatus, row.TargetType, row.ScopeName, row.Kind, row.RequestMethod, row.RevisionBaseUrl);
+        return row is null ? null : new ProbeTestSnapshot(row.TestId, row.TenantId, row.Status, row.RevisionStatus, row.TargetType, row.ScopeName, row.Kind, row.RequestMethod, row.RevisionBaseUrl, row.RevisionId);
     }
 }

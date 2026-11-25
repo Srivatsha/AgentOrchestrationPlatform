@@ -1,6 +1,6 @@
 // File: ImapMailboxClient.cs
 // The IMAP side of the IMailboxClient seam (threat model 5.4; controls EI-C06, EI-C08, EI-C09, EI-C10, EI-C11, EI-C32), on MailKit (Lite). Connect sequence:
-//   1. MailboxTargetPolicy.CheckServer (operator server and port lists, EI-C07); the caller has already put the host to ICredentialHostPolicy before the lease.
+//   1. MailboxTargetPolicy.CheckServer (fixed protections; no server or port list: retired 2026-11-20); the caller has already put the destination to ICredentialHostPolicy before the lease.
 //   2. DNS is resolved ONCE; EVERY address must pass the shared classifier (a mixed answer is refused as a rebinding signal); a Socket is connected to the first
 //      address under a 30 s budget and handed to MailKit, which therefore never resolves the name again (EI-C06).
 //   3. SslOnConnect (implicit) or StartTls (MANDATORY: MailKit refuses to continue if STARTTLS is not offered); never StartTlsWhenAvailable or Auto. TLS 1.2 or
@@ -54,7 +54,7 @@ public sealed class ImapMailboxClientFactory : IMailboxClientFactory
     /// <remarks>
     /// Steps:
     /// 1. Credential shape: username and password present (the source already enforced the exact shape).
-    /// 2. Server and port on the operator lists; resolve and validate every address; connect a socket to the first.
+    /// 2. Server and port pass the fixed protections; resolve and validate every address; connect a socket to the first.
     /// 3. Build the ImapClient (no logger), TLS settings and callback; connect over the socket with the mandatory security option; require IsSecure.
     /// 4. Remove the ambient-identity mechanisms; authenticate with a NetworkCredential scoped to this call.
     /// 5. Any failure (cancellation included) disposes the client and the socket before the exception leaves.
@@ -143,7 +143,7 @@ public sealed class ImapMailboxClientFactory : IMailboxClientFactory
             }
         }
 
-        if (addresses.Length == 0 || addresses.Any(a => !_policy.IsAddressAllowed(a)))
+        if (addresses.Length == 0 || addresses.Any(a => !_policy.IsAddressAllowed(a, port)))
         {
             throw new MailboxException(MailboxErrorCodes.AddressNotAllowed);
         }

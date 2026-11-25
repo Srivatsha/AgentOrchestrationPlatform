@@ -1,6 +1,7 @@
 // File: SecureTextLiveTests.cs
 // build-browser-engine part 2, against a REAL pinned Chromium and the local test website (no public internet): the secure text controls at the moment of typing.
-//   BE-C19  SecureTextHostTests: the allowed start host types; a login page on another host (also after a redirect), a cross-origin iframe, a sandboxed iframe, an srcdoc iframe
+//   BE-C19  SecureTextHostTests (restated for fixed protection D4, build-destination-simplification: the secret is typed only on the ORIGIN of the browser connection Active
+//           revision's start URL, scheme, host and port): the start origin types; the same host on another port is refused; a login page on another host (also after a redirect), a cross-origin iframe, a sandboxed iframe, an srcdoc iframe
 //           and a page that navigates away are all refused with nothing typed (the page's own input-event beacons stay at zero) and each refusal is audited;
 //   BE-C20  SecureTextTargetTests: a password into a text box, textarea, contenteditable and disabled input is refused; a username into a text box is allowed, into a password input refused;
 //   BE-C21  SecureTextAuditTests: the audit is written before the first input event; a failing audit means nothing typed; refusals are audited; no audit row holds the marker;
@@ -35,15 +36,15 @@ public sealed class SecureTextLiveTests
 
     private static readonly BrowserAuditContext Context = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "node-1", Guid.NewGuid(), Guid.NewGuid());
 
-    /// <summary>Builds a secure typing command whose callbacks write to the recording audit; the host gate is the interim start-host source.</summary>
-    private static SecureTypeCommand Secure(string selector, string value, string field, RecordingAudit audit, string startHost = "allowed.test", bool plainHttp = true, bool failAudit = false)
+    /// <summary>Builds a secure typing command whose callbacks write to the recording audit; the origin rule is the start-URL origin of the connection (fixed protection D4).</summary>
+    private static SecureTypeCommand Secure(string selector, string value, string field, RecordingAudit audit, string startUrl = "http://allowed.test:7801/login", bool plainHttp = true, bool failAudit = false)
     {
-        var gate = new ConnectionStartHostGate(startHost);
+        var approved = SecureTextOrigin.TryFromStartUrl(startUrl, out var startOrigin) ? startOrigin : null;
         return new SecureTypeCommand(
             SessionHarness.T(selector), new SecretText(value), field,
             new SecureTextContext
             {
-                HostAllowedAsync = (host, ct) => gate.IsAllowedAsync(Context.TenantId, Context.ConnectionId, Scope, host, ct),
+                OriginAllowedAsync = (origin, ct) => Task.FromResult(approved is not null && string.Equals(origin, approved, StringComparison.Ordinal)),
                 AllowPlainHttp = plainHttp,
                 BeforeTypingAsync = (facts, ct) =>
                 {
@@ -95,9 +96,9 @@ public sealed class SecureTextLiveTests
         Assert.Equal("{\"succeeded\":true}", result.Data!.ToJsonString());
     }
 
-    /// <summary>BE-C19 (b), (c): a login page on a host that is not the start host is refused, also when the start host redirects there (the redirect target is outbound-allowed); nothing is typed.</summary>
+    /// <summary>BE-C19 (b), (c): a login page on a host that is not the start host is refused, also when the start host redirects there (the page may reach that host: there is no host list); nothing is typed.</summary>
     [LiveFact]
-    public async Task HostNotOnTheListIsRefusedEvenAfterARedirect()
+    public async Task LoginPageOffTheStartOriginIsRefusedEvenAfterARedirect()
     {
         await using var harness = _fixture.NewHarness();
         var direct = await harness.OpenAsync("/login");
@@ -260,7 +261,26 @@ public sealed class SecureTextLiveTests
         }
     }
 
-    /// <summary>BE-C19 (h): plain http is accepted only in Development and Test (pure decision), https is always fine; an unparsable or address-literal top-level URL is refused.</summary>
+    /// <summary>BE-C19, fixed protection D4: the page is on the right host but the connection's start URL names another port, so the origins differ: refused with nothing typed and the
+    /// refusal audited. The same page with the matching start URL types (control).</summary>
+    [LiveFact]
+    public async Task SameHostOtherPortIsRefused()
+    {
+        await using var harness = _fixture.NewHarness();
+        var session = await harness.OpenAsync("/login");
+        var before = harness.Site.Hits("input-allowed.test");
+
+        var refused = await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "password", harness.Audit, startUrl: "http://allowed.test:7802/login"));
+
+        Assert.Equal(BrowserErrorCodes.SecureTextHostNotAllowed, refused.ErrorCode);
+        Assert.Equal(before.ToString(System.Globalization.CultureInfo.InvariantCulture), await QuietHitsAsync(harness.Site, "input-allowed.test"));
+        Assert.Contains(harness.Audit.Events, e => e.Event == "secure_text.refused" && e.Detail.EndsWith(BrowserErrorCodes.SecureTextHostNotAllowed, StringComparison.Ordinal));
+        Assert.DoesNotContain("secure_text.used", harness.Audit.Names);
+
+        Assert.True((await harness.RunAsync(session, Secure("#pw", "S3cr3t-value", "password", harness.Audit))).IsOk); // control: the start-URL origin types
+    }
+
+    /// <summary>BE-C19 (h): plain http is accepted only in Development and Test (pure decision), https is always fine; another origin, an unparsable or address-literal top-level URL is refused.</summary>
     [Theory]
     [InlineData("http://allowed.test/", false, "SECURE_TEXT_HOST_NOT_ALLOWED")]
     [InlineData("http://allowed.test/", true, null)]
@@ -272,7 +292,8 @@ public sealed class SecureTextLiveTests
     {
         var origin = url.StartsWith("http", StringComparison.Ordinal) && BrowserUrlNormaliser.TryNormaliseUrl(url, out var n) ? SecureTextGuard.OriginOf(n) : "null";
         var facts = new SecureTextPageFacts(url, new[] { origin }, origin, "input", "password", false, false, false);
-        Assert.Equal(expected, SecureTextGuard.Decide(facts, "password", host => host == "allowed.test", plainHttp, out _));
+        var approved = url.StartsWith("https", StringComparison.Ordinal) ? "https://allowed.test" : "http://allowed.test";
+        Assert.Equal(expected, SecureTextGuard.Decide(facts, "password", o => o == approved, plainHttp, out _));
     }
 
     // ---------------------------------------------------------------- BE-C20

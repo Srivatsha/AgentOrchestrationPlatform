@@ -147,7 +147,7 @@ public sealed class ConnectionWizardService : IConnectionWizardService
         var provider = descriptor.Provider;
         if (mailbox)
         {
-            // build-email-intake: typed details (shape here; the Runner applies the operator's server list and the Broker the scope's allowed hosts). The protocol is the provider.
+            // build-email-intake: typed details (shape here; the Runner applies the fixed protections and both the Runner and the Broker bind the login to this revision's server and port). The protocol is the provider.
             var (checkedMailbox, mailboxProblems) = MailboxDetailsChecker.Check(request.Mailbox);
             if (checkedMailbox is null)
             {

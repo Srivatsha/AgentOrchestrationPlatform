@@ -10,6 +10,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.RelationalEngine.Domain\AgentPlatform.RelationalEngine.Domain.csproj" />
+    <!-- The ONE shared pure rules project (fixed destination protections, build-destination-simplification), the same allowance as CredentialBroker.Application and
+         EmailIntake.Application. DatabaseTargetPolicy lives here, not in Domain, because a Domain project references nothing. -->
+    <ProjectReference Include="..\..\CredentialHosts\AgentPlatform.CredentialHosts.Domain\AgentPlatform.CredentialHosts.Domain.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -156,7 +156,6 @@ public static class LiveSupport
         Enabled = true,
         BrowsersPath = BrowsersPath,
         WorkRoot = workRoot,
-        AllowedPorts = new[] { 7801, 7802, 7803 },
         MaxSessionsPerRunner = 4,
         MaxSessionsPerTenant = 4,
         MaxSessionsPerRun = 4,
@@ -219,10 +218,10 @@ public static class TestClassifier
 {
     /// <summary>The browser-path classifier used by the live tests.</summary>
     public static BrowserAddressClassifier Instance { get; } = new(address =>
-        !address.Equals(IPAddress.Loopback) && new DefaultNetworkAddressClassifier().IsPrivateOrReserved(address));
+        !address.Equals(IPAddress.Loopback) && new DefaultNetworkAddressClassifier(false).IsPrivateOrReserved(address));
 
     /// <summary>The production classifier over the platform's own classifier (no test hook).</summary>
-    public static BrowserAddressClassifier Production { get; } = new(address => new DefaultNetworkAddressClassifier().IsPrivateOrReserved(address));
+    public static BrowserAddressClassifier Production { get; } = new(address => new DefaultNetworkAddressClassifier(false).IsPrivateOrReserved(address));
 }
 
 /// <summary>Builds the policies of the live tests.</summary>
@@ -232,11 +231,11 @@ public static class TestPolicy
     public static readonly string[] KnownHosts = { "allowed.test", "login.test", "cdn.test", "frame.test", "other.test", "metadata.test", "private.test", "rebind.test" };
 
     /// <summary>Creates a policy for the test site with plain http allowed (Test environment).</summary>
-    /// <param name="hosts">The connection and operator host list (both the same); null means the known hosts.</param>
+    /// <param name="hosts">Retired (no host list exists): kept so callers need not change; the policy ignores it.</param>
     /// <returns>The policy.</returns>
     public static BrowserEgressPolicy Create(IEnumerable<string>? hosts = null)
     {
-        var list = (hosts ?? KnownHosts).ToArray();
-        return new BrowserEgressPolicy(list, list, new[] { 7801, 7802, 7803 }, allowPlainHttp: true);
+        _ = hosts;
+        return new BrowserEgressPolicy(allowPlainHttp: true, isDevelopment: true);
     }
 }

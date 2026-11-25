@@ -11,6 +11,7 @@ using AgentPlatform.RelationalEngine.Domain;
 using AgentPlatform.RelationalEngine.SqlServer;
 using Microsoft.Data.SqlClient;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Adapter;
 
@@ -131,7 +132,7 @@ public sealed class SqlServerAdapterUnitTests
     [InlineData("h h")]
     public void RefusesKeywordInjection(string server)
     {
-        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "h", "tcp:h" } }, "Development");
+        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Development");
 
         Assert.NotNull(policy.CheckDetails(Details with { Server = server }));
     }

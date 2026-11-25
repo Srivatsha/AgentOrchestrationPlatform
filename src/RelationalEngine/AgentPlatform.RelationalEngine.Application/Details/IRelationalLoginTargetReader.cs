@@ -1,6 +1,6 @@
 // File: IRelationalLoginTargetReader.cs
 // The Runner's OWN second read of what a relational login would be leased for (WB-F01, threat model connection-wizard.md section 12): the revision state (Draft or Active), the credential
-// target type and scope name of the revision, and the server and port of its details. The login source decides the allowed-hosts policy on THIS read for job (probe) leases, before it asks the
+// target type and scope name of the revision, and the server and port of its details. The login source decides the binding rule (the revision's own server and port only) on THIS read for job (probe) leases, before it asks the
 // Broker, and compares it with the destination the Broker says it approved. It is a separate read from IRelationalConnectionDetailsReader on purpose: the host decision, the Broker decision and
 // the dial must not all rest on one read of rows a Draft author can still change. Tenant-filtered in SQL like the details reader: a foreign, missing or archived connection is the same null.
 

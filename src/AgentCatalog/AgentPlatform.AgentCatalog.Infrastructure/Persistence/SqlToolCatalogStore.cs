@@ -7,7 +7,9 @@
 // backstops, and a lost race is retried). Publish compares the caller's expected row version under the
 // lock and copies the tool's current name and description onto the version, so what the model sees for a
 // Published version never changes with later edits to agents.Tools. No column can hold a secret: the table has a credential
-// target type and scope name only.
+// target type and scope name only. A browser tool's secure text names a Credential ASSET (build-destination-simplification deliverable 4); the store checks it against
+// assets.Assets at save and again under the publish lock: the asset must exist in the tool's project or the shared (tenant) assets (project row wins), be a Credential asset,
+// and point at the connection's credential pair. A missing, other-project or non-Credential asset is ONE answer (SECURE_TEXT_ASSET_NOT_FOUND).
 
 using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.AgentCatalog.Application.Models;
@@ -416,6 +418,16 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
                 throw new AgentCatalogConflictException(SqlCatalogSupport.StaleVersionMessage);
             }
 
+            if (ConnectorOperationRule.IsBrowser(version.ConnectorType, version.ConnectorOperationKey))
+            {
+                // Deliverable 4: re-check the fixed Credential asset under the lock (deleted, retyped or repointed since the draft was saved).
+                version = version with
+                {
+                    SecureTextAssetRefusalCode = await CheckSecureTextAssetAsync(
+                        connection, transaction, tenantId, version.ProjectId, version.FixedParametersJson, version.CredentialTargetType, version.CredentialScopeName, cancellationToken).ConfigureAwait(false),
+                };
+            }
+
             validate(version);
 
             await using var publish = SqlCatalogSupport.Command(
@@ -586,7 +598,7 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
 
         if (string.Equals(engineType, AgentPlatform.AgentToolkit.Application.Manifests.BrowserDefinitionRules.EngineType, StringComparison.Ordinal))
         {
-            return await ResolveBrowserPinAsync(connection, transaction, draft, pin, targetType, scopeName, connectionCap, cancellationToken).ConfigureAwait(false);
+            return await ResolveBrowserPinAsync(connection, transaction, tenantId, toolId, draft, pin, targetType, scopeName, connectionCap, cancellationToken).ConfigureAwait(false);
         }
 
         var parsed = new AgentPlatform.AgentToolkit.Application.Manifests.ConnectorManifestValidator()
@@ -628,6 +640,8 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// <summary>Resolves the pin of a BROWSER tool (build-browser-engine; BE-C01, BE-C18, BE-C28, BE-C29): the same tenant-filtered reads as a definition tool, then the forced content of a browser tool.</summary>
     /// <param name="connection">The open connection.</param>
     /// <param name="transaction">The save transaction.</param>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="toolId">The tool being saved (its project scopes the Credential asset lookup).</param>
     /// <param name="draft">The submitted draft; its connector fields are overridden.</param>
     /// <param name="pin">The pin (the operation key is the browser operation).</param>
     /// <param name="targetType">The active revision's credential target type.</param>
@@ -640,9 +654,10 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
     /// 1. The operation key must be one of the 24 browser operations that have a runtime; anything else is the one PIN message.
     /// 2. Read the operation's catalog row (side effect, input schema); a missing row is the PIN message (an unavailable one is refused by the caller's availability checks).
     /// 3. Validate the fixed parameters against the schema and the connection's pinned scope (BrowserToolRules), then derive the closed schema for the model.
+    /// 4. A fixed secure reference names a Credential asset: it must exist in the tool's project or the shared assets, be a Credential asset and point at the connection's credential pair.
     /// </remarks>
     private static async Task<ToolDraft> ResolveBrowserPinAsync(
-        SqlConnection connection, SqlTransaction transaction, ToolDraft draft, DefinitionPin pin, string? targetType, string? scopeName, int connectionCap, CancellationToken cancellationToken)
+        SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid toolId, ToolDraft draft, DefinitionPin pin, string? targetType, string? scopeName, int connectionCap, CancellationToken cancellationToken)
     {
         if (!ConnectorOperationRule.IsBrowser(ConnectorOperationRule.BrowserConnectorType, pin.OperationKey))
         {
@@ -681,6 +696,21 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             }
 
             fixedNames = checkedFixed.FixedNames;
+            if (fixedNames.Contains(BrowserToolRules.SecureTextRefName))
+            {
+                Guid? toolProjectId;
+                await using (var projectCommand = SqlCatalogSupport.Command(
+                    connection, transaction, "SELECT ProjectId FROM agents.Tools WHERE ToolId = @ToolId AND TenantId = @T;", ("@ToolId", toolId), ("@T", tenantId)))
+                {
+                    var value = await projectCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                    toolProjectId = value is Guid id ? id : null;
+                }
+
+                if (await CheckSecureTextAssetAsync(connection, transaction, tenantId, toolProjectId, fixedJson, targetType, scopeName, cancellationToken).ConfigureAwait(false) is { } assetRefusal)
+                {
+                    throw new AgentCatalogValidationException(assetRefusal, assetRefusal == BrowserToolRules.ScopeMismatchCode ? BrowserToolRules.ScopeMismatchMessage : BrowserToolRules.AssetNotFoundMessage);
+                }
+            }
         }
 
         return draft with
@@ -693,6 +723,48 @@ public sealed class SqlToolCatalogStore : IToolCatalogStore
             CredentialScopeName = scopeName,
             InputSchemaJson = BrowserToolRules.DeriveSchema(inputSchema, fixedNames),
         };
+    }
+
+    /// <summary>Checks a browser tool's fixed Credential asset (build-destination-simplification deliverable 4) against assets.Assets.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The current transaction, or null.</param>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="toolProjectId">The tool's project, or null for a tenant-wide tool (then only shared assets are reachable).</param>
+    /// <param name="fixedParametersJson">The fixed values text.</param>
+    /// <param name="pinnedTargetType">The connection's Active revision target type.</param>
+    /// <param name="pinnedScopeName">The connection's Active revision scope name.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>Null when there is no asset reference or the asset is usable; else SECURE_TEXT_ASSET_NOT_FOUND or SECURE_TEXT_SCOPE_MISMATCH.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. No well-formed asset reference: null (the shape is the rules' business).
+    /// 2. One parameterized read of the asset by name in the tenant, from the tool's project or the shared assets; the project row wins (the same precedence as {{assets.Name}} and
+    ///    as the Runner's resolution for the run's project). An asset of any other project is never read, so it is the same answer as a missing one.
+    /// 3. Decide with BrowserToolRules.DecideAsset (Credential type; pair equals the pinned pair).
+    /// </remarks>
+    internal static async Task<string?> CheckSecureTextAssetAsync(
+        SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid? toolProjectId, string? fixedParametersJson, string? pinnedTargetType, string? pinnedScopeName, CancellationToken cancellationToken)
+    {
+        if (!BrowserToolRules.TryGetCredentialAssetName(fixedParametersJson, out var assetName))
+        {
+            return null;
+        }
+
+        await using var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT TOP (1) a.AssetTypeId, a.CredentialTargetType, a.CredentialScopeName FROM assets.Assets a
+              WHERE a.TenantId = @T AND a.Name = @N AND (a.ProjectId IS NULL OR a.ProjectId = @P)
+              ORDER BY CASE WHEN a.ProjectId IS NULL THEN 1 ELSE 0 END;",
+            ("@T", tenantId), ("@N", assetName), ("@P", (object?)toolProjectId ?? DBNull.Value));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return BrowserToolRules.DecideAsset(false, false, null, null, pinnedTargetType, pinnedScopeName);
+        }
+
+        const byte credentialType = 5; // ref.AssetTypeCodes: Credential
+        return BrowserToolRules.DecideAsset(
+            true, reader.GetByte(0) == credentialType, reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), pinnedTargetType, pinnedScopeName);
     }
 
     /// <summary>Reads tool versions by id, tenant-filtered, on an existing connection (and transaction, when given).</summary>

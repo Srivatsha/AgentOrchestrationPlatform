@@ -42,8 +42,12 @@ describe('readSchemaParameters', () => {
 });
 
 describe('secureTextRefFromJson', () => {
+  it('reads the Credential asset reference', () => {
+    expect(secureTextRefFromJson('{"secureTextRef":{"credentialAsset":"web-login","field":"username"}}')).toEqual({ credentialAsset: 'web-login', field: 'username' });
+  });
+
   it('reads the scope name and field', () => {
-    expect(secureTextRefFromJson('{"secureTextRef":{"credentialScope":"web-login","field":"username"}}')).toEqual({ credentialScope: 'web-login', field: 'username' });
+    expect(secureTextRefFromJson('{"secureTextRef":{"credentialScope":"web-login","field":"username"}}')).toEqual({ credentialAsset: '', field: 'username', legacyScope: 'web-login' });
   });
 
   it('defaults an unknown field to password and ignores a missing reference', () => {

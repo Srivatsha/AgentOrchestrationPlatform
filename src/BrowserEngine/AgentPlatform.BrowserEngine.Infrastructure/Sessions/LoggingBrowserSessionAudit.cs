@@ -39,6 +39,20 @@ public sealed class LoggingBrowserSessionAudit : IBrowserSessionAudit
     }
 
     /// <inheritdoc/>
+    public Task SecureTextAssetResolvedAsync(BrowserAuditContext context, Application.Execution.CredentialAssetPointer asset, CancellationToken cancellationToken)
+    {
+        _logger.LogError("No platform audit writer is composed, so run {RunId} cannot resolve a Credential asset for secure text; nothing was leased.", context.RunId);
+        throw new InvalidOperationException("No platform audit writer is composed.");
+    }
+
+    /// <inheritdoc/>
+    public Task SecureTextLeaseGrantedAsync(BrowserAuditContext context, Application.Execution.CredentialAssetPointer asset, CancellationToken cancellationToken)
+    {
+        _logger.LogError("No platform audit writer is composed, so run {RunId} cannot use a secure text lease; nothing was typed.", context.RunId);
+        throw new InvalidOperationException("No platform audit writer is composed.");
+    }
+
+    /// <inheritdoc/>
     public Task SecureTextUsedAsync(BrowserAuditContext context, string scopeName, SecureTextFacts facts, CancellationToken cancellationToken)
     {
         _logger.LogError("No platform audit writer is composed, so run {RunId} cannot type a secure value; nothing was typed.", context.RunId);

@@ -53,11 +53,12 @@ public enum CredentialDenyReason
 
     /// <summary>
     /// build-connection-wizard (W8, W9): the host the credential would be sent to (read by the Broker from the connection revision row, never from the request) is not
-    /// on the scope's allowed-hosts list, or the scope has no list and the revision is a Draft. The caller-facing text is the one fixed denial text.
+    /// the destination of that revision, or the revision is a Draft that is not submitted or whose scope an Active revision binds to another destination (the binding rule,
+    /// owner decision 2026-11-20). The caller-facing text is the one fixed denial text.
     /// </summary>
     HostNotAllowed,
 
-    /// <summary>A run lease asked for a scope that HAS an allowed-hosts list without naming the connection whose host the credential is for.</summary>
+    /// <summary>A run lease named no connection for a relational, mailbox or browser credential, or for a scope a connection revision of the tenant references (D2).</summary>
     HostBindingRequired,
 
     /// <summary>

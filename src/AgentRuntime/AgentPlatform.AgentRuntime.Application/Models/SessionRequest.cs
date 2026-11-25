@@ -31,7 +31,7 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// </param>
 /// <param name="ConnectionId">
 /// build-connection-wizard: the connector connection whose Active revision the credential is for (HttpApi). The Credential Broker loads it in the token's tenant and derives the
-/// destination host from it; it is required when the scope has an allowed-hosts list. Null for every other target type.
+/// destination host from it (the credential goes only to that approved destination); it is required when any connection revision of the tenant references the scope. Null for every other target type.
 /// </param>
 /// <param name="Properties">
 /// Target-type-specific connection details (e.g. <c>"Host"</c>/<c>"Port"</c> for a TCP-style

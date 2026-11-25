@@ -282,7 +282,7 @@ public static class AgentInvokeTestSupport
 
     /// <summary>Builds a configuration that routes the default chain and two model aliases to the scripted fake provider.</summary>
     /// <param name="brokerBaseAddress">The Credential Broker address (unused by recording-double tests).</param>
-    /// <param name="allowedHost">The one host the Toolkit's outbound allow-list admits.</param>
+    /// <param name="allowedHost">Retired (build-destination-simplification: there is no outbound host list); kept so existing callers compile, and not used.</param>
     /// <param name="allowScriptedToolCalls">Whether the fake provider honours FAKE_TOOL_CALL: directives (tests need true).</param>
     /// <returns>The configuration.</returns>
     public static IConfiguration BuildConfiguration(string brokerBaseAddress, string allowedHost = "api.github.com", bool allowScriptedToolCalls = true)
@@ -295,7 +295,6 @@ public static class AgentInvokeTestSupport
             .AddConfiguration(baseConfiguration)
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["AgentToolkit:AllowedHosts:0"] = allowedHost,
                 ["LlmGateway:FakeProvider:AllowScriptedToolCalls"] = allowScriptedToolCalls ? "true" : "false",
                 ["LlmRouting:ModelAliases:reasoning:0:ProviderId"] = "fake-provider",
                 ["LlmRouting:ModelAliases:reasoning:0:ModelId"] = "fake-reasoning-v1",

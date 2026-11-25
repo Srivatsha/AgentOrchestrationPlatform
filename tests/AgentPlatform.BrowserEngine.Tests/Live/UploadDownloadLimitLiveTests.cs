@@ -199,7 +199,7 @@ public sealed class UploadDownloadLimitLiveTests
         {
             await using var harness = _fixture.NewHarness(o => new BrowserEngineOptions
             {
-                Enabled = o.Enabled, BrowsersPath = o.BrowsersPath, WorkRoot = o.WorkRoot, AllowedPorts = o.AllowedPorts, MaxSessionsPerRunner = o.MaxSessionsPerRunner, MaxSessionsPerTenant = o.MaxSessionsPerTenant,
+                Enabled = o.Enabled, BrowsersPath = o.BrowsersPath, WorkRoot = o.WorkRoot, MaxSessionsPerRunner = o.MaxSessionsPerRunner, MaxSessionsPerTenant = o.MaxSessionsPerTenant,
                 MaxSessionsPerRun = o.MaxSessionsPerRun, OperationTimeoutSeconds = o.OperationTimeoutSeconds, ReaperIntervalSeconds = o.ReaperIntervalSeconds, RendererHeapMegabytes = 128, MinFreeMemoryMegabytes = 0,
             });
             var bomb = await harness.OpenAsync("/memory-bomb");

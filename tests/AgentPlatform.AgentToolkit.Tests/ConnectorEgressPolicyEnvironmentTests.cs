@@ -28,6 +28,29 @@ public sealed class ConnectorEgressPolicyEnvironmentTests
         var policy = ConnectorEgressPolicy.Build(Settings(), environment);
         Assert.Equal(allowed, policy.AllowInsecureHttp);
         Assert.Equal(allowed, BaseUrlPolicy.IsHttpTolerated(environment));
-        Assert.Equal(allowed, policy.AllowedPorts.Contains(80));
+        Assert.Equal(allowed, policy.AllowInsecureHttp);
+    }
+
+    /// <summary>Loopback is allowed only when the environment name is exactly Development (D3); the retired list keys change nothing.</summary>
+    /// <param name="environment">The environment name.</param>
+    /// <param name="development">Whether loopback is allowed.</param>
+    [Theory]
+    [InlineData("Development", true)]
+    [InlineData("development", false)]
+    [InlineData("Test", false)]
+    [InlineData("Production", false)]
+    public void Loopback_IsAllowedOnlyInDevelopment_AndRetiredKeysChangeNothing(string environment, bool development)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AgentToolkit:AllowedHosts:0"] = "api.example.test",
+            ["Connectors:AllowedPorts:0"] = "8443",
+        }).Build();
+
+        var policy = ConnectorEgressPolicy.Build(configuration, environment);
+
+        Assert.Equal(development, policy.IsDevelopment);
+        Assert.Null(BaseUrlRule.Check("https://api.other.test:9443/", policy));
+        Assert.Equal(development ? null : "BASE_URL_PRIVATE_ADDRESS", BaseUrlRule.Check("https://localhost/", policy)?.Code);
     }
 }

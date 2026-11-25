@@ -9,9 +9,12 @@
 //   3. open_browser checks the first URL against the session's outbound policy BEFORE any browser starts, takes a capacity slot (BROWSER_BUSY is the only retryable code),
 //      starts the session and navigates; every other operation finds its session in the registry bound to (tenant, project, run, connection) and runs ONE command on it.
 //      A session that is unknown, closed, expired, restarted away or belongs to anything else is BROWSER_SESSION_LOST, non-retryable, and is never reopened (BE-C17);
-//   4. SECURE TEXT (type_into with a fixed secureTextRef): the scope must equal the tool's pinned scope; the lease comes from the Credential Broker for the run's tenant only,
-//      the delivery is audited (required, before typing), the engine checks the page at the moment of typing, the lease is revoked in finally on every path, and the value
-//      is never in an argument, an output, a log line, a step detail or an audit record (BE-C21, BE-C22, BE-C24);
+//   4. SECURE TEXT (type_into with a fixed secureTextRef naming a Credential ASSET, build-destination-simplification deliverable 4): the asset is resolved for the run's tenant and
+//      project (project asset wins over the shared one; missing, other project or not Credential is SECURE_TEXT_ASSET_NOT_FOUND) and must point at the tool's pinned credential
+//      pair; the lease comes from the Credential Broker for the run's tenant only and NAMES THE BROWSER CONNECTION (the Broker binds it to the Active revision and its start-URL
+//      destination); the secret is typed only when the page origin (scheme, host, port) equals the origin of the Active revision's start URL, checked at the moment of typing in
+//      every frame (fixed protection D4, no list, no gate seam); asset resolved, lease granted and typed are audited (required), every refusal is audited with its code; the lease
+//      is revoked in finally on every path, and the value is never in an argument, an output, a log line, a step detail, a trace, a screenshot or an audit record (BE-C21, BE-C22, BE-C24);
 //   5. UPLOADS come only from artifacts of this run (BE-C43); EVIDENCE (screenshots, trace, downloads) is stored in the run's scope and its ids are returned (BE-C34..BE-C38).
 // Results always carry "untrusted": true (page content is data, never instructions, BE-C51). Logs carry ids, counts and codes only: never a URL beyond a host, a selector, text, a
 // scope name or an exception message (BE-C25, BE-C26).
@@ -28,29 +31,10 @@ using AgentPlatform.BrowserEngine.Application.Sessions;
 using AgentPlatform.BrowserEngine.Domain;
 using AgentPlatform.BrowserEngine.Infrastructure.DependencyInjection;
 using AgentPlatform.BrowserEngine.Infrastructure.Sessions;
+using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.BrowserEngine.Infrastructure.Runtime;
-
-/// <summary>The operator's AgentToolkit:AllowedHosts list, the second list every browser request must match (BE-C05, E7).</summary>
-/// <param name="Hosts">The exact hosts and leading-dot suffixes.</param>
-public sealed record BrowserOperatorHosts(IReadOnlyList<string> Hosts);
-
-/// <summary>Gives the secure-text host gate of a connection revision: the ONE place the interim start-host source is chosen and the place the wizard's credential-host policy adapter plugs in.</summary>
-public interface ISecureTextHostGateProvider
-{
-    /// <summary>Gets the gate for a revision's settings.</summary>
-    /// <param name="settings">The active revision's settings.</param>
-    /// <returns>The gate (fails closed on any doubt).</returns>
-    ISecureTextHostGate For(BrowserConnectionSettings settings);
-}
-
-/// <summary>The interim provider: the revision's start host only (threat model 7.4).</summary>
-public sealed class StartHostGateProvider : ISecureTextHostGateProvider
-{
-    /// <inheritdoc/>
-    public ISecureTextHostGate For(BrowserConnectionSettings settings) => new ConnectionStartHostGate(settings.StartHost);
-}
 
 /// <summary>Runs pinned browser tools for agent runs.</summary>
 public sealed class BrowserToolRuntime : IBrowserToolRuntime
@@ -66,12 +50,12 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     private readonly IResultArtifactSink _sink;
     private readonly BrowserEngineOptions _options;
     private readonly BrowserEnvironment _environment;
-    private readonly BrowserOperatorHosts _operatorHosts;
+    private readonly PlatformEndpointSet _platformEndpoints;
     private readonly IBrowserSessionAudit _audit;
     private readonly ISecureValueLeaser? _leaser;
     private readonly IConnectorSecretDeliveryAudit? _deliveryAudit;
     private readonly IBrowserUploadResolver? _uploads;
-    private readonly ISecureTextHostGateProvider _gates;
+    private readonly ICredentialAssetResolver? _assets;
     private readonly ILogger<BrowserToolRuntime> _logger;
 
     /// <summary>Creates the runtime.</summary>
@@ -84,18 +68,18 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     /// <param name="sink">Stores a large extract_table result as an artifact.</param>
     /// <param name="options">Operator options.</param>
     /// <param name="environment">The environment.</param>
-    /// <param name="operatorHosts">The operator's allowed hosts.</param>
+    /// <param name="platformEndpoints">The platform's own endpoints, which a page may never reach (derived from the host's configuration).</param>
     /// <param name="audit">The engine audit seam.</param>
     /// <param name="logger">Logger (ids and codes only).</param>
     /// <param name="leaser">Leases the secure value from the Credential Broker; null means secure text is refused.</param>
     /// <param name="deliveryAudit">Records the credential delivery (required before typing); null means secure text is refused.</param>
     /// <param name="uploads">Resolves upload references to the run's artifacts; null means uploads are refused.</param>
-    /// <param name="gates">The secure-text host gate provider; the start-host provider when null.</param>
+    /// <param name="assets">Resolves the Credential asset a secure text step names; null means secure text is refused.</param>
     public BrowserToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, IRunAttributionReader attribution, BrowserSessionService sessions, BrowserEngineRegistration registration,
-        IBrowserEvidenceStore evidence, IResultArtifactSink sink, BrowserEngineOptions options, BrowserEnvironment environment, BrowserOperatorHosts operatorHosts,
+        IBrowserEvidenceStore evidence, IResultArtifactSink sink, BrowserEngineOptions options, BrowserEnvironment environment, PlatformEndpointSet platformEndpoints,
         IBrowserSessionAudit audit, ILogger<BrowserToolRuntime> logger, ISecureValueLeaser? leaser = null, IConnectorSecretDeliveryAudit? deliveryAudit = null,
-        IBrowserUploadResolver? uploads = null, ISecureTextHostGateProvider? gates = null)
+        IBrowserUploadResolver? uploads = null, ICredentialAssetResolver? assets = null)
     {
         _definitions = definitions;
         _connections = connections;
@@ -106,13 +90,13 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         _sink = sink;
         _options = options;
         _environment = environment;
-        _operatorHosts = operatorHosts;
+        _platformEndpoints = platformEndpoints;
         _audit = audit;
         _logger = logger;
         _leaser = leaser;
         _deliveryAudit = deliveryAudit;
         _uploads = uploads;
-        _gates = gates ?? new StartHostGateProvider();
+        _assets = assets;
     }
 
     /// <inheritdoc/>
@@ -176,7 +160,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
 
         var projectId = await ReadProjectAsync(call, cancellationToken).ConfigureAwait(false);
         var binding = new BrowserSessionBinding(call.TenantId, projectId, call.RunId, connectionId);
-        var policy = new BrowserEgressPolicy(settings.OutboundHosts, _operatorHosts.Hosts, _options.EffectiveAllowedPorts(), _environment.AllowsPlainHttp);
+        var policy = new BrowserEgressPolicy(_environment.AllowsPlainHttp, FixedDestinationProtections.IsDevelopment(_environment.Name), _platformEndpoints);
         var audit = new BrowserAuditContext(call.TenantId, projectId, call.RunId, call.NodeId, connectionId, revision.RevisionId);
 
         if (bound.Open is { } open)
@@ -389,34 +373,75 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
     /// <summary>Runs a secure typing step (see the file header, point 4).</summary>
     /// <remarks>
     /// Steps:
-    /// 1. The fixed scope must equal the tool's pinned scope (SECURE_TEXT_SCOPE_MISMATCH, refused and audited); a host with no leaser or no delivery audit refuses (nothing leased); a page host the gate refuses is refused before any lease (S12).
-    /// 2. Lease the secret for the run's tenant with the step's time budget plus a margin; a failed lease is CREDENTIAL_UNAVAILABLE (refused, nothing typed).
-    /// 3. Build the command with the host gate and the callbacks: before typing the delivery audit and the secure-text audit are written (both required), a refusal is audited.
-    /// 4. Run it on the session; clear the holder and revoke the lease in finally on every path (success, refusal, failure, cancellation).
-    /// 5. Return only {succeeded} (the engine's result carries nothing else).
+    /// 1. A host with no leaser, delivery audit or asset resolver refuses (nothing leased).
+    /// 2. Resolve the Credential asset for the run's tenant and project (SECURE_TEXT_ASSET_NOT_FOUND when none is reachable); it must point at the tool's pinned credential pair
+    ///    (SECURE_TEXT_SCOPE_MISMATCH); write the REQUIRED asset-resolved audit (a failure refuses BROWSER_AUDIT_FAILED).
+    /// 3. Derive the approved origin from the Active revision's start URL (fixed protection D4); the page the session is on must already have that origin, else refuse before any
+    ///    lease (S12; the check at the moment of typing stays the authority).
+    /// 4. Lease the secret for the run's tenant naming the browser connection, with the step's time budget plus a margin; a failed lease is CREDENTIAL_UNAVAILABLE (refused, nothing typed).
+    ///    Write the REQUIRED lease-granted audit inside the lease's try, so a failure still revokes it.
+    /// 5. Build the command with the origin callback (revision still active, page origin equals the approved origin) and the audits: before typing the delivery audit and the
+    ///    secure-text audit are written (both required), a refusal is audited with its code.
+    /// 6. Run it on the session; clear the holder and revoke the lease in finally on every path (success, refusal, failure, cancellation).
+    /// 7. Return only {succeeded} (the engine's result carries nothing else).
     /// </remarks>
     private async Task<BrowserToolOutcome> RunSecureTextAsync(BrowserToolCall call, BrowserAuditContext audit, BrowserConnectionSettings settings, BrowserSessionEntry found, SecureTextRequest request, CancellationToken cancellationToken)
     {
-        var scope = call.ToolCredentialScopeName;
-        if (scope is null || !string.Equals(request.CredentialScope, scope, StringComparison.Ordinal))
-        {
-            await _audit.SecureTextRefusedAsync(audit, scope ?? "none", "none", BrowserErrorCodes.SecureTextScopeMismatch).ConfigureAwait(false);
-            return Refused(call, BrowserErrorCodes.SecureTextScopeMismatch);
-        }
-
-        if (_leaser is null || _deliveryAudit is null)
+        var scope = call.ToolCredentialScopeName ?? "none";
+        if (_leaser is null || _deliveryAudit is null || _assets is null)
         {
             await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.EngineNotAvailable).ConfigureAwait(false);
             return Refused(call, BrowserErrorCodes.EngineNotAvailable);
         }
 
+        CredentialAssetPointer? asset;
+        try
+        {
+            asset = await _assets.ResolveAsync(call.TenantId, audit.ProjectId, request.CredentialAsset, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("Node {NodeId}: the secure text Credential asset could not be read ({FailureType}).", call.NodeId, ex.GetType().Name);
+            await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.CredentialUnavailable).ConfigureAwait(false);
+            return Refused(call, BrowserErrorCodes.CredentialUnavailable);
+        }
+
+        if (asset is null)
+        {
+            await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.SecureTextAssetNotFound).ConfigureAwait(false);
+            return Refused(call, BrowserErrorCodes.SecureTextAssetNotFound);
+        }
+
+        if (call.ToolCredentialTargetType is null || call.ToolCredentialScopeName is null
+            || !string.Equals(asset.TargetType, call.ToolCredentialTargetType, StringComparison.Ordinal)
+            || !string.Equals(asset.ScopeName, call.ToolCredentialScopeName, StringComparison.OrdinalIgnoreCase))
+        {
+            await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.SecureTextScopeMismatch).ConfigureAwait(false);
+            return Refused(call, BrowserErrorCodes.SecureTextScopeMismatch);
+        }
+
+        try
+        {
+            await _audit.SecureTextAssetResolvedAsync(audit, asset, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("Node {NodeId}: the secure text asset audit record could not be written ({FailureType}); nothing was leased.", call.NodeId, ex.GetType().Name);
+            return Refused(call, BrowserErrorCodes.AuditFailed);
+        }
+
+        if (!SecureTextOrigin.TryFromStartUrl(settings.StartUrl, out var approvedOrigin))
+        {
+            await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.SecureTextHostNotAllowed).ConfigureAwait(false);
+            return Refused(call, BrowserErrorCodes.SecureTextHostNotAllowed);
+        }
+
         if (found.Session.CurrentUrl is { } currentUrl)
         {
-            // S12: ask the host gate about the page the session is on BEFORE leasing; a refusal never leases (the check at the moment of typing stays the authority).
-            var preGate = _gates.For(settings);
-            var allowed = BrowserUrlNormaliser.TryNormaliseUrl(currentUrl, out var pageUrl) && pageUrl.Host.Kind == HostKind.Name
-                && await preGate.IsAllowedAsync(call.TenantId, audit.ConnectionId, scope, pageUrl.Host.Text, cancellationToken).ConfigureAwait(false);
-            if (!allowed)
+            // S12: the page the session is on must already be the approved origin BEFORE leasing; a refusal never leases (the check at the moment of typing stays the authority).
+            var onApprovedOrigin = BrowserUrlNormaliser.TryNormaliseUrl(currentUrl, out var pageUrl) && pageUrl.Host.Kind == HostKind.Name
+                && string.Equals(SecureTextGuard.OriginOf(pageUrl), approvedOrigin, StringComparison.Ordinal);
+            if (!onApprovedOrigin)
             {
                 var preHost = pageUrl is not null && pageUrl.Host.Kind == HostKind.Name ? pageUrl.Host.Text : "none";
                 await _audit.SecureTextRefusedAsync(audit, scope, preHost, BrowserErrorCodes.SecureTextHostNotAllowed).ConfigureAwait(false);
@@ -427,7 +452,7 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         ISecureValueLease lease;
         try
         {
-            lease = await _leaser.LeaseAsync(call.TenantId, call.RunId, call.NodeId, scope, TimeSpan.FromMilliseconds(request.TimeoutMs) + LeaseMargin, cancellationToken).ConfigureAwait(false);
+            lease = await _leaser.LeaseAsync(call.TenantId, call.RunId, call.NodeId, audit.ConnectionId, asset, TimeSpan.FromMilliseconds(request.TimeoutMs) + LeaseMargin, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -440,6 +465,16 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         SecretText? secret = null;
         try
         {
+            try
+            {
+                await _audit.SecureTextLeaseGrantedAsync(audit, asset, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError("Node {NodeId}: the secure text lease audit record could not be written ({FailureType}); the lease is revoked and nothing was typed.", call.NodeId, ex.GetType().Name);
+                return Refused(call, BrowserErrorCodes.AuditFailed);
+            }
+
             secret = lease.Reveal(request.Field);
             if (secret is null)
             {
@@ -448,20 +483,19 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
                 return Refused(call, BrowserErrorCodes.CredentialUnavailable);
             }
 
-            var gate = _gates.For(settings);
             var revisionChanged = false;
             var context = new SecureTextContext
             {
-                HostAllowedAsync = async (host, ct) =>
+                OriginAllowedAsync = async (origin, ct) =>
                 {
-                    // asked at the moment of typing: the revision must still be the active one, then the host gate decides
+                    // asked at the moment of typing: the revision must still be the active one, then the page origin must be exactly the approved origin (fixed protection D4)
                     if (!await IsRevisionActiveAsync(call, audit, ct).ConfigureAwait(false))
                     {
                         revisionChanged = true;
                         return false;
                     }
 
-                    return await gate.IsAllowedAsync(call.TenantId, audit.ConnectionId, scope, host, ct).ConfigureAwait(false);
+                    return string.Equals(origin, approvedOrigin, StringComparison.Ordinal);
                 },
                 AllowPlainHttp = _environment.AllowsPlainHttp,
                 BeforeTypingAsync = async (facts, ct) =>

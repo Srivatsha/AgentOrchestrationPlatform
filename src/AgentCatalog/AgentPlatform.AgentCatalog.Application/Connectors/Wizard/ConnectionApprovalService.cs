@@ -8,9 +8,9 @@
 //     version, with or without a Draft revision: A saves, B saves, A approves is refused), must send If-Match
 //     (the Draft revision's token) and ECHO both hashes of what was shown; under the lock the hashes are recomputed (409 SUBMISSION_STALE on any difference), the validators run
 //     again over the locked content, and only then are the version published and the revision activated, atomically. SQL triggers repeat the contributor and author rules.
-//   * Withdraw (connectors.manage): returns a Pending submission to Draft (it narrows; any manager may).
+//   * Withdraw (connectors.manage): returns a Pending submission to Draft; only the submitter or a tenant Admin may (owner decision SE-D02 (a), 403 MAKER_CHECKER otherwise).
 //   * The read model shows the approver the generated definition (the whole manifest when new, else the diff with methods of added and removed operations), the revision diff, the
-//     credential line "Credential <scope> will be sent to <host:port>: on the allowed list / not on the list / no allowed hosts set (legacy)", the contributors and the two hashes.
+//     credential line "Credential <scope> will be sent to <host:port>: this connection's destination only" (or that another approved connection binds the credential elsewhere), the contributors and the two hashes.
 // Every decision is audited through IConnectionWizardAudit: the Granted record is written FIRST and required (on failure nothing is applied), a refusal is audited Denied with its code,
 // and a change that fails after its Granted record is followed by a best-effort Error record: a crash can over-record, never under-record.
 
@@ -66,7 +66,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <param name="guard">Resolves the caller and checks permissions.</param>
     /// <param name="logger">Audit log (ids only, C17).</param>
     /// <param name="audit">The platform audit seam; null (a host without it) refuses every action that needs a required record.</param>
-    /// <param name="hostPolicy">The allowed-hosts policy for the credential line; null shows "unknown".</param>
+    /// <param name="hostPolicy">The destination binding rule for the credential line; null shows "unknown".</param>
     /// <param name="relationalChecker">The relational details rules (SQL Server connections); null refuses to submit or approve a relational connection (fail closed).</param>
     public ConnectionApprovalService(
         IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
@@ -89,7 +89,9 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <remarks>
     /// Steps:
     /// 1. Require connectors.manage. Read the connection's Draft bundle (tenant filtered; no Draft is a not-found); the definition must be owned (409 DEFINITION_NOT_OWNED).
-    /// 2. Validate the content that would be submitted (manifest and revision) so an invalid Draft cannot even be submitted (400).
+    /// 2. Validate the content that would be submitted (manifest and revision) so an invalid Draft cannot even be submitted (400). One rule is left to approval: a SQL Server Draft whose
+    ///    tables are not chosen yet (DISCOVERY_REQUIRED) may be submitted, because under the binding rule (build-destination-simplification, D1) its login is leased for Test and
+    ///    Discover only after submission; approval still refuses it until a table or view is chosen (and choosing one supersedes this submission).
     /// 3. Compute both hashes, write the REQUIRED Granted audit record, then insert the Pending submission under the connection lock, which re-checks that the locked rows still hash
     ///    the same (409 SUBMISSION_STALE otherwise) and that none is pending (409 SUBMISSION_ALREADY_PENDING). A failure after the audit record writes a best-effort Error record.
     /// </remarks>
@@ -105,7 +107,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         try
         {
-            await ValidateBundleAsync(bundle, cancellationToken).ConfigureAwait(false);
+            await ValidateBundleAsync(bundle, cancellationToken, forApproval: false).ConfigureAwait(false);
         }
         catch (AgentCatalogValidationException)
         {
@@ -210,6 +212,14 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var bundle = await _store.ReadSubmissionBundleAsync(tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var submission = bundle.Submission!;
+        if (userId != submission.SubmittedBy && !await _guard.IsTenantAdministratorAsync(tenantId, userId).ConfigureAwait(false))
+        {
+            // Owner decision SE-D02 (a): another maker must not withdraw a Draft to make their own the earliest claim on a credential.
+            var refusal = new ConnectorMakerCheckerException("Only the person who submitted this connection, or a tenant Admin, can withdraw it.");
+            await DeniedAsync(WizardAuditAction.Withdrawn, CodeOf(refusal), tenantId, bundle.Connection.ConnectionId, cancellationToken, submissionId, submission.RevisionId, submission.DefinitionVersionId).ConfigureAwait(false);
+            throw refusal;
+        }
+
         await AuditAsync(
             new WizardAuditEvent(WizardAuditAction.Withdrawn, WizardAuditOutcome.Granted, null, tenantId, bundle.Connection.ConnectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId),
             required: true, cancellationToken).ConfigureAwait(false);
@@ -264,12 +274,16 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     }
 
     /// <summary>Validates a bundle's manifest and revision content (used at submit and again at approval).</summary>
-    private async Task ValidateBundleAsync(SubmissionBundle bundle, CancellationToken cancellationToken)
+    /// <param name="bundle">The Draft bundle.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="forApproval">False at submission: the SQL Server "tables not chosen yet" rule is left to approval (see SubmitAsync).</param>
+    /// <remarks>Steps: read whether the scope pair is on the platform catalog and which engines are registered; apply <see cref="ValidateBundle"/>.</remarks>
+    private async Task ValidateBundleAsync(SubmissionBundle bundle, CancellationToken cancellationToken, bool forApproval = true)
     {
         var scopeAllowed = bundle.Revision.CredentialScopeName is null || bundle.Revision.CredentialTargetType is null
             || await _connections.IsScopeAllowedAsync(bundle.Revision.CredentialTargetType, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
-        ValidateBundle(bundle, scopeAllowed, registered);
+        ValidateBundle(bundle, scopeAllowed, registered, forApproval);
     }
 
     /// <summary>Validates a bundle's manifest and revision content with the shared validators.</summary>
@@ -277,8 +291,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// Steps:
     /// 1. The manifest in force (the Draft version, else the Published one) must exist (409 DEFINITION_MISSING) and pass the manifest validator (400 MANIFEST_INVALID, masked paths).
     /// 2. The revision content (base URL, parameters, credential scope, cap) is checked against that manifest and the scope list (400 CONNECTION_INVALID).
+    /// 3. A SQL Server Draft with no chosen table or view (the discovery placeholder) is DISCOVERY_REQUIRED at approval only (<paramref name="forApproval"/>).
     /// </remarks>
-    private void ValidateBundle(SubmissionBundle bundle, bool scopeAllowed, RegisteredEngines registered)
+    /// <param name="bundle">The Draft bundle.</param>
+    /// <param name="scopeAllowed">True when the scope pair is on the platform catalog.</param>
+    /// <param name="registered">The engines the Runner registered.</param>
+    /// <param name="forApproval">True at approval (every rule); false at submission (the discovery placeholder is accepted).</param>
+    private void ValidateBundle(SubmissionBundle bundle, bool scopeAllowed, RegisteredEngines registered, bool forApproval = true)
     {
         var manifestVersion = bundle.DraftVersion ?? bundle.PublishedVersion ?? throw new AgentCatalogConflictException("DEFINITION_MISSING", "The connection has no definition version.");
         var result = _validator.Validate(manifestVersion.ManifestJson, registered, manifestVersion.Engine, manifestVersion.Provider);
@@ -324,9 +343,9 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
                 problems.AddRange(_relationalChecker.CheckRecord(bundle.RelationalDetails));
             }
 
-            if (manifestVersion.ManifestJson.Contains("\"" + SqlServerConnectionTypeRegistration.PendingDiscoveryKey + "\"", StringComparison.Ordinal))
+            if (forApproval && CarriesDiscoveryPlaceholder(bundle))
             {
-                problems.Add(new ValidationDetail("DISCOVERY_REQUIRED", "$.operations", "Choose at least one table or view in Discover before submitting."));
+                problems.Add(new ValidationDetail("DISCOVERY_REQUIRED", "$.operations", "Choose at least one table or view in Discover before this connection can be approved."));
             }
         }
 
@@ -349,28 +368,47 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// 1. Hashes of the CURRENT rows; "changed since submitted" when they differ from the submission's or the submission is Superseded.
     /// 2. The generated definition: the whole manifest when there is no Published version, else per-operation added, removed, changed or unchanged with their methods.
     /// 3. The revision diff against the Active revision (every field when there is none).
-    /// 4. The credential line from the allowed-hosts policy, for what an Active revision would do after approval.
+    /// 4. The credential line from the destination binding rule, for what an Active revision would do after approval.
+    /// 5. AwaitingDiscovery when the manifest in force still carries the discovery placeholder (the same test approval applies, so the flag and DISCOVERY_REQUIRED agree);
+    ///    ReadyForApproval only when Pending, unchanged and not awaiting Discover.
     /// </remarks>
     private async Task<SubmissionView> BuildViewAsync(Guid tenantId, SubmissionBundle bundle, CancellationToken cancellationToken)
     {
         var submission = bundle.Submission!;
         var current = HashesOf(bundle);
+        var pending = string.Equals(submission.Status, "Pending", StringComparison.Ordinal);
         var changed = string.Equals(submission.Status, "Superseded", StringComparison.Ordinal)
-            || (string.Equals(submission.Status, "Pending", StringComparison.Ordinal)
-                && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
+            || (pending && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
+        var awaitingDiscovery = pending && CarriesDiscoveryPlaceholder(bundle);
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
         return new SubmissionView(
             submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails),
             await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken, bundle.MailboxDetails).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
-            NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList());
+            NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList(),
+            AwaitingDiscovery: awaitingDiscovery, ReadyForApproval: pending && !changed && !awaitingDiscovery);
+    }
+
+    /// <summary>
+    /// True when the bundle is a relational connection whose manifest in force (Draft, else Published) still carries the discovery placeholder: no table or view chosen yet.
+    /// The one test both the read model's AwaitingDiscovery flag and approval's DISCOVERY_REQUIRED rule use.
+    /// </summary>
+    private static bool CarriesDiscoveryPlaceholder(SubmissionBundle bundle)
+    {
+        var version = bundle.DraftVersion ?? bundle.PublishedVersion;
+        return version is not null
+            && string.Equals(version.Engine, "Relational", StringComparison.Ordinal)
+            && version.ManifestJson.Contains("\"" + SqlServerConnectionTypeRegistration.PendingDiscoveryKey + "\"", StringComparison.Ordinal);
     }
 
     /// <summary>The display name of a person in a bundle, or "Unknown user" when the person is not a member of the tenant.</summary>
     private static string NameOf(SubmissionBundle bundle, Guid userId) =>
         bundle.PersonNames is not null && bundle.PersonNames.TryGetValue(userId, out var name) ? name : "Unknown user";
 
-    /// <summary>The credential line: which host the credential would go to once the revision is Active, and whether the scope's allowed-hosts list permits it.</summary>
-    /// <remarks>Steps: no credential pair is "noCredential"; the host is the relational server, the IMAP server (mailbox; Graph has no customer host to list here), or the base URL's host; the allowed-hosts policy decides the status.</remarks>
+    /// <summary>The credential line: which destination the credential would go to once the revision is Active, and whether another approved connection already binds the same credential elsewhere.</summary>
+    /// <remarks>
+    /// Steps: no credential pair is "noCredential"; the destination is the relational server, the IMAP server (mailbox; Graph is graph.microsoft.com), or the base URL's host; the binding rule decides for the
+    /// Draft (a submitted Draft is "listed" = bound to this destination only; ScopeBoundElsewhere is "notListed" with its own sentence: the credential is already approved for a different destination).
+    /// </remarks>
     private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, RelationalDetailsRecord? relational, CancellationToken cancellationToken, MailboxDetailsRecord? mailbox = null)
     {
         if (revision.CredentialScopeName is null || revision.CredentialTargetType is null)
@@ -381,22 +419,23 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var host = relational is not null
             ? CredentialHostNormalizer.FromServer(relational.Server, relational.Port).Value
             : mailbox is not null
-            ? (mailbox.Server is null ? null : CredentialHostNormalizer.FromServer(mailbox.Server, mailbox.Port).Value)
+            ? (mailbox.Server is null ? CredentialHostNormalizer.FromServer("graph.microsoft.com", 443).Value : CredentialHostNormalizer.FromServer(mailbox.Server, mailbox.Port).Value)
             : Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var uri) ? CredentialHostNormalizer.FromUrl(uri).Value : null;
         if (host is null)
         {
-            return new CredentialLine(revision.CredentialScopeName, null, "notListed", $"Credential {revision.CredentialScopeName} cannot be matched to a valid host.");
+            return new CredentialLine(revision.CredentialScopeName, null, "notListed", $"Credential {revision.CredentialScopeName} cannot be matched to a valid destination.");
         }
 
         var decision = _hostPolicy is null
             ? null
-            : await _hostPolicy.EvaluateAsync(new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, CredentialRevisionState.Active, CredentialHostPurpose.RunCall), cancellationToken).ConfigureAwait(false);
+            : await _hostPolicy.EvaluateAsync(
+                new CredentialHostQuery(tenantId, revision.CredentialTargetType, revision.CredentialScopeName, host, CredentialRevisionState.Draft, CredentialHostPurpose.RunCall, revision.RevisionId), cancellationToken).ConfigureAwait(false);
         var (status, phrase) = decision switch
         {
-            null => ("notListed", "could not be checked against the allowed list"),
-            { Outcome: CredentialHostOutcome.Allow } => ("listed", "on the allowed list"),
-            { Outcome: CredentialHostOutcome.NoListLegacyAllow } => ("noAllowedHosts", "no allowed hosts set (legacy: an Active connection still receives it)"),
-            _ => ("notListed", "not on the allowed list"),
+            null => ("notListed", "the destination could not be checked"),
+            { MayDeliver: true } => ("listed", "this connection's destination only, once you approve it"),
+            { Refusal: CredentialHostRefusal.ScopeBoundElsewhere } => ("notListed", "another approved connection already sends this credential to a different destination; approving this one sends it to each connection's own destination only"),
+            _ => ("notListed", "the destination could not be bound to this connection"),
         };
         return new CredentialLine(revision.CredentialScopeName, host.Display, status, $"Credential {revision.CredentialScopeName} will be sent to {host.Display}: {phrase}.");
     }

@@ -43,7 +43,7 @@ public sealed class MailboxConnectionTypeRegistration : IConnectionTypeRegistrat
             new("name", "Name", "text", true, null, null, "A short name for this mailbox, unique in your tenant."),
             new("description", "Description", "text", false, null, null, "What this mailbox receives (for example supplier invoices)."),
             new("protocol", "Protocol", "select", true, "imap", new[] { "imap", "graph" }, "IMAP over TLS, or Microsoft 365 (Graph; available only when the operator enables it)."),
-            new("server", "IMAP server", "text", false, null, null, "The IMAP server name (IMAP only). The operator must list it, and the credential scope's allowed hosts must include it."),
+            new("server", "IMAP server", "text", false, null, null, "The IMAP server name (IMAP only). The mailbox login is sent only to this server, and only after a second person approves the connection."),
             new("port", "Port", "integer", false, "993", null, "993 for TLS from the first byte; 143 only with STARTTLS."),
             new("security", "Security", "select", false, "implicitTls", new[] { "implicitTls", "startTls" }, "TLS is always required; there is no plaintext option."),
             new("mailboxAddress", "Mailbox address", "text", false, null, null, "Microsoft 365 only: the one mailbox to read (an address, not a secret)."),

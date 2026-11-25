@@ -92,6 +92,10 @@ host permission; trusted within the tenant but never alone: every path that lets
 
 ### 5.1 Allowed hosts per credential scope (D7)
 
+> **Superseded (owner decision 2026-11-20, `build-destination-simplification`, not yet merged: `feat/destination-simplification`).** The per-scope allowed-hosts lists of this
+> section (storage, routes, permission, "no allowed hosts set" state) are retired: nothing reads `security.CredentialScopeAllowedHosts` or `CredentialScopeHostBindings` (the 0053 tables
+> stay, unread), the routes and `credentials.hosts.manage` are removed (migration 0061). The binding rule of section 14 replaces D7. The normaliser of 5.1.2 stays in use.
+
 #### 5.1.1 Storage (migration owned by Data Dev; provisional name `0053_Security_CredentialScopeAllowedHosts.sql`, next free number at finish)
 
 Two tables in schema `security` (credential policy, next to `security.CredentialLeases`); the vault path and the definition hold nothing.
@@ -202,6 +206,10 @@ One normaliser for list entries, URLs (HTTP, browser) and database servers; ever
   list sorts unbound scopes that Active connections use to the top.
 
 ### 5.2 `ICredentialHostPolicy`: the one reusable service
+
+> **Superseded in part (owner decision 2026-11-20, `build-destination-simplification`, not yet merged).** `ICredentialHostPolicy` stays the one reusable service and every consumer listed
+> here still calls it before any lease, but its decision table (listed host, `NoListLegacyAllow`, bound scope with no entries) is replaced by the binding rule of section 14
+> (`CredentialHostRules.Decide` over the revision row, `SqlRevisionBindingReader`). The connect-time host binding (W10: `CredentialBoundHost`, `BoundServer`, `LOGIN_HOST_MISMATCH`) is unchanged.
 
 **New component** `src/CredentialHosts/AgentPlatform.CredentialHosts.{Domain,Application,Infrastructure}`, tests
 `tests/AgentPlatform.CredentialHosts.Tests` (links `tests/Shared/TestDatabase.cs`). Placement keeps the graph literal: consumers' Application
@@ -625,13 +633,13 @@ failed action; denials are still returned.
 
 - R-W1: an approved host can itself be malicious or compromised (the list says where a secret may go, not that the destination is honest).
 - R-W2: wildcards trust every label under the suffix; shown with a warning, approved by a second person.
-- R-W3: a compromised Runner can request a lease for another same-tenant connection with the same scope and a listed host (CC-F15 class).
+- R-W3: a compromised Runner can request a lease for another same-tenant connection with the same scope and a listed host (CC-F15 class). **Superseded 2026-11-20 (section 14):** with no list, a compromised Runner can request a lease for any same-tenant connection that uses the scope, and the Broker issues it only for that connection's approved destination; the class is unchanged (CC-F15).
 - R-W4: unbound HTTP scopes keep the legacy behaviour for Active revisions until an Admin binds them; the warning and the sort order push that. A Relational scope with no list delivers to nobody (WB-F02), so this residual risk does not apply to SQL logins.
 - R-W5: the type skeleton still reveals response structure (key names) of customer APIs to tenant Admins who already hold `connectors.manage`.
 - R-W6: relational leases per call can exhaust a small tenant hourly quota under heavy agent loops (fails closed with `QuotaExceeded`).
 - R-W7: the S2 prefix rule refuses user objects named `sys*` (same as R4).
 - R-W8: the cost guard is an estimate; parameter-sensitive plans can still run long, bounded by R20-R23.
-- R-W9 (WB-F06): S1's fingerprint covers only the Runner's own `ConnectionStrings:*` (and, outside Development, every database on the same instance as one of them). A platform database on another instance that the Runner holds no connection string for (for example a split Broker, Keycloak or audit database) is protected only by the operator list `RelationalEngine:AllowedServers` and `PlatformEndpoints`. An operator list of extra platform databases (for example `RelationalEngine:PlatformConnectionStrings`, vault-served) added to the fingerprint is NOT built; until then operators must keep such servers off `AllowedServers`. Accepted for part B.
+- R-W9 (WB-F06): S1's fingerprint covers only the Runner's own `ConnectionStrings:*` (and, outside Development, every database on the same instance as one of them). A platform database on another instance that the Runner holds no connection string for (for example a split Broker, Keycloak or audit database) is protected only by the operator list `RelationalEngine:AllowedServers` and `PlatformEndpoints`. An operator list of extra platform databases (for example `RelationalEngine:PlatformConnectionStrings`, vault-served) added to the fingerprint is NOT built; until then operators must keep such servers off `AllowedServers`. Accepted for part B. **Amended 2026-11-20 (section 14):** `AllowedServers` is retired; such a database is now protected by `RelationalEngine:PlatformEndpoints` (which can only add protection) and by the second-person approval of any connection that names it.
 
 ## 9. Open questions for the owner (spec level only)
 
@@ -683,7 +691,7 @@ that confirmed WA-F01.
 | Malformed scope names read as Unbound | Accepted | `EvaluateAsync` refuses them (`ScopeInvalid`) for every host decision. The only Unbound path is the no-ConnectionId run lease, where the vault segment rule (`StoreBackedSecretBackend.Segment`) refuses issue, so nothing is delivered. |
 | Draft tools only after approval | Accepted | Stricter than the brief. Project access is checked with `CallerProjectAccess` (same 404) before generation. |
 | Contributors recorded by triggers | Accepted in principle, **incomplete**: see WA-F01. | |
-| Withdraw by any `connectors.manage` | Accepted | It only narrows and is audited (Granted first). |
+| Withdraw only by the submitter or a tenant Admin | Fixed 2026-11-25 (owner decision SE-D02 (a)) | Another maker gets 403 MAKER_CHECKER, audited Denied (`ConnectionApprovalTests.Withdraw_OnlySubmitterOrTenantAdmin`). Still open: Audited (Granted first). Under the destination-binding earliest-claim rule (section 14) it no longer only narrows: on a scope never approved, withdrawing or saving another maker’s earliest Draft makes a later claim the earliest. See section 14, SE-D12. |
 | Private-literal import URL refused as `IMPORT_URL_INVALID` | Accepted | Fixed text with no echo, and the Runner re-checks (connect callback). |
 | Stray Draft definition from the Console file import | Accepted with follow-up | WA-F08. |
 
@@ -998,3 +1006,75 @@ guard is an estimate (R-W8).
 **Verdict: signed off** for `build-connection-wizard` (parts A and B). This model has no blocking finding. WS-F01 is Low hardening, recommended
 before merge. The merge gates outside this review remain: the full AgentRunner suite (done by the Architect), the `AgentTemplate*` tests broken
 by master, migration renumbering against `feat/browser-engine`, and journal resets on databases that ran the earlier 0053-0055 texts.
+
+## 14. Owner decision 2026-11-20: destination binding replaces the allowed-hosts lists (`build-destination-simplification`, not yet merged)
+
+Recorded at the owner's decision; Security Architect decisions D1 to D5 of `build-destination-simplification` (ledger row). Supersedes D7 (section 5.1), the decision table of 5.2, W6, W7,
+the list part of W8, W9, W12 and W15 ("credential only on a listed host"), R-W2, R-W3 (as amended in section 8) and R-W4, and amends R-W9.
+
+**Owner's words:** "it should be a simple platform, easy navigatable and config without compromising security. All these allowed hosts will be part of any enterprise network and does not need
+to enforced on this product"; "I cannot test this".
+
+**Decision.** Network egress control belongs to the enterprise network (firewalls, proxies, network policy). The product enforces no host lists, server lists or port lists. What the lists
+protected, a credential reaching a host nobody approved, is kept by binding: **a credential is delivered only to the destination of the connection revision a second person approved.**
+Changing a connection's destination makes a new revision that needs approval again.
+
+**The binding rule** (`CredentialHostRules.Decide`, pure; `SqlRevisionBindingReader` reads the revision row, its relational or mailbox details, its open submission time, and for the same
+scope whether it was ever approved, its current Active destinations and other revisions' open claims; no cache; any read failure refuses):
+1. The destination must be the revision's own (relational or mailbox server and port, or the base URL's host and port), normalised by `CredentialHostNormalizer`; the target type and scope must
+   be the revision's own pair; an unknown, archived, Superseded or Discarded revision refuses.
+2. An **Active** revision is delivered its credential for its own destination.
+3. A **Draft** (D1) is delivered its credential only while it has an open (Pending) submission (any save supersedes it), only for its own destination, and then by the scope rule below
+   (`ScopeBoundElsewhere` otherwise). A SQL Server Draft may be submitted before a table is chosen, so its login can serve Test and Discover; its approval still requires a chosen table.
+   **Scope rule (Security Architect ruling, revision cycle 2, SE-D09 and SE-D10; replaces cycle 1's merged "bound destinations"):** the reader returns two SEPARATE sets for the tenant and the
+   same (target type, scope), never merged: **Approved**, the destination of each connection's CURRENT Active revision, archived connections included (archiving only stamps ArchivedAt and
+   leaves the Active revision in place); and **Claims**, the destinations and submission times of OTHER revisions' Pending submissions.
+   - If any revision on the pair was EVER approved (Active or Superseded, any connection, archived included), the Draft is delivered only when its destination is in Approved. Claims are
+     ignored entirely. A Superseded revision's destination is NOT matchable: a retired destination (a decommissioned or compromised server) never comes back without a second person.
+   - Otherwise (a fresh scope), take the earliest submission time among all Pending submissions on the pair, the Draft's own included. The Draft is delivered only when every Pending submission
+     at that earliest time names the Draft's destination: the earliest claimant is delivered; a later claim at the SAME destination widens nothing and is delivered; a later claim elsewhere is
+     refused; a tie at the earliest time with different destinations refuses every claimant. A refused claim never makes another claim deliverable.
+   Withdrawn, superseded or discarded claims never count. An unnormalisable destination in either set never matches (fail closed).
+4. A run lease that names no connection (D2) is refused for Relational, mailbox and browser secure text, and for any scope a connection revision of the tenant references; a plain Credential
+   asset scope no connection uses keeps the pre-existing behaviour.
+5. The Runner keeps asserting the socket's actual destination before sending (`CredentialBoundHost`, `BoundServer`, `LOGIN_HOST_MISMATCH`), every page re-decided; no cross-host redirect.
+
+**Fixed protections** (`FixedDestinationProtections`, `PlatformEndpointSet`; in code, no setting, no off switch): never the platform's own endpoints (derived from the host's own
+configuration; the S1 fingerprint at database login); cloud metadata and link-local addresses refused everywhere; loopback and SQL Server named instances only when the host environment is
+exactly Development, from `IHostEnvironment` (D3); private and intranet addresses allowed; IP shorthand and IDNA normalisation, DNS-rebind checks at connect time, read-only logins, redaction and
+audit unchanged. The retired configuration keys are ignored and logged once by name. Revision cycle 1: the platform's own endpoints are also refused by RESOLVED address and port (SE-D05:
+an IP literal or another alias of a platform server; the names are resolved, and the host's interface addresses added for wildcard listen ports, at start-up and every five minutes by
+`PlatformEndpointAddressRefresher`) for HTTP, the browser proxy and the mailbox (SE-D08); IPv4-translated (`::ffff:0:0/96`) and local-use NAT64 (`64:ff9b:1::/48`, every RFC 6052 layout)
+forms are judged as their IPv4 (SE-D06); the environment comes from `IHostEnvironment` only, else Production, never a configuration key (SE-D04). A Browser connection's `outboundHosts`
+setting is deprecated and ignored (SE-D03).
+
+**Audit.** Every delivery and refusal is still written through `IAuditWriter`; the host-policy attribute reads `Bound` or the refusal code. The `credentials.allowed-host.*` types stay
+registered for old records.
+
+**Residual risks (accepted by the owner's decision):**
+- R-D1: outbound reach of a credentialed call is limited by the second person's approval of the destination plus the fixed protections, not by an operator list; an approver who approves a
+  hostile destination sends the credential there (as R-W1).
+- R-D2: unauthenticated outbound reach (reachability probes, sample requests without a credential, import by URL, the browser) is limited only by the fixed protections; reaching internal
+  addresses is allowed by design and is the enterprise network's job to restrict.
+- R-D3: the browser can navigate to private and intranet addresses (only the fixed protections apply); secure text is still typed only on the connection's approved start origin (D4).
+- R-D4: a compromised Runner can request a lease for any same-tenant connection that uses the scope; the Broker issues it only for that connection's approved destination (CC-F15 class, was R-W3).
+- R-D5 (rewritten in revision cycle 2, SE-D01, SE-D02, SE-D09 and SE-D10): a submitted, unapproved Draft can use its credential for Test and Discover only at a CURRENT approved destination of
+  the scope (a connection's Active revision, archived connections included) once the scope was ever approved, or, before its first approval, at the destination of the earliest open claim.
+  Archiving the Active connection does not free the scope (SE-D01; `RealBindingPolicyTests.Draft_AfterActiveConnectionArchived_ScopeBoundElsewhere`,
+  `RealBindingPolicyTests.ArchivedConnection_LastActiveDestination_StillMatchesAndBinds`, `BrokerProbeHostBindingTests.ArchivedActiveConnection_SubmittedDraftElsewhere_DeniedScopeBoundElsewhere`).
+  **SE-D09 closed:** cycle 1 merged earlier Pending claims into the matchable set, so on an approved scope a second Draft at evil was delivered because a first, refused Draft at evil was an
+  earlier claim, and on a fresh scope claim a, claim b (refused), claim b again was delivered. Claims are now ignored once a scope was approved, and on a fresh scope only the earliest claim's
+  destination counts (`RealBindingPolicyTests.ApprovedScope_TwoDraftsAtEvil_BothRefused`, `FreshScope_ThirdClaimAtRefusedSecondsDestination_Refused`,
+  `FreshScope_TieAtEarliestTime_DifferentDestinations_BothRefused`; `BrokerProbeHostBindingTests.ApprovedScope_TwoSubmittedDraftsAtEvil_BothDeniedScopeBoundElsewhere`).
+  **SE-D10 closed:** only current approved destinations match; a Superseded revision's destination is refused (`RealBindingPolicyTests.Draft_AtSupersededDestination_Refused_AtCurrentActiveAllowed`).
+  The submission is visible to approvers and audited, and the Draft cannot run workflows.
+- **Owner decision SE-D02 (2026-11-25): option (a)**, withdraw limited to the submitter or a tenant Admin (done). **Still open (follow-up SE-D14):** another maker can still SAVE the earliest Draft, which supersedes its submission (0054 trigger) and frees the claim; the save paths need the same submitter-or-Admin rule while a submission is Pending. Original exposure: before a scope's FIRST approval, the maker of the earliest submitted Draft on it can test the scope's credential at that Draft's own
+  destination (their own host), without a second person. The exposure needs `connectors.manage` and a vault secret already stored under a scope no connection has had approved; it is audited
+  (`broker.probe.granted` with revisionState Draft and hostPolicy Bound) and visible to approvers. Closing it means refusing every credential to a Draft until its first approval (a scope could
+  then never be tested before approval), or requiring the scope's secret to be stored after the first approval. The owner decides; until then the earliest-claim rule stands.
+  **SE-D12 (Security Engineer, cycle 2 re-review):** in practice "the maker of the earliest submitted Draft" means ANY `connectors.manage` holder: withdraw (`POST /api/v1/connections/submissions/{id}/withdraw`) and saving a Draft are open to every `connectors.manage` holder, so a maker can withdraw or supersede the earliest claim and make their own claim the earliest. Both steps are audited (`submission-withdrawn`, then `broker.probe.granted` Draft/Bound) and it works only before the scope’s first approval. Options for the owner: limit withdraw to the submitter or a tenant Admin, or refuse every credential to a Draft until the first approval. SE-D13 (low, follow-up): a Pending claim on an archived connection stays earliest and blocks other Drafts on a fresh scope (fail closed) until withdrawn.
+- **Follow-ups deferred by the Security Architect (revision cycles 1 and 2):** SE-D07 (supersede triggers on the details tables), revoking writes on migration 0053's deprecated tables, and a
+  first-refresh signal for `PlatformEndpointAddressRefresher` (an engine connecting before the first resolution completes sees only the literal endpoints). All are recorded in
+  `docs/platform-status.md`.
+- SE-D11 closed (revision cycle 2): `PlatformEndpointSet.IsPlatformAddress` compares every IPv4 candidate an IPv6 form may carry (`FixedDestinationProtections.UnwrapAll`: NAT64, local-use
+  NAT64, IPv4-compatible, 6to4), so `[64:ff9b::a00:5]:5000` matches a platform endpoint at 10.0.0.5:5000 (`FixedProtectionsTests.PlatformAddresses_EmbeddedIpv4Forms`).

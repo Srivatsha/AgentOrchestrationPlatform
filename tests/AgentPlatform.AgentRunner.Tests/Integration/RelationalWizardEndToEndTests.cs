@@ -14,6 +14,8 @@
 // tool.run node (a published tool pinned to the generated definition and the connection) and reads a lab view that returns SUSER_NAME(), proving the read executed as the vault login; the password
 // marker is searched for in every content column of the task hub's History and Payloads tables and in the Broker process output.
 // The test is [LAB]: it FAILS when AGENTPLATFORM_REQUIRE_LIVE=1 and the lab cannot be built, and is skipped with a clear reason otherwise.
+// QA-D07 (build-destination-simplification): a second test, with NO lab database, proves the negative: a submitted Draft on a scope an Active connection binds to another server gets no login
+// (no lease, LOGIN_REFUSED, audited ScopeBoundElsewhere).
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -42,6 +44,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.AgentRunner.Tests.Integration;
 
@@ -95,11 +98,11 @@ public sealed class RelationalWizardEndToEndTests
         var connections = new SqlConnectionStore(TestDatabase.ConnectionString());
         var engines = new Engines();
         EngineManifestValidator validator = new ConnectorManifestValidator();
-        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost" } }, "Development");
+        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Development");
         var checker = new RelationalDetailsChecker(policy);
         var jobs = new SqlRelationalJobStore(TestDatabase.ConnectionString());
         var types = new ConnectionTypeCatalog(new IConnectionTypeRegistration[] { new RestConnectionTypeRegistration(), new SqlServerConnectionTypeRegistration() });
-        var baseUrl = new BaseUrlPolicy(false, new HashSet<int> { 443 }, _ => true);
+        var baseUrl = new BaseUrlPolicy(false, true, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
         var audit = new Audit();
         return new Caller(
             new ConnectionWizardService(new SqlConnectionWizardStore(TestDatabase.ConnectionString()), connections, engines, validator, types, baseUrl, guard, NullLogger<ConnectionWizardService>.Instance, checker, jobs),
@@ -284,11 +287,12 @@ public sealed class RelationalWizardEndToEndTests
             var logs = new CollectingLoggerProvider();
             var configuration = new ConfigurationBuilder()
                 .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "localhost"))
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["RelationalEngine:AllowedServers:0"] = "localhost", ["environment"] = "Development", ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["Audit:ChainLockTimeoutMs"] = "25000" })
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["Audit:ChainLockTimeoutMs"] = "25000" }) // no server list (owner decision 2026-11-20)
                 .Build();
             var services = new ServiceCollection();
             services.AddLogging(builder => builder.AddProvider(logs));
             services.AddSingleton<IConfiguration>(configuration);
+            services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
             services.AddAgentRunnerInfrastructureCore(configuration, "Development");
             services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
             services.AddRunnerAuditing();
@@ -300,17 +304,12 @@ public sealed class RelationalWizardEndToEndTests
             var worker = provider.GetRequiredService<RelationalJobWorker>();
             await provider.GetRequiredService<AgentPlatform.AgentRunner.Infrastructure.Orchestration.ConnectorCatalogRegistrationHostedService>().StartAsync(default); // as the Worker host does: the Runner writes its connector catalog rows
 
-            // The Draft test needs the scope's allowed-hosts list (an Admin adds the server and a SECOND Admin approves it; here the database owner plays both, as the Broker host-binding tests do).
-            var entry = Guid.NewGuid();
-            await DefinitionRig.ExecAsync(
-                "INSERT INTO security.CredentialScopeAllowedHosts (EntryId, TenantId, TargetType, ScopeName, HostPattern, Port, IsWildcard, Status, AddedBy) VALUES (@E, @T, N'Relational', N'db-read', N'localhost', 1433, 0, N'Pending', @A);",
-                ("@E", entry), ("@T", world.TenantId), ("@A", world.Author.UserId));
-            await DefinitionRig.ExecAsync("UPDATE security.CredentialScopeAllowedHosts SET Status = N'Active', ApprovedBy = @B, ApprovedAt = SYSUTCDATETIME() WHERE EntryId = @E;", ("@E", entry), ("@B", world.Approver.UserId));
-
-            // 1. Create the connection in the wizard (details only: the Draft is what Test needs).
+            // 1. Create the connection in the wizard (details only: the Draft is what Test needs), and SUBMIT it for approval: under the binding rule (D1) a Draft's login is leased only
+            //    after submission, only for its own server and port. No list entry, no setting, no script (the owner's definition of done).
             var details = new RelationalDetailsInput("localhost\\SRI", 1433, LabDatabase, "Optional", true, true, null, null);
             var saved = await maker.Wizard.SaveDraftAsync(
                 new WizardSaveRequest(null, "sql-server", "wiz-lab-" + Guid.NewGuid().ToString("N")[..8], "Lab ERP", string.Empty, "Relational", "db-read", null, null, null, null, null, details, null), default);
+            await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
 
             // 2. TEST: a run-less probe lease of the job, the read-only login, no write warning, the lease revoked when the job ends.
             var testJob = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
@@ -431,5 +430,73 @@ public sealed class RelationalWizardEndToEndTests
 
         Assert.Equal("0", await ScalarTextAsync("master", $"SELECT COUNT(*) FROM sys.databases WHERE name = N'{LabDatabase}';"));
         Assert.Equal("0", await ScalarTextAsync("master", $"SELECT COUNT(*) FROM sys.server_principals WHERE name = N'{LabReader}';"));
+    }
+
+    /// <summary>
+    /// QA-D07 (binding rule D1, SE-D01): the credential scope db-read is bound by an ACTIVE connection to sql-a.corp.example.test:1433. A maker creates a NEW connection on the same scope pointed at
+    /// a second server (localhost\SRI:1433) in the wizard and SUBMITS it. Its Test job is refused before any login: no lease row exists for the job, the job ends LOGIN_REFUSED, and the refusal is
+    /// audited (runner.database.login-delivered, reason ScopeBoundElsewhere). No database is created and the second server never receives the login (none is leased).
+    /// </summary>
+    [Fact]
+    public async Task DraftOnBoundScope_AtASecondServer_TestJobRefused_NoLogin_Audited()
+    {
+        var world = await AgentInvokeTestSupport.CreateWorldAsync();
+        var maker = CallerFor(world.TenantId, world.Author.UserId, "agents.view", "connectors.manage");
+        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Relational", "db-read", JsonSerializer.Serialize(new { username = "never_used_login", password = "Never!" + Guid.NewGuid().ToString("N") }));
+
+        // The scope's approved destination: an Active relational connection at sql-a (seeded through the real constraints; activated by the second person).
+        var definitionId = Guid.NewGuid();
+        var boundConnection = Guid.NewGuid();
+        var boundRevision = Guid.NewGuid();
+        await DefinitionRig.ExecAsync(
+            "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'Relational', N'SqlServer', N'Bound', N'database', @U);",
+            ("@D", definitionId), ("@T", world.TenantId), ("@K", "b" + definitionId.ToString("N")[..12]), ("@U", world.Author.UserId));
+        await DefinitionRig.ExecAsync(
+            "INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
+            ("@C", boundConnection), ("@T", world.TenantId), ("@D", definitionId), ("@N", "bound-" + boundConnection.ToString("N")[..8]), ("@U", world.Author.UserId));
+        await DefinitionRig.ExecAsync(
+            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, MaxRecordsPerCall, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'relational:details', N'Relational', N'db-read', 1000, @U);",
+            ("@R", boundRevision), ("@C", boundConnection), ("@T", world.TenantId), ("@U", world.Author.UserId));
+        await DefinitionRig.ExecAsync(
+            "INSERT INTO connectors.RelationalConnectionDetails (TenantId, ConnectionId, RevisionId, ServerName, Port, DatabaseName, EncryptMode) VALUES (@T, @C, @R, N'sql-a.corp.example.test', 1433, N'Erp', N'Mandatory');",
+            ("@T", world.TenantId), ("@C", boundConnection), ("@R", boundRevision));
+        await DefinitionRig.ExecAsync(
+            "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @A, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R; UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;",
+            ("@A", world.Approver.UserId), ("@R", boundRevision), ("@C", boundConnection));
+
+        var configuration = new ConfigurationBuilder()
+            .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "localhost"))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["Audit:ChainLockTimeoutMs"] = "25000" })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
+        services.AddAgentRunnerInfrastructureCore(configuration, "Development");
+        services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
+        services.AddRunnerAuditing();
+        services.AddSingleton<AgentPlatform.RelationalEngine.Application.Discovery.IRelationalJobResultStore>(new AgentPlatform.RelationalEngine.SqlServer.Platform.SqlRelationalJobResultStore(TestDatabase.ConnectionString(), world.TenantId));
+        services.AddAgentRunnerWorkerHost(); // the test runs the relational job worker by hand and never starts the hosted loops
+        await using var provider = services.BuildServiceProvider();
+        var worker = provider.GetRequiredService<RelationalJobWorker>();
+
+        // The maker's new connection on the bound scope, pointed at a second server, submitted for approval (so only the binding rule can refuse it).
+        var details = new RelationalDetailsInput("localhost\\SRI", 1433, "Erp", "Optional", true, true, null, null);
+        var saved = await maker.Wizard.SaveDraftAsync(
+            new WizardSaveRequest(null, "sql-server", "wiz-bound-" + Guid.NewGuid().ToString("N")[..8], "Second server", string.Empty, "Relational", "db-read", null, null, null, null, null, details, null), default);
+        await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+
+        var testJob = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
+        while (await worker.RunOnceAsync(default) > 0)
+        {
+        }
+
+        var tested = await maker.Relational.GetJobAsync(saved.ConnectionId, testJob.JobId, default);
+        Assert.Equal(RelationalErrorCodes.LoginRefused, tested.OutcomeCode);
+        Assert.DoesNotContain(await LeaseRowsAsync(Guid.NewGuid(), Guid.NewGuid(), testJob.JobId, testJob.JobId), l => l.JobId == testJob.JobId);
+        var audit = Slurp("SELECT EventType, Outcome, ScopeName, Attributes, ReasonCode, TargetType FROM audit.AuditEvents WHERE JSON_VALUE(Attributes, '$.relationalJobId') = CONVERT(nvarchar(36), @j)", Array.Empty<string>(), null, testJob.JobId);
+        Assert.Contains("runner.database.login-delivered|", audit, StringComparison.Ordinal);
+        Assert.Contains("ScopeBoundElsewhere", audit, StringComparison.Ordinal);
+        Assert.DoesNotContain("broker.probe.granted", audit, StringComparison.Ordinal);
     }
 }

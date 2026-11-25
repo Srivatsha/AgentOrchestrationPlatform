@@ -275,7 +275,7 @@ public sealed class HttpDefinitionEngine : IHttpDefinitionEngine
         var uri = new Uri(url);
         await _policy.ValidateUrlAsync(uri, token).ConfigureAwait(false);
 
-        // build-connection-wizard W10: with a credential attached, the allowed-hosts decision is made again for THIS page's destination (every page, C33) before any slot, socket or
+        // build-connection-wizard W10: with a credential attached, the binding decision (the approved connection's own destination only) is made again for THIS page's destination (every page, C33) before any slot, socket or
         // header; the host it names is bound to the message so the connect callback can assert it. No guard with a credential still binds to the URL's own host, and an
         // un-normalisable destination is refused: a credential is never sent without a bound host.
         CredentialHost? boundHost = null;

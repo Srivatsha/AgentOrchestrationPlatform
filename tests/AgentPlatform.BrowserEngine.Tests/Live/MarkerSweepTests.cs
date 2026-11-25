@@ -193,12 +193,13 @@ public sealed class MarkerSweepTests
         h.Catalog.TargetType = "Browser";
         h.Catalog.Scope = Scope;
         h.Catalog.Parameters = "{\"outboundHosts\":[\"allowed.test\",\"other.test\"],\"screenshotOnFailure\":true,\"screenshotPerStep\":true,\"trace\":true}";
+        h.Assets.Add(h.Catalog.TenantId, Guid.Empty, "Portal login", "Browser", Scope); // the Credential asset the secure step names (deliverable 4)
 
         var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<DefinitionToolRuntime>.Instance, browser: h.Runtime);
         var definitions = new[]
         {
             Tool(h.Catalog, "open_browser"),
-            Tool(h.Catalog, "type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}"),
+            Tool(h.Catalog, "type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\",\"field\":\"password\"}}"),
             Tool(h.Catalog, "get_attribute"),
             Tool(h.Catalog, "take_screenshot"),
             Tool(h.Catalog, "click"),

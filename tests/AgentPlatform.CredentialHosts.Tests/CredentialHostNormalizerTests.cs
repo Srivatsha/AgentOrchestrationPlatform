@@ -1,7 +1,7 @@
 // File: CredentialHostNormalizerTests.cs
-// Control W1 (threat model connection-wizard.md 5.1.2): one normaliser for list entries, URLs and database servers. Canonical forms are compared ordinally afterwards, so
-// these tests pin every trick the threat model names: case, trailing dot, U-label vs A-label, IPv4 shorthand, IPv4-mapped IPv6, zone ids, default vs explicit port,
-// userinfo, whitespace and invalid IDNA. A refusal is a stable reason code and never echoes the input.
+// Control W1 (threat model connection-wizard.md 5.1.2, kept by the owner decision of 2026-11-20): one normaliser for URLs and database or mailbox servers. Canonical forms are compared
+// ordinally afterwards by the binding rule, so these tests pin every trick the threat model names: case, trailing dot, U-label vs A-label, IPv4 shorthand, IPv4-mapped IPv6, zone ids,
+// default vs explicit port, userinfo, whitespace and invalid IDNA. A refusal is a stable reason code and never echoes the input. (List entries and wildcards no longer exist.)
 
 using AgentPlatform.CredentialHosts.Domain;
 using Xunit;
@@ -11,41 +11,27 @@ namespace AgentPlatform.CredentialHosts.Tests;
 /// <summary>W1: host normalisation.</summary>
 public sealed class CredentialHostNormalizerTests
 {
-    /// <summary>Entries and URLs reduce to one canonical (name, port) form.</summary>
-    /// <param name="input">The raw text (entry form unless it starts with http).</param>
+    /// <summary>URLs and servers reduce to one canonical (name, port) form.</summary>
+    /// <param name="input">The raw text (a URL when it starts with http, else a server).</param>
+    /// <param name="port">The server port (ignored for a URL).</param>
     /// <param name="expectedName">The canonical name.</param>
     /// <param name="expectedPort">The canonical port.</param>
     [Theory]
-    [InlineData("Example.COM.", "example.com", 443)]
-    [InlineData("example.com", "example.com", 443)]
-    [InlineData("example.com:443", "example.com", 443)]
-    [InlineData("example.com:8443", "example.com", 8443)]
-    [InlineData("bücher.example", "xn--bcher-kva.example", 443)]
-    [InlineData("BÜCHER.example:9443", "xn--bcher-kva.example", 9443)]
-    [InlineData("203.0.113.5", "203.0.113.5", 443)]
-    [InlineData("[::FFFF:203.0.113.5]:8443", "203.0.113.5", 8443)]
-    [InlineData("[2001:DB8::1]:443", "2001:db8::1", 443)]
-    [InlineData("https://[::FFFF:203.0.113.5]/", "203.0.113.5", 443)]
-    [InlineData("https://API.Example.com/x", "api.example.com", 443)]
-    [InlineData("http://api.example.com/x", "api.example.com", 80)]
-    [InlineData("https://api.example.com:8443/x", "api.example.com", 8443)]
-    public void CanonicalForms(string input, string expectedName, int expectedPort)
+    [InlineData("Example.COM.", 443, "example.com", 443)]
+    [InlineData("example.com", 8443, "example.com", 8443)]
+    [InlineData("bücher.example", 443, "xn--bcher-kva.example", 443)]
+    [InlineData("BÜCHER.example", 9443, "xn--bcher-kva.example", 9443)]
+    [InlineData("203.0.113.5", 443, "203.0.113.5", 443)]
+    [InlineData("https://[::FFFF:203.0.113.5]/", 0, "203.0.113.5", 443)]
+    [InlineData("https://API.Example.com/x", 0, "api.example.com", 443)]
+    [InlineData("http://api.example.com/x", 0, "api.example.com", 80)]
+    [InlineData("https://api.example.com:8443/x", 0, "api.example.com", 8443)]
+    [InlineData("https://intranet-api/x", 0, "intranet-api", 443)]
+    public void CanonicalForms(string input, int port, string expectedName, int expectedPort)
     {
-        CredentialHost? host;
-        if (input.StartsWith("http", StringComparison.Ordinal))
-        {
-            host = CredentialHostNormalizer.FromUrl(new Uri(input)).Value;
-        }
-        else
-        {
-            var pattern = CredentialHostNormalizer.FromEntry(input, null, "HttpApi").Value;
-            Assert.NotNull(pattern);
-            Assert.False(pattern!.IsWildcard);
-            Assert.Equal(expectedName, pattern.Name);
-            Assert.Equal(expectedPort, pattern.Port);
-            return;
-        }
-
+        var host = input.StartsWith("http", StringComparison.Ordinal)
+            ? CredentialHostNormalizer.FromUrl(new Uri(input)).Value
+            : CredentialHostNormalizer.FromServer(input, port).Value;
         Assert.NotNull(host);
         Assert.Equal(expectedName, host!.Name);
         Assert.Equal(expectedPort, host.Port);
@@ -60,7 +46,7 @@ public sealed class CredentialHostNormalizerTests
         Assert.True(host.IsIpLiteral);
     }
 
-    /// <summary>Server forms: a Development host\instance keeps its host part; IP literals stay literals.</summary>
+    /// <summary>Server forms: a host\instance keeps its host part; IP literals stay literals; single-label intranet names are accepted.</summary>
     [Fact]
     public void ServerForms()
     {
@@ -68,6 +54,7 @@ public sealed class CredentialHostNormalizerTests
         Assert.Equal(1433, CredentialHostNormalizer.FromServer("sqlhost", 1433).Value!.Port);
         Assert.True(CredentialHostNormalizer.FromServer("10.1.2.3", 1433).Value!.IsIpLiteral);
         Assert.Equal("db.example.com", CredentialHostNormalizer.FromServer("DB.Example.com.", 14330).Value!.Name);
+        Assert.Equal("localhost", CredentialHostNormalizer.FromServer("localhost\\SRI", 1433).Value!.Name);
     }
 
     /// <summary>Every refusal has a stable code; the input is never echoed.</summary>
@@ -98,16 +85,13 @@ public sealed class CredentialHostNormalizerTests
         Assert.Equal(expectedCode, result.ReasonCode);
     }
 
-    /// <summary>A 64-character label, over-long names and invalid IDNA are refused by every entry point.</summary>
+    /// <summary>A 64-character label and over-long names are refused.</summary>
     [Fact]
-    public void Refusals_LongLabelOverlongHostAndInvalidIdna()
+    public void Refusals_LongLabelAndOverlongHost()
     {
-        var longLabel = new string('a', 64) + ".example.com";
-        Assert.False(CredentialHostNormalizer.FromEntry(longLabel, null, "HttpApi").IsOk);
-        Assert.False(CredentialHostNormalizer.FromServer(longLabel, 1433).IsOk);
-        Assert.Equal(CredentialHostNormalizer.HostInvalid, CredentialHostNormalizer.FromEntry(new string('a', 254), null, "HttpApi").ReasonCode);
-        Assert.Equal(CredentialHostNormalizer.HostIdnaFailed, CredentialHostNormalizer.FromEntry("-x.example.com", null, "HttpApi").ReasonCode);
-        Assert.False(CredentialHostNormalizer.FromEntry("a..b.example.com", null, "HttpApi").IsOk);
+        Assert.False(CredentialHostNormalizer.FromServer(new string('a', 64) + ".example.com", 1433).IsOk);
+        Assert.Equal(CredentialHostNormalizer.HostInvalid, CredentialHostNormalizer.FromServer(new string('a', 254), 1433).ReasonCode);
+        Assert.False(CredentialHostNormalizer.FromServer("a..b.example.com", 1433).IsOk);
     }
 
     /// <summary>URLs with user information or the wrong scheme are refused; a relative or null URI is refused.</summary>
@@ -120,26 +104,23 @@ public sealed class CredentialHostNormalizerTests
         Assert.False(CredentialHostNormalizer.FromUrl(null).IsOk);
     }
 
-    /// <summary>Ports: 0 and 65536 are refused, as are non-numeric ports and a port that disagrees with the one in the text.</summary>
+    /// <summary>Ports 0 and 65536 are refused.</summary>
     [Fact]
     public void PortRefusals()
     {
-        Assert.Equal(CredentialHostNormalizer.PortInvalid, CredentialHostNormalizer.FromEntry("example.com:0", null, "HttpApi").ReasonCode);
-        Assert.Equal(CredentialHostNormalizer.PortInvalid, CredentialHostNormalizer.FromEntry("example.com:65536", null, "HttpApi").ReasonCode);
-        Assert.Equal(CredentialHostNormalizer.PortInvalid, CredentialHostNormalizer.FromEntry("example.com:80x", null, "HttpApi").ReasonCode);
-        Assert.Equal(CredentialHostNormalizer.PortInvalid, CredentialHostNormalizer.FromEntry("example.com:8443", 9443, "HttpApi").ReasonCode);
         Assert.Equal(CredentialHostNormalizer.PortInvalid, CredentialHostNormalizer.FromServer("example.com", 0).ReasonCode);
-        Assert.Equal(8443, CredentialHostNormalizer.FromEntry("example.com:8443", 8443, "HttpApi").Value!.Port);
+        Assert.Equal(CredentialHostNormalizer.PortInvalid, CredentialHostNormalizer.FromServer("example.com", 65536).ReasonCode);
     }
 
-    /// <summary>The default port depends on the target type: 443 for HttpApi and Browser, 1433 for Relational; an unknown type is refused.</summary>
+    /// <summary>The default port depends on the target type; an unknown type has none.</summary>
     [Fact]
     public void DefaultPortsByTargetType()
     {
-        Assert.Equal(443, CredentialHostNormalizer.FromEntry("example.com", null, "HttpApi").Value!.Port);
-        Assert.Equal(443, CredentialHostNormalizer.FromEntry("example.com", null, "Browser").Value!.Port);
-        Assert.Equal(1433, CredentialHostNormalizer.FromEntry("sqlhost.example.com", null, "Relational").Value!.Port);
-        Assert.False(CredentialHostNormalizer.FromEntry("example.com", null, "Mainframe").IsOk);
+        Assert.Equal(443, CredentialHostNormalizer.DefaultPort("HttpApi"));
+        Assert.Equal(443, CredentialHostNormalizer.DefaultPort("Browser"));
+        Assert.Equal(1433, CredentialHostNormalizer.DefaultPort("Relational"));
+        Assert.Equal(993, CredentialHostNormalizer.DefaultPort("Mailbox"));
+        Assert.Null(CredentialHostNormalizer.DefaultPort("Mainframe"));
     }
 
     /// <summary>No refusal echoes the submitted text: the result carries only a fixed code.</summary>
@@ -147,8 +128,22 @@ public sealed class CredentialHostNormalizerTests
     public void Refusal_NeverEchoesTheInput()
     {
         const string marker = "SECRET-LOOKING-INPUT@host";
-        var result = CredentialHostNormalizer.FromEntry(marker, null, "HttpApi");
+        var result = CredentialHostNormalizer.FromServer(marker, 443);
         Assert.False(result.IsOk);
         Assert.DoesNotContain("SECRET", result.ReasonCode!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The Domain's copy of the scope-name shape equals the catalog's rule (they must never drift).</summary>
+    [Theory]
+    [InlineData("db-read", true)]
+    [InlineData("a", true)]
+    [InlineData("-a", false)]
+    [InlineData("a-", false)]
+    [InlineData("a_b", false)]
+    [InlineData("", false)]
+    public void ScopeNameShape_MatchesTheCatalogRule(string name, bool valid)
+    {
+        Assert.Equal(valid, CredentialHostRules.IsValidScopeName(name));
+        Assert.Equal(AgentPlatform.AgentCatalog.Domain.Rules.CredentialScopeNameRule.IsValid(name), CredentialHostRules.IsValidScopeName(name));
     }
 }

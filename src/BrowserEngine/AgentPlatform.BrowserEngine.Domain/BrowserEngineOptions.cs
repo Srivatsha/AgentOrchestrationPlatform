@@ -1,7 +1,9 @@
 // File: BrowserEngineOptions.cs
 // Operator configuration of the Browser engine (configuration section "BrowserEngine"; threat model BE-C40, BE-C42, BE-C44, BE-C45, BE-C46). Configuration can
-// choose only: where the browsers and work folders are, headed mode (Development only), the browser kinds, timeouts and limits, and the proxy port allow-list.
+// choose only: where the browsers and work folders are, headed mode (Development only), the browser kinds, timeouts and limits.
 // It can NEVER choose a launch argument, a context option, a channel or a proxy bypass: those are constants in code. Every limit can only LOWER a platform maximum.
+// Owner decision 2026-11-20 (build-destination-simplification): the port allow-list BrowserEngine:AllowedPorts is RETIRED; a host that still carries it logs once that it is no longer
+// used and it changes nothing. Navigation keeps only the fixed protections (BrowserEgressPolicy); network egress is the enterprise network's job.
 
 namespace AgentPlatform.BrowserEngine.Domain;
 
@@ -10,6 +12,9 @@ public sealed class BrowserEngineOptions
 {
     /// <summary>The configuration section name.</summary>
     public const string SectionName = "BrowserEngine";
+
+    /// <summary>Configuration keys that are no longer used (logged once when present; never read).</summary>
+    public static readonly string[] RetiredKeys = { "BrowserEngine:AllowedPorts" };
 
     /// <summary>Whether this Runner offers the Browser engine at all. Default FALSE (deny by default): a real browser on the network is a heavy, security-sensitive capability, so an operator turns it on in the Runner's configuration; a Runner that is not enabled never reports the connector type, so the catalog never marks a browser operation Available because of it.</summary>
     public bool Enabled { get; init; }
@@ -28,9 +33,6 @@ public sealed class BrowserEngineOptions
 
     /// <summary>An upstream proxy. Not supported (R5, E6): when this is set the engine is not registered.</summary>
     public string? UpstreamProxy { get; init; }
-
-    /// <summary>The destination ports a page may reach. Default 443; 80 only helps with plain http, which is Development and Test only (BE-C05).</summary>
-    public IReadOnlyList<int> AllowedPorts { get; init; } = new[] { 443 };
 
     /// <summary>Concurrent sessions per Runner (BE-C44), at most the default.</summary>
     public int MaxSessionsPerRunner { get; init; } = BrowserLimits.DefaultSessionsPerRunner;
@@ -100,14 +102,6 @@ public sealed class BrowserEngineOptions
     /// <summary>The effective pages per session (1 to the default).</summary>
     /// <returns>The clamped value.</returns>
     public int EffectivePagesPerSession() => Clamp(MaxPagesPerSession, 1, BrowserLimits.DefaultPagesPerSession);
-
-    /// <summary>The allowed destination ports with duplicates and out-of-range values removed; empty falls back to 443 only.</summary>
-    /// <returns>The ports.</returns>
-    public IReadOnlyList<int> EffectiveAllowedPorts()
-    {
-        var ports = AllowedPorts.Where(p => p is >= 1 and <= 65535).Distinct().ToArray();
-        return ports.Length == 0 ? new[] { 443 } : ports;
-    }
 
     /// <summary>Limits a value to the inclusive range min..max.</summary>
     private static int Clamp(int value, int min, int max) => Math.Min(Math.Max(value, min), max);

@@ -175,7 +175,10 @@ public sealed class ConnectorOperationsCatalogTests
         Assert.True(props.TryGetProperty("text", out _));
         var secure = props.GetProperty("secureTextRef");
         Assert.Equal("object", secure.GetProperty("type").GetString());
-        Assert.True(secure.GetProperty("properties").TryGetProperty("credentialScope", out _));
+        // The row is the 0044 seed (credentialScope) until a Runner registers the embedded manifest, which names a Credential asset (credentialAsset, build-destination-simplification
+        // deliverable 4); either way it is a fixed reference object, never a value.
+        var referenceProperties = secure.GetProperty("properties");
+        Assert.True(referenceProperties.TryGetProperty("credentialAsset", out _) || referenceProperties.TryGetProperty("credentialScope", out _));
         Assert.Equal(2, doc.RootElement.GetProperty("oneOf").GetArrayLength());
         Assert.DoesNotContain(doc.RootElement.GetProperty("required").EnumerateArray().Select(r => r.GetString()), r => r is "text" or "secureTextRef");
         Assert.False(parts[1].Length == 0);

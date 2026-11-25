@@ -3,7 +3,8 @@
 //   * the usable path (BE-C01): a Browser definition, a Browser connection (start URL, outbound hosts, session mode, downloads, evidence settings, a scope of target type Browser)
 //     activated through maker-checker, a browser tool saved, published and pinned to it, with the derived closed input schema and the connection's credential pair copied;
 //   * BE-C01 ToolWithoutConnectionRefusedAtSaveAndPublish: an Available browser operation with no pinned connection is refused with the same answer as a missing connection;
-//   * BE-C18 SecureTextRefMustBeFixedAndMatchScope: a secure reference is accepted only fixed, only on type_into, only for the connection's scope;
+//   * BE-C18 SecureTextRefMustNameAUsableCredentialAsset / ProjectToolReachesItsProjectAndSharedAssetsOnly / PublishRechecksTheCredentialAsset (deliverable 4): a secure reference
+//     is accepted only fixed, only on type_into, only as a Credential asset of the tool's project or the shared assets that points at the connection's credential;
 //   * BE-C28: no other operation accepts a secure reference; BE-C29 LiteralSecretsRefused: literal secrets, a JWT-shaped value and URL user information are refused;
 //   * the HttpApi pin rules of migration 0045 are not weakened by migration 0054;
 //   * connection validation: the Browser parameter rules and the Browser credential target type.
@@ -107,26 +108,43 @@ public sealed class BrowserToolValidationTests
         Assert.Equal(DefinitionStatus.Draft, (await ReadAsync(w, versionId)).Status);
     }
 
-    /// <summary>BE-C18 and BE-C28: a secure reference is accepted only fixed, only on type_into and only for the connection's scope; the model loses text and the reference.</summary>
+    /// <summary>Inserts a Credential asset row (a pointer to a vault scope, never a secret); <paramref name="projectId"/> null is a shared (tenant) asset.</summary>
+    private static Task CredentialAssetAsync(Guid tenantId, Guid? projectId, string name, string targetType = "Browser", string scope = Scope) =>
+        ExecAsync(
+            "INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@T, @P, @N, 5, @TT, @S);",
+            ("@T", tenantId), ("@P", projectId), ("@N", name), ("@TT", targetType), ("@S", scope));
+
+    /// <summary>BE-C18 and BE-C28 (asset model, build-destination-simplification deliverable 4): a secure reference is accepted only fixed, only on type_into, and only as a Credential
+    /// asset that exists in the tool's project or the shared assets, is Credential-typed and points at the connection's credential pair; the retired scope shape is
+    /// SECURE_TEXT_ASSET_REQUIRED; the model loses text and the reference.</summary>
     [Fact]
-    public async Task SecureTextRefMustBeFixedAndMatchScope()
+    public async Task SecureTextRefMustNameAUsableCredentialAsset()
     {
         var w = await NewWorldAsync();
+        await CredentialAssetAsync(w.TenantId, null, "Portal login");
+        await CredentialAssetAsync(w.TenantId, null, "Other scope login", scope: "another-scope");
+        await ExecAsync("INSERT INTO assets.Assets (TenantId, ProjectId, Name, AssetTypeId, TextValue) VALUES (@T, NULL, N'Plain text', 1, N'not a credential');", ("@T", w.TenantId));
+        var otherProject = await CreateProjectAsync(w.TenantId, await CreateUserAsync());
+        await CredentialAssetAsync(w.TenantId, otherProject, "Project login");
         var toolId = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "Secure text."), default);
 
         async Task<AgentCatalogValidationException> Refused(string key, string fixedJson) =>
             await Assert.ThrowsAsync<AgentCatalogValidationException>(() => w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, key, fixedJson), default));
 
-        var other = await Refused("type_into", "{\"secureTextRef\":{\"credentialScope\":\"another-scope\",\"field\":\"password\"}}");
-        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", other.Code);
-        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", (await Refused("type_into", "{\"secureTextRef\":{\"field\":\"password\"}}")).Code);
-        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("set_text", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}")).Code);   // BE-C28: set_text declares no secure reference
-        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("click", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}")).Code);
-        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("type_into", "{\"secureTextRef\":\"" + Scope + "\"}")).Code);                      // a bare string is not a reference object
-        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"token\"}}")).Code);
+        Assert.Equal("SECURE_TEXT_ASSET_REQUIRED", (await Refused("type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"}}")).Code); // the retired shape: pick a Credential asset
+        Assert.Contains("Credential asset", (await Refused("type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}")).Message, StringComparison.Ordinal);
+        Assert.Equal("SECURE_TEXT_ASSET_REQUIRED", (await Refused("type_into", "{\"secureTextRef\":{\"field\":\"password\"}}")).Code);
+        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", (await Refused("type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Other scope login\"}}")).Code);
+        Assert.Equal("SECURE_TEXT_ASSET_NOT_FOUND", (await Refused("type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Missing login\"}}")).Code);
+        Assert.Equal("SECURE_TEXT_ASSET_NOT_FOUND", (await Refused("type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Plain text\"}}")).Code);   // not a Credential asset: the same answer
+        Assert.Equal("SECURE_TEXT_ASSET_NOT_FOUND", (await Refused("type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Project login\"}}")).Code); // another project's asset: the same answer
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("set_text", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\"}}")).Code);   // BE-C28: set_text declares no secure reference
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("click", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\"}}")).Code);
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("type_into", "{\"secureTextRef\":\"Portal login\"}")).Code);                       // a bare string is not a reference object
+        Assert.Equal("FIXED_PARAMETERS_INVALID", (await Refused("type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\",\"field\":\"token\"}}")).Code);
         Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.ToolVersions WHERE ToolId = @T;", ("@T", toolId)));
 
-        var versionId = await w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, "type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\",\"field\":\"password\"},\"target\":{\"strictSelector\":\"#pw\"}}"), default);
+        var versionId = await w.Author.Tools.SaveDraftVersionAsync(toolId, Browser(w, "type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\",\"field\":\"password\"},\"target\":{\"strictSelector\":\"#pw\"}}"), default);
         var saved = await ReadAsync(w, versionId);
         var properties = JsonNode.Parse(saved.InputSchemaJson)!["properties"]!.AsObject().Select(p => p.Key).ToArray();
         Assert.DoesNotContain("secureTextRef", properties);
@@ -136,11 +154,71 @@ public sealed class BrowserToolValidationTests
 
         // a connection with no scope cannot back a secure reference
         var noScope = await NewWorldAsync(scope: null);
+        await CredentialAssetAsync(noScope.TenantId, null, "Portal login");
         var tool2 = await noScope.Author.Tools.CreateToolAsync(new CreateToolRequest(null, "bt_" + Guid.NewGuid().ToString("N")[..10], "No scope."), default);
         var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
-            noScope.Author.Tools.SaveDraftVersionAsync(tool2, Browser(noScope, "type_into", "{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}"), default));
+            noScope.Author.Tools.SaveDraftVersionAsync(tool2, Browser(noScope, "type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\"}}"), default));
         Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", refused.Code);
     }
+
+    /// <summary>Deliverable 4: a project tool reaches its own project's Credential asset (which wins over a shared one of the same name) and the shared ones, never another project's.</summary>
+    [Fact]
+    public async Task ProjectToolReachesItsProjectAndSharedAssetsOnly()
+    {
+        var w = await NewWorldAsync();
+        var owner = await CreateUserAsync();
+        var (projectA, projectB) = (await CreateProjectAsync(w.TenantId, owner), await CreateProjectAsync(w.TenantId, owner));
+        await CredentialAssetAsync(w.TenantId, null, "Shared login");
+        await CredentialAssetAsync(w.TenantId, projectA, "A login");
+        await CredentialAssetAsync(w.TenantId, projectB, "B login");
+        await CredentialAssetAsync(w.TenantId, null, "Overridden login", scope: "another-scope"); // the shared row would be refused ...
+        await CredentialAssetAsync(w.TenantId, projectA, "Overridden login");                     // ... but project A's row of the same name wins
+
+        async Task<string?> SaveCode(Guid? project, string asset)
+        {
+            var tool = await w.Author.Tools.CreateToolAsync(new CreateToolRequest(project, "bt_" + Guid.NewGuid().ToString("N")[..10], "Project tool."), default);
+            try
+            {
+                await w.Author.Tools.SaveDraftVersionAsync(tool, Browser(w, "type_into", "{\"secureTextRef\":{\"credentialAsset\":\"" + asset + "\"}}"), default);
+                return null;
+            }
+            catch (AgentCatalogValidationException ex)
+            {
+                return ex.Code;
+            }
+        }
+
+        Assert.Null(await SaveCode(projectA, "A login"));
+        Assert.Null(await SaveCode(projectA, "Shared login"));
+        Assert.Null(await SaveCode(projectA, "Overridden login"));
+        Assert.Equal("SECURE_TEXT_ASSET_NOT_FOUND", await SaveCode(projectA, "B login"));
+        Assert.Equal("SECURE_TEXT_ASSET_NOT_FOUND", await SaveCode(null, "A login")); // a tenant-wide tool reaches shared assets only
+        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", await SaveCode(projectB, "Overridden login")); // project B sees only the shared row
+    }
+
+    /// <summary>Deliverable 4: the asset is checked again under the publish lock: a draft whose Credential asset was deleted or repointed after the save does not publish.</summary>
+    [Fact]
+    public async Task PublishRechecksTheCredentialAsset()
+    {
+        var w = await NewWorldAsync();
+        await CredentialAssetAsync(w.TenantId, null, "Portal login");
+        var (_, versionId) = await SaveAsync(w, Browser(w, "type_into", "{\"secureTextRef\":{\"credentialAsset\":\"Portal login\"}}"));
+
+        await ExecAsync("UPDATE assets.Assets SET CredentialScopeName = N'another-scope' WHERE TenantId = @T AND Name = N'Portal login';", ("@T", w.TenantId));
+        var repointed = await Assert.ThrowsAsync<AgentCatalogValidationException>(async () => await w.Approver.Tools.PublishVersionAsync(versionId, (await ReadAsync(w, versionId)).RowVersion, default));
+        Assert.Equal("SECURE_TEXT_SCOPE_MISMATCH", repointed.Code);
+
+        await ExecAsync("DELETE FROM assets.Assets WHERE TenantId = @T AND Name = N'Portal login';", ("@T", w.TenantId));
+        var deleted = await Assert.ThrowsAsync<AgentCatalogValidationException>(async () => await w.Approver.Tools.PublishVersionAsync(versionId, (await ReadAsync(w, versionId)).RowVersion, default));
+        Assert.Equal("SECURE_TEXT_ASSET_NOT_FOUND", deleted.Code);
+        Assert.Equal(DefinitionStatus.Draft, (await ReadAsync(w, versionId)).Status);
+
+        // a stored draft that still names a scope (written before this change) never publishes: "pick a Credential asset"
+        await ExecAsync("UPDATE agents.ToolVersions SET FixedParametersJson = N'{\"secureTextRef\":{\"credentialScope\":\"" + Scope + "\"}}' WHERE ToolVersionId = @V;", ("@V", versionId));
+        var legacy = await Assert.ThrowsAsync<AgentCatalogValidationException>(async () => await w.Approver.Tools.PublishVersionAsync(versionId, (await ReadAsync(w, versionId)).RowVersion, default));
+        Assert.Equal("SECURE_TEXT_ASSET_REQUIRED", legacy.Code);
+    }
+
 
     /// <summary>BE-C29: literal secrets in fixed parameters, a JWT-shaped value and URL user information are refused; the message never echoes the value.</summary>
     [Fact]

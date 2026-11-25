@@ -30,7 +30,7 @@ public sealed record ProbeRequest(Guid? ConnectionTestId, BrokerCaller Caller, G
 /// <param name="ServerPort">The port, or null.</param>
 public sealed record ProbeIntakeSnapshot(
     Guid OwnerId, Guid TenantId, string Status, DateTimeOffset CreatedAt, string? IntakeStatus, string RevisionStatus, bool RevisionIsActivePointer, bool ConnectionArchived,
-    string? TargetType, string? ScopeName, string? Protocol, string? ServerName, int? ServerPort);
+    string? TargetType, string? ScopeName, string? Protocol, string? ServerName, int? ServerPort, Guid? RevisionId = null);
 
 /// <summary>
 /// What the Broker reads about a relational job from <c>connectors.RelationalIntrospectionJobs</c> joined to its revision and that revision's <c>connectors.RelationalConnectionDetails</c>
@@ -46,7 +46,7 @@ public sealed record ProbeIntakeSnapshot(
 /// <param name="ServerName">The details' server (the destination the host policy decides on), or null when the revision has no details.</param>
 /// <param name="ServerPort">The details' port, or null.</param>
 public sealed record ProbeRelationalJobSnapshot(
-    Guid JobId, Guid TenantId, string Status, string JobKind, string RevisionStatus, string? TargetType, string? ScopeName, string? ServerName, int? ServerPort);
+    Guid JobId, Guid TenantId, string Status, string JobKind, string RevisionStatus, string? TargetType, string? ScopeName, string? ServerName, int? ServerPort, Guid? RevisionId = null);
 
 /// <summary>
 /// What the Broker reads about a connection test from <c>connectors.ConnectionTests</c> joined to its revision: enough to decide whether a probe lease may be
@@ -55,7 +55,7 @@ public sealed record ProbeRelationalJobSnapshot(
 /// <param name="TestId">The test.</param>
 /// <param name="TenantId">The row's tenant.</param>
 /// <param name="Status">Pending, Running, Completed or Expired (only Running is eligible).</param>
-/// <param name="RevisionStatus">The tested revision's status: Active, or Draft (a Draft is eligible only when its host is on a BOUND scope's allowed-hosts list; build-connection-wizard W8).</param>
+/// <param name="RevisionStatus">The tested revision's status: Active, or Draft (a Draft is eligible only after submission, only for its own destination, and only while no Active revision of the tenant binds the scope to another destination; D1).</param>
 /// <param name="TargetType">The revision's credential target type, or null when it has none.</param>
 /// <param name="ScopeName">The revision's credential scope name, or null when it has none.</param>
 /// <param name="Kind">Reachability, TestRequest or SampleRequest (the row's kind; anything else is refused).</param>
@@ -63,4 +63,4 @@ public sealed record ProbeRelationalJobSnapshot(
 /// <param name="RevisionBaseUrl">The revision's own base URL, read by the Broker from the revision row (never from the request): the host the credential would be sent to.</param>
 public sealed record ProbeTestSnapshot(
     Guid TestId, Guid TenantId, string Status, string RevisionStatus, string? TargetType, string? ScopeName,
-    string Kind = "Reachability", string? RequestMethod = null, string? RevisionBaseUrl = null);
+    string Kind = "Reachability", string? RequestMethod = null, string? RevisionBaseUrl = null, Guid? RevisionId = null);

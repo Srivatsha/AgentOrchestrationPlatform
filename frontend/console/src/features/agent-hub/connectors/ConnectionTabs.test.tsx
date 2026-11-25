@@ -126,12 +126,12 @@ describe('ConnectionDetail tabs', () => {
     expect(wizard.getLatestSubmission).not.toHaveBeenCalled();
   });
 
-  it('Test tab: an Active revision with no allowed hosts shows the host-not-allowed sentence and its tail', async () => {
+  it('Test tab: a retired NoAllowedHosts row shows the binding sentence', async () => {
     const { connections } = mount({ url: '/agent-hub?ctab=test' });
     connections.getTest.mockResolvedValue(connectionTest({ revisionId: CONNECTION_DETAIL.revisions[0].revisionId, status: 'Completed', resultCode: 'HTTP_STATUS', httpStatus: 401, elapsedMs: 30, credentialMode: 'NoAllowedHosts' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
     const line = await screen.findByTestId('credential-message');
-    expect(line).toHaveTextContent('ask an Admin to allow it. No allowed hosts are set for this credential yet.');
+    expect(line).toHaveTextContent('Submit this revision for approval to test with the login');
     expect(screen.getByTestId('test-outcome')).toHaveTextContent('The credential was not sent with this call');
   });
 

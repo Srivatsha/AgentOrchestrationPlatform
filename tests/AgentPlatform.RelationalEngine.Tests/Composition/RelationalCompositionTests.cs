@@ -25,6 +25,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Composition;
 
@@ -36,6 +37,20 @@ public sealed class RelationalCompositionTests
         public IToolConnector CreateConnector(string connectorType) => throw new KeyNotFoundException("none");
 
         public IReadOnlyCollection<string> GetRegisteredConnectorTypes() => new[] { "HttpApi" };
+    }
+
+    /// <summary>The host environment of a test provider (SE-D04: the engine reads it from IHostEnvironment only; a configuration key "environment" decides nothing).</summary>
+    private sealed class TestHostEnvironment : IHostEnvironment
+    {
+        public TestHostEnvironment(string name) => EnvironmentName = name;
+
+        public string EnvironmentName { get; set; }
+
+        public string ApplicationName { get; set; } = "RelationalEngine.Tests";
+
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 
     private static ServiceProvider Build(Dictionary<string, string?>? settings = null, Action<IServiceCollection>? before = null)
@@ -133,9 +148,9 @@ public sealed class RelationalCompositionTests
         Assert.Null(await reader.FindAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), default));
     }
 
-    /// <summary>The platform's own database endpoints (from ConnectionStrings) are refused even when the operator lists them (R30).</summary>
+    /// <summary>The platform's own database endpoints (from ConnectionStrings) are refused; the retired allow-list keys change nothing: another server is accepted with or without them (R30).</summary>
     [Fact]
-    public void PlatformEndpointsAreRefusedWhateverTheListSays()
+    public void PlatformEndpointsAreRefused_AndRetiredListKeysChangeNothing()
     {
         using var provider = Build(new Dictionary<string, string?>
         {
@@ -159,7 +174,7 @@ public sealed class RelationalCompositionTests
     [InlineData("Development", false)]
     public async Task StartupCheckByEnvironment(string environment, bool throws)
     {
-        using var provider = Build(new Dictionary<string, string?> { ["RelationalEngine:AllowIntegratedSecurity"] = "true", ["environment"] = environment });
+        using var provider = Build(new Dictionary<string, string?> { ["RelationalEngine:AllowIntegratedSecurity"] = "true" }, services => services.AddSingleton<IHostEnvironment>(new TestHostEnvironment(environment)));
         var check = provider.GetServices<IHostedService>().Single(s => s is RelationalEngineStartupCheck);
 
         if (throws)
@@ -170,6 +185,16 @@ public sealed class RelationalCompositionTests
         {
             await check.StartAsync(default);
         }
+    }
+
+    /// <summary>SE-D04: a configuration key "environment" = Development decides nothing: with no IHostEnvironment the engine is Production and the startup check stops the opt-in.</summary>
+    [Fact]
+    public async Task ConfigurationEnvironmentKey_IsIgnored()
+    {
+        using var provider = Build(new Dictionary<string, string?> { ["RelationalEngine:AllowIntegratedSecurity"] = "true", ["environment"] = "Development" });
+        var check = provider.GetServices<IHostedService>().Single(s => s is RelationalEngineStartupCheck);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => check.StartAsync(default));
     }
 
     /// <summary>Without any configuration the environment is Production, so the opt-in alone never enables integrated security.</summary>

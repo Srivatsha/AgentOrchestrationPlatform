@@ -4,10 +4,10 @@
  * (name, description, address, a credential picked by name, and whatever else the type's engine declares), so a new
  * data engine adds its form with no wizard code. Field types: text, url, integer, select, boolean and credential-scope
  * (a picker over `GET /api/v1/credential-scopes`; the value is a scope NAME, and the secret stays in the vault: there is
- * no secret field anywhere). When the picked scope has no allowed hosts set, the design's warning (5.1.4) is shown. For
+ * no secret field anywhere). When a scope is picked, a note says where the credential goes (only to the destination of the connection a second person approves; there is no allowed-hosts list). For
  * an HTTP type a picked credential also asks how it is sent (bearer token, basic, or an API key header), which becomes
  * the generated definition's auth block. The type is read only here: a short read-only note says the connection only
- * reads data. Revision 2: the no-allowed-hosts warning is the server's own text (for a SQL Server login it says the login is never sent, Active included). Part B: a data engine's adapter (`typeAdapters.ts`) decides which fields show for the values chosen (the custom cost
+ * reads data.  Part B: a data engine's adapter (`typeAdapters.ts`) decides which fields show for the values chosen (the custom cost
  * limit only with Custom), tags a label ("Development only"), and names the credential target type and the no-credential text.
  * `Field` is exported so a saved connection's Details tab draws the same schema-driven controls.
  */
@@ -18,7 +18,7 @@ import { Alert, ReadOnlyNote } from '@/shared/ui';
 import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
 import { useHubLoad } from '../../useHubLoad';
 import { adapterFor } from './typeAdapters';
-import { noAllowedHostsWarning, type AuthChoice, type DetailsValues } from './wizardModel';
+import { type AuthChoice, type DetailsValues } from './wizardModel';
 
 /**
  * One field of the schema.
@@ -124,7 +124,7 @@ export function Field({
  * Steps:
  * 1. Load the credential scopes once for the picker (a user who cannot read them gets a plain text box for the scope name; the server checks the name anyway).
  * 2. Draw each schema field by its type, in the schema's order.
- * 3. When a scope without allowed hosts is picked, show the 5.1.4 warning.
+ * 3. When a scope is picked, show where the credential goes (the binding rule).
  * 4. For an HTTP type with a picked scope, ask how the credential is sent.
  */
 export function DetailsStep({
@@ -166,9 +166,9 @@ export function DetailsStep({
           </div>
         ))}
       </div>
-      {pickedScope && !pickedScope.isBound && (
-        <Alert tone="warning" title="No allowed hosts set for this credential">
-          {pickedScope.warning ?? noAllowedHostsWarning(picked, adapter !== null)}
+      {pickedScope && (
+        <Alert tone="info" title="Where this credential goes">
+          {picked} is sent only to the destination of this connection, and only after a second person approves it. To try it before approval, use "Submit for approval to test" on the Test step.
         </Alert>
       )}
       {picked !== '' && card.engine === 'HttpApi' && (

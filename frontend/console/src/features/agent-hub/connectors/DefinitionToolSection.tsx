@@ -12,8 +12,8 @@
  * labelled "fixed" and is not offered to the model; the server checks names, types and secrets again on save.
  * Updated 2026-11-19 (build-browser-engine): a connection whose definition has the Browser engine switches the operation
  * picker to the BrowserAutomation catalog operations (Planned ones listed but disabled), takes the fixed-parameter choices
- * from the operation's catalog input schema, and, for type_into only, offers SECURE TEXT: a checkbox, the connection's one
- * credential scope (the only scope the server accepts) and a username or password field, with the host it may be typed on.
+ * from the operation's catalog input schema, and, for type_into only, offers SECURE TEXT: a checkbox, a Credential asset and a username or
+ * password field (Updated 2026-11-25: the asset replaced the connection's credential scope; see `SecureTextPicker`).
  * There is no text box for a secret. The closed schema the model receives is previewed.
  */
 import { useState } from 'react';
@@ -24,6 +24,7 @@ import { useHubLoad } from '../useHubLoad';
 import { MAX_RECORDS_LIMIT } from './connectionForm';
 import { pickableOperations } from '@/shared/api/pickableOperation';
 import { BROWSER_CONNECTOR_TYPE, BROWSER_ENGINE, SECURE_TEXT_OPERATION, allowedHostOf, previewModelSchema, readSchemaParameters, type SecureField } from './browserTool';
+import { SecureTextPicker } from './SecureTextPicker';
 import { readCredentialParameterNames, readOperationChoices, readOperationParameters, type OperationParameter } from './manifestForm';
 
 /** The tool-form values this section owns. */
@@ -41,8 +42,10 @@ export interface PinValues {
   fixed: FixedRow[];
   /** The engine of the connection's definition ("Browser" switches this section to the browser path); empty or missing for the HTTP path. */
   engine?: string;
-  /** Browser type_into only: which credential field to type as secure text, or empty for none. The scope is always the connection's own. */
+  /** Browser type_into only: which credential field to type as secure text, or empty for none. */
   secureField?: '' | SecureField;
+  /** Browser type_into only: the NAME of the Credential asset whose vault login is typed (a pointer, never a secret). */
+  secureAsset?: string;
 }
 
 /** One fixed parameter in the form: its name, declared type and the value as text. */
@@ -119,7 +122,7 @@ export function validatePin(p: PinValues): string[] {
   if (p.connectionId !== '' && p.operationKey === '') problems.push('Choose an operation.');
   if (p.secureField) {
     if (p.operationKey !== SECURE_TEXT_OPERATION) problems.push('Secure text can only be used by the type_into operation.');
-    if (p.credentialScopeName === '') problems.push('The connection names no credential scope, so a tool cannot type secure text. Give the connection a credential scope first.');
+    if ((p.secureAsset ?? '') === '') problems.push('Choose the Credential asset whose login is typed. Create one on the Assets page first if there is none.');
     if (p.fixed.some((r) => r.name === 'text')) problems.push('Remove the fixed text: secure text replaces it.');
   }
   if (p.maxRecords.trim() !== '') {
@@ -131,7 +134,7 @@ export function validatePin(p: PinValues): string[] {
 
 /**
  * The definition-backed fields of the tool editor.
- * @param props The current pin values, a change callback and whether the editor is read-only.
+ * @param props The current pin values, a change callback, whether the editor is read-only and the tool's project (for the Credential asset picker).
  * @returns The connection select, the operation select, the cap field and the read-only credential names.
  * @remarks
  * Steps:
@@ -140,7 +143,7 @@ export function validatePin(p: PinValues): string[] {
  * 3. Read the pinned version's manifest for the operation choices; an unreadable version shows a notice.
  * 4. The tool-level cap is optional; the connection's cap is shown as the ceiling.
  */
-export function DefinitionToolSection({ values, onChange, readOnly }: { values: PinValues; onChange(patch: Partial<PinValues>): void; readOnly: boolean }) {
+export function DefinitionToolSection({ values, onChange, readOnly, projectId = null }: { values: PinValues; onChange(patch: Partial<PinValues>): void; readOnly: boolean; projectId?: string | null }) {
   const { connectionsClient, connectorDefinitionsClient, connectorOperationsClient } = useClients();
   const connections = useHubLoad(() => connectionsClient.listConnections(), [connectionsClient]);
   const [resolving, setResolving] = useState(false);
@@ -174,7 +177,7 @@ export function DefinitionToolSection({ values, onChange, readOnly }: { values: 
   async function chooseConnection(id: string) {
     setResolveError(null);
     if (id === '') {
-      onChange({ connectionId: '', definitionVersionId: '', operationKey: '', credentialTargetType: '', credentialScopeName: '', fixed: [], engine: '', secureField: '' });
+      onChange({ connectionId: '', definitionVersionId: '', operationKey: '', credentialTargetType: '', credentialScopeName: '', fixed: [], engine: '', secureField: '', secureAsset: '' });
       return;
     }
     setResolving(true);
@@ -190,6 +193,7 @@ export function DefinitionToolSection({ values, onChange, readOnly }: { values: 
         fixed: [],
         engine: def.definition.engine,
         secureField: '',
+        secureAsset: '',
         credentialTargetType: active?.credentialTargetType ?? '',
         credentialScopeName: active?.credentialScopeName ?? '',
       });
@@ -240,7 +244,7 @@ export function DefinitionToolSection({ values, onChange, readOnly }: { values: 
                 <option value="">Loading operations…</option>
               </select>
             ) : (
-              <select id="tool-def-operation" className="field-input" value={values.operationKey} disabled={readOnly} onChange={(e) => onChange({ operationKey: e.target.value, fixed: [], secureField: '' })}>
+              <select id="tool-def-operation" className="field-input" value={values.operationKey} disabled={readOnly} onChange={(e) => onChange({ operationKey: e.target.value, fixed: [], secureField: '', secureAsset: '' })}>
                 <option value="">Choose an operation</option>
                 {values.operationKey !== '' && !browserOperation && <option value={values.operationKey}>{`${values.operationKey} (not in the catalog)`}</option>}
                 {browserOperationList.map((o) => (
@@ -350,43 +354,17 @@ export function DefinitionToolSection({ values, onChange, readOnly }: { values: 
       )}
 
       {canTypeSecure && (
-        <fieldset className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3" disabled={readOnly} data-testid="secure-text">
-          <legend className="field-label">Secure text (from a credential scope)</legend>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={secure} onChange={(e) => onChange({ secureField: e.target.checked ? 'password' : '', fixed: e.target.checked ? values.fixed.filter((r) => r.name !== 'text') : values.fixed })} />
-            Type a secure value from the connection&apos;s credential scope instead of text from the model
-          </label>
-          {secure && (
-            <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="field-label" htmlFor="secure-scope">
-                    Credential scope
-                  </label>
-                  <select id="secure-scope" className="field-input" value={values.credentialScopeName} disabled>
-                    <option value={values.credentialScopeName}>{values.credentialScopeName === '' ? 'The connection names no scope' : `${values.credentialTargetType}/${values.credentialScopeName}`}</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="field-label" htmlFor="secure-field">
-                    Credential field
-                  </label>
-                  <select id="secure-field" className="field-input" value={values.secureField} onChange={(e) => onChange({ secureField: e.target.value === 'username' ? 'username' : 'password' })}>
-                    <option value="username">Username</option>
-                    <option value="password">Password</option>
-                  </select>
-                </div>
-              </div>
-              {values.credentialScopeName === '' && <Alert tone="warning">The connection names no credential scope, so secure text cannot be used. Give the connection a credential scope first.</Alert>}
-              <p className="text-xs text-ink-soft" data-testid="secure-host-note">
-                {startHost !== ''
-                  ? `The value is typed only on a page whose host is ${startHost}, this connection's start host, checked at the moment of typing. On any other host, or inside a frame from another origin, the step is refused.`
-                  : "The value is typed only on a page whose host is this connection's start host, checked at the moment of typing. On any other host, or inside a frame from another origin, the step is refused."}
-              </p>
-            </>
-          )}
-          <p className="text-xs text-ink-muted">The scope is the connection&apos;s own and cannot be changed here. The model never supplies the value or the reference. The secret itself is never shown or entered on this screen, and it is masked in screenshots and left out of traces.</p>
-        </fieldset>
+        <SecureTextPicker
+          secure={secure}
+          asset={values.secureAsset ?? ''}
+          field={values.secureField ?? ''}
+          projectId={projectId}
+          startHost={startHost}
+          readOnly={readOnly}
+          onToggle={(on) => onChange({ secureField: on ? 'password' : '', secureAsset: '', fixed: on ? values.fixed.filter((r) => r.name !== 'text') : values.fixed })}
+          onAsset={(name) => onChange({ secureAsset: name })}
+          onField={(f) => onChange({ secureField: f })}
+        />
       )}
 
       {isBrowser && browserOperation && (

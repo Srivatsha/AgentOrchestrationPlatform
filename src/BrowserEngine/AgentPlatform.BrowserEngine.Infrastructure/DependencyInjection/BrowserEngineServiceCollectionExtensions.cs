@@ -1,8 +1,9 @@
 // File: BrowserEngineServiceCollectionExtensions.cs
 // Composition of the Browser engine (build-browser-engine), kept in its own extension method so the Runner's composition file carries a SINGLE line for it
 // (AddBrowserEngine). The engine is composed in the RUNNER only (BE-C53, BE-C55): the Platform API and the Gateway never reference this project. It registers:
-//   * the options (configuration section "BrowserEngine"), the environment (from IHostEnvironment, else the configuration key "environment", else the safe Production) and
-//     the operator's AgentToolkit:AllowedHosts list (the second host list every request must match, E7);
+//   * the options (configuration section "BrowserEngine"), the environment (from IHostEnvironment, else the safe Production; SE-D04: never a configuration key) and
+//     the platform's own endpoints (derived from the host configuration; there are no host or port lists since owner decision 2026-11-20, and BrowserEngine:AllowedPorts is logged
+//     once as retired). Secure text has no gate seam: it types a Credential asset only on the connection's own approved origin (fixed protection D4, in the runtime);
 //   * the Playwright engine (the only place the adapter project is named), the session registry, the capacity limiter, the address classifier (a decorator over the
 //     platform's INetworkAddressClassifier, BE-C07), the host resolver, the session service and the tool runtime;
 //   * the registration check (BE-C27, BE-C46) and a decorator over IConnectorRegistry that REPORTS the connector type "BrowserAutomation" only when the engine is registered,
@@ -39,7 +40,7 @@ public static class BrowserEngineServiceCollectionExtensions
     /// <returns>The same collection, for chaining.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Bind the options, resolve the environment and read the operator host list.
+    /// 1. Bind the options (logging once any retired list key), resolve the environment and derive the platform's own endpoints.
     /// 2. Register the engine, registry, limiter, classifier, resolver, session service, runtime and the registration check.
     /// 3. Register the reaper and the lifecycle seam.
     /// 4. Replace the IConnectorRegistry registration with a decorator that also reports "BrowserAutomation" when the engine is registered.
@@ -47,9 +48,20 @@ public static class BrowserEngineServiceCollectionExtensions
     public static IServiceCollection AddBrowserEngine(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<BrowserEngineOptions>(configuration.GetSection(BrowserEngineOptions.SectionName));
-        services.AddSingleton(sp => sp.GetRequiredService<IOptions<BrowserEngineOptions>>().Value);
-        services.TryAddSingleton(sp => new BrowserEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? configuration["environment"] ?? "Production"));
-        services.TryAddSingleton(_ => new BrowserOperatorHosts(configuration.GetSection("AgentToolkit:AllowedHosts").Get<string[]>() ?? Array.Empty<string>()));
+        services.AddSingleton(sp =>
+        {
+            // Owner decision 2026-11-20: BrowserEngine:AllowedPorts (and any outbound host list) is retired; log once when a host still carries it, and never read it.
+            var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("BrowserEngine");
+            foreach (var key in BrowserEngineOptions.RetiredKeys.Where(k => configuration.GetSection(k).Exists()))
+            {
+                logger?.LogWarning("Configuration key {Key} is no longer used: browser navigation keeps only the fixed protections, and network egress is the enterprise network's job.", key);
+            }
+
+            return sp.GetRequiredService<IOptions<BrowserEngineOptions>>().Value;
+        });
+        services.TryAddSingleton(sp => new BrowserEnvironment(sp.GetService<IHostEnvironment>()?.EnvironmentName ?? "Production"));
+        // Owner decision 2026-11-20: no host lists; the platform's own endpoints come from the host's configuration (the Runner registers the same set for the HTTP engine).
+        services.TryAddSingleton(_ => AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.FromSettings(configuration.AsEnumerable()));
 
         // The Browser engine is optional per Runner (off by default): its manifest is skipped quietly, not failed, by the startup catalog registration of a Runner that does not run it.
         services.AddSingleton(new OptionalConnectorType(BrowserConstants.ConnectorType));
@@ -67,7 +79,6 @@ public static class BrowserEngineServiceCollectionExtensions
         services.TryAddSingleton<IBrowserSessionAudit, LoggingBrowserSessionAudit>();
         services.TryAddSingleton<IBrowserEvidenceStore, SinkBackedEvidenceStore>();
         services.TryAddSingleton<IFreeMemoryProbe, SystemFreeMemoryProbe>();
-        services.TryAddSingleton<ISecureTextHostGateProvider, StartHostGateProvider>(); // the interim allowed-host source; the wizard's credential-host policy replaces this one registration
         services.AddSingleton<BrowserEngineRegistration>(sp => new BrowserEngineRegistration(
             sp.GetRequiredService<IBrowserEngine>(), sp.GetRequiredService<BrowserEngineOptions>(), name => Environment.GetEnvironmentVariable(name), sp.GetRequiredService<ILogger<BrowserEngineRegistration>>()));
         services.AddSingleton<BrowserSessionService>();

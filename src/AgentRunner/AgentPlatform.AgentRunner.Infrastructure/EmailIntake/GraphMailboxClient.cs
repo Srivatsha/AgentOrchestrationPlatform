@@ -133,7 +133,7 @@ public sealed class GraphMailboxClientFactory : IMailboxClientFactory
     {
         var host = context.DnsEndPoint.Host;
         var addresses = IPAddress.TryParse(host, out var literal) ? new[] { literal } : await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
-        if (addresses.Length == 0 || addresses.Any(a => !_policy.IsAddressAllowed(a)))
+        if (addresses.Length == 0 || addresses.Any(a => !_policy.IsAddressAllowed(a, context.DnsEndPoint.Port)))
         {
             throw new HttpRequestException("address not allowed");
         }

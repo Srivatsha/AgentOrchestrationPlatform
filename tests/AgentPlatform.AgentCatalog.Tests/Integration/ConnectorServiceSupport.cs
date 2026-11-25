@@ -36,8 +36,8 @@ internal static class ConnectorServiceSupport
     /// <summary>Permission codes of a reader.</summary>
     public static readonly string[] ViewerCodes = { "agents.view" };
 
-    /// <summary>The base URL policy of the tests: https, port 443, one allowed host.</summary>
-    public static readonly BaseUrlPolicy Policy = new(false, new HashSet<int> { 443 }, host => host == AllowedHost);
+    /// <summary>The base URL policy of the tests: https, no host or port list (retired), not Development, no platform endpoints.</summary>
+    public static readonly BaseUrlPolicy Policy = new(false, false, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
 
     /// <summary>Builds the real services for a caller holding the codes.</summary>
     /// <param name="tenantId">Tenant.</param>

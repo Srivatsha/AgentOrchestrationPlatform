@@ -19,7 +19,6 @@ import {
   isUnderBase,
   keepManifestOperations,
   manifestOperationRows,
-  noAllowedHostsWarning,
   operationKeyFor,
   parseProposal,
   proposalToOperation,
@@ -107,10 +106,11 @@ describe('wizardModel', () => {
     expect(testRequestFor(REST_CARD, {}, 'r1')).toEqual({ revisionId: 'r1', kind: 'reachability' });
   });
 
-  it('words the credential sentences exactly as designed', () => {
-    expect(hostNotAllowedMessage('orders-read')).toBe('This host is not allowed for credential orders-read; ask an Admin to allow it.');
-    expect(hostNotAllowedMessage('orders-read', true)).toBe('This host is not allowed for credential orders-read; ask an Admin to allow it. No allowed hosts are set for this credential yet.');
-    expect(noAllowedHostsWarning('k')).toBe('No allowed hosts are set for credential k. Active connections still receive it on any permitted host; Draft tests run without it. Ask an Admin to set allowed hosts.');
+  it('words the credential sentences under the binding rule', () => {
+    expect(hostNotAllowedMessage('orders-read')).toMatch(/orders-read was not sent: it goes only to the server of a connection a second person approved/);
+    expect(hostNotAllowedMessage('orders-read')).toMatch(/Submit this revision for approval to test with the login/);
+    expect(hostNotAllowedMessage('orders-read')).not.toMatch(/ask an Admin/i);
+    expect(credentialSentence(connectionTest({ credentialMode: 'NoAllowedHosts' }), 's')).toBe(hostNotAllowedMessage('s'));
     expect(credentialSentence(connectionTest({ credentialMode: 'NotNeeded' }), 's')).toBeNull();
     expect(credentialSentence(connectionTest({ credentialMode: 'HostNotAllowed', credentialMessage: 'server text' }), 's')).toBe('server text');
   });
@@ -162,7 +162,7 @@ describe('wizardModel', () => {
 
   it('words import outcome codes', () => {
     expect(describeImportOutcome('IMPORT_TOO_LARGE')).toMatch(/2 MiB/);
-    expect(describeImportOutcome('HOST_NOT_ALLOWED')).toMatch(/allowed list/);
+    expect(describeImportOutcome('HOST_NOT_ALLOWED')).toMatch(/always refused/);
     expect(describeImportOutcome('SOMETHING_ELSE')).toMatch(/could not read a spec/);
     expect(describeImportOutcome(null)).toMatch(/could not read a spec/);
   });

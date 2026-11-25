@@ -150,12 +150,6 @@ public sealed class PlatformAuditSuccessPathHttpTests : IClassFixture<AuthAndHea
     private PersonaTenant _t = null!;
     private Guid _checker;
 
-    static PlatformAuditSuccessPathHttpTests()
-    {
-        // The connection create needs its base URL host on the Toolkit allow-list, read by the host while it registers services (see ConnectorFrameworkHttpTests).
-        Environment.SetEnvironmentVariable("AgentToolkit__AllowedHosts__0", AllowedHost);
-    }
-
     /// <summary>Creates the class over the shared real host.</summary>
     /// <param name="factory">The real Platform API host.</param>
     public PlatformAuditSuccessPathHttpTests(AuthAndHealthIntegrationTests.GatewayFactory factory) => _factory = factory;

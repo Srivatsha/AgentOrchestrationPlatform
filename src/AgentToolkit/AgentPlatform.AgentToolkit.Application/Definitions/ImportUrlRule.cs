@@ -1,7 +1,7 @@
 // File: ImportUrlRule.cs
 // The rules for a spec "import by URL" (connection-wizard.md section 5.4, control W16): the URL the Runner may fetch, and the content types it may accept.
 //   * absolute, https (http only where the base URL policy tolerates it: Development and Test), no userinfo, no fragment, at most 2,048 characters, no whitespace or control character;
-//   * the port is on the platform's allowed ports, the host is not a private or reserved IP literal and is on the platform outbound allow-list (the same BaseUrlPolicy a base URL uses);
+//   * the destination passes the fixed protections (no metadata or link-local address, loopback only in Development, never the platform's own endpoint); there is no host or port list (the same BaseUrlPolicy a base URL uses);
 //   * SIGNED or credentialed links are refused (IMPORT_URL_SIGNED): a query name that is a signature or token marker (X-Amz-Signature, X-Amz-Credential, sig, signature, token,
 //     code ...), a secret-like query name, a secret-shaped value, or a secret-shaped PATH segment (pre-signed path styles, WA-F07). The text of the refusal never echoes the URL.
 // The same check runs at the Platform API (fast feedback) and again in the Runner (authoritative). No credential is ever attached to an import fetch.
@@ -50,17 +50,17 @@ public static class ImportUrlRule
 
     /// <summary>Checks an import URL.</summary>
     /// <param name="url">The submitted URL.</param>
-    /// <param name="policy">The platform base URL policy (scheme tolerance, ports, host allow-list).</param>
+    /// <param name="policy">The platform base URL policy (scheme tolerance, environment, platform endpoints).</param>
     /// <returns>Null when acceptable; otherwise the stable code and a fixed message (never the input).</returns>
     /// <remarks>
     /// Steps:
     /// 1. Length, whitespace and control characters; absolute URI; scheme; no userinfo; no fragment.
     /// 2. Signed-link markers and secret-like content in the query (IMPORT_URL_SIGNED).
-    /// 3. Port, private literal and host allow-list through the same checks a base URL uses.
+    /// 3. The fixed destination protections through the same check a base URL uses.
     /// </remarks>
     public static (string Code, string Message)? Check(string? url, BaseUrlPolicy policy)
     {
-        const string invalid = "The URL must be an absolute https link to a public host that is on this platform's allow-list.";
+        const string invalid = "The URL must be an absolute https link to a reachable host that is not a metadata, link-local or loopback address, or one of this platform's own endpoints.";
         if (string.IsNullOrWhiteSpace(url) || url.Length > MaxLength || url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))
         {
             return (InvalidCode, invalid);
@@ -81,18 +81,7 @@ public static class ImportUrlRule
             return (SignedCode, SignedMessage);
         }
 
-        if (!policy.AllowedPorts.Contains(uri.Port))
-        {
-            return (InvalidCode, invalid);
-        }
-
-        var host = uri.Host.Trim('[', ']');
-        if (System.Net.IPAddress.TryParse(host, out var address) && BaseUrlRule.IsPrivateOrReserved(address))
-        {
-            return (InvalidCode, invalid);
-        }
-
-        return policy.IsHostAllowed(uri.Host) ? null : (InvalidCode, invalid);
+        return BaseUrlRule.CheckDestination(uri, policy) is null ? null : (InvalidCode, invalid);
     }
 
     /// <summary>True when the media type is one the importer accepts (parameters such as charset are ignored).</summary>

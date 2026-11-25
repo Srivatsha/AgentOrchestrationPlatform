@@ -38,7 +38,7 @@ public sealed class SsrfConnectCallbackTests
         public Task ValidateUrlAsync(Uri targetUrl, CancellationToken ct) => Task.CompletedTask;
 
         /// <summary>Returns (or throws) whatever this fake was constructed with, ignoring the requested host.</summary>
-        public Task<IPAddress> ResolveValidatedAddressAsync(string host, CancellationToken ct) => _resolve();
+        public Task<IPAddress> ResolveValidatedAddressAsync(string host, int port, CancellationToken ct) => _resolve();
     }
 
     /// <summary>

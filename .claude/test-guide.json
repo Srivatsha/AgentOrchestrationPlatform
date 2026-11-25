@@ -520,19 +520,18 @@
       "area": "Connectors",
       "status": "master",
       "since": "a1600ab3",
-      "title": "Add connection wizard (REST and SQL Server), one approval, allowed hosts per credential scope",
+      "title": "Add connection wizard (REST and SQL Server), one approval (allowed hosts superseded by destination-simplification)",
       "where": "Main folder (master); Console Build > Agent Hub > Connections > Add connection; Help > Add a connection",
-      "as": "Two Admin users in one tenant (adding an allowed host and approving a connection each need a second person)",
+      "as": "Two Admin users in one tenant (approving a connection needs a second person)",
       "steps": [
         "Env vars (PowerShell, main folder): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Never AgentPlatformDev. Restart services on master with scripts\\dev-services-up.ps1 (it applies migrations 0053-0058 and the dev seed).",
-        "1. Admin A: Configure the allowed hosts for a credential scope (Agent Hub > Connections > credential scopes); add your API host. Admin B approves it. The audit shows both actions.",
-        "2. Admin A: Add connection > REST. Fill Details, run Test. On a listed host the Draft test uses the credential (GET or HEAD only, preview redacted); on an unlisted host it runs without it and says \"This host is not allowed for credential <scope>; ask an Admin to allow it.\"",
+        "2. Admin A: Add connection > REST. Fill Details, run Test. A submitted Draft test uses the credential for its own destination only (GET or HEAD only, preview redacted); before submission it runs without it.",
         "3. Discover: paste a sample request or import a spec by URL; pick operations; Review; Submit. Admin A cannot approve; Admin B approves, and the connection is Active with its generated definition (Advanced tab).",
-        "4. SQL Server: allow the server host for the db-read scope (two Admins), store a SQL login in the vault for that scope, then Add connection > SQL Server: Test, Discover tables or views, Review, approve with Admin B. Draft tools can be generated and published by a second person.",
-        "5. Refusals: a scope with no list refuses SQL Server entirely; read_table refuses sys and INFORMATION_SCHEMA objects; an expensive query returns DB_QUERY_TOO_EXPENSIVE (cost guard on by default).",
+        "4. SQL Server: store a SQL login in the vault for that scope, then Add connection > SQL Server: Test, Discover tables or views, Review, approve with Admin B. Draft tools can be generated and published by a second person.",
+        "5. Refusals: read_table refuses sys and INFORMATION_SCHEMA objects; an expensive query returns DB_QUERY_TOO_EXPENSIVE (cost guard on by default).",
         "6. Suites: dotnet test tests\\AgentPlatform.CredentialHosts.Tests, tests\\AgentPlatform.AgentCatalog.Tests, tests\\AgentPlatform.RelationalEngine.Tests (with $env:AGENTPLATFORM_REQUIRE_LIVE = \"1\")."
       ],
-      "expect": "Connections are created, tested, discovered and approved in one flow by two people; credentials only ever go to listed hosts; SQL Server works only after two Admins allow the server host; every allow, test and approval is audited."
+      "expect": "Connections are created, tested, discovered and approved in one flow by two people; a credential only ever goes to the destination of the connection a second person approved; every test and approval is audited. The per-scope allowed-hosts lists are retired (see destination-simplification)."
     },
     {
       "id": "browser-engine",
@@ -546,10 +545,29 @@
         "Env vars (PowerShell, main folder): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Never AgentPlatformDev. Restart services on master with scripts\\dev-services-up.ps1 (it applies migrations 0053-0058 and the dev seed).",
         "1. Install Chromium: scripts\\install-browsers.ps1 (or the dev script does it). dev-services-up turns BrowserEngine:Enabled on for the Runner when Chromium is present; it stays off by default elsewhere.",
         "2. Live suite: $env:AGENTPLATFORM_REQUIRE_LIVE = \"1\"; dotnet test tests\\AgentPlatform.BrowserEngine.Tests. Expect 363 passed and 0 skipped.",
-        "3. Create a Browser connection with a start URL and outbound host list, then a browser tool (open, navigate, get text, extract table) pinned to it; publish with a second person; run it in a workflow and open the step details: a screenshot shows on failure.",
-        "4. Secure text: a type_into tool with a fixed credential scope types only on the connection start host; on any other host the step is refused and audited. Traces download for Admins only."
+        "3. Create a Browser connection with a start URL, then a browser tool (open, navigate, get text, extract table) pinned to it; publish with a second person; run it in a workflow and open the step details: a screenshot shows on failure.",
+        "4. Secure text: a type_into tool names a Credential asset (Assets, Credential type); the secret is leased at the moment of typing and typed only on the origin of the connection start URL; on any other origin the step is refused and audited. Traces download for Admins only."
       ],
-      "expect": "Browser steps run in an isolated session per run, outbound traffic goes only to listed hosts, secrets are typed only on the start host (until the allowed-hosts adapter lands), and evidence lands in the run artifacts. Known open follow-up: N5 (threat model R8)."
+      "expect": "Browser steps run in an isolated session per run, outbound reach is limited by the fixed protections (no host lists), secrets come from a Credential asset and are typed only on the start-URL origin, and evidence lands in the run artifacts. Known open follow-up: N5 (threat model R8)."
+    },
+    {
+      "id": "destination-simplification",
+      "area": "Connectors",
+      "status": "branch feat/destination-simplification",
+      "since": "0bb973a7",
+      "title": "No in-product host lists: a credential goes only to the approved connection's destination",
+      "where": "Worktree C:\\wt\\dest (branch feat/destination-simplification); Console Build > Agent Hub > Connections > Add connection; Help > Add a connection",
+      "as": "Two Admin users in one tenant (a connection is approved by a second person)",
+      "steps": [
+        "Env vars (PowerShell, worktree): $env:AGENTPLATFORM_TEST_DATABASE = \"AgentPlatformOwnerTest\"; $env:MSBUILDDISABLENODEREUSE = \"1\". Never AgentPlatformDev. Migration 0061 retires credentials.hosts.manage.",
+        "1. Fresh Development checkout: no config edit, no list entry, no script. Store a SQL login in the vault for the db-read scope (scripts\\dev-broker-with-lab-login.ps1 does it for the demo lab login).",
+        "2. Admin A: Add connection > SQL Server to localhost\\SRI port 1433 with that login. Submit the Draft (allowed before Discover so the login can be used), run Test and Discover. The submission shows awaitingDiscovery = true and cannot be approved (DISCOVERY_REQUIRED) until tables are chosen.",
+        "3. Choose tables, submit again; Admin B approves. A workflow run reads through the connection.",
+        "4. Refusals: a metadata or link-local address (169.254.169.254) is refused everywhere; loopback is refused outside Development; the platform's own database and endpoints are refused; changing a Draft's destination sends no credential until it is submitted and approved again.",
+        "5. Browser secure text: a type_into tool names a Credential asset; the secret is typed only on the start-URL origin of the browser connection.",
+        "6. Suites: CredentialHosts, CredentialBroker, AgentCatalog, AgentToolkit, RelationalEngine, EmailIntake, BrowserEngine, WebApiGateway, PlatformApi and the full AgentRunner suite on AgentPlatformOwnerTest."
+      ],
+      "expect": "No allowed-hosts screen, route, permission or config key is used; a credential is delivered only to the destination of the connection a second person approved; every approval, delivery and refusal is audited; the fixed protections have no setting that turns them off."
     },
     {
       "id": "queue-consumer",

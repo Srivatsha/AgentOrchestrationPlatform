@@ -110,7 +110,7 @@ public sealed class MailKitArchitectureTests
 /// <summary>Clean Architecture rules of the email intake component, and EI-C44's no-console rule.</summary>
 public sealed class EmailIntakeLayeringTests
 {
-    /// <summary>Domain references nothing; Application only Domain; nothing references Infrastructure except hosts and tests.</summary>
+    /// <summary>Domain references nothing; Application only Domain projects (its own, and the shared fixed destination protections in CredentialHosts.Domain, build-destination-simplification); nothing references Infrastructure except hosts and tests.</summary>
     [Fact]
     public void ReferenceRules()
     {
@@ -120,7 +120,7 @@ public sealed class EmailIntakeLayeringTests
         Assert.DoesNotContain("<PackageReference", domain, StringComparison.Ordinal);
         var application = File.ReadAllText(Path.Combine(root, "AgentPlatform.EmailIntake.Application", "AgentPlatform.EmailIntake.Application.csproj"));
         var refs = Regex.Matches(application, "ProjectReference Include=\"([^\"]+)\"").Select(m => Path.GetFileName(m.Groups[1].Value)).ToList();
-        Assert.Equal(new[] { "AgentPlatform.EmailIntake.Domain.csproj" }, refs);
+        Assert.Equal(new[] { "AgentPlatform.CredentialHosts.Domain.csproj", "AgentPlatform.EmailIntake.Domain.csproj" }, refs.OrderBy(r => r, StringComparer.Ordinal).ToArray());
     }
 
     /// <summary>EI-C44: no Console output in the component.</summary>

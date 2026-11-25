@@ -70,7 +70,7 @@ public sealed class RuntimeEndToEndLiveTests
         var runtimeLog = new CapturingLogger<RelationalToolRuntime>();
         var runtime = new RelationalToolRuntime(
             engine.Definitions, engine.Connections, registry, new AllowListStatementValidator(), resolver, engine.Sink, engine.Recorder, engine.Attribution,
-            new ConnectionConcurrencyLimiter(4, TimeSpan.FromSeconds(1)), Options.Create(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost" } }), runtimeLog);
+            new ConnectionConcurrencyLimiter(4, TimeSpan.FromSeconds(1)), Options.Create(new RelationalEngineOptions()), runtimeLog);
         return new Rig { Engine = engine, Runtime = runtime, Resolver = resolver, Providers = registry, Dns = dns, Logins = logins, RuntimeLog = runtimeLog, ProviderLog = providerLog };
     }
 
@@ -307,7 +307,7 @@ public sealed class RuntimeEndToEndLiveTests
         Assert.Equal(5, record.GetProperty("columns").GetArrayLength());
         Assert.DoesNotContain("Secrets", describe.ResultJson!, StringComparison.Ordinal);
 
-        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions { AllowedServers = new List<string> { "127.0.0.1" }, AllowedPorts = new List<int> { 59999 } }, "Development");
+        var policy = new DatabaseTargetPolicy(new RelationalEngineOptions(), "Development");
         using var login = _fixture.ReaderLogin();
         var details = new ConnectionDetails("127.0.0.1", 59999, "d", EncryptMode.Optional, true, true);
 

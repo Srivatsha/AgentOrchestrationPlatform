@@ -112,7 +112,7 @@ public sealed class MailboxWizardEndToEndTests
         var engines = new SqlRegisteredEngineSource(TestDatabase.ConnectionString());
         EngineManifestValidator validator = new ConnectorManifestValidator();
         var types = new ConnectionTypeCatalog(new IConnectionTypeRegistration[] { new RestConnectionTypeRegistration(), new MailboxConnectionTypeRegistration() });
-        var baseUrl = new BaseUrlPolicy(false, new HashSet<int> { 443 }, _ => true);
+        var baseUrl = new BaseUrlPolicy(false, true, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
         return new Caller(
             new ConnectionWizardService(new SqlConnectionWizardStore(TestDatabase.ConnectionString()), connections, engines, validator, types, baseUrl, guard, NullLogger<ConnectionWizardService>.Instance),
             new ConnectionApprovalService(new SqlConnectionApprovalStore(TestDatabase.ConnectionString()), connections, engines, validator, baseUrl, guard, NullLogger<ConnectionApprovalService>.Instance, new Audit()));
@@ -171,13 +171,7 @@ public sealed class MailboxWizardEndToEndTests
             "INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U); INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, @QN);",
             ("@P", projectId), ("@T", world.TenantId), ("@N", "mbx-e2e-" + projectId.ToString("N")[..8]), ("@U", world.Author.UserId), ("@Q", queueId), ("@QN", "invoices-" + queueId.ToString("N")[..8]));
 
-        // The Mailbox scope's allowed hosts: an Admin adds the GreenMail server and a SECOND Admin approves it (the database owner plays both, as the Broker host-binding tests do).
-        var entry = Guid.NewGuid();
-        await DefinitionRig.ExecAsync(
-            "INSERT INTO security.CredentialScopeAllowedHosts (EntryId, TenantId, TargetType, ScopeName, HostPattern, Port, IsWildcard, Status, AddedBy) VALUES (@E, @T, N'Mailbox', @S, N'127.0.0.1', @Port, 0, N'Pending', @A);",
-            ("@E", entry), ("@T", world.TenantId), ("@S", Scope), ("@Port", GreenMailServer.ImapsPort), ("@A", world.Author.UserId));
-        await DefinitionRig.ExecAsync("UPDATE security.CredentialScopeAllowedHosts SET Status = N'Active', ApprovedBy = @B, ApprovedAt = SYSUTCDATETIME() WHERE EntryId = @E;", ("@E", entry), ("@B", world.Approver.UserId));
-
+        // No host list to arrange (owner decision 2026-11-20): the mailbox login goes only to the connection's own server once it is submitted (Draft) or approved (Active).
         SecretServingBrokerProcess? broker = null;
         ServiceProvider? provider = null;
         var artifactRoot = Path.Combine(AppContext.BaseDirectory, "mbx-e2e-artifacts-" + Guid.NewGuid().ToString("N")[..8]);
@@ -189,11 +183,8 @@ public sealed class MailboxWizardEndToEndTests
                 .AddConfiguration(AgentInvokeTestSupport.BuildConfiguration(broker.BaseAddress, allowedHost: "127.0.0.1"))
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["environment"] = "Development",
                     ["CredentialBrokerBaseAddress"] = broker.BaseAddress,
                     ["EmailIntake:Enabled"] = "true",
-                    ["EmailIntake:AllowedServers:0"] = "127.0.0.1",
-                    ["EmailIntake:AllowedPorts:0"] = GreenMailServer.ImapsPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     ["EmailIntake:Development:AllowLoopback"] = "true",
                     ["EmailIntake:Development:PinnedSpkiSha256"] = GreenMailServer.LeafSpkiSha256(),
                     // The REAL artifact store (local backend, envelope encryption with a throwaway key) so the attachment is stored, sealed and read back (EI-C27).
@@ -206,6 +197,7 @@ public sealed class MailboxWizardEndToEndTests
             var services = new ServiceCollection();
             services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
             services.AddSingleton<IConfiguration>(configuration);
+            services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
             services.AddAgentRunnerInfrastructureCore(configuration, "Development");
             services.AddPlatformAuditing(configuration, "AgentRunner", "agent-runner-worker");
             services.AddRunnerAuditing();
@@ -236,7 +228,10 @@ public sealed class MailboxWizardEndToEndTests
             var intakeApi = new IntakeService(new SqlIntakeApiStore(() => TestDatabase.ConnectionString()), new IntakeCaller(world.TenantId, world.Author.UserId), provider.GetRequiredService<IIntakeAudit>());
             Assert.Equal("127.0.0.1", (await intakeApi.GetDetailsAsync(saved.ConnectionId, saved.RevisionId, default)).Server);
 
-            // 2. TEST and DISCOVER on the Draft: Runner jobs with ids only, a run-less probe lease per job, the vault login.
+            // 1b. SUBMIT for approval first: under the binding rule (D1) the Draft's mailbox login is leased only after submission, only for its own server and port (no list).
+            var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+
+            // 2. TEST and DISCOVER on the submitted Draft: Runner jobs with ids only, a run-less probe lease per job, the vault login.
             var jobs = provider.GetRequiredService<IServiceScopeFactory>();
             async Task<MailboxJobView> RunJobAsync(string kind)
             {
@@ -258,8 +253,7 @@ public sealed class MailboxWizardEndToEndTests
             Assert.Contains(folder, discovered.Folders!);
             Assert.Contains("INBOX", discovered.Folders!);
 
-            // 3. The ONE approval: the author is refused; a second person activates the connection and publishes the owned definition.
-            var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+            // 3. The ONE approval of that submission: the author is refused; a second person activates the connection and publishes the owned definition.
             var author = CallerFor(world.TenantId, world.Author.UserId, "agents.view", "connectors.manage", "connectors.publish");
             var authorView = await author.Approvals.GetAsync(submission.SubmissionId, default);
             await Assert.ThrowsAsync<ConnectorMakerCheckerException>(() => author.Approvals.ApproveAsync(submission.SubmissionId, authorView.RevisionRowVersion, new ApprovalEcho(authorView.ManifestSha256, authorView.RevisionSha256), default));

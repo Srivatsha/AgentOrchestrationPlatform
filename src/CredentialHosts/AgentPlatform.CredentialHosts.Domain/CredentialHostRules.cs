@@ -1,25 +1,37 @@
 // File: CredentialHostRules.cs
-// The pure decision table of "allowed hosts per credential scope" (threat model connection-wizard.md section 5.2; controls W2 and W3). No I/O: the caller
-// reads the scope's list and passes it in (null = the scope is UNBOUND, i.e. no list was ever approved).
+// The pure binding rule (owner decision 2026-11-20; Security Architect decisions D1 and D2 of build-destination-simplification). No I/O: the caller reads the revision's binding and passes it in.
 //
-// Decision table, in order:
-//   1. target type or scope name malformed                                 -> Refuse / ScopeInvalid
-//   2. scope BOUND (list is not null): an Active entry matches host + port -> Allow (matched entry id)
-//                                       otherwise (including an empty list) -> Refuse / HostNotListed       (removing entries never unbinds)
-//   3. scope UNBOUND and the revision is a Draft                            -> Refuse / NoListDraft          (a Draft never gets a credential for an unbound scope)
-//   4. scope UNBOUND, Active, purpose BrowserSecureText, SampleRequest or
-//      TestRequest                                                          -> Refuse / NoListNotPermitted   (new capabilities: nothing to stay compatible with; WA-F02. The test then runs
-//                                                                                                             unauthenticated and reports NoAllowedHosts)
-//   4b. scope UNBOUND, target type Relational, ANY purpose (test, discover, run call), Draft or Active
-//                                                                           -> Refuse / NoListNotPermitted   (WB-F02: relational logins are new in this chunk, so there is no legacy behaviour
-//                                                                                                             to keep; an Admin pair must list the server before any SQL login leaves the vault)
-//   5. scope UNBOUND, Active, any other purpose (reachability, run call) of any other target type -> NoListLegacyAllow (today's behaviour, audited as such)
-// Matching is ordinal on normalised text: exact name and exact port, or a one-label wildcard (*.suffix matches "label.suffix" only: not the suffix itself, not a deeper
-// name, not "evil" + suffix, not "suffix.evil.net"). An IP literal matches only an identical literal entry, never a name and never a wildcard.
+// Rule, in order:
+//   1. no destination                                            -> Refuse / HostInvalid
+//   2. target type or scope name malformed                       -> Refuse / ScopeInvalid
+//   3. no revision id                                            -> Refuse / ConnectionRequired   (a credential is never decided without the revision it is bound to)
+//   4. revision unknown, archived, Superseded or Discarded       -> Refuse / RevisionNotUsable
+//   5. the pair is not the revision's own credential pair        -> Refuse / ScopeInvalid
+//   6. the revision's own destination cannot be normalised       -> Refuse / HostInvalid
+//   7. destination is not the revision's own (name and port)     -> Refuse / DestinationMismatch
+//   8. ACTIVE revision                                           -> Allow (approved by a second person: its own destination only)
+//   9. DRAFT revision (D1): no open submission                   -> Refuse / NotSubmitted
+//      9a. the scope was EVER approved (some revision on the pair is Active or Superseded, any connection, archived included):
+//                           the Draft's destination is a CURRENT approved destination (Approved)   -> Allow
+//                           otherwise (open claims are ignored entirely)                           -> Refuse / ScopeBoundElsewhere
+//      9b. fresh scope (never approved): take the EARLIEST submission time among all Pending submissions on the pair, the Draft's own included:
+//                           every Pending submission at that earliest time names the Draft's destination -> Allow
+//                           otherwise                                                               -> Refuse / ScopeBoundElsewhere
+// Two separate sets, never merged (SE-D09/SE-D10, Security Architect ruling 2026-11-25, revision cycle 2), for the tenant and the same (target type, scope):
+//   * Approved: the destination of each connection's CURRENT Active revision, archived connections included (archiving never frees a destination a second person approved).
+//     Superseded revisions are NOT matchable: a retired destination (a decommissioned or compromised server) never comes back without a second person (SE-D10).
+//   * Claims: other revisions' Pending submissions with their submission times. They count ONLY before the scope's first approval, and only the earliest ones: a later claim
+//     is delivered only at the destination the earliest claimant chose (it widens nothing); a later claim elsewhere is refused, and a refused claim never makes another
+//     claim deliverable (SE-D09: no chain of claims). A tie at the earliest time with different destinations refuses every claimant. Withdrawn, superseded or discarded
+//     claims never count.
+// An unnormalisable destination in either set never matches (fail closed). Residual (owner decision pending, threat model section 14 R-D5, SE-D02): before a scope's first
+// approval, the maker of the earliest submitted Draft can test its credential at that Draft's own destination.
+// The fixed protections (metadata and link-local, loopback outside Development, the platform's own endpoints) are NOT part of this rule: every engine applies
+// FixedDestinationProtections itself, at the socket, because it is the engine that knows the resolved address.
 
 namespace AgentPlatform.CredentialHosts.Domain;
 
-/// <summary>Pure rules: scope shape, host matching and the decision table.</summary>
+/// <summary>Pure rules: scope shape and the binding decision.</summary>
 public static class CredentialHostRules
 {
     /// <summary>The longest scope name (the Credential Broker's vault path segment limit; equals CredentialScopeNameRule.MaxLength).</summary>
@@ -55,47 +67,16 @@ public static class CredentialHostRules
     public static bool IsValidTargetType(string? targetType) =>
         !string.IsNullOrEmpty(targetType) && targetType.Length <= MaxTargetTypeLength && targetType.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    /// <summary>True when the host matches the pattern (exact, or one-label wildcard) on name and port.</summary>
-    /// <param name="pattern">A normalised list entry.</param>
-    /// <param name="host">A normalised destination.</param>
-    /// <returns>True on a match.</returns>
-    /// <remarks>
-    /// Steps: the port must be equal. An exact pattern needs an ordinal-equal name (IP literal and name never cross-match because both are normalised text).
-    /// A wildcard never matches an IP literal; it matches when the host ends with "." + suffix and the text before that is exactly one non-empty label (no dot).
-    /// </remarks>
-    public static bool Matches(CredentialHostPattern pattern, CredentialHost host)
-    {
-        if (pattern.Port != host.Port)
-        {
-            return false;
-        }
-
-        if (!pattern.IsWildcard)
-        {
-            return string.Equals(pattern.Name, host.Name, StringComparison.Ordinal);
-        }
-
-        if (host.IsIpLiteral)
-        {
-            return false;
-        }
-
-        var suffix = pattern.Name[1..]; // ".example.com"
-        if (!host.Name.EndsWith(suffix, StringComparison.Ordinal) || host.Name.Length <= suffix.Length)
-        {
-            return false;
-        }
-
-        var label = host.Name[..^suffix.Length];
-        return label.Length > 0 && !label.Contains('.');
-    }
-
-    /// <summary>The decision table.</summary>
+    /// <summary>The binding rule.</summary>
     /// <param name="query">The question.</param>
-    /// <param name="list">The scope's Active entries when it is BOUND; null when the scope is unbound.</param>
+    /// <param name="binding">What the server read about the query's revision; null when the revision is unknown to the tenant.</param>
     /// <returns>The decision.</returns>
-    /// <remarks>Steps: see the file header (the rows in order; row 4 covers SampleRequest and TestRequest as well as BrowserSecureText, and row 4b refuses every purpose of an unbound Relational scope: WB-F02). A null host in the query is HostInvalid.</remarks>
-    public static CredentialHostDecision Decide(CredentialHostQuery query, CredentialHostList? list)
+    /// <remarks>
+    /// Steps: see the file header, rows 1 to 9, in order. For a submitted Draft:
+    /// 1. Ever-approved scope: allow only at a current approved destination; claims are ignored.
+    /// 2. Fresh scope: find the earliest Pending submission time (own included); allow only when every claim at that time (the Draft's own counts as matching) names the Draft's destination.
+    /// </remarks>
+    public static CredentialHostDecision Decide(CredentialHostQuery query, RevisionBinding? binding)
     {
         if (query.Host is null)
         {
@@ -107,27 +88,67 @@ public static class CredentialHostRules
             return CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeInvalid);
         }
 
-        if (list is not null)
+        if (query.RevisionId is null)
         {
-            foreach (var entry in list.Entries)
+            return CredentialHostDecision.Refuse(CredentialHostRefusal.ConnectionRequired);
+        }
+
+        if (binding is null)
+        {
+            return CredentialHostDecision.Refuse(CredentialHostRefusal.RevisionNotUsable);
+        }
+
+        var isDraft = string.Equals(binding.Status, "Draft", StringComparison.Ordinal);
+        if (!isDraft && !string.Equals(binding.Status, "Active", StringComparison.Ordinal))
+        {
+            return CredentialHostDecision.Refuse(CredentialHostRefusal.RevisionNotUsable);
+        }
+
+        if (!string.Equals(binding.TargetType, query.TargetType, StringComparison.Ordinal)
+            || !string.Equals(binding.ScopeName, query.ScopeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeInvalid);
+        }
+
+        if (binding.Destination is null)
+        {
+            return CredentialHostDecision.Refuse(CredentialHostRefusal.HostInvalid);
+        }
+
+        if (!binding.Destination.SameDestination(query.Host))
+        {
+            return CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch);
+        }
+
+        if (!isDraft)
+        {
+            return CredentialHostDecision.Allowed;
+        }
+
+        if (!binding.HasOpenSubmission)
+        {
+            return CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted);
+        }
+
+        var destination = binding.Destination;
+        if (binding.ScopeEverApproved)
+        {
+            return binding.Approved.Any(approved => destination.SameDestination(approved))
+                ? CredentialHostDecision.Allowed
+                : CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeBoundElsewhere);
+        }
+
+        var earliest = binding.OpenSubmittedAt!.Value;
+        foreach (var claim in binding.Claims)
+        {
+            if (claim.SubmittedAt < earliest)
             {
-                if (Matches(entry.Pattern, query.Host))
-                {
-                    return CredentialHostDecision.Allowed(entry.EntryId);
-                }
+                earliest = claim.SubmittedAt;
             }
-
-            return CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed);
         }
 
-        if (query.RevisionState != CredentialRevisionState.Active)
-        {
-            return CredentialHostDecision.Refuse(CredentialHostRefusal.NoListDraft);
-        }
-
-        return string.Equals(query.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.OrdinalIgnoreCase)
-            || query.Purpose is CredentialHostPurpose.BrowserSecureText or CredentialHostPurpose.SampleRequest or CredentialHostPurpose.TestRequest or CredentialHostPurpose.MailboxIntake
-            ? CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted)
-            : CredentialHostDecision.LegacyAllow;
+        return binding.Claims.Where(claim => claim.SubmittedAt == earliest).All(claim => destination.SameDestination(claim.Destination))
+            ? CredentialHostDecision.Allowed
+            : CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeBoundElsewhere);
     }
 }

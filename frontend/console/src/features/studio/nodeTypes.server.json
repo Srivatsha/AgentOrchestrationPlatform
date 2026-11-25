@@ -4,7 +4,7 @@
     "displayName": "Toolkit Action",
     "category": "action",
     "group": "Actions",
-    "description": "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the outbound allow-list before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
+    "description": "Calls one operation of one connector from the Agent Toolkit: choose the connector, then its operation, and the fields come from that operation. Today the only operation with a runtime is HttpApi request, so the node sends one HTTP request, using a credential scope the Credential Broker checks out for the call. The target URL is checked against the fixed outbound protections before anything is sent. A connector or operation that is planned (no runtime yet) is refused.",
     "executionModel": "Activity",
     "properties": [
       {
@@ -13,7 +13,7 @@
         "required": true,
         "bindable": true,
         "role": "input",
-        "description": "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the outbound allow-list by the connector. May contain bindings.",
+        "description": "Property of the HttpApi request operation: required there, not used by other operations (so Studio asks for it only when the operation is HttpApi request). Absolute target URL. Checked against the fixed outbound protections by the connector. May contain bindings.",
         "defaultValue": null,
         "allowedValues": null,
         "editableInStudio": true
@@ -100,8 +100,8 @@
     "limits": [
       {
         "name": "Outbound targets",
-        "value": "Allow-list only",
-        "description": "A URL outside the outbound allow-list, or one that resolves to a private address, is refused before any request is sent."
+        "value": "Fixed protections",
+        "description": "A URL that is one of the platform's own endpoints, or that resolves to a cloud metadata or link-local address (or to loopback outside Development), is refused before any request is sent."
       },
       {
         "name": "Attempts",
@@ -459,7 +459,7 @@
     "displayName": "Notify (Webhook)",
     "category": "action",
     "group": "Actions",
-    "description": "Posts a message to a webhook (a chat channel or an incident tool). It reuses the toolkit.http executor with a fixed POST, so the same outbound allow-list applies.",
+    "description": "Posts a message to a webhook (a chat channel or an incident tool). It reuses the toolkit.http executor with a fixed POST, so the same fixed outbound protections apply.",
     "executionModel": "Activity",
     "properties": [
       {
@@ -468,7 +468,7 @@
         "required": true,
         "bindable": false,
         "role": "input",
-        "description": "Absolute URL of the receiver. Fixed (not bindable) so a notification target cannot be redirected by data. Checked against the outbound allow-list.",
+        "description": "Absolute URL of the receiver. Fixed (not bindable) so a notification target cannot be redirected by data. Checked against the fixed outbound protections.",
         "defaultValue": null,
         "allowedValues": null,
         "editableInStudio": true
@@ -516,8 +516,8 @@
     "limits": [
       {
         "name": "Outbound targets",
-        "value": "Allow-list only",
-        "description": "A URL outside the outbound allow-list is refused before any request is sent."
+        "value": "Fixed protections",
+        "description": "A URL that is one of the platform's own endpoints, or a cloud metadata, link-local or (outside Development) loopback address, is refused before any request is sent."
       }
     ],
     "example": {

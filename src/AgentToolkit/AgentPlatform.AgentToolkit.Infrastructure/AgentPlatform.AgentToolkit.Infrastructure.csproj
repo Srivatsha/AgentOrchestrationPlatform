@@ -38,6 +38,7 @@
     <!-- The one place a concrete SDK/provider is referenced, per the Project structure convention. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.10" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
     <!-- Named-client retry/circuit-breaker/timeout policies, per the spec's explicit "Polly" call-out. -->

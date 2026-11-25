@@ -1,7 +1,8 @@
 // File: FakeHostBinding.cs
-// Test doubles for the host-binding ports of the Credential Broker (build-connection-wizard W8 and W9): a configurable ICredentialHostPolicy / ICredentialScopeBindingReader
-// (so the decision table can be exercised without a database; the REAL policy over the REAL list tables is exercised by BrokerProbeHostBindingTests and
-// BrokerRunLeaseHostBindingTests) and an in-memory IRunLeaseConnectionReader. The default fake is "unbound and Active": every scope behaves as it did before allowed hosts.
+// Test doubles for the destination-binding ports of the Credential Broker (owner decision 2026-11-20; it replaces the allowed-hosts fakes of build-connection-wizard W8 and W9): a
+// configurable ICredentialHostPolicy / ICredentialScopeBindingReader (so the Broker's own sequencing can be exercised without a database; the REAL policy over the REAL revision rows
+// is exercised by BrokerHostBindingTests and CredentialHosts.Tests.RealBindingPolicyTests) and an in-memory IRunLeaseConnectionReader. The default fake allows the destination it is
+// asked about and reports every scope as unreferenced.
 
 namespace AgentPlatform.CredentialBroker.Tests.Fakes;
 
@@ -9,14 +10,17 @@ using AgentPlatform.CredentialBroker.Application.Interfaces;
 using AgentPlatform.CredentialBroker.Application.Models;
 using AgentPlatform.CredentialHosts.Domain;
 
-/// <summary>A host policy whose answer a test sets; by default it applies the pure decision table to an unbound scope.</summary>
+/// <summary>A host policy whose answer a test sets; by default it allows every question and reports every scope Unbound.</summary>
 public sealed class FakeHostPolicy : ICredentialHostPolicy, ICredentialScopeBindingReader
 {
-    /// <summary>The list of the scope: null is unbound (the default), non-null is bound with those Active entries.</summary>
-    public CredentialHostList? List { get; set; }
+    /// <summary>A fixed decision returned for every question; null (default) means: an Active revision is allowed and a Draft is allowed only when <see cref="DraftsAreSubmitted"/> is set (else NotSubmitted).</summary>
+    public CredentialHostDecision? Decision { get; set; }
 
-    /// <summary>Overrides the binding state answer (null: derived from <see cref="List"/>).</summary>
-    public CredentialScopeBindingState? State { get; set; }
+    /// <summary>True when a Draft counts as submitted for approval (default false, like a freshly saved Draft).</summary>
+    public bool DraftsAreSubmitted { get; set; }
+
+    /// <summary>The scope usage answer (default: Unbound).</summary>
+    public CredentialScopeBindingState State { get; set; } = CredentialScopeBindingState.Unbound;
 
     /// <summary>Every query the policy was asked.</summary>
     public List<CredentialHostQuery> Queries { get; } = new();
@@ -25,12 +29,11 @@ public sealed class FakeHostPolicy : ICredentialHostPolicy, ICredentialScopeBind
     public Task<CredentialHostDecision> EvaluateAsync(CredentialHostQuery query, CancellationToken cancellationToken)
     {
         Queries.Add(query);
-        return Task.FromResult(CredentialHostRules.Decide(query, List));
+        return Task.FromResult(Decision ?? (query.RevisionState == CredentialRevisionState.Draft && !DraftsAreSubmitted ? CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted) : CredentialHostDecision.Allowed));
     }
 
     /// <inheritdoc/>
-    public Task<CredentialScopeBindingState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken) =>
-        Task.FromResult(State ?? (List is null ? CredentialScopeBindingState.Unbound : CredentialScopeBindingState.Bound));
+    public Task<CredentialScopeBindingState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken) => Task.FromResult(State);
 }
 
 /// <summary>An <see cref="IRunLeaseConnectionReader"/> backed by an in-memory dictionary keyed by (tenant, connection).</summary>

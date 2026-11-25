@@ -1,11 +1,13 @@
 // File: WizardFetchRunnerTests.cs
 // Controls W15 and W16 of the connection wizard threat model (docs/architecture/threat-models/connection-wizard.md 5.4), in the Runner, end to end with the REAL worker, the REAL
 // outbound policy and HTTP engine client, the REAL SQL rows (connectors.ConnectionTests and connectors.SpecImportJobs of migration 0054), and a loopback upstream:
-//   SampleRequestRunnerTests (W15): the sample request obeys the outbound rules: a host off the allow-list and a private address are refused with nothing sent; EVERY redirect, the same
+//   Owner decision 2026-11-20 (build-destination-simplification): there is no host allow-list any more; the outbound rules are the fixed protections (no metadata or link-local
+//   address anywhere, loopback only in Development, never the platform's own endpoints). An unknown host is refused by nothing but its own DNS answer.
+//   SampleRequestRunnerTests (W15): the sample request obeys the outbound rules: a metadata literal and a name resolving to loopback outside Development are refused with nothing sent; EVERY redirect, the same
 //     host included, is REDIRECT_NOT_FOLLOWED and the other server sees nothing; the PROPOSAL holds structure only (no value of the URL or of the response); the request path is cleared
-//     when the row completes; the credential travels ONLY to a host on the scope's allowed list (otherwise the sample runs without it and the API's own 401 gives a proposal with no
+//     when the row completes; the credential travels ONLY to a SUBMITTED Draft's own destination (otherwise the sample runs without it and the API's own 401 gives a proposal with no
 //     response shape); the finished fetch is audited with the host only.
-//   SpecImportByUrlTests (W16): import by URL is fetched BY THE RUNNER only, from the platform outbound allow-list, with NO credential header ever (even when the job names a connection that
+//   SpecImportByUrlTests (W16): import by URL is fetched BY THE RUNNER only, under the fixed protections, with NO credential header ever (even when the job names a connection that
 //     has a credential), refusing redirects, anything over 2 MiB, wrong content types and signed links; it writes only the importer's proposal (never the raw document), clears the URL
 //     when it finishes, and the Platform API then creates the Draft AS THE REQUESTER.
 
@@ -117,27 +119,33 @@ public sealed class SampleRequestRunnerTests
         Assert.DoesNotContain("vendors", audit, StringComparison.Ordinal);
     }
 
-    /// <summary>W15: a host that is not on the allow-list and a private literal address are refused with their codes, NOTHING is sent and no proposal is written.</summary>
+    /// <summary>
+    /// W15 under the fixed protections (owner decision 2026-11-20): a cloud metadata literal is refused PRIVATE_ADDRESS; a host that is on no list is NOT refused by a list any more
+    /// (never HOST_NOT_ALLOWED) and fails only on its own DNS answer (a reserved .test name does not resolve; a hijacking resolver's public answer is refused by this rig's
+    /// loopback-only classifier). NOTHING is sent and no proposal is written.
+    /// </summary>
     [Fact]
-    public async Task HostOffList_AndPrivateAddress_AreRefused()
+    public async Task MetadataLiteral_IsRefused_AndNoListRefusesAnUnknownHost()
     {
         await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody));
-        var offList = await AddDraftAsync(rig, $"http://not-allowed.example.test:{rig.Server.Port}/v1");
-        var privateLiteral = await AddDraftAsync(rig, $"http://127.0.0.1:{rig.Server.Port}/v1");
+        var unknownHost = await AddDraftAsync(rig, $"http://not-allowed.example.test:{rig.Server.Port}/v1");
+        var metadataLiteral = await AddDraftAsync(rig, $"http://169.254.169.254:{rig.Server.Port}/v1");
 
-        var offListTest = await RunSampleAsync(rig, offList.ConnectionId, offList.RevisionId, "/vendors");
-        var privateTest = await RunSampleAsync(rig, privateLiteral.ConnectionId, privateLiteral.RevisionId, "/vendors");
+        var unknownTest = await ResultAsync(await RunSampleAsync(rig, unknownHost.ConnectionId, unknownHost.RevisionId, "/vendors"));
+        var metadataTest = await ResultAsync(await RunSampleAsync(rig, metadataLiteral.ConnectionId, metadataLiteral.RevisionId, "/vendors"));
 
-        Assert.Equal(("Completed", "HOST_NOT_ALLOWED", null), ((await ResultAsync(offListTest)).Status, (await ResultAsync(offListTest)).Code, (await ResultAsync(offListTest)).Proposal));
-        Assert.Equal(("Completed", "PRIVATE_ADDRESS", null), ((await ResultAsync(privateTest)).Status, (await ResultAsync(privateTest)).Code, (await ResultAsync(privateTest)).Proposal));
+        Assert.Equal("Completed", unknownTest.Status);
+        Assert.Contains(unknownTest.Code, new[] { "DNS_FAILED", "PRIVATE_ADDRESS" });
+        Assert.Null(unknownTest.Proposal);
+        Assert.Equal(("Completed", "PRIVATE_ADDRESS", null), (metadataTest.Status, metadataTest.Code, metadataTest.Proposal));
         Assert.Empty(rig.Server.Requests);
     }
 
-    /// <summary>W15: a name that RESOLVES to a private address is refused by the shared outbound policy (the default classifier), nothing is sent.</summary>
+    /// <summary>W15: a name that RESOLVES to loopback is refused by the shared outbound policy with the production classifier outside Development (fixed protection D3), nothing is sent.</summary>
     [Fact]
-    public async Task HostResolvingToAPrivateAddress_IsRefused()
+    public async Task HostResolvingToLoopback_OutsideDevelopment_IsRefused()
     {
-        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody), replace: s => s.AddSingleton<INetworkAddressClassifier, DefaultNetworkAddressClassifier>());
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", VendorsBody), replace: s => s.AddSingleton<INetworkAddressClassifier>(new DefaultNetworkAddressClassifier(isDevelopment: false)));
         var (connectionId, revisionId) = await AddDraftAsync(rig, rig.Server.Origin + "/v1");
 
         var testId = await RunSampleAsync(rig, connectionId, revisionId, "/vendors");
@@ -187,19 +195,19 @@ public sealed class SampleRequestRunnerTests
     /// <summary>A rig with a real Broker process that serves the sample key from the Development secret provider.</summary>
     private static async Task<DefinitionRig> CredentialRigAsync(AgentInvokeTestSupport.World world, SecretServingBrokerProcess broker)
     {
-        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress, ["AgentToolkit:AllowedHosts:1"] = "127.0.0.1" };
+        var configure = new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress };
         return await CreateAsync(RequiresKey(Key), scope: "invoke", auth: HeaderAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", configure: configure, replace: RealAudit(), existingWorld: world);
     }
 
-    /// <summary>W15 / D7: the credential goes ONLY to a host on the scope's allowed list. Listed: the upstream sees the key, the mode is Used and the proposal has a response shape. Not listed: no key, mode HostNotAllowed, and the API's own 401 gives a proposal with the path and parameters but NO response shape.</summary>
+    /// <summary>W15 under the binding rule (supersedes D7's list): a SUBMITTED Draft's sample request carries the credential to its own destination (the upstream sees the key, the mode is Used and the proposal has a response shape); a Draft that was not submitted gets no key, mode HostNotAllowed, and the API's own 401 gives a proposal with the path and parameters but NO response shape.</summary>
     [Fact]
-    public async Task CredentialOnlyOnListedHost()
+    public async Task CredentialOnlyForASubmittedDraftsOwnDestination()
     {
         var world = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var listedRig = await CredentialRigAsync(world, broker);
-        await BindAsync(listedRig, "localhost", listedRig.Server.Port);
         var listedDraft = await NewDraftAsync(listedRig);
+        await SubmitAsync(listedRig, listedDraft);
 
         var listed = await RunSampleAsync(listedRig, listedRig.ConnectionId, listedDraft, "/vendors?page=1");
 
@@ -211,8 +219,7 @@ public sealed class SampleRequestRunnerTests
         var otherWorld = await AgentInvokeTestSupport.CreateWorldAsync();
         await using var otherBroker = await SecretServingBrokerProcess.StartAsync(otherWorld.TenantId, "HttpApi", "invoke", JsonSerializer.Serialize(new { apiKey = Key }));
         await using var unlistedRig = await CredentialRigAsync(otherWorld, otherBroker);
-        await BindAsync(unlistedRig, "other.example.test", 443);
-        var unlistedDraft = await NewDraftAsync(unlistedRig);
+        var unlistedDraft = await NewDraftAsync(unlistedRig); // not submitted for approval
 
         var unlisted = await RunSampleAsync(unlistedRig, unlistedRig.ConnectionId, unlistedDraft, "/vendors?page=1");
 
@@ -294,25 +301,30 @@ public sealed class SpecImportByUrlTests
         Assert.Equal("Granted|null|ImportByUrl|localhost:" + rig.Server.Port + "|false|", audit);
     }
 
-    /// <summary>W16: a host off the platform allow-list, a private literal and a link that names a private-resolving host are refused; nothing is fetched and the URL is cleared.</summary>
+    /// <summary>
+    /// W16 under the fixed protections (owner decision 2026-11-20): a host on no list is NOT refused by a list any more (never IMPORT_URL_INVALID for that reason) and fails only on its
+    /// own DNS answer (DNS_FAILED for a reserved .test name; PRIVATE_ADDRESS if a hijacking resolver answers, under this rig's loopback-only classifier); nothing is fetched and the URL is cleared.
+    /// </summary>
     [Fact]
-    public async Task HostOffList_Refused()
+    public async Task UnknownHost_IsRefusedOnlyByItsOwnDnsAnswer()
     {
         await using var rig = await RigAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Doc));
         var job = await InsertJobAsync(rig, $"http://not-allowed.example.test:{rig.Server.Port}/openapi.json");
 
         var result = await RunAsync(rig, job);
 
-        Assert.Equal(("Failed", "IMPORT_URL_INVALID", null, null), result);
+        Assert.Equal("Failed", result.Status);
+        Assert.Contains(result.Code, new[] { "DNS_FAILED", "PRIVATE_ADDRESS" });
+        Assert.Equal((null, null), (result.Proposal, result.Url));
         Assert.Empty(rig.Server.Requests);
     }
 
-    /// <summary>W16: a private literal is refused by the URL rule, and a name that RESOLVES to a private address is refused by the shared outbound policy (PRIVATE_ADDRESS); nothing is sent.</summary>
+    /// <summary>W16: a metadata literal is refused by the URL rule (IMPORT_URL_INVALID), and a name that RESOLVES to loopback outside Development is refused by the shared outbound policy with the production classifier (PRIVATE_ADDRESS); nothing is sent.</summary>
     [Fact]
-    public async Task PrivateAddress_Refused()
+    public async Task MetadataLiteral_AndLoopbackOutsideDevelopment_Refused()
     {
-        await using var rig = await RigAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Doc), s => s.AddSingleton<INetworkAddressClassifier, DefaultNetworkAddressClassifier>());
-        var literal = await InsertJobAsync(rig, $"http://127.0.0.1:{rig.Server.Port}/openapi.json");
+        await using var rig = await RigAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "application/json", Doc), s => s.AddSingleton<INetworkAddressClassifier>(new DefaultNetworkAddressClassifier(isDevelopment: false)));
+        var literal = await InsertJobAsync(rig, $"http://169.254.169.254:{rig.Server.Port}/openapi.json");
         var literalResult = await RunAsync(rig, literal);
         var resolving = await InsertJobAsync(rig, rig.Server.Origin + "/openapi.json");
         var resolvingResult = await RunAsync(rig, resolving);

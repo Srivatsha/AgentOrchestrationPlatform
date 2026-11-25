@@ -1,9 +1,12 @@
 // File: BrowserRunnerAdapters.cs
 // The Runner's two adapters for the Browser engine's ports (build-browser-engine part 2):
-//   * BrokerSecureValueLeaser (ISecureValueLeaser): leases the secure value of a credential scope from the Credential Broker EXACTLY the way DefinitionToolRuntime does for a
-//     connector credential: the Broker token is minted for the run's tenant only (ServiceCallScope.ForTenant), the request carries the run id, the scope with the target type
-//     "Browser" and a short time to live, and the lease is revoked when the handle is disposed (the engine disposes it in finally on every path). The revealed copy of the secret is
-//     handed out as a fresh SecretText per call and the dictionary Reveal() returns is cleared at once (BE-C22). Nothing is logged.
+//   * BrokerSecureValueLeaser (ISecureValueLeaser): leases the secure value of a Credential asset's scope from the Credential Broker EXACTLY the way DefinitionToolRuntime does for a
+//     connector credential: the Broker token is minted for the run's tenant only (ServiceCallScope.ForTenant), the request carries the run id, the asset's target type and scope,
+//     the browser CONNECTION id (the Broker binds the lease to that connection's Active revision and destination) and a short time to live, and the lease is revoked when the
+//     handle is disposed (the engine disposes it in finally on every path). The revealed copy of the secret is handed out as a fresh SecretText per call and the dictionary
+//     Reveal() returns is cleared at once (BE-C22). Nothing is logged.
+//   * SqlCredentialAssetResolver (ICredentialAssetResolver): one parameterized read of assets.Assets for the run's tenant: the run's project row wins over the shared (tenant) row,
+//     only a Credential row with both pointer columns counts (anything else, and another project's asset, is the same null). It reads no value column.
 //   * RunnerBrowserUploadResolver (IBrowserUploadResolver): resolves upload references through the SAME rule every artifact read uses (C42): the artifact must exist in the run's
 //     tenant, belong to the run's own project and to the run itself, be Committed and not expired; any other case, and any string that is not an artifact id, is ONE answer (null).
 //     A screenshot or trace is not an upload source (only octet-stream and json artifacts); each file is at most 16 MiB and at most ten are resolved.
@@ -32,13 +35,15 @@ public sealed class BrokerSecureValueLeaser : ISecureValueLeaser
     /// <remarks>
     /// Steps:
     /// 1. Mint the Broker token for exactly the run's tenant (never from anything the model or a client supplied).
-    /// 2. Request the lease for the run, target type Browser and the tool's scope with the given time to live (the Broker clamps it).
+    /// 2. Request the lease for the run, the Credential asset's target type and scope, and the browser CONNECTION id (build-destination-simplification deliverable 4): the Broker
+    ///    loads that connection's Active revision in the token's tenant, requires its credential pair to be the asset's, and binds the lease to the revision's start-URL destination
+    ///    (D2 refuses a browser lease without a connection). The time to live is clamped by the Broker.
     /// 3. Return a handle whose disposal revokes the lease (never throwing).
     /// </remarks>
-    public async Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, string scopeName, TimeSpan timeToLive, CancellationToken cancellationToken)
+    public async Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, Guid connectionId, CredentialAssetPointer asset, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         using var tenantScope = ServiceCallScope.ForTenant(tenantId);
-        var lease = await _broker.RequestAsync(new CredentialLeaseRequest(new RunId(runId), new CredentialScope("Browser", scopeName), timeToLive), cancellationToken).ConfigureAwait(false);
+        var lease = await _broker.RequestAsync(new CredentialLeaseRequest(new RunId(runId), new CredentialScope(asset.TargetType, asset.ScopeName), timeToLive, connectionId), cancellationToken).ConfigureAwait(false);
         return new Handle(_broker, lease, tenantId);
     }
 
@@ -88,6 +93,51 @@ public sealed class BrokerSecureValueLeaser : ISecureValueLeaser
             using var tenantScope = ServiceCallScope.ForTenant(_tenantId);
             await _broker.RevokeAsync(_lease, CancellationToken.None).ConfigureAwait(false);
         }
+    }
+}
+
+/// <summary>Resolves the Credential asset of a secure text step from assets.Assets (the same narrow read pattern as SqlAssetValueSource).</summary>
+public sealed class SqlCredentialAssetResolver : ICredentialAssetResolver
+{
+    private const byte CredentialType = 5; // ref.AssetTypeCodes: Credential
+    private readonly string _connectionString;
+
+    /// <summary>Creates the resolver over the platform database.</summary>
+    /// <param name="connectionString">The connection string of the database holding assets.Assets.</param>
+    public SqlCredentialAssetResolver(string connectionString) => _connectionString = connectionString;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. A blank or over-long name is null (nothing is read).
+    /// 2. One parameterized SELECT by tenant and name, rows of the run's project or the shared (tenant) scope only; the project row wins (ORDER BY, TOP 1). Another project's asset is
+    ///    never read, so it is the same answer as a missing one.
+    /// 3. The winner must be a Credential asset with both pointer columns; anything else is null. No value column is selected.
+    /// </remarks>
+    public async Task<CredentialAssetPointer?> ResolveAsync(Guid tenantId, Guid projectId, string assetName, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(assetName) || assetName.Length > 200)
+        {
+            return null;
+        }
+
+        await using var connection = new Microsoft.Data.SqlClient.SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT TOP (1) a.AssetId, a.AssetTypeId, a.CredentialTargetType, a.CredentialScopeName FROM assets.Assets a " +
+            "WHERE a.TenantId = @T AND a.Name = @N AND (a.ProjectId IS NULL OR a.ProjectId = @P) " +
+            "ORDER BY CASE WHEN a.ProjectId IS NULL THEN 1 ELSE 0 END;";
+        command.Parameters.AddWithValue("@T", tenantId);
+        command.Parameters.AddWithValue("@N", assetName);
+        command.Parameters.AddWithValue("@P", projectId == Guid.Empty ? DBNull.Value : (object)projectId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.GetByte(1) != CredentialType || reader.IsDBNull(2) || reader.IsDBNull(3))
+        {
+            return null;
+        }
+
+        return new CredentialAssetPointer(reader.GetGuid(0), reader.GetString(2), reader.GetString(3));
     }
 }
 

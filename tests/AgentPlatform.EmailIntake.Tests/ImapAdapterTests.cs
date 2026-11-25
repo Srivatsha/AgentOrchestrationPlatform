@@ -14,21 +14,17 @@ namespace AgentPlatform.EmailIntake.Tests;
 /// <summary>Shared builders of adapter tests.</summary>
 internal static class Adapter
 {
-    /// <summary>Options allowing the loopback test server.</summary>
+    /// <summary>Options for the loopback test server (loopback itself is allowed by the environment name Development, not by a list; the retired server and port lists no longer exist).</summary>
     public static EmailIntakeOptions Options(string? pin, params int[] ports)
     {
-        var options = new EmailIntakeOptions
-        {
-            AllowedServers = new List<string> { "127.0.0.1", "localhost", "mail.test" },
-            AllowedPorts = ports.Length == 0 ? new List<int> { GreenMailServer.ImapsPort } : ports.ToList(),
-        };
+        var options = new EmailIntakeOptions();
         options.Development.AllowLoopback = true;
         options.Development.PinnedSpkiSha256 = pin;
         return options;
     }
 
     /// <summary>A policy for an environment.</summary>
-    public static MailboxTargetPolicy Policy(EmailIntakeOptions options, string environment = "Development") => new(options, environment, a => IPAddress.IsLoopback(a) || a.ToString().StartsWith("10.", StringComparison.Ordinal));
+    public static MailboxTargetPolicy Policy(EmailIntakeOptions options, string environment = "Development") => new(options, environment);
 
     /// <summary>The GreenMail IMAPS target.</summary>
     public static MailboxTarget Target(string server = "127.0.0.1", int? port = null, string security = MailboxSecurityModes.ImplicitTls) =>
@@ -43,50 +39,91 @@ internal static class Adapter
         new ImapMailboxClientFactory(Policy(Options(GreenMailServer.LeafSpkiSha256()))).ConnectAsync(Target(), Credential(), CancellationToken.None);
 }
 
-/// <summary>EI-C07: operator lists.</summary>
+/// <summary>EI-C07 (reduced 2026-11-20): the fixed server rules; the operator server and port lists are retired.</summary>
 public sealed class MailboxTargetPolicyTests
 {
-    /// <summary>EI-C07: a server off the operator list is refused even on an allowed port; an empty list allows nothing.</summary>
+    /// <summary>There is no list: any ordinary, private or intranet server is accepted on a valid port with a matching security mode; metadata and link-local are refused always; loopback only in Development.</summary>
     [Fact]
-    public void OffOperatorList_Refused()
+    public void NoListExists_FixedRulesApply()
     {
-        var policy = Adapter.Policy(new EmailIntakeOptions { AllowedServers = new List<string> { "imap.supplier.example", "203.0.113.0/24" } }, "Production");
-        Assert.Null(policy.CheckServer("IMAP.supplier.example.", 993, MailboxSecurityModes.ImplicitTls));
-        Assert.Null(policy.CheckServer("203.0.113.9", 993, MailboxSecurityModes.ImplicitTls));
-        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("imap.attacker.example", 993, MailboxSecurityModes.ImplicitTls));
-        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("198.51.100.1", 993, MailboxSecurityModes.ImplicitTls));
-        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, Adapter.Policy(new EmailIntakeOptions(), "Production").CheckServer("imap.supplier.example", 993, MailboxSecurityModes.ImplicitTls));
+        var production = Adapter.Policy(new EmailIntakeOptions(), "Production");
+        Assert.Null(production.CheckServer("IMAP.supplier.example.", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Null(production.CheckServer("203.0.113.9", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Null(production.CheckServer("10.2.3.4", 2993, MailboxSecurityModes.ImplicitTls));
+        Assert.Null(production.CheckServer("mailhost", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, production.CheckServer("169.254.169.254", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, production.CheckServer("fe80::1", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, production.CheckServer("localhost", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, production.CheckServer("127.0.0.1", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Null(Adapter.Policy(new EmailIntakeOptions(), "Development").CheckServer("127.0.0.1", 6893, MailboxSecurityModes.ImplicitTls));
     }
 
-    /// <summary>EI-C07: a port off the list, 993 with STARTTLS, 143 with implicit TLS, or an unknown security mode are refused.</summary>
+    /// <summary>The retired keys change nothing: the same decisions with or without them (they no longer exist as options).</summary>
     [Fact]
-    public void PortNotAllowed_Refused()
+    public void RetiredKeysAreListedAndInert()
     {
-        var policy = Adapter.Policy(new EmailIntakeOptions { AllowedServers = new List<string> { "imap.supplier.example" } }, "Production");
-        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("imap.supplier.example", 2993, MailboxSecurityModes.ImplicitTls));
+        Assert.Contains("EmailIntake:AllowedServers", EmailIntakeOptions.RetiredKeys);
+        Assert.Contains("EmailIntake:AllowedPorts", EmailIntakeOptions.RetiredKeys);
+    }
+
+    /// <summary>EI-C07: 993 with STARTTLS, 143 with implicit TLS, an unknown security mode and a port outside 1 to 65535 are refused.</summary>
+    [Fact]
+    public void SecurityModeAndPort_Refused()
+    {
+        var policy = Adapter.Policy(new EmailIntakeOptions(), "Production");
         Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("imap.supplier.example", 993, MailboxSecurityModes.StartTls));
         Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("imap.supplier.example", 143, MailboxSecurityModes.ImplicitTls));
         Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("imap.supplier.example", 993, "none"));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("imap.supplier.example", 70000, MailboxSecurityModes.ImplicitTls));
         Assert.Null(policy.CheckServer("imap.supplier.example", 143, MailboxSecurityModes.StartTls));
+    }
+
+    /// <summary>SE-D08 and SE-D05: the platform's own endpoints are refused for a mailbox too: by name and port, by an IP literal of a named endpoint on that port, and by resolved address at connect time.</summary>
+    [Fact]
+    public void PlatformEndpoints_Refused()
+    {
+        var endpoints = new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(new[] { "platform-db.corp.example:993" });
+        endpoints.UpdateResolvedAddresses(new (IPAddress, int?)[] { (IPAddress.Parse("10.20.30.40"), 993) });
+        var policy = new MailboxTargetPolicy(new EmailIntakeOptions(), "Production", endpoints);
+
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("platform-db.corp.example", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, policy.CheckServer("10.20.30.40", 993, MailboxSecurityModes.ImplicitTls));
+        Assert.Null(policy.CheckServer("10.20.30.40", 2993, MailboxSecurityModes.ImplicitTls));
+        Assert.False(policy.IsAddressAllowed(IPAddress.Parse("10.20.30.40"), 993));
+        Assert.True(policy.IsAddressAllowed(IPAddress.Parse("10.20.30.40"), 2993));
     }
 }
 
 /// <summary>EI-C06, EI-C10: the connector.</summary>
 public sealed class MailboxConnectorTests
 {
-    /// <summary>EI-C06: a loopback or private address outside Development (or without AllowLoopback) is refused before any connection.</summary>
+    /// <summary>EI-C06: a loopback literal outside Development is refused by the name-level fixed protection (SERVER_NOT_ALLOWED, before any lookup), and a resolved metadata or
+    /// link-local address is refused anywhere (ADDRESS_NOT_ALLOWED), both before any connection; private answers are allowed.</summary>
     [Fact]
     public async Task PrivateAddress_Refused()
     {
         var production = new ImapMailboxClientFactory(Adapter.Policy(Adapter.Options(null), "Production"));
         var ex = await Assert.ThrowsAsync<MailboxException>(() => production.ConnectAsync(Adapter.Target(), Adapter.Credential(), CancellationToken.None));
-        Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);
-        var privateDns = new ImapMailboxClientFactory(Adapter.Policy(Adapter.Options(null)), (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.1.2.3") }));
+        Assert.Equal(MailboxErrorCodes.ServerNotAllowed, ex.Code);
+        var privateDns = new ImapMailboxClientFactory(Adapter.Policy(Adapter.Options(null)), (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") }));
         ex = await Assert.ThrowsAsync<MailboxException>(() => privateDns.ConnectAsync(Adapter.Target("mail.test"), Adapter.Credential(), CancellationToken.None));
         Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);
     }
 
-    /// <summary>EI-C06: the name is resolved once; a mixed public/private answer is refused; the socket goes to the validated address (MailKit never resolves again).</summary>
+    /// <summary>SE-D05: an alias name (mail.test) that resolves to a platform endpoint's published address is refused ADDRESS_NOT_ALLOWED at connect time, before any connection.</summary>
+    [Fact]
+    public async Task AliasOfPlatformEndpoint_RefusedAtConnect()
+    {
+        var endpoints = new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(new[] { "platform-api.corp.example:6893" });
+        endpoints.UpdateResolvedAddresses(new (IPAddress, int?)[] { (IPAddress.Parse("10.20.30.40"), 6893) });
+        var factory = new ImapMailboxClientFactory(new MailboxTargetPolicy(Adapter.Options(null), "Production", endpoints), (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.20.30.40") }));
+
+        var ex = await Assert.ThrowsAsync<MailboxException>(() => factory.ConnectAsync(Adapter.Target("mail.test", 6893), Adapter.Credential(), CancellationToken.None));
+
+        Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);
+    }
+
+    /// <summary>EI-C06: the name is resolved once; a mixed public/metadata answer is refused; the socket goes to the validated address (MailKit never resolves again).</summary>
     [ImapFact]
     public async Task RebindingName_UsesValidatedIpOnly()
     {
@@ -94,7 +131,7 @@ public sealed class MailboxConnectorTests
         var mixed = new ImapMailboxClientFactory(Adapter.Policy(Adapter.Options(null)), (_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(new[] { IPAddress.Parse("203.0.113.7"), IPAddress.Parse("10.0.0.5") });
+            return Task.FromResult(new[] { IPAddress.Parse("203.0.113.7"), IPAddress.Parse("169.254.169.254") });
         });
         var ex = await Assert.ThrowsAsync<MailboxException>(() => mixed.ConnectAsync(Adapter.Target("mail.test"), Adapter.Credential(), CancellationToken.None));
         Assert.Equal(MailboxErrorCodes.AddressNotAllowed, ex.Code);

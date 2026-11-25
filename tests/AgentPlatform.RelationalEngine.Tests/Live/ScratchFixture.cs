@@ -13,6 +13,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.Tests.Live;
 
@@ -32,10 +33,10 @@ public sealed class ScratchFixture : IAsyncLifetime
     public ConnectionDetails Details { get; } = new(@"localhost\SRI", 1433, LiveSql.ScratchDatabase, EncryptMode.Optional, true, true);
 
     /// <summary>The Development target policy that allows the local server.</summary>
-    public DatabaseTargetPolicy Policy { get; } = new(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost" } }, "Development");
+    public DatabaseTargetPolicy Policy { get; } = new(new RelationalEngineOptions(), "Development");
 
     /// <summary>The same options under the Production environment name (refuses the local instance, loopback and optional TLS).</summary>
-    public DatabaseTargetPolicy ProductionPolicy { get; } = new(new RelationalEngineOptions { AllowedServers = new List<string> { "localhost" } }, "Production");
+    public DatabaseTargetPolicy ProductionPolicy { get; } = new(new RelationalEngineOptions(), "Production");
 
     /// <summary>Creates the scratch database, schema, data and logins.</summary>
     /// <returns>A task.</returns>

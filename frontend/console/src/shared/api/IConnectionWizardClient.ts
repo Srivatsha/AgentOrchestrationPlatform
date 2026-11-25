@@ -2,7 +2,7 @@
  * File: IConnectionWizardClient.ts
  * Added 2026-11-19 (build-connection-wizard). The Console's contracts for the connection wizard: the type cards
  * (`GET /api/v1/connection-types`), the one-transaction save, the one approval per connection, draft tool generation,
- * the test with its kinds (reachability, test request, sample request), import by URL, and the allowed hosts of a
+ * the test with its kinds (reachability, test request, sample request), import by URL, and the credential scope picker of a
  * credential scope (`/api/v1/credential-scopes`). Part B adds the SQL Server details, Test and Discover jobs. The shapes mirror the Gateway's camelCase JSON (ConnectionTypes.cs,
  * WizardModels.cs, ConnectorFrameworkContracts.cs). No type here can hold a secret: a credential is a scope NAME, a
  * proposal holds names and types only, and a preview holds a type skeleton, never a value. Every method rejects with
@@ -130,7 +130,7 @@ export interface RelationalJob {
   columnCount: number | null;
   truncated: boolean | null;
   items: RelationalProposedItem[] | null;
-  /** Only on a finished LOGIN_REFUSED job: whether the server is on the login's allowed hosts (advice; the Broker decides). */
+  /** Only on a finished LOGIN_REFUSED job: whether the login is bound to this server under the destination rule (advice; the Broker decides). NotListed means not submitted or approved for another server; NoAllowedHosts is retired. */
   hostDecision?: 'Listed' | 'NotListed' | 'NoAllowedHosts' | 'Unknown' | string | null;
 }
 
@@ -199,6 +199,10 @@ export interface SubmissionView {
   definition: DefinitionDiff;
   revision: RevisionChange[];
   credential: CredentialLine;
+  /** True while a SQL Server revision still holds the pending_discovery placeholder: the approver waits for Discover. */
+  awaitingDiscovery?: boolean;
+  /** False means Approve is refused (for example awaiting Discover); the Approve button is hidden or disabled. */
+  readyForApproval?: boolean;
   /** User ids of everyone who saved any part, plus the submitter. */
   contributors: string[];
   /** The submitter's display name ("Unknown user" when not a member of this tenant). */
@@ -300,40 +304,20 @@ export interface IConnectionWizardClient {
   generateDraftTools(connectionId: string, input: { projectId?: string; operationKeys?: string[] }): Promise<DraftToolResult[]>;
 }
 
-/** One allowed-host entry of a credential scope. */
-export interface AllowedHostEntry {
-  entryId: string;
-  host: string;
-  port: number;
-  isWildcard: boolean;
-  status: 'Pending' | 'Active' | string;
-  addedBy: string;
-  addedAt: string;
-  approvedBy: string | null;
-  approvedAt: string | null;
-  /** The token an approve or remove sends as If-Match. */
-  rowVersion: string;
-}
-
-/** One catalog credential scope with this tenant's allowed-hosts state. */
+/** One catalog credential scope for the credential picker. */
 export interface CredentialScope {
   targetType: string;
   scopeName: string;
-  /** False is the "no allowed hosts set" state. */
+  /** Deprecated: the allowed-hosts feature is gone; the server still returns it. Not used by the Console. */
   isBound: boolean;
   warning: string | null;
   activeConnectionCount: number;
-  allowedHosts: AllowedHostEntry[];
+  /** Deprecated: always empty (the allowed-hosts feature is gone). */
+  allowedHosts: never[];
 }
 
-/** Allowed hosts per credential scope (the credential picker and the Admin screen). */
+/** The credential scope picker. */
 export interface ICredentialScopesClient {
-  /** Lists the scopes (connectors.manage or credentials.hosts.manage). */
+  /** Lists the scopes (connectors.manage). */
   list(targetType?: string): Promise<CredentialScope[]>;
-  /** Adds a Pending entry (credentials.hosts.manage). */
-  addHost(targetType: string, scopeName: string, host: string, port?: number): Promise<AllowedHostEntry>;
-  /** Approves an entry; a different person than the adder (403 MAKER_CHECKER). */
-  approveHost(entryId: string, rowVersion: string): Promise<AllowedHostEntry>;
-  /** Removes an entry at once (204). */
-  removeHost(entryId: string, rowVersion: string): Promise<void>;
 }

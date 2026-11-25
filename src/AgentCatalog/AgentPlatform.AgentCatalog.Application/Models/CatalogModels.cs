@@ -254,6 +254,13 @@ public sealed record ToolVersionDefinition(
     /// <summary>True when any of the three definition pin columns is set: this tool runs a connector definition, never the legacy request path (C25).</summary>
     public bool IsDefinitionBacked => ConnectorDefinitionVersionId is not null || ConnectionId is not null || DefinitionOperationKey is not null;
 
+    /// <summary>
+    /// Set only by the store's publish, under the publish lock (build-destination-simplification deliverable 4): the refusal code of the browser tool's fixed Credential asset
+    /// (SECURE_TEXT_ASSET_NOT_FOUND or SECURE_TEXT_SCOPE_MISMATCH), or null when the asset is usable or the version types no secure text. Never read from a request.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SecureTextAssetRefusalCode { get; init; }
+
     /// <summary>The pin as a draft pin (for re-validation at publish), or null for a legacy tool.</summary>
     public DefinitionPin? Pin => ConnectorDefinitionVersionId is { } v && ConnectionId is { } c && DefinitionOperationKey is { } k ? new DefinitionPin(v, c, k, MaxRecordsPerCall, FixedParametersJson) : null;
 

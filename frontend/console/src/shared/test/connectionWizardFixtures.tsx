@@ -1,7 +1,7 @@
 /**
  * File: connectionWizardFixtures.tsx
  * Added 2026-11-19 (build-connection-wizard). Test-only fixtures and fake clients for the connection wizard, the approval
- * panel, the connection tabs and the allowed hosts screen: type cards (REST available, a SQL Server card that plugs in
+ * panel, and the connection tabs: type cards (REST available, a SQL Server card that plugs in
  * through the same schema, and coming-soon cards), a submission view, credential scopes, and one factory per client
  * interface (every method a `vi.fn`, overridable). Component tests fake these INTERFACES, never the network. No secret
  * appears in any fixture: credentials are scope NAMES only.
@@ -62,7 +62,7 @@ export const SQL_CARD: ConnectionTypeCard = {
     fields: [
       { name: 'name', label: 'Name', type: 'text', required: true, defaultValue: null, options: null, helpText: 'A short name for this connection, unique in your tenant.' },
       { name: 'description', label: 'Description', type: 'text', required: false, defaultValue: null, options: null, helpText: 'What this connection is for. It is read-only: tools can read, never write.' },
-      { name: 'server', label: 'Server', type: 'text', required: true, defaultValue: null, options: null, helpText: "Host name or IP address of the database server. It must be on the platform's allowed server list." },
+      { name: 'server', label: 'Server', type: 'text', required: true, defaultValue: null, options: null, helpText: "Host name or IP address of the database server." },
       { name: 'port', label: 'Port', type: 'integer', required: true, defaultValue: '1433', options: null, helpText: 'TCP port.' },
       { name: 'database', label: 'Database', type: 'text', required: true, defaultValue: null, options: null, helpText: 'The database to connect to.' },
       { name: 'encryptMode', label: 'Encryption', type: 'select', required: true, defaultValue: 'Mandatory', options: ['Mandatory', 'Strict', 'Optional'], helpText: 'Optional is only allowed in Development.' },
@@ -141,7 +141,7 @@ export function submissionView(over: Partial<SubmissionView> = {}): SubmissionVi
       manifestJson: '{"manifestVersion":1,"operations":[{"key":"get_order"}]}',
     },
     revision: [{ field: 'baseUrl', before: 'https://api.example.com/v1', after: 'https://api2.example.com/v1' }],
-    credential: { scope: 'orders-read', host: 'api2.example.com:443', hostStatus: 'listed', text: 'Credential orders-read will be sent to api2.example.com:443: on the allowed list.' },
+    credential: { scope: 'orders-read', host: 'api2.example.com:443', hostStatus: 'listed', text: 'Credential orders-read will be sent only to api2.example.com:443, the destination of this connection.' },
     contributors: ['u1000000-0000-0000-0000-000000000001', 'u2000000-0000-0000-0000-000000000002'],
     submitterName: 'Asha Rao',
     contributorNames: [
@@ -155,20 +155,10 @@ export function submissionView(over: Partial<SubmissionView> = {}): SubmissionVi
   };
 }
 
-/** Two credential scopes: one with an Active and a Pending host, one with no allowed hosts set. */
+/** Two credential scopes for the picker. */
 export const SCOPES: CredentialScope[] = [
-  {
-    targetType: 'HttpApi',
-    scopeName: 'orders-read',
-    isBound: true,
-    warning: null,
-    activeConnectionCount: 2,
-    allowedHosts: [
-      { entryId: ENTRY_ID, host: 'api.example.com', port: 443, isWildcard: false, status: 'Active', addedBy: 'u1', addedAt: '2026-11-10T09:00:00Z', approvedBy: 'u2', approvedAt: '2026-11-10T10:00:00Z', rowVersion: '00000000000000E1' },
-      { entryId: '88888888-0000-0000-0000-000000000002', host: '*.example.com', port: 443, isWildcard: true, status: 'Pending', addedBy: 'u1', addedAt: '2026-11-11T09:00:00Z', approvedBy: null, approvedAt: null, rowVersion: '00000000000000E2' },
-    ],
-  },
-  { targetType: 'HttpApi', scopeName: 'legacy-key', isBound: false, warning: 'No allowed hosts are set for credential legacy-key. Active connections still receive it on any permitted host; Draft tests run without it. Ask an Admin to set allowed hosts.', activeConnectionCount: 1, allowedHosts: [] },
+  { targetType: 'HttpApi', scopeName: 'orders-read', isBound: true, warning: null, activeConnectionCount: 2, allowedHosts: [] },
+  { targetType: 'HttpApi', scopeName: 'legacy-key', isBound: true, warning: null, activeConnectionCount: 1, allowedHosts: [] },
 ];
 
 /** A fake wizard client: every method a `vi.fn` with a sensible default answer. */
@@ -200,9 +190,6 @@ export function fakeWizardClient(over: Partial<IConnectionWizardClient> = {}): I
 export function fakeScopesClient(over: Partial<ICredentialScopesClient> = {}): ICredentialScopesClient & { [K in keyof ICredentialScopesClient]: Mock } {
   return {
     list: vi.fn().mockResolvedValue(SCOPES),
-    addHost: vi.fn().mockResolvedValue(SCOPES[0].allowedHosts[0]),
-    approveHost: vi.fn().mockResolvedValue(SCOPES[0].allowedHosts[0]),
-    removeHost: vi.fn().mockResolvedValue(undefined),
     ...over,
   } as ICredentialScopesClient & { [K in keyof ICredentialScopesClient]: Mock };
 }

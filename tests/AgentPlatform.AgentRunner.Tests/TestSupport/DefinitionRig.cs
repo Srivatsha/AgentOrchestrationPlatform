@@ -226,7 +226,6 @@ internal sealed class DefinitionRig : IAsyncDisposable
         var settings = new Dictionary<string, string?>
         {
             ["Connectors:AllowInsecureHttp"] = "true",
-            ["Connectors:AllowedPorts:0"] = upstreamPort.ToString(),
             ["Artifacts:Backend"] = "Local",
             ["Artifacts:Local:Root"] = artifactRoot,
             ["Artifacts:Encryption:KeyEncryptionKeys:rig"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
@@ -243,6 +242,7 @@ internal sealed class DefinitionRig : IAsyncDisposable
             .Build();
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(logs));
+        services.AddTestHostEnvironment("Development"); // SE-D04: the Runner reads its environment from IHostEnvironment only
         services.AddAgentRunnerInfrastructureCore(configuration, "Development");
         if (!useRealSessions)
         {

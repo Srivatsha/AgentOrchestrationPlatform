@@ -6,7 +6,7 @@
 //   * W30: a run call takes ONE lease per call (run id, Relational, the pinned scope, the ConnectionId, TTL at most 90 s), the login carries the bound server, and disposing the login revokes
 //     the lease; a Broker denial is LOGIN_REFUSED and an unreachable Broker is LOGIN_SOURCE_UNAVAILABLE with NO other source tried.
 //   * W31: Test and Introspection take the run-less probe lease of the job (never a run lease).
-//   * W32: a server that is not on the scope's allowed-hosts list gets NO lease at all (a run call decides before the lease); the audit says why.
+//   * W32 (binding rule): a server that is not the approved connection's own destination gets NO lease at all (a run call decides before the lease); the audit says why.
 //   * WB-F01: a JOB (test or discover) is decided by the Runner on its OWN read too, before the probe lease, for Draft and Active alike; the Broker returns the server and port it approved and the
 //     login is bound to THAT value: a read that changes between the two (a deterministic X then Y fake), or a Broker that approved another server, is LOGIN_HOST_MISMATCH with the lease revoked.
 //   * The delivery audit is written BEFORE the login is returned; a failed required write revokes the lease and refuses.
@@ -109,7 +109,7 @@ public sealed class BrokerDatabaseLoginSourceTests
 
     private sealed class FakeHosts : ICredentialHostPolicy
     {
-        public CredentialHostDecision Decision { get; set; } = CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed);
+        public CredentialHostDecision Decision { get; set; } = CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch);
 
         public List<CredentialHostQuery> Queries { get; } = new();
 
@@ -163,13 +163,13 @@ public sealed class BrokerDatabaseLoginSourceTests
     {
         targets = new FakeTargets();
         var broker = new FakeBroker();
-        var hosts = new FakeHosts { Decision = listed ? ListedDecision() : CredentialHostDecision.Refuse(CredentialHostRefusal.HostNotListed) };
+        var hosts = new FakeHosts { Decision = listed ? ListedDecision() : CredentialHostDecision.Refuse(CredentialHostRefusal.DestinationMismatch) };
         var audit = new FakeAudit();
         var log = new CapturingLogger<BrokerDatabaseLoginSource>();
         return (new BrokerDatabaseLoginSource(broker, broker, hosts, targets, audit, log), broker, hosts, audit, log);
     }
 
-    private static CredentialHostDecision ListedDecision() => CredentialHostDecision.Allowed(Guid.NewGuid());
+    private static CredentialHostDecision ListedDecision() => CredentialHostDecision.Allowed;
 
     private static DatabaseLoginRequest RunCall(string scope = "db-read", string server = "db1.example.test") =>
         new(Tenant, Guid.NewGuid(), Guid.NewGuid(), new DatabaseLoginPurpose.RunCall(Guid.NewGuid(), "node-1", Guid.NewGuid()), scope, server, 1433);
@@ -291,9 +291,9 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal(new Guid?[] { test.TestId, discover.JobId }, audit.Records.Select(r => r.RelationalJobId).ToArray());
     }
 
-    /// <summary>W32: a server that is not on the scope's allowed-hosts list gets NO lease (the decision is made before the lease) and the audit says HostNotListed; a request with no server is refused too.</summary>
+    /// <summary>W32 (binding rule): a server that is not the approved connection's destination gets NO lease (the decision is made before the lease) and the audit says DestinationMismatch; a request with no server is refused too.</summary>
     [Fact]
-    public async Task ServerNotListed_NoLease()
+    public async Task ServerNotTheApprovedDestination_NoLease()
     {
         var (source, broker, hosts, audit, _) = Build(listed: false);
 
@@ -303,12 +303,12 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal(RelationalErrorCodes.LoginRefused, refused.RefusalCode);
         Assert.Equal(RelationalErrorCodes.LoginRefused, noServer.RefusalCode);
         Assert.Empty(broker.RunRequests);
-        Assert.Equal("HostNotListed", audit.Records[0].ReasonCode);
+        Assert.Equal("DestinationMismatch", audit.Records[0].ReasonCode);
         Assert.Equal(CredentialHostPurpose.RunCall, Assert.Single(hosts.Queries).Purpose);
         Assert.Equal("Relational", hosts.Queries[0].TargetType);
     }
 
-    /// <summary>WB-F01(a): a job (test or discover, Draft or Active) whose server is not on the scope's list gets NO probe lease: the Runner decides on its own read first, the audit says HostNotListed, and the decision is asked for the job's own scope, state and purpose.</summary>
+    /// <summary>WB-F01(a): a job (test or discover, Draft or Active) whose server the binding rule refuses gets NO probe lease: the Runner decides on its own read first, the audit says DestinationMismatch, and the decision is asked for the job's own scope, state and purpose.</summary>
     /// <param name="introspection">True for a discover job, false for a test job.</param>
     /// <param name="state">The revision state of the Runner's own read.</param>
     [Theory]
@@ -316,7 +316,7 @@ public sealed class BrokerDatabaseLoginSourceTests
     [InlineData(false, "Active")]
     [InlineData(true, "Draft")]
     [InlineData(true, "Active")]
-    public async Task JobLease_ServerNotListed_NoLease(bool introspection, string state)
+    public async Task JobLease_DestinationRefused_NoLease(bool introspection, string state)
     {
         var (source, broker, hosts, audit, _) = BuildWith(out var targets, listed: false);
         targets.Default = new RelationalLoginTarget(state, "Relational", "db-read", "db1.example.test", 1433);
@@ -329,7 +329,7 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Empty(broker.ProbeRequests);
         Assert.Empty(broker.RunRequests);
         var record = Assert.Single(audit.Records);
-        Assert.Equal("HostNotListed", record.ReasonCode);
+        Assert.Equal("DestinationMismatch", record.ReasonCode);
         Assert.False(record.Delivered);
         var query = Assert.Single(hosts.Queries);
         Assert.Equal(introspection ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest, query.Purpose);
@@ -424,16 +424,16 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal("ApprovedServerMismatch", Assert.Single(audit.Records).ReasonCode);
     }
 
-    /// <summary>WB-F02: an unbound Relational scope (the policy refuses with NoListNotPermitted or NoListDraft) means no lease for any purpose, test, discover or run call.</summary>
+    /// <summary>WB-F02 (binding rule): a Draft that was not submitted for approval (the policy refuses with NotSubmitted) gets no lease for any purpose, test, discover or run call.</summary>
     /// <param name="purposeName">RunCall, ConnectionTest or Introspection.</param>
     [Theory]
     [InlineData("RunCall")]
     [InlineData("ConnectionTest")]
     [InlineData("Introspection")]
-    public async Task UnboundScope_EveryPurpose_NoLease(string purposeName)
+    public async Task NotSubmitted_EveryPurpose_NoLease(string purposeName)
     {
         var (source, broker, hosts, audit, _) = Build(listed: false);
-        hosts.Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.NoListNotPermitted);
+        hosts.Decision = CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted);
         var request = purposeName switch
         {
             "RunCall" => RunCall(),
@@ -446,7 +446,7 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal(RelationalErrorCodes.LoginRefused, result.RefusalCode);
         Assert.Empty(broker.RunRequests);
         Assert.Empty(broker.ProbeRequests);
-        Assert.Equal("NoListNotPermitted", Assert.Single(audit.Records).ReasonCode);
+        Assert.Equal("NotSubmitted", Assert.Single(audit.Records).ReasonCode);
     }
 
     /// <summary>WB-F05: disposing a login never blocks the caller for the Broker's 20 s revoke: with a Broker that never answers Dispose returns within a few seconds and the revoke carries on in the background.</summary>

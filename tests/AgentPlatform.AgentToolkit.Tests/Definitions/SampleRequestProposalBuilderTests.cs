@@ -19,7 +19,7 @@ namespace AgentPlatform.AgentToolkit.Tests.Definitions;
 /// <summary>Proposal builder, sample URL rule and import URL rule.</summary>
 public sealed class SampleRequestProposalBuilderTests
 {
-    private static readonly BaseUrlPolicy Policy = new(false, new HashSet<int> { 443 }, host => host == "api.example.test" || host == "specs.example.test");
+    private static readonly BaseUrlPolicy Policy = new(false, false, AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet.Empty);
 
     /// <summary>Builds a proposal from a response body and returns it as JSON for assertions.</summary>
     private static JsonElement Build(string path, string body, string contentType = "application/json", bool truncated = false, string[]? scrub = null, string method = "GET") =>
@@ -118,10 +118,12 @@ public sealed class SampleRequestProposalBuilderTests
     [InlineData("https://specs.example.test/openapi.json", null)]
     [InlineData("https://specs.example.test/openapi.yaml?version=2", null)]
     [InlineData("http://specs.example.test/openapi.json", "IMPORT_URL_INVALID")]
-    [InlineData("https://specs.example.test:8443/openapi.json", "IMPORT_URL_INVALID")]
-    [InlineData("https://evil.example.test/openapi.json", "IMPORT_URL_INVALID")]
+    // build-destination-simplification: no host list and no port list; another port, another host and a private address are accepted, the fixed protections still refuse.
+    [InlineData("https://specs.example.test:8443/openapi.json", null)]
+    [InlineData("https://other.example.test/openapi.json", null)]
+    [InlineData("https://10.0.0.5/openapi.json", null)]
     [InlineData("https://127.0.0.1/openapi.json", "IMPORT_URL_INVALID")]
-    [InlineData("https://10.0.0.5/openapi.json", "IMPORT_URL_INVALID")]
+    [InlineData("https://169.254.169.254/openapi.json", "IMPORT_URL_INVALID")]
     [InlineData("https://user:pw@specs.example.test/openapi.json", "IMPORT_URL_INVALID")]
     [InlineData("https://specs.example.test/openapi.json#frag", "IMPORT_URL_INVALID")]
     [InlineData("ftp://specs.example.test/openapi.json", "IMPORT_URL_INVALID")]

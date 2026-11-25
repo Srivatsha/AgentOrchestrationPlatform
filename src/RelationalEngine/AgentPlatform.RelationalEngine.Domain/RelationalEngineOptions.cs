@@ -1,7 +1,8 @@
 // File: RelationalEngineOptions.cs
-// Operator configuration of the Relational engine (configuration section "RelationalEngine"). Every numeric value can only LOWER a platform
-// ceiling (RelationalLimits.Clamp*); the server and port allow-lists are deny-by-default (threat model R30, E2): an empty list means no relational
-// connection works. Nothing here is a secret and nothing here comes from a request.
+// Operator configuration of the Relational engine (configuration section "RelationalEngine"). Every numeric value can only LOWER a platform ceiling (RelationalLimits.Clamp*).
+// Owner decision 2026-11-20 (build-destination-simplification): the server and port allow-lists (AllowedServers, AllowedPorts) are RETIRED; a host that still carries them logs once that they
+// are no longer used and they change nothing. Outbound reach is limited by the approved connection's destination plus the fixed protections (FixedDestinationProtections). Nothing here is a
+// secret and nothing here comes from a request.
 
 namespace AgentPlatform.RelationalEngine.Domain;
 
@@ -11,13 +12,10 @@ public sealed class RelationalEngineOptions
     /// <summary>The configuration section name.</summary>
     public const string SectionName = "RelationalEngine";
 
-    /// <summary>Exact host names (case-insensitive) or CIDR ranges the engine may connect to. Empty means none (deny by default).</summary>
-    public List<string> AllowedServers { get; set; } = new();
+    /// <summary>The retired configuration keys (key names only are ever logged; their values change nothing).</summary>
+    public static readonly string[] RetiredKeys = { "RelationalEngine:AllowedServers", "RelationalEngine:AllowedPorts" };
 
-    /// <summary>Ports the engine may connect to. Empty means 1433 only (the list has no built-in entry, so configuration binding never appends to a default).</summary>
-    public List<int> AllowedPorts { get; set; } = new();
-
-    /// <summary>Host and port pairs ("host:port" or "host") of the platform's own databases; refused whatever the allow-list says (R30).</summary>
+    /// <summary>Host and port pairs ("host:port" or "host") of the platform's own databases; refused always (R30). The host adds the database servers of its own ConnectionStrings to this list.</summary>
     public List<string> PlatformEndpoints { get; set; } = new();
 
     /// <summary>Concurrent calls per connection per Runner process; only lowered below the default is honoured above 1 (R23).</summary>

@@ -42,7 +42,7 @@ const HTTP_REQUEST_KEYS: ReadonlySet<string> = new Set(['Url', 'Method', 'Body']
  */
 export function buildToolkitHttpNodeType(_catalogConnectorTypes: readonly string[], availability?: OperationAvailability): INodeTypeDefinition {
   const schema: JsonSchema = {
-    Url: { type: 'string', title: 'URL', required: true, role: 'input', bindable: true, description: 'HttpApi request operation. Absolute target URL, checked against the outbound allowlist by the real connector.' },
+    Url: { type: 'string', title: 'URL', required: true, role: 'input', bindable: true, description: 'HttpApi request operation. Absolute target URL, checked by the real connector: cloud metadata, link-local and platform-internal addresses are always refused.' },
     Body: { type: 'string', title: 'Request body (optional)', role: 'input', bindable: true, description: 'HttpApi request operation. Request body text, sent as given.' },
     Method: { type: 'enum', title: 'HTTP Method', default: 'GET', role: 'config', enumValues: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], description: 'HttpApi request operation. The HTTP method.' },
     ConnectorType: {

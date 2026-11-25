@@ -5,39 +5,21 @@
  * read) and words the result, including what the server supports (custom keywords, MOVE). `MailboxFoldersPanel` asks the Runner
  * to list the mailbox's folders (names only, at most 200) so the user can see what an intake can watch. Folder names come from
  * the mail server, so they are drawn as plain text only. When the platform did not hand the login over (HOST_NOT_LISTED) the
- * panel says so and links to the Allowed hosts screen for an Admin. Nothing here can hold a secret.
+ * result sentence explains the binding rule (the login goes only to the server of an approved connection revision). Nothing here can hold a secret.
  */
-import { Link } from 'react-router-dom';
-import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
 import { Alert, Button } from '@/shared/ui';
 import { FailureAlert } from '../connectorDisplay';
 import { describeMailboxCapabilities, describeMailboxOutcome, describeMailboxProgress, isMailboxJobOpen } from './mailboxMessages';
 import { useMailboxJob } from './useMailboxJob';
 
-/** The hint after a refused login: a link for an Admin, a sentence for everyone else. */
-function AllowedHostsHint({ canHosts }: { canHosts: boolean }) {
-  return (
-    <div data-testid="allowed-hosts-hint" className="text-sm text-ink-soft">
-      {canHosts ? (
-        <Link className="font-medium text-accent underline" to={{ search: '?tab=connectors&section=hosts' }} target="_blank" rel="noreferrer">
-          Open Allowed hosts (new tab)
-        </Link>
-      ) : (
-        <span>Ask an Admin to open Agent Hub, Connectors, Allowed hosts and add this server for the login you picked.</span>
-      )}
-    </div>
-  );
-}
-
 /**
  * The mailbox test panel.
  * @param props The connection id, the poll interval (tests shorten it), whether the user may request a test, the sentence about what the test does, and the login's scope name when known.
- * @returns The Run test button, the progress words, the worded result with the server's capabilities, and the allowed-hosts hint.
- * @remarks Steps: Run test posts a test job for the connection's Draft (else Active) revision and the hook polls it; while open say what is happening; at the end word the result code; on OK list what the server supports; on HOST_NOT_LISTED point to Allowed hosts.
+ * @returns The Run test button, the progress words, the worded result with the server's capabilities.
+ * @remarks Steps: Run test posts a test job for the connection's Draft (else Active) revision and the hook polls it; while open say what is happening; at the end word the result code; on OK list what the server supports; on HOST_NOT_LISTED explain the binding rule.
  */
 export function MailboxTestPanel({ connectionId, pollMs, canRun = true, intro, scopeName }: { connectionId: string; pollMs?: number; canRun?: boolean; intro?: string; scopeName?: string | null }) {
   const { job, failure, running, start } = useMailboxJob(pollMs);
-  const canHosts = useHasPermission(PERMISSIONS.credentialsHostsManage);
   const finished = job !== null && !isMailboxJobOpen(job);
   const outcome = finished ? describeMailboxOutcome(job, scopeName) : null;
   const capabilities = finished && job.resultCode === 'OK' ? describeMailboxCapabilities(job) : [];
@@ -66,7 +48,6 @@ export function MailboxTestPanel({ connectionId, pollMs, canRun = true, intro, s
           </Alert>
         </div>
       )}
-      {outcome?.suggestAllowedHosts && <AllowedHostsHint canHosts={canHosts} />}
       {capabilities.length > 0 && (
         <ul className="list-disc pl-5 text-sm text-ink-soft" data-testid="mailbox-capabilities">
           {capabilities.map((c) => (
@@ -86,7 +67,6 @@ export function MailboxTestPanel({ connectionId, pollMs, canRun = true, intro, s
  */
 export function MailboxFoldersPanel({ connectionId, pollMs, canRun = true, scopeName }: { connectionId: string; pollMs?: number; canRun?: boolean; scopeName?: string | null }) {
   const { job, failure, running, start } = useMailboxJob(pollMs);
-  const canHosts = useHasPermission(PERMISSIONS.credentialsHostsManage);
   const finished = job !== null && !isMailboxJobOpen(job);
   const outcome = finished ? describeMailboxOutcome(job, scopeName) : null;
   const folders = finished && job.resultCode === 'OK' ? (job.folders ?? []) : [];
@@ -115,7 +95,6 @@ export function MailboxFoldersPanel({ connectionId, pollMs, canRun = true, scope
           </Alert>
         </div>
       )}
-      {outcome?.suggestAllowedHosts && <AllowedHostsHint canHosts={canHosts} />}
       {folders.length > 0 && (
         <ul className="grid max-h-64 grid-cols-1 gap-x-6 gap-y-1 overflow-y-auto rounded-md border border-line bg-surface p-3 font-mono text-xs text-ink sm:grid-cols-2" data-testid="folders-list" aria-label="Mailbox folders">
           {folders.map((f) => (

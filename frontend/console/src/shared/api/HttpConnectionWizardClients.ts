@@ -10,7 +10,6 @@
 import { ApiError } from './errors';
 import { apiFetch } from './httpClient';
 import type {
-  AllowedHostEntry,
   ConnectionTypeCard,
   CredentialScope,
   DraftToolResult,
@@ -218,42 +217,11 @@ export class HttpConnectionWizardClient implements IConnectionWizardClient {
 /** HTTP-backed `ICredentialScopesClient`. */
 export class HttpCredentialScopesClient implements ICredentialScopesClient {
   /**
-   * Lists the credential scopes with their allowed hosts.
+   * Lists the credential scopes for the credential picker.
    * @param targetType Optional target type filter.
    * @returns The scopes.
    */
   list(targetType?: string): Promise<CredentialScope[]> {
     return apiFetch<CredentialScope[]>(`${SCOPES}${targetType ? `?targetType=${encodeURIComponent(targetType)}` : ''}`);
-  }
-
-  /**
-   * Adds a Pending allowed host.
-   * @param targetType The scope's target type.
-   * @param scopeName The scope name.
-   * @param host The host text.
-   * @param port An explicit port, or omitted for the default.
-   * @returns The new entry.
-   */
-  addHost(targetType: string, scopeName: string, host: string, port?: number): Promise<AllowedHostEntry> {
-    return apiFetch<AllowedHostEntry>(`${SCOPES}/${seg(targetType)}/${seg(scopeName)}/allowed-hosts`, { method: 'POST', body: port ? { host, port } : { host } });
-  }
-
-  /**
-   * Approves an entry.
-   * @param entryId The entry.
-   * @param rowVersion The token sent quoted as `If-Match`.
-   * @returns The Active entry.
-   */
-  approveHost(entryId: string, rowVersion: string): Promise<AllowedHostEntry> {
-    return apiFetch<AllowedHostEntry>(`${SCOPES}/allowed-hosts/${seg(entryId)}/approve`, { method: 'POST', headers: { 'If-Match': `"${rowVersion}"` } });
-  }
-
-  /**
-   * Removes an entry.
-   * @param entryId The entry.
-   * @param rowVersion The token sent quoted as `If-Match`.
-   */
-  async removeHost(entryId: string, rowVersion: string): Promise<void> {
-    await apiFetch<void>(`${SCOPES}/allowed-hosts/${seg(entryId)}`, { method: 'DELETE', headers: { 'If-Match': `"${rowVersion}"` } });
   }
 }

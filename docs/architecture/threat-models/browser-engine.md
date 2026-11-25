@@ -272,6 +272,36 @@ active revision's start URL (`BaseUrl`), IDN-normalised to ASCII, lower case, tr
 match). When the wizard's list lands, the source is replaced (not chained) by one that reads the scope's list at the moment of typing;
 an empty or unavailable list refuses (fail closed). Switching sources is an Architect-reviewed change that re-runs the BE-C19 tests.
 
+> **Superseded (owner decision 2026-11-20, `build-destination-simplification`, not yet merged: `feat/destination-simplification`; connection-wizard.md section 14).** The scope's
+> allowed-hosts list will never land: the lists are retired. Decision D4: a secure value is typed only on the **origin of the browser connection's own approved start URL**, checked at the
+> moment of typing in every frame as BE-C19 does today (a fixed protection, no list, no setting). The secure value comes from a **Credential asset** named on the tool (a pointer to a vault
+> scope, never chosen by the model), leased from the Broker for the run's tenant and project with the connection id and destination, typed and revoked; that replacement of the interim
+> `ISecureTextHostGate` (today `ConnectionStartHostGate`, which already enforces the start host) is deliverable 4 and re-runs the BE-C19 tests restated for the asset model. The browser's own
+> outbound host list and `AgentToolkit:AllowedHosts` are retired for navigation: only the fixed protections apply (residual R9).
+>
+> **Built (deliverable 4, not yet merged: `feat/destination-simplification`).**
+> - **Tool shape:** `fixedParameters.secureTextRef = { credentialAsset: "<asset name>", field: "username" | "password" }` (field defaults to password). Accepted only fixed and only on
+>   `type_into`; a `secureTextRef` in the model's arguments is refused `invalid_arguments` before anything is merged or looked up (the model can neither supply nor override the asset).
+>   The retired `{ credentialScope }` shape is refused `SECURE_TEXT_ASSET_REQUIRED` at save, at publish and at run time ("pick a Credential asset"); it is **not mapped** (a stored tool
+>   that still names a scope must be edited and republished by a person, under maker-checker).
+> - **Save and publish (store, inside the save transaction and again under the publish lock):** the asset is read from `assets.Assets` by name in the caller's tenant, from the tool's
+>   project or the shared (tenant) assets, project row winning; another project's asset, a missing one and a non-Credential one are one answer, `SECURE_TEXT_ASSET_NOT_FOUND`; the
+>   asset's (target type, scope) must equal the connection Active revision's credential pair (`SECURE_TEXT_SCOPE_MISMATCH`). The Gateway requires access to the tool's project
+>   (`IProjectAccessPolicy` through `CallerProjectAccess`) to save or publish a secure text tool, else the same 404.
+> - **Run time (`BrowserToolRuntime`):** the asset is resolved for the run's tenant and the run's project (`ICredentialAssetResolver`, Runner `SqlCredentialAssetResolver`, no value column
+>   read), must point at the tool's pinned pair, and is audited `browser.secure-text.asset-resolved` (required). The approved origin is derived from the Active revision's start URL
+>   (`SecureTextOrigin.TryFromStartUrl`: scheme, host, port; a name host; http only in Development and Test). The current page must already have that origin before any lease (S12).
+>   The lease (`BrokerSecureValueLeaser`) names the browser **connection id**; the Broker loads that connection's Active revision in the token's tenant, requires its credential pair to
+>   be the asset's and binds the lease to the start-URL destination (D2 refuses a browser lease without a connection). `browser.secure-text.lease-granted` is required (a failure
+>   revokes the lease). At the moment of typing the engine asks `SecureTextContext.OriginAllowedAsync` with the page's origin; the runtime re-checks the revision is still active and
+>   compares the origin exactly; every frame up to the main frame and the element's own origin must equal it (element-handle binding, opaque and cross-origin frames refused, unchanged).
+>   `browser.secure-text.used` (required) precedes the first character; every refusal is `browser.secure-text.refused` with its code. The lease is revoked in `finally` on every path.
+> - **Removed:** `ISecureTextHostGate`, `ConnectionStartHostGate`, `ISecureTextHostGateProvider`, `StartHostGateProvider`; `BrowserEngine:AllowedPorts` (ignored, logged once).
+> - **Tests (BE-C19 restated):** `SecureTextUnitTests` (guard and approved origin), `ArgumentAndSessionUnitTests` (binding, model cannot supply), `SecureTextRuntimeTests` (asset from
+>   another project, missing or non-Credential, scope mismatch, project precedence, stored scope refused, wrong origin before the lease and at typing, no Active revision, required audits,
+>   lease names the connection and is revoked after typing and after failure), `SecureTextLiveTests.SameHostOtherPortIsRefused` plus the existing live BE-C19 cases over the origin rule,
+>   `BrowserToolValidationTests` (save and publish over the real store), `BrowserRunnerAdapterTests` (leaser and the real SQL resolver).
+
 ### 7.5 Tracing
 
 Traces are off by default and can be enabled only per connection revision (maker-checker). A trace is never recorded across a secure
@@ -459,6 +489,11 @@ the run's subject, as the delivery audit does today.
 - **R6.** Masking covers known secure elements and password inputs; text a page copies elsewhere is not masked.
 - **R7.** MFA and CAPTCHA are out of scope; a challenge page makes the next step time out. Because secure typing is never retried
   (BE-C17), the engine does not cause account lockout by itself.
+- **R9 (owner decision 2026-11-20, not yet merged: `feat/destination-simplification`).** With the outbound host lists retired, a session can navigate to any destination the fixed
+  protections allow, including private and intranet addresses (cloud metadata, link-local, the platform's own endpoints and, outside Development, loopback stay refused). Network egress is the
+  enterprise network's job. R1 now reads "any host the fixed protections allow" instead of "any host on the connection's outbound list"; secure text stays bound to the approved start origin (D4).
+  There is no port list either (`BrowserEngine:AllowedPorts` retired): any port 1 to 65535 the fixed protections allow. A page script on the approved origin can still read a value typed
+  into its own field (R1, inherent); the binding keeps the value off every other origin and every other connection's destination.
 - **R8.** N5 (frame-origin race in the secure-text check: a sandboxed frame on an allowed host looping `history.pushState` can occasionally be matched as the allowed origin, 2 hits in about 11,400 reads; `PlaywrightBrowserSession.Secure.cs`) is **accepted by the owner as a tracked follow-up (2026-11-19)**. Fix: match frames by identity (a random marker on the target element, the frame chain built from the browser's own parent links), or refuse when any frame's real origin differs from its URL's origin; re-review by the Security Engineer who found it.
 
 ## 12. Decisions for the owner (escalations, through the Architect)

@@ -77,17 +77,17 @@ public sealed class SessionNotUsableException : ConnectorException
 /// <summary>Why the outbound policy refused a target (S7): consumers map on this, never on message text.</summary>
 public enum TargetRejectionReason
 {
-    /// <summary>The scheme, userinfo or host is not allowed (not on the allow-list).</summary>
+    /// <summary>The scheme, userinfo or host is not allowed (a fixed protection refused it; there is no host list).</summary>
     HostNotAllowed,
 
     /// <summary>The host did not resolve.</summary>
     DnsFailed,
 
-    /// <summary>Every resolved address is private, loopback, link-local or reserved.</summary>
+    /// <summary>The target is refused by a fixed protection: a cloud metadata or link-local address, loopback outside Development, or one of the platform's own endpoints (private and intranet addresses are allowed).</summary>
     PrivateAddress,
 
     /// <summary>
-    /// build-connection-wizard (W10): a credential is attached to the request but the socket's destination is not the host the credential was bound to (the allowed-hosts decision was
+    /// build-connection-wizard (W10): a credential is attached to the request but the socket's destination is not the host the credential was bound to (the binding decision was
     /// made for another host). Raised by the connect callback before any DNS resolution, so no socket is opened.
     /// </summary>
     HostBindingMismatch,

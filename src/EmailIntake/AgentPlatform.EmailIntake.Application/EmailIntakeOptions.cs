@@ -1,6 +1,6 @@
 // File: EmailIntakeOptions.cs
 // The operator settings of email intake (section "EmailIntake" of a host's configuration). Every limit has a safe default; the operator lists (AllowedServers,
-// AllowedPorts) are REQUIRED together with the credential scope's allowed hosts (EI-C07): an empty AllowedServers list allows no server at all. The Development
+// AllowedPorts) are RETIRED (owner decision 2026-11-20): the mailbox login goes only to the destination of the approved connection, and the fixed protections apply. The Development
 // certificate pin (EI-C08) is honoured only in the Development environment and only for a loopback server; EmailIntakeOptionsValidator stops any other host that
 // carries it. Graph is OFF by default (Q7 architect decision: no Broker token exchange yet; when enabled, the client secret is delivered to the Runner, residual risk).
 
@@ -15,11 +15,8 @@ public sealed class EmailIntakeOptions
     /// <summary>Gets or sets whether the Runner polls mailboxes and runs mailbox jobs (default FALSE: deny by default; the Runner's Development settings turn it on, any other environment must opt in).</summary>
     public bool Enabled { get; set; }
 
-    /// <summary>Gets or sets the operator's allowed mail servers (host names, or CIDR ranges for IP literals). Empty allows none (EI-C07).</summary>
-    public List<string> AllowedServers { get; set; } = new();
-
-    /// <summary>Gets or sets the allowed ports (default 993 and 143; 143 only with STARTTLS).</summary>
-    public List<int> AllowedPorts { get; set; } = new() { 993, 143 };
+    /// <summary>The configuration keys retired by build-destination-simplification (owner decision 2026-11-20): key names only are ever logged; their values change nothing.</summary>
+    public static readonly string[] RetiredKeys = { "EmailIntake:AllowedServers", "EmailIntake:AllowedPorts" };
 
     /// <summary>Gets or sets the maximum raw message size (default 25 MiB).</summary>
     public long MaxMessageBytes { get; set; } = Domain.IntakeLimits.DefaultMaxMessageBytes;

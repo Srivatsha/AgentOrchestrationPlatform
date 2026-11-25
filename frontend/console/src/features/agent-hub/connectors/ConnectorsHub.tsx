@@ -10,7 +10,7 @@
  * navigation files, so Agent Hub's connectors area is where it goes.
  * Updated 2026-11-19 (build-connection-wizard): Connections comes first and carries "+ Add connection" (the wizard, held in the URL as
  * `?add=1`). The standalone Definitions screen is no longer a main button: it is an "Advanced: Definitions" link beside them, and a
- * connection's Advanced tab shows its own definition. Admins also get an "Allowed hosts" section (`?section=hosts`).
+ * connection's Advanced tab shows its own definition. The Allowed hosts section is gone (2026-11-25, build-destination-simplification): a credential goes only to the destination of the connection a second person approved.
  * Updated 2026-11-20 (polish part 2b): `?add=1&resume=<connectionId>` reopens a Draft in the wizard at Discover; Cancel returns to that connection.
  */
 import { useSearchParams } from 'react-router-dom';
@@ -21,19 +21,16 @@ import { ArtifactRetentionSetting } from './ArtifactParts';
 import { ConnectionDetail } from './ConnectionDetail';
 import { ConnectionsSection } from './ConnectionsSection';
 import { DefinitionDetail } from './DefinitionDetail';
-import { AllowedHostsSection } from './AllowedHostsSection';
 import { DefinitionsSection } from './DefinitionsSection';
 import { ConnectionWizard } from './wizard/ConnectionWizard';
-import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
 
 /** The sections of the Connectors tab. */
-type Section = 'catalog' | 'definitions' | 'connections' | 'hosts';
+type Section = 'catalog' | 'definitions' | 'connections';
 
-/** The sections listed as buttons. Definitions are not listed: they are an Advanced view reached from a connection (the section still opens from its link, so legacy definitions stay reachable). Allowed hosts is for Admins only. */
+/** The sections listed as buttons. Definitions are not listed: they are an Advanced view reached from a connection (the section still opens from its link, so legacy definitions stay reachable). */
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'connections', label: 'Connections' },
   { id: 'catalog', label: 'Built-in catalog' },
-  { id: 'hosts', label: 'Allowed hosts' },
 ];
 
 /**
@@ -48,8 +45,7 @@ const SECTIONS: { id: Section; label: string }[] = [
 export function ConnectorsHub({ addInHeader = false }: { addInHeader?: boolean } = {}) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('section');
-  const canHosts = useHasPermission(PERMISSIONS.credentialsHostsManage);
-  const section: Section = raw === 'definitions' || raw === 'connections' || (raw === 'hosts' && canHosts) ? raw : 'catalog';
+  const section: Section = raw === 'definitions' || raw === 'connections' ? raw : 'catalog';
 
   /** Sets or clears one parameter, keeping the others. */
   function setParam(name: string, value: string | null) {
@@ -119,7 +115,7 @@ export function ConnectorsHub({ addInHeader = false }: { addInHeader?: boolean }
   return (
     <div className="flex flex-col gap-4">
       <div role="group" aria-label="Connector sections" className="flex flex-wrap gap-1">
-        {SECTIONS.filter((s) => s.id !== 'hosts' || canHosts).map((s) => (
+        {SECTIONS.map((s) => (
           <Button key={s.id} size="sm" variant={section === s.id ? 'primary' : 'secondary'} aria-pressed={section === s.id} onClick={() => choose(s.id)}>
             {s.label}
           </Button>
@@ -131,8 +127,7 @@ export function ConnectorsHub({ addInHeader = false }: { addInHeader?: boolean }
       {section === 'catalog' && (connectorType ? <ConnectorDetail connectorType={connectorType} onBack={() => setParam('connector', null)} /> : <ConnectorsTab onOpen={(type) => setParam('connector', type)} />)}
       {section === 'definitions' && (definitionId ? <DefinitionDetail definitionId={definitionId} onBack={() => setParam('definition', null)} /> : <DefinitionsSection onOpen={(id) => setParam('definition', id)} />)}
       {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding ? <ConnectionWizard resumeId={params.get('resume')} onClose={closeWizard} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={addInHeader ? undefined : () => setParam('add', '1')} onOpenTools={openTools} />)}
-      {section === 'hosts' && <AllowedHostsSection />}
-      {!(connectorType || definitionId || connectionId || adding) && section !== 'hosts' && <ArtifactRetentionSetting />}
+      {!(connectorType || definitionId || connectionId || adding) && <ArtifactRetentionSetting />}
     </div>
   );
 }

@@ -147,21 +147,22 @@ public sealed class ConnectionTestAndPurgeTests
         Assert.Single(rig.Server.Requests);
     }
 
-    /// <summary>C28: a host off the allow-list and a private literal address are refused with their codes and no socket is opened; a slow upstream is TIMEOUT.</summary>
+    /// <summary>C28 under the fixed protections (no host list since build-destination-simplification): a name that does not resolve is DNS_FAILED and a cloud metadata literal is
+    /// PRIVATE_ADDRESS, both with no socket opened to the upstream; a slow upstream is TIMEOUT.</summary>
     [Fact]
-    public async Task Worker_RefusesDisallowedHostsAndPrivateAddresses_AndTimesOut()
+    public async Task Worker_RefusesUnresolvableNamesAndMetadataAddresses_AndTimesOut()
     {
         await using var rig = await CreateAsync((c, _) => Task.Delay(3000));
-        var offList = await AddConnectionAsync(rig, $"http://not-allowed.example.test:{rig.Server.Port}/v1");
-        var privateLiteral = await AddConnectionAsync(rig, $"http://127.0.0.1:{rig.Server.Port}/v1");
+        var unresolvable = await AddConnectionAsync(rig, $"http://no-such-host.invalid:{rig.Server.Port}/v1");
+        var metadataLiteral = await AddConnectionAsync(rig, $"http://169.254.169.254:{rig.Server.Port}/v1");
         var slow = await AddConnectionAsync(rig, $"{rig.Server.Origin}/v1");
-        var offListTest = await RequestAsync(rig, offList.ConnectionId, offList.RevisionId);
-        var privateTest = await RequestAsync(rig, privateLiteral.ConnectionId, privateLiteral.RevisionId);
+        var unresolvableTest = await RequestAsync(rig, unresolvable.ConnectionId, unresolvable.RevisionId);
+        var metadataTest = await RequestAsync(rig, metadataLiteral.ConnectionId, metadataLiteral.RevisionId);
 
         var worker = rig.Provider.GetRequiredService<ConnectionTestWorker>();
         await worker.RunOnceAsync(default);
-        Assert.Equal(("Completed", "HOST_NOT_ALLOWED", null), await TestRowAsync(offListTest));
-        Assert.Equal(("Completed", "PRIVATE_ADDRESS", null), await TestRowAsync(privateTest));
+        Assert.Equal(("Completed", "DNS_FAILED", null), await TestRowAsync(unresolvableTest));
+        Assert.Equal(("Completed", "PRIVATE_ADDRESS", null), await TestRowAsync(metadataTest));
         Assert.Empty(rig.Server.Requests);
 
         var shortProbe = new ConnectionProbe(

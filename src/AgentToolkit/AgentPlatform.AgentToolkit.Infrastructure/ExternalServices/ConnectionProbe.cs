@@ -92,7 +92,7 @@ public sealed class ConnectionProbe
     /// <returns>The generic result and, when asked, the bounded response preview.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Re-check the base URL rules (C21: scheme, port, userinfo, private literal, host allow-list) and require the final URL to be under that base URL (origin and base path).
+    /// 1. Re-check the base URL rules (C21: scheme, port, userinfo, and the fixed protections: metadata or link-local literal, loopback outside Development, platform endpoint; no host list) and require the final URL to be under that base URL (origin and base path).
     /// 2. Pre-flight the egress policy (DNS and the private-address rule), then one request with redirects off, no proxy, no cookies, the credential applied by the placement code a real call uses
     ///    and BOUND to the final URL's host (the connect callback asserts it). Only GET and HEAD are ever sent; the 10 second budget covers everything.
     /// 3. EVERY 3xx is REDIRECT_NOT_FOLLOWED, same host included: the Location header is never read into any field or log.

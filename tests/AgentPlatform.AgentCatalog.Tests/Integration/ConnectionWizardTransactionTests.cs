@@ -58,14 +58,14 @@ public sealed class ConnectionWizardTransactionTests
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.Connections WHERE TenantId = @T AND Name = @N;", ("@T", tenant), ("@N", name)));
     }
 
-    /// <summary>W17: an invalid manifest or content (a base URL off the allow-list) is refused with its coded 400 and nothing is written.</summary>
+    /// <summary>W17: an invalid manifest or content (a base URL refused by a fixed protection: a cloud metadata address) is refused with its coded 400 and nothing is written.</summary>
     [Fact]
     public async Task InvalidContent_WritesNothing()
     {
         var (tenant, maker, _) = await NewTenantAsync();
         var name = "bad-" + Guid.NewGuid().ToString("N")[..8];
 
-        var url = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(Save(name, baseUrl: "https://evil.example/v1"), default));
+        var url = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(Save(name, baseUrl: "https://169.254.169.254/v1"), default));
         var write = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => maker.Wizard.SaveDraftAsync(Save(name, operations: new[] { Operation("post_it", "/x", "POST") }), default));
 
         Assert.Equal("CONNECTION_INVALID", url.Code);

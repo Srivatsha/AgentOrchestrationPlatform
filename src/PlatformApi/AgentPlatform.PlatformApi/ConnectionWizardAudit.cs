@@ -10,7 +10,7 @@
 //       connectors.connection.tools-generated                    category connectors (part A2); attributes connectionId, definitionVersionId, count.
 //       connectors.test.requested                                category connectors; typed TenantId; attributes connectionId, revisionId, testId, kind, revisionState,
 //                                                                expectedCredentialMode. Granted when a test or test request was accepted, Denied with the refusal code otherwise.
-//   * ICredentialHostAudit and IConnectorTestAudit over IAuditWriter. The caller context (who, from where) is the AMBIENT one of the HTTP request.
+//   * IConnectorTestAudit over IAuditWriter (the allowed-host event types stay registered so old records remain readable; no code writes them since 2026-11-20). The caller context (who, from where) is the AMBIENT one of the HTTP request.
 // A grant's write is REQUIRED by the callers (a failure propagates and nothing is applied); a denial's write is best effort. Caller-chosen text is never recorded raw: the host is
 // the normalised one (or null when the input would not normalise), the kind is mapped to a fixed vocabulary, and anything the audit secret guard flags is replaced by a fixed
 // marker so the refusal of that very request can still be recorded. No secret, token, vault path, URL path or query ever enters a record.
@@ -19,7 +19,6 @@ using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.Audit.Application;
 using AgentPlatform.Audit.Domain;
-using AgentPlatform.CredentialHosts.Application;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.PlatformApi;
@@ -112,98 +111,6 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
         AuditAttributeSpec.Text("host", 253, loggable: true),
         AuditAttributeSpec.Integer("port", loggable: true),
         AuditAttributeSpec.Flag("wildcard", loggable: true));
-}
-
-/// <summary>Writes the allowed-host list events through the shared audit writer.</summary>
-public sealed class CredentialHostAuditAdapter : ICredentialHostAudit
-{
-    private const string WithheldMarker = "[withheld: secret-shaped]";
-
-    private readonly IAuditWriter _writer;
-    private readonly IAuditCallerContextAccessor _context;
-    private readonly AuditEventTypeCatalog _catalog;
-    private readonly ILogger<CredentialHostAuditAdapter> _logger;
-
-    /// <summary>Creates the adapter.</summary>
-    /// <param name="writer">The shared audit writer.</param>
-    /// <param name="context">The ambient caller context (the HTTP request's).</param>
-    /// <param name="catalog">The catalog, whose secret guard screens caller-chosen text.</param>
-    /// <param name="logger">Logs a failed best-effort write (event type and exception type only).</param>
-    public CredentialHostAuditAdapter(IAuditWriter writer, IAuditCallerContextAccessor context, AuditEventTypeCatalog catalog, ILogger<CredentialHostAuditAdapter> logger)
-    {
-        _writer = writer;
-        _context = context;
-        _catalog = catalog;
-        _logger = logger;
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// Steps:
-    /// 1. Map the action to its event type and the outcome to Granted, Denied or Error.
-    /// 2. Copy tenant, target type, scope name and reason into the typed columns and the entry id, normalised host, port and wildcard flag into the attributes (a host or scope the secret
-    ///    guard flags is replaced by a fixed marker).
-    /// 3. Append with the ambient caller context. Required: let the failure propagate. Not required: log the exception type at Error and return.
-    /// </remarks>
-    public async Task RecordAsync(CredentialHostAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
-    {
-        var type = auditEvent.Action switch
-        {
-            CredentialHostAuditAction.Added => ConnectionWizardAuditEventTypes.AllowedHostAdded,
-            CredentialHostAuditAction.Approved => ConnectionWizardAuditEventTypes.AllowedHostApproved,
-            _ => ConnectionWizardAuditEventTypes.AllowedHostRemoved,
-        };
-        var attributes = new Dictionary<string, object?>();
-        if (auditEvent.EntryId is { } entryId)
-        {
-            attributes["entryId"] = entryId;
-        }
-
-        if (auditEvent.Host is { } host)
-        {
-            attributes["host"] = Screen(host);
-        }
-
-        if (auditEvent.Port is { } port)
-        {
-            attributes["port"] = port;
-        }
-
-        if (auditEvent.Wildcard is { } wildcard)
-        {
-            attributes["wildcard"] = wildcard;
-        }
-
-        var record = new AuditEvent
-        {
-            Category = ConnectionWizardAuditEventTypes.CredentialsCategory,
-            EventType = type,
-            Outcome = auditEvent.Outcome switch
-            {
-                CredentialHostAuditOutcome.Granted => AuditOutcome.Granted,
-                CredentialHostAuditOutcome.Denied => AuditOutcome.Denied,
-                _ => AuditOutcome.Error,
-            },
-            ReasonCode = auditEvent.ReasonCode,
-            TenantId = auditEvent.TenantId,
-            TargetType = Screen(auditEvent.TargetType),
-            ScopeName = Screen(auditEvent.ScopeName),
-            Caller = _context.Current,
-            Attributes = attributes,
-        };
-
-        try
-        {
-            await _writer.AppendAsync(record, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (!required && ex is not OperationCanceledException)
-        {
-            _logger.LogError("The platform audit event {EventType} could not be written ({FailureType}); the decision stands.", type, ex.GetType().Name);
-        }
-    }
-
-    /// <summary>Replaces caller-chosen text that looks like a secret with a fixed marker.</summary>
-    private string Screen(string value) => _catalog.Guard.FindMatch(value) is not null ? WithheldMarker : value;
 }
 
 /// <summary>Writes the test request events through the shared audit writer.</summary>

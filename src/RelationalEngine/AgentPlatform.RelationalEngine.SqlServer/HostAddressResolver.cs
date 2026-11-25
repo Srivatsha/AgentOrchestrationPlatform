@@ -5,6 +5,7 @@
 // counts its calls.
 
 using System.Net;
+using AgentPlatform.RelationalEngine.Application.Validation;
 
 namespace AgentPlatform.RelationalEngine.SqlServer;
 

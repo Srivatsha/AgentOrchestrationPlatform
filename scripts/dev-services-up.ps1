@@ -42,8 +42,6 @@
 #      (AgentPlatformDev, or -ConnectionString), unless -SkipMigrations. Before this step the script also prints the branch
 #      and commit it is starting (warning when the main checkout is not on master), and with -Vault it refuses to start
 #      against a dev vault that restarted empty, naming the seed and import scripts to run.
-#   4b. (Added 2026-11-20) Pre-approve the local SQL Server and demo-lab hosts in the credential scopes' allowed-hosts lists
-#      (scripts\dev-allow-hosts.ps1; AgentPlatformDev or AgentPlatformOwnerTest only), unless -SkipDevHosts.
 #   5. Start the Platform API, the Runner, the Credential Broker and the Console dev server, each in
 #      its own visible PowerShell window (not a hidden background job) so
 #      their real logs - including the Console dev server's actual chosen
@@ -98,11 +96,6 @@ param(
     # script to restart the services on master"): by default a restart now brings the database up to the checkout's migrations first,
     # so services started on a newer master never meet a database that is missing that master's tables.
     [switch]$SkipMigrations,
-
-    # Skip pre-approving the local and demo-lab hosts in the credential scopes' allowed-hosts lists (scripts\dev-allow-hosts.ps1).
-    # Added 2026-11-20 (owner: hold the allowed hosts in dev while validating features). Runs only for AgentPlatformDev or
-    # AgentPlatformOwnerTest on a local instance; the script itself refuses anything else.
-    [switch]$SkipDevHosts,
 
     # Also start the local .NET Aspire telemetry dashboard (docker compose profile "telemetry", UI on 18888) and point the
     # three .NET hosts at it over OTLP (localhost:4317, gRPC). Needs Docker Desktop running. Without this switch the hosts
@@ -358,26 +351,6 @@ if (-not $SkipMigrations) {
     }
 } else {
     Write-Host "    Migrations skipped (-SkipMigrations)." -ForegroundColor Yellow
-}
-
-# Pre-approved dev hosts (localhost SQL Server, the demo lab) so connections work without a second Admin approving each host.
-# Hosts outside this list still go through the normal add-and-approve path.
-if (-not $SkipDevHosts) {
-    $hostsConnection = if ($ConnectionString) { $ConnectionString } else { "Database=AgentPlatformDev" }
-    $hostsDb = if ($hostsConnection -match 'Database=([^;]+)') { $Matches[1] } else { '' }
-    $hostsServer = if ($ConnectionString -and $ConnectionString -match '(?:Server|Data Source)=([^;]+)') { $Matches[1] } else { $SqlInstance }
-    Write-Step "Pre-approving dev hosts in $hostsDb"
-    if (@('AgentPlatformDev', 'AgentPlatformOwnerTest') -contains $hostsDb) {
-        try {
-            & (Join-Path $PSScriptRoot 'dev-allow-hosts.ps1') -SqlInstance $hostsServer -Database $hostsDb
-        } catch {
-            Write-Host "    Skipped: $($_.Exception.Message)" -ForegroundColor Yellow
-        }
-    } else {
-        Write-Host "    Skipped: $hostsDb is not AgentPlatformDev or AgentPlatformOwnerTest." -ForegroundColor Yellow
-    }
-} else {
-    Write-Host "    Dev hosts skipped (-SkipDevHosts)." -ForegroundColor Yellow
 }
 
 # Optional local telemetry (-Telemetry): start the Aspire dashboard and hand each .NET host the OTLP settings through its

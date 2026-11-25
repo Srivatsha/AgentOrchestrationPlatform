@@ -33,7 +33,6 @@ export const PERMISSIONS = {
   toolsArchive: 'tools.archive',
   connectorsManage: 'connectors.manage',
   connectorsPublish: 'connectors.publish',
-  credentialsHostsManage: 'credentials.hosts.manage',
   artifactsDownload: 'artifacts.download',
   intakeManage: 'intake.manage',
 } as const;
