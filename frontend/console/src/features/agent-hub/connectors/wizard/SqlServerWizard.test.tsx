@@ -4,7 +4,7 @@
  * wizard client faked: the available SQL Server card draws the schema form (cost limit only for Custom, the trust flag tagged
  * Development only), the first save carries the details only and the save after Discover also carries the discovery, the Test
  * step words every outcome (including the binding-rule sentence for a refused login, the login's warnings and the rate limit), the
- * Discover panel's tick boxes become the keys, a submit without ticks says to choose a table, and "Submit for approval to test" submits the Draft early so the login can be tested. No secret field exists.
+ * Discover panel's tick boxes become the keys, a submit without ticks says to choose a table, and Run test with a login submits the Draft early (one click) so the login can be tested. No secret field exists.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -138,15 +138,15 @@ describe('SQL Server Test step', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
     const outcome = await screen.findByTestId('relational-outcome');
     expect(outcome).toHaveAttribute('data-code', 'LOGIN_REFUSED');
-    expect(within(outcome).getByText(/did not send the login you picked to this server/)).toBeInTheDocument();
-    expect(within(outcome).getByText(/get this revision approved first or test without the login/)).toBeInTheDocument();
+    expect(within(outcome).getByText(/the login you picked was not sent: this draft is not submitted yet/i)).toBeInTheDocument();
+    expect(within(outcome).getByText(/or use a login approved for this server/)).toBeInTheDocument();
     expect(screen.queryByTestId('allowed-hosts-hint')).toBeNull();
     expect(screen.queryByRole('link', { name: /Allowed hosts/ })).toBeNull();
   });
 
   it.each([
     ['DB_LOGIN_FAILED', /server refused the login/],
-    ['DNS_FAILED', /server name could not be found/],
+    ['DNS_FAILED', /server name was not found/],
     ['SERVER_NOT_ALLOWED', /always refused/],
     ['DATABASE_MISMATCH', /database name does not match/],
   ])('words the %s outcome', async (code, text) => {
@@ -216,38 +216,72 @@ describe('SQL Server Discover step', () => {
   });
 });
 
-describe('SQL Server early submit to test', () => {
-  it('offers Submit for approval to test once a login is picked, submits the saved Draft, and the Test then runs', async () => {
+describe('SQL Server one-click test with the login', () => {
+  /** Picks a login on Details and saves, landing on the Test step. */
+  async function toTestWithLogin() {
+    await toDetails();
+    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-read' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await screen.findByTestId('relational-test');
+  }
+
+  it('has no separate submit button, and one short line names the login', async () => {
+    mount();
+    await toTestWithLogin();
+    expect(screen.queryByRole('button', { name: /Submit for approval to test/ })).toBeNull();
+    expect(screen.getByTestId('early-submit-note')).toHaveTextContent("Testing with login orders-read submits this draft as 'still setting up'; approvers can't approve it until you submit from Review.");
+  });
+
+  it('one Run test click calls early-submit and then the test', async () => {
+    const order: string[] = [];
+    const submit = vi.fn().mockImplementation(async () => {
+      order.push('submit');
+      return {};
+    });
+    const requestRelationalJob = vi.fn().mockImplementation(async () => {
+      order.push('test');
+      return relationalJob({ status: 'Pending', outcomeCode: null });
+    });
+    mount({ submit, requestRelationalJob });
+    await toTestWithLogin();
+    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
+    await waitFor(() => expect(requestRelationalJob).toHaveBeenCalledWith(CONN_ID, 'test'));
+    expect(submit).toHaveBeenCalledWith(CONN_ID);
+    expect(order).toEqual(['submit', 'test']);
+  });
+
+  it('an already-submitted draft calls the test only', async () => {
+    const submit = vi.fn().mockResolvedValue({});
+    const requestRelationalJob = vi.fn().mockResolvedValue(relationalJob());
+    mount({ submit, requestRelationalJob });
+    await toTestWithLogin();
+    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
+    await waitFor(() => expect(requestRelationalJob).toHaveBeenCalledTimes(1));
+    await screen.findByTestId('relational-outcome');
+    fireEvent.click(await screen.findByRole('button', { name: 'Run test' }));
+    await waitFor(() => expect(requestRelationalJob).toHaveBeenCalledTimes(2));
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed early-submit shows its error and does not run the test', async () => {
+    const submit = vi.fn().mockRejectedValue(new ApiError('Nope', 403, 'forbidden'));
+    const requestRelationalJob = vi.fn().mockResolvedValue(relationalJob());
+    mount({ submit, requestRelationalJob });
+    await toTestWithLogin();
+    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(requestRelationalJob).not.toHaveBeenCalled();
+  });
+
+  it('shows no note and does not submit when no login is picked', async () => {
     const submit = vi.fn().mockResolvedValue({});
     const client = mount({ submit });
-    await toDetails();
-    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-read' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    const block = await screen.findByTestId('early-submit');
-    expect(block).toHaveTextContent(/orders-read is sent only to the destination/);
-    fireEvent.click(within(block).getByRole('button', { name: 'Submit for approval to test' }));
-    const done = await screen.findByTestId('early-submit-done');
-    expect(submit).toHaveBeenCalledWith(CONN_ID);
-    expect(done).toHaveTextContent(/Waiting for Discover/);
+    await toTest(client);
+    expect(screen.queryByTestId('early-submit-note')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
     await waitFor(() => expect(client.requestRelationalJob).toHaveBeenCalledWith(CONN_ID, 'test'));
-  });
-
-  it('shows no early-submit block when no login is picked', async () => {
-    const client = mount();
-    await toTest(client);
-    expect(screen.queryByTestId('early-submit')).toBeNull();
-  });
-
-  it('words a refused early submit and stays on the button', async () => {
-    const submit = vi.fn().mockRejectedValue(new ApiError('Nope', 403, 'forbidden'));
-    mount({ submit });
-    await toDetails();
-    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-read' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    fireEvent.click(await within(await screen.findByTestId('early-submit')).findByRole('button', { name: 'Submit for approval to test' }));
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(screen.queryByTestId('early-submit-done')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 

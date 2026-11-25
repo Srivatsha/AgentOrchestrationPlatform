@@ -157,20 +157,18 @@ describe('refused login wording per host decision', () => {
 
   it('NotListed names the login and explains the binding rule', () => {
     const o = describeRelationalOutcome(refused('NotListed'), 'orders-sql');
-    expect(o.message).toMatch(/did not send login orders-sql to this server/);
-    expect(o.message).toMatch(/Submit for approval to test with the login/);
-    expect(o.message).toMatch(/already approved for a different server; get this revision approved first or test without the login/);
+    expect(o.message).toMatch(/login orders-sql was not sent: this draft is not submitted yet, or the login is approved for another server/);
     expect(o.message).not.toMatch(/allowed hosts|ask an Admin/i);
   });
 
   it('Listed says the cause is elsewhere', () => {
     const o = describeRelationalOutcome(refused('Listed'), 'orders-sql');
-    expect(o.message).toMatch(/login orders-sql is approved for this server, so the refusal has another cause/);
+    expect(o.message).toMatch(/login orders-sql is approved for this server, but no SQL login is stored for it/);
   });
 
   it.each([['Unknown'], [undefined]])('%s gives the generic sentence without the word usually', (d) => {
     const o = describeRelationalOutcome(refused(d), null);
-    expect(o.message).toMatch(/did not hand the database login to the Runner/);
+    expect(o.message).toMatch(/login was not handed to the Runner/);
     expect(o.message).not.toMatch(/usually|usual/);
   });
 
@@ -178,7 +176,7 @@ describe('refused login wording per host decision', () => {
     const wizard = fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([SQL_CARD]), getRelationalJob: vi.fn().mockResolvedValue(refused('NotListed')) });
     mount({ wizard, url: '/agent-hub?ctab=test' });
     fireEvent.click(await screen.findByRole('button', { name: 'Run test' }));
-    expect(await screen.findByText(/did not send login orders-sql to this server/)).toBeInTheDocument();
+    expect(await screen.findByText(/login orders-sql was not sent/)).toBeInTheDocument();
     expect(screen.queryByTestId('allowed-hosts-hint')).toBeNull();
   });
 });

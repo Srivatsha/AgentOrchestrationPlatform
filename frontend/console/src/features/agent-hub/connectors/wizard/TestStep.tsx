@@ -6,10 +6,12 @@
  * revision is not submitted for approval or the credential is approved for a different server, shows a short redacted preview, and has its own sentence for the rate
  * limit. Testing is optional: the user can go on without it. A SQL Server type (test kind `relationalTest`) shows the relational
  * test panel instead: a Runner job with the vault login, worded per outcome code with the login's warnings (part B).
+ * Updated 2026-11-25 (build-setup-getting-started): `beforeRun` (the wizard's early submit) runs before the test in the same click.
  */
 import { Button } from '@/shared/ui';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
-import { FailureAlert } from '../connectorDisplay';
+import { FailureAlert, type FrameworkFailure } from '../connectorDisplay';
+import { useBeforeRun } from './useBeforeRun';
 import { DraftTestResult } from './DraftTestResult';
 import { MailboxTestPanel } from './MailboxPanels';
 import { RelationalTestPanel } from './RelationalTestPanel';
@@ -18,16 +20,17 @@ import { useTestJob } from './useTestJob';
 
 /**
  * The Test step.
- * @param props The type card, the Details values, the saved connection and revision ids, and the poll interval (tests shorten it).
+ * @param props The type card, the Details values, the saved connection and revision ids, the poll interval (tests shorten it), and the optional early-submit call that runs before the test.
  * @returns The explanation, the Run test button, the progress or result and any refusal.
  * @remarks Steps: Run test posts a reachability or test-request job for the saved Draft; the hook polls it; the result component words the outcome, the credential sentence and the preview.
  */
-export function TestStep({ card, values, connectionId, revisionId, pollMs }: { card: ConnectionTypeCard; values: DetailsValues; connectionId: string; revisionId: string; pollMs?: number }) {
+export function TestStep({ card, values, connectionId, revisionId, pollMs, beforeRun }: { card: ConnectionTypeCard; values: DetailsValues; connectionId: string; revisionId: string; pollMs?: number; beforeRun?: () => Promise<FrameworkFailure | null> }) {
   const job = useTestJob(pollMs);
+  const prep = useBeforeRun(beforeRun);
   if (card.test?.kind === 'relationalTest') {
     return (
       <div className="flex flex-col gap-3" data-testid="test-step">
-        <RelationalTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} scopeName={values.scope} />
+        <RelationalTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} scopeName={values.scope} beforeRun={beforeRun} />
         <p className="text-xs text-ink-muted">Nothing is changed in the database. You can skip this step and test later from the connection's Test tab.</p>
       </div>
     );
@@ -35,7 +38,7 @@ export function TestStep({ card, values, connectionId, revisionId, pollMs }: { c
   if (card.test?.kind === 'mailboxTest') {
     return (
       <div className="flex flex-col gap-3" data-testid="test-step">
-        <MailboxTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} scopeName={values.scope} />
+        <MailboxTestPanel connectionId={connectionId} pollMs={pollMs} intro={card.test.description} scopeName={values.scope} beforeRun={beforeRun} />
         <p className="text-xs text-ink-muted">No message is read or changed. You can skip this step and test later from the connection's Test tab.</p>
       </div>
     );
@@ -49,10 +52,11 @@ export function TestStep({ card, values, connectionId, revisionId, pollMs }: { c
         {path !== '' ? `It will send one read-only GET to ${path} under the base URL.` : 'It will check the base URL itself.'} Nothing is changed in the service. You can skip this step and test later.
       </p>
       <div>
-        <Button variant="primary" disabled={job.running} onClick={() => void job.start(connectionId, testRequestFor(card, values, revisionId))}>
-          {job.running ? 'Testing...' : 'Run test'}
+        <Button variant="primary" disabled={job.running || prep.preparing} onClick={() => void prep.run(() => job.start(connectionId, testRequestFor(card, values, revisionId)))}>
+          {job.running || prep.preparing ? 'Testing...' : 'Run test'}
         </Button>
       </div>
+      {prep.prepFailure && <FailureAlert failure={prep.prepFailure} />}
       {job.failure && <FailureAlert failure={job.failure} />}
       <DraftTestResult test={job.test} scope={scope} />
     </div>

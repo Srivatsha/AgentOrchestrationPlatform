@@ -32,7 +32,8 @@ describe('Add a connection help', () => {
   it('explains the binding rule and the early submit, and no longer mentions an allowed-hosts list to keep', () => {
     const text = page?.markdown ?? '';
     expect(text).toContain('a credential is sent only to the server of a connection that a second person approved');
-    expect(text).toContain('Submit for approval to test');
+    expect(text).toContain('Run test submits the draft');
+    expect(text).not.toContain('offers **Submit for approval to test**');
     expect(text).toContain('Waiting for Discover');
     expect(text).toContain('There is no list of allowed hosts to keep');
     expect(text).toContain('nothing is saved');

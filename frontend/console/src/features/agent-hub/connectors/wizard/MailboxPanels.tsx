@@ -6,10 +6,12 @@
  * to list the mailbox's folders (names only, at most 200) so the user can see what an intake can watch. Folder names come from
  * the mail server, so they are drawn as plain text only. When the platform did not hand the login over (HOST_NOT_LISTED) the
  * result sentence explains the binding rule (the login goes only to the server of an approved connection revision). Nothing here can hold a secret.
+ * Updated 2026-11-25 (build-setup-getting-started): both panels take the wizard's optional `beforeRun` (early submit) and run it before the job in the same click; a refusal means no job.
  */
 import { Alert, Button } from '@/shared/ui';
-import { FailureAlert } from '../connectorDisplay';
+import { FailureAlert, type FrameworkFailure } from '../connectorDisplay';
 import { describeMailboxCapabilities, describeMailboxOutcome, describeMailboxProgress, isMailboxJobOpen } from './mailboxMessages';
+import { useBeforeRun } from './useBeforeRun';
 import { useMailboxJob } from './useMailboxJob';
 
 /**
@@ -18,8 +20,9 @@ import { useMailboxJob } from './useMailboxJob';
  * @returns The Run test button, the progress words, the worded result with the server's capabilities.
  * @remarks Steps: Run test posts a test job for the connection's Draft (else Active) revision and the hook polls it; while open say what is happening; at the end word the result code; on OK list what the server supports; on HOST_NOT_LISTED explain the binding rule.
  */
-export function MailboxTestPanel({ connectionId, pollMs, canRun = true, intro, scopeName }: { connectionId: string; pollMs?: number; canRun?: boolean; intro?: string; scopeName?: string | null }) {
+export function MailboxTestPanel({ connectionId, pollMs, canRun = true, intro, scopeName, beforeRun }: { connectionId: string; pollMs?: number; canRun?: boolean; intro?: string; scopeName?: string | null; beforeRun?: () => Promise<FrameworkFailure | null> }) {
   const { job, failure, running, start } = useMailboxJob(pollMs);
+  const prep = useBeforeRun(beforeRun);
   const finished = job !== null && !isMailboxJobOpen(job);
   const outcome = finished ? describeMailboxOutcome(job, scopeName) : null;
   const capabilities = finished && job.resultCode === 'OK' ? describeMailboxCapabilities(job) : [];
@@ -28,13 +31,14 @@ export function MailboxTestPanel({ connectionId, pollMs, canRun = true, intro, s
       {intro && <p className="text-sm text-ink-soft">{intro}</p>}
       {canRun ? (
         <div>
-          <Button variant="primary" disabled={running} onClick={() => void start(connectionId, 'test')}>
-            {running ? 'Testing...' : 'Run test'}
+          <Button variant="primary" disabled={running || prep.preparing} onClick={() => void prep.run(() => start(connectionId, 'test'))}>
+            {running || prep.preparing ? 'Testing...' : 'Run test'}
           </Button>
         </div>
       ) : (
         <p className="text-xs text-ink-muted">Testing needs permission to manage connectors.</p>
       )}
+      {prep.prepFailure && <FailureAlert failure={prep.prepFailure} />}
       {failure && <FailureAlert failure={failure} />}
       {job && isMailboxJobOpen(job) && (
         <p role="status" className="text-sm text-ink-soft" data-testid="mailbox-progress">
@@ -65,8 +69,9 @@ export function MailboxTestPanel({ connectionId, pollMs, canRun = true, intro, s
  * @returns The List folders button, the progress or failure, and the folder names as a plain list.
  * @remarks Steps: List folders posts a discover job and the hook polls it; a finished OK job shows its folder names as text (the names are the mail server's, never markup); other codes are worded.
  */
-export function MailboxFoldersPanel({ connectionId, pollMs, canRun = true, scopeName }: { connectionId: string; pollMs?: number; canRun?: boolean; scopeName?: string | null }) {
+export function MailboxFoldersPanel({ connectionId, pollMs, canRun = true, scopeName, beforeRun }: { connectionId: string; pollMs?: number; canRun?: boolean; scopeName?: string | null; beforeRun?: () => Promise<FrameworkFailure | null> }) {
   const { job, failure, running, start } = useMailboxJob(pollMs);
+  const prep = useBeforeRun(beforeRun);
   const finished = job !== null && !isMailboxJobOpen(job);
   const outcome = finished ? describeMailboxOutcome(job, scopeName) : null;
   const folders = finished && job.resultCode === 'OK' ? (job.folders ?? []) : [];
@@ -75,13 +80,14 @@ export function MailboxFoldersPanel({ connectionId, pollMs, canRun = true, scope
       <p className="text-sm text-ink-soft">The Runner lists the folders of this mailbox (names only, at most 200). You choose the folder to watch later, when you create an intake. Nothing in the mailbox is changed.</p>
       {canRun ? (
         <div>
-          <Button variant="primary" disabled={running} onClick={() => void start(connectionId, 'discover')}>
-            {running ? 'Listing...' : job ? 'List folders again' : 'List folders'}
+          <Button variant="primary" disabled={running || prep.preparing} onClick={() => void prep.run(() => start(connectionId, 'discover'))}>
+            {running || prep.preparing ? 'Listing...' : job ? 'List folders again' : 'List folders'}
           </Button>
         </div>
       ) : (
         <p className="text-xs text-ink-muted">Listing folders needs permission to manage connectors.</p>
       )}
+      {prep.prepFailure && <FailureAlert failure={prep.prepFailure} />}
       {failure && <FailureAlert failure={failure} />}
       {job && isMailboxJobOpen(job) && (
         <p role="status" className="text-sm text-ink-soft" data-testid="folders-progress">
