@@ -79,8 +79,8 @@ cd frontend/console; npm run build; npx vitest run
 - **Tier 12** (connectors, knowledge store, deployment target) waits for a separate owner discussion. Don't schedule it.
 - **Console nav:**
   - Overview: Dashboard
-  - Build: Workflow Studio, then Agent Hub later
+  - Build: Workflow Studio, Agent Hub (agents, templates, tools, node types; for developers and business users, who create agents on top of connections)
   - Release: Environments
   - Execution: Runs (with a Queues tab), Approvals
-  - Configure: Projects (with project and shared assets), Users, Personas, Models
+  - Configure: Projects (with project and shared assets), Connections (connections, connector definitions, email intakes; tenant and project admins only, owner 2026-11-25), Users, Personas, Models
 - **Product names:** the workflow builder is "Workflow Studio". Agents, tools, connectors and node types live in **Agent Hub** (owner, 2026-11-12; formerly planned as "Library"; not "Marketplace", which would imply third-party listings). The chunk keeps its id `build-library-console`.
