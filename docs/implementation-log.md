@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-25: Starter agents phase 2, revision 1: connection approval dead ends (not yet merged: branch `feat/starter-agents-2`)
+- **Resubmit replaces an awaiting submission.** When a connection's Pending submission is waiting for Discover (or changed since it was submitted), its submitter or a tenant Admin can submit again: the old one becomes Superseded and the new one Pending in one transaction under the connection lock, with a required Withdrawn audit record (reason `REPLACED_ON_RESUBMIT`) and the usual Submitted record. A READY submission is never replaced; anyone else gets 409 `SUBMISSION_ALREADY_PENDING` naming the submitter (display name only).
+- **Approve explains itself.** Both submission views (`GET /api/v1/connections/submissions/{id}` and `GET /api/v1/connections/{id}/submission`) carry `approval: { canApprove, reasonCode, reason, eligibleApprovers, noEligibleApprover }` for the caller. Codes: `CAN_APPROVE`, `NOT_PENDING`, `NO_PUBLISH_PERMISSION`, `CONTRIBUTOR`, `AWAITING_DISCOVERY`, `CHANGED_SINCE_SUBMITTED`, `NO_ELIGIBLE_APPROVER`.
+- **Migration 0062** grants `connectors.publish` to the seeded Approver persona. Approver already held `agents.view`, which is every read the Connections page and approval panel use; `connectors.manage` stays Admin only. Legacy `connector-definitions/versions/{id}/publish` and `connections/revisions/{id}/activate` also admit an Approver now (they still refuse owned objects).
+
 ## 2026-11-25: Starter agents phase 2 (not yet merged: branch `feat/starter-agents-2`)
 - **Data Fetcher and Web Navigator are usable.** Data Fetcher reads from 1 to 5 approved SQL Server connections. Web Navigator drives exactly 1 approved Browser connection, and can sign in through an optional Credential asset.
 - **Backend:** `POST /api/v1/agent-templates/{id}/use` takes `connectionIds` and `credentialAsset` (a name, never a value). The platform attaches exactly the minimum tools per connection, reuses a matching existing tool, and creates the rest as drafts. A wrong engine, an unapproved or archived connection, a missing operation or an unknown asset is refused before anything is created. The summary lists `connectionTools`, the detail lists `exampleInputJson`, and each tool outcome lists its `connectionId`.

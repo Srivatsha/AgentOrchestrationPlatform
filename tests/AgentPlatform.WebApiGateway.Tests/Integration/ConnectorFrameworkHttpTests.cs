@@ -29,6 +29,10 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
     private static readonly string[] AdminOnly = { "Admin" };
     private static readonly string[] NotAdmin = { "Project Owner", "Author", "Approver", "Viewer", PersonaTenant.None };
 
+    // Migration 0062: the Approver persona holds connectors.publish (publish and activate) but never connectors.manage.
+    private static readonly string[] AdminAndApprover = { "Admin", "Approver" };
+    private static readonly string[] NotAdminOrApprover = { "Project Owner", "Author", "Viewer", PersonaTenant.None };
+
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _tenant = null!;
 
@@ -69,9 +73,9 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
         yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/discard-draft", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/archive", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/tests", AdminOnly, NotAdmin };
-        // publish and activate need connectors.publish (Admin)
-        yield return new object[] { "POST", "/api/v1/connector-definitions/versions/{RANDOM}/publish", AdminOnly, NotAdmin };
-        yield return new object[] { "POST", "/api/v1/connections/revisions/{RANDOM}/activate", AdminOnly, NotAdmin };
+        // publish and activate need connectors.publish (Admin and Approver)
+        yield return new object[] { "POST", "/api/v1/connector-definitions/versions/{RANDOM}/publish", AdminAndApprover, NotAdminOrApprover };
+        yield return new object[] { "POST", "/api/v1/connections/revisions/{RANDOM}/activate", AdminAndApprover, NotAdminOrApprover };
     }
 
     private static string Fill(string path)
@@ -136,7 +140,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
         }
     }
 
-    /// <summary>C6: migration 0045 seeds connectors.manage and connectors.publish to Admin only.</summary>
+    /// <summary>C6: migration 0045 seeds connectors.manage to Admin only; connectors.publish is Admin plus (migration 0062) Approver.</summary>
     [Fact]
     public async Task SeededGrants_AreAdminOnly()
     {
@@ -156,7 +160,7 @@ public sealed class ConnectorFrameworkHttpTests : IClassFixture<AuthAndHealthInt
                 actual.Add(reader.GetString(0));
             }
 
-            Assert.Equal(new[] { "Admin" }, actual);
+            Assert.Equal(code == "connectors.publish" ? new[] { "Admin", "Approver" } : new[] { "Admin" }, actual);
         }
     }
 

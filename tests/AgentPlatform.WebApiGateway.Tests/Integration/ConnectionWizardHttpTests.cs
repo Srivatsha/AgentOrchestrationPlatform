@@ -342,6 +342,12 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Equal("new", view.GetProperty("definition").GetProperty("kind").GetString());
         Assert.Equal("added", view.GetProperty("definition").GetProperty("operations")[0].GetProperty("change").GetString());
         Assert.Contains(view.GetProperty("contributors").EnumerateArray(), c => c.GetGuid() == _tenant.Users["Admin"]);
+        var approval = view.GetProperty("approval");
+        Assert.True(approval.GetProperty("canApprove").GetBoolean());
+        Assert.Equal("CAN_APPROVE", approval.GetProperty("reasonCode").GetString());
+        Assert.False(approval.GetProperty("noEligibleApprover").GetBoolean());
+        Assert.Equal(JsonValueKind.Array, approval.GetProperty("eligibleApprovers").ValueKind);
+        Assert.False(string.IsNullOrEmpty(approval.GetProperty("reason").GetString()));
 
         var own = await maker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
         Assert.Equal(HttpStatusCode.Forbidden, own.StatusCode);

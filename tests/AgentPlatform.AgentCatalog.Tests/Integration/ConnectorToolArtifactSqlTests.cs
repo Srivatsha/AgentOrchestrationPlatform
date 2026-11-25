@@ -382,7 +382,7 @@ public sealed class ConnectorToolArtifactSqlTests
         var expected = new Dictionary<string, string[]>
         {
             ["connectors.manage"] = new[] { "Admin" },
-            ["connectors.publish"] = new[] { "Admin" },
+            ["connectors.publish"] = new[] { "Admin", "Approver" }, // Approver joined in migration 0062
             ["artifacts.download"] = new[] { "Admin", "Author", "Project Owner" },
         };
 

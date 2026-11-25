@@ -1,7 +1,7 @@
 // File: ConnectionWizardRoutePermissionTests.cs
 // The persona matrix of the connection wizard's authoring routes (build-connection-wizard part A2; controls W17 to W19): every route of ConnectionWizardController and the import-by-URL
 // routes of ConnectorDefinitionsController is covered, so PlatformRouteEnumerationTests can prove no policy route is untested. Reads need agents.view (every persona with a role);
-// the save, submit, withdraw, import and test routes need connectors.manage and approve needs connectors.publish (both Admin only, migration 0045); draft tool generation needs
+// the save, submit, withdraw, import and test routes need connectors.manage (Admin only, migration 0045) and approve needs connectors.publish (Admin and, since 0062, Approver); draft tool generation needs
 // tools.manage (Admin, Project Owner, Author). No token is 401 everywhere; a persona without the permission is 403; a persona holding it gets past authorization.
 
 using System.Net;
@@ -20,6 +20,10 @@ public sealed class ConnectionWizardRoutePermissionTests : IClassFixture<AuthAnd
     private static readonly string[] NotAdmin = { "Project Owner", "Author", "Approver", "Viewer", PersonaTenant.None };
     private static readonly string[] ToolManagers = { "Admin", "Project Owner", "Author" };
     private static readonly string[] NotToolManagers = { "Approver", "Viewer", PersonaTenant.None };
+
+    // Migration 0062: the Approver persona holds connectors.publish (approve) but never connectors.manage.
+    private static readonly string[] AdminAndApprover = { "Admin", "Approver" };
+    private static readonly string[] NotAdminOrApprover = { "Project Owner", "Author", "Viewer", PersonaTenant.None };
 
     private readonly WebApplicationFactory<Program> _factory;
     private PersonaTenant _tenant = null!;
@@ -43,7 +47,7 @@ public sealed class ConnectionWizardRoutePermissionTests : IClassFixture<AuthAnd
         yield return new object[] { "POST", "/api/v1/connections/wizard", AdminOnly, NotAdmin };
         yield return new object[] { "PUT", "/api/v1/connections/{RANDOM}/wizard", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/submit", AdminOnly, NotAdmin };
-        yield return new object[] { "POST", "/api/v1/connections/submissions/{RANDOM}/approve", AdminOnly, NotAdmin };
+        yield return new object[] { "POST", "/api/v1/connections/submissions/{RANDOM}/approve", AdminAndApprover, NotAdminOrApprover };
         yield return new object[] { "POST", "/api/v1/connections/submissions/{RANDOM}/withdraw", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/draft-tools", ToolManagers, NotToolManagers };
         yield return new object[] { "POST", "/api/v1/connector-definitions/import/preview", AdminOnly, NotAdmin };

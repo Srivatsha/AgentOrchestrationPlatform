@@ -128,10 +128,17 @@ public interface IConnectionApprovalStore
     Task<Guid?> FindLatestSubmissionIdAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Under the connection lock: re-read the Draft bundle, require the definition to be owned (DEFINITION_NOT_OWNED), no Pending submission (SUBMISSION_ALREADY_PENDING) and that
-    /// <paramref name="verify"/> still accepts the locked rows (the hashes the caller audited), then insert the Pending submission.
+    /// Under the connection lock: re-read the Draft bundle, require the definition to be owned (DEFINITION_NOT_OWNED), no Pending submission (SUBMISSION_ALREADY_PENDING, naming who
+    /// submitted it) and that <paramref name="verify"/> still accepts the locked rows (the hashes the caller audited), then insert the Pending submission.
+    /// When <paramref name="replaceSubmissionId"/> names the Pending submission and <paramref name="mayReplace"/> still accepts it over the LOCKED rows, that submission is marked
+    /// Superseded (decided by <paramref name="userId"/>) in the same transaction as the insert, so there is never a moment with none or two Pending.
     /// </summary>
-    Task<SubmissionRecord> InsertSubmissionAsync(Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash, CancellationToken cancellationToken);
+    Task<SubmissionRecord> InsertSubmissionAsync(
+        Guid tenantId, Guid userId, Guid connectionId, Guid submissionId, Func<SubmissionBundle, bool> verify, Func<SubmissionBundle, SubmissionHashes> hash,
+        Guid? replaceSubmissionId, Func<SubmissionBundle, bool> mayReplace, CancellationToken cancellationToken);
+
+    /// <summary>The tenant's users who hold <paramref name="permissionCode"/> through their personas (the grant chain the permission checker reads), with display names only; never e-mail.</summary>
+    Task<IReadOnlyList<PersonRef>> ListUsersWithPermissionAsync(Guid tenantId, string permissionCode, CancellationToken cancellationToken);
 
     /// <summary>
     /// ONE transaction: lock the connection, then the definition version, then the revision; compare the revision row version (stale conflict); run <paramref name="validate"/> over
@@ -191,10 +198,20 @@ public sealed record CredentialLine(string? Scope, string? Host, string HostStat
 /// second person to approve it. Choosing tables saves a new Draft and supersedes the submission.
 /// </param>
 /// <param name="ReadyForApproval">True only when a second person can approve now: the submission is Pending, unchanged since submitted, and not <paramref name="AwaitingDiscovery"/>.</param>
+/// <param name="Approval">What the CALLER can do about approving this submission and why (computed on the server; the Console only shows it). Null only for a view built without a caller.</param>
 public sealed record SubmissionView(
     SubmissionRecord Submission, bool ChangedSinceSubmitted, DefinitionDiff Definition, IReadOnlyList<RevisionChange> Revision, CredentialLine Credential,
     IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion,
-    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null, bool AwaitingDiscovery = false, bool ReadyForApproval = false);
+    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null, bool AwaitingDiscovery = false, bool ReadyForApproval = false,
+    ApprovalGuidance? Approval = null);
+
+/// <summary>Whether the calling user can approve a submission now, and if not, why, and who in the tenant could.</summary>
+/// <param name="CanApprove">True when this caller may press Approve (permission held, not a contributor, submission Pending, unchanged and not awaiting Discover).</param>
+/// <param name="ReasonCode">CAN_APPROVE, NOT_PENDING, NO_PUBLISH_PERMISSION, CONTRIBUTOR, AWAITING_DISCOVERY, CHANGED_SINCE_SUBMITTED, or NO_ELIGIBLE_APPROVER (the caller cannot approve and nobody else in the tenant can either).</param>
+/// <param name="Reason">A plain sentence for the Console.</param>
+/// <param name="EligibleApprovers">Display names (never e-mail) of the tenant users who hold connectors.publish and are neither the submitter nor a contributor.</param>
+/// <param name="NoEligibleApprover">True when <paramref name="EligibleApprovers"/> is empty.</param>
+public sealed record ApprovalGuidance(bool CanApprove, string ReasonCode, string Reason, IReadOnlyList<string> EligibleApprovers, bool NoEligibleApprover);
 
 /// <summary>What the approver sends back: the two hashes of what they were shown.</summary>
 /// <param name="ManifestSha256">The manifest hash.</param>

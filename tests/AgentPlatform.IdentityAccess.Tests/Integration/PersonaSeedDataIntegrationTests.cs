@@ -91,7 +91,8 @@ public sealed class PersonaSeedDataIntegrationTests
 
         AssertPermissionSet(byName["Approver"].PermissionCodes,
             "runs.view", "approvals.resolve", "workflows.view", "workflows.promote",
-            "agents.view", "agents.publish", "tools.publish");
+            "agents.view", "agents.publish", "tools.publish",
+            "connectors.publish"); // 0062: an Approver approves connections (never connectors.manage)
 
         AssertPermissionSet(byName["Viewer"].PermissionCodes,
             "runs.view", "workflows.view", "agents.view");
