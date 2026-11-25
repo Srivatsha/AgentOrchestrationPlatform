@@ -13,7 +13,7 @@ The current state of `master`, written so an agent or engineer doesn't have to r
 
 | Area | State |
 |---|---|
-| Authoring (Workflow Studio) | Working: canvas, AI-assisted edits, simulation, comments, templates, Test run |
+| Authoring (Workflow Studio) | Working: canvas, AI-assisted edits, simulation, comments, templates, Test run; one-row header and toolbar, dismissible canvas tip, Focus mode (hides app chrome; Esc exits) |
 | Release (versions, promotion, live config, triggers) | Working in Release > Environments since `b12d733` |
 | Running a workflow | Working end to end for the HTTP, decision, transform, wait, fork/join, for-each, sub-workflow and approval nodes |
 | Human approvals | Working end to end: authenticated APIs since `3dd613c`, plus the Console inbox (pending with decision context, resolved history) since `b77aee6` |

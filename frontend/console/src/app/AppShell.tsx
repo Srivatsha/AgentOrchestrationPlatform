@@ -19,6 +19,7 @@
  * Updated 2026-11-18 (owner: make the rotation badge stand out): Admins see an amber dot (red when a key refresh was
  * refused) on Configure > Models whenever secret health needs attention, from the same useSecretHealth read as the badge,
  * so it is noticed from any page, including with the sidebar collapsed.
+ * Updated 2026-11-25 (build-canvas-connectors, pass C): while the shared focus flag (`useFocusMode`, set by Workflow Studio) is on, the application header and left nav are not rendered.
  */
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
@@ -31,6 +32,7 @@ import { PROJECT_SCOPE_PARAM } from '@/features/projects/useProjectScope';
 import { visibleNavGroups } from './navVisibility';
 import { IconChevronsLeft } from '@/shared/ui/icons';
 import { useSecretHealth } from '@/features/admin/secretHealth/useSecretHealth';
+import { useFocusMode } from '@/shared/hooks/useFocusMode';
 
 const SIDEBAR_COLLAPSED_KEY = 'console.sidebarCollapsed';
 
@@ -157,6 +159,7 @@ export function AppShell() {
   const location = useLocation();
   const scope = currentProjectScope(location.pathname, location.search);
   const tenantId = useTenantId();
+  const focus = useFocusMode(); // Workflow Studio focus mode: skip the application header and left nav.
   const [collapsed, setCollapsed] = useState(readPersistedCollapsed);
   // Admin-only: secret health that needs attention marks Configure > Models (empty for everyone else).
   const secretHealth = useSecretHealth();
@@ -206,9 +209,10 @@ export function AppShell() {
         Skip to main content
       </a>
 
-      <AppHeader />
+      {!focus && <AppHeader />}
 
       <div className="flex flex-1 min-h-0 print:block">
+        {!focus && (
         <aside
           className={`flex flex-none flex-col print:hidden border-r border-line bg-surface transition-[width] duration-150 ${
             collapsed ? 'w-16' : 'w-60'
@@ -235,6 +239,7 @@ export function AppShell() {
             {!collapsed && <span>Collapse</span>}
           </button>
         </aside>
+        )}
 
         <div className="flex flex-1 min-h-0 min-w-0 flex-col print:block">
           <main id="main-content" className="relative flex-1 min-h-0 overflow-y-auto p-6 print:overflow-visible print:p-0">

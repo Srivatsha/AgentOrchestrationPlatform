@@ -46,17 +46,21 @@
 // Updated 2026-11-11 (build-user-docs): the toolbar carries a "?" link to the Workflow Studio guide page.
 // Updated 2026-11-24 (build-console-polish part 3, step 2): layout only. A white header (breadcrumb back to the Workflow Studio list, name, Draft chip,
 // Test run / Save / Request promotion, and the Canvas / Versions / Comments tabs) sits above a Steps palette, the canvas and the Properties dock. Versions shows the release page's own panel here; triggers are set in Environments (a plain link in the header); Comments opens the existing comments drawer.
+// Updated 2026-11-25 (build-canvas-connectors, pass C): one header row (breadcrumb, name, Draft chip, info button with the project and triggers note, tabs, actions); one canvas toolbar row (Undo, Redo | + Add node, Connect, direction | Focus, More); the tip floats at the canvas top-left and can be dismissed; Focus mode hides the app nav, app header, page header and toolbar behind a single 44px bar (Esc or "Exit focus" returns; leaving the page also exits). The palette, dock and bottom-right controls are unchanged in every mode.
 // Every handler, permission and the canvas behaviour are the existing ones; Validate has no existing action, so it is not offered (validation already shows
 // live in the Properties dock and gates Save).
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { VersionHistoryPanel } from '@/features/release/components/VersionHistoryPanel';
 import { StudioCanvasHeader, type StudioTab } from '../components/Header/StudioCanvasHeader';
+import { StudioFocusBar } from '../components/Focus/StudioFocusBar';
+import { useFocusEscape } from '../components/Focus/useFocusEscape';
+import { CanvasTip } from '../components/Canvas/CanvasTip';
+import { setFocusMode, useFocusMode } from '@/shared/hooks/useFocusMode';
 import { StudioLeftPane } from '../components/LeftPane/StudioLeftPane';
 import { StudioLifecycleActions } from '../components/Toolbar/StudioToolbar';
 import { useProjectScope } from '@/features/projects/useProjectScope';
-import { IconPlus } from '@/shared/ui/icons';
 import { useWorkflowAutosave } from '../state/useWorkflowAutosave';
 import { useAgentVersionInfo } from '../state/useAgentVersionPins';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -90,7 +94,6 @@ import { useCanvasController } from '../state/useCanvasController';
 import { useCanvasLayout } from '../state/useCanvasLayout';
 import { useGraphStore } from '../state/useGraphStore';
 import { useWorkflowIdentity } from '../state/useWorkflowName';
-import { WorkflowNameWithProject } from '@/shared/ui/WorkflowNameWithProject';
 import type { GraphAction } from '../state/graphHistoryReducer';
 import { ApiError } from '@/shared/api/errors';
 import { HttpWorkflowPublishClient } from '../api/publishClient';
@@ -181,6 +184,11 @@ export function WorkflowStudioPage() {
   const store = useGraphStore(EMPTY_GRAPH);
   // Which section of the page is showing; Comments is shown whenever the comments drawer is open.
   const [studioTab, setStudioTab] = useState<StudioTab>('canvas');
+  // Focus mode: the app shell hides its nav and header (it reads the shared flag); leaving this page always turns it off.
+  const focusMode = useFocusMode();
+  const exitFocus = useCallback(() => setFocusMode(false), []);
+  useFocusEscape(focusMode, exitFocus);
+  useEffect(() => () => setFocusMode(false), []);
 
   const [workflowId, setWorkflowId] = useState(() => searchParams.get('workflowId') ?? '');
   const [draftLoading, setDraftLoading] = useState(false);
@@ -695,10 +703,11 @@ export function WorkflowStudioPage() {
 
   return (
     <div className="-m-6 flex h-full flex-col">
+      {!focusMode && (
       <StudioCanvasHeader
         listHref={`/workflow-studio${scopeQuery}`}
         name={workflowName ?? (workflowId || 'Workflow')}
-        subtitle={workflowProjectName ? `Project ${workflowProjectName}` : undefined}
+        projectName={workflowProjectName || undefined}
         triggersHref={workflowId ? `/release/workflows/${encodeURIComponent(workflowId)}?tab=triggers` : undefined}
         tab={shownTab}
         onTabChange={handleTabChange}
@@ -723,6 +732,32 @@ export function WorkflowStudioPage() {
           />
         }
       />
+      )}
+
+      {focusMode && (
+        <StudioFocusBar
+          name={workflowName ?? (workflowId || 'Workflow')}
+          canUndo={store.canUndo}
+          canRedo={store.canRedo}
+          onUndo={store.undo}
+          onRedo={store.redo}
+          onAddNode={() => setIsPaletteOpen(true)}
+          connectMode={connectMode}
+          onToggleConnectMode={() => {
+            setConnectMode((v) => !v);
+            setPendingSourceNodeId(null);
+          }}
+          layoutDirection={layoutDirection}
+          onToggleLayoutDirection={() => setLayoutDirection((d) => (d === 'horizontal' ? 'vertical' : 'horizontal'))}
+          canAuthor={canAuthor}
+          blockingIssueCount={blockingIssues.length}
+          draftLoading={draftLoading}
+          conflictActive={conflict !== null}
+          publishState={publishState}
+          onSaveVersion={() => void handlePublish()}
+          onExit={exitFocus}
+        />
+      )}
 
       {shownTab === 'versions' && workflowId && (
         <div role="tabpanel" aria-label="Versions" className="min-h-0 flex-1 overflow-auto p-6">
@@ -750,6 +785,7 @@ export function WorkflowStudioPage() {
 
       {/* Center pane: the entire workflow canvas. */}
       <div className="flex-1 min-w-0 flex flex-col">
+        {!focusMode && (
         <StudioToolbar
           help="workflow-studio"
           canUndo={store.canUndo}
@@ -787,7 +823,11 @@ export function WorkflowStudioPage() {
           onToggleConfigDrawer={() => setConfigDrawerOpen((v) => !v)}
           layoutDirection={layoutDirection}
           onToggleLayoutDirection={() => setLayoutDirection((d) => (d === 'horizontal' ? 'vertical' : 'horizontal'))}
+          onAddNode={() => setIsPaletteOpen(true)}
+          focusMode={focusMode}
+          onToggleFocus={() => setFocusMode(true)}
         />
+        )}
 
         {conflict && (
           <ConflictBanner
@@ -799,26 +839,16 @@ export function WorkflowStudioPage() {
           />
         )}
 
-        <Toolbar label="Canvas actions" className="gap-2 px-2 py-1.5 border-b border-line bg-surface-2">
-          <Button size="sm" onClick={() => setIsPaletteOpen(true)}>
-            <IconPlus size={14} /> Add disconnected node
-          </Button>
-          <span className="text-xs text-ink-muted">
-            Tip: hover any node and click its <span className="text-accent">+</span> to add and connect the next step in one click.
-          </span>
-          <div className="flex-1" />
-          {draftLoading && <span className="text-xs text-ink-soft">Loading workflow…</span>}
-          {draftError && (
-            <span className="text-xs text-danger" role="alert">
-              {draftError}
-            </span>
-          )}
-          {!draftLoading && !draftError && workflowId && (
-            <span className="text-[11px] text-ink-muted" title={workflowId}>
-              <WorkflowNameWithProject name={workflowName ?? workflowId} projectName={workflowProjectName} hideProject={!!selectedProjectId} />
-            </span>
-          )}
-        </Toolbar>
+        {(draftLoading || draftError) && (
+          <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-2 py-1.5">
+            {draftLoading && <span className="text-xs text-ink-soft">Loading workflow…</span>}
+            {draftError && (
+              <span className="text-xs text-danger" role="alert">
+                {draftError}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* The actual fix for the zoom-bar-scrolls-away bug needs TWO separate boxes, not one:
             - an OUTER box (`relative`, but itself NEVER scrolls) that is the real, fixed viewport
@@ -833,6 +863,7 @@ export function WorkflowStudioPage() {
             separate node from the outer positioning context is what actually keeps the bar pinned
             to the visible corner regardless of how far the zoomed canvas has been scrolled. */}
         <div ref={canvasViewportRef} className="relative min-w-0 flex-1 min-h-0">
+          <CanvasTip userId={session?.userId} />
           <div ref={canvasScrollRef} className="absolute inset-0 overflow-auto">
             <GraphCanvas
               graph={store.graph}
