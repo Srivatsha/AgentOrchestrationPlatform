@@ -41,20 +41,30 @@ describe('ProjectsPage membership states', () => {
     expect(screen.getByText(/member of/)).toBeInTheDocument();
   });
 
-  it('opens and closes the archived panel for a user who may restore', async () => {
+  it('opens and closes the archived panel through the Status filter for a user who may restore', async () => {
     const project = new FakeProjectClient([PROJECT]);
     renderAt('/projects', project);
-    fireEvent.click(await screen.findByRole('button', { name: /Show archived/ }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Status' }), { target: { value: 'archived' } });
     expect(await screen.findByRole('region', { name: 'Archived projects' })).toBeInTheDocument();
     expect(project.argsOf('listArchivedProjects')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: /Hide archived/ }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'active' } });
     expect(screen.queryByRole('region', { name: 'Archived projects' })).not.toBeInTheDocument();
   });
 
-  it('does not offer Show archived without the permission', async () => {
+  it('does not offer the Status filter without the permission', async () => {
     renderAt('/projects', new FakeProjectClient([PROJECT]), []);
     await screen.findByRole('link', { name: 'Claims' });
-    expect(screen.queryByRole('button', { name: /Show archived/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Status' })).not.toBeInTheDocument();
+  });
+
+  it('lists Workflows, Members, Runs (7 days) and a Status chip per project', async () => {
+    renderAt('/projects', new FakeProjectClient([{ ...PROJECT, workflowCount: 7, memberCount: 3, runs7d: 42 }]));
+    const row = (await screen.findByRole('link', { name: 'Claims' })).closest('tr') as HTMLElement;
+    expect(['Workflows', 'Members', 'Runs (7 days)', 'Status'].every((h) => screen.getByRole('columnheader', { name: h }))).toBe(true);
+    expect(row).toHaveTextContent('7');
+    expect(row).toHaveTextContent('3');
+    expect(row).toHaveTextContent('42');
+    expect(row.querySelector('[data-testid="status-chip"]')).toHaveTextContent('Active');
   });
 
   it('shows a Members tab on a selected project', async () => {
