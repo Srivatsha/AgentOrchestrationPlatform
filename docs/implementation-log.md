@@ -9,6 +9,9 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-25: Small fixes 1 merged
+Merges `feat/small-fixes-1`: an IMAPS front for the demo lab mail server (127.0.0.1:6628, self-signed certificate pinned in Development only), the SLA sweep skips and logs unreadable approval rows instead of stopping, and `scripts/dev-cleanup-test-data.ps1` (AgentPlatformOwnerTest only, dry run by default, `-Apply` to delete test-generated tenants, users and leftover schemas; keeps the dev seed tenants and audit rows). Merge checks (OwnerTest): ApprovalsHitl 96, EmailIntake 156, full AgentRunner 970 of 970.
+
 ## 2026-11-25: Console polish part 3 merged
 Every left-nav screen in the owner-approved design (header band, attached tabs, filter and table cards), Workflow Studio landing list (canvas opens from it; no project picker or triggers on the canvas page), icons for every step type and key UI, Dashboard failed-runs tile and two hand-drawn charts (`GET /api/v1/dashboard/daily`), Approvals Team tab (`scope=team`), project list counts, Personas grids (users by personas, permissions by personas with levels), pagination on Runs, Queues and the Studio list, one checkbox style and the round help badge.
 - **Merge checks (OwnerTest):** ApprovalsHitl 95, full AgentRunner 970 of 970, ProjectsService 69 (one class passed alone), Console 2170 of 2171 (internalOperations passed alone), WebApiGateway: the 14 allowed-hosts tests retired by destination simplification's 0060 on OwnerTest, and TenantSwitcherTests.DevUsers timing out while listing the 64,000 test-generated users in OwnerTest (the cleanup script from small fixes 1 removes them); the route-coverage test now includes the daily route.
