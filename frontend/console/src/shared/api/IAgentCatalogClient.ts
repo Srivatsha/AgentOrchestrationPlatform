@@ -115,6 +115,18 @@ export interface AgentVersionDefinition extends AgentCatalogVersion {
 export interface AgentDetail {
   agent: AgentSummary;
   versions: AgentVersionDefinition[];
+  /** The tools a template use intended for this agent, with where each stands now (server-computed; absent or empty for an agent not made from a template). */
+  intendedTools?: IntendedTool[];
+}
+
+/** A tool a template use intended for an agent (build-starter-agents phase 2, revision 2). */
+export interface IntendedTool {
+  toolId: string;
+  name: string;
+  /** Status of the tool's newest version, or null when it has none. */
+  latestStatus: 'Draft' | 'Published' | null;
+  /** The newest Published version, or null while none is published. */
+  latestPublishedVersionId: string | null;
 }
 
 /** The content of an agent's draft, as the save-draft route takes it. */

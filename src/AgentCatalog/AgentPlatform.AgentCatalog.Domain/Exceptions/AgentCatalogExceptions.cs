@@ -80,6 +80,40 @@ public sealed class AgentCatalogConflictException : Exception
     public string? Code { get; }
 }
 
+/// <summary>A tool named in a <see cref="AgentCatalogToolsNotReadyException"/>.</summary>
+/// <param name="ToolId">The tool's id.</param>
+/// <param name="Name">The tool's name.</param>
+public sealed record NotReadyTool(Guid ToolId, string Name);
+
+/// <summary>
+/// An agent made from a template cannot be published because the tools the template intended for it would be missing: HTTP 409 with code
+/// TOOLS_NOT_PUBLISHED (a tool is still Draft) or TOOLS_NOT_IN_DRAFT (published, but not pinned in the draft). Carries the tools so the Console can link them.
+/// </summary>
+public sealed class AgentCatalogToolsNotReadyException : Exception
+{
+    /// <summary>The code for tools whose latest version is not Published.</summary>
+    public const string NotPublishedCode = "TOOLS_NOT_PUBLISHED";
+
+    /// <summary>The code for Published tools missing from the draft.</summary>
+    public const string NotInDraftCode = "TOOLS_NOT_IN_DRAFT";
+
+    /// <summary>Creates the exception.</summary>
+    /// <param name="code">One of the two codes.</param>
+    /// <param name="message">Fixed text for the caller.</param>
+    /// <param name="tools">The tools at fault (ids and names only).</param>
+    public AgentCatalogToolsNotReadyException(string code, string message, IReadOnlyList<NotReadyTool> tools) : base(message)
+    {
+        Code = code;
+        Tools = tools;
+    }
+
+    /// <summary>The stable code.</summary>
+    public string Code { get; }
+
+    /// <summary>The tools at fault.</summary>
+    public IReadOnlyList<NotReadyTool> Tools { get; }
+}
+
 /// <summary>The author tried to publish a version that needs an independent checker.</summary>
 public sealed class AgentCatalogMakerCheckerException : Exception
 {

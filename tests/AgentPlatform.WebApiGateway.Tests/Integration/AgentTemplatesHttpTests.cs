@@ -146,6 +146,43 @@ IF NOT EXISTS (SELECT 1 FROM connectors.ConnectorOperations WHERE ConnectorType 
         Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published';", ("@V", draftId)));
     }
 
+    /// <summary>Rev 2: publishing the agent while the template's tool is still Draft is 409 TOOLS_NOT_PUBLISHED with the tool's id and name, and the refusal is audited Denied with that code.</summary>
+    [Fact]
+    public async Task Publish_WhileTheTemplateToolIsDraft_Is409WithTheToolsAndAnAuditedDenial()
+    {
+        await ArrangeDocumentsEngineAsync();
+        var tenant = await PersonaTenant.CreateAsync();
+        using var author = await tenant.ClientAsync(_factory, "Author");
+        var use = await author.PostAsJsonAsync("/api/v1/agent-templates/document-extractor/use", new { name = "Publish gate " + Guid.NewGuid().ToString("N")[..6], modelAlias = "standard" });
+        Assert.Equal(HttpStatusCode.Created, use.StatusCode);
+        var body = await JsonAsync(use);
+        var draftId = body.GetProperty("draftVersionId").GetGuid();
+        var toolId = body.GetProperty("tools")[0].GetProperty("toolId").GetGuid();
+        var toolName = body.GetProperty("tools")[0].GetProperty("toolName").GetString();
+
+        using var approver = await tenant.ClientAsync(_factory, "Approver");
+        var version = await approver.GetAsync($"/api/v1/agents/versions/{draftId}");
+        using var publish = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/agents/versions/{draftId}/publish");
+        publish.Headers.TryAddWithoutValidation("If-Match", version.Headers.ETag!.Tag);
+        var response = await approver.SendAsync(publish);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await JsonAsync(response);
+        Assert.Equal("TOOLS_NOT_PUBLISHED", problem.GetProperty("code").GetString());
+        Assert.Equal("1 tool is still Draft and would not be included: publish it first (Agent Hub › Tools), then publish the agent.", problem.GetProperty("title").GetString());
+        var tool = Assert.Single(problem.GetProperty("tools").EnumerateArray());
+        Assert.Equal((toolId, toolName), (tool.GetProperty("toolId").GetGuid(), tool.GetProperty("name").GetString()));
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions WHERE AgentVersionId = @V AND Status = 'Published';", ("@V", draftId)));
+        Assert.Equal(1, await PersonaTenant.ScalarAsync(
+            "SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'catalog.agent.published' AND Outcome = N'Denied' AND ReasonCode = N'TOOLS_NOT_PUBLISHED';",
+            ("@T", tenant.TenantId)));
+
+        // The detail read carries the intended tool for the editor.
+        var detail = await JsonAsync(await author.GetAsync($"/api/v1/agents/{body.GetProperty("agentId").GetGuid()}"));
+        var intended = Assert.Single(detail.GetProperty("intendedTools").EnumerateArray());
+        Assert.Equal((toolId, "Draft"), (intended.GetProperty("toolId").GetGuid(), intended.GetProperty("latestStatus").GetString()));
+    }
+
     /// <summary>A Planned template answers 409 naming the missing engines, and creates nothing.</summary>
     [Fact]
     public async Task Use_ConnectionTemplate_WithoutItsEngine_Is409NamingTheEngine()

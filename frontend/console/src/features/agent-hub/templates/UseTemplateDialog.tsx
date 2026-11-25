@@ -9,6 +9,8 @@
  * Updated 2026-11-25 (build-starter-agents phase 2): a template that builds tools from connections (Data Fetcher, Web Navigator) also
  * shows the connection picker (and an optional Credential asset), enforces its min and max before sending, and sends the ids and the
  * asset NAME. The result view names the connection beside each tool when it is known.
+ * Updated 2026-11-25 (build-starter-agents phase 2, revision 2): when a tool is not published yet the first next step is "Publish these
+ * tools first: ..." and each such tool is a direct link under it (publishing the agent is refused until they are published and added).
  */
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -20,6 +22,9 @@ import { Alert, Button } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { describeUseFailure } from './templateErrors';
 import { TemplateConnectionPicker, validateConnectionChoice } from './TemplateConnectionPicker';
+
+/** The start of the server's first next step when a tool is not published yet (the server words it; the dialog adds a link per tool under it). */
+const PUBLISH_FIRST = 'Publish these tools first';
 
 /** The form's text fields; numbers stay text until validated, as in the agent editor. */
 interface UseForm {
@@ -63,6 +68,8 @@ export function validateUseForm(f: UseForm, needs?: AgentTemplateConnectionTools
  */
 function UseResult({ result, onClose, connectionNames }: { result: UseAgentTemplateResult; onClose(): void; connectionNames: ReadonlyMap<string, string> }) {
   const created = result.tools.filter((t) => t.outcome === 'Created' && t.toolId);
+  // Tools that exist but are not pinned (still Draft): the server's first next step names them, and each gets a direct link here.
+  const unpublished = result.tools.filter((t) => t.toolId && !t.pinned && t.outcome !== 'NotCreated');
   return (
     <div className="flex flex-col gap-3">
       <Alert tone="success" title="Draft agent created">
@@ -88,12 +95,21 @@ function UseResult({ result, onClose, connectionNames }: { result: UseAgentTempl
       <section aria-label="Next steps">
         <h3 className="text-sm font-semibold text-ink">Next steps</h3>
         <ul className="flex flex-col gap-1 text-sm text-ink-soft">
-          {result.nextSteps.map((s) => (
+          {result.nextSteps.map((s, index) => (
             <li key={s}>
               <label className="flex items-start gap-2">
                 <input type="checkbox" className="mt-1" />
                 <span>{s}</span>
               </label>
+              {index === 0 && unpublished.length > 0 && s.startsWith(PUBLISH_FIRST) && (
+                <p className="ml-6 mt-1 flex flex-wrap gap-2 text-sm" aria-label="Tools to publish">
+                  {unpublished.map((t) => (
+                    <Link key={t.toolId} className="text-brand underline" to={`/agent-hub?tab=tools&tool=${encodeURIComponent(t.toolId as string)}`} onClick={onClose}>
+                      {t.toolName}
+                    </Link>
+                  ))}
+                </p>
+              )}
             </li>
           ))}
         </ul>

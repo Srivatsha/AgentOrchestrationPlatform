@@ -198,8 +198,16 @@ public sealed class AgentTemplateConnectionTests
         var version = (await actor.AgentReader.GetVersionAsync(tenant, result.DraftVersionId, default))!;
         Assert.Empty(version.ToolVersionIds); // drafts are not pinned
         Assert.Equal(DefinitionStatus.Draft, version.Status);
-        Assert.Equal(2, result.NextSteps.Count(s => s.StartsWith("Publish the tool", StringComparison.Ordinal)));
+        Assert.StartsWith("Publish these tools first: ", result.NextSteps[0], StringComparison.Ordinal);
+        Assert.All(result.Tools, t => Assert.Contains(t.ToolName, result.NextSteps[0], StringComparison.Ordinal));
         Assert.DoesNotContain("PO-", JsonSerializer.Serialize(result), StringComparison.Ordinal);
+
+        // Rev 2: publishing the agent while both generated tools are Draft is refused, naming both (plural message).
+        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var refusal = await Assert.ThrowsAsync<AgentCatalogToolsNotReadyException>(() => PublishAgentAsync(approver, result.DraftVersionId));
+        Assert.Equal("TOOLS_NOT_PUBLISHED", refusal.Code);
+        Assert.Equal("2 tools are still Draft and would not be included: publish them first (Agent Hub › Tools), then publish the agent.", refusal.Message);
+        Assert.Equal(result.Tools.Select(t => t.ToolId!.Value).OrderBy(x => x), refusal.Tools.Select(t => t.ToolId).OrderBy(x => x));
     }
 
     /// <summary>A second use reuses the same tools (no duplicate rows); once the tools are published the agent pins exactly them.</summary>
@@ -221,7 +229,7 @@ public sealed class AgentTemplateConnectionTests
         Assert.Equal(2, await ToolCountAsync(tenant));
         var version = (await actor.AgentReader.GetVersionAsync(tenant, third.DraftVersionId, default))!;
         Assert.Equal(first.Tools.Select(t => t.ToolVersionId!.Value).OrderBy(x => x), version.ToolVersionIds.OrderBy(x => x));
-        Assert.DoesNotContain(third.NextSteps, s => s.StartsWith("Publish the tool", StringComparison.Ordinal));
+        Assert.DoesNotContain(third.NextSteps, s => s.StartsWith("Publish these tools first", StringComparison.Ordinal));
     }
 
     /// <summary>Two connections give each its own read tools, and only those.</summary>

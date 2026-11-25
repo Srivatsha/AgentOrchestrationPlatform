@@ -146,7 +146,21 @@ public sealed record AgentToolCallSettings(
 public sealed record TenantAgentSettingsRow(AgentToolCallLimits Limits, DateTime UpdatedAt, Guid? UpdatedByUserId);
 
 /// <summary>One agent with every version. An addition beyond section 21.</summary>
-public sealed record AgentDetail(AgentSummary Agent, IReadOnlyList<AgentVersionDefinition> Versions);
+/// <param name="Agent">The agent summary.</param>
+/// <param name="Versions">Every version.</param>
+/// <param name="IntendedTools">The tools a template use intended for this agent (agents.AgentTemplateTools), with each tool's latest status; empty for an agent not made from a template. Server-computed, tenant-scoped.</param>
+public sealed record AgentDetail(AgentSummary Agent, IReadOnlyList<AgentVersionDefinition> Versions, IReadOnlyList<IntendedTool>? IntendedTools = null)
+{
+    /// <summary>The intended tools, never null (empty when none).</summary>
+    public IReadOnlyList<IntendedTool> IntendedTools { get; init; } = IntendedTools ?? Array.Empty<IntendedTool>();
+}
+
+/// <summary>A tool a template use intended for an agent, with where it stands now.</summary>
+/// <param name="ToolId">The tool.</param>
+/// <param name="Name">The tool's name.</param>
+/// <param name="LatestStatus">Status of the tool's newest version (Draft or Published), or null when it has no version.</param>
+/// <param name="LatestPublishedVersionId">The newest Published version, or null when none is published yet.</param>
+public sealed record IntendedTool(Guid ToolId, string Name, string? LatestStatus, Guid? LatestPublishedVersionId);
 
 /// <summary>Creates a tool.</summary>
 /// <param name="ProjectId">The project the tool belongs to, or null for tenant-wide.</param>

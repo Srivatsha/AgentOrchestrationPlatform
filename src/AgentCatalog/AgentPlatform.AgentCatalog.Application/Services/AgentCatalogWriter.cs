@@ -131,6 +131,12 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.AgentsPublish).ConfigureAwait(false);
         var expected = RowVersionToken.Parse(expectedRowVersion);
         var tenantMaximum = (await _settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
+
+        // The tools a template use intended for this agent (empty for an agent not made from a template). A missing version is left to the store's not-found.
+        var versionForIntent = await _store.FindVersionAsync(tenantId, agentVersionId, cancellationToken).ConfigureAwait(false);
+        var intended = versionForIntent is null
+            ? Array.Empty<IntendedTool>()
+            : (await _store.FindIntendedToolsAsync(tenantId, versionForIntent.AgentId, cancellationToken).ConfigureAwait(false)).ToArray();
         try
         {
             await _store.PublishAsync(tenantId, agentVersionId, userId, expected, (version, tools) =>
@@ -139,6 +145,8 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                     version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds,
                     version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode,
                     version.InputSchemaJson, version.OutputSchemaJson), tenantMaximum);
+
+                RequireIntendedToolsPinned(intended, tools);
 
                 if (tools.Any(t => t.IsArchived))
                 {
@@ -201,6 +209,13 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                 agentVersionId, userId, tenantId, ex.Message);
             throw;
         }
+        catch (AgentCatalogToolsNotReadyException ex)
+        {
+            _logger.LogWarning(
+                "Agent catalog: publish of agent version {AgentVersionId} by {UserId} in tenant {TenantId} refused with {Code}: {ToolCount} intended tool(s) not ready.",
+                agentVersionId, userId, tenantId, ex.Code, ex.Tools.Count);
+            throw;
+        }
         catch (AgentCatalogMakerCheckerException)
         {
             _logger.LogWarning(
@@ -220,6 +235,59 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
         }
 
         return new AgentPublishResult(warnings.ToArray());
+    }
+
+    /// <summary>Refuses a publish that would leave out tools a template use intended for the agent.</summary>
+    /// <param name="intended">The agent's intended tools (empty when it was not made from a template).</param>
+    /// <param name="pinned">The tool versions the draft pins.</param>
+    /// <exception cref="AgentCatalogToolsNotReadyException">TOOLS_NOT_PUBLISHED or TOOLS_NOT_IN_DRAFT.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the intended tools whose tool is not among the pinned versions' tools (so an agent with intended tools and no pins is always refused).
+    /// 2. If any of those has a newest version that is not Published, refuse TOOLS_NOT_PUBLISHED naming exactly those tools.
+    /// 3. Otherwise, if any remain (all published but not pinned), refuse TOOLS_NOT_IN_DRAFT naming them.
+    /// </remarks>
+    private static void RequireIntendedToolsPinned(IReadOnlyList<IntendedTool> intended, IReadOnlyList<ToolVersionDefinition> pinned)
+    {
+        if (intended.Count == 0)
+        {
+            return;
+        }
+
+        var pinnedToolIds = pinned.Select(t => t.ToolId).ToHashSet();
+        var missing = intended.Where(t => !pinnedToolIds.Contains(t.ToolId)).ToList();
+        var drafts = missing.Where(t => !string.Equals(t.LatestStatus, nameof(DefinitionStatus.Published), StringComparison.Ordinal)).ToList();
+        if (drafts.Count > 0)
+        {
+            throw new AgentCatalogToolsNotReadyException(
+                AgentCatalogToolsNotReadyException.NotPublishedCode,
+                drafts.Count == 1
+                    ? "1 tool is still Draft and would not be included: publish it first (Agent Hub › Tools), then publish the agent."
+                    : $"{drafts.Count} tools are still Draft and would not be included: publish them first (Agent Hub › Tools), then publish the agent.",
+                drafts.Select(t => new NotReadyTool(t.ToolId, t.Name)).ToArray());
+        }
+
+        if (missing.Count > 0)
+        {
+            throw new AgentCatalogToolsNotReadyException(
+                AgentCatalogToolsNotReadyException.NotInDraftCode,
+                missing.Count == 1
+                    ? "1 published tool from the template is not in this draft: add it to the agent, then publish."
+                    : $"{missing.Count} published tools from the template are not in this draft: add them to the agent, then publish.",
+                missing.Select(t => new NotReadyTool(t.ToolId, t.Name)).ToArray());
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require agents.manage; take the tenant from the caller.
+    /// 2. The store requires the agent in the tenant and records each tool of the same tenant once.
+    /// </remarks>
+    public async Task RecordTemplateToolsAsync(Guid agentId, IReadOnlyCollection<Guid> toolIds, CancellationToken cancellationToken)
+    {
+        var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.AgentsManage).ConfigureAwait(false);
+        await _store.AddTemplateToolsAsync(tenantId, agentId, toolIds, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The warning code returned when an agent version pins a definition-backed tool and a Write tool (S4 / C45).</summary>

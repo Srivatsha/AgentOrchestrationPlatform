@@ -139,7 +139,7 @@ public sealed class AgentTemplateServiceTests
         Assert.Equal(ToolSideEffect.ReadOnly, toolVersion.SideEffect);
         Assert.Null(toolVersion.CredentialScopeName);
         Assert.Null(toolVersion.ProjectId);
-        Assert.Contains(result.NextSteps, s => s.Contains("Publish the tool 'read_document'", StringComparison.Ordinal));
+        Assert.StartsWith("Publish these tools first: read_document", result.NextSteps[0], StringComparison.Ordinal);
         Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.AgentVersions v JOIN agents.Agents a ON a.AgentId = v.AgentId WHERE a.TenantId = @T AND v.Status = 'Published';", ("@T", tenant)));
     }
 
@@ -158,7 +158,7 @@ public sealed class AgentTemplateServiceTests
         Assert.Equal(first.Tools[0].ToolId, tool.ToolId);
         var version = (await actor.AgentReader.GetVersionAsync(tenant, second.DraftVersionId, default))!;
         Assert.Equal(new[] { first.Tools[0].ToolVersionId!.Value }, version.ToolVersionIds);
-        Assert.DoesNotContain(second.NextSteps, s => s.Contains("Publish the tool", StringComparison.Ordinal));
+        Assert.DoesNotContain(second.NextSteps, s => s.Contains("Publish these tools first", StringComparison.Ordinal));
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
     }
 
@@ -497,6 +497,57 @@ public sealed class AgentTemplateServiceTests
         var tool = Assert.Single(result.Tools);
         Assert.Equal(("read_document_2", "Created"), (tool.ToolName, tool.Outcome));
         Assert.Equal(2, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T;", ("@T", tenant)));
+    }
+
+    /// <summary>Phase 2 rev 2: Use records the intended tool (pinned or not); publishing is refused with TOOLS_NOT_PUBLISHED while it is Draft, TOOLS_NOT_IN_DRAFT once published but unpinned, and succeeds with the tool once added.</summary>
+    [Fact]
+    public async Task Publish_AgentFromTemplate_IsRefusedUntilItsIntendedToolIsPublishedAndPinned()
+    {
+        var (tenant, _, actor, templates) = await WorldAsync();
+        var result = await templates.UseAsync("document-extractor", Defaults, default);
+        var toolId = result.Tools[0].ToolId!.Value;
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM agents.AgentTemplateTools WHERE AgentId = @A AND ToolId = @T;", ("@A", result.AgentId), ("@T", toolId)));
+        var detail = (await actor.AgentReader.GetAgentAsync(tenant, result.AgentId, default))!;
+        var intended = Assert.Single(detail.IntendedTools);
+        Assert.Equal((toolId, "read_document", "Draft", (Guid?)null), (intended.ToolId, intended.Name, intended.LatestStatus, intended.LatestPublishedVersionId));
+
+        var approver = ActAs(tenant, await CreateUserAsync(), ApproverCodes);
+        var draftRefusal = await Assert.ThrowsAsync<AgentCatalogToolsNotReadyException>(() => PublishAgentAsync(approver, result.DraftVersionId));
+        Assert.Equal("TOOLS_NOT_PUBLISHED", draftRefusal.Code);
+        Assert.Equal("1 tool is still Draft and would not be included: publish it first (Agent Hub › Tools), then publish the agent.", draftRefusal.Message);
+        Assert.Equal(new[] { new NotReadyTool(toolId, "read_document") }, draftRefusal.Tools);
+
+        await PublishToolAsync(approver, result.Tools[0].ToolVersionId!.Value);
+        var notInDraft = await Assert.ThrowsAsync<AgentCatalogToolsNotReadyException>(() => PublishAgentAsync(approver, result.DraftVersionId));
+        Assert.Equal("TOOLS_NOT_IN_DRAFT", notInDraft.Code);
+        Assert.Equal("1 published tool from the template is not in this draft: add it to the agent, then publish.", notInDraft.Message);
+        var after = (await actor.AgentReader.GetAgentAsync(tenant, result.AgentId, default))!;
+        var published = Assert.Single(after.IntendedTools);
+        Assert.Equal(("Published", result.Tools[0].ToolVersionId), (published.LatestStatus, published.LatestPublishedVersionId));
+
+        var v = (await actor.AgentReader.GetVersionAsync(tenant, result.DraftVersionId, default))!;
+        await actor.Agents.SaveDraftVersionAsync(
+            result.AgentId,
+            new AgentDraft(v.SystemInstructions, v.ModelAlias, v.MaxIterations, v.MaxContextTokens, new[] { result.Tools[0].ToolVersionId!.Value },
+                v.MaxToolCallsPerResponse, v.MaxToolCallsPerNode, v.InputSchemaJson, v.OutputSchemaJson),
+            default);
+        await PublishAgentAsync(approver, result.DraftVersionId);
+        var final = (await actor.AgentReader.GetVersionAsync(tenant, result.DraftVersionId, default))!;
+        Assert.Equal(DefinitionStatus.Published, final.Status);
+        Assert.Equal(new[] { result.Tools[0].ToolVersionId!.Value }, final.ToolVersionIds);
+    }
+
+    /// <summary>Phase 2 rev 2: an agent that was not made from a template has no intended tools and publishes as before, with no tools.</summary>
+    [Fact]
+    public async Task Publish_AgentNotFromATemplate_IsNotAffected()
+    {
+        var (tenant, _, actor, _) = await WorldAsync();
+        var agentId = await actor.Agents.CreateAgentAsync(new CreateAgentRequest(null, "Plain agent", null), default);
+        var draftId = await actor.Agents.SaveDraftVersionAsync(
+            agentId, new AgentDraft("Do the task.", "standard", 5, 8000, Array.Empty<Guid>(), null, null, null, null), default);
+        Assert.Empty((await actor.AgentReader.GetAgentAsync(tenant, agentId, default))!.IntendedTools);
+        await PublishAgentAsync(ActAs(tenant, await CreateUserAsync(), ApproverCodes), draftId);
+        Assert.Equal(DefinitionStatus.Published, (await actor.AgentReader.GetVersionAsync(tenant, draftId, default))!.Status);
     }
 
     /// <summary>Phase 2: with every engine registered the two connection templates are Available (they are no longer shells), and a use with no connection is refused with a code before anything is created.</summary>

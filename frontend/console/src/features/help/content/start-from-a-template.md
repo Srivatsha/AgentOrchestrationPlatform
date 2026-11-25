@@ -38,6 +38,7 @@ When you choose **Create draft agent**, the platform copies the template into yo
 ## What using a template does not do
 
 - It **never publishes** anything. A tool that was created is a draft, and it is not yet added to the agent. Tools are reused when one already exists for the same connection and operation, so using a template twice does not pile up duplicates. The usual order is: publish the tool, add it to the agent draft, check the model alias, then publish the agent. Publishing stays maker-checker: a second person publishes what the first person drafted. See [Agent Hub](/help/agent-hub).
+- **Publish the tools first.** The platform remembers which tools the template meant for the agent. The agent can only use published tools, so while any of them is still a draft, **publishing the agent is refused** and the message names those tools, each as a link. The first next step in the result says the same: "Publish these tools first". Once they are published, open the agent draft: the editor adds them to the draft for you with a note, and you save to keep them. Publishing is refused again until they are in the draft, so an agent can never go live with no tools by mistake.
 - It does not copy keys or secrets. Templates hold none.
 - The copy is yours. Later changes to the template do not change your agent, and your changes do not change the template.
 
@@ -53,3 +54,4 @@ Every template can finish with the status `needs_review` when it is unsure. The 
 - **A Credential asset:** one that was not found, is not a Credential asset, or belongs to another project is refused before anything is created.
 - **Not found:** the template, project or a chosen connection is gone, or you cannot reach it.
 - **No permission:** you need `agents.manage`.
+- **Publishing the agent is refused with tools named:** "N tools are still Draft ... publish them first" means publish those tools in Agent Hub > Tools (the links open them); "N published tools from the template are not in this draft" means add them to the agent and save, then publish.

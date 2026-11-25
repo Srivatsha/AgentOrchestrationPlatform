@@ -38,6 +38,8 @@ export class ApiError extends Error {
   public detail: string | null = null;
   /** Per-path validation problems of a 400 that carries an `errors` list (a connector manifest or import), else empty. Texts are server-worded and never hold a secret value. */
   public errors: ApiErrorItem[] = [];
+  /** The tools a refusal names (the `tools` problem extension of an agent publish 409: TOOLS_NOT_PUBLISHED / TOOLS_NOT_IN_DRAFT); ids and names only, else empty. */
+  public tools: { toolId: string; name: string }[] = [];
 
   /**
    * Builds a typed API error from an HTTP response (or a network-level failure).
@@ -73,8 +75,14 @@ export class ApiError extends Error {
     let category: string | null = null;
     let detail: string | null = null;
     let errors: ApiErrorItem[] = [];
+    let tools: { toolId: string; name: string }[] = [];
     try {
-      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; detail?: string; errors?: unknown };
+      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; detail?: string; errors?: unknown; tools?: unknown };
+      if (Array.isArray(body?.tools)) {
+        tools = (body.tools as Array<{ toolId?: unknown; name?: unknown }>)
+          .filter((t) => t && typeof t.toolId === 'string' && typeof t.name === 'string')
+          .map((t) => ({ toolId: String(t.toolId), name: String(t.name) }));
+      }
       title = body?.title ?? null;
       detail = typeof body?.detail === 'string' ? body.detail : null;
       code = typeof body?.code === 'string' ? body.code : null;
@@ -97,6 +105,7 @@ export class ApiError extends Error {
     const error = new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code, category);
     error.detail = detail;
     error.errors = errors;
+    error.tools = tools;
     return error;
   }
 

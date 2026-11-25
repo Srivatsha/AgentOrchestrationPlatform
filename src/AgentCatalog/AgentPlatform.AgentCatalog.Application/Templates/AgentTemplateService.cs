@@ -140,6 +140,7 @@ public sealed class AgentTemplateService : IAgentTemplateService
     /// 4. Create the agent (the writer validates the project in the caller's tenant), with provenance in the description.
     /// 5. Resolve each template tool: reuse a tenant tool for the same connector operation, else create a tenant-level draft tool (when the caller lacks
     ///    tools.manage the tool is reported as not created instead of failing the copy). Pin only a Published tool version.
+    /// 5b. Record every resolved tool (pinned or not) as an intended tool of the agent (agents.AgentTemplateTools), so publishing the agent without them is refused (TOOLS_NOT_PUBLISHED / TOOLS_NOT_IN_DRAFT).
     /// 6. Save the agent draft. If that fails, archive the new agent so no half-made agent stays in the list, and rethrow.
     /// 7. Return the ids, the tool outcomes and the next steps. Nothing is published.
     /// </remarks>
@@ -207,6 +208,13 @@ public sealed class AgentTemplateService : IAgentTemplateService
                 {
                     pinned.Add(versionId);
                 }
+            }
+
+            // Remember which tools this use intended (pinned or not), so publishing the agent cannot silently leave them out.
+            var intendedToolIds = used.Where(u => u.ToolId is not null).Select(u => u.ToolId!.Value).Distinct().ToArray();
+            if (intendedToolIds.Length > 0)
+            {
+                await _agents.RecordTemplateToolsAsync(agentId, intendedToolIds, cancellationToken).ConfigureAwait(false);
             }
 
             draftVersionId = await _agents.SaveDraftVersionAsync(agentId, draft with { ToolVersionIds = pinned }, cancellationToken).ConfigureAwait(false);
@@ -402,16 +410,17 @@ public sealed class AgentTemplateService : IAgentTemplateService
     private static IReadOnlyList<string> NextSteps(AgentTemplate template, IReadOnlyList<UsedTemplateTool> tools)
     {
         var steps = new List<string>();
-        foreach (var tool in tools)
+        // The FIRST step names every existing tool that is not pinned yet: publishing the agent is refused until they are published and in the draft.
+        var toPublish = tools.Where(t => t.Outcome != "NotCreated" && !t.Pinned && t.ToolId is not null).ToList();
+        if (toPublish.Count > 0)
         {
-            if (tool.Outcome == "NotCreated")
-            {
-                steps.Add($"Ask someone who can manage tools to create the tool '{tool.ToolName}' (see the template), publish it, then add it to the agent draft. The agent needs it to work.");
-            }
-            else if (!tool.Pinned)
-            {
-                steps.Add($"Publish the tool '{tool.ToolName}' (needs the tools.publish permission), then open the agent draft and add the published tool. The agent needs it to work.");
-            }
+            steps.Add($"Publish these tools first: {string.Join(", ", toPublish.Select(t => t.ToolName))} (Agent Hub › Tools; needs the tools.publish permission).");
+            steps.Add("Open the agent draft and add the published tools (the draft pins only published tools); publishing the agent is refused until they are in it.");
+        }
+
+        foreach (var tool in tools.Where(t => t.Outcome == "NotCreated"))
+        {
+            steps.Add($"Ask someone who can manage tools to create the tool '{tool.ToolName}' (see the template), publish it, then add it to the agent draft. The agent needs it to work.");
         }
 
         steps.Add("Open the agent draft and choose the model alias, and check the limits (iterations, context size, tool calls) suit your use.");
