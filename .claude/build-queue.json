@@ -35,7 +35,7 @@
       "chunks": [
         "build-destination-simplification"
       ],
-      "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Built in part on feat/destination-simplification (credentials bound to the approved connection, host lists removed); resumes when the owner says. Merge order after test stability and queue consumer."
+      "note": "MERGED 2026-11-25 (owner approval), migration 0061. Follow-ups: SE-D14 save route, browser navigation timeout code."
     },
     {
       "step": 3,
@@ -51,7 +51,7 @@
       "chunks": [
         "build-test-stability"
       ],
-      "note": "PAUSED (owner, 2026-11-20: one chunk at a time; the owner tests every scenario before the next starts). Fixes written on feat/test-stability (uncommitted work in C:\\wt\\stab); proof runs not finished."
+      "note": "MERGED 2026-11-25 (owner approval), migration 0061. Follow-ups: SE-D14 save route, browser navigation timeout code."
     },
     {
       "step": 5,

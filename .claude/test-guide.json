@@ -553,7 +553,7 @@
     {
       "id": "destination-simplification",
       "area": "Connectors",
-      "status": "branch feat/destination-simplification",
+      "status": "merged to master 2026-11-25",
       "since": "0bb973a7",
       "title": "No in-product host lists: a credential goes only to the approved connection's destination",
       "where": "Worktree C:\\wt\\dest (branch feat/destination-simplification); Console Build > Agent Hub > Connections > Add connection; Help > Add a connection",
