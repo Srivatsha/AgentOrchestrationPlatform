@@ -330,3 +330,20 @@ describe('Node types tab', () => {
     expect(await screen.findByText(/do not have permission to view node types/)).toBeInTheDocument();
   });
 });
+
+describe('Agent Hub header band (polish part 3)', () => {
+  it('puts the tabs and the active tab primary action in the header band, with no purpose line under the tabs', async () => {
+    renderHub(<AgentHubPage />, { codes: [PERMISSIONS.agentsView, PERMISSIONS.agentsManage], clients: { agentAuthoringClient: fakeAgentClient(), toolCatalogClient: fakeToolClient() } });
+    const band = screen.getByRole('banner');
+    expect(within(band).getByRole('tablist', { name: 'Agent Hub sections' })).toBeInTheDocument();
+    expect(within(band).getByRole('button', { name: /New agent/ })).toBeInTheDocument();
+    expect(screen.queryByText(/A workflow pins one exact Published version/)).not.toBeInTheDocument();
+    fireEvent.click(within(band).getByRole('button', { name: /New agent/ }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('shows no create button in the band for a viewer', () => {
+    renderHub(<AgentHubPage />, { codes: VIEW, clients: { agentAuthoringClient: fakeAgentClient(), toolCatalogClient: fakeToolClient() } });
+    expect(within(screen.getByRole('banner')).queryByRole('button', { name: /New agent/ })).not.toBeInTheDocument();
+  });
+});

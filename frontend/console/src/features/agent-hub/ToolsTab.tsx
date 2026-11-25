@@ -1,5 +1,6 @@
 /**
  * File: ToolsTab.tsx
+ * Updated 2026-11-25 (polish part 3): the purpose line and the New tool button moved into the page header band (state lifted to AgentHubPage).
  * Added 2026-11-13 (build-library-console). The Agent Hub's Tools tab: name, owning project, latest version,
  * status and Where used. Tools carry NO owner on the server (there is no owner column), so unlike agents this
  * table has no Owner column and none is invented. "Show archived" and the Archive/Unarchive buttons appear only
@@ -15,7 +16,7 @@ import { usePagedQuery } from '@/shared/hooks/usePagedQuery';
 import type { ToolSideEffect, ToolSummary } from '@/shared/api/IToolCatalogClient';
 import { ChangesDataBadge } from './OperationBadges';
 import { Button, EmptyState } from '@/shared/ui';
-import { IconPlus, IconStudio } from '@/shared/ui/icons';
+import { IconStudio } from '@/shared/ui/icons';
 import { CreateItemDialog } from './CreateItemDialog';
 import { HubLoadNotice, ProjectCell, StatusPill, hubStatusOf, latestVersionLabel } from './HubParts';
 import { ToolArchiveControls } from './ToolArchiveControls';
@@ -33,7 +34,7 @@ import { useAgentHubAccess } from './useAgentHubAccess';
  * 3. New tool creates through the client and opens the editor on the new id.
  * 4. Archive and Unarchive reload the list; Where used opens the usage dialog.
  */
-export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOpen(toolId: string): void }) {
+export function ToolsTab({ projectId, onOpen, creating: creatingProp, onCreatingChange }: { projectId: string | null; onOpen(toolId: string): void; creating?: boolean; onCreatingChange?(v: boolean): void }) {
   const { toolCatalogClient } = useClients();
   const { canCreateTool, canArchiveTool } = useAgentHubAccess();
   const [showArchived, setShowArchived] = useState(false);
@@ -48,7 +49,10 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
     resetKey: `${projectId ?? ''}|${includeArchived}`,
     failureMessage: 'Could not load this.',
   });
-  const [creating, setCreating] = useState(false);
+  // The "New tool" button lives in the page header (AgentHubPage), which holds this flag; standalone use keeps it here.
+  const [localCreating, setLocalCreating] = useState(false);
+  const creating = creatingProp ?? localCreating;
+  const setCreating = onCreatingChange ?? setLocalCreating;
   const [usageFor, setUsageFor] = useState<{ id: string; name: string } | null>(null);
   const [sideEffects, setSideEffects] = useState<Record<string, ToolSideEffect>>({});
 
@@ -73,23 +77,14 @@ export function ToolsTab({ projectId, onOpen }: { projectId: string | null; onOp
 
   return (
     <section aria-label="Tools" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-ink-soft">What an agent may call. Each tool uses a connector and, if needed, a credential scope by name.</p>
-        <div className="flex flex-wrap items-center gap-3">
-          {canArchiveTool && (
-            <label className="flex items-center gap-2 text-sm text-ink">
-              <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
-              Show archived
-            </label>
-          )}
-          {canCreateTool && (
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              <IconPlus size={16} />
-              New tool
-            </Button>
-          )}
+      {canArchiveTool && (
+        <div className="filter-card">
+          <label className="flex items-center gap-2 text-sm text-ink">
+            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+            Show archived
+          </label>
         </div>
-      </div>
+      )}
       <HubLoadNotice loading={isLoading} error={error} noun="tools" onRetry={reload} />
       {!isLoading && !error && tools.length === 0 && (
         <EmptyState
