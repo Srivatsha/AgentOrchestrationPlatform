@@ -92,6 +92,8 @@ export function WorkflowStudioListPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
+  /** The project the new workflow is created in: required, prefilled from the Project filter (a workflow cannot be moved into a project later). */
+  const [newProjectId, setNewProjectId] = useState<string>('');
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -117,11 +119,11 @@ export function WorkflowStudioListPage() {
     setFormError(null);
     setSubmitting(true);
     try {
-      const { workflowId } = await client.createWorkflow(name.trim(), description.trim() || null, projectId, session?.userId ?? '');
+      const { workflowId } = await client.createWorkflow(name.trim(), description.trim() || null, newProjectId, session?.userId ?? '');
       setShowCreate(false);
       setName('');
       setDescription('');
-      navigate(canvasHref(workflowId));
+      navigate(`/workflow-studio?workflowId=${encodeURIComponent(workflowId)}&projectId=${encodeURIComponent(newProjectId)}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setFormError("That name isn't available here. Choose a different name.");
       else setFormError(e instanceof ApiError ? e.message : 'Failed to create workflow.');
@@ -140,7 +142,13 @@ export function WorkflowStudioListPage() {
         actions={
           canAuthor ? (
             <Toolbar label="Studio actions">
-              <Button variant="primary" onClick={() => setShowCreate(true)}>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setNewProjectId(projectId ?? '');
+                  setShowCreate(true);
+                }}
+              >
                 <IconPlus size={14} />
                 New workflow
               </Button>
@@ -269,6 +277,19 @@ export function WorkflowStudioListPage() {
               <input id="workflow-name" className="field-input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
             </div>
             <div>
+              <label className="field-label" htmlFor="workflow-project">
+                Project
+              </label>
+              <select id="workflow-project" className="field-select" value={newProjectId} onChange={(e) => setNewProjectId(e.target.value)}>
+                <option value="">Choose a project…</option>
+                {projects.map((p) => (
+                  <option key={p.projectId} value={p.projectId}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="field-label" htmlFor="workflow-description">
                 Description (optional)
               </label>
@@ -283,7 +304,7 @@ export function WorkflowStudioListPage() {
               <button type="button" className="btn-secondary" onClick={() => setShowCreate(false)}>
                 Cancel
               </button>
-              <button type="button" className="btn-primary" disabled={!name.trim() || submitting} onClick={() => void handleCreate()}>
+              <button type="button" className="btn-primary" disabled={!name.trim() || !newProjectId || submitting} onClick={() => void handleCreate()}>
                 {submitting ? 'Creating…' : 'Create workflow'}
               </button>
             </div>

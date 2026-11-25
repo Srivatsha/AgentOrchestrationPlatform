@@ -149,9 +149,20 @@ describe('WorkflowStudioListPage', () => {
     await screen.findByTestId('workflow-row-wf-a');
     fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Brand new' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create workflow' }));
-    await waitFor(() => expect(createWorkflow).toHaveBeenCalledWith('Brand new', null, null, 'user-1'));
-    await waitFor(() => expect(screen.getByTestId('url').textContent).toBe('/workflow-studio?workflowId=wf-new'));
+    const create = screen.getByRole('button', { name: 'Create workflow' }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true); // owner bug 2026-11-25: no workflow without a project
+    fireEvent.change(document.getElementById('workflow-project')!, { target: { value: 'p-1' } });
+    fireEvent.click(create);
+    await waitFor(() => expect(createWorkflow).toHaveBeenCalledWith('Brand new', null, 'p-1', 'user-1'));
+    await waitFor(() => expect(screen.getByTestId('url').textContent).toBe('/workflow-studio?workflowId=wf-new&projectId=p-1'));
+  });
+
+  it('prefills the new workflow project from the Project filter', async () => {
+    renderList();
+    await screen.findByTestId('workflow-row-wf-a');
+    fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'p-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+    expect((document.getElementById('workflow-project') as HTMLSelectElement).value).toBe('p-1');
   });
 
   it('keeps every icon decorative', async () => {
