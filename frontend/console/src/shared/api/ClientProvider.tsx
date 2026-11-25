@@ -90,7 +90,7 @@ export interface Clients {
   artifactClient: IArtifactClient;
   /** The connection wizard: type cards, one-transaction save, tests, import by URL, the one approval, draft tools (build-connection-wizard). */
   connectionWizardClient: IConnectionWizardClient;
-  /** Allowed hosts per credential scope and the credential picker (build-connection-wizard). */
+  /** The credential scope picker (build-connection-wizard; the allowed-hosts screen and routes are gone). */
   credentialScopesClient: ICredentialScopesClient;
   /** Email intake: a project's intakes and a mailbox connection's details and Test or Discover jobs (build-email-intake). */
   intakeClient: IIntakeClient;

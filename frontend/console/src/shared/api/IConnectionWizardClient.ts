@@ -2,7 +2,7 @@
  * File: IConnectionWizardClient.ts
  * Added 2026-11-19 (build-connection-wizard). The Console's contracts for the connection wizard: the type cards
  * (`GET /api/v1/connection-types`), the one-transaction save, the one approval per connection, draft tool generation,
- * the test with its kinds (reachability, test request, sample request), import by URL, and the allowed hosts of a
+ * the test with its kinds (reachability, test request, sample request), import by URL, and the credential scope picker of a
  * credential scope (`/api/v1/credential-scopes`). Part B adds the SQL Server details, Test and Discover jobs. The shapes mirror the Gateway's camelCase JSON (ConnectionTypes.cs,
  * WizardModels.cs, ConnectorFrameworkContracts.cs). No type here can hold a secret: a credential is a scope NAME, a
  * proposal holds names and types only, and a preview holds a type skeleton, never a value. Every method rejects with
@@ -130,7 +130,7 @@ export interface RelationalJob {
   columnCount: number | null;
   truncated: boolean | null;
   items: RelationalProposedItem[] | null;
-  /** Only on a finished LOGIN_REFUSED job: whether the server is on the login's allowed hosts (advice; the Broker decides). */
+  /** Only on a finished LOGIN_REFUSED job: whether the login is bound to this server under the destination rule (advice; the Broker decides). NotListed means not submitted or approved for another server; NoAllowedHosts is retired. */
   hostDecision?: 'Listed' | 'NotListed' | 'NoAllowedHosts' | 'Unknown' | string | null;
 }
 
