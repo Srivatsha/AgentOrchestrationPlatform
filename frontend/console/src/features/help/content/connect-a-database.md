@@ -19,7 +19,7 @@ A refused call never reaches the database. As a second guard, every call runs in
 
 The platform signs in to your database with a login. Use a **read-only login**: one that can read the tables you approve and nothing more. The engine cannot make a login safer than it is.
 - **Development only:** integrated (Windows) security may be used on a developer machine. It is refused everywhere else.
-- **Elsewhere:** the login is stored in the vault and delivered by the Credential Broker for each call. In the wizard you pick it by name; the secret is never entered in the Console or shown. It is sent only to the server of a connection a second person approved, and only to that server. On a draft, use **Submit for approval to test** to try it before approval (see [Add a connection](/help/add-a-connection#where-a-credential-goes)). Cloud metadata, link-local and the platform's own addresses are always refused, and loopback (`localhost`) is allowed in Development only.
+- **Elsewhere:** the login is stored in the vault and delivered by the Credential Broker for each call. In the wizard you pick it by name; the secret is never entered in the Console or shown. It is sent only to the server of a connection a second person approved, and only to that server. On a draft, **Run test** submits it first so you can try it before approval (see [Add a connection](/help/add-a-connection#where-a-credential-goes)). Cloud metadata, link-local and the platform's own addresses are always refused, and loopback (`localhost`) is allowed in Development only.
 
 ## Approved queries
 

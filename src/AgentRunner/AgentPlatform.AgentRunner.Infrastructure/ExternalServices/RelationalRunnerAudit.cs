@@ -39,7 +39,9 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
                 AuditAttributeSpec.Identifier("connectionId", loggable: true),
                 AuditAttributeSpec.Text("purpose", 20, loggable: true),
                 AuditAttributeSpec.Text("hostPolicy", 30, loggable: true),
-                AuditAttributeSpec.Identifier("relationalJobId", loggable: true)),
+                AuditAttributeSpec.Identifier("relationalJobId", loggable: true),
+                AuditAttributeSpec.Text("revisionState", 10, loggable: true),
+                AuditAttributeSpec.Flag("submitted", loggable: true)),
         };
         foreach (var action in new[]
         {
@@ -77,8 +79,10 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
 /// <param name="Delivered">True when the login was handed to the engine.</param>
 /// <param name="ReasonCode">The fixed refusal reason, or null when delivered.</param>
 /// <param name="HostPolicy">Bound, BrokerDecided or the refusal code of the binding decision (the login goes only to the approved connection's destination). Unbound appears only in records written before the binding rule.</param>
+/// <param name="RevisionState">Draft or Active: the state of the revision whose destination was decided (the <c>revisionState</c> attribute); null when unknown.</param>
+/// <param name="Submitted">For an ApprovedDestination delivery only: whether the Draft had an open submission (the <c>submitted</c> attribute); null otherwise.</param>
 public sealed record DatabaseLoginDelivery(
-    Guid TenantId, Guid? RunId, Guid? RelationalJobId, Guid ConnectionId, string ScopeName, Guid? LeaseId, string Purpose, bool Delivered, string? ReasonCode, string? HostPolicy);
+    Guid TenantId, Guid? RunId, Guid? RelationalJobId, Guid ConnectionId, string ScopeName, Guid? LeaseId, string Purpose, bool Delivered, string? ReasonCode, string? HostPolicy, string? RevisionState = null, bool? Submitted = null);
 
 /// <summary>Records relational login deliveries in the platform audit.</summary>
 public interface IDatabaseLoginDeliveryAudit
@@ -146,6 +150,17 @@ public sealed class RelationalRunnerAudit : IDatabaseLoginDeliveryAudit, IRelati
         if (delivery.RelationalJobId is { } jobId)
         {
             attributes["relationalJobId"] = jobId;
+        }
+
+        // Option 2 (owner, 2026-11-25): the revision's state, and for an ApprovedDestination delivery whether the Draft was submitted. Fixed codes only.
+        if (delivery.RevisionState is { } revisionState)
+        {
+            attributes["revisionState"] = revisionState;
+        }
+
+        if (delivery.Submitted is { } submitted)
+        {
+            attributes["submitted"] = submitted;
         }
 
         var auditEvent = new AuditEvent

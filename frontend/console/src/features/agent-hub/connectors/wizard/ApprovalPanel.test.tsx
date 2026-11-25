@@ -72,6 +72,18 @@ describe('ApprovalPanel', () => {
     expect(within(line).getByText('Credential is not approved for this server')).toBeInTheDocument();
   });
 
+  it('says "Server already approved for <scope>" only when the server flags it, and Approve stays available', async () => {
+    mount(submissionView({ credential: { scope: 'orders-read', host: 'api2.example.com:443', hostStatus: 'listed', text: 'Credential orders-read will be sent to api2.example.com:443.', serverApproved: true }, awaitingDiscovery: false, readyForApproval: true }));
+    expect(await screen.findByTestId('credential-server-approved')).toHaveTextContent('Server already approved for orders-read');
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
+  it('shows no server-approved line when the flag is absent', async () => {
+    mount(submissionView());
+    await screen.findByTestId('credential-line');
+    expect(screen.queryByTestId('credential-server-approved')).toBeNull();
+  });
+
   it('shows Waiting for Discover and disables Approve until the tables are chosen', async () => {
     mount(submissionView({ awaitingDiscovery: true, readyForApproval: false }));
     expect(await screen.findByTestId('awaiting-discovery-chip')).toHaveTextContent('Waiting for Discover');

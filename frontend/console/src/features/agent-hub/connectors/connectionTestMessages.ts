@@ -46,9 +46,9 @@ export function describeTestOutcome(t: ConnectionTest, revisionStatus?: string):
   if (t.resultCode === 'HTTP_STATUS' && (t.httpStatus === 401 || t.httpStatus === 403)) {
     const message =
       revisionStatus === 'NotSent'
-        ? `The server rejected the request${status}. The credential was not sent with this call (see below), so a 401 or 403 is expected until this revision is submitted for approval (use "Submit for approval to test"), or if the credential is approved for a different server, until this revision is approved.`
+        ? `The server rejected the request${status}. The credential was not sent with this call (see below), so a 401 or 403 is expected until this revision is submitted for approval (Run test does this for you), or if the credential is approved for a different server, until this revision is approved.`
         : revisionStatus === 'Draft'
-        ? `The server rejected the request${status}. A Draft revision is tested without the credential, so a 401 or 403 is expected until it is submitted for approval ("Submit for approval to test") or the connection is published.`
+        ? `The server rejected the request${status}. A Draft revision is tested without the credential, so a 401 or 403 is expected until it is submitted for approval (Run test does this for you) or the connection is published.`
         : revisionStatus === 'Active'
           ? `The server rejected the credential${status}. Check the credential scope and that the secret in the vault is current.`
           : `The server rejected the credential${status}. Check the credential scope and that the secret in the vault is current. A Draft revision is tested without the credential, so a 401 or 403 is expected there until the connection is published.`;

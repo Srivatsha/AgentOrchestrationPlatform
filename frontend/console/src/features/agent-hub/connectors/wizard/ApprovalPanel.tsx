@@ -110,6 +110,11 @@ function CredentialLineView({ view }: { view: SubmissionView }) {
     <div data-testid="credential-line" data-host-status={view.credential.hostStatus}>
       <Alert tone={ok ? 'info' : 'warning'} title={ok ? 'Credential' : view.credential.hostStatus === 'notListed' ? 'Credential is not approved for this server' : 'Credential (legacy host state)'}>
         {view.credential.text}
+        {view.credential.serverApproved === true && view.credential.scope && (
+          <p className="mt-1 text-sm" data-testid="credential-server-approved">
+            {`Server already approved for ${view.credential.scope}. This is for information: your approval is still required.`}
+          </p>
+        )}
       </Alert>
     </div>
   );

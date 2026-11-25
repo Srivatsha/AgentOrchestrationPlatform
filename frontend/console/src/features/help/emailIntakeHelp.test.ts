@@ -22,7 +22,8 @@ describe('Email intake help', () => {
   it('covers the credential scope, where the login goes, second-person approval and Microsoft 365', () => {
     expect(text).toContain('target type **Mailbox**');
     expect(text).toContain('There is no allowed-hosts list to keep');
-    expect(text).toContain('Submit for approval to test');
+    expect(text).toContain('click **Run test** on the connection');
+    expect(text).not.toContain('Submit for approval to test');
     expect(text).not.toContain('Agent Hub > Connectors > Allowed hosts');
     expect(text).toContain('A **second person**');
     expect(text).toContain('**Microsoft 365 is not available yet**');

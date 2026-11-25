@@ -1045,6 +1045,10 @@ scope whether it was ever approved, its current Active destinations and other re
    Broker's `approvedServer` and `approvedPort` echo is compared with the destination decided on (step 4), so a Draft edited between the decision and the dial still gets no credential. The
    delivery is audited with hostPolicy `ApprovedDestination` (instead of `Bound`) on `broker.probe.granted` and the Runner's delivery records. The wizard save response carries a non-secret
    advisory `credentialApprovedForDestination` (same rule) so the Console can skip the early submit; the Broker still decides.
+   **Owner decision 2026-11-25 (approver line and audit):** the final second-person approval stays required for every new connection. The approver's view carries `credential.serverApproved`,
+   computed on the server by the same shared rule (information only; it changes no maker-checker check), and the Console shows "Server already approved for <scope>". An Option 2 delivery also records
+   `revisionState` and `submitted` (the Draft's real submission state; false for an unsubmitted Draft) next to hostPolicy `ApprovedDestination` on `broker.probe.granted` and `runner.database.login-delivered`; a refusal is
+   still audited Denied (`broker.probe.denied`) or Error (`runner.database.login-delivered`) with its reason, and the Console's automatic early submit is the same `POST /api/v1/connections/{id}/submit`, so it is audited as `connectors.connection.submitted` like a manual one.
 4. A run lease that names no connection (D2) is refused for Relational, mailbox and browser secure text, and for any scope a connection revision of the tenant references; a plain Credential
    asset scope no connection uses keeps the pre-existing behaviour.
 5. The Runner keeps asserting the socket's actual destination before sending (`CredentialBoundHost`, `BoundServer`, `LOGIN_HOST_MISMATCH`), every page re-decided; no cross-host redirect.

@@ -138,7 +138,7 @@ public static class CredentialHostRules
         // Option 2 (owner, 2026-11-25): a Draft Test or Discover at EXACTLY a current approved destination of the scope needs no submission.
         if (IsProbePurpose(query.Purpose) && binding.Approved.Any(approved => destination.SameDestination(approved)))
         {
-            return CredentialHostDecision.AllowedApprovedDestination;
+            return CredentialHostDecision.ApprovedDestinationFor(binding.HasOpenSubmission);
         }
 
         if (!binding.HasOpenSubmission)

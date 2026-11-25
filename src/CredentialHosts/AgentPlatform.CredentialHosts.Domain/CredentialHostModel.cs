@@ -181,7 +181,8 @@ public sealed record ScopeClaim(CredentialHost? Destination, DateTime SubmittedA
 /// <param name="Outcome">Allow or Refuse.</param>
 /// <param name="Refusal">The refusal reason (None unless Refuse).</param>
 /// <param name="ViaApprovedDestination">True only for an Allow of a Draft revision for a Test or Discover purpose at a destination the scope is already approved for (no submission needed).</param>
-public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, CredentialHostRefusal Refusal, bool ViaApprovedDestination = false)
+/// <param name="RevisionSubmitted">For an ApprovedDestination Allow only: whether the Draft had an open submission when the decision was made (audited as <c>submitted</c>); null otherwise.</param>
+public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, CredentialHostRefusal Refusal, bool ViaApprovedDestination = false, bool? RevisionSubmitted = null)
 {
     /// <summary>True when the credential may be delivered.</summary>
     public bool MayDeliver => Outcome == CredentialHostOutcome.Allow;
@@ -202,6 +203,11 @@ public sealed record CredentialHostDecision(CredentialHostOutcome Outcome, Crede
 
     /// <summary>The Allow of a Draft Test or Discover at a destination its scope is already approved for (Option 2 of the setup chunk); audited as ApprovedDestination.</summary>
     public static CredentialHostDecision AllowedApprovedDestination { get; } = new(CredentialHostOutcome.Allow, CredentialHostRefusal.None, ViaApprovedDestination: true);
+
+    /// <summary>The ApprovedDestination Allow carrying whether the Draft was submitted, so the audit can say <c>submitted</c> truthfully.</summary>
+    /// <param name="submitted">True when the Draft had an open submission.</param>
+    /// <returns>The decision.</returns>
+    public static CredentialHostDecision ApprovedDestinationFor(bool submitted) => new(CredentialHostOutcome.Allow, CredentialHostRefusal.None, ViaApprovedDestination: true, RevisionSubmitted: submitted);
 }
 
 /// <summary>

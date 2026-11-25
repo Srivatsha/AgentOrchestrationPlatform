@@ -87,6 +87,9 @@ public sealed record BrokerAuditEntry
     /// <summary>Gets the host policy outcome (Bound (the credential goes to the connection's own destination), Unbound (a scope no connection references), or the refusal code such as DestinationMismatch<c>hostPolicy</c> attribute.</summary>
     public string? HostPolicy { get; init; }
 
+    /// <summary>Gets, for a probe grant by the ApprovedDestination rule only, whether the Draft revision had an open submission. Recorded as the <c>submitted</c> attribute (a boolean); null for every other event.</summary>
+    public bool? Submitted { get; init; }
+
     /// <summary>Gets the TTL the caller asked for.</summary>
     public TimeSpan? RequestedTtl { get; init; }
 

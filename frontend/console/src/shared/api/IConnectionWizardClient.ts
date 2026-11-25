@@ -192,6 +192,8 @@ export interface CredentialLine {
   /** listed, notListed, noAllowedHosts (legacy) or noCredential. */
   hostStatus: 'listed' | 'notListed' | 'noAllowedHosts' | 'noCredential' | string;
   text: string;
+  /** True when the server's shared binding rule says the scope is already approved for exactly this destination (information only; approval stays required). */
+  serverApproved?: boolean;
 }
 
 /** The approver's view of one submission. */

@@ -170,7 +170,8 @@ public sealed record RevisionChange(string Field, string? Before, string? After)
 /// <param name="Host">The host and port the credential would be sent to.</param>
 /// <param name="HostStatus">listed (the credential goes only to this connection's destination), notListed (cannot be bound to this destination, or already approved for a different one) or noCredential.</param>
 /// <param name="Text">The sentence the Console shows.</param>
-public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text);
+/// <param name="ServerApproved">True when the shared binding rule says the credential scope is already approved for exactly this revision's destination (information only: the second-person approval stays required).</param>
+public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text, bool ServerApproved = false);
 
 /// <summary>The approver's view of one submission.</summary>
 /// <param name="Submission">The submission.</param>

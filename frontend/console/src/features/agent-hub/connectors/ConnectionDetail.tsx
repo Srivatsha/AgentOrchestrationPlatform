@@ -19,6 +19,8 @@
  * handlers, permission checks, confirmations and the sections inside each tab are as before.
  * Updated 2026-11-20 (polish part 2b): a Draft the wizard owns gets "Continue setup" (reopens the wizard at Discover); a relational draft with only
  * the pending_discovery placeholder cannot be submitted (the button says why and a warning links to Discover).
+ * Updated 2026-11-25 (build-setup-getting-started): the separate "Submit for approval to test" label is gone; the Test tab's Run test submits a login-bearing Draft first
+ * (`ensureSubmitted`, the same submit route as the header button, via `useBeforeRun`) and shows the one-line EarlySubmitNote.
  * Updated 2026-11-25 (build-destination-simplification): that Draft CAN be submitted early ("Submit for approval to test") so its login can be tested and
  * discovered; the approval is refused until tables are chosen, and the approval panel shows "Waiting for Discover" with Approve disabled.
  */
@@ -41,6 +43,8 @@ import { MailboxTestPanel } from './wizard/MailboxPanels';
 import { RelationalTestPanel } from './wizard/RelationalTestPanel';
 import { ConnectionTypeLabel, deriveType } from './connectionType';
 import { ApprovalPanel } from './wizard/ApprovalPanel';
+import { EarlySubmitNote } from './wizard/EarlySubmit';
+import { ApiError } from '@/shared/api/errors';
 import { FailureAlert, FrameworkStatusChip, MAKER_CHECKER_REVISION_MESSAGE, describeFrameworkFailure, formatWhen, type FrameworkFailure } from './connectorDisplay';
 import { formFromRevision, toRevisionInput, validateRevision, type RevisionFormValues } from './connectionForm';
 import { readConnectionParameters } from './manifestForm';
@@ -186,6 +190,30 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
     }
   }
 
+  const submittedEarly = useRef(false);
+  /** The login-bearing Draft of an owned connection the caller may submit: the only case where Test submits first. */
+  const earlySubmitScope = owned && access.canManage && !connection.isArchived && draft !== undefined && (draft.credentialScopeName ?? '').trim() !== '' ? draft.credentialScopeName!.trim() : null;
+  /**
+   * Records the early submission before a Test (the same call as the header Submit, POST api/v1/connections/{id}/submit).
+   * @returns null when the test may run; the worded refusal when the submit failed.
+   * @remarks Steps: no login-bearing owned Draft or already submitted here means nothing to do; submit the saved Draft; an already-open submission (409 SUBMISSION_ALREADY_PENDING) counts as submitted; any other failure is worded and the test does not start. The page does not know `credentialApprovedForDestination` (that comes from a save), so the server's own Option 2 rule decides at the Broker.
+   */
+  async function ensureSubmitted(): Promise<FrameworkFailure | null> {
+    if (earlySubmitScope === null || submittedEarly.current) return null;
+    try {
+      await connectionWizardClient.submit(connection.connectionId);
+      submittedEarly.current = true;
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'SUBMISSION_ALREADY_PENDING') {
+        submittedEarly.current = true;
+        return null;
+      }
+      return describeFrameworkFailure(e, 'submit this connection');
+    }
+  }
+  const beforeRun = earlySubmitScope !== null && !dirty ? ensureSubmitted : undefined;
+
   /** Saves the draft revision after checking the form. */
   async function saveDraft() {
     setShowProblems(true);
@@ -257,7 +285,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       )}
       {owned && access.canManage && draft && !connection.isArchived && (
         <GuardedButton variant="primary" reasonDisplay="hidden" disabled={busy} disabledReason={dirty ? 'Save your changes first: you submit exactly what was saved' : null} onClick={() => void run(() => connectionWizardClient.submit(connection.connectionId), 'Submitted for approval. A second person with publish rights must approve it.', 'submit this connection')}>
-          {needsItem ? 'Submit for approval to test' : 'Submit for approval'}
+          Submit for approval
         </GuardedButton>
       )}
       {access.canPublish && !connection.isArchived && !owned && (
@@ -333,7 +361,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       aboveBody={
         needsItem && tab === 'details' ? (
           <Alert tone="warning" title={CHOOSE_ITEM_MESSAGE}>
-            It cannot be approved until a table or view is chosen. You can submit it early with "Submit for approval to test" to test and discover with the login, then choose tables and submit again.
+            It cannot be approved until a table or view is chosen. Testing from the Test tab submits it early as 'still setting up' so the login can be used; choose tables in Discover, then submit again.
             <span className="ml-2">
               <Button size="sm" onClick={openWizard}>
                 Go to Discover
@@ -360,16 +388,23 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
             {tab === 'test' && !connection.isArchived && mailbox && (
               <section aria-label="Test connection" className="flex flex-col gap-3">
                 <h3 className="section-title">Test connection</h3>
-                <MailboxTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} scopeName={working?.credentialScopeName} intro="The Runner signs in with the vault-held login over TLS, opens the inbox and reports in plain words what the server supports. No message is read. It tests the draft, else the active revision." />
+                <MailboxTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} scopeName={working?.credentialScopeName} beforeRun={beforeRun} intro="The Runner signs in with the vault-held login over TLS, opens the inbox and reports in plain words what the server supports. No message is read. It tests the draft, else the active revision." />
+                {earlySubmitScope !== null && <EarlySubmitNote scope={earlySubmitScope} />}
               </section>
             )}
             {tab === 'test' && !connection.isArchived && relational && (
               <section aria-label="Test connection" className="flex flex-col gap-3">
                 <h3 className="section-title">Test connection</h3>
-                <RelationalTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} scopeName={working?.credentialScopeName} intro="The Runner connects once with the vault-held login, checks the database and reports in plain words whether the login can write. It tests the draft, else the active revision." />
+                <RelationalTestPanel connectionId={connection.connectionId} pollMs={pollMs} canRun={access.canManage} scopeName={working?.credentialScopeName} beforeRun={beforeRun} intro="The Runner connects once with the vault-held login, checks the database and reports in plain words whether the login can write. It tests the draft, else the active revision." />
+                {earlySubmitScope !== null && <EarlySubmitNote scope={earlySubmitScope} />}
               </section>
             )}
-            {tab === 'test' && !connection.isArchived && !relational && !mailbox && <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} />}
+            {tab === 'test' && !connection.isArchived && !relational && !mailbox && (
+              <>
+                <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} beforeRun={beforeRun} />
+                {earlySubmitScope !== null && <EarlySubmitNote scope={earlySubmitScope} />}
+              </>
+            )}
             {tab === 'test' && connection.isArchived && <ReadOnlyNote>An archived connection cannot be tested.</ReadOnlyNote>}
             {tab === 'advanced' && <ConnectionAdvancedTab connection={connection} />}
             {tab === 'details' && (

@@ -253,7 +253,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
         try
         {
-            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl, subject.RevisionState, decision.HostPolicy), required: true).ConfigureAwait(false);
+            // Option 2 (owner, 2026-11-25): an ApprovedDestination grant also records whether the Draft was submitted (revisionState and hostPolicy are always recorded).
+            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl, subject.RevisionState, decision.HostPolicy) with { Submitted = decision.ViaApprovedDestination ? decision.RevisionSubmitted : null }, required: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

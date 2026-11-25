@@ -22,7 +22,7 @@ One approval covers the connection **and** its generated definition. A second pe
 
 ## Continue a draft
 
-A draft connection can be reopened where you left off. On its page, choose **Continue setup** (top right): the wizard opens at **Discover** with the name, credential and details you saved. A SQL Server draft also offers **Discover tables and views** on its **Readable items** tab, and **Cancel** takes you back to the connection. A SQL Server connection with no table or view chosen cannot be **approved**: it says **Choose at least one table or view in Discover** and a button goes there. You can still submit it early with **Submit for approval to test**, which lets you test and discover with the login; the approver sees it as **Waiting for Discover** with **Approve** unavailable, until you choose tables and submit again.
+A draft connection can be reopened where you left off. On its page, choose **Continue setup** (top right): the wizard opens at **Discover** with the name, credential and details you saved. A SQL Server draft also offers **Discover tables and views** on its **Readable items** tab, and **Cancel** takes you back to the connection. A SQL Server connection with no table or view chosen cannot be **approved**: it says **Choose at least one table or view in Discover** and a button goes there. Clicking **Run test** or a Discover button submits it early for you, which lets you test and discover with the login; the approver sees it as **Waiting for Discover** with **Approve** unavailable, until you choose tables and submit again.
 
 ## Tools come after approval
 
@@ -39,6 +39,7 @@ There is no list of allowed hosts to keep. The rule is simple: **a credential is
 - Changing a connection's server makes a **new revision** that needs approval again. A credential shared by several connections goes to each connection's own approved server only.
 - A few addresses are **always refused**, with no setting that changes it: cloud metadata and link-local addresses, the platform's own servers, and loopback (`localhost`) outside a Development install. Private and company-internal addresses are fine: reaching them is the job of your network's own rules.
 - Nothing about the secret changes: it stays in the vault, is never typed or shown here, and every use is recorded in the audit.
+- When the credential is already approved for exactly this server, the approver's page says **Server already approved for** that credential, and a test of an unsubmitted draft there is allowed and audited as such (policy `ApprovedDestination`, revision state Draft, submitted false); this is information only, and a second person must still approve every new connection.
 
 ## Testing with the credential
 

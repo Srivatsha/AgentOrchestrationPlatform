@@ -168,7 +168,7 @@ export function DetailsStep({
       </div>
       {pickedScope && (
         <Alert tone="info" title="Where this credential goes">
-          {picked} is sent only to the destination of this connection, and only after a second person approves it. To try it before approval, use "Submit for approval to test" on the Test step.
+          {picked} is sent only to the destination of this connection, and only after a second person approves it. To try it before approval, use Run test on the Test step: it submits the draft first as 'still setting up'.
         </Alert>
       )}
       {picked !== '' && card.engine === 'HttpApi' && (
