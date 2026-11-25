@@ -185,28 +185,22 @@ export function testRequestFor(card: ConnectionTypeCard, values: DetailsValues, 
   return { revisionId, kind: 'reachability' };
 }
 
-/** The exact sentence of the design (5.3) for a credential that was not sent because its host is not allowed. */
-export function hostNotAllowedMessage(scope: string | null | undefined, noAllowedHostsSet = false): string {
-  return `This host is not allowed for credential ${scope ?? 'this scope'}; ask an Admin to allow it.${noAllowedHostsSet ? ' No allowed hosts are set for this credential yet.' : ''}`;
-}
-
-/** The warning text of design 5.1.4 for a scope with no allowed hosts set. */
-export function noAllowedHostsWarning(scope: string, relational = false): string {
-  if (relational) return `No allowed hosts are set for login ${scope}, so it is never sent to any server: Test, Discover and runs will all be refused. Ask an Admin to add and approve this server for it before you go on.`;
-  return `No allowed hosts are set for credential ${scope}. Active connections still receive it on any permitted host; Draft tests run without it. Ask an Admin to set allowed hosts.`;
+/** The sentence for a credential that was not sent because its destination is not an approved connection's (binding rule, 2026-11-25). */
+export function hostNotAllowedMessage(scope: string | null | undefined): string {
+  return `The credential ${scope ?? 'for this scope'} was not sent: it goes only to the server of a connection a second person approved. Submit this revision for approval to test with the login, or, if it is already approved for a different server, get this revision approved first or test without the login.`;
 }
 
 /**
  * The credential sentence to show for a finished test, or null when there is nothing to say.
  * @param test A finished test.
  * @param scope The credential scope name of the tested revision, when known.
- * @returns The sentence: the server's own when sent, else the exact design sentence for HostNotAllowed and NoAllowedHosts; "used" and "failed" have their own words.
+ * @returns The sentence: the server's own when sent, else the binding sentence for HostNotAllowed (and the retired NoAllowedHosts of old rows); "used" and "failed" have their own words.
  */
 export function credentialSentence(test: ConnectionTest, scope: string | null | undefined): string | null {
   if (test.credentialMessage) return test.credentialMessage;
   if (test.credentialMode === 'HostNotAllowed') return hostNotAllowedMessage(scope);
-  if (test.credentialMode === 'NoAllowedHosts') return hostNotAllowedMessage(scope, true);
-  if (test.credentialMode === 'Used') return `The credential ${scope ?? ''} was sent to this host, which is on its allowed list.`.replace('  ', ' ');
+  if (test.credentialMode === 'NoAllowedHosts') return hostNotAllowedMessage(scope);
+  if (test.credentialMode === 'Used') return `The credential ${scope ?? ''} was sent to this server, the destination of the approved connection.`.replace('  ', ' ');
   if (test.credentialMode === 'CredentialFailed') return 'The platform could not deliver the credential for this test, so the call was not made with it. An Admin can see the reason in the audit.';
   return null;
 }
@@ -366,7 +360,7 @@ export function describeImportOutcome(code: string | null): string {
     IMPORT_TOO_LARGE: 'The file at that link is larger than 2 MiB, so nothing was imported.',
     IMPORT_CONTENT_TYPE: 'The link did not return a JSON or YAML document.',
     REDIRECT_NOT_FOLLOWED: 'The link redirected somewhere else. Redirects are not followed: use the final address.',
-    HOST_NOT_ALLOWED: "That host is not on the platform's allowed list. Ask an Admin to allow it, or upload the file instead.",
+    HOST_NOT_ALLOWED: "The platform refuses this address: cloud metadata, link-local, the platform's own servers, and loopback outside Development are always refused. Use another link, or upload the file instead.",
     IMPORT_URL_SIGNED: 'Signed or credentialed links are not accepted; upload the file instead.',
   };
   return (code && text[code]) || 'The platform could not read a spec from that link. Check the address, or upload the file instead.';

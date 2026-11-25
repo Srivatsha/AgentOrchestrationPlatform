@@ -2,7 +2,7 @@
  * File: ImportSpecPanel.tsx
  * Added 2026-11-19 (build-connection-wizard). Discover option "Import a spec" (REST): an OpenAPI 3 or Postman file from
  * the user's computer (read in the browser, at most 2 MiB, checked by the server's preview route that stores nothing), or a link to one. A link
- * is fetched by the Runner only (never by this page or the Platform API), under the platform's allowed hosts, with no
+ * is fetched by the Runner only (never by this page or the Platform API), under the fixed protections (metadata, link-local and the platform's own servers refused), with no
  * redirects and no credential; the page waits for the job and words every refusal. Either way the result is a manifest
  * of the spec's read operations, handed up as text; the user then ticks the operations to keep.
  */

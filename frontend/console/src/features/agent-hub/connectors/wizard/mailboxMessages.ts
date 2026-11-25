@@ -25,13 +25,11 @@ export interface MailboxOutcome {
   tone: 'success' | 'failure' | 'expired';
   title: string;
   message: string;
-  /** True when allowing the server for the login (an Admin task) could fix it: the hint to the Allowed hosts screen is shown. */
-  suggestAllowedHosts: boolean;
 }
 
 /** One plain sentence per result code of a failed job. */
 const FAILURE_TEXT: Record<string, string> = {
-  SERVER_NOT_ALLOWED: "This server is not on the platform's allowed mail server list. Check the server name and port, or ask the platform operator to allow it.",
+  SERVER_NOT_ALLOWED: "This server isn't allowed: cloud metadata, link-local, the platform's own servers, and loopback outside Development are always refused.",
   ADDRESS_NOT_ALLOWED: 'This server resolves to an address the platform may not connect to (for example a private or internal address). Use the address of the mail server itself.',
   DNS_FAILED: 'The server name could not be found. Check the spelling of the server.',
   CONNECT_FAILED: 'Could not connect to the server. It may be down, or the port may be wrong or blocked.',
@@ -65,26 +63,26 @@ export function describeMailboxProgress(job: MailboxJob): string {
  * Words a finished job.
  * @param job A job that is not Pending or Running.
  * @param scope The login's scope NAME when the caller knows it (used to word a host that is not allowed).
- * @returns The tone, title, sentence and whether to point at the allowed hosts screen.
- * @remarks Steps: Expired means no Runner finished it; OK is success (a Test says what the server supports, Discover says how many folders); HOST_NOT_LISTED says the login is never sent to this server until an Admin allows it; every other code has its own sentence; an unknown code gets a neutral one.
+ * @returns The tone, title and sentence.
+ * @remarks Steps: Expired means no Runner finished it; OK is success (a Test says what the server supports, Discover says how many folders); HOST_NOT_LISTED says the login goes only to the server of an approved connection revision; every other code has its own sentence; an unknown code gets a neutral one.
  */
 export function describeMailboxOutcome(job: MailboxJob, scope?: string | null): MailboxOutcome {
   const isTest = job.kind === 'Test';
   if (job.status === 'Expired') {
-    return { tone: 'expired', title: isTest ? 'The test expired' : 'The folder list expired', message: 'No Runner finished this in time, so there is no result. Try again in a moment.', suggestAllowedHosts: false };
+    return { tone: 'expired', title: isTest ? 'The test expired' : 'The folder list expired', message: 'No Runner finished this in time, so there is no result. Try again in a moment.' };
   }
   const code = job.resultCode ?? '';
   if (code === 'OK') {
     return isTest
-      ? { tone: 'success', title: 'Connection OK', message: 'The Runner signed in with the vault login and opened the inbox. No message was read.', suggestAllowedHosts: false }
-      : { tone: 'success', title: 'Folders found', message: `The Runner found ${job.folders?.length ?? 0} folder${job.folders?.length === 1 ? '' : 's'}. Only the names are shown.`, suggestAllowedHosts: false };
+      ? { tone: 'success', title: 'Connection OK', message: 'The Runner signed in with the vault login and opened the inbox. No message was read.' }
+      : { tone: 'success', title: 'Folders found', message: `The Runner found ${job.folders?.length ?? 0} folder${job.folders?.length === 1 ? '' : 's'}. Only the names are shown.` };
   }
   const failed = isTest ? 'Connection test failed' : 'Folder list failed';
   if (code === 'HOST_NOT_LISTED') {
     const login = scope && scope.trim() !== '' ? `login ${scope.trim()}` : 'the login you picked';
-    return { tone: 'failure', title: failed, message: `This server is not on the allowed hosts for ${login}, so the login was not sent. Ask an Admin to allow this server for it and have a second Admin approve it.`, suggestAllowedHosts: true };
+    return { tone: 'failure', title: failed, message: `The platform did not send ${login} to this server. A login goes only to the server of a connection a second person approved: submit this revision for approval to test with the login, or, if the login is already approved for a different server, get this revision approved first or test without the login.` };
   }
-  return { tone: 'failure', title: failed, message: FAILURE_TEXT[code] ?? 'It finished with a result this page does not recognise. Try again, and check the details.', suggestAllowedHosts: false };
+  return { tone: 'failure', title: failed, message: FAILURE_TEXT[code] ?? 'It finished with a result this page does not recognise. Try again, and check the details.' };
 }
 
 /**

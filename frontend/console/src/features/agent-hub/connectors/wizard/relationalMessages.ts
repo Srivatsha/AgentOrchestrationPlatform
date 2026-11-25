@@ -4,8 +4,9 @@
  * jobs: one sentence per outcome code, one per write-right warning code, and the sentences for a refused request (an open job,
  * the rate limit). The server sends only stable codes and fixed text; these words say what a code means and what to do next.
  * Nothing the database returned is shown: items carry names and counts only, and no server, login or SQL text appears here.
- * Revision 2: LOGIN_REFUSED is worded per the job's `hostDecision` (NotListed, NoAllowedHosts, Listed, Unknown) and names the login
- * (a scope NAME, never a secret) when the caller knows it; the allowed-hosts hint is shown for every value except Listed.
+ * Revision 2: LOGIN_REFUSED is worded per the job's `hostDecision` (NotListed, Listed, Unknown) and names the login
+ * (a scope NAME, never a secret) when the caller knows it. Updated 2026-11-25 (build-destination-simplification): there is no allowed-hosts list;
+ * a login goes only to the destination of the connection revision a second person approved, so the words explain that rule (NoAllowedHosts is retired).
  */
 import type { RelationalJob } from '@/shared/api/IConnectionWizardClient';
 
@@ -26,28 +27,24 @@ export interface RelationalOutcome {
   tone: 'success' | 'failure' | 'expired';
   title: string;
   message: string;
-  /** True for LOGIN_REFUSED: the hint with the link to the allowed hosts screen is shown. */
-  suggestAllowedHosts: boolean;
 }
 
 /**
  * Words a refused login precisely.
  * @param decision The job's `hostDecision` (null or missing when the server did not send one).
  * @param scope The login's scope NAME when known, else empty.
- * @returns The sentence and whether the allowed-hosts hint (link or ask-an-Admin) applies.
- * @remarks Steps: NotListed says the server is not on the login's allowed hosts; NoAllowedHosts says none are set so the login is never sent; Listed says the server is allowed so the cause is elsewhere; Unknown and no value give the generic sentence.
+ * @returns The sentence.
+ * @remarks Steps: NotListed says the login was not sent because the revision was not submitted for approval yet, or the login is already approved for a different server; Listed says the login is bound to this server so the cause is elsewhere; Unknown and no value give the generic binding sentence.
  */
-export function describeLoginRefused(decision: string | null | undefined, scope?: string | null): { message: string; suggestAllowedHosts: boolean } {
+export function describeLoginRefused(decision: string | null | undefined, scope?: string | null): { message: string } {
   const login = scope && scope.trim() !== '' ? `login ${scope.trim()}` : 'the login you picked';
   switch (decision) {
     case 'NotListed':
-      return { message: `This server is not on the allowed hosts for ${login}; ask an Admin to allow it.`, suggestAllowedHosts: true };
-    case 'NoAllowedHosts':
-      return { message: `No allowed hosts are set for ${login}, so it is never sent to any server. Ask an Admin to add this server for it and have a second Admin approve it.`, suggestAllowedHosts: true };
+      return { message: `The platform did not send ${login} to this server. Either this revision is not submitted for approval yet (use "Submit for approval to test with the login"), or this login is already approved for a different server; get this revision approved first or test without the login.` };
     case 'Listed':
-      return { message: `This server is on the allowed hosts for ${login}, so the refusal has another cause: the login itself or the vault. An Admin can see the reason in the audit.`, suggestAllowedHosts: false };
+      return { message: `${login} is approved for this server, so the refusal has another cause: the login itself or the vault. An Admin can see the reason in the audit.` };
     default:
-      return { message: `The platform did not hand the database login to the Runner for this Draft. Check that the server is on the allowed hosts of ${login}; an Admin can see the reason in the audit.`, suggestAllowedHosts: true };
+      return { message: `The platform did not hand the database login to the Runner for this Draft. A login goes only to the server of a connection a second person approved: submit this revision for approval to test with the login. An Admin can see the reason in the audit.` };
   }
 }
 
@@ -65,23 +62,23 @@ export function describeRelationalProgress(job: RelationalJob): string {
  * Words a finished job.
  * @param job A job that is not Pending or Running.
  * @param scope The login's scope NAME when the caller knows it (used to word LOGIN_REFUSED).
- * @returns The tone, title, sentence and whether to point at the allowed hosts screen.
+ * @returns The tone, title and sentence.
  * @remarks Steps: Expired means no Runner finished it; OK is success (with the time for a test, the counts for a discovery); every other code has its own sentence saying what to check; an unknown code gets a neutral sentence.
  */
 export function describeRelationalOutcome(job: RelationalJob, scope?: string | null): RelationalOutcome {
   const isTest = job.kind === 'Test';
   if (job.status === 'Expired') {
-    return { tone: 'expired', title: isTest ? 'The test expired' : 'The discovery expired', message: 'No Runner finished this in time, so there is no result. Try again in a moment.', suggestAllowedHosts: false };
+    return { tone: 'expired', title: isTest ? 'The test expired' : 'The discovery expired', message: 'No Runner finished this in time, so there is no result. Try again in a moment.' };
   }
   const code = job.outcomeCode ?? '';
   if (code === 'OK') {
     return isTest
-      ? { tone: 'success', title: 'Connection OK', message: `The Runner signed in with the vault login and reached the database${job.elapsedMs !== null ? ` in ${job.elapsedMs} ms` : ''}.`, suggestAllowedHosts: false }
-      : { tone: 'success', title: 'Tables and views found', message: `The Runner found ${job.objectCount ?? 0} table${job.objectCount === 1 ? '' : 's'} and views with ${job.columnCount ?? 0} columns that this login can read.`, suggestAllowedHosts: false };
+      ? { tone: 'success', title: 'Connection OK', message: `The Runner signed in with the vault login and reached the database${job.elapsedMs !== null ? ` in ${job.elapsedMs} ms` : ''}.` }
+      : { tone: 'success', title: 'Tables and views found', message: `The Runner found ${job.objectCount ?? 0} table${job.objectCount === 1 ? '' : 's'} and views with ${job.columnCount ?? 0} columns that this login can read.` };
   }
   const failed = isTest ? 'Connection test failed' : 'Discovery failed';
   const messages: Record<string, string> = {
-    SERVER_NOT_ALLOWED: "This server is not on the platform's allowed server list. Check the server name and port, or ask an administrator to allow it.",
+    SERVER_NOT_ALLOWED: "This server isn't allowed: cloud metadata, link-local, the platform's own servers, and loopback outside Development are always refused.",
     ADDRESS_NOT_ALLOWED: 'This server resolves to an address the platform may not connect to (for example a private or internal address). Use the address of the database server itself.',
     TLS_NOT_ALLOWED: 'This encryption setting is not allowed here. Use Mandatory or Strict encryption.',
     DNS_FAILED: 'The server name could not be found. Check the spelling of the server.',
@@ -96,9 +93,9 @@ export function describeRelationalOutcome(job: RelationalJob, scope?: string | n
   };
   if (code === 'LOGIN_REFUSED') {
     const refused = describeLoginRefused(job.hostDecision, scope);
-    return { tone: 'failure', title: failed, message: refused.message, suggestAllowedHosts: refused.suggestAllowedHosts };
+    return { tone: 'failure', title: failed, message: refused.message };
   }
-  return { tone: 'failure', title: failed, message: messages[code] ?? 'It finished with a result this page does not recognise. Try again, and check the details.', suggestAllowedHosts: false };
+  return { tone: 'failure', title: failed, message: messages[code] ?? 'It finished with a result this page does not recognise. Try again, and check the details.' };
 }
 
 /** The plain sentence for each write-right warning of a finished Test. */

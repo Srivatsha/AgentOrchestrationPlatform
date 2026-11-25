@@ -35,7 +35,7 @@ export function RevisionFields({
           Base URL
         </label>
         <input id={`${base}-url`} className="field-input font-mono" placeholder="https://api.example.com/v1" value={values.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} />
-        <p className="mt-1 text-xs text-ink-muted">https only, no user name, query or fragment. The host must be on the platform&apos;s allowed list.</p>
+        <p className="mt-1 text-xs text-ink-muted">https only, no user name, query or fragment. Cloud metadata, link-local and the platform&apos;s own addresses are always refused.</p>
       </div>
       {fields.length > 0 && (
         <div className="flex flex-col gap-3" data-testid="parameter-fields">

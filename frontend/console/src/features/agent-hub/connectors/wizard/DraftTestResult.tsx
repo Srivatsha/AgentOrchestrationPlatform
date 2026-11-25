@@ -3,12 +3,11 @@
  * Added 2026-11-19 (build-connection-wizard). The plain-language result of a test of a Draft revision, shared by the
  * wizard's Test step and the connection's Test tab. It shows, in order: progress words while the Runner works, the
  * outcome of the call (one sentence per result code, with the HTTP status and time), the sentence about the credential
- * (the EXACT design text "This host is not allowed for credential <scope>; ask an Admin to allow it." when the host is
- * not on the scope's list, so the user knows the call ran without it), and a short redacted preview of the answer. The
+ * (when the credential was not sent because the revision is not submitted for approval or the credential is approved
+ * for a different server, the sentence says so, so the user knows the call ran without it), and a short redacted preview of the answer. The
  * preview is a type skeleton the Runner built (keys and type names, never a value); it is shown as plain text.
- * Updated 2026-11-19 (revision 1): an Active revision's test or sample request on a scope with no allowed hosts runs WITHOUT the
- * credential and reports NoAllowedHosts, so the same "not allowed" sentence with its "No allowed hosts are set..." tail is shown
- * for Active and Draft alike, and a 401 or 403 is worded as expected because the credential was not sent.
+ * Updated 2026-11-19 (revision 1): a test whose credential was not sent reports HostNotAllowed (or the retired NoAllowedHosts of old rows), and a 401 or 403 is
+ * worded as expected because the credential was not sent. Updated 2026-11-25: the binding rule replaced the allowed-hosts list.
  */
 import type { ConnectionTest } from '@/shared/api/IConnectorFrameworkClient';
 import { Alert, JsonView } from '@/shared/ui';

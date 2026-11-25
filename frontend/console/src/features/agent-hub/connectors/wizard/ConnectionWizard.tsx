@@ -14,6 +14,9 @@
  * (relational and mailbox from their details routes, REST from the revision), so Edit / Continue setup and "Discover tables and views" need no new route.
  * Updated 2026-11-20 (build-console-polish): the steps keep their order and names; the step buttons use the shared disabled look,
  * the body sits on a raised card, and Back / Next live in the sticky action bar with "Step N of 5" beside them. No logic changed.
+ * Updated 2026-11-25 (build-destination-simplification): with a credential picked, the Test and Discover steps offer "Submit for approval to test"
+ * (`EarlySubmit`): a credential goes only to the destination of a submitted revision. A SQL Server Draft is submitted with the placeholder
+ * and the final submit from Review follows the choice of tables.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -23,6 +26,7 @@ import { HubLoadNotice } from '../../HubParts';
 import { useHubLoad } from '../../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from '../connectorDisplay';
 import { DetailsStep } from './DetailsStep';
+import { EarlySubmit } from './EarlySubmit';
 import { DiscoverStep, type ImportedState } from './DiscoverStep';
 import type { RelationalDiscoverState } from './RelationalTablesPanel';
 import { ReviewStep } from './ReviewStep';
@@ -67,6 +71,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const [outcome, setOutcome] = useState<'saved' | 'submitted' | null>(null);
+  const [earlySubmitted, setEarlySubmitted] = useState(false);
 
   const index = WIZARD_STEPS.findIndex((s) => s.id === step);
   const fields = card?.formSchema?.fields ?? [];
@@ -131,6 +136,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   /** Takes edited Details values; a discovery made for the old details no longer applies, so it is cleared. */
   function changeValues(next: DetailsValues) {
     setValues(next);
+    setEarlySubmitted(false);
     if (tables) setTables(null);
   }
 
@@ -144,6 +150,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
       const result = saved ? await connectionWizardClient.update(saved.connectionId, body) : await connectionWizardClient.create(body);
       const next = { connectionId: result.connectionId, revisionId: result.revisionId };
       setSaved(next);
+      setEarlySubmitted(false);
       return next;
     } catch (e) {
       setFailure(describeFrameworkFailure(e, 'save this connection'));
@@ -233,6 +240,11 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         <div className="rounded-lg border border-line bg-surface p-4 shadow-sm">
           {step === 'type' && <TypeStep cards={types.state.data} chosen={card?.typeKey ?? null} locked={saved !== null} onChoose={choose} />}
           {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={changeValues} onAuth={setAuth} />}
+          {(step === 'test' || step === 'discover') && card && saved && (values.scope ?? '').trim() !== '' && (
+            <div className="mb-4">
+              <EarlySubmit connectionId={saved.connectionId} scope={(values.scope ?? '').trim()} choosesTablesLater={card.engine === 'Relational'} submitted={earlySubmitted} onSubmitted={() => setEarlySubmitted(true)} />
+            </div>
+          )}
           {step === 'test' && card && saved && <TestStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} pollMs={pollMs} />}
           {step === 'discover' && card && saved && (
             <DiscoverStep card={card} values={values} connectionId={saved.connectionId} revisionId={saved.revisionId} operations={operations} imported={imported} onOperations={setOperations} onImported={setImported} tables={tables} onTables={setTables} pollMs={pollMs} />

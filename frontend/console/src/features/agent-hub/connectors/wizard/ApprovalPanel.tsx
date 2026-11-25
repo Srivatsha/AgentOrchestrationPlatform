@@ -97,7 +97,7 @@ function CredentialLineView({ view }: { view: SubmissionView }) {
   const ok = view.credential.hostStatus === 'listed' || view.credential.hostStatus === 'noCredential';
   return (
     <div data-testid="credential-line" data-host-status={view.credential.hostStatus}>
-      <Alert tone={ok ? 'info' : 'warning'} title={ok ? 'Credential' : view.credential.hostStatus === 'notListed' ? 'Credential host is not on the allowed list' : 'No allowed hosts set (legacy)'}>
+      <Alert tone={ok ? 'info' : 'warning'} title={ok ? 'Credential' : view.credential.hostStatus === 'notListed' ? 'Credential is not approved for this server' : 'Credential (legacy host state)'}>
         {view.credential.text}
       </Alert>
     </div>
@@ -128,6 +128,8 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
   const view = state.data;
   if (!view) return null;
   const isPending = view.submission.status === 'Pending';
+  const awaiting = isPending && view.awaitingDiscovery === true;
+  const approvable = view.readyForApproval !== false && !awaiting;
 
   /** Runs the approve or withdraw call. */
   async function run(kind: 'approve' | 'withdraw') {
@@ -157,10 +159,16 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
       <header className="flex flex-wrap items-center gap-2">
         <h3 className="font-display text-lg font-semibold text-ink">Approval</h3>
         <FrameworkStatusChip status={view.submission.status === 'Pending' ? 'Draft' : view.submission.status === 'Approved' ? 'Active' : view.submission.status} />
+        {awaiting && <span data-testid="awaiting-discovery-chip" className="rounded-sm bg-warning-tint px-2 py-0.5 text-xs font-semibold text-ink">Waiting for Discover</span>}
         <span className="text-xs text-ink-muted">{`Submission ${view.submission.status}, submitted ${formatWhen(view.submission.submittedAt)}`}</span>
       </header>
       {notice && <Alert tone="success">{notice}</Alert>}
       {failure && <FailureAlert failure={failure} onReload={reload} />}
+      {awaiting && (
+        <Alert tone="warning" title="Waiting for Discover">
+          This was submitted early so its login could be tested. It cannot be approved until the submitter chooses tables and views in Discover and submits again.
+        </Alert>
+      )}
       {view.changedSinceSubmitted && isPending && (
         <Alert tone="warning" title="Changed since it was submitted">
           The draft was edited after it was submitted. The submitter must submit it again before it can be approved.
@@ -259,7 +267,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
       {isPending && (
         <div className="flex flex-wrap items-center gap-2">
           {access.canPublish && (
-            <Button variant="primary" disabled={busy || view.changedSinceSubmitted} onClick={() => setPending('approve')}>
+            <Button variant="primary" disabled={busy || view.changedSinceSubmitted || !approvable} onClick={() => setPending('approve')}>
               Approve
             </Button>
           )}
@@ -269,6 +277,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
             </Button>
           )}
           {!access.canPublish && <span className="text-xs text-ink-muted">Approving needs permission to publish connectors.</span>}
+          {access.canPublish && !approvable && <span className="text-xs text-ink-muted" data-testid="approve-blocked">Approve is available once the tables are chosen and the revision is submitted again.</span>}
         </div>
       )}
 

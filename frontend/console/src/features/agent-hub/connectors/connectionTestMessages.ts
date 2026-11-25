@@ -22,7 +22,7 @@ export interface TestOutcome {
 /**
  * Words a finished test.
  * @param t A Completed or Expired test.
- * @param revisionStatus The tested revision's status when the caller knows it. A Draft is tested without the credential, so a 401 or 403 is expected there. "NotSent" means the Runner reported that it did not send the credential (host not allowed, or no allowed hosts set), whatever the revision's status: an Active revision's test reports it too.
+ * @param revisionStatus The tested revision's status when the caller knows it. A Draft is tested without the credential, so a 401 or 403 is expected there. "NotSent" means the Runner reported that it did not send the credential (the destination is not an approved connection's, or the Draft is not submitted), whatever the revision's status: an Active revision's test reports it too.
  * @returns The title and sentence.
  * @remarks Steps: Expired means no runner finished it in time; a Completed test is worded by its result code, with the HTTP status and elapsed time added where the server sent them; an unknown code gets a neutral sentence.
  */
@@ -34,7 +34,7 @@ export function describeTestOutcome(t: ConnectionTest, revisionStatus?: string):
   const status = t.httpStatus !== null ? ` (HTTP ${t.httpStatus})` : '';
   const messages: Record<ConnectionTestResultCode, string> = {
     OK: `The connection worked: the server answered${status}${took}.`,
-    HOST_NOT_ALLOWED: "This host is not on the platform's allowed list. Check the base URL, or ask an administrator to allow the host.",
+    HOST_NOT_ALLOWED: "This address isn't allowed: cloud metadata, link-local, the platform's own servers, and loopback outside Development are always refused. Check the base URL.",
     PRIVATE_ADDRESS: 'This address points to a private or internal network address, which connections cannot use. Use the public address of the service.',
     DNS_FAILED: 'The host name could not be found. Check the spelling of the base URL.',
     CONNECT_FAILED: 'Could not connect to the server. It may be down, or the port may be wrong or blocked. It can also be a credential problem on the test runner; an Admin can see the reason in the audit.',
@@ -46,9 +46,9 @@ export function describeTestOutcome(t: ConnectionTest, revisionStatus?: string):
   if (t.resultCode === 'HTTP_STATUS' && (t.httpStatus === 401 || t.httpStatus === 403)) {
     const message =
       revisionStatus === 'NotSent'
-        ? `The server rejected the request${status}. The credential was not sent with this call (see below), so a 401 or 403 is expected until an Admin allows this host for the credential.`
+        ? `The server rejected the request${status}. The credential was not sent with this call (see below), so a 401 or 403 is expected until this revision is submitted for approval (use "Submit for approval to test"), or if the credential is approved for a different server, until this revision is approved.`
         : revisionStatus === 'Draft'
-        ? `The server rejected the request${status}. A Draft revision is tested without the credential, so a 401 or 403 is expected until the connection is published.`
+        ? `The server rejected the request${status}. A Draft revision is tested without the credential, so a 401 or 403 is expected until it is submitted for approval ("Submit for approval to test") or the connection is published.`
         : revisionStatus === 'Active'
           ? `The server rejected the credential${status}. Check the credential scope and that the secret in the vault is current.`
           : `The server rejected the credential${status}. Check the credential scope and that the secret in the vault is current. A Draft revision is tested without the credential, so a 401 or 403 is expected there until the connection is published.`;

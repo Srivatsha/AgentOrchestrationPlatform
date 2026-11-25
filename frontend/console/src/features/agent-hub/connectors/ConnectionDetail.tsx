@@ -18,6 +18,8 @@
  * handlers, permission checks, confirmations and the sections inside each tab are as before.
  * Updated 2026-11-20 (polish part 2b): a Draft the wizard owns gets "Continue setup" (reopens the wizard at Discover); a relational draft with only
  * the pending_discovery placeholder cannot be submitted (the button says why and a warning links to Discover).
+ * Updated 2026-11-25 (build-destination-simplification): that Draft CAN be submitted early ("Submit for approval to test") so its login can be tested and
+ * discovered; the approval is refused until tables are chosen, and the approval panel shows "Waiting for Discover" with Approve disabled.
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -261,8 +263,8 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
         </GuardedButton>
       )}
       {owned && access.canManage && draft && !connection.isArchived && (
-        <GuardedButton variant="primary" reasonDisplay="hidden" disabled={busy} disabledReason={dirty ? 'Save your changes first: you submit exactly what was saved' : needsItem ? CHOOSE_ITEM_MESSAGE : null} onClick={() => void run(() => connectionWizardClient.submit(connection.connectionId), 'Submitted for approval. A second person with publish rights must approve it.', 'submit this connection')}>
-          Submit for approval
+        <GuardedButton variant="primary" reasonDisplay="hidden" disabled={busy} disabledReason={dirty ? 'Save your changes first: you submit exactly what was saved' : null} onClick={() => void run(() => connectionWizardClient.submit(connection.connectionId), 'Submitted for approval. A second person with publish rights must approve it.', 'submit this connection')}>
+          {needsItem ? 'Submit for approval to test' : 'Submit for approval'}
         </GuardedButton>
       )}
       {access.canPublish && !connection.isArchived && !owned && (
@@ -338,7 +340,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       aboveBody={
         needsItem && tab === 'details' ? (
           <Alert tone="warning" title={CHOOSE_ITEM_MESSAGE}>
-            Nothing can be submitted until a table or view is chosen.
+            It cannot be approved until a table or view is chosen. You can submit it early with "Submit for approval to test" to test and discover with the login, then choose tables and submit again.
             <span className="ml-2">
               <Button size="sm" onClick={openWizard}>
                 Go to Discover

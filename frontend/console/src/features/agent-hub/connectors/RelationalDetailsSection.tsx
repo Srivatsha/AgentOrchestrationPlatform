@@ -8,11 +8,10 @@
  * (Off or Custom) is part of the revision, so the approver sees it and a second person approves it.
  * Revision 2: on an Active connection with no Draft, "Edit (new draft)" lets a user with `connectors.manage` change the details AND
  * the login (scope name) and saves them through the wizard save, which starts the next Draft revision with its own details; the
- * Active revision is untouched and the Draft then follows the normal path (details API, test, approval). A login with no allowed hosts
- * is warned about before saving (the server refuses every use of it), and a save while a test or discovery is running is worded.
+ * Active revision is untouched and the Draft then follows the normal path (details API, test, approval). Changing the server or the login makes a new revision that needs approval again (the login goes only to the destination
+ * of the revision a second person approved), and a save while a test or discovery is running is worded.
  */
 import { useState } from 'react';
-import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { ConnectionTypeCard, RelationalDetails } from '@/shared/api/IConnectionWizardClient';
 import type { ConnectionRevisionRecord } from '@/shared/api/IConnectorFrameworkClient';
@@ -23,7 +22,7 @@ import { useHubLoad } from '../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from './connectorDisplay';
 import { Field } from './wizard/DetailsStep';
 import { adapterFor } from './wizard/typeAdapters';
-import { noAllowedHostsWarning, validateDetails, type DetailsValues } from './wizard/wizardModel';
+import { validateDetails, type DetailsValues } from './wizard/wizardModel';
 
 /** What the section loads: the revision's details and the SQL Server type card (its schema). */
 interface Loaded {
@@ -94,7 +93,6 @@ function Form({
   onNewDraft?(message: string): void;
 }) {
   const { connectionWizardClient, credentialScopesClient } = useClients();
-  const canHosts = useHasPermission(PERMISSIONS.credentialsHostsManage);
   const [editing, setEditing] = useState(false);
   const [scopeName, setScopeName] = useState(revision.credentialScopeName ?? '');
   const [scopes, setScopes] = useState<CredentialScope[] | null | 'loading'>('loading');
@@ -222,10 +220,9 @@ function Form({
           Without the limit the platform will not refuse very expensive queries. The approver is shown this change and a second person must approve it.
         </Alert>
       )}
-      {editing && pickedScope && !pickedScope.isBound && (
-        <Alert tone="warning" title="No allowed hosts set for this login">
-          {pickedScope.warning ?? noAllowedHostsWarning(pickedScope.scopeName, true)}
-          {canHosts ? ' You can add and approve a host on the Allowed hosts screen.' : ''}
+      {editing && pickedScope && (
+        <Alert tone="info" title="Where this login goes">
+          Login {pickedScope.scopeName} is sent only to this connection's server, and only once a second person approves this revision. A changed server or login needs approval again.
         </Alert>
       )}
       {notice && <Alert tone="success">{notice}</Alert>}
