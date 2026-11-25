@@ -44,7 +44,6 @@ import { RelationalTestPanel } from './wizard/RelationalTestPanel';
 import { ConnectionTypeLabel, deriveType } from './connectionType';
 import { ApprovalPanel } from './wizard/ApprovalPanel';
 import { EarlySubmitNote } from './wizard/EarlySubmit';
-import { ApiError } from '@/shared/api/errors';
 import { FailureAlert, FrameworkStatusChip, MAKER_CHECKER_REVISION_MESSAGE, describeFrameworkFailure, formatWhen, type FrameworkFailure } from './connectorDisplay';
 import { formFromRevision, toRevisionInput, validateRevision, type RevisionFormValues } from './connectionForm';
 import { readConnectionParameters } from './manifestForm';
@@ -196,7 +195,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   /**
    * Records the early submission before a Test (the same call as the header Submit, POST api/v1/connections/{id}/submit).
    * @returns null when the test may run; the worded refusal when the submit failed.
-   * @remarks Steps: no login-bearing owned Draft or already submitted here means nothing to do; submit the saved Draft; an already-open submission (409 SUBMISSION_ALREADY_PENDING) counts as submitted; any other failure is worded and the test does not start. The page does not know `credentialApprovedForDestination` (that comes from a save), so the server's own Option 2 rule decides at the Broker.
+   * @remarks Steps: no login-bearing owned Draft or already submitted here means nothing to do; submit the saved Draft; submitting again replaces the caller's own waiting submission on the server, and a 409 SUBMISSION_ALREADY_PENDING (someone else's) is shown with the server's message; any failure is worded and the test does not start. The page does not know `credentialApprovedForDestination` (that comes from a save), so the server's own Option 2 rule decides at the Broker.
    */
   async function ensureSubmitted(): Promise<FrameworkFailure | null> {
     if (earlySubmitScope === null || submittedEarly.current) return null;
@@ -205,10 +204,6 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       submittedEarly.current = true;
       return null;
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'SUBMISSION_ALREADY_PENDING') {
-        submittedEarly.current = true;
-        return null;
-      }
       return describeFrameworkFailure(e, 'submit this connection');
     }
   }

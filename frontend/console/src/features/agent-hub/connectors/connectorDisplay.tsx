@@ -150,6 +150,7 @@ export function describeFrameworkFailure(error: unknown, action: string, maker: 
   const none: readonly { path: string; message: string }[] = [];
   if (error instanceof ApiError) {
     if (error.code === 'MAKER_CHECKER') return { kind: 'maker-checker', message: maker, reload: false, problems: none };
+    if (error.code === 'SUBMISSION_ALREADY_PENDING') return { kind: 'conflict', message: error.message, reload: false, problems: none };
     if (error.code === 'SCOPE_NAME_INVALID') return { ...describeCatalogFailure(error, action), problems: none };
     if (error.code === 'IMPORT_TOO_COMPLEX') return { kind: 'validation', message: 'That file is too complex to import: it is nested too deeply or has too many items or references. Nothing was imported. Split it or remove what is not needed.', reload: false, problems: none };
     if (error.code === 'USE_CONNECTION_WIZARD') return { kind: 'conflict', message: USE_CONNECTION_WIZARD_MESSAGE, reload: false, problems: none };

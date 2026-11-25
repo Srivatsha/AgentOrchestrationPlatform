@@ -1,6 +1,6 @@
 # Connections
 
-A **connection** binds a [connector definition](/help/connectors) to a real service: a base URL, the definition's parameters and the **name** of a credential. You find connections in **Configure > Connections** (visible to tenant and project administrators).
+A **connection** binds a [connector definition](/help/connectors) to a real service: a base URL, the definition's parameters and the **name** of a credential. You find connections in **Configure > Connections** (visible to tenant and project administrators, and to anyone who can approve connections, such as the Approver persona). A user who can approve but not manage connectors sees the list, each connection and its approval panel with **Approve**, and nothing that changes a connection.
 
 **To add a new connection, use [+ Add connection](/help/add-a-connection)**, the wizard for every type. It creates the definition for you and needs only one approval. The list shows each connection's name, type, target, status and tools.
 
@@ -22,7 +22,7 @@ An open connection is a page of its own. A **breadcrumb** (*Agent Hub / Connecto
 - **Save draft** stores your changes as a draft version.
 - **Activate version N** makes the draft the Active version. The author of a version cannot activate it: **Another person with publish rights must activate this revision.** A connection made with the wizard is not activated this way: it is **submitted for approval** and approved once, together with its generated definition (see [Add a connection](/help/add-a-connection)).
 - **Discard draft** removes the draft after you confirm.
-- **Continue setup** reopens a wizard-made draft in the wizard at **Discover**; **Withdraw submission** (in the approval panel) takes a pending submission back to a draft. See [Add a connection](/help/add-a-connection).
+- **Continue setup** reopens a wizard-made draft in the wizard at **Discover**; **Withdraw submission** (in the approval panel) takes a pending submission back to a draft. You do not need to withdraw before submitting again: submitting again after Discover replaces your own waiting submission. See [Add a connection](/help/add-a-connection).
 - **Archive connection** asks you to confirm. Tools that use an archived connection stop running.
 
 If a connection has no Active version, the status line says *Not active yet*, and no tool can run against it.

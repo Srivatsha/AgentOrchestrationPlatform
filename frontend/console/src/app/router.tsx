@@ -221,10 +221,10 @@ export const router = createBrowserRouter([
         ),
       },
       {
-        // Added 2026-11-25 (build-setup-getting-started, owner decision): Configure > Connections (connections, Advanced: definitions and the catalog). Needs connectors.manage (tenant and project admins); the server re-checks every call.
+        // Added 2026-11-25 (build-setup-getting-started, owner decision): Configure > Connections (connections, Advanced: definitions and the catalog). Needs connectors.manage (tenant and project admins) or connectors.publish (approvers, read-only plus Approve); the server re-checks every call.
         path: 'connections',
         element: (
-          <RouteGuard permission={PERMISSIONS.connectorsManage}>
+          <RouteGuard anyOf={[PERMISSIONS.connectorsManage, PERMISSIONS.connectorsPublish]}>
             <ErrorBoundary title="Connections">
               <ConnectionsPage />
             </ErrorBoundary>

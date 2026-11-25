@@ -13,10 +13,11 @@
  * Updated 2026-11-19 (build-connection-wizard): Connections comes first and carries "+ Add connection" (the wizard, held in the URL as
  * `?add=1`). The standalone Definitions screen is no longer a main button: it is an "Advanced: Definitions" link beside them, and a
  * connection's Advanced tab shows its own definition. The Allowed hosts section is gone (2026-11-25, build-destination-simplification): a credential goes only to the destination of the connection a second person approved.
+ * Updated 2026-11-25 (starter agents 2): the wizard (`?add=1`) opens only for `connectors.manage`; anyone else (an approver holding only connectors.publish) sees a plain notice instead.
  * Updated 2026-11-20 (polish part 2b): `?add=1&resume=<connectionId>` reopens a Draft in the wizard at Discover; Cancel returns to that connection.
  */
 import { useSearchParams } from 'react-router-dom';
-import { Button } from '@/shared/ui';
+import { Alert, Button } from '@/shared/ui';
 import { ConnectorDetail } from '../ConnectorDetail';
 import { ConnectorsTab } from '../ConnectorsTab';
 import { ArtifactRetentionSetting } from './ArtifactParts';
@@ -25,6 +26,10 @@ import { ConnectionsSection } from './ConnectionsSection';
 import { DefinitionDetail } from './DefinitionDetail';
 import { DefinitionsSection } from './DefinitionsSection';
 import { ConnectionWizard } from './wizard/ConnectionWizard';
+import { useConnectorAccess } from './useConnectorAccess';
+
+/** What a user who may approve connections but not change them is told when a create or edit route is opened. */
+export const VIEW_AND_APPROVE_ONLY_MESSAGE = 'You can view and approve connections, not change them.';
 
 /** The sections of the Connectors tab. */
 type Section = 'catalog' | 'definitions' | 'connections';
@@ -79,6 +84,7 @@ export function ConnectorsHub({ addInHeader = false, view = 'connections' }: { a
   const definitionId = params.get('definition');
   const connectionId = params.get('connection');
   const adding = params.get('add') === '1';
+  const canManage = useConnectorAccess().canManage;
 
   /** Leaves the wizard for the saved connection's page. */
   function openAfterWizard(id: string) {
@@ -126,7 +132,7 @@ export function ConnectorsHub({ addInHeader = false, view = 'connections' }: { a
       )}
       {section === 'catalog' && (connectorType ? <ConnectorDetail connectorType={connectorType} onBack={() => setParam('connector', null)} /> : <ConnectorsTab onOpen={(type) => setParam('connector', type)} />)}
       {section === 'definitions' && (definitionId ? <DefinitionDetail definitionId={definitionId} onBack={() => setParam('definition', null)} /> : <DefinitionsSection onOpen={(id) => setParam('definition', id)} />)}
-      {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding ? <ConnectionWizard resumeId={params.get('resume')} onClose={closeWizard} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={addInHeader ? undefined : () => setParam('add', '1')} onOpenTools={openTools} />)}
+      {section === 'connections' && (connectionId ? <ConnectionDetail connectionId={connectionId} onBack={() => setParam('connection', null)} /> : adding && !canManage ? <Alert tone="info" title="Read-only access">{VIEW_AND_APPROVE_ONLY_MESSAGE}</Alert> : adding ? <ConnectionWizard resumeId={params.get('resume')} onClose={closeWizard} onOpenConnection={openAfterWizard} /> : <ConnectionsSection onOpen={(id) => setParam('connection', id)} onAdd={addInHeader ? undefined : () => setParam('add', '1')} onOpenTools={openTools} />)}
       {view === 'connections' && !(connectionId || adding) && <ArtifactRetentionSetting />}
     </div>
   );

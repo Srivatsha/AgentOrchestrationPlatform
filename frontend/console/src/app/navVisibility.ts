@@ -15,14 +15,17 @@ import type { NavGroupDef } from './navConfig';
  * visible to everyone, and groups that end up empty are removed.
  * @remarks
  * Steps:
- * 1. Keep an item when it has no `permission`, or the codes contain it (no codes means gated items hide).
+ * 1. Keep an item when it has no `permission`/`anyPermission`, or the codes contain it (any one of `anyPermission`; no codes means gated items hide).
  * 2. Keep a group only when at least one item remains.
  */
 export function visibleNavGroups(groups: readonly NavGroupDef[], codes: readonly string[] | undefined): NavGroupDef[] {
   return groups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => !item.permission || (codes !== undefined && codes.includes(item.permission))),
+      items: group.items.filter((item) => {
+        const needed = item.anyPermission ?? (item.permission ? [item.permission] : []);
+        return needed.length === 0 || (codes !== undefined && needed.some((c) => codes.includes(c)));
+      }),
     }))
     .filter((group) => group.items.length > 0);
 }

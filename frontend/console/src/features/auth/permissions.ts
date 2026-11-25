@@ -6,6 +6,7 @@
  * This is UX only: the server re-checks every call and its refusal is what actually stops a request.
  * While the codes are loading nothing is offered and nothing is refused; when the lookup failed the
  * answer is "no" (fail closed).
+ * Updated 2026-11-25 (starter agents 2): `answerAnyPermission` / `useAnyPermissionAnswer` for a page two permissions open (Connections: manage or publish).
  */
 import { useContext } from 'react';
 import { AuthContext, type PermissionState } from './AuthContext';
@@ -82,4 +83,25 @@ export function usePermissionAnswer(code: string): PermissionAnswer {
  */
 export function useHasPermission(code: string): boolean {
   return usePermissionAnswer(code) === 'allowed';
+}
+
+/**
+ * Answers "does the user hold at least one of these codes" (a page that two different permissions open).
+ * @param state The session's permission state.
+ * @param codes The accepted permission codes.
+ * @returns `allowed` when any code is held; `loading` and `failed` pass through; otherwise `denied`.
+ */
+export function answerAnyPermission(state: PermissionState, codes: readonly string[]): PermissionAnswer {
+  if (state.status === 'loading') return 'loading';
+  if (state.status === 'failed') return 'failed';
+  return codes.some((c) => state.codes.includes(c)) ? 'allowed' : 'denied';
+}
+
+/**
+ * Tells how the current permissions answer "any of these codes".
+ * @param codes The accepted permission codes.
+ * @returns The answer.
+ */
+export function useAnyPermissionAnswer(codes: readonly string[]): PermissionAnswer {
+  return answerAnyPermission(usePermissionState(), codes);
 }

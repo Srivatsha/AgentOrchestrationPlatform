@@ -14,6 +14,8 @@
  * Updated 2026-11-19 (part B): a SQL Server connection's details (server, port, database, encryption, read intent, cost limit) appear in
  * the settings table in plain words, and a notable change (the cost limit set to Off or Custom, the server certificate trusted
  * without checks) is highlighted with a word as well as a tint and explained above the table.
+ * Updated 2026-11-25 (starter agents 2): Approve explains itself. The server sends `approval` (canApprove, reason, eligibleApprovers) computed for the caller; when Approve is disabled the panel shows that reason beside it
+ * and "Who can approve: <names>" below, or only the reason when nobody can. Approve is shown to any caller of a Pending submission (a user without publish sees why it is unavailable).
  * Updated 2026-11-25 (SE-D03): a Parameters change that mentions `outboundHosts` says that setting has no effect (it is deprecated and ignored).
  */
 import { contributorLabels } from './wizardModel';
@@ -128,7 +130,7 @@ function CredentialLineView({ view }: { view: SubmissionView }) {
  * Steps:
  * 1. Read the newest submission as the review view.
  * 2. Show the definition diff, the revision diff, the credential line, the contributors and the hashes.
- * 3. Approve (publish permission, Pending, not changed since) asks to confirm and sends the view's row version and hashes; a 409 means what was shown is no longer what is stored, so it asks the approver to reload.
+ * 3. Approve (enabled when the server says canApprove; otherwise disabled with the server's reason and the names of who can approve) asks to confirm and sends the view's row version and hashes; a 409 means what was shown is no longer what is stored, so it asks the approver to reload.
  * 4. Withdraw (manage permission, Pending) asks to confirm.
  */
 export function ApprovalPanel({ connectionId, onChanged }: { connectionId: string; onChanged?(): void }) {
@@ -145,7 +147,8 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
   if (!view) return null;
   const isPending = view.submission.status === 'Pending';
   const awaiting = isPending && view.awaitingDiscovery === true;
-  const approvable = view.readyForApproval !== false && !awaiting;
+  const guidance = view.approval;
+  const approvable = guidance ? guidance.canApprove : view.readyForApproval !== false && !awaiting;
 
   /** Runs the approve or withdraw call. */
   async function run(kind: 'approve' | 'withdraw') {
@@ -283,7 +286,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
 
       {isPending && (
         <div className="flex flex-wrap items-center gap-2">
-          {access.canPublish && (
+          {(access.canPublish || guidance) && (
             <Button variant="primary" disabled={busy || view.changedSinceSubmitted || !approvable} onClick={() => setPending('approve')}>
               Approve
             </Button>
@@ -293,9 +296,13 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
               Withdraw submission
             </Button>
           )}
-          {!access.canPublish && <span className="text-xs text-ink-muted">Approving needs permission to publish connectors.</span>}
-          {access.canPublish && !approvable && <span className="text-xs text-ink-muted" data-testid="approve-blocked">Approve is available once the tables are chosen and the revision is submitted again.</span>}
+          {!guidance && !access.canPublish && <span className="text-xs text-ink-muted">Approving needs permission to publish connectors.</span>}
+          {!guidance && access.canPublish && !approvable && <span className="text-xs text-ink-muted" data-testid="approve-blocked">Approve is available once the tables are chosen and the revision is submitted again.</span>}
+          {guidance && !guidance.canApprove && <span className="text-sm text-ink-soft" data-testid="approve-reason">{guidance.reason}</span>}
         </div>
+      )}
+      {isPending && guidance && !guidance.canApprove && !guidance.noEligibleApprover && guidance.eligibleApprovers.length > 0 && (
+        <p className="text-xs text-ink-muted" data-testid="eligible-approvers">{`Who can approve: ${guidance.eligibleApprovers.join(', ')}`}</p>
       )}
 
       {pending && (
