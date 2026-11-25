@@ -75,10 +75,18 @@
       "chunks": [
         "build-starter-agents"
       ],
-      "note": "Phase 1 merged 8504d6ce. Phase 2 STARTED 2026-11-25 (branch feat/starter-agents-2): Data Fetcher and Web Navigator usable on the relational and browser engines, with demo lab examples."
+      "note": "Phase 1 merged 8504d6ce; phase 2 MERGED 2026-11-25 (0062, 0063): Data Fetcher and Web Navigator usable, connection approval fixes."
     },
     {
       "step": 8,
+      "label": "Run readability",
+      "chunks": [
+        "build-run-readability"
+      ],
+      "note": "Owner 2026-11-25: mockup approved (claude.ai artifact Run Readability). STARTED after starter agents phase 2 merged. One run page for every run: Issues list, Steps grid with expandable rows and per-kind metrics, nested agent tool calls and sub-agents, formatted JSON everywhere, steps served without the 8,000-character cut."
+    },
+    {
+      "step": 9,
       "label": "Connections without plumbing: Browser in the wizard, and logins by name",
       "chunks": [
         "(new) build-browser-connection-wizard"
@@ -86,7 +94,7 @@
       "note": "Owner 2026-11-25: next after starter agents phase 2 merges, before the capability catalog. (1) Browser type in the Add connection wizard: start URL, session mode, evidence; Test opens the start page once; one approval; definition generated behind the scenes; auth type never asked. (2) Logins by name everywhere (Browser, SQL Server, Mailbox): the Sign-in step offers 'Use a saved login' (Credential assets by name) or 'Add a login' (username and password sent once to the vault, never shown again); the platform derives the scope from the connection name and the target type from the connection type, and binds it to the connection's destination. (3) Credential asset form asks only name and the connection it is for; raw target type and scope under Advanced. Security Engineer review required (new Console-to-vault write path)."
     },
     {
-      "step": 9,
+      "step": 10,
       "label": "Capability catalog and assistant",
       "chunks": [
         "build-capability-catalog-and-assistant"
@@ -94,7 +102,7 @@
       "note": "Owner 2026-11-25: next after starter agents phase 2 merges, before the AP reference workflow. Part 1: one catalog of what a project can use (published agents with contracts, tools, connector operations, node types, assets, queues) feeding the Studio palette and pickers. Part 2: the assistant explains it and drafts workflow steps from it; never publishes. OWNER DECISION 2026-11-25 (option B): engine-standard actions (browser open/click/type/read/extract, SQL describe/read table) become platform capabilities that exist once, not per-connection tools; an agent version declares 'may use <capability> on <approved connection>' (chosen by the builder, never by the model). Tools remain only for per-system operations (approved queries, REST operations, custom routines). Governance unchanged: second-person connection approval, maker-checker agent publish, audit per action. Short design review with the owner before the build."
     },
     {
-      "step": 10,
+      "step": 11,
       "label": "Browser: use installed Edge or Chrome",
       "chunks": [
         "(new) browser-channel setting"
@@ -102,7 +110,7 @@
       "note": "Proposed 2026-11-25, awaiting owner go-ahead: BrowserEngine:Browser = edge | chrome | bundled; Windows defaults to installed Edge, containers keep the pinned build; live tests prove the protections on Edge."
     },
     {
-      "step": 11,
+      "step": 12,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -110,7 +118,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 12,
+      "step": 13,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -120,7 +128,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 13,
+      "step": 14,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
