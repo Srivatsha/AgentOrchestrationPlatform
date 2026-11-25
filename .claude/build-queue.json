@@ -59,7 +59,7 @@
       "chunks": [
         "build-test-stability"
       ],
-      "note": "MERGED 2026-11-25 (owner approval), migration 0061. Follow-ups: SE-D14 save route, browser navigation timeout code."
+      "note": "Branch feat/test-stability (worktree C:/wt/stab): open findings, revision cap reached 2026-11-24; owner/PO decision pending."
     },
     {
       "step": 6,
