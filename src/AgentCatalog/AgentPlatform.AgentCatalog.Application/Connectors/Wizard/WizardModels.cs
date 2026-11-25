@@ -183,10 +183,16 @@ public sealed record CredentialLine(string? Scope, string? Host, string HostStat
 /// <param name="RevisionRowVersion">The Draft revision's token (the If-Match of the approval).</param>
 /// <param name="SubmitterName">The submitter's display name.</param>
 /// <param name="ContributorNames">The same people as <paramref name="Contributors"/>, in the same order, with display names.</param>
+/// <param name="AwaitingDiscovery">
+/// True when a Pending SQL Server submission still carries the discovery placeholder (no table or view chosen yet). Such a submission exists only so the Draft's login can be
+/// used for Test and Discover (build-destination-simplification, D1); approval refuses it (DISCOVERY_REQUIRED), so the Console shows "waiting for Discover" and never asks a
+/// second person to approve it. Choosing tables saves a new Draft and supersedes the submission.
+/// </param>
+/// <param name="ReadyForApproval">True only when a second person can approve now: the submission is Pending, unchanged since submitted, and not <paramref name="AwaitingDiscovery"/>.</param>
 public sealed record SubmissionView(
     SubmissionRecord Submission, bool ChangedSinceSubmitted, DefinitionDiff Definition, IReadOnlyList<RevisionChange> Revision, CredentialLine Credential,
     IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion,
-    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null);
+    string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null, bool AwaitingDiscovery = false, bool ReadyForApproval = false);
 
 /// <summary>What the approver sends back: the two hashes of what they were shown.</summary>
 /// <param name="ManifestSha256">The manifest hash.</param>

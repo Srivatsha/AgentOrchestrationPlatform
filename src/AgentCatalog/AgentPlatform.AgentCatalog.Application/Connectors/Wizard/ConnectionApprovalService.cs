@@ -335,7 +335,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
                 problems.AddRange(_relationalChecker.CheckRecord(bundle.RelationalDetails));
             }
 
-            if (forApproval && manifestVersion.ManifestJson.Contains("\"" + SqlServerConnectionTypeRegistration.PendingDiscoveryKey + "\"", StringComparison.Ordinal))
+            if (forApproval && CarriesDiscoveryPlaceholder(bundle))
             {
                 problems.Add(new ValidationDetail("DISCOVERY_REQUIRED", "$.operations", "Choose at least one table or view in Discover before this connection can be approved."));
             }
@@ -361,19 +361,35 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// 2. The generated definition: the whole manifest when there is no Published version, else per-operation added, removed, changed or unchanged with their methods.
     /// 3. The revision diff against the Active revision (every field when there is none).
     /// 4. The credential line from the destination binding rule, for what an Active revision would do after approval.
+    /// 5. AwaitingDiscovery when the manifest in force still carries the discovery placeholder (the same test approval applies, so the flag and DISCOVERY_REQUIRED agree);
+    ///    ReadyForApproval only when Pending, unchanged and not awaiting Discover.
     /// </remarks>
     private async Task<SubmissionView> BuildViewAsync(Guid tenantId, SubmissionBundle bundle, CancellationToken cancellationToken)
     {
         var submission = bundle.Submission!;
         var current = HashesOf(bundle);
+        var pending = string.Equals(submission.Status, "Pending", StringComparison.Ordinal);
         var changed = string.Equals(submission.Status, "Superseded", StringComparison.Ordinal)
-            || (string.Equals(submission.Status, "Pending", StringComparison.Ordinal)
-                && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
+            || (pending && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
+        var awaitingDiscovery = pending && CarriesDiscoveryPlaceholder(bundle);
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
         return new SubmissionView(
             submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails),
             await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken, bundle.MailboxDetails).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
-            NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList());
+            NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList(),
+            AwaitingDiscovery: awaitingDiscovery, ReadyForApproval: pending && !changed && !awaitingDiscovery);
+    }
+
+    /// <summary>
+    /// True when the bundle is a relational connection whose manifest in force (Draft, else Published) still carries the discovery placeholder: no table or view chosen yet.
+    /// The one test both the read model's AwaitingDiscovery flag and approval's DISCOVERY_REQUIRED rule use.
+    /// </summary>
+    private static bool CarriesDiscoveryPlaceholder(SubmissionBundle bundle)
+    {
+        var version = bundle.DraftVersion ?? bundle.PublishedVersion;
+        return version is not null
+            && string.Equals(version.Engine, "Relational", StringComparison.Ordinal)
+            && version.ManifestJson.Contains("\"" + SqlServerConnectionTypeRegistration.PendingDiscoveryKey + "\"", StringComparison.Ordinal);
     }
 
     /// <summary>The display name of a person in a bundle, or "Unknown user" when the person is not a member of the tenant.</summary>

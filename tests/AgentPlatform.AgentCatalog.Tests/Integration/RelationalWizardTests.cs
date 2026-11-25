@@ -286,7 +286,9 @@ public sealed class RelationalWizardTests
         var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
         var placeholder = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var placeholderView = await checker.Approvals.GetAsync(placeholder.SubmissionId, default);
-        var invalid = await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
+        Assert.True(placeholderView.AwaitingDiscovery); // the read model never offers the placeholder for approval
+        Assert.False(placeholderView.ReadyForApproval);
+        var invalid =await Assert.ThrowsAsync<AgentCatalogValidationException>(() =>
             checker.Approvals.ApproveAsync(placeholder.SubmissionId, placeholderView.RevisionRowVersion, new ApprovalEcho(placeholderView.ManifestSha256, placeholderView.RevisionSha256), default));
         Assert.Contains(invalid.Details!, d => d.Code == "DISCOVERY_REQUIRED");
         Assert.Equal("Draft", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
@@ -310,6 +312,9 @@ public sealed class RelationalWizardTests
         Assert.Equal("databaseLogin", document.RootElement.GetProperty("auth").GetProperty("type").GetString());
         var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
         var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
+        Assert.Equal((false, true), (view.AwaitingDiscovery, view.ReadyForApproval)); // tables chosen: a second person may approve
+        Assert.Equal("Superseded", (await checker.Approvals.GetAsync(placeholder.SubmissionId, default)).Submission.Status);
+        Assert.False((await checker.Approvals.GetAsync(placeholder.SubmissionId, default)).AwaitingDiscovery); // only a Pending placeholder is flagged
         await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
         Assert.Equal("Active", await TextAsync("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", resaved.RevisionId)));
         Assert.Equal("Published", await TextAsync("SELECT Status FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V;", ("@V", resaved.DefinitionVersionId)));
