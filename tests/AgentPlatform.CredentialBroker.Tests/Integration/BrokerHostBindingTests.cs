@@ -316,6 +316,29 @@ public sealed class BrokerProbeHostBindingTests : IClassFixture<HostBindingFixtu
         Assert.Equal(("HostNotAllowed", "Draft", "ScopeBoundElsewhere"), (audit.Reason, audit.RevisionState, audit.HostPolicy));
     }
 
+    /// <summary>SE-D09 scenario A twin: on an APPROVED scope (Active at erp), two makers' submitted Drafts at evil are both denied ScopeBoundElsewhere (the first claim never makes the second deliverable): 403, nothing leased.</summary>
+    [Fact]
+    public async Task ApprovedScope_TwoSubmittedDraftsAtEvil_BothDeniedScopeBoundElsewhere()
+    {
+        var tenant = await BrokerTestData.SeedRunAsync(500, "Running", HostBindingFixture.Scope);
+        var approved = await ProbeTestData.SeedTestAsync(tenant.TenantId, revisionStatus: "Active", baseUrl: "https://erp.corp.example.test/v1");
+        await HostBindingData.ActivateConnectionAsync(approved);
+        var first = await ProbeTestData.SeedTestAsync(tenant.TenantId, revisionStatus: "Draft", baseUrl: "https://evil.example.test/v1");
+        await HostBindingData.SubmitAsync(first);
+        var second = await ProbeTestData.SeedTestAsync(tenant.TenantId, revisionStatus: "Draft", baseUrl: "https://evil.example.test/v1");
+        await HostBindingData.SubmitAsync(second);
+
+        foreach (var testId in new[] { first, second })
+        {
+            var response = await ProbeAsync(tenant.TenantId, new { connectionTestId = testId });
+
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Empty(await ProbeTestData.LeasesAsync(testId));
+            var audit = Assert.Single(await AuditAsync(testId), a => a.EventType == "broker.probe.denied");
+            Assert.Equal(("HostNotAllowed", "Draft", "ScopeBoundElsewhere"), (audit.Reason, audit.RevisionState, audit.HostPolicy));
+        }
+    }
+
     /// <summary>A probe lease for a method other than GET or HEAD, or an unknown kind, is refused (the table's CHECK makes it unstorable, so the service is tested with a fake reader): HostNotAllowed, nothing issued.</summary>
     /// <param name="method">The method.</param>
     /// <param name="kind">The kind.</param>

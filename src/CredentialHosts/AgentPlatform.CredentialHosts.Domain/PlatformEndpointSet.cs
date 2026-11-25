@@ -74,16 +74,20 @@ public sealed class PlatformEndpointSet
     /// <param name="port">The destination port.</param>
     /// <returns>True when matched.</returns>
     /// <remarks>
-    /// Steps: canonicalise the address; it matches a snapshot entry with the same address and the same port (or an entry with no port); a loopback address also matches any loopback-spelled
-    /// endpoint on that port (as the name rule does).
+    /// Steps:
+    /// 1. Build the candidates: the canonical address itself plus every IPv4 address an IPv6 form may carry (FixedDestinationProtections.UnwrapAll: NAT64, local-use NAT64 layouts,
+    ///    IPv4-compatible, 6to4), so <c>[64:ff9b::a00:5]:5000</c> matches a platform endpoint at 10.0.0.5:5000 (SE-D11).
+    /// 2. Any candidate matching a snapshot entry with the same address and the same port (or an entry with no port) matches.
+    /// 3. A loopback address (judged on the unwrapped forms too) also matches any loopback-spelled endpoint on that port (as the name rule does).
     /// </remarks>
     public bool IsPlatformAddress(IPAddress address, int port)
     {
         ArgumentNullException.ThrowIfNull(address);
         var candidate = Canonical(address);
+        var candidates = FixedDestinationProtections.UnwrapAll(candidate).Select(Canonical).Prepend(candidate).Distinct().ToArray();
         foreach (var (known, knownPort) in _addresses)
         {
-            if ((knownPort is null || knownPort == port) && known.Equals(candidate))
+            if ((knownPort is null || knownPort == port) && candidates.Any(known.Equals))
             {
                 return true;
             }

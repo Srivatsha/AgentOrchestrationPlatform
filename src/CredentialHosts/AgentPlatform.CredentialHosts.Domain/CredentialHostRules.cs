@@ -11,17 +11,21 @@
 //   7. destination is not the revision's own (name and port)     -> Refuse / DestinationMismatch
 //   8. ACTIVE revision                                           -> Allow (approved by a second person: its own destination only)
 //   9. DRAFT revision (D1): no open submission                   -> Refuse / NotSubmitted
-//                           the scope's BOUND destinations (below) are not empty and the Draft's destination is none of them
-//                                                               -> Refuse / ScopeBoundElsewhere
-//                           otherwise                            -> Allow (a fresh scope can be tested after submission, before its first approval)
-// The scope's bound destinations (SE-D01 and SE-D02, Security Architect ruling 2026-11-25) are, for the tenant and the same (target type, scope):
-//   * the destination of EVERY revision that was ever activated by a second person (Status Active or Superseded), on ANY connection, archived or not: archiving a connection,
-//     or superseding its revision, never frees a destination a second person approved for the scope, and never lets a Draft move the credential to a new one;
-//   * the destination of every OTHER Draft revision whose open (Pending) submission was made no later than the Draft's own ("first claim wins until approval": a second maker
-//     cannot test the scope's credential at a different destination while an earlier claim is open; withdrawn, superseded or discarded claims do not count).
-// A Draft is delivered only at one of those destinations (a destination a second person already approved for the scope, or the open first claim), or on a fresh scope.
-// An unnormalisable bound destination never matches (fail closed). Residual (owner decision pending, threat model section 14 R-D5): before a scope's first approval, the FIRST
-// maker to submit a Draft on it can test its credential at that Draft's own destination.
+//      9a. the scope was EVER approved (some revision on the pair is Active or Superseded, any connection, archived included):
+//                           the Draft's destination is a CURRENT approved destination (Approved)   -> Allow
+//                           otherwise (open claims are ignored entirely)                           -> Refuse / ScopeBoundElsewhere
+//      9b. fresh scope (never approved): take the EARLIEST submission time among all Pending submissions on the pair, the Draft's own included:
+//                           every Pending submission at that earliest time names the Draft's destination -> Allow
+//                           otherwise                                                               -> Refuse / ScopeBoundElsewhere
+// Two separate sets, never merged (SE-D09/SE-D10, Security Architect ruling 2026-11-25, revision cycle 2), for the tenant and the same (target type, scope):
+//   * Approved: the destination of each connection's CURRENT Active revision, archived connections included (archiving never frees a destination a second person approved).
+//     Superseded revisions are NOT matchable: a retired destination (a decommissioned or compromised server) never comes back without a second person (SE-D10).
+//   * Claims: other revisions' Pending submissions with their submission times. They count ONLY before the scope's first approval, and only the earliest ones: a later claim
+//     is delivered only at the destination the earliest claimant chose (it widens nothing); a later claim elsewhere is refused, and a refused claim never makes another
+//     claim deliverable (SE-D09: no chain of claims). A tie at the earliest time with different destinations refuses every claimant. Withdrawn, superseded or discarded
+//     claims never count.
+// An unnormalisable destination in either set never matches (fail closed). Residual (owner decision pending, threat model section 14 R-D5, SE-D02): before a scope's first
+// approval, the maker of the earliest submitted Draft can test its credential at that Draft's own destination.
 // The fixed protections (metadata and link-local, loopback outside Development, the platform's own endpoints) are NOT part of this rule: every engine applies
 // FixedDestinationProtections itself, at the socket, because it is the engine that knows the resolved address.
 
@@ -67,7 +71,11 @@ public static class CredentialHostRules
     /// <param name="query">The question.</param>
     /// <param name="binding">What the server read about the query's revision; null when the revision is unknown to the tenant.</param>
     /// <returns>The decision.</returns>
-    /// <remarks>Steps: see the file header, rows 1 to 9, in order.</remarks>
+    /// <remarks>
+    /// Steps: see the file header, rows 1 to 9, in order. For a submitted Draft:
+    /// 1. Ever-approved scope: allow only at a current approved destination; claims are ignored.
+    /// 2. Fresh scope: find the earliest Pending submission time (own included); allow only when every claim at that time (the Draft's own counts as matching) names the Draft's destination.
+    /// </remarks>
     public static CredentialHostDecision Decide(CredentialHostQuery query, RevisionBinding? binding)
     {
         if (query.Host is null)
@@ -122,12 +130,24 @@ public static class CredentialHostRules
             return CredentialHostDecision.Refuse(CredentialHostRefusal.NotSubmitted);
         }
 
-        if (binding.BoundDestinations.Count == 0)
+        var destination = binding.Destination;
+        if (binding.ScopeEverApproved)
         {
-            return CredentialHostDecision.Allowed;
+            return binding.Approved.Any(approved => destination.SameDestination(approved))
+                ? CredentialHostDecision.Allowed
+                : CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeBoundElsewhere);
         }
 
-        return binding.BoundDestinations.Any(bound => binding.Destination.SameDestination(bound))
+        var earliest = binding.OpenSubmittedAt!.Value;
+        foreach (var claim in binding.Claims)
+        {
+            if (claim.SubmittedAt < earliest)
+            {
+                earliest = claim.SubmittedAt;
+            }
+        }
+
+        return binding.Claims.Where(claim => claim.SubmittedAt == earliest).All(claim => destination.SameDestination(claim.Destination))
             ? CredentialHostDecision.Allowed
             : CredentialHostDecision.Refuse(CredentialHostRefusal.ScopeBoundElsewhere);
     }

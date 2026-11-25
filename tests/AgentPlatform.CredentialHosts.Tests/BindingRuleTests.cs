@@ -1,7 +1,7 @@
 // File: BindingRuleTests.cs
 // The pure binding rule (owner decision 2026-11-20; Security Architect decisions D1 and D2) and the fail-closed policy over a fake reader: an Active revision gets the credential for its own
-// destination only; a Draft only after submission, only for its own destination and only when that destination is one of the scope's bound destinations (or there are none);
-// every refusal has a stable code.
+// destination only; a Draft only after submission, only for its own destination, and only at a current approved destination of an ever-approved scope (claims ignored) or, on a
+// fresh scope, at the earliest open claim's destination (SE-D09/SE-D10); every refusal has a stable code.
 // A read failure is an Unavailable refusal, never an allow. The real SQL implementation is proven in RealBindingPolicyTests.
 
 using AgentPlatform.CredentialHosts.Application;
@@ -22,8 +22,15 @@ public sealed class BindingRuleTests
     private static CredentialHostQuery Query(CredentialHost host, CredentialRevisionState state = CredentialRevisionState.Active, Guid? revision = null, string scope = "orders-read", string type = "HttpApi") =>
         new(Tenant, type, scope, host, state, CredentialHostPurpose.RunCall, revision ?? Revision);
 
-    private static RevisionBinding Binding(string status, CredentialHost? destination, bool submitted = false, params CredentialHost?[] others) =>
-        new(status, "HttpApi", "orders-read", destination, submitted, others);
+    private static readonly DateTime T0 = new(2026, 11, 25, 8, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>A binding whose scope was ever approved exactly when <paramref name="approved"/> is not empty; no claims.</summary>
+    private static RevisionBinding Binding(string status, CredentialHost? destination, bool submitted = false, params CredentialHost?[] approved) =>
+        new(status, "HttpApi", "orders-read", destination, submitted ? T0 : null, approved.Length > 0, approved, Array.Empty<ScopeClaim>());
+
+    /// <summary>A submitted Draft on a scope with the given approval facts and claims.</summary>
+    private static RevisionBinding Draft(CredentialHost destination, DateTime submittedAt, bool everApproved, CredentialHost?[] approved, params ScopeClaim[] claims) =>
+        new("Draft", "HttpApi", "orders-read", destination, submittedAt, everApproved, approved, claims);
 
     /// <summary>An Active revision delivers to its own destination (name and port) and nowhere else.</summary>
     [Fact]
@@ -65,16 +72,45 @@ public sealed class BindingRuleTests
         Assert.True(CredentialHostRules.Decide(Query(active, CredentialRevisionState.Draft), Binding("Draft", active, true, active)).MayDeliver);
     }
 
-    /// <summary>SE-D01: a Draft is delivered at ANY one of the scope's bound destinations and refused at a destination that is none of them; an unnormalisable bound destination never matches.</summary>
+    /// <summary>SE-D01: a Draft is delivered at ANY one of the scope's current approved destinations (one per connection) and refused at a destination that is none of them; an unnormalisable approved destination never matches.</summary>
     [Fact]
-    public void Draft_BoundDestinations_AreAMembershipTest()
+    public void Draft_ApprovedDestinations_AreAMembershipTest()
     {
-        var current = Host("current.example.com");
-        var old = Host("old.example.com");
+        var one = Host("one.example.com");
+        var two = Host("two.example.com");
         var never = Host("never.example.com");
-        Assert.True(CredentialHostRules.Decide(Query(old, CredentialRevisionState.Draft), Binding("Draft", old, true, current, old)).MayDeliver);
-        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(never, CredentialRevisionState.Draft), Binding("Draft", never, true, current, old)).Refusal);
+        Assert.True(CredentialHostRules.Decide(Query(two, CredentialRevisionState.Draft), Binding("Draft", two, true, one, two)).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(never, CredentialRevisionState.Draft), Binding("Draft", never, true, one, two)).Refusal);
         Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(never, CredentialRevisionState.Draft), Binding("Draft", never, true, (CredentialHost?)null)).Refusal);
+    }
+
+    /// <summary>SE-D09/SE-D10: on an ever-approved scope claims are ignored entirely (a claim at the Draft's destination never makes it deliverable), and with no current approved destination (only Superseded ones) every Draft is refused.</summary>
+    [Fact]
+    public void Draft_EverApprovedScope_IgnoresClaims()
+    {
+        var erp = Host("erp.example.com");
+        var evil = Host("evil.example.com");
+        var claimAtEvil = new ScopeClaim(evil, T0.AddMinutes(-1));
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere,
+            CredentialHostRules.Decide(Query(evil, CredentialRevisionState.Draft), Draft(evil, T0, true, new CredentialHost?[] { erp }, claimAtEvil)).Refusal);
+        Assert.True(CredentialHostRules.Decide(Query(erp, CredentialRevisionState.Draft), Draft(erp, T0, true, new CredentialHost?[] { erp }, claimAtEvil)).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere,
+            CredentialHostRules.Decide(Query(erp, CredentialRevisionState.Draft), Draft(erp, T0, true, Array.Empty<CredentialHost?>())).Refusal);
+    }
+
+    /// <summary>SE-D09 on a fresh scope: only the earliest claim counts; a later claim is delivered only at the earliest claim's destination; a tie at the earliest time with different destinations refuses both; an unnormalisable earliest claim refuses.</summary>
+    [Fact]
+    public void Draft_FreshScope_EarliestClaimDecides()
+    {
+        var a = Host("a.example.com");
+        var b = Host("b.example.com");
+        var none = Array.Empty<CredentialHost?>();
+        Assert.True(CredentialHostRules.Decide(Query(a, CredentialRevisionState.Draft), Draft(a, T0, false, none, new ScopeClaim(b, T0.AddMinutes(1)))).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere,
+            CredentialHostRules.Decide(Query(b, CredentialRevisionState.Draft), Draft(b, T0, false, none, new ScopeClaim(a, T0.AddMinutes(-2)), new ScopeClaim(b, T0.AddMinutes(-1)))).Refusal);
+        Assert.True(CredentialHostRules.Decide(Query(a, CredentialRevisionState.Draft), Draft(a, T0, false, none, new ScopeClaim(a, T0.AddMinutes(-2)), new ScopeClaim(b, T0.AddMinutes(-1)))).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(a, CredentialRevisionState.Draft), Draft(a, T0, false, none, new ScopeClaim(b, T0))).Refusal);
+        Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, CredentialHostRules.Decide(Query(a, CredentialRevisionState.Draft), Draft(a, T0, false, none, new ScopeClaim(null, T0.AddMinutes(-1)))).Refusal);
     }
 
     /// <summary>A Draft is delivered only for its own destination even when submitted.</summary>

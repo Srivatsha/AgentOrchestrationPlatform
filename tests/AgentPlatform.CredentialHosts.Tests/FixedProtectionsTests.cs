@@ -181,4 +181,16 @@ public sealed class FixedProtectionsTests
         Assert.True(set.IsPlatformAddress(IPAddress.Parse("10.2.2.2"), 6633));
         Assert.Equal(2, set.NamesToResolve.Count);
     }
+
+    /// <summary>SE-D11: an IPv6 form carrying a platform endpoint's IPv4 address (NAT64 64:ff9b::/96, local-use NAT64, IPv4-compatible) matches it on its port; another port or another embedded address does not.</summary>
+    [Fact]
+    public void PlatformAddresses_EmbeddedIpv4Forms()
+    {
+        var set = new PlatformEndpointSet(new[] { "10.0.0.5:5000" });
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("64:ff9b::a00:5"), 5000));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("64:ff9b:1::a00:5"), 5000));
+        Assert.True(set.IsPlatformAddress(IPAddress.Parse("::10.0.0.5"), 5000));
+        Assert.False(set.IsPlatformAddress(IPAddress.Parse("64:ff9b::a00:5"), 5001));
+        Assert.False(set.IsPlatformAddress(IPAddress.Parse("64:ff9b::a00:6"), 5000));
+    }
 }

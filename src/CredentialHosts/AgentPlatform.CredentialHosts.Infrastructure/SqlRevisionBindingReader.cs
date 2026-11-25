@@ -2,10 +2,14 @@
 // The SQL reader behind ICredentialHostPolicy (owner decision 2026-11-20; build-destination-simplification; used by the Credential Broker, the Runner and the Platform API, each with its own
 // platform connection string). Read-only, parameterised, explicit SqlDbType, no AddWithValue. Everything it returns is read from rows, never from a request:
 //   * the revision's own destination: its relational details (server and port), else its mailbox details (IMAP server and port; Graph is graph.microsoft.com:443), else its base URL;
-//   * whether the revision has a Pending submission (a later save supersedes it by trigger, so Pending means "the current content was put to a second person");
-//   * the scope's BOUND destinations (decision D1, ScopeBoundElsewhere; SE-D01 and SE-D02): the destination of every OTHER revision of the tenant on the same credential pair that
-//     was ever activated (Status Active or Superseded; the 0045 check constraint guarantees ActivatedBy/ActivatedAt for exactly those), on ANY connection, ARCHIVED INCLUDED, plus
-//     every other Draft whose Pending submission was made no later than this revision's own ("first claim wins until approval");
+//   * when the revision's Pending submission was made, if any (a later save supersedes it by trigger, so Pending means "the current content was put to a second person");
+//   * for the same credential pair (decision D1, ScopeBoundElsewhere; SE-D01, SE-D02, SE-D09, SE-D10), three facts kept SEPARATE, never merged:
+//       - whether any revision on the pair was ever approved (Status Active or Superseded; the 0045 check constraint guarantees ActivatedBy/ActivatedAt for exactly those),
+//         any connection, archived included;
+//       - Approved: the destination of each connection's CURRENT Active revision (Status Active: the 0045 unique index allows one per connection, and approval supersedes the
+//         previous one), archived connections included (archiving only stamps ArchivedAt/ArchivedBy and leaves the Active revision and ActiveRevisionId in place).
+//         Superseded destinations are not returned (SE-D10);
+//       - Claims: the destination and submission time of every OTHER Draft revision with a Pending submission;
 //   * whether any revision of the tenant references a credential pair at all (decision D2, a run lease that names no connection).
 // A stored destination that no longer normalises is returned as null (fail closed: it never equals a real destination, so it never lets a Draft through).
 // Any SQL failure propagates: the policy turns it into an Unavailable refusal.
@@ -48,10 +52,11 @@ LEFT JOIN connectors.MailboxConnectionDetails md ON md.TenantId = r.TenantId AND
     /// <remarks>
     /// Steps:
     /// 1. Select the revision of the tenant (and its non-archived connection) with its relational and mailbox details left-joined, and the time of its Pending submission (if any). None: return null.
-    /// 2. When the revision carries a credential pair, select the scope's bound destinations: every OTHER revision of the tenant for the same pair (target type and scope compared with an
-    ///    EXPLICIT case-insensitive collation, like the Broker's vault path that lower-cases both, so a case variant can never hide a binding) that is Active or Superseded (ever activated),
-    ///    on any connection whether archived or not, or that is a Draft with a Pending submission made no later than this revision's own (all of them when this revision has none).
-    /// 3. Normalise every destination with the shared normaliser; one that fails is null.
+    /// 2. When the revision carries a credential pair, one batch of three result sets for the tenant and the same pair (target type and scope compared with an EXPLICIT
+    ///    case-insensitive collation, like the Broker's vault path that lower-cases both, so a case variant can never hide a binding): (a) was any revision on the pair ever approved
+    ///    (Active or Superseded, any connection, archived included); (b) Approved: each connection's current Active revision (Status Active, archived connections included);
+    ///    (c) Claims: every OTHER Draft with a Pending submission, with its earliest Pending submission time.
+    /// 3. Normalise every destination with the shared normaliser; one that fails is null (never matches).
     /// </remarks>
     public async Task<RevisionBinding?> ReadAsync(Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
     {
@@ -82,39 +87,61 @@ WHERE r.TenantId = @TenantId AND r.RevisionId = @RevisionId AND c.ArchivedAt IS 
             submittedAt = reader.IsDBNull(9) ? null : reader.GetDateTime(9);
         }
 
-        var others = new List<CredentialHost?>();
+        var everApproved = false;
+        var approved = new List<CredentialHost?>();
+        var claims = new List<ScopeClaim>();
         if (own.TargetType is not null && own.ScopeName is not null)
         {
             await using var command = connection.CreateCommand();
             command.CommandText = @"
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM connectors.ConnectionRevisions r
+    WHERE r.TenantId = @TenantId AND r.Status IN (N'Active', N'Superseded')
+      AND r.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND r.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName) THEN 1 ELSE 0 END;
+
 SELECT" + DestinationColumns + @"
 FROM connectors.ConnectionRevisions r" + DestinationJoins + @"
-WHERE r.TenantId = @TenantId AND r.RevisionId <> @RevisionId
+WHERE r.TenantId = @TenantId AND r.Status = N'Active'
+  AND r.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND r.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName;
+
+SELECT" + DestinationColumns + @",
+       (SELECT MIN(s.SubmittedAt) FROM connectors.ConnectionSubmissions s
+        WHERE s.TenantId = r.TenantId AND s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending') AS ClaimSubmittedAt
+FROM connectors.ConnectionRevisions r" + DestinationJoins + @"
+WHERE r.TenantId = @TenantId AND r.RevisionId <> @RevisionId AND r.Status = N'Draft'
   AND r.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND r.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName
-  AND (r.Status IN (N'Active', N'Superseded')
-       OR (r.Status = N'Draft' AND EXISTS (
-            SELECT 1 FROM connectors.ConnectionSubmissions s
-            WHERE s.TenantId = r.TenantId AND s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending'
-              AND (@OwnSubmittedAt IS NULL OR s.SubmittedAt <= @OwnSubmittedAt))));";
+  AND EXISTS (SELECT 1 FROM connectors.ConnectionSubmissions s
+              WHERE s.TenantId = r.TenantId AND s.ConnectionId = r.ConnectionId AND s.RevisionId = r.RevisionId AND s.Status = N'Pending');";
             command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
             command.Parameters.Add(new SqlParameter("@RevisionId", SqlDbType.UniqueIdentifier) { Value = revisionId });
             command.Parameters.Add(new SqlParameter("@TargetType", SqlDbType.NVarChar, 50) { Value = own.TargetType });
             command.Parameters.Add(new SqlParameter("@ScopeName", SqlDbType.NVarChar, 100) { Value = own.ScopeName });
-            command.Parameters.Add(new SqlParameter("@OwnSubmittedAt", SqlDbType.DateTime2) { Value = (object?)submittedAt ?? DBNull.Value });
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                everApproved = reader.GetInt32(0) == 1;
+            }
+
+            await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                others.Add(Normalise(ReadRow(reader, 0)));
+                approved.Add(Normalise(ReadRow(reader, 0)));
+            }
+
+            await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                claims.Add(new ScopeClaim(Normalise(ReadRow(reader, 0)), reader.GetDateTime(8)));
             }
         }
 
         var destination = Normalise(own);
-        if (destination is null || others.Any(o => o is null))
+        if (destination is null || approved.Any(a => a is null) || claims.Any(c => c.Destination is null))
         {
             _logger.LogError("A stored connection destination does not normalise; it is treated as a mismatch (fail closed).");
         }
 
-        return new RevisionBinding(status, own.TargetType, own.ScopeName, destination, submittedAt is not null, others);
+        return new RevisionBinding(status, own.TargetType, own.ScopeName, destination, submittedAt, everApproved, approved, claims);
     }
 
     /// <inheritdoc/>

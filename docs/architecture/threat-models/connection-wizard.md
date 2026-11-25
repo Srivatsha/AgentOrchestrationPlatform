@@ -1019,20 +1019,22 @@ to enforced on this product"; "I cannot test this".
 protected, a credential reaching a host nobody approved, is kept by binding: **a credential is delivered only to the destination of the connection revision a second person approved.**
 Changing a connection's destination makes a new revision that needs approval again.
 
-**The binding rule** (`CredentialHostRules.Decide`, pure; `SqlRevisionBindingReader` reads the revision row, its relational or mailbox details, its open submission and the tenant's Active
-revisions of the same scope; no cache; any read failure refuses):
+**The binding rule** (`CredentialHostRules.Decide`, pure; `SqlRevisionBindingReader` reads the revision row, its relational or mailbox details, its open submission time, and for the same
+scope whether it was ever approved, its current Active destinations and other revisions' open claims; no cache; any read failure refuses):
 1. The destination must be the revision's own (relational or mailbox server and port, or the base URL's host and port), normalised by `CredentialHostNormalizer`; the target type and scope must
    be the revision's own pair; an unknown, archived, Superseded or Discarded revision refuses.
 2. An **Active** revision is delivered its credential for its own destination.
-3. A **Draft** (D1) is delivered its credential only while it has an open (Pending) submission (any save supersedes it), only for its own destination, and only when that destination is one
-   of the scope's **bound destinations**, or the scope has none (`ScopeBoundElsewhere` otherwise). A SQL Server Draft may be submitted before a table is chosen, so its login can serve Test and
-   Discover; its approval still requires a chosen table.
-   **Bound destinations (Security Architect ruling, revision cycle 1, SE-D01 and SE-D02):** for the tenant and the same (target type, scope), the destination of EVERY revision that was ever
-   activated by a second person (Status Active or Superseded; the 0045 check constraint guarantees ActivatedBy and ActivatedAt for exactly those), on ANY connection, archived or not; plus the
-   destination of every OTHER Draft whose open (Pending) submission was made no later than this Draft's own ("first claim wins until approval"). Archiving a connection or superseding its
-   revision never frees a destination a second person approved, and never lets a Draft move the credential to a new one; withdrawn, superseded or discarded claims do not count. A Draft at a
-   destination that was approved once (a Superseded revision's) is delivered; a Draft at a destination nobody ever approved for the scope is refused. An unnormalisable bound destination never
-   matches (fail closed).
+3. A **Draft** (D1) is delivered its credential only while it has an open (Pending) submission (any save supersedes it), only for its own destination, and then by the scope rule below
+   (`ScopeBoundElsewhere` otherwise). A SQL Server Draft may be submitted before a table is chosen, so its login can serve Test and Discover; its approval still requires a chosen table.
+   **Scope rule (Security Architect ruling, revision cycle 2, SE-D09 and SE-D10; replaces cycle 1's merged "bound destinations"):** the reader returns two SEPARATE sets for the tenant and the
+   same (target type, scope), never merged: **Approved**, the destination of each connection's CURRENT Active revision, archived connections included (archiving only stamps ArchivedAt and
+   leaves the Active revision in place); and **Claims**, the destinations and submission times of OTHER revisions' Pending submissions.
+   - If any revision on the pair was EVER approved (Active or Superseded, any connection, archived included), the Draft is delivered only when its destination is in Approved. Claims are
+     ignored entirely. A Superseded revision's destination is NOT matchable: a retired destination (a decommissioned or compromised server) never comes back without a second person.
+   - Otherwise (a fresh scope), take the earliest submission time among all Pending submissions on the pair, the Draft's own included. The Draft is delivered only when every Pending submission
+     at that earliest time names the Draft's destination: the earliest claimant is delivered; a later claim at the SAME destination widens nothing and is delivered; a later claim elsewhere is
+     refused; a tie at the earliest time with different destinations refuses every claimant. A refused claim never makes another claim deliverable.
+   Withdrawn, superseded or discarded claims never count. An unnormalisable destination in either set never matches (fail closed).
 4. A run lease that names no connection (D2) is refused for Relational, mailbox and browser secure text, and for any scope a connection revision of the tenant references; a plain Credential
    asset scope no connection uses keeps the pre-existing behaviour.
 5. The Runner keeps asserting the socket's actual destination before sending (`CredentialBoundHost`, `BoundServer`, `LOGIN_HOST_MISMATCH`), every page re-decided; no cross-host redirect.
@@ -1056,15 +1058,22 @@ registered for old records.
   addresses is allowed by design and is the enterprise network's job to restrict.
 - R-D3: the browser can navigate to private and intranet addresses (only the fixed protections apply); secure text is still typed only on the connection's approved start origin (D4).
 - R-D4: a compromised Runner can request a lease for any same-tenant connection that uses the scope; the Broker issues it only for that connection's approved destination (CC-F15 class, was R-W3).
-- R-D5 (rewritten in revision cycle 1, SE-D01 and SE-D02): a submitted, unapproved Draft can use its credential for Test and Discover only at a destination that a second person already
-  approved for the scope (an Active or Superseded revision's, on any connection, archived included) or, while the scope has no approved destination, at the destination of the FIRST open claim
-  (the earliest Pending submission on the scope). Archiving the Active connection no longer frees the scope (SE-D01: a maker with only `connectors.manage` could archive it, point a new Draft at
-  their own host, submit and test, and the secret reached them; that path is closed and tested in `RealBindingPolicyTests.Draft_AfterActiveConnectionArchived_ScopeBoundElsewhere` and
-  `BrokerProbeHostBindingTests.ArchivedActiveConnection_SubmittedDraftElsewhere_DeniedScopeBoundElsewhere`). A later claim at another destination is refused until the first claim is withdrawn
-  or decided. The submission is visible to approvers and audited, and the Draft cannot run workflows.
-- **Remaining exposure, owner decision pending (SE-D02):** before a scope's FIRST submission or approval, the first maker to submit a Draft on it can test the scope's credential at that
-  Draft's own destination (their own host), without a second person. The exposure needs `connectors.manage` and a vault secret already stored under a scope no connection has used; it is
-  audited (`broker.probe.granted` with revisionState Draft and hostPolicy Bound) and visible to approvers. Closing it means refusing every credential to a Draft until its first approval (a
-  scope could then never be tested before approval), or requiring the scope's secret to be stored after the first approval. The owner decides; until then the "first claim wins" rule stands.
-- **Follow-ups deferred by the Security Architect (revision cycle 1):** SE-D07 (supersede triggers on the details tables) and revoking writes on migration 0053's deprecated tables. Both are
-  recorded in `docs/platform-status.md`.
+- R-D5 (rewritten in revision cycle 2, SE-D01, SE-D02, SE-D09 and SE-D10): a submitted, unapproved Draft can use its credential for Test and Discover only at a CURRENT approved destination of
+  the scope (a connection's Active revision, archived connections included) once the scope was ever approved, or, before its first approval, at the destination of the earliest open claim.
+  Archiving the Active connection does not free the scope (SE-D01; `RealBindingPolicyTests.Draft_AfterActiveConnectionArchived_ScopeBoundElsewhere`,
+  `RealBindingPolicyTests.ArchivedConnection_LastActiveDestination_StillMatchesAndBinds`, `BrokerProbeHostBindingTests.ArchivedActiveConnection_SubmittedDraftElsewhere_DeniedScopeBoundElsewhere`).
+  **SE-D09 closed:** cycle 1 merged earlier Pending claims into the matchable set, so on an approved scope a second Draft at evil was delivered because a first, refused Draft at evil was an
+  earlier claim, and on a fresh scope claim a, claim b (refused), claim b again was delivered. Claims are now ignored once a scope was approved, and on a fresh scope only the earliest claim's
+  destination counts (`RealBindingPolicyTests.ApprovedScope_TwoDraftsAtEvil_BothRefused`, `FreshScope_ThirdClaimAtRefusedSecondsDestination_Refused`,
+  `FreshScope_TieAtEarliestTime_DifferentDestinations_BothRefused`; `BrokerProbeHostBindingTests.ApprovedScope_TwoSubmittedDraftsAtEvil_BothDeniedScopeBoundElsewhere`).
+  **SE-D10 closed:** only current approved destinations match; a Superseded revision's destination is refused (`RealBindingPolicyTests.Draft_AtSupersededDestination_Refused_AtCurrentActiveAllowed`).
+  The submission is visible to approvers and audited, and the Draft cannot run workflows.
+- **Remaining exposure, owner decision pending (SE-D02):** before a scope's FIRST approval, the maker of the earliest submitted Draft on it can test the scope's credential at that Draft's own
+  destination (their own host), without a second person. The exposure needs `connectors.manage` and a vault secret already stored under a scope no connection has had approved; it is audited
+  (`broker.probe.granted` with revisionState Draft and hostPolicy Bound) and visible to approvers. Closing it means refusing every credential to a Draft until its first approval (a scope could
+  then never be tested before approval), or requiring the scope's secret to be stored after the first approval. The owner decides; until then the earliest-claim rule stands.
+- **Follow-ups deferred by the Security Architect (revision cycles 1 and 2):** SE-D07 (supersede triggers on the details tables), revoking writes on migration 0053's deprecated tables, and a
+  first-refresh signal for `PlatformEndpointAddressRefresher` (an engine connecting before the first resolution completes sees only the literal endpoints). All are recorded in
+  `docs/platform-status.md`.
+- SE-D11 closed (revision cycle 2): `PlatformEndpointSet.IsPlatformAddress` compares every IPv4 candidate an IPv6 form may carry (`FixedDestinationProtections.UnwrapAll`: NAT64, local-use
+  NAT64, IPv4-compatible, 6to4), so `[64:ff9b::a00:5]:5000` matches a platform endpoint at 10.0.0.5:5000 (`FixedProtectionsTests.PlatformAddresses_EmbeddedIpv4Forms`).

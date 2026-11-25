@@ -92,6 +92,16 @@ internal static class BindingFixture
             "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy, SubmittedAt) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U, DATEADD(SECOND, -@Ago, SYSUTCDATETIME()));",
             ("@T", t.TenantId), ("@C", connectionId), ("@R", revisionId), ("@U", t.Maker), ("@Ago", secondsAgo));
 
+    /// <summary>Puts a Draft revision to a second person at an exact submission time (for tie tests).</summary>
+    /// <param name="t">The tenant.</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="revisionId">The Draft revision.</param>
+    /// <param name="submittedAt">The exact UTC submission time; pass a whole-second value so the parameter's DATETIME rounding cannot change it.</param>
+    public static Task SubmitAtAsync(BindingTenant t, Guid connectionId, Guid revisionId, DateTime submittedAt) =>
+        ExecAsync(
+            "INSERT INTO connectors.ConnectionSubmissions (TenantId, ConnectionId, RevisionId, ManifestSha256, RevisionSha256, SubmittedBy, SubmittedAt) VALUES (@T, @C, @R, REPLICATE('a', 64), REPLICATE('b', 64), @U, @At);",
+            ("@T", t.TenantId), ("@C", connectionId), ("@R", revisionId), ("@U", t.Maker), ("@At", submittedAt));
+
     /// <summary>Withdraws a Draft revision's Pending submission (the maker takes it back).</summary>
     /// <param name="t">The tenant.</param>
     /// <param name="revisionId">The Draft revision.</param>

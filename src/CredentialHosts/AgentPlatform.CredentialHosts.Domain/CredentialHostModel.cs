@@ -6,8 +6,8 @@
 // details, or its base URL), never from a request. This file holds the types every consumer shares:
 //   * CredentialHost                           a NORMALISED destination; built only by CredentialHostNormalizer (internal constructor), so a consumer cannot compare un-normalised text.
 //   * CredentialHostQuery / CredentialHostDecision / ICredentialHostPolicy   the question and the answer: may the credential for this revision be sent to this destination now?
-//   * RevisionBinding                          what the server read about the revision (status, own destination, open submission, the scope's bound destinations: every
-//                                              ever-activated revision of the scope on any connection, archived included, plus earlier open claims; SE-D01/SE-D02).
+//   * RevisionBinding / ScopeClaim             what the server read about the revision (status, own destination, open submission time, and two separate sets for the scope: the
+//                                              CURRENT approved destinations, archived connections included, and other revisions' open claims; SE-D01/SE-D02/SE-D09/SE-D10).
 //   * ICredentialScopeBindingReader            "is this scope used by any connection revision?", for a run lease that names no connection (design decision D2).
 // Pure data and contracts: no I/O, no references, no third-party library.
 
@@ -16,7 +16,7 @@ namespace AgentPlatform.CredentialHosts.Domain;
 /// <summary>The state of the revision (or equivalent object) whose credential is being decided.</summary>
 public enum CredentialRevisionState
 {
-    /// <summary>A Draft: not yet approved by a second person. A Draft receives a credential only after submission, only for its own destination and only when that destination is one of the scope's bound destinations, or the scope has none (D1, SE-D01, SE-D02).</summary>
+    /// <summary>A Draft: not yet approved by a second person. A Draft receives a credential only after submission, only for its own destination, and only when that destination is a current approved destination of the scope, or (before the scope's first approval) the destination of the earliest open claim (D1, SE-D01, SE-D02, SE-D09, SE-D10).</summary>
     Draft = 0,
 
     /// <summary>Active: approved by a second person. It receives the credential for its own destination only.</summary>
@@ -76,7 +76,7 @@ public enum CredentialHostRefusal
     /// <summary>The destination is not the destination of the revision the credential is leased for.</summary>
     DestinationMismatch = 4,
 
-    /// <summary>A Draft names a destination that is none of the scope's bound destinations (every destination a second person ever approved for the scope, on any connection, archived included, and any earlier open claim): an approved credential never goes to a new destination before a second person approves it.</summary>
+    /// <summary>A Draft names a destination that is not a current approved destination of the scope (once the scope was ever approved), or not the earliest open claim's destination (before its first approval): an approved credential never goes to a new or retired destination before a second person approves it.</summary>
     ScopeBoundElsewhere = 5,
 
     /// <summary>A fixed protection refused the destination (metadata or link-local address, loopback outside Development, the platform's own endpoint). Decided by the engines, carried here so the code is audited uniformly.</summary>
@@ -153,13 +153,29 @@ public sealed record CredentialHostQuery(
 /// <param name="TargetType">The revision's credential target type, or null when it carries no credential.</param>
 /// <param name="ScopeName">The revision's credential scope name, or null.</param>
 /// <param name="Destination">The revision's own normalised destination (relational server and port, mailbox server and port, or base URL), or null when it could not be normalised.</param>
-/// <param name="HasOpenSubmission">True when the revision has a Pending submission. Any later save of the revision, its details or its owned definition draft supersedes the submission (triggers of migration 0054), so a Pending submission always describes the current content.</param>
-/// <param name="BoundDestinations">
-/// The scope's bound destinations (null for an unnormalisable one), excluding the revision itself: every revision of the tenant on the same target type and scope that was ever
-/// activated (Active or Superseded, on any connection, archived included), plus every other Draft whose Pending submission is no later than this revision's own (SE-D01, SE-D02).
+/// <param name="OpenSubmittedAt">
+/// When the revision's Pending submission was made, or null when it has none. Any later save of the revision, its details or its owned definition draft supersedes the submission
+/// (triggers of migration 0054), so a Pending submission always describes the current content.
 /// </param>
+/// <param name="ScopeEverApproved">True when any revision of the tenant on the same target type and scope was ever approved by a second person (Status Active or Superseded, any connection, archived included).</param>
+/// <param name="Approved">
+/// The scope's CURRENT approved destinations (null for an unnormalisable one): the destination of each connection's Active revision on the same target type and scope, archived
+/// connections included (archiving leaves the Active revision and ActiveRevisionId in place). Superseded revisions are NOT here (SE-D10: a retired destination never comes back
+/// without a second person). Never merged with <paramref name="Claims"/>.
+/// </param>
+/// <param name="Claims">The destinations and submission times of OTHER revisions' Pending submissions on the same target type and scope (withdrawn, superseded or discarded ones never appear).</param>
 public sealed record RevisionBinding(
-    string Status, string? TargetType, string? ScopeName, CredentialHost? Destination, bool HasOpenSubmission, IReadOnlyList<CredentialHost?> BoundDestinations);
+    string Status, string? TargetType, string? ScopeName, CredentialHost? Destination, DateTime? OpenSubmittedAt, bool ScopeEverApproved,
+    IReadOnlyList<CredentialHost?> Approved, IReadOnlyList<ScopeClaim> Claims)
+{
+    /// <summary>True when the revision has a Pending submission.</summary>
+    public bool HasOpenSubmission => OpenSubmittedAt is not null;
+}
+
+/// <summary>Another revision's open (Pending) submission on the same credential pair: its destination and when it was submitted.</summary>
+/// <param name="Destination">The claimed destination, or null when it could not be normalised (never matches).</param>
+/// <param name="SubmittedAt">When the Pending submission was made (UTC).</param>
+public sealed record ScopeClaim(CredentialHost? Destination, DateTime SubmittedAt);
 
 /// <summary>The answer. Deliver the credential only when <see cref="MayDeliver"/> is true.</summary>
 /// <param name="Outcome">Allow or Refuse.</param>
