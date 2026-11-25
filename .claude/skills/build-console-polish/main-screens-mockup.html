@@ -184,7 +184,10 @@ td a { color: var(--brand); text-decoration: none; font-weight: 600; } .v { colo
 <script>
 // Screen definitions for the mockup: each nav item's main screen in the approved design.
 const S = {
-  'Workflow Studio': { studio: true },
+  'Workflow Studio': { purpose: 'Your workflows. Open one to edit it on the canvas.', actions: ['New workflow'], tabs: [], opens: 'Studio canvas',
+    filters: ['Project: All','Status: All','Search workflows'], cols: ['Workflow','Project','Live in','Draft','Last edited','Runs (7 days)'],
+    rows: [['Invoice Processing','Currency Convertor','Dev v8 · Staging v7','Draft v9','2 min ago','44'],['Supplier Portal Download','Support','Staging v2','—','3 days ago','18'],['Vendor Sync','Support','Dev v1','—','Yesterday','6']] },
+  'Studio canvas': { studio: true },
   'Agent Hub': { purpose: 'The agents, tools, connectors and node types your workflows are built from.', actions: ['New agent'], tabs: ['Agents','Templates','Tools','Connectors','Node types'],
     filters: ['Scope: All','Status: All','Search agents'], cols: ['Name','Project','Latest version','Status','Used by'],
     rows: [['Invoice Classifier','Support','v3','Published','4 workflows'],['Document Extractor','Support','Draft v2','Draft','1 workflow'],['Validator','Tenant-wide','v1','Published','2 workflows']] },
@@ -213,12 +216,13 @@ const S = {
 const chip = s => { const k = /Completed|Published|Active|Yes/.test(s) ? 'ok' : /Running/.test(s) ? 'run' : /Waiting|Draft/.test(s) ? 'wait' : /Failed|Archived/.test(s) ? 'bad' : ''; return k ? `<span class="chip ${k}">${s}</span>` : s; };
 const dashMain = document.querySelector('main').innerHTML;
 function show(name) {
-  document.querySelectorAll('nav.side a').forEach(a => a.classList.toggle('on', a.textContent.trim() === name));
+  const navName = name === 'Studio canvas' ? 'Workflow Studio' : name;
+  document.querySelectorAll('nav.side a').forEach(a => a.classList.toggle('on', a.textContent.trim() === navName));
   const main = document.querySelector('main');
   if (name === 'Dashboard') { main.innerHTML = dashMain; return; }
   const d = S[name];
   if (d.studio) {
-    main.innerHTML = `<div class="head"><div class="crumbs"><a href="#">Workflow Studio</a><span>/</span><span>Invoice Processing</span></div>
+    main.innerHTML = `<div class="head"><div class="crumbs"><a href="#" onclick="event.preventDefault();show('Workflow Studio')">Workflow Studio</a><span>/</span><span>Invoice Processing</span></div>
       <div class="titlerow"><div><h1>Invoice Processing <span class="chip wait">Draft v9</span></h1><p class="sub">Live in Dev v8 · Project Currency Convertor · saved 2 min ago</p></div>
       <div class="actions"><button class="btn ghost">Validate</button><button class="btn">Test run</button><button class="btn">Save</button><button class="btn primary">Request promotion</button></div></div>
       <div class="tabs"><a class="on" href="#">Canvas</a><a href="#">Triggers</a><a href="#">Versions</a><a href="#">Comments</a></div></div>
@@ -232,7 +236,8 @@ function show(name) {
   const filters = d.filters.map(f => /Search/.test(f) ? `<input placeholder="${f}">` : /^(From|To)$/.test(f) ? `<input placeholder="${f}: mm/dd/yyyy">` : `<select><option>${f}</option></select>`).join('');
   main.innerHTML = `<div class="head"><div class="titlerow" style="margin-top:4px"><div><h1>${name}</h1><p class="sub">${d.purpose}</p></div><div class="actions">${acts}</div></div>${tabs}</div>
     <div class="dash" style="grid-template-columns:1fr"><section class="card filters">${filters}</section>
-    <section class="card"><table><thead><tr>${d.cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${d.rows.map(r => `<tr>${r.map((c, i) => `<td>${i ? chip(c) : `<a href="#">${c}</a>`}</td>`).join('')}</tr>`).join('')}</tbody></table></section></div>`;
+    <section class="card"><table><thead><tr>${d.cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${d.rows.map(r => `<tr>${r.map((c, i) => `<td>${i ? chip(c) : `<a href="#" class="open">${c}</a>`}</td>`).join('')}</tr>`).join('')}</tbody></table></section></div>`;
+  if (d.opens) main.querySelectorAll('a.open').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(d.opens); }));
 }
 document.querySelectorAll('nav.side a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); const n = a.textContent.trim(); history.replaceState(null, '', '#' + n.toLowerCase().replace(/ /g, '-')); show(n); }));
 const start = location.hash.slice(1); const match = [...document.querySelectorAll('nav.side a')].find(a => a.textContent.trim().toLowerCase().replace(/ /g, '-') === start);
