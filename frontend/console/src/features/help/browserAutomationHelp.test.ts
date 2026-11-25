@@ -2,8 +2,8 @@
  * File: browserAutomationHelp.test.ts
  * Added 2026-11-19 (build-browser-engine). Proves the Browser automation help page is registered under Build, covers the
  * topics users need (sessions, where a page may go, secure text from a Credential asset, evidence and masking, limits, MFA and
- * CAPTCHA, the engine switch) and is linked from the connectors and Agent Hub pages; and that Web Navigator is still said to
- * be Planned on the templates page.
+ * CAPTCHA, the engine switch) and is linked from the connectors and Agent Hub pages; and that Web Navigator is listed as
+ * Available on the templates page (it was Planned until build-starter-agents phase 2).
  */
 import { describe, expect, it } from 'vitest';
 import { findGuidePage } from './guide';
@@ -34,9 +34,9 @@ describe('Browser automation help', () => {
     expect(findGuidePage('agent-hub')?.markdown).toContain('/help/browser-automation');
   });
 
-  it('keeps Web Navigator Planned on the templates page', () => {
+  it('lists Web Navigator as Available on the templates page (build-starter-agents phase 2)', () => {
     const md = findGuidePage('start-from-a-template')!.markdown;
-    expect(md).toMatch(/\| Web Navigator \|[^|]*\| Planned \|/);
-    expect(md).toMatch(/Web Navigator\*\* stays \*\*Planned\*\*/);
+    expect(md).toMatch(/\| Web Navigator \|[^|]*\| Available \|/);
+    expect(md).toContain('/help/template-web-navigator');
   });
 });

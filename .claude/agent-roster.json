@@ -3075,9 +3075,17 @@
       "name": "Backend Dev (starters 2)",
       "type": "middleware-api-agent",
       "chunk": "build-starter-agents",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-25T17:45:00.000Z"
+    },
+    {
+      "name": "UI Dev (starters 2)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-starter-agents",
       "presence": "Online",
       "status": "In Progress",
-      "startedAt": "2026-11-25T17:45:00.000Z"
+      "startedAt": "2026-11-25T18:10:00.000Z"
     }
   ]
 }

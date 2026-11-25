@@ -299,11 +299,19 @@ ADR 0002. Phase 1 is the templates, the use flow and the Console tab; example wo
   - `GET /api/v1/agent-templates` (`agents.view`): the templates with status, required and missing engines, tool names and input/output summaries.
   - `GET /api/v1/agent-templates/{id}` (`agents.view`): one template in full (instructions, schemas, limits, suggested alias, tools). 404 for an unknown id.
   - `POST /api/v1/agent-templates/{id}/use` (`agents.manage`; `tools.manage` is also needed to create the tool, without it the tool is reported as not created and the agent draft is still made): 201 with the agent id, draft version id, tool outcomes (Created, Reused, NotCreated) and next steps; 400 invalid override; 403 missing permission; 404 unknown template or unreachable project; 409 Planned template (names the missing engines).
-- **Tables and migration:** none, no migration. 
+- **Tables and migration:** none, no migration.
 - **Security:** threat note `docs/architecture/threat-models/starter-agents.md`; S1 and S2 are fixed and pending a re-check by the Security Engineer.
+- **Phase 2: Not yet merged (build-starter-agents phase 2, branch `feat/starter-agents-2`):**
+  - **Data Fetcher and Web Navigator become usable.** Data Fetcher needs the `Relational` engine and 1 to 5 approved connections; Web Navigator needs the `Browser` engine and exactly 1. Each ships its own instructions, schemas in the ADR 0002 envelope, limits and an `exampleInput`.
+  - **`POST /api/v1/agent-templates/{id}/use`** takes optional `connectionIds` and `credentialAsset` (a Credential asset NAME, never a value). The summary carries `connectionTools` (engine, min and max connections, allRead, operations, secureTextOptional; null for the four model-only templates), the detail carries `exampleInputJson`, and each tool outcome carries `connectionId`.
+  - **Tools:** exactly the minimum set per connection. Data Fetcher gets every read operation of the connection's published definition. Web Navigator gets 8 browser tools, plus two secure type-into tools (username, password) when a Credential asset is given, which carry a fixed `secureTextRef` and pass the existing store checks. An existing tool for the same connection, operation and fixed parameters is reused; otherwise a draft is created. Only Published versions are pinned to the agent draft.
+  - **Refusals happen before anything is created:** 400 CONNECTIONS_REQUIRED, TOO_MANY_CONNECTIONS, DUPLICATE_CONNECTION, CONNECTIONS_NOT_ACCEPTED, CONNECTION_ENGINE_MISMATCH, CREDENTIAL_ASSET_NOT_SUPPORTED, CREDENTIAL_ASSET_INVALID, SECURE_TEXT_ASSET_NOT_FOUND, SECURE_TEXT_SCOPE_MISMATCH, TEMPLATE_TOOL_LIMIT; 409 CONNECTION_NOT_APPROVED, CONNECTION_ARCHIVED, OPERATION_NOT_AVAILABLE; 404 unknown connection.
+  - **Console:** the Use template dialog gains a connection picker (a select when one is allowed, checkboxes up to the maximum otherwise) and, for Web Navigator, an optional Credential asset picker. The preview shows the connections needed and the example input. The new error codes have plain messages. Two help pages: Data Fetcher and Web Navigator (with demo lab examples), and Start from a template is updated.
 - **Known limits:**
-  - Data Fetcher and Web Navigator are Planned, and the engine ids Relational, Files and Browser are provisional until those engine chunks land (check the ids then).
-  - No example workflows, no "generate tools from a connection", no tenant-to-tenant or environment migration of a template copy.
+  - Phase 1 on master: Data Fetcher and Web Navigator are Planned. With phase 2 (not yet merged) they are Available while the `Relational` and `Browser` engines are registered.
+  - Files and document connections are not supported by Data Fetcher (the files engine is not built).
+  - The connection picker filters by the connection list's type key (SQL Server, Browser), not by engine, and lists connections that are not archived and have an active revision; the server makes the final approval check.
+  - No importable example workflows (they belong to build-ap-demo-lab phase 2), no tenant-to-tenant or environment migration of a template copy.
   - The classifier cannot constrain `category` to the supplied ids by schema, so a workflow must route an unknown category to review.
   - Schema `maxLength` bounds are a follow-up (they also change the AP fixtures and lab expectations).
   - The alias picker lists aliases only for tenant Admins; other users type the alias.
