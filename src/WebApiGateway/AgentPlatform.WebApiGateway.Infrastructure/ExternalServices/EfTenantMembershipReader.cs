@@ -86,21 +86,44 @@ public sealed class EfTenantMembershipReader : ITenantMembershipReader
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Select every (user, tenant) membership pair with the user's display name and email.
-    /// 2. Group per user in memory; users with no membership never appear (inner join).
+    /// 1. Trim the search text, cap it at 64 characters and escape the LIKE wildcards; blank means no search.
+    /// 2. Pick the users: members of a dev seed tenant (id prefix 11111111-1111-1111-1111-, capped at 500), plus
+    ///    (only with a search) the first 50 users whose name or email starts with the text. Everything is a bound parameter.
+    /// 3. Select every (user, tenant) pair of the picked users with the user's display name and email.
+    /// 4. Group per user in memory; users with no membership never appear (inner join).
     /// </remarks>
-    public async Task<IReadOnlyList<DevSignInUser>> ListDevSignInUsersAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<DevSignInUser>> ListDevSignInUsersAsync(string? search, CancellationToken ct)
     {
         const string sql = @"
+            WITH SeedTenants AS (
+                SELECT TenantId FROM tenancy.Tenants WHERE CAST(TenantId AS char(36)) LIKE '11111111-1111-1111-1111-%'),
+            SeedUsers AS (
+                SELECT DISTINCT TOP (500) tu.UserId FROM tenancy.TenantUsers tu JOIN SeedTenants s ON s.TenantId = tu.TenantId ORDER BY tu.UserId),
+            Found AS (
+                SELECT TOP (50) UserId FROM tenancy.Users
+                WHERE @Pattern IS NOT NULL AND (DisplayName LIKE @Pattern ESCAPE '\' OR Email LIKE @Pattern ESCAPE '\')
+                ORDER BY DisplayName, UserId),
+            Picked AS (SELECT UserId FROM SeedUsers UNION SELECT UserId FROM Found)
             SELECT u.UserId, u.DisplayName, u.Email, t.TenantId, t.Name
-            FROM tenancy.Users u
+            FROM Picked p
+            JOIN tenancy.Users u ON u.UserId = p.UserId
             JOIN tenancy.TenantUsers tu ON tu.UserId = u.UserId
             JOIN tenancy.Tenants t ON t.TenantId = tu.TenantId
             ORDER BY u.DisplayName, u.UserId, t.Name;";
 
+        var trimmed = (search ?? string.Empty).Trim();
+        if (trimmed.Length > 64)
+        {
+            trimmed = trimmed[..64];
+        }
+
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using var command = new SqlCommand(sql, connection);
+        var pattern = trimmed.Length == 0
+            ? (object)DBNull.Value
+            : trimmed.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_").Replace("[", "\\[") + "%";
+        command.Parameters.Add(new SqlParameter("@Pattern", System.Data.SqlDbType.NVarChar, 200) { Value = pattern });
 
         var order = new List<Guid>();
         var users = new Dictionary<Guid, (string Name, string Email, List<DevSignInTenant> Tenants)>();

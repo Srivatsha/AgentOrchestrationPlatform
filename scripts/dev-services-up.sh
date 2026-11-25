@@ -192,7 +192,28 @@ step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry
     --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$API_PORT" > "$LOG_DIR/platform-api.log" 2>&1 &)
 
 step "Starting the Credential Broker (http://localhost:$CREDENTIAL_BROKER_PORT)"
-(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development ServiceAuth__PublicKeyPath="$PUBLIC_KEY" nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
+# Dev logins (2026-11-25, build-setup-getting-started; not with VAULT=true): scripts/.logs/dev-logins.json is created on first run (seeded with the
+# demo lab reader when demo-lab/.local/demolab.env exists; never overwritten). One Secrets__Development__credentials/<tenant>/<kind>/<scope> variable per row
+# is passed with `env` to the Broker process ONLY (the names contain '/', so they cannot be exported). Values are never printed.
+BROKER_ENV=()
+BROKER_ENV_PUBLIC_KEY=("ServiceAuth__PublicKeyPath=$PUBLIC_KEY")
+if [ "$VAULT" = "true" ]; then
+    BROKER_ENV_PUBLIC_KEY=()
+    echo "    VAULT=true: no dev logins injected; SQL logins come from the vault's database roles (t<tenant>_relational_<scope>)."
+else
+    DEV_LOGINS_OUT="$(node "$REPO_ROOT/scripts/dev-logins.js" "$LOG_DIR/dev-logins.json" "$REPO_ROOT/demo-lab/.local/demolab.env")" || DEV_LOGINS_OUT="STATUS error"
+    while IFS= read -r line; do
+        case "$line" in
+            STATUS\ *) DEV_LOGINS_STATUS="${line#STATUS }" ;;
+            Secrets__Development__*) BROKER_ENV+=("$line") ;;
+        esac
+    done <<< "$DEV_LOGINS_OUT"
+    [ "${DEV_LOGINS_STATUS:-}" = "seeded" ] && echo "    Created $LOG_DIR/dev-logins.json with the demo lab reader (tenant 1111..., scope db-read)."
+    [ "${DEV_LOGINS_STATUS:-}" = "empty" ] && echo "    Created an empty $LOG_DIR/dev-logins.json (no demo lab env file); add rows by hand, see docs/local-development.md."
+    echo "    ${#BROKER_ENV[@]} dev login(s) loaded for the Broker."
+    [ "${#BROKER_ENV[@]}" -gt 0 ] && BROKER_ENV+=("Secrets__Provider=Development")
+fi
+(cd "$REPO_ROOT" && env ASPNETCORE_ENVIRONMENT=Development ${BROKER_ENV_PUBLIC_KEY[@]+"${BROKER_ENV_PUBLIC_KEY[@]}"} ${BROKER_ENV[@]+"${BROKER_ENV[@]}"} nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
 
 step "Starting the Console (Studio UI) dev server"
 (cd "$REPO_ROOT/frontend/console" && VITE_GATEWAY_URL="http://localhost:$API_PORT" nohup npm run dev ${CONSOLE_PORT:+-- --port "$CONSOLE_PORT" --strictPort} > "$LOG_DIR/console.log" 2>&1 &)

@@ -505,8 +505,8 @@ reachability.
 Runner composition registers `BrokerDatabaseLoginSource` by default in every environment. `IntegratedSecurityLoginSource` is registered **only**
 when the environment is exactly `Development` **and** `RelationalEngine:AllowIntegratedSecurity=true` (then it replaces the Broker source; still one
 source per host). Outside Development a `true` setting stops the host (existing R35 guard) and the source's per-call gate stays. Removal criteria of
-§9.9 are met by this chunk once the demo lab runs through a Broker-leased SQL login (`scripts/dev-seed-connector-secret.ps1` gains a
-`database-login` option) and the [LAB] suite passes with the Broker source; the integrated source then remains only as an explicit local opt-in.
+§9.9 are met by this chunk once the demo lab runs through a Broker-leased SQL login (the dev-logins file loaded by `scripts/dev-services-up.ps1` carries the
+lab login) and the [LAB] suite passes with the Broker source; the integrated source then remains only as an explicit local opt-in.
 
 #### 5.6.6 S1: platform-database guard by resolved server identity
 

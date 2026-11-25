@@ -42,7 +42,7 @@ export function describeLoginRefused(decision: string | null | undefined, scope?
     case 'NotListed':
       return { message: `The platform did not send ${login} to this server. Either this revision is not submitted for approval yet (use "Submit for approval to test with the login"), or this login is already approved for a different server; get this revision approved first or test without the login.` };
     case 'Listed':
-      return { message: `${login} is approved for this server, so the refusal has another cause: the login itself or the vault. An Admin can see the reason in the audit.` };
+      return { message: `${login} is approved for this server, so the refusal has another cause: most likely no SQL login is stored for it. Store it in the vault (in Development, run dev-services-up, which loads scripts/.logs/dev-logins.json). An Admin can see the reason in the audit.` };
     default:
       return { message: `The platform did not hand the database login to the Runner for this Draft. A login goes only to the server of a connection a second person approved: submit this revision for approval to test with the login. An Admin can see the reason in the audit.` };
   }
@@ -83,11 +83,11 @@ export function describeRelationalOutcome(job: RelationalJob, scope?: string | n
     TLS_NOT_ALLOWED: 'This encryption setting is not allowed here. Use Mandatory or Strict encryption.',
     DNS_FAILED: 'The server name could not be found. Check the spelling of the server.',
     DB_UNREACHABLE: 'Could not connect to the server. It may be down, or the port may be wrong or blocked.',
-    DB_TLS_FAILED: 'The secure connection failed. The server certificate may be invalid, expired or not trusted.',
-    DB_LOGIN_FAILED: 'The server refused the login. Check that the login in the vault is current and may open this database.',
+    DB_TLS_FAILED: 'The secure connection failed. The server certificate may be invalid, expired or not trusted. For a Development server with a self-signed certificate, tick "Trust the server certificate (Development only)" on the connection.',
+    DB_LOGIN_FAILED: 'The server refused the login: the user name or password stored for this credential is wrong, or the login may not open this database. Update the login in the vault (in Development, edit scripts/.logs/dev-logins.json and re-run dev-services-up).',
     DB_TIMEOUT: 'The server did not answer in time. It may be slow or unreachable.',
     DATABASE_MISMATCH: 'The connection reached a server, but the database name does not match what was entered. Check the database name.',
-    LOGIN_SOURCE_UNAVAILABLE: 'The platform could not get the database login from the vault just now. Try again; if it keeps happening, an Admin can see the reason in the audit.',
+    LOGIN_SOURCE_UNAVAILABLE: "The Credential Broker could not supply the database login: it is not reachable, or it rejected the Runner's key. In Development, restart dev-services-up so the Broker and the Runner use the same key pair. An Admin can see the reason in the audit.",
     ENGINE_NOT_AVAILABLE: 'No Runner currently offers the SQL Server engine, so this cannot run. Ask the platform team.',
     CONNECTION_NOT_FOUND: 'This connection or its revision could not be found. Reload the page.',
   };

@@ -148,7 +148,20 @@ or log file under `scripts/.logs/` (Bash):
 | **Credential Broker** | `http://localhost:8443` | Issues the lease every `toolkit.http` and `notify.webhook` node needs, and the credential of a credentialed connector call. It authenticates every caller (the Runner's signed token): the script gives it the Runner's PUBLIC key (`ServiceAuth__PublicKeyPath`). No Vault or Docker here: its default secret backend is in memory (synthetic values) unless you seed a real dev credential, see below |
 | Console (Studio UI) | Vite, `5173` or the next free port | The UI; proxies `/api` to the Platform API |
 
-**Connector credentials in dev.** The Broker rejects every call that does not carry a Runner token (401), so start it through this script (it passes `public.pem`, which the Runner generates on first start into `scripts/.logs/service-keys`). The script does not pass the Broker address to the Runner: with a side port, set `$env:CredentialBrokerBaseAddress = 'http://localhost:8844'` in the same session first (the windows inherit it). To make a connector call carry a real dev credential (for example the demo lab's ERP key), seed it at the tenant-bound vault name with `scripts\dev-seed-connector-secret.ps1 -TenantId <tenant id> -ApiKeyFromEnv <ENV NAME>` in the same session before running the start script: it sets `Secrets__Provider=Development` and `Secrets__Development__credentials/<tenant>/<target>/<scope>` for that session only, nothing is written to disk. The run must also declare the scope (promotion does this), and `tenancy.TenantQuotas` needs a row for the tenant. See `docs/secrets.md`, "Connector credentials (Broker)", and the owner test guide for the full walk-through with the demo lab.
+**Connector credentials in dev (one command).** The Broker rejects every call that does not carry a Runner token (401), so start it through this script: it passes `public.pem` (a file path only; the Runner generates it on first start into `scripts/.logs/service-keys`) and loads the dev logins. The script does not pass the Broker address to the Runner: with a side port, set `$env:CredentialBrokerBaseAddress = 'http://localhost:8844'` in the same session first (the windows inherit it). The run must also declare the scope (promotion does this), and `tenancy.TenantQuotas` needs a row for the tenant. See `docs/secrets.md`, "Connector credentials (Broker)", and the owner test guide for the full walk-through with the demo lab.
+
+**The dev-logins file** (`scripts/.logs/dev-logins.json`, git-ignored, never overwritten once it exists). On the first run `dev-services-up` creates it: seeded with the demo lab reader (`demolab_reader`, tenant `11111111-1111-1111-1111-111111111111`, scope `db-read`, password read from `demo-lab/.local/demolab.env`) when that file exists, otherwise an empty list. Add rows by hand:
+
+```json
+{ "logins": [
+  { "tenantId": "<tenant guid>", "kind": "relational", "scope": "db-read", "username": "...", "password": "..." },
+  { "tenantId": "<tenant guid>", "kind": "httpapi", "scope": "invoke", "apiKey": "..." }
+] }
+```
+
+Each valid row becomes `Secrets__Development__credentials/<tenant>/<kind>/<scope>` in the Broker's own window environment only (with `Secrets__Provider=Development`); nothing is left in your shell and no password is on a command line. A row with a bad tenant GUID, kind, scope or fields is skipped with a warning naming its index. The script prints only "N dev login(s) loaded for the Broker". Re-run `dev-services-up` after editing the file. The retired `dev-broker-with-lab-login.ps1` and `dev-seed-connector-secret.ps1` are replaced by this file.
+
+**`-Vault` mode** (`VAULT=true` in Bash) injects no dev logins: the Runner key pair comes from the vault and SQL logins come from HashiCorp database roles named `t<tenant>_relational_<scope>`.
 
 The Runner has no HTTP port, so the script stops it by its recorded
 window's process tree (PowerShell) or recorded PID (Bash) - never by process
