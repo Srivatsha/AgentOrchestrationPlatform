@@ -4,6 +4,9 @@
  * optional subtitle, and right-aligned actions (usually buttons). One component so every page
  * has the same spacing, type scale and heading level.
  *
+ * Updated 2026-11-25 (polish part 3 revision): the header is now ONE full-width white band attached to the top of the content area (no card, no radius,
+ * no gap; border-bottom only) per the owner-approved mockup `.head`: negative margins cancel the main area's `p-6`; title and purpose on the left,
+ * actions top right, and an optional `tabs` slot at the bottom edge (the underline Tabs variant sits on the band's rule).
  * Updated 2026-11-20 (polish part 2b): the header sits on the white surface card (border and soft shadow) on every list page, with the title and
  * one-line purpose on the left and the primary action at the top right; data tables sit on the matching `.table-card` (index.css).
  * Updated 2026-11-08 (build-user-docs): an optional `help` guide section renders a small "?" link
@@ -28,6 +31,7 @@ export interface Crumb {
  * @param breadcrumbs Optional trail above the title; needs a Router (uses `Link`).
  * @param actions Optional right-side controls, e.g. a primary `Button` or a `Toolbar`.
  * @param help Optional guide location for this page's "?" link: a page slug such as `runs`, or `runs#cancel` for a section.
+ * @param tabs Optional tab strip (a `<Tabs>` without children) rendered inside the band at its bottom edge.
  * @param className Extra layout classes (margins).
  * @remarks
  * Steps:
@@ -41,6 +45,7 @@ export function PageHeader({
   breadcrumbs,
   actions,
   help,
+  tabs,
   className = '',
 }: {
   title: ReactNode;
@@ -48,10 +53,11 @@ export function PageHeader({
   breadcrumbs?: readonly Crumb[];
   actions?: ReactNode;
   help?: string;
+  tabs?: ReactNode;
   className?: string;
 }) {
   return (
-    <header className={`mb-4 flex flex-col gap-1 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm ${className}`}>
+    <header className={`-mx-6 -mt-6 mb-5 border-b border-line bg-surface px-6 ${tabs ? 'pt-3.5' : 'py-3.5'} print:mx-0 print:mt-0 ${className}`}>
       {breadcrumbs && breadcrumbs.length > 0 && (
         <nav aria-label="Breadcrumb">
           <ol className="flex flex-wrap items-center gap-1 text-xs text-ink-soft">
@@ -73,7 +79,7 @@ export function PageHeader({
           </ol>
         </nav>
       )}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="mt-1 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="font-display text-xl font-semibold text-ink">{title}</h1>
@@ -92,6 +98,7 @@ export function PageHeader({
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
+      {tabs && <div className="mt-3.5 [&_.tab-list]:shadow-none">{tabs}</div>}
     </header>
   );
 }
