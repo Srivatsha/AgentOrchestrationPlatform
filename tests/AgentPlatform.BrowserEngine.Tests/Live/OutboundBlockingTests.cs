@@ -1,7 +1,9 @@
 // File: OutboundBlockingTests.cs
-// The outbound blocking list of the definition of done (BE-C05, BE-C07, BE-C08, BE-C12, BE-C13): a private address, a metadata name, a disallowed host, a redirect to a blocked host
-// at hop 1 and hop 3, a blocked subresource, a blocked iframe, a blocked popup, host encodings of loopback, and local files. Each is driven through a REAL Chromium and the real proxy;
-// each asserts the refusal AND that the request never reached the test site (its Host log never lists the blocked name, its secret page counted no hit).
+// The outbound blocking list of the definition of done (BE-C05, BE-C07, BE-C08, BE-C12, BE-C13): a metadata name, a blocked host, a redirect to a blocked host at hop 1 and hop 3,
+// a blocked subresource, a blocked iframe, a blocked popup, host encodings of loopback, and local files. Each is driven through a REAL Chromium and the real proxy; each asserts the
+// refusal AND that the request never reached the test site (its Host log never lists the blocked name, its secret page counted no hit).
+// Destination simplification (owner decision 2026-11-20): there is no host list, so the "blocked host" is blocked.test:7801 registered as a PLATFORM ENDPOINT (TestPolicy), a fixed
+// protection; and a private address is now ALLOWED, so that test is inverted (PrivateAddressNotRefused).
 
 using AgentPlatform.BrowserEngine.Application.Commands;
 using AgentPlatform.BrowserEngine.Domain;
@@ -23,15 +25,20 @@ public sealed class OutboundBlockingTests
     /// <summary>Builds a navigation command to a URL that waits for the page to complete.</summary>
     private static NavigateCommand Go(string url) => new(url, LoadWait.Complete, 10_000);
 
-    /// <summary>A name that resolves to an RFC 1918 address is refused after resolution: OUTBOUND_BLOCKED.</summary>
+    /// <summary>
+    /// Inverted (owner decision 2026-11-20): a name that resolves to an RFC 1918 address is NOT refused. Private and intranet destinations are allowed; the proxy resolves the name,
+    /// does not refuse the private answer and tries to connect (the address does not answer here, so the navigation fails some other way, never with OUTBOUND_BLOCKED).
+    /// </summary>
     [LiveFact]
-    public async Task PrivateAddressRefused()
+    public async Task PrivateAddressNotRefused()
     {
         await using var harness = _fixture.NewHarness();
         var session = await harness.OpenAsync();
-        var result = await harness.RunAsync(session, Go("http://private.test:7801/"));
-        Assert.Equal(BrowserErrorCodes.OutboundBlocked, result.ErrorCode);
-        Assert.True(session.Observer.RefusedTotal > 0);
+        var refusedBefore = session.Observer.RefusedTotal;
+        var result = await harness.RunAsync(session, new NavigateCommand("http://private.test:7801/", LoadWait.Complete, 5_000));
+        Assert.NotEqual(BrowserErrorCodes.OutboundBlocked, result.ErrorCode);
+        Assert.Equal(refusedBefore, session.Observer.RefusedTotal);
+        Assert.True(harness.Resolver.Calls("private.test") > 0, "the proxy never resolved the private name");
     }
 
     /// <summary>The cloud metadata address, reached by an allowed-looking name, is refused (BE-C07).</summary>
@@ -44,7 +51,7 @@ public sealed class OutboundBlockingTests
         Assert.Equal(BrowserErrorCodes.OutboundBlocked, result.ErrorCode);
     }
 
-    /// <summary>A host on neither list is refused and the site never sees the request.</summary>
+    /// <summary>A platform endpoint (blocked.test:7801, see TestPolicy) is refused and the site never sees the request, although the name resolves to the site's own listener.</summary>
     [LiveFact]
     public async Task DisallowedHostRefused()
     {

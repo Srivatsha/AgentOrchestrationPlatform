@@ -3,7 +3,8 @@
 // when the browsers are not installed UNLESS AGENTPLATFORM_REQUIRE_LIVE=1, in which case a missing browser is a FAILURE (CI sets it). TestHostResolver answers the test host
 // names so no test uses public DNS: allowed.test, login.test, cdn.test, frame.test and other.test map to the loopback address of the test site; metadata.test to the cloud
 // metadata address; private.test to an RFC 1918 address; rebind.test to the site the first time and to 127.0.0.2 afterwards; anything else does not resolve. TestClassifier is the
-// "test-only classifier hook": it treats exactly 127.0.0.1 (the test site) as public and everything else the platform refuses as private.
+// "test-only classifier hook": it treats exactly 127.0.0.1 (the test site) as public and everything else the platform refuses as private. TestPolicy registers blocked.test:7801
+// as a platform endpoint, the fixed protection that stands in for the retired host list as the tests' "blocked" destination.
 
 using System.Net;
 using System.Runtime.CompilerServices;
@@ -225,17 +226,26 @@ public static class TestClassifier
 }
 
 /// <summary>Builds the policies of the live tests.</summary>
+/// <remarks>
+/// There is no host list any more (owner decision 2026-11-20): the only refusals are the fixed protections. The live tests' "blocked" destination is therefore
+/// <see cref="BlockedEndpoint"/>, registered as one of the PLATFORM'S OWN endpoints, which the policy refuses by name and port on every request (navigation, every redirect hop,
+/// frame, subresource, popup, prefetch). blocked.test resolves to the same loopback listener as allowed.test, so a request that slipped past the refusal would reach the test site
+/// and show up in its Host log: the refusal is the only thing keeping it out.
+/// </remarks>
 public static class TestPolicy
 {
     /// <summary>Every name the test resolver knows, so the policy lets a request through to the classifier.</summary>
     public static readonly string[] KnownHosts = { "allowed.test", "login.test", "cdn.test", "frame.test", "other.test", "metadata.test", "private.test", "rebind.test" };
 
-    /// <summary>Creates a policy for the test site with plain http allowed (Test environment).</summary>
+    /// <summary>The "blocked" destination of the live tests: a platform endpoint (host and port) the fixed protections refuse.</summary>
+    public const string BlockedEndpoint = "blocked.test:7801";
+
+    /// <summary>Creates a policy for the test site with plain http allowed (Test environment) and <see cref="BlockedEndpoint"/> as a platform endpoint.</summary>
     /// <param name="hosts">Retired (no host list exists): kept so callers need not change; the policy ignores it.</param>
     /// <returns>The policy.</returns>
     public static BrowserEgressPolicy Create(IEnumerable<string>? hosts = null)
     {
         _ = hosts;
-        return new BrowserEgressPolicy(allowPlainHttp: true, isDevelopment: true);
+        return new BrowserEgressPolicy(allowPlainHttp: true, isDevelopment: true, new AgentPlatform.CredentialHosts.Domain.PlatformEndpointSet(new[] { BlockedEndpoint }));
     }
 }
