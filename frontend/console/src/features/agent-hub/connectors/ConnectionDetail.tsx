@@ -1,5 +1,6 @@
 /**
  * File: ConnectionDetail.tsx
+ * Updated 2026-11-25 (build-setup-getting-started): the page lives on Configure > Connections; the breadcrumb is one link (Connections) plus the connection's name, not the Agent Hub / Connectors / Connections trio.
  * Added 2026-11-18 (build-connector-framework). One connection: its revisions with the ACTIVE one marked (the one tools
  * use), the working draft revision as a form (save draft), Activate (a second person: the server refuses the author with
  * code MAKER_CHECKER and the page says another person with publish rights must activate), Discard draft and Archive
@@ -26,7 +27,6 @@ import { useSearchParams } from 'react-router-dom';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { ConnectionDetail as ConnectionDetailModel, ConnectionRevisionRecord } from '@/shared/api/IConnectorFrameworkClient';
 import { Alert, Breadcrumbs, Button, CollapsibleSection, DetailPageLayout, DetailsCard, GuardedButton, ReadOnlyNote, Section, publishBlockedReason, saveBlockedReason, type BreadcrumbItem, type TabDef } from '@/shared/ui';
-import { IconAgentHub } from '@/shared/ui/icons';
 import { connectionChip, connectionStatus } from './connectionStatus';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice } from '../HubParts';
@@ -50,18 +50,11 @@ import { useConnectorAccess } from './useConnectorAccess';
 /** A confirmation waiting for the user's answer. */
 type Pending = 'discard' | 'archive' | 'activate';
 
-/** The linked breadcrumb steps: Agent Hub / Connectors / Connections. Each drops the opened connection and its tab from the URL. */
+/** The linked breadcrumb step: Connections (Configure > Connections), then the connection's own name as the current page. It drops the opened connection and its tab from the URL, keeping the project scope. One trail only (the earlier Agent Hub / Connectors / Connections trio repeated the same link). */
 function connectionCrumbs(params: URLSearchParams): BreadcrumbItem[] {
-  const to = (drop: string[]) => {
-    const next = new URLSearchParams(params);
-    for (const k of drop) next.delete(k);
-    return { search: next.toString() ? `?${next.toString()}` : '' };
-  };
-  return [
-    { label: 'Agent Hub', to: to(['connection', 'ctab', 'section', 'connector', 'definition', 'add']), icon: <IconAgentHub size={16} /> },
-    { label: 'Connectors', to: to(['connection', 'ctab', 'section', 'connector', 'definition', 'add']) },
-    { label: 'Connections', to: to(['connection', 'ctab', 'connector', 'definition', 'add']) },
-  ];
+  const next = new URLSearchParams(params);
+  for (const k of ['connection', 'ctab', 'section', 'connector', 'definition', 'add']) next.delete(k);
+  return [{ label: 'Connections', to: { pathname: '/connections', search: next.toString() ? `?${next.toString()}` : '' } }];
 }
 
 /**

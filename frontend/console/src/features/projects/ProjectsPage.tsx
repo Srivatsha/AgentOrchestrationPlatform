@@ -27,6 +27,7 @@
  *
  * Updated 2026-11-11 (build-project-scoping): the selected project is the `/projects/:projectId` path, not a stored selection; the bare `/projects` is "All projects" and lists the projects instead of silently opening the first.
  * Updated 2026-11-11 (build-tenant-switcher): the project selector (ProjectDropdown) now sits in this page's header actions, not the application header.
+ * Updated 2026-11-25 (build-setup-getting-started): an open project's header also has a "Shared assets" link, so the Shared page stays reachable once a project is selected (the nav link carries the selection).
  * Updated 2026-11-25 (polish part 3): the list page's header band carries a "Projects | Shared assets" tab strip (Shared assets opens the Shared page).
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar, EmptyState and the shared Tabs (still `?tab=`, same URL rules); the archive confirm uses the danger tone.
  *
@@ -341,6 +342,9 @@ export function ProjectsPage() {
         actions={
           <>
             <ProjectDropdown value={selectedProjectId} onChange={(id) => navigate(id ? `/projects/${id}` : '/projects')} />
+            <Link to={SHARED_PROJECTS_PATH} className={buttonClass('secondary', 'md')}>
+              Shared assets
+            </Link>
             {canCreate && (
               <Button onClick={() => setShowCreate(true)}>
                 <IconPlus size={16} />

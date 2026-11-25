@@ -11,8 +11,8 @@ import { findGuidePage } from './guide';
 describe('Add a connection help', () => {
   const page = findGuidePage('add-a-connection');
 
-  it('is registered under Build with a section per type', () => {
-    expect(page?.group).toBe('Build');
+  it('is registered under Configure with a section per type', () => {
+    expect(page?.group).toBe('Configure');
     expect(page?.title).toBe('Add a connection');
     const headings = page?.headings.map((h) => h.text) ?? [];
     for (const h of ['The five steps', 'One approval', 'Where a credential goes', 'REST API', 'SQL Server', 'Other types']) expect(headings, h).toContain(h);

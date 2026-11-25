@@ -14,4 +14,4 @@ An agent can read an artifact back with the `read_artifact` tool, a page at a ti
 
 ## Retention
 
-Artifacts are deleted with their run, and also when **retention** ends. Tenant Admins set the retention (1 to 365 days) in **Agent Hub > Connectors** (at the bottom of the tab), under **Artifact retention**. It applies to every project in the tenant. Lowering it makes older artifacts unreadable straight away; they are then purged.
+Artifacts are deleted with their run, and also when **retention** ends. Tenant Admins set the retention (1 to 365 days) in **Configure > Connections** (at the bottom of the Connections tab), under **Artifact retention**. It applies to every project in the tenant. Lowering it makes older artifacts unreadable straight away; they are then purged.

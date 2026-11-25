@@ -15,7 +15,7 @@ An **email intake** reads one folder of a mailbox and turns each message into a 
 
 ## Add the mailbox connection
 
-Use the [connection wizard](/help/add-a-connection): **Build > Agent Hub > Connectors > Connections > + Add connection > Mailbox (email)**.
+Use the [connection wizard](/help/add-a-connection): **Configure > Connections > + Add connection > Mailbox (email)**.
 
 1. **Details.** A name, the **IMAP server**, the **port** (993 by default), the **security** (implicit TLS or STARTTLS) and the **mailbox login**, picked by name. Leaving this step saves a draft.
 2. **Test.** The test runner signs in with the vault login and opens the inbox. **No message is read.** It tells you in plain words what happened, and whether the server accepts **custom keywords** and **MOVE**, which decide how an intake can mark handled messages.

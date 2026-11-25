@@ -363,6 +363,16 @@ export function IconAgentHub(props: IconProps) {
   );
 }
 
+/** Two rounded links joined: a connection to an outside service (Configure > Connections). */
+export function IconConnections(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+    </svg>
+  );
+}
+
 /** A box split by a horizontal line: show two panels stacked (the Studio dock's split toggle). */
 export function IconSplit(props: IconProps) {
   return (

@@ -1,15 +1,16 @@
 # Agent Hub
 
-The **Agent Hub** (Build > Agent Hub) is where the building blocks of your workflows live: **agents**, the **tools** they may call, the **connectors** tools use, and the **node types** Workflow Studio offers. Agents and tools are reusable: you define one once, publish a version, and any number of workflows can use it.
+The **Agent Hub** (Build > Agent Hub) is where the building blocks of your workflows live: **agents**, the **tools** they may call, the **node types** Workflow Studio offers. Agents and tools are reusable: you define one once, publish a version, and any number of workflows can use it.
 
 You need permission to view agents to open the page. What you can change depends on your persona. Anything you cannot do is hidden, and the server checks every action again. See [Personas](/help/personas).
 
-The page has five tabs, kept in the address so you can link to one:
+The page has four tabs, kept in the address so you can link to one:
 - **Agents**: the agents in your tenant. You can create, edit, publish and archive them.
 - **Templates**: ready-made starter agents the platform ships. You copy one into your tenant as a Draft, then publish it. See [Start from a template](/help/start-from-a-template), and the pages for the [Document Extractor](/help/template-document-extractor), [Validator](/help/template-validator), [Classifier / Router](/help/template-classifier-router) and [Summarizer / Reporter](/help/template-summarizer-reporter). Data Fetcher and Web Navigator are Planned until their engines exist. The browser engine is built, but the Web Navigator template waits for the next set of starter agents.
 - **Tools**: the tools agents can call. You can create, edit and publish them; only Admins can archive them.
-- **Connectors**: **Connections** (with **+ Add connection**, the wizard for every kind of connection: see [Add a connection](/help/add-a-connection) and [Connections](/help/connections)), the **Built-in catalog** (the connectors the platform knows and their operations; see [Connectors and operations](#connectors-and-operations); read only) and, for Admins, **Allowed hosts** (the hosts each credential may be sent to). Developers and older connections can reach **Advanced: Definitions**: see [Connector definitions](/help/connectors), [Import an API description](/help/import-connector) and [Results and artifacts](/help/connector-results).
 - **Node types**: the steps Workflow Studio can place on a canvas, with their properties, outputs and limits. See [Node types](#node-types). Nothing here can be edited.
+
+Connections are not in Agent Hub. They live under **Configure > Connections** (for tenant and project administrators): the connections and the **+ Add connection** wizard (see [Add a connection](/help/add-a-connection) and [Connections](/help/connections)), and under **Advanced** the connector definitions (see [Connector definitions](/help/connectors), [Import an API description](/help/import-connector) and [Results and artifacts](/help/connector-results)) and the built-in connector catalog. Old Agent Hub links to them still work.
 
 Use the project selector at the top right to show one project's agents and tools, or **All projects**.
 
@@ -104,7 +105,7 @@ Only Admins see **Show archived**, **Archive** and **Unarchive** on the Tools ta
 
 ## Connectors and operations
 
-The **Connectors** tab lists every connector with how many operations are **Available** and how many are **Planned**, its **engine** (the code that runs its operations) and its **source** (where its entry came from: built in at start, a migration, or a definition). Select a connector to see its operations in a table: the operation (its name, with its key under it), category, status, risk and a one-line description. Hover over or focus a description to read all of it.
+The **Built-in catalog** (Configure > Connections > Advanced) lists every connector with how many operations are **Available** and how many are **Planned**, its **engine** (the code that runs its operations) and its **source** (where its entry came from: built in at start, a migration, or a definition). Select a connector to see its operations in a table: the operation (its name, with its key under it), category, status, risk and a one-line description. Hover over or focus a description to read all of it.
 
 - **Available** means the platform can run the operation now. **Planned** means it is described only: it cannot run yet, and a tool cannot use it.
 - **High risk** marks operations that can run script, change browser storage or block the user. Select **Schema** on an operation that can change data in the target system and the panel says **Changes data**; an operation that only reads shows no such note.
