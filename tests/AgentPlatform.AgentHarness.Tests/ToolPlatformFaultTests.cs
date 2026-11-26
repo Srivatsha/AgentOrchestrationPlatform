@@ -98,6 +98,30 @@ public class ToolPlatformFaultTests
         Assert.DoesNotContain(result.FinalContext.Turns, t => t.ToolCallOutcomes is { Count: > 0 });
     }
 
+    /// <summary>
+    /// build-project-connections D4: a LINK REFUSAL (the project has no usable link to the tool's connection) stops the loop exactly like a platform fault: the call is recorded as REFUSED (nothing was sent)
+    /// with the tool's plain error JSON, the model is called once only, the remaining calls of the response do not run and the error is never handed back to the model.
+    /// </summary>
+    [Fact]
+    public async Task LinkRefused_StopsTheLoop_ModelNotCalledAgain_ErrorNotHandedBack()
+    {
+        const string json = "{\"error\":\"PROJECT_NOT_LINKED\",\"category\":\"LinkRefused\",\"message\":\"This project cannot use ERP. A project admin can link it on the connection's Projects tab.\"}";
+        var llm = new ScriptedLlmClient(new[] { Calls(0, 2), Done() });
+        var binding = new FixedBinding(ToolInvocationErrorKind.LinkRefused, json);
+
+        var result = await Harness(llm).RunTurnAsync(Request(binding), default);
+
+        Assert.Equal(HarnessOutcome.ToolPlatformFault, result.Outcome);
+        Assert.Equal(1, llm.CallCount);
+        Assert.Equal(1, binding.Calls);
+        var record = Assert.Single(result.ToolCalls!);
+        Assert.False(record.Succeeded);
+        Assert.True(record.Refused);
+        Assert.Contains("PROJECT_NOT_LINKED", record.ResultJson, StringComparison.Ordinal);
+        Assert.Equal(json, result.ErrorMessage);
+        Assert.DoesNotContain(result.FinalContext.Turns, t => t.ToolCallOutcomes is { Count: > 0 });
+    }
+
     /// <summary>A binding that succeeds on its first call and reports a platform fault on its second, counting dispatches.</summary>
     private sealed class SucceedThenFaultBinding : IToolBinding
     {

@@ -5,7 +5,9 @@
 //     field or a connection string is SECRET_SHAPE_INVALID with the lease revoked at once;
 //   * EI-C06: a server the scope does not list gets NO lease (the Runner decides before asking);
 //   * EI-C14: the delivery audit is written before the credential is returned; a failed required write revokes the lease and returns nothing;
-//   * EI-C13: disposing the returned lease revokes it, once; the Broker call runs in the tenant's ServiceCallScope.
+//   * EI-C13: disposing the returned lease revokes it, once; the Broker call runs in the tenant's ServiceCallScope;
+//   * build-project-connections D4, SE-P12: a lease that issued the PROJECT LINK's login (a scope name other than the connection's own) is accepted, and its delivery audit records the ISSUED scope name,
+//     the link and its revision; a Broker denial carrying PROJECT_NOT_LINKED (or LINK_LOGIN_INVALID, OPERATION_NOT_ALLOWED) is refused as PROJECT_NOT_LINKED so the cycle pauses the intake.
 
 using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRuntime.Application.Interfaces;
@@ -115,6 +117,43 @@ public sealed class MailboxCredentialSourceTests
         Assert.Equal("LEASE_UNAVAILABLE", (await Source(broker, new FakeHosts(), audit).AcquireAsync(Request(), CancellationToken.None)).RefusalCode);
     }
 
+    /// <summary>D4: a Broker denial carrying a project link code is refused as PROJECT_NOT_LINKED (audited with its own reason); an ordinary denial stays LEASE_UNAVAILABLE.</summary>
+    /// <param name="code">The Broker's denial code.</param>
+    [Theory]
+    [InlineData("PROJECT_NOT_LINKED")]
+    [InlineData("LINK_LOGIN_INVALID")]
+    [InlineData("OPERATION_NOT_ALLOWED")]
+    public async Task BrokerLinkDenial_IsRefusedAsProjectNotLinked(string code)
+    {
+        var broker = new FakeBroker { Deny = true, DenyCode = code };
+        var audit = new Audit();
+
+        var result = await Source(broker, new FakeHosts(), audit).AcquireAsync(Request(), CancellationToken.None);
+
+        Assert.Null(result.Lease);
+        Assert.Equal(IntakeReasonCodes.ProjectNotLinked, result.RefusalCode);
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.CredentialDelivered && r.Outcome == IntakeAuditEvents.Error && r.ReasonCode == code);
+    }
+
+    /// <summary>D4, SE-P12: a lease that issued the link's login (another scope name than the connection's own) is accepted (only the destination and the shape are compared) and the delivery audit records the issued scope and the link.</summary>
+    [Fact]
+    public async Task LeaseOfTheLinksLogin_IsAccepted_AndTheAuditNamesTheIssuedPairAndTheLink()
+    {
+        var link = Guid.NewGuid();
+        var revision = Guid.NewGuid();
+        var broker = new FakeBroker { IssuedScopeName = "project-login", LinkId = link, LinkRevisionId = revision };
+        var audit = new Audit();
+
+        var result = await Source(broker, new FakeHosts(), audit).AcquireAsync(Request(), CancellationToken.None);
+
+        Assert.NotNull(result.Lease);
+        var granted = Assert.Single(audit.Records, r => r.Outcome == IntakeAuditEvents.Granted);
+        Assert.Equal("project-login", granted.Attributes["scopeName"]);
+        Assert.Equal(link, granted.Attributes["linkId"]);
+        Assert.Equal(revision, granted.Attributes["linkRevisionId"]);
+        Assert.DoesNotContain(audit.Records.SelectMany(r => r.Attributes.Values).OfType<string>(), v => v.Contains(Marker, StringComparison.Ordinal));
+    }
+
     /// <summary>EI-R01: the Broker approved another server (or port) than the one to be dialled, for a cycle and for a mailbox job: the lease is revoked at once, the
     /// refusal is audited ApprovedServerMismatch, HOST_MISMATCH is returned and no credential leaves (so nothing connects).</summary>
     /// <param name="isJob">True for a mailbox Test/Discover job.</param>
@@ -189,6 +228,18 @@ public sealed class MailboxCredentialSourceTests
 
         public bool Deny { get; set; }
 
+        /// <summary>The stable denial code the Broker sends with a denial (a project link code), or null.</summary>
+        public string? DenyCode { get; set; }
+
+        /// <summary>The scope name the Broker says it issued (the project link's login), or null.</summary>
+        public string? IssuedScopeName { get; set; }
+
+        /// <summary>The project link whose login was issued, or null.</summary>
+        public Guid? LinkId { get; set; }
+
+        /// <summary>The Approved link revision, or null.</summary>
+        public Guid? LinkRevisionId { get; set; }
+
         public List<Guid> ProbeRequests { get; } = new();
 
         public List<Guid> Revoked { get; } = new();
@@ -209,7 +260,7 @@ public sealed class MailboxCredentialSourceTests
             ProbeRequests.Add(ownerId);
             if (Deny)
             {
-                throw new CredentialCheckoutDeniedException("denied");
+                throw new CredentialCheckoutDeniedException("denied", DenyCode);
             }
 
             if (CancelAfterLease is { } cancel)
@@ -219,7 +270,7 @@ public sealed class MailboxCredentialSourceTests
 
             var leaseId = Guid.NewGuid();
             Issued.Add(leaseId);
-            return Task.FromResult(new ProbeCredentialLease(leaseId, ownerId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), Secret is null ? null : new LeasedSecret(new Dictionary<string, string>(Secret)), ApprovedServer, ApprovedPort));
+            return Task.FromResult(new ProbeCredentialLease(leaseId, ownerId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), Secret is null ? null : new LeasedSecret(new Dictionary<string, string>(Secret)), ApprovedServer, ApprovedPort, IssuedScopeName, LinkId, LinkRevisionId));
         }
 
         /// <summary>The server the Broker says it approved (EI-R01; the default matches the IMAP request's server).</summary>
