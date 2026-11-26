@@ -2,7 +2,7 @@
  * File: typeIcons.tsx
  * Added 2026-11-19 (build-connection-wizard, deliverable 6). The ONE registry that maps a connection type's icon key
  * (declared by the server on each type card: sql-server, postgresql, oracle, mongodb, amazon-s3, azure-blob,
- * upload-file, rest-api, mcp, and for the Mailbox type mail and mailbox) to a local SVG. Replacing a logo is one change in this file. Every icon is drawn here as
+ * upload-file, rest-api, mcp, and for the Mailbox type mail and mailbox, and browser for the Browser type) to a local SVG. Replacing a logo is one change in this file. Every icon is drawn here as
  * inline SVG: nothing is loaded from the internet, no icon library is used, and no SVG source mentions a URL (a test
  * proves it).
  *
@@ -162,6 +162,18 @@ export function MailboxGlyph(props: TypeIconGlyphProps) {
   return <MailGlyph {...props} />;
 }
 
+/** Browser (website): a neutral globe inside a window frame, drawn locally. */
+export function BrowserGlyph(props: TypeIconGlyphProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 8.5h18" />
+      <circle cx="12" cy="14.5" r="3.6" />
+      <path d="M8.4 14.5h7.2M12 10.9c-1.4 1.6-1.4 5.6 0 7.2M12 10.9c1.4 1.6 1.4 5.6 0 7.2" />
+    </svg>
+  );
+}
+
 /** The fallback for an unknown key: a plain connector node. */
 export function GenericConnectionGlyph(props: TypeIconGlyphProps) {
   return (
@@ -185,6 +197,7 @@ export const TYPE_ICONS: Readonly<Record<string, ComponentType<TypeIconGlyphProp
   mcp: NodesGlyph,
   mail: MailGlyph,
   mailbox: MailboxGlyph,
+  browser: BrowserGlyph,
 };
 
 /** Every key the registry knows, in the card order. */

@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { TYPE_ICONS, TYPE_ICON_KEYS, TypeIcon } from './typeIcons';
 
 /** The icon keys the server declares on its fixed cards (ConnectionTypeCatalog.FixedCards). */
-const SERVER_KEYS = ['sql-server', 'postgresql', 'oracle', 'mongodb', 'amazon-s3', 'azure-blob', 'upload-file', 'rest-api', 'mcp', 'mail', 'mailbox'];
+const SERVER_KEYS = ['sql-server', 'postgresql', 'oracle', 'mongodb', 'amazon-s3', 'azure-blob', 'upload-file', 'rest-api', 'mcp', 'mail', 'mailbox', 'browser'];
 
 describe('TypeIcons', () => {
   it('has an icon for every key the server declares', () => {

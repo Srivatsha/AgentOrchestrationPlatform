@@ -6,6 +6,7 @@
  * interface (every method a `vi.fn`, overridable). Component tests fake these INTERFACES, never the network. No secret
  * appears in any fixture: credentials are scope NAMES only.
  */
+import { fireEvent, screen } from '@testing-library/react';
 import { vi, type Mock } from 'vitest';
 import type {
   ConnectionTypeCard,
@@ -16,6 +17,7 @@ import type {
   RelationalJob,
   SubmissionView,
 } from '@/shared/api/IConnectionWizardClient';
+import type { ICredentialLoginsClient, SavedLogin } from '@/shared/api/ICredentialLoginsClient';
 import { CONN_ID, REV_2, connectionTest, registerWizardFakes } from './connectorFrameworkFixtures';
 
 export const SUBMISSION_ID = '99999999-0000-0000-0000-000000000001';
@@ -47,6 +49,33 @@ export const REST_CARD: ConnectionTypeCard = {
     { key: 'importSpec', label: 'Import a spec', description: 'Upload an OpenAPI or Postman file, or give a link.' },
     { key: 'manual', label: 'Add manually', description: 'Describe the operations yourself.' },
   ],
+};
+
+/** The Browser card as the server returns it once the Runner reported the Browser engine (build-browser-connection-wizard). */
+export const BROWSER_CARD: ConnectionTypeCard = {
+  typeKey: 'browser',
+  displayName: 'Browser (website)',
+  group: 'Services',
+  iconKey: 'browser',
+  status: 'available',
+  engine: 'Browser',
+  provider: 'playwright',
+  formSchema: {
+    fields: [
+      { name: 'name', label: 'Name', type: 'text', required: true, defaultValue: null, options: null, helpText: 'A short name for this connection.' },
+      { name: 'description', label: 'Description', type: 'text', required: false, defaultValue: null, options: null, helpText: null },
+      { name: 'startUrl', label: 'Start URL', type: 'url', required: true, defaultValue: null, options: null, helpText: 'The page the browser opens first. A login is typed only on this site.' },
+      { name: 'sessionMode', label: 'Session mode', type: 'select', required: false, defaultValue: 'perRun', options: ['perRun', 'perNode'], helpText: null },
+      { name: 'screenshotOnFailure', label: 'Screenshot on failure', type: 'boolean', required: false, defaultValue: 'true', options: null, helpText: null },
+      { name: 'screenshotPerStep', label: 'Screenshot per step', type: 'boolean', required: false, defaultValue: null, options: null, helpText: null },
+      { name: 'trace', label: 'Trace', type: 'boolean', required: false, defaultValue: null, options: null, helpText: null },
+      { name: 'acceptDownloads', label: 'Accept downloads', type: 'boolean', required: false, defaultValue: 'false', options: null, helpText: null },
+      { name: 'scope', label: 'Login', type: 'credential-scope', required: false, defaultValue: null, options: null, helpText: null },
+    ],
+    jsonSchema: '{}',
+  },
+  test: { kind: 'browserOpen', description: 'The Runner opens the start page once in a fresh browser, without any login, and reports whether it loaded.' },
+  discover: [],
 };
 
 /** The SQL Server card as the server returns it once the Runner reported the Relational engine (part B). */
@@ -186,6 +215,42 @@ export function fakeWizardClient(over: Partial<IConnectionWizardClient> = {}): I
   } as IConnectionWizardClient & { [K in keyof IConnectionWizardClient]: Mock };
 }
 
+/** Two saved logins, as the login list returns them for any connection type (the target type follows the type asked for). */
+export function savedLogins(targetType = 'Browser'): SavedLogin[] {
+  return [
+    { assetId: 'asset-1', name: 'Demo Portal login', projectId: null, targetType, scopeName: 'demo-portal', connectionCount: 2 },
+    { assetId: 'asset-2', name: 'Orders login', projectId: null, targetType, scopeName: 'orders-read', connectionCount: 1 },
+  ];
+}
+
+const TARGET_BY_TYPE: Record<string, string> = { browser: 'Browser', 'sql-server': 'Relational', mailbox: 'Mailbox' };
+
+/** A fake logins client: Add a login is available, two saved logins exist, adding returns the derived scope. */
+export function fakeLoginsClient(over: Partial<ICredentialLoginsClient> = {}): ICredentialLoginsClient & { [K in keyof ICredentialLoginsClient]: Mock } {
+  return {
+    getCapabilities: vi.fn().mockResolvedValue({ canAdd: true, reason: null }),
+    list: vi.fn().mockImplementation((t: string) => Promise.resolve(savedLogins(TARGET_BY_TYPE[t] ?? 'Browser'))),
+    add: vi.fn().mockImplementation((i: { connectionType: string; loginName: string; connectionName: string }) =>
+      Promise.resolve({ assetId: 'asset-new', loginName: i.loginName, targetType: TARGET_BY_TYPE[i.connectionType] ?? 'Browser', scopeName: i.connectionName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }),
+    ),
+    replace: vi.fn().mockResolvedValue(undefined),
+    ...over,
+  } as ICredentialLoginsClient & { [K in keyof ICredentialLoginsClient]: Mock };
+}
+
+/**
+ * Goes from Details through the Sign-in step with a saved login (Browser, SQL Server and Mailbox tests).
+ * @param scopeName The scope name of the saved login to pick (the default fake list has demo-portal and orders-read).
+ * @remarks Steps: Next from Details; wait for the saved-login list; pick the login; Save and continue.
+ */
+export async function signInWithSavedLogin(scopeName: string): Promise<void> {
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  const select = await screen.findByLabelText('Saved login');
+  await screen.findByRole('option', { name: /Orders login/ });
+  fireEvent.change(select, { target: { value: scopeName } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+}
+
 /** A fake credential scopes client. */
 export function fakeScopesClient(over: Partial<ICredentialScopesClient> = {}): ICredentialScopesClient & { [K in keyof ICredentialScopesClient]: Mock } {
   return {
@@ -195,4 +260,4 @@ export function fakeScopesClient(over: Partial<ICredentialScopesClient> = {}): I
 }
 
 // Make `renderFramework` default to these fakes whenever this file is imported.
-registerWizardFakes(fakeWizardClient, fakeScopesClient);
+registerWizardFakes(fakeWizardClient, fakeScopesClient, fakeLoginsClient);

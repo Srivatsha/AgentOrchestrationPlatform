@@ -81,8 +81,21 @@ export interface WizardSaveInput {
   relational?: RelationalDetails;
   /** Mailbox: the connection details (no secret member exists; the login is a scope NAME). */
   mailbox?: MailboxDetails;
+  /** Browser: the start page and how the browser runs (no secret member exists; the login is a scope NAME). */
+  browser?: BrowserDetails;
   /** SQL Server: the finished Discover job and the operation keys ticked; sent only on the save after Discover. */
   discovery?: { jobId: string; keys: string[] };
+}
+
+/** The typed details of a Browser connection revision (BrowserDetailsInput). The start URL may not have a query string. */
+export interface BrowserDetails {
+  startUrl: string;
+  /** perRun or perNode. */
+  sessionMode: string;
+  screenshotOnFailure: boolean;
+  screenshotPerStep: boolean;
+  trace: boolean;
+  acceptDownloads: boolean;
 }
 
 /** The typed details of a SQL Server connection revision (RelationalDetailsInput / RelationalDetailsRecord). */
@@ -243,7 +256,7 @@ export interface DraftToolResult {
 }
 
 /** The kinds of test the wizard requests. */
-export type WizardTestKind = 'reachability' | 'testRequest' | 'sampleRequest';
+export type WizardTestKind = 'reachability' | 'testRequest' | 'sampleRequest' | 'browserOpen';
 
 /** A test request body. */
 export interface WizardTestRequest {

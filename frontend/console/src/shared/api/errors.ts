@@ -34,6 +34,8 @@ export class ApiError extends Error {
   public readonly code: string | null;
   /** Machine-readable ProblemDetails `category` extension (e.g. `KeyStorageNotConfigured`), else null. Branch on it; never display it. */
   public readonly category: string | null;
+  /** The ProblemDetails `field` extension of a 400 that names the input at fault (a login's username or password), else null. */
+  public field: string | null = null;
   /** The ProblemDetails `detail` text when the server sent one (for a 400 it lists what was invalid), else null. */
   public detail: string | null = null;
   /** Per-path validation problems of a 400 that carries an `errors` list (a connector manifest or import), else empty. Texts are server-worded and never hold a secret value. */
@@ -74,10 +76,11 @@ export class ApiError extends Error {
     let code: string | null = null;
     let category: string | null = null;
     let detail: string | null = null;
+    let field: string | null = null;
     let errors: ApiErrorItem[] = [];
     let tools: { toolId: string; name: string }[] = [];
     try {
-      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; detail?: string; errors?: unknown; tools?: unknown };
+      const body = (await response.clone().json()) as { title?: string; code?: string; category?: string; field?: string; detail?: string; errors?: unknown; tools?: unknown };
       if (Array.isArray(body?.tools)) {
         tools = (body.tools as Array<{ toolId?: unknown; name?: unknown }>)
           .filter((t) => t && typeof t.toolId === 'string' && typeof t.name === 'string')
@@ -87,6 +90,7 @@ export class ApiError extends Error {
       detail = typeof body?.detail === 'string' ? body.detail : null;
       code = typeof body?.code === 'string' ? body.code : null;
       category = typeof body?.category === 'string' ? body.category : null;
+      field = typeof body?.field === 'string' ? body.field : null;
       if (body?.errors && !Array.isArray(body.errors) && typeof body.errors === 'object') {
         // An ASP.NET validation problem: { field: [code, ...] } (email intake). Each code becomes one item whose path is the field.
         for (const [field, codes] of Object.entries(body.errors as Record<string, unknown>)) {
@@ -104,6 +108,7 @@ export class ApiError extends Error {
     const kind = ApiError.kindForStatus(response.status);
     const error = new ApiError(title ?? response.statusText ?? `Request failed (${response.status})`, response.status, kind, code, category);
     error.detail = detail;
+    error.field = field;
     error.errors = errors;
     error.tools = tools;
     return error;

@@ -156,6 +156,10 @@ export interface ConnectionSummary {
   typeKey?: string | null;
   /** The newest revision's base URL (or server), so the list needs no per-row read. */
   target?: string | null;
+  /** build-browser-connection-wizard: the credential target type of the Active revision, else the Draft (null when none). Absent on older servers. */
+  credentialTargetType?: string | null;
+  /** The credential scope name of the Active revision, else the Draft (null when none). Absent on older servers. */
+  credentialScopeName?: string | null;
   /** How many non-archived tools pin this connection (a tenant-wide count). */
   toolCount?: number;
 }
@@ -220,6 +224,8 @@ export interface ConnectionTest {
   previewJson?: string | null;
   /** For a sample request: the proposed operation (names and types only), or null. */
   proposalJson?: string | null;
+  /** For a Browser open test: true when the final page is on the start page's site, false when the browser was sent elsewhere, null when unknown. */
+  sameOrigin?: boolean | null;
 }
 
 /** The generic result codes of a test. */
@@ -232,7 +238,11 @@ export type ConnectionTestResultCode =
   | 'TLS_FAILED'
   | 'TIMEOUT'
   | 'HTTP_STATUS'
-  | 'REDIRECT_NOT_FOLLOWED';
+  | 'REDIRECT_NOT_FOLLOWED'
+  | 'BROWSER_NAVIGATION_FAILED'
+  | 'BROWSER_BLOCKED'
+  | 'BROWSER_BUSY'
+  | 'BROWSER_UNAVAILABLE';
 
 /** Tenant connections access. */
 export interface IConnectionsClient {

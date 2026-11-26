@@ -42,6 +42,10 @@ export function describeTestOutcome(t: ConnectionTest, revisionStatus?: string):
     TIMEOUT: `The server did not answer in time${took}. It may be slow or unreachable.`,
     HTTP_STATUS: `The server is reachable but answered with an error status${status}. Check the base URL path, the parameters and the credential scope.`,
     REDIRECT_NOT_FOLLOWED: 'The server redirected the request. Redirects are not followed: use the final address as the base URL.',
+    BROWSER_NAVIGATION_FAILED: 'The browser could not open the start page. Check the address, and that the platform can reach the site.',
+    BROWSER_BLOCKED: 'The platform does not let a browser open this address. Use the public address of the site.',
+    BROWSER_BUSY: "All of the platform's browsers are busy. Wait a moment and try again.",
+    BROWSER_UNAVAILABLE: 'Browsers are not turned on, or are not installed, where agents run. Ask your platform team.',
   };
   if (t.resultCode === 'HTTP_STATUS' && (t.httpStatus === 401 || t.httpStatus === 403)) {
     const message =
