@@ -9,6 +9,7 @@
 // The scratch database switches foreign-key checking off on CostLedger only so a ledger row can be
 // written without seeding a whole tenant and run; the migration does not touch those constraints.
 
+using AgentPlatform.Tests.Shared;
 using System.Reflection;
 using DbUp;
 using Microsoft.Data.SqlClient;
@@ -31,7 +32,7 @@ public sealed class CostLedgerNodeKeyMigrationTests
     /// 4. Assert the row is unchanged and NodeKey is NULL, the column is nullable, the index covers two columns and the script is journaled.
     /// 5. Drop the scratch database.
     /// </remarks>
-    [Fact]
+    [ScratchDatabaseFact]
     public void Migration0035_AppliedOverExistingRows_IsAdditiveAndLeavesRowsUnchanged()
     {
         var scratchName = "AgentPlatformMig" + Guid.NewGuid().ToString("N")[..12];

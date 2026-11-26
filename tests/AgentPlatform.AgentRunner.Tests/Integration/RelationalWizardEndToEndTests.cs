@@ -17,6 +17,7 @@
 // QA-D07 (build-destination-simplification): a second test, with NO lab database, proves the negative: a submitted Draft on a scope an Active connection binds to another server gets no login
 // (no lease, LOGIN_REFUSED, audited ScopeBoundElsewhere).
 
+using AgentPlatform.Tests.Shared;
 using System.Diagnostics;
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Connectors;
@@ -249,7 +250,7 @@ public sealed class RelationalWizardEndToEndTests
     }
 
     /// <summary>The proof (see the file header).</summary>
-    [Fact]
+    [ScratchDatabaseFact]
     public async Task WizardCreatedConnection_TestsAndDiscoversWithAVaultLogin_AndARunReadsThroughIt()
     {
         var requireLive = Environment.GetEnvironmentVariable("AGENTPLATFORM_REQUIRE_LIVE") == "1";
