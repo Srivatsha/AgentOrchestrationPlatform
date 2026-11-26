@@ -107,7 +107,7 @@
       "chunks": [
         "build-capability-catalog-and-assistant (part 1: capabilities)"
       ],
-      "note": "Owner 2026-11-25: split the capability catalog; this part BEFORE the AP milestone. Engine-standard actions (browser open/click/type/read/extract, SQL describe/read table) become platform capabilities used per approved connection (agent version declares 'may use <capability> on <connection>'; the builder picks the connection, never the model); tools remain for per-system operations. Governance unchanged. Short owner design review before the build."
+      "note": "Owner 2026-11-25: split the capability catalog; this part BEFORE the AP milestone. Engine-standard actions (browser open/click/type/read/extract, SQL describe/read table) become platform capabilities used per approved connection (agent version declares 'may use <capability> on <connection>'; the builder picks the connection, never the model); tools remain for per-system operations. Governance unchanged. Short owner design review before the build. Follow-up (owner 2026-11-25): extract_table as a capability also reads ARIA/div grids (role=grid, ag-Grid, Kendo), merged cells (colspan/rowspan mapped to the right columns), virtualized grids (scroll and collect until no new rows) and open shadow DOM; canvas-drawn grids stay out of scope."
     },
     {
       "step": 12,
