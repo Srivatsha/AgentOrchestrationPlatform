@@ -380,7 +380,7 @@ public sealed class ArgumentAndSessionUnitTests
     [Fact]
     public void BrowserPlatformFaultClassifier()
     {
-        var faults = new[] { BrowserErrorCodes.LowMemory, BrowserErrorCodes.LaunchFailed, BrowserErrorCodes.EngineNotAvailable, BrowserErrorCodes.SessionLost, BrowserErrorCodes.AuditFailed };
+        var faults = new[] { BrowserErrorCodes.LowMemory, BrowserErrorCodes.LaunchFailed, BrowserErrorCodes.EngineNotAvailable, BrowserErrorCodes.AuditFailed };
         var codes = typeof(BrowserErrorCodes).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
         foreach (var code in codes)
         {
@@ -395,6 +395,11 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.Contains("free memory", BrowserErrorCodes.MessageFor(BrowserErrorCodes.LowMemory), StringComparison.Ordinal);
         Assert.True(BrowserToolOutcome.Fail(BrowserErrorCodes.LowMemory).PlatformFault);
         Assert.False(BrowserToolOutcome.Refuse(BrowserErrorCodes.Busy).PlatformFault);
+        // BROWSER_SESSION_LOST is not a fault by code: refused (no such session for this call) it is model-recoverable, failed (the browser died under a live session) it is a fault.
+        Assert.False(BrowserErrorCodes.IsPlatformFault(BrowserErrorCodes.SessionLost));
+        Assert.False(BrowserToolOutcome.Refuse(BrowserErrorCodes.SessionLost).PlatformFault);
+        Assert.True(BrowserToolOutcome.Fail(BrowserErrorCodes.SessionLost).PlatformFault);
+        Assert.True(BrowserToolOutcome.Refuse(BrowserErrorCodes.AuditFailed).PlatformFault);
     }
 
     /// <summary>Builds a launch request for the unit tests of the launch profile.</summary>

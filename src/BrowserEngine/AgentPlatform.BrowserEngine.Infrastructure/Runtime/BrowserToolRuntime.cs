@@ -8,7 +8,7 @@
 //      a profile, a proxy or a browser flag; a secure reference is accepted only from the tool's FIXED parameters (BE-C18);
 //   3. open_browser checks the first URL against the session's outbound policy BEFORE any browser starts, takes a capacity slot (BROWSER_BUSY is the only retryable code),
 //      starts the session and navigates; every other operation finds its session in the registry bound to (tenant, project, run, connection) and runs ONE command on it.
-//      A session that is unknown, closed, expired, restarted away or belongs to anything else is BROWSER_SESSION_LOST, non-retryable, and is never reopened (BE-C17);
+//      A session that is unknown, closed, expired, restarted away or belongs to anything else is BROWSER_SESSION_LOST, non-retryable, and is never reopened (BE-C17); as a refusal (no session for this call) the model sees it, as a failure from a command on a live session (the browser died) it is a platform fault that fails the node;
 //   4. SECURE TEXT (type_into with a fixed secureTextRef naming a Credential ASSET, build-destination-simplification deliverable 4): the asset is resolved for the run's tenant and
 //      project (project asset wins over the shared one; missing, other project or not Credential is SECURE_TEXT_ASSET_NOT_FOUND) and must point at the tool's pinned credential
 //      pair; the lease comes from the Credential Broker for the run's tenant only and NAMES THE BROWSER CONNECTION (the Broker binds it to the Active revision and its start-URL

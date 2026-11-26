@@ -61,10 +61,11 @@ A failed step keeps a **screenshot** of the page (if the connection has that on)
 
 ## If the browser cannot start
 
-If the platform cannot start a browser for a step (the Runner is low on memory, the browser fails to launch, or the browser closes or crashes), the **agent step fails** with a plain message such as "The browser could not be started: the Runner is low on memory (BROWSER_LOW_MEMORY)". The agent is not told, so it does not guess other addresses or report "needs review" around the problem, and the run fails unless the workflow handles the failure.
+If the platform cannot start a browser for a step (the Runner is low on memory, the browser fails to launch, or the browser crashes while the agent is using it), the **agent step fails** with a plain message such as "The browser could not be started: the Runner is low on memory (BROWSER_LOW_MEMORY)". The agent is not told, so it does not guess other addresses or report "needs review" around the problem, and the run fails unless the workflow handles the failure.
 
 - Set **Retries** on the step (or an on-failure branch) to try again later. Each retry runs the whole agent again with a fresh browser.
 - A real capacity limit (too many browsers open at once) is different: the agent is told to try again later.
+- If the agent uses a browser session that does not exist (it was never opened, the id is wrong, or it timed out or was closed earlier), the agent is told to open a new one.
 - Page problems (an element is not found, a page does not load, an address is not allowed) still go back to the agent, which can try another way.
 - In your agent's instructions, tell it to submit status **failed** when it could not do the task at all, and **needs review** only when the work was done but a person should check it. The starter templates say this.
 

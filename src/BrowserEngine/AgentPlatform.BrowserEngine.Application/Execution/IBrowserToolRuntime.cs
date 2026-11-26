@@ -29,23 +29,25 @@ public sealed record BrowserToolCall(
 /// <param name="ErrorMessage">Fixed model-safe text on failure, else null.</param>
 /// <param name="Refused">True when no browser action was performed.</param>
 /// <param name="Retryable">True only for BROWSER_BUSY (BE-C17).</param>
-public sealed record BrowserToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused, bool Retryable = false)
+/// <param name="PlatformFault">True when the platform could not provide a working browser for this call (low memory, launch failure, engine not available, audit failure, or a browser that died UNDER a live session): the Runner ends the agent step instead of handing the error to the model. Decided where the outcome is produced, not by code alone: a BROWSER_SESSION_LOST for a call that found no session is false (the model can open a new one).</param>
+public sealed record BrowserToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused, bool Retryable = false, bool PlatformFault = false)
 {
     /// <summary>True when the call produced a result.</summary>
     public bool IsOk => ResultJson is not null;
 
-    /// <summary>True when the platform could not provide a browser (low memory, launch failure, engine not available, lost or crashed session, audit failure): the Runner ends the agent step instead of handing the error to the model.</summary>
-    public bool PlatformFault => ErrorCode is not null && Domain.BrowserErrorCodes.IsPlatformFault(ErrorCode);
-
-    /// <summary>Builds a refusal with the code's fixed text.</summary>
+    /// <summary>Builds a refusal (no browser action was performed) with the code's fixed text. A refusal is a platform fault only for the codes of <see cref="Domain.BrowserErrorCodes.IsPlatformFault"/>; a BROWSER_SESSION_LOST refusal (no such session for this call) is never one.</summary>
     /// <param name="code">The code.</param>
     /// <returns>The outcome.</returns>
-    public static BrowserToolOutcome Refuse(string code) => new(null, code, Domain.BrowserErrorCodes.MessageFor(code), true, Domain.BrowserErrorCodes.IsRetryable(code));
+    public static BrowserToolOutcome Refuse(string code) => new(null, code, Domain.BrowserErrorCodes.MessageFor(code), true, Domain.BrowserErrorCodes.IsRetryable(code), Domain.BrowserErrorCodes.IsPlatformFault(code));
 
-    /// <summary>Builds a failure (a browser action was attempted) with the code's fixed text.</summary>
+    /// <summary>
+    /// Builds a failure (a browser action was attempted on a session that existed) with the code's fixed text. BROWSER_SESSION_LOST here means the browser died under a live
+    /// session (driver, page or context closed mid-command), which is a platform fault; the registry-miss case is a refusal, built by <see cref="Refuse"/>.
+    /// </summary>
     /// <param name="code">The code.</param>
     /// <returns>The outcome.</returns>
-    public static BrowserToolOutcome Fail(string code) => new(null, code, Domain.BrowserErrorCodes.MessageFor(code), false, Domain.BrowserErrorCodes.IsRetryable(code));
+    public static BrowserToolOutcome Fail(string code) => new(null, code, Domain.BrowserErrorCodes.MessageFor(code), false, Domain.BrowserErrorCodes.IsRetryable(code),
+        Domain.BrowserErrorCodes.IsPlatformFault(code) || string.Equals(code, Domain.BrowserErrorCodes.SessionLost, StringComparison.Ordinal));
 }
 
 /// <summary>Runs browser tool calls for the Runner.</summary>

@@ -162,11 +162,13 @@ public static class BrowserErrorCodes
     public static bool IsRetryable(string code) => string.Equals(code, Busy, StringComparison.Ordinal);
 
     /// <summary>
-    /// Tells whether a code means the platform could not provide a browser (as opposed to a page-level or capacity problem the model can react to). A platform fault ends the
+    /// Tells whether a code ALONE means the platform could not provide a browser (as opposed to a page-level or capacity problem the model can react to). A platform fault ends the
     /// agent step as a node failure and is never handed back to the model. Page errors (element not found, navigation, timeouts), OUTBOUND_BLOCKED and BROWSER_BUSY are not faults.
+    /// BROWSER_SESSION_LOST is deliberately NOT in this list: with no session for the call (no open_browser yet, a wrong id, an idle or earlier-closed session) it is model-recoverable;
+    /// it is a fault only when it comes back from running a command on a live session, which BrowserToolOutcome.Fail decides.
     /// </summary>
     /// <param name="code">The code.</param>
-    /// <returns>True for BROWSER_LOW_MEMORY, BROWSER_LAUNCH_FAILED, ENGINE_NOT_AVAILABLE, BROWSER_SESSION_LOST (a closed or crashed browser) and BROWSER_AUDIT_FAILED.</returns>
+    /// <returns>True for BROWSER_LOW_MEMORY, BROWSER_LAUNCH_FAILED, ENGINE_NOT_AVAILABLE and BROWSER_AUDIT_FAILED.</returns>
     public static bool IsPlatformFault(string? code) =>
-        code is LowMemory or LaunchFailed or EngineNotAvailable or SessionLost or AuditFailed;
+        code is LowMemory or LaunchFailed or EngineNotAvailable or AuditFailed;
 }

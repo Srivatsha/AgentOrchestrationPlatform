@@ -101,7 +101,7 @@ public sealed class BrowserDispatchTests
     /// <returns>One row per code.</returns>
     public static IEnumerable<object[]> NonBusyCodes() =>
         typeof(BrowserErrorCodes).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!)
-            .Where(c => c != BrowserErrorCodes.Busy && !BrowserErrorCodes.IsPlatformFault(c)).Select(c => new object[] { c });
+            .Where(c => c != BrowserErrorCodes.Busy && c != BrowserErrorCodes.SessionLost && !BrowserErrorCodes.IsPlatformFault(c)).Select(c => new object[] { c });
 
     /// <summary>The platform-fault codes (no browser could be provided).</summary>
     /// <returns>One row per code.</returns>
@@ -123,6 +123,19 @@ public sealed class BrowserDispatchTests
             Assert.Equal(ToolInvocationErrorKind.PlatformFault, result.ErrorKind);
             Assert.Contains(code, result.ResultJson, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>A browser that died under a live session (a failed SessionLost) is a platform fault; a call that found no session (a refused SessionLost) goes back to the model as a plain rejection.</summary>
+    [Fact]
+    public async Task SessionLost_DeadBrowserIsAFault_NoSuchSessionStaysWithTheModel()
+    {
+        var died = await InvokeAsync(Build(new FakeBrowserRuntime(BrowserToolOutcome.Fail(BrowserErrorCodes.SessionLost))), Guid.NewGuid());
+        var noSession = await InvokeAsync(Build(new FakeBrowserRuntime(BrowserToolOutcome.Refuse(BrowserErrorCodes.SessionLost))), Guid.NewGuid());
+
+        Assert.Equal(ToolInvocationErrorKind.PlatformFault, died.ErrorKind);
+        Assert.NotEqual(ToolInvocationErrorKind.PlatformFault, noSession.ErrorKind);
+        Assert.False(noSession.Succeeded);
+        Assert.Contains(BrowserErrorCodes.SessionLost, noSession.ResultJson, StringComparison.Ordinal);
     }
 
     /// <summary>A real capacity limit (BROWSER_BUSY) stays Transient and goes back to the model; the memory floor is a platform fault, not BROWSER_BUSY.</summary>

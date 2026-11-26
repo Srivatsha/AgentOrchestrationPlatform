@@ -184,6 +184,7 @@ public sealed class BrowserToolRuntimeTests
             Assert.Equal(BrowserErrorCodes.SessionLost, outcome.ErrorCode);
             Assert.True(outcome.Refused);
             Assert.False(outcome.Retryable);
+            Assert.False(outcome.PlatformFault); // no such session for this call: the model can open a new one
         }
 
         Assert.Equal(otherRun.ErrorMessage, random.ErrorMessage);
@@ -210,6 +211,7 @@ public sealed class BrowserToolRuntimeTests
         var outcome = await Run(restarted, call);
         Assert.Equal(BrowserErrorCodes.SessionLost, outcome.ErrorCode);
         Assert.False(outcome.Retryable);
+        Assert.False(outcome.PlatformFault); // a registry miss reaches the model, it does not fail the node
         Assert.Equal(0, restarted.Fake.Launches);
         Assert.Equal(0, restarted.Registry.Count);
     }
@@ -269,7 +271,14 @@ public sealed class BrowserToolRuntimeTests
         h.Fake.Handler = _ => BrowserCommandResult.Fail(BrowserErrorCodes.SessionLost);
         var lost = await Run(h, h.Call("get_page_url", "{\"sessionId\":\"" + handle + "\"}"));
         Assert.Equal(BrowserErrorCodes.SessionLost, lost.ErrorCode);
+        Assert.True(lost.PlatformFault); // the browser died under a live session: the agent node fails
+        Assert.False(lost.Refused);
         Assert.Equal(0, h.Registry.Count);
+
+        // The next call finds no session (registry miss): that one goes back to the model.
+        var next = await Run(h, h.Call("get_page_url", "{\"sessionId\":\"" + handle + "\"}"));
+        Assert.Equal(BrowserErrorCodes.SessionLost, next.ErrorCode);
+        Assert.False(next.PlatformFault);
     }
 
     /// <summary>BE-C42: expired sessions (idle, lifetime) are closed by the reaper call.</summary>
