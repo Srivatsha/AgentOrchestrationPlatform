@@ -30,8 +30,11 @@
  * shows only tenant-wide assets (no project) for the Projects page's "Shared" entry, with no project selector.
  * Updated 2026-11-11 (build-asset-secrets): Text assets get a write-only "Secret" checkbox; a secret row shows "Secret value hidden"
  * and the edit form never prefills it (empty value keeps it). There is no reveal or copy-value control anywhere.
+ * Updated 2026-11-26 (build-browser-connection-wizard): the Credential form asks a Name and the Connection it is for (connections that have a login, by name);
+ * choosing one sets the target type and scope from it, and a read-only line says "Uses the login of <connection>". Credential target type and scope name moved under
+ * Advanced (collapsed), still editable; editing either clears the Connection choice. Editing a Credential asset preselects the connection whose login matches.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pager } from '@/shared/ui/Pager';
 import { useProjectScope } from './useProjectScope';
 import { ProjectDropdown } from '@/shared/ui/ProjectDropdown';
@@ -42,6 +45,8 @@ import { Dialog } from '@/shared/ui/Dialog';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { IconAssets, IconEdit, IconLock, IconPlus, IconTrash } from '@/shared/ui/icons';
 import type { AssetSummary, AssetTypeName } from '@/shared/api/IAssetClient';
+import type { ConnectionSummary } from '@/shared/api/IConnectorFrameworkClient';
+import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
 import { ApiError } from '@/shared/api/errors';
 import { useCanDo, useIsReadOnly } from '@/features/auth/permissionMatrix';
 import { assetRowKey, defaultValueFor, validateAssetForm } from './assetValidation';
@@ -68,7 +73,7 @@ export function AssetsPage({
   const projectId = sharedOnly ? null : (fixedProjectId ?? urlScope.projectId);
   // One server page at a time: the scope and the Shared (project-less only) view are sent to the server, which counts after its access filter.
   const { assets, paging, isLoading, error, refresh } = usePagedAssets(projectId, sharedOnly);
-  const { assetClient } = useClients();
+  const { assetClient, connectionsClient } = useClients();
   const canCreate = useCanDo('asset.create');
   const canEdit = useCanDo('asset.edit');
   const canDelete = useCanDo('asset.delete');
@@ -81,15 +86,64 @@ export function AssetsPage({
   const [isSecret, setIsSecret] = useState(false);
   const [credentialTargetType, setCredentialTargetType] = useState('');
   const [credentialScopeName, setCredentialScopeName] = useState('');
+  // The Credential form's Connection choice: the connections that have a login, the chosen one's id ('' for none) and whether Advanced is open.
+  const [loginConnections, setLoginConnections] = useState<ConnectionSummary[] | null>(null);
+  const [connectionId, setConnectionId] = useState('');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AssetSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  /**
+   * Loads the connections that have a login when the Credential form is open.
+   * @remarks Steps: list the connections once per opening; keep those whose Active or Draft revision names a credential scope; when editing, preselect the one whose target type and scope match the row; with no connection to offer (or no match on edit) open Advanced so the pair can still be typed.
+   */
+  useEffect(() => {
+    if (!showForm || assetType !== 'Credential') return undefined;
+    let cancelled = false;
+    setLoginConnections(null);
+    connectionsClient
+      .listConnections()
+      .then((all) => {
+        if (cancelled) return;
+        const withLogin = all.filter((c) => !c.isArchived && !!c.credentialScopeName);
+        setLoginConnections(withLogin);
+        const match = editing ? withLogin.find((c) => c.credentialScopeName === editing.credentialScopeName && (c.credentialTargetType ?? '').toLowerCase() === (editing.credentialTargetType ?? '').toLowerCase()) : undefined;
+        setConnectionId(match?.connectionId ?? '');
+        if (withLogin.length === 0 || (editing && !match)) setAdvancedOpen(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoginConnections([]);
+        setAdvancedOpen(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showForm, assetType, editing, connectionsClient]);
+
+  /**
+   * Takes a Connection choice.
+   * @param id The connection id ('' for none).
+   * @remarks Steps: remember the choice; a connection sets the target type and scope name from its login; none leaves the pair as it is.
+   */
+  function chooseConnection(id: string) {
+    setConnectionId(id);
+    const c = loginConnections?.find((x) => x.connectionId === id);
+    if (c) {
+      setCredentialTargetType(c.credentialTargetType ?? '');
+      setCredentialScopeName(c.credentialScopeName ?? '');
+    }
+  }
+
   /** Opens the form in create mode with empty fields and the Text default. */
   function openCreate() {
     setEditing(null);
+    setConnectionId('');
+    setAdvancedOpen(false);
     setName('');
     setAssetType('Text');
     setValue(defaultValueFor('Text'));
@@ -106,6 +160,8 @@ export function AssetsPage({
    */
   function openEdit(a: AssetSummary) {
     setEditing(a);
+    setConnectionId('');
+    setAdvancedOpen(false);
     setName(a.name);
     setAssetType(a.assetTypeName);
     // A secret's value is never prefilled (the server does not send it); empty means keep.
@@ -363,32 +419,67 @@ export function AssetsPage({
             {assetType === 'Credential' ? (
               <>
                 <div>
-                  <label className="field-label" htmlFor="asset-cred-target">
-                    Credential target type
+                  <label className="field-label" htmlFor="asset-connection">
+                    Connection
                   </label>
-                  <input
-                    id="asset-cred-target"
-                    className="field-input"
-                    placeholder="e.g. Salesforce"
-                    value={credentialTargetType}
-                    onChange={(e) => setCredentialTargetType(e.target.value)}
-                    autoFocus={editing !== null}
-                  />
+                  <select id="asset-connection" className="field-input" value={connectionId} onChange={(e) => chooseConnection(e.target.value)} autoFocus={editing !== null}>
+                    <option value="">{loginConnections === null ? 'Loading connections...' : 'Choose the connection this login is for'}</option>
+                    {(loginConnections ?? []).map((c) => (
+                      <option key={c.connectionId} value={c.connectionId}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  {(() => {
+                    const chosen = loginConnections?.find((c) => c.connectionId === connectionId);
+                    return chosen ? (
+                      <p className="mt-1 flex items-center gap-2 text-xs text-ink-soft" data-testid="asset-uses-login">
+                        <TypeIcon iconKey={chosen.typeKey ?? ''} size={16} />
+                        {`Uses the login of ${chosen.name}`}
+                      </p>
+                    ) : loginConnections !== null && loginConnections.length === 0 ? (
+                      <p className="mt-1 text-xs text-ink-muted">No connection has a login yet. Add a login while you create a connection, or open Advanced to name one.</p>
+                    ) : null;
+                  })()}
                 </div>
-                <div>
-                  <label className="field-label" htmlFor="asset-cred-scope">
-                    Credential scope name
-                  </label>
-                  <input
-                    id="asset-cred-scope"
-                    className="field-input"
-                    placeholder="e.g. read-only"
-                    value={credentialScopeName}
-                    onChange={(e) => setCredentialScopeName(e.target.value)}
-                  />
-                </div>
+                <details open={advancedOpen} onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)} className="rounded-md border border-line p-3">
+                  <summary className="cursor-pointer text-sm font-medium text-ink-soft">Advanced</summary>
+                  <div className="mt-2 flex flex-col gap-3">
+                    <div>
+                      <label className="field-label" htmlFor="asset-cred-target">
+                        Credential target type
+                      </label>
+                      <input
+                        id="asset-cred-target"
+                        className="field-input"
+                        placeholder="e.g. Browser"
+                        value={credentialTargetType}
+                        onChange={(e) => {
+                          setCredentialTargetType(e.target.value);
+                          setConnectionId('');
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="asset-cred-scope">
+                        Credential scope name
+                      </label>
+                      <input
+                        id="asset-cred-scope"
+                        className="field-input"
+                        placeholder="e.g. demo-portal"
+                        value={credentialScopeName}
+                        onChange={(e) => {
+                          setCredentialScopeName(e.target.value);
+                          setConnectionId('');
+                        }}
+                      />
+                    </div>
+                    <p className="text-xs text-ink-muted">Changing either one clears the Connection choice above.</p>
+                  </div>
+                </details>
                 <p className="text-xs text-ink-muted">
-                  This is a pointer only -- the secret itself lives in the Credential Broker and is never entered or shown here.
+                  This is a pointer only. The login itself lives in the vault and is never entered or shown here.
                 </p>
               </>
             ) : (
