@@ -138,8 +138,8 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-26T05:14:56.634Z",
-    "rosterLastUpdated": "2026-11-26T04:52:31.227Z",
+    "snapshotAt": "2026-11-26T14:33:13.339Z",
+    "rosterLastUpdated": "2026-11-26T07:32:48.920Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -2682,17 +2682,39 @@
       "name": "Frontend Architect (connections)",
       "type": "architect",
       "chunk": "build-browser-connection-wizard",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-26T04:52:31.000Z"
     },
     {
       "name": "Backend Dev (connections)",
       "type": "middleware-api-agent",
       "chunk": "build-browser-connection-wizard",
-      "status": "In Progress",
-      "presence": "Online",
+      "status": "Completed",
+      "presence": "Offline",
       "startedAt": "2026-11-26T04:52:31.000Z"
+    },
+    {
+      "name": "UI Dev (connections)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-26T06:13:56.000Z"
+    },
+    {
+      "name": "Security Engineer (connections)",
+      "type": "security-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline"
+    },
+    {
+      "name": "QA Engineer (connections)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline"
     }
   ],
   "chunks": [
@@ -5597,9 +5619,9 @@
       "blocks": "See ledger notes",
       "precondition": null,
       "preStart": "Approved (2026-11-25, Frontend Architect (connections))",
-      "postCompletion": "In progress",
-      "revisionCycles": 0,
-      "notes": "**Pre-start: Approved, Frontend Architect (connections), 2026-11-25.** Queue step 10 (owner 2026-11-25). Brief on branch feat/connections-plumbing (C:/wt/conn, from master 3e2b7906), commit 454b37c4: .claude/skills/build-browser-connection-wizard/SKILL.md. Dependencies merged on master: build-connection-wizard, build-destination-simplification, build-setup-getting-started, build-browser-engine, build-starter-agents (phase 2), build-assets-service, build-vault-secrets, build-platform-audit. No in-flight chunk claims these files (one chunk at a time). Design: Browser wizard type (A1), browserOpen Test in the Runner (A2), tenant scope registry security.TenantCredentialScopes (A3, migration at finish, after 0064), Add/Replace a login routes with derived scope and target, required audit, never echoed (A4), write-only ICredentialSecretWriter with a Development file store shared with the Broker; production vault writers deferred as a follow-up (A5). Part B (Console) waits for the owner's mockup approval. Builders: Backend Dev (connections) part A; UI Dev (connections) part B. Mandatory: Security Engineer (connections), QA Engineer (connections).",
+      "postCompletion": "Approved (2026-11-26, not merged)",
+      "revisionCycles": 1,
+      "notes": "**Post-Completion: Approved after revision cycle 1, Frontend Architect (connections), 2026-11-26. Branch feat/connections-plumbing (C:/wt/conn), head 6b8f81bb, NOT MERGED; migrations 0065_Security_TenantCredentialScopes, 0066_Connectors_BrowserOpenTest, 0067_Security_TenantCredentialScopeReplaced applied to OwnerTest only (renumber at merge if master moves).** Security Engineer (connections): Needs Revision on 118a5b9c (SE-L01 blocking: one person could replace the login of an Active connection; SE-L02..L07), all closed in 664e9f3c/6b8f81bb, re-review Approved; accepted non-blocking follow-ups: malformed bodies outside the refusal budget, Active-count race on replace, HoldsAsync doc comment, marker wording and active-revision display. QA Engineer (connections): Approved; non-blocking QA-C01 cross-process lock test, QA-C02 run StartPageProbeLiveTests where Chromium launches, QA-C03 Console test for Mailbox Microsoft 365 saved logins only. Owner follow-ups: pending second-person login replace (threat note R5); production vault writers (HashiCorp KV, Azure Key Vault, Conjur) with tenant-segment assertion. Architect checks: every changed non-test .cs file has a header, no Console.Write/AddConsole, no csproj changes, docs and threat note present. Builders ran touched suites only; coordinator to run full suites at merge (full AgentRunner mandatory). Known: PlatformApi BackgroundServiceLeaseHostTests timing test flaky (unrelated); WebApiGateway PlatformAuditApprovalsHttpTests flaked once under load. Earlier: pre-start Approved 2026-11-25 (brief 454b37c4); revision cycle 1 opened 2026-11-26 after the security review.",
       "assignedAgent": null,
       "deliverables": [
         "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
