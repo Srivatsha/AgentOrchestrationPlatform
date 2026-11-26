@@ -1,6 +1,6 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-19",
+  "updated": "2026-11-25",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
@@ -572,7 +572,7 @@
     {
       "id": "queue-consumer",
       "area": "Queues",
-      "status": "branch feat/queue-consumer",
+      "status": "master",
       "since": "a18c8c87",
       "title": "Queue trigger: one workflow run per queue item, outcome written back to the item",
       "where": "Worktree C:wtqueue (branch feat/queue-consumer); Console Release > Environments > workflow > Triggers; Execution > Runs > Queues; Help > Queues",
@@ -628,7 +628,7 @@
     {
       "id": "console-polish",
       "area": "Console",
-      "status": "branch",
+      "status": "master",
       "since": "feat/console-polish",
       "title": "Console polish: simpler editors, a status line, sticky actions, schemas as a field list, a light theme with depth",
       "where": "Branch worktree C:\\wt\\polish; Console on a side port (npx vite --port 5190 from frontend/console); Agent Hub > Agents > an agent made from the Classifier / Router template",
@@ -660,6 +660,72 @@
         "5. List pages (Agent Hub tabs, Runs, Approvals, Projects, Users, Personas, Models, Environments, Dashboard) have a white header card and white table and filter cards."
       ],
       "expect": "Every screen follows the approved design in both themes, rename never changes an agent ID, and a connection can be withdrawn, resumed and discovered without dead ends."
+    },
+    {
+      "id": "setup-getting-started",
+      "area": "Setup",
+      "status": "master",
+      "since": "2026-11-25",
+      "title": "One-command dev start, dev sign-in that scales, plain errors, Connections in Configure",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 and open the Console",
+      "as": "Dev Tenant Admin, then another Admin",
+      "steps": [
+        "1. Stop services, delete scripts\\.logs\\dev-logins.json, run scripts\\dev-services-up.ps1: it creates the file from the demo lab reader and says '1 dev login(s) loaded'; no password printed.",
+        "2. Dev sign-in lists only the seed users and loads at once.",
+        "3. Configure > Connections > Add connection > SQL Server (localhost\\SRI, DemoLabErp, scope db-read): Run test submits automatically and passes; untick Trust the server certificate to see the plain TLS message.",
+        "4. Old /agent-hub?tab=connectors links land on /connections; Agent Hub shows Agents, Templates, Tools, Node types; one breadcrumb on connection pages."
+      ],
+      "expect": "Everything starts with one command; tests with the login need no manual submit; errors name the fix."
+    },
+    {
+      "id": "canvas-connectors",
+      "area": "Workflow Studio",
+      "status": "master",
+      "since": "2026-11-25",
+      "title": "Canvas: right-angle lines, plain labels, rule on the diamond, line hops, Focus mode",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 and open the Console",
+      "as": "Any author",
+      "steps": [
+        "1. Open a workflow: right-angle lines from node sides; Yes green, No orange, On error red dashed, Approved gold, retry loop violet below (or left in Vertical).",
+        "2. Decision shows its rule on the diamond; lines leave by the corner facing their target; crossing lines hop.",
+        "3. Show dots toggle remembered; Ctrl+wheel or pinch zooms to the pointer, plain wheel scrolls.",
+        "4. One header row with the info button; one toolbar row; Focus hides nav and headers, Esc exits; bottom-right controls unchanged.",
+        "5. Run view: taken lines are green, the join shows k of N finished."
+      ],
+      "expect": "A clean, readable canvas with more room on a laptop."
+    },
+    {
+      "id": "starter-agents-2",
+      "area": "Agent Hub",
+      "status": "master",
+      "since": "2026-11-25",
+      "title": "Data Fetcher and Web Navigator templates; connection approval fixes",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 and open the Console (demo lab running)",
+      "as": "Alice Admin, Dev User, Maya Approver",
+      "steps": [
+        "1. Alice creates a SQL Server connection to DemoLabErp (scope db-read); Dev User tests, picks erp.PurchaseOrders and erp.GoodsReceipts, submits once (no withdraw); Alice sees why she cannot approve and who can; Maya (Approver) sees Connections read-only and approves.",
+        "2. Agent Hub > Templates > Data Fetcher > Use template with that connection; publishing the agent is refused until its tools are published; publish tools (Maya), then the agent; run 'Find purchase order PO-100001 and its goods receipts'.",
+        "3. Browser connection to http://localhost:6620 (auth type none, scope portal-login, target Browser; Credential asset portal-login of type Credential, target Browser) via Advanced > definition for now; Web Navigator template; publish its 10 tools and the agent; run the goal to list portal invoices.",
+        "4. New workflow requires a project (dialog prefilled from the filter)."
+      ],
+      "expect": "Both agents read the demo lab end to end; approvals never dead-end."
+    },
+    {
+      "id": "run-readability",
+      "area": "Runs",
+      "status": "branch feat/run-readability",
+      "since": "2026-11-25",
+      "title": "Run page: header totals, Issues list, Steps tab, formatted JSON, Show full",
+      "where": "Side ports: Console http://localhost:5191 (OwnerTest), started by the coordinator",
+      "as": "Dev Tenant Admin",
+      "steps": [
+        "1. Open a finished agent run: totals (steps, agent steps, model calls, cost, duration); a run with no agents shows 0 model calls and $0.00.",
+        "2. Issues list one per row with How to fix / Go to step / Show full.",
+        "3. Steps tab: newest first; Problems only, Kind and search filters; pager; expand an agent row (version, tokens, cost, iterations) and its tool calls.",
+        "4. JSON viewer: JSON inside strings decoded, long lists folded, search, Copy, Show as stored; masked values in amber.",
+        "5. Show full on a long output loads it whole; the old Step details drawer still opens from the Run tab."
+      ],
+      "expect": "Any run is readable without opening raw JSON."
     }
   ]
 }
