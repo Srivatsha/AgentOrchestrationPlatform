@@ -220,6 +220,10 @@
     {
       "chunk": "build-notifications",
       "note": "Frozen until the AP milestone is done (owner, 2026-11-18)"
+    },
+    {
+      "chunk": "(new) build-agent-instruction-layers",
+      "note": "Parked by the owner, 2026-11-26. Three instruction layers for every agent: (1) platform rules, NOT hardcoded: stored as versioned data, edited only by platform operators, never by tenant admins or builders; today's fixed texts (submit_result description and status rules) move there; (2) tenant instructions edited by tenant Admins, versioned, second-person publish, each run records the version used and step details show it; (3) the agent's own instructions. Platform rules are placed last and win on conflict. Needs a platform-operator role, which does not exist today (all personas are tenant-scoped)."
     }
   ],
   "ownerDiscussions": [
