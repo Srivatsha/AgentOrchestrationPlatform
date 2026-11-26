@@ -1942,8 +1942,8 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-26T04:20:49.890Z",
-    "rosterLastUpdated": "2026-11-25T23:55:13.452Z",
+    "snapshotAt": "2026-11-26T05:10:33.230Z",
+    "rosterLastUpdated": "2026-11-26T04:52:31.227Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -4481,28 +4481,25 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-26T02:45:48.281Z"
+    },
+    {
+      "name": "Frontend Architect (connections)",
+      "type": "architect",
+      "chunk": "build-browser-connection-wizard",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-26T04:52:31.000Z"
+    },
+    {
+      "name": "Backend Dev (connections)",
+      "type": "middleware-api-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "In Progress",
+      "presence": "Online",
+      "startedAt": "2026-11-26T04:52:31.000Z"
     }
   ],
   "chunks": [
-    {
-      "id": "build-test-stability",
-      "tier": "10",
-      "description": "Tier 10 (speed) — fix the tests that fail only under machine load (SQL timeouts, deadlocks, lease and chain-lock waits) at the source, so full suites pass in one run and chunks stop re-running them.",
-      "dependsOn": "",
-      "blocks": "",
-      "precondition": null,
-      "preStart": "Approved (2026-11-20, Backend Architect (stability))",
-      "postCompletion": "Approved, merged",
-      "revisionCycles": 2,
-      "notes": "**Merged to master (054f77a7).** Branch feat/test-stability head 74442cdc (C:/wt/stab), test-only, no production code. QA Engineer approved. Proof runs on OwnerTest after merging master: AgentRunner 970/970, AgentCatalog 782/782, WebApiGateway 1250/1271: 13 failures from destination 0060 on OwnerTest (CredentialScopesHttpTests 12, PlatformAuditHttpTests.EveryAuditedUserRoute 1) plus ConnectionWizardHttpTests.CredentialLine_FollowsTheAllowedHosts (same cause), and 8 PrincipalKindHttpTests (401 instead of 403 in the full run; 13/13 alone and 143/143 in a combined run with the vault classes; cause not found after revision 2).||build-destination-simplification|10|Approved|In progress (paused)|0|**In progress, paused 2026-11-20 (owner: one chunk at a time).** Branch feat/destination-simplification (C:/wt/dest, head 46e98800): credentials bound to the approved connection's destination, host lists removed, fixed protections, tests rewritten; remaining: engines, browser Credential asset, docs, reviews. Migration 0060 already applied to OwnerTest.||build-queue-consumer|10|Approved|Approved (awaiting merge, paused)|2|**Post-Completion: Approved after 2 revision cycles, Backend Architect (queues), 2026-11-20, branch feat/queue-consumer head 07b2d6c8 (C:/wt/queue), migration 0060 (renumber to 0061 if destination merges first).** Queue trigger, one run per item, outcomes, retries, concurrency, crash recovery, email attachment grant. PAUSED: merges after test stability, when the owner says (one chunk at a time).",
-      "assignedAgent": null,
-      "deliverables": [],
-      "definitionOfDone": [],
-      "doNot": [
-        "Do not delete or skip a test to make a suite pass; do not weaken an assertion's intent.",
-        "Do not create, recreate or drop any database."
-      ]
-    },
     {
       "id": "build-walking-skeleton",
       "tier": "0",
@@ -7376,6 +7373,45 @@
         "Do not build a queue node inside workflows, dispatcher templates, SLA or priority scheduling, or bulk re-queue: out of scope for the AP milestone.",
         "Do not treat item payloads as instructions; they are data passed to the run."
       ]
+    },
+    {
+      "id": "build-test-stability",
+      "tier": "10",
+      "description": "Tier 10 (speed) — fix the tests that fail only under machine load (SQL timeouts, deadlocks, lease and chain-lock waits) at the source, so full suites pass in one run and chunks stop re-running them.",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Approved (2026-11-20, Backend Architect (stability))",
+      "postCompletion": "Approved, merged",
+      "revisionCycles": 2,
+      "notes": "**Merged to master (054f77a7).** Branch feat/test-stability head 74442cdc (C:/wt/stab), test-only, no production code. QA Engineer approved. Proof runs on OwnerTest after merging master: AgentRunner 970/970, AgentCatalog 782/782, WebApiGateway 1250/1271: 13 failures from destination 0060 on OwnerTest (CredentialScopesHttpTests 12, PlatformAuditHttpTests.EveryAuditedUserRoute 1) plus ConnectionWizardHttpTests.CredentialLine_FollowsTheAllowedHosts (same cause), and 8 PrincipalKindHttpTests (401 instead of 403 in the full run; 13/13 alone and 143/143 in a combined run with the vault classes; cause not found after revision 2).",
+      "assignedAgent": null,
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": [
+        "Do not delete or skip a test to make a suite pass; do not weaken an assertion's intent.",
+        "Do not create, recreate or drop any database."
+      ]
+    },
+    {
+      "id": "build-browser-connection-wizard",
+      "tier": "10",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved (2026-11-25, Frontend Architect (connections))",
+      "postCompletion": "In progress",
+      "revisionCycles": 0,
+      "notes": "**Pre-start: Approved, Frontend Architect (connections), 2026-11-25.** Queue step 10 (owner 2026-11-25). Brief on branch feat/connections-plumbing (C:/wt/conn, from master 3e2b7906), commit 454b37c4: .claude/skills/build-browser-connection-wizard/SKILL.md. Dependencies merged on master: build-connection-wizard, build-destination-simplification, build-setup-getting-started, build-browser-engine, build-starter-agents (phase 2), build-assets-service, build-vault-secrets, build-platform-audit. No in-flight chunk claims these files (one chunk at a time). Design: Browser wizard type (A1), browserOpen Test in the Runner (A2), tenant scope registry security.TenantCredentialScopes (A3, migration at finish, after 0064), Add/Replace a login routes with derived scope and target, required audit, never echoed (A4), write-only ICredentialSecretWriter with a Development file store shared with the Broker; production vault writers deferred as a follow-up (A5). Part B (Console) waits for the owner's mockup approval. Builders: Backend Dev (connections) part A; UI Dev (connections) part B. Mandatory: Security Engineer (connections), QA Engineer (connections).",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
     },
     {
       "id": "build-notifications",
