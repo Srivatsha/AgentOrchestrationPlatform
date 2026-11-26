@@ -57,13 +57,13 @@ function startHost(startUrl: string): string {
  * @returns The explanation, the Open start page button, the progress or result, the other-site warning and any refusal.
  * @remarks Steps: the button posts a `browserOpen` test for the saved Draft (no login, no early submission); the hook polls it; the result is worded by code; sameOrigin false adds the warning.
  */
-export function BrowserTestPanel({ connectionId, revisionId, startUrl, pollMs, intro }: { connectionId: string; revisionId: string; startUrl: string; pollMs?: number; intro?: string }) {
+export function BrowserTestPanel({ connectionId, revisionId, startUrl, pollMs, intro, hideSkipNote }: { connectionId: string; revisionId: string; startUrl: string; pollMs?: number; intro?: string; hideSkipNote?: boolean }) {
   const job = useTestJob(pollMs);
   const done = job.test && (job.test.status === 'Completed' || job.test.status === 'Expired') ? describeBrowserTest(job.test) : null;
   return (
     <div className="flex flex-col gap-3" data-testid="browser-test">
       <p className="text-sm text-ink-soft">{intro ?? 'The platform opens the start page once in a fresh browser, without any login, and tells you whether it loaded.'}</p>
-      <p className="text-xs text-ink-muted">No login is used and nothing is typed. You can skip this step and test later from the connection's Test tab.</p>
+      <p className="text-xs text-ink-muted">{hideSkipNote ? 'No login is used and nothing is typed.' : "No login is used and nothing is typed. You can skip this step and test later from the connection's Test tab."}</p>
       <div>
         <Button variant="primary" disabled={job.running} onClick={() => void job.start(connectionId, { revisionId, kind: 'browserOpen' })}>
           {job.running ? 'Opening...' : 'Open start page'}

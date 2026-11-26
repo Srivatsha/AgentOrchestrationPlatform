@@ -15,7 +15,7 @@ import { useClients } from '@/shared/api/ClientProvider';
 import type { LoginConnectionType, SavedLogin } from '@/shared/api/ICredentialLoginsClient';
 import { Alert, Button } from '@/shared/ui';
 import { useHubLoad } from '../../useHubLoad';
-import { describeCapabilityReason, describeLoginFailure } from './loginMessages';
+import { describeCapabilityReason, describeLoginFailure, replaceWarning } from './loginMessages';
 import type { SignInChoice } from './wizardModel';
 
 /** What the step reports back to the wizard when a login was added. */
@@ -185,6 +185,11 @@ export function SignInStep({
               )}
               {chosen && replacing && (
                 <div className="flex flex-col gap-2 rounded-md bg-section-head p-3" data-testid="replace-login">
+                  {(chosen.activeConnectionCount ?? 0) > 0 && (
+                    <Alert tone="warning">
+                      <span data-testid="replace-warning">{replaceWarning(chosen.activeConnectionCount ?? 0)}</span>
+                    </Alert>
+                  )}
                   <p className="text-xs text-ink-soft">{`This replaces the login for everything that uses ${chosen.name} (${usedByText(chosen.connectionCount)}). The old one cannot be recovered.`}</p>
                   <SecretFields idBase={`${idBase}-replace`} username={username} password={password} onUsername={setUsername} onPassword={setPassword} />
                   <div className="flex gap-2">

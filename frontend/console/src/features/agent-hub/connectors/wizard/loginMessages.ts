@@ -13,6 +13,31 @@ export const STORE_NOT_CONFIGURED_MESSAGE = "This platform's vault does not take
 /** The sentence for a 403 without a code: the permission is missing. */
 export const NO_PERMISSION_MESSAGE = 'You need permission to manage connections and assets to add a login.';
 
+/** The sentence for a 403 PUBLISH_REQUIRED on Replace login (SE-L01). */
+export const PUBLISH_REQUIRED_MESSAGE = 'Only someone who can publish connections may replace a login that approved connections use.';
+
+/**
+ * The warning shown before the Replace login fields when approved connections use the login.
+ * @param count Number of approved connections that use it.
+ * @returns The plain warning.
+ */
+export function replaceWarning(count: number): string {
+  return `This login is used by ${count} approved ${count === 1 ? 'connection' : 'connections'}. Replacing it changes the account they sign in with. You need permission to publish connections.`;
+}
+
+/**
+ * The marker line shown when a login was replaced under approved connections.
+ * @param at UTC time or null.
+ * @param by Display name or null.
+ * @returns The sentence, or null when nothing was replaced.
+ */
+export function loginReplacedText(at: string | null | undefined, by: string | null | undefined): string | null {
+  if (!at) return null;
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return null;
+  return `Login replaced ${d.toLocaleString()}${by ? ` by ${by}` : ''}`;
+}
+
 /**
  * Words why Add a login is not available.
  * @param reason The capabilities' reason code (or null).
@@ -30,6 +55,7 @@ export function describeCapabilityReason(reason: string | null | undefined): str
  */
 export function describeLoginFailure(e: unknown): string {
   if (!(e instanceof ApiError)) return 'The login was not saved. Try again.';
+  if (e.status === 403 && e.code === 'PUBLISH_REQUIRED') return PUBLISH_REQUIRED_MESSAGE;
   if (e.status === 403 && !e.code) return NO_PERMISSION_MESSAGE;
   switch (e.code) {
     case 'LOGIN_INVALID':

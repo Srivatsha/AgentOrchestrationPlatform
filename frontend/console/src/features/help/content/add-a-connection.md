@@ -19,7 +19,7 @@ A REST API has five steps. **SQL Server** and **Mailbox** add a **Sign-in** step
 
 A login is a user name and password kept in the platform's **vault**. You pick it **by name**. You never type a scope name or a target type: the platform works those out. The step has up to three choices:
 
-- **Use a saved login.** Pick one from the list. Each shows **used by N connections**, so you can see what else uses it. **Replace login** (shown beside a chosen login, when the platform allows it) swaps the stored user name and password for everything that uses it.
+- **Use a saved login.** Pick one from the list. Each shows **used by N connections**, so you can see what else uses it. **Replace login** (shown beside a chosen login, when the platform allows it) swaps the stored user name and password for everything that uses it. When approved connections use the login, the step warns first (*This login is used by N approved connections. Replacing it changes the account they sign in with.*) and only someone who can **publish connections** may replace it. Anyone else is told so and nothing changes. The connection then shows **Login replaced [date and time] by [name]**, and the approver of a later submission sees the same line, so a swapped account is never a surprise.
 - **Add a login.** Give it a name (it starts as the connection name followed by the word login), a **Username** and a **Password**, then choose **Save login**. They go straight to the vault. **They are never shown again, not even to you**, and the page clears them as soon as they are sent. A line then says *Login Demo Portal login saved to the vault. It is never shown again.*, and the new login is chosen for you.
 - **No sign-in** (Browser only). Use it when the start page is public.
 

@@ -27,6 +27,8 @@ export interface SavedLogin {
   scopeName: string;
   /** How many connections use this login. */
   connectionCount: number;
+  /** How many approved (Active) connections use this login; replacing it needs publish permission when above 0. */
+  activeConnectionCount?: number;
 }
 
 /** The body of an Add a login call. The user name and password are sent once and never kept by the Console. */

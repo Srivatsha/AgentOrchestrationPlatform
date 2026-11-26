@@ -43,6 +43,8 @@ import { MailboxTestPanel } from './wizard/MailboxPanels';
 import { RelationalTestPanel } from './wizard/RelationalTestPanel';
 import { ConnectionTypeLabel, deriveType } from './connectionType';
 import { ApprovalPanel } from './wizard/ApprovalPanel';
+import { BrowserTestPanel } from './wizard/BrowserTestPanel';
+import { loginReplacedText } from './wizard/loginMessages';
 import { EarlySubmitNote } from './wizard/EarlySubmit';
 import { FailureAlert, FrameworkStatusChip, MAKER_CHECKER_REVISION_MESSAGE, describeFrameworkFailure, formatWhen, type FrameworkFailure } from './connectorDisplay';
 import { formFromRevision, toRevisionInput, validateRevision, type RevisionFormValues } from './connectionForm';
@@ -149,6 +151,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   const readOnly = !access.canManage || connection.isArchived;
   const relational = connection.typeKey === 'sql-server';
   const mailbox = connection.typeKey === 'mailbox';
+  const browser = connection.typeKey === 'browser';
 
   const schema = useHubLoad(async () => {
     const def = await connectorDefinitionsClient.getDefinition(connection.definitionId);
@@ -394,7 +397,17 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
                 {earlySubmitScope !== null && <EarlySubmitNote scope={earlySubmitScope} />}
               </section>
             )}
-            {tab === 'test' && !connection.isArchived && !relational && !mailbox && (
+            {tab === 'test' && !connection.isArchived && browser && working && (
+              <section aria-label="Test connection" className="flex flex-col gap-3">
+                <h3 className="section-title">Test connection</h3>
+                {access.canManage ? (
+                  <BrowserTestPanel connectionId={connection.connectionId} revisionId={(active ?? working).revisionId} startUrl={(active ?? working).baseUrl} pollMs={pollMs} hideSkipNote intro="The platform opens the start page once in a fresh browser, without any login, and tells you whether it loaded. It tests the active revision, else the draft." />
+                ) : (
+                  <p className="text-xs text-ink-muted">Testing needs permission to manage connectors.</p>
+                )}
+              </section>
+            )}
+            {tab === 'test' && !connection.isArchived && !relational && !mailbox && !browser && (
               <>
                 <ConnectionTestPanel connectionId={connection.connectionId} revisions={revisions} pollMs={pollMs} beforeRun={beforeRun} />
                 {earlySubmitScope !== null && <EarlySubmitNote scope={earlySubmitScope} />}
@@ -428,6 +441,12 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
                       <span className="text-xs text-ink-soft">Renaming never changes where the connection points or which credential it uses: those change only when you save a new version.</span>
                     </div>
                   </Section>
+                )}
+
+                {loginReplacedText(working?.loginReplacedAt, working?.loginReplacedByName) && (
+                  <Alert tone="warning">
+                    <span data-testid="login-replaced-detail">{loginReplacedText(working?.loginReplacedAt, working?.loginReplacedByName)}</span>
+                  </Alert>
                 )}
 
                 <section aria-label="Working copy" className="flex flex-col gap-4">

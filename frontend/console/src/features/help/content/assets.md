@@ -41,7 +41,7 @@ A Credential asset asks only two things: a **Name** and the **Connection** it is
 - If no connection has a login yet, the form says so. Add a login while you create a connection (see [Add a connection](/help/add-a-connection#sign-in-logins-by-name)), or open **Advanced**.
 - **Edit** a Credential asset and the form chooses the connection whose login matches, when there is one.
 
-The asset is still a pointer only. The user name and password are never entered or shown here.
+The asset is still a pointer only. The user name and password are never entered or shown here. A login is replaced in the connection wizard (Sign-in step, Replace login); when approved connections use it, replacing it needs permission to publish connections, and those connections show that the login was replaced.
 
 ## Secret Text assets
 

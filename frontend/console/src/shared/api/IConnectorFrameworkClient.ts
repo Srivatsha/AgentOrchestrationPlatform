@@ -184,6 +184,10 @@ export interface ConnectionRevisionRecord {
   activatedAt: string | null;
   /** The token an activation must send as `If-Match`. */
   rowVersion: string;
+  /** When the login this revision uses was last replaced while approved connections used it (UTC), or null. */
+  loginReplacedAt?: string | null;
+  /** Display name of who replaced it, or null. */
+  loginReplacedByName?: string | null;
 }
 
 /** A connection with its revisions, newest first. */

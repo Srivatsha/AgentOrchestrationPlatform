@@ -207,6 +207,10 @@ export interface CredentialLine {
   text: string;
   /** True when the server's shared binding rule says the scope is already approved for exactly this destination (information only; approval stays required). */
   serverApproved?: boolean;
+  /** When the login was replaced while approved connections used it (UTC), or null/absent. */
+  loginReplacedAt?: string | null;
+  /** Display name of who replaced it. */
+  loginReplacedByName?: string | null;
 }
 
 /** Whether the calling user can approve a submission now, and if not, why and who could (computed by the server for the caller). */
