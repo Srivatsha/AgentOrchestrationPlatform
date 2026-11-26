@@ -1942,7 +1942,7 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-26T21:24:00.470Z",
+    "snapshotAt": "2026-11-26T21:24:35.488Z",
     "rosterLastUpdated": "2026-11-26T20:09:16.561Z",
     "sources": [
       ".claude/build-status.md",
@@ -7793,7 +7793,7 @@
     var m = /^\s*(Approved|Needs Revision|Blocked|Escalated|Not started|In progress)/i.exec(String(v || ''));
     if (!m) return '';
     var w = m[1].toLowerCase();
-    return w === 'approved' ? 'Approved' : w === 'needs revision' ? 'Needs Revision' : w === 'blocked' ? 'Blocked' : w === 'escalated' ? 'Escalated' : '';
+    return w === 'approved' ? 'Approved' : w === 'needs revision' ? 'Needs Revision' : w === 'blocked' ? 'Blocked' : w === 'escalated' ? 'Escalated' : w === 'in progress' ? 'In progress' : '';
   }
   function chunkStatus(chunk) {
     var pc = verdictWord(chunk.postCompletion), ps = verdictWord(chunk.preStart);
@@ -7805,6 +7805,8 @@
     if (ps === 'Blocked') return 'Blocked';
     if (ps === 'Escalated') return 'Escalated';
     if (ps === 'Needs Revision') return 'Needs Revision';
+    // A chunk the coordinator has started ("In progress" in either column) is In Progress before its readiness gate is recorded.
+    if (pc === 'In progress' || ps === 'In progress') return 'In Progress';
     return 'Not Started';
   }
 

@@ -138,7 +138,7 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-26T21:24:00.470Z",
+    "snapshotAt": "2026-11-26T21:24:35.488Z",
     "rosterLastUpdated": "2026-11-26T20:09:16.561Z",
     "sources": [
       ".claude/build-status.md",
@@ -5869,6 +5869,8 @@
       return building ? 'In progress' : 'In review';
     }
     if (/^Approved/i.test(String(chunk.preStart || ''))) return 'In progress';
+    // A chunk the coordinator has started ("In progress" in either column) counts as in progress before its readiness gate is recorded.
+    if (/^In progress/i.test(String(chunk.preStart || '')) || /^In progress/i.test(String(chunk.postCompletion || ''))) return 'In progress';
 
     var unmet = unmetDependencies(chunk);
     if (unmet.length > 0) {
