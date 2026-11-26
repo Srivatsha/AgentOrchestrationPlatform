@@ -49,7 +49,7 @@ public sealed class SqlRunStepUsageReader : IRunStepUsageReader
     {
         var nodeKey = NodeKey.FromNodeId(nodeId);
         var sql = $@"
-            SELECT TOP ({MaxListedCalls}) Provider, Model, PromptTokens, CompletionTokens, CostUsd, RecordedAt
+            SELECT TOP ({MaxListedCalls}) Provider, Model, PromptTokens, CompletionTokens, CostUsd, RecordedAt, CacheReadTokens, CacheWriteTokens
             FROM observability.CostLedger
             WHERE RunId = @RunId AND TenantId = @TenantId AND NodeKey = @NodeKey
               AND RecordedAt >= @From AND (@To IS NULL OR RecordedAt <= @To)
@@ -82,7 +82,9 @@ public sealed class SqlRunStepUsageReader : IRunStepUsageReader
                 reader.GetInt32(2),
                 reader.GetInt32(3),
                 reader.GetDecimal(4),
-                DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc)));
+                DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc),
+                reader.GetInt32(6),
+                reader.GetInt32(7)));
         }
 
         await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);

@@ -259,7 +259,8 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
             Budget: budget,
             Agent: new HarnessAgentOptions(
                 binding, version.ModelAlias, version.MaxIterations,
-                agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode, submission));
+                agent.EffectiveToolCallLimits.MaxToolCallsPerResponse, agent.EffectiveToolCallLimits.MaxToolCallsPerNode, submission,
+                agent.EffectiveToolResultWindow));
 
         HarnessResult result;
         try
@@ -326,14 +327,19 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
 
     /// <summary>Builds the schema document the model is offered for one pinned tool version.</summary>
     /// <param name="tool">The pinned tool.</param>
-    /// <returns>JSON <c>{ name, description, input_schema }</c> built from the version's captured name, description and input schema.</returns>
+    /// <returns>JSON <c>{ name, description, input_schema }</c> built from the version's captured name, description and input schema (browser tools: narrowed target kinds and a steering hint, send time only).</returns>
     private static string BuildSchema(PinnedTool tool)
     {
-        using var schema = JsonDocument.Parse(tool.Definition.InputSchemaJson);
+        // build-agent-execution-performance: a browser-engine tool is offered only the target kind the engine supports, with a steering sentence on get_text and
+        // extract_table. This is send-time only: the stored schema, the catalog version and the argument binder (which still refuses the other kinds) are unchanged.
+        var isBrowser = DefinitionToolRuntime.IsBrowserTool(tool.Definition);
+        var inputSchemaJson = isBrowser ? BrowserToolRules.NarrowTargetKinds(tool.Definition.InputSchemaJson) : tool.Definition.InputSchemaJson;
+        var description = isBrowser ? BrowserToolRules.WithModelHint(tool.Definition.ToolDescription, tool.Definition.EffectiveOperationKey) : tool.Definition.ToolDescription;
+        using var schema = JsonDocument.Parse(inputSchemaJson);
         return JsonSerializer.Serialize(new
         {
             name = tool.Definition.ToolName,
-            description = tool.Definition.ToolDescription,
+            description,
             input_schema = schema.RootElement
         });
     }

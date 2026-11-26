@@ -46,7 +46,7 @@ internal static class RunReadabilityMapper
         i.ErrorCategory,
         i.ErrorMessage,
         i.ResultLine,
-        i.Model is null ? null : new RunStepModelHttpResponse(i.Model.Calls, i.Model.PromptTokens, i.Model.CompletionTokens, i.Model.CostUsd),
+        i.Model is null ? null : new RunStepModelHttpResponse(i.Model.Calls, i.Model.PromptTokens, i.Model.CompletionTokens, i.Model.CostUsd, i.Model.CacheReadTokens, i.Model.CacheWriteTokens),
         i.UsageRecorded,
         i.Input,
         i.InputTruncated,

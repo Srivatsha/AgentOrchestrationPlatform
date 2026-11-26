@@ -113,6 +113,13 @@ public sealed class AgentTurn
             estimated);
     }
 
+    /// <summary>Returns a copy of this turn carrying different tool results, with its id, time and every other member kept (no clock, no new identity).</summary>
+    /// <param name="outcomes">The replacement tool results.</param>
+    /// <returns>The copy, with the token estimate recomputed from the new results.</returns>
+    /// <remarks>Steps: 1. Reuse every member as is. 2. Recompute the heuristic token estimate for the new results.</remarks>
+    public AgentTurn WithToolCallOutcomes(IReadOnlyList<ToolCallOutcome> outcomes) =>
+        new(TurnId, Role, TextContent, ToolCalls, outcomes, IsPinned, CreatedAtUtc, EstimateTokens(TextContent, ToolCalls, outcomes));
+
     /// <summary>
     /// A conservative characters-per-token heuristic (roughly 4 characters per token, the same
     /// rule of thumb widely used for pre-flight budget checks before an exact provider count is

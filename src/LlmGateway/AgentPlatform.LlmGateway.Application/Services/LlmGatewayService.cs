@@ -246,7 +246,9 @@ public sealed class LlmGatewayService : ILlmGateway
                 ct,
                 projectId: request.ProjectId,
                 userId: request.UserId,
-                providerKeyRef: route.Key?.ProviderKeyId).ConfigureAwait(false);
+                providerKeyRef: route.Key?.ProviderKeyId,
+                cacheReadTokens: providerResponse.CacheReadTokens,
+                cacheWriteTokens: providerResponse.CacheWriteTokens).ConfigureAwait(false);
 
             response = providerResponse with { Latency = stopwatch.Elapsed, BudgetStatus = budgetStatus, ProviderKeyRef = route.Key?.ProviderKeyId };
         }

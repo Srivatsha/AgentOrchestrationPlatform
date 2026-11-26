@@ -43,24 +43,29 @@ public sealed class TenantAgentSettingsService : ITenantAgentSettingsService
         return row is null
             ? new AgentToolCallSettings(
                 defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, true,
-                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, null, null)
+                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, null, null, null)
             : new AgentToolCallSettings(
                 row.Limits.MaxToolCallsPerResponse, row.Limits.MaxToolCallsPerNode, false,
-                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, row.UpdatedAt, row.UpdatedByUserId);
+                defaults.MaxToolCallsPerResponse, defaults.MaxToolCallsPerNode, row.UpdatedAt, row.UpdatedByUserId, row.ToolResultWindow);
     }
 
     /// <inheritdoc />
     /// <remarks>
     /// Steps:
-    /// 1. Validate 1 to 64 per response, 1 to 1000 per node, per response not above per node (all problems reported together).
+    /// 1. Validate 1 to 64 per response, 1 to 1000 per node, per response not above per node, and a tool-result window of 0 to 50 or null (all problems reported together).
     /// 2. Upsert the tenant's row with the acting user.
     /// 3. Log tenant, values and actor; no existing version is edited.
     /// 4. Return the stored settings.
     /// </remarks>
     public async Task<AgentToolCallSettings> SetAsync(
-        Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken)
+        Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken, int? toolResultWindow = null)
     {
         var errors = new List<string>();
+        if (toolResultWindow is < 0 or > AgentToolCallLimits.AbsoluteToolResultWindow)
+        {
+            errors.Add($"ToolResultWindow must be between 0 and {AgentToolCallLimits.AbsoluteToolResultWindow}.");
+        }
+
         if (maxToolCallsPerResponse < 1 || maxToolCallsPerResponse > AgentToolCallLimits.AbsolutePerResponse)
         {
             errors.Add($"MaxToolCallsPerResponse must be between 1 and {AgentToolCallLimits.AbsolutePerResponse}.");
@@ -81,10 +86,10 @@ public sealed class TenantAgentSettingsService : ITenantAgentSettingsService
             throw new AgentCatalogValidationException(errors);
         }
 
-        await _store.UpsertAsync(tenantId, new AgentToolCallLimits(maxToolCallsPerResponse, maxToolCallsPerNode), actorUserId, cancellationToken).ConfigureAwait(false);
+        await _store.UpsertAsync(tenantId, new AgentToolCallLimits(maxToolCallsPerResponse, maxToolCallsPerNode), actorUserId, cancellationToken, toolResultWindow).ConfigureAwait(false);
         _logger.LogInformation(
-            "Agent catalog: tenant {TenantId} tool-call maximum set to {PerResponse} per response and {PerNode} per node by {UserId}.",
-            tenantId, maxToolCallsPerResponse, maxToolCallsPerNode, actorUserId);
+            "Agent catalog: tenant {TenantId} tool-call maximum set to {PerResponse} per response and {PerNode} per node, tool-result window {Window}, by {UserId}.",
+            tenantId, maxToolCallsPerResponse, maxToolCallsPerNode, toolResultWindow, actorUserId);
         return await GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
     }
 }

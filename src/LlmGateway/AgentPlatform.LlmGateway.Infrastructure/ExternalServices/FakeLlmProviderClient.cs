@@ -43,6 +43,12 @@ public sealed class FakeLlmProviderClient : ILlmProviderClient
     /// </summary>
     public int FaultCountRemaining { get; set; }
 
+    /// <summary>Cache-read token count every successful response reports (a subset of the prompt tokens); 0 by default. Lets tests drive the cache-count path.</summary>
+    public int ReportedCacheReadTokens { get; set; }
+
+    /// <summary>Cache-write token count every successful response reports (a subset of the prompt tokens); 0 by default.</summary>
+    public int ReportedCacheWriteTokens { get; set; }
+
     /// <summary>Whether a FAKE_TOOL_CALL: directive in the prompt is honoured (default false; tests and dev composition only).</summary>
     public bool AllowScriptedToolCalls { get; }
 
@@ -114,6 +120,8 @@ public sealed class FakeLlmProviderClient : ILlmProviderClient
             TimeSpan.FromMilliseconds(5),
             CostUsd: 0.0001m * Math.Max(promptTokens, 1),
             BudgetStatus.Ok,
-            ToolCallsJson: toolCallsJson));
+            ToolCallsJson: toolCallsJson,
+            CacheReadTokens: ReportedCacheReadTokens,
+            CacheWriteTokens: ReportedCacheWriteTokens));
     }
 }

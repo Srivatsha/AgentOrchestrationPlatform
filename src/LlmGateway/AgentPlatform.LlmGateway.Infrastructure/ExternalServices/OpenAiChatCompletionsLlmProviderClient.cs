@@ -119,10 +119,13 @@ public sealed class OpenAiChatCompletionsLlmProviderClient : ILlmProviderClient
                 .Select(c => new ProviderToolCallSupport.RawToolCall(c.Id, c.Function?.Name, c.Function?.Arguments))
                 .ToList());
         var promptTokens = body.Usage?.PromptTokens ?? 0;
+        // Caching is automatic at OpenAI; prompt_tokens already includes the cached part. Cached tokens are priced at the
+        // full input rate here (never under-state cost); only the count is recorded.
+        var cacheReadTokens = Math.Clamp(body.Usage?.PromptTokensDetails?.CachedTokens ?? 0, 0, promptTokens);
         var completionTokens = body.Usage?.CompletionTokens ?? 0;
         var costUsd = (promptTokens * InputRatePerMillionTokensUsd + completionTokens * OutputRatePerMillionTokensUsd) / 1_000_000m;
 
-        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok, ToolCallsJson: toolCallsJson);
+        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok, ToolCallsJson: toolCallsJson, CacheReadTokens: cacheReadTokens);
     }
 
     /// <summary>Builds the OpenAI Chat Completions request body from the normalized request.</summary>
@@ -241,5 +244,9 @@ public sealed class OpenAiChatCompletionsLlmProviderClient : ILlmProviderClient
     /// <summary>OpenAI's real token-usage shape.</summary>
     private sealed record OpenAiUsage(
         [property: JsonPropertyName("prompt_tokens")] int PromptTokens,
-        [property: JsonPropertyName("completion_tokens")] int CompletionTokens);
+        [property: JsonPropertyName("completion_tokens")] int CompletionTokens,
+        [property: JsonPropertyName("prompt_tokens_details")] OpenAiPromptTokensDetails? PromptTokensDetails = null);
+
+    /// <summary>OpenAI's optional prompt_tokens_details block; only the cached count is read.</summary>
+    private sealed record OpenAiPromptTokensDetails([property: JsonPropertyName("cached_tokens")] int? CachedTokens);
 }

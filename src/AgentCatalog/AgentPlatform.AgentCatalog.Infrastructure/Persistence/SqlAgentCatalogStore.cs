@@ -30,7 +30,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         SELECT av.AgentVersionId, av.AgentId, a.ProjectId, a.Name, av.VersionNumber, av.Status, av.SystemInstructions,
                av.ModelAlias, av.MaxIterations, av.MaxContextTokens, av.AuthoredBy, av.PublishedBy, av.CreatedAt, av.PublishedAt,
                av.[RowVersion], CASE WHEN a.ArchivedAt IS NULL THEN 0 ELSE 1 END,
-               av.MaxToolCallsPerResponse, av.MaxToolCallsPerNode, av.InputSchemaJson, av.OutputSchemaJson
+               av.MaxToolCallsPerResponse, av.MaxToolCallsPerNode, av.InputSchemaJson, av.OutputSchemaJson, av.ToolResultWindow
         FROM agents.AgentVersions av
         INNER JOIN agents.Agents a ON a.AgentId = av.AgentId";
 
@@ -275,11 +275,11 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     @"UPDATE agents.AgentVersions
                       SET SystemInstructions = @I, ModelAlias = @M, MaxIterations = @MI, MaxContextTokens = @MC, AuthoredBy = @U,
                           MaxToolCallsPerResponse = @TR, MaxToolCallsPerNode = @TN,
-                          InputSchemaJson = @IS, OutputSchemaJson = @OS
+                          InputSchemaJson = @IS, OutputSchemaJson = @OS, ToolResultWindow = @TW
                       WHERE AgentVersionId = @V AND Status = 'Draft';",
                     ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias), ("@MI", draft.MaxIterations),
                     ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@V", versionId), ("@TR", perResponse), ("@TN", perNode),
-                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson));
+                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson), ("@TW", draft.ToolResultWindow));
                 await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
                 await using var clear = SqlCatalogSupport.Command(
@@ -293,12 +293,12 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     connection, transaction,
                     @"INSERT INTO agents.AgentVersions
                         (AgentVersionId, AgentId, VersionNumber, Status, SystemInstructions, ModelAlias, MaxIterations, MaxContextTokens, AuthoredBy,
-                         MaxToolCallsPerResponse, MaxToolCallsPerNode, InputSchemaJson, OutputSchemaJson)
-                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U, @TR, @TN, @IS, @OS
+                         MaxToolCallsPerResponse, MaxToolCallsPerNode, InputSchemaJson, OutputSchemaJson, ToolResultWindow)
+                      SELECT @V, @A, ISNULL(MAX(VersionNumber), 0) + 1, 'Draft', @I, @M, @MI, @MC, @U, @TR, @TN, @IS, @OS, @TW
                       FROM agents.AgentVersions WHERE AgentId = @A;",
                     ("@V", versionId), ("@A", agentId), ("@I", draft.SystemInstructions), ("@M", draft.ModelAlias),
                     ("@MI", draft.MaxIterations), ("@MC", draft.MaxContextTokens), ("@U", authorUserId), ("@TR", perResponse), ("@TN", perNode),
-                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson));
+                    ("@IS", draft.InputSchemaJson), ("@OS", draft.OutputSchemaJson), ("@TW", draft.ToolResultWindow));
                 await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -455,7 +455,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
         SqlConnection connection, SqlTransaction? transaction, string whereClause, CancellationToken cancellationToken,
         params (string Name, object? Value)[] parameters)
     {
-        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion, bool Archived, int ToolCallsPerResponse, int ToolCallsPerNode, string? InputSchema, string? OutputSchema)>();
+        var rows = new List<(Guid Id, Guid AgentId, Guid? ProjectId, string Name, int Number, DefinitionStatus Status, string Instructions, string? Alias, int MaxIterations, int MaxContext, Guid Author, Guid? Publisher, DateTime Created, DateTime? PublishedAt, string RowVersion, bool Archived, int ToolCallsPerResponse, int ToolCallsPerNode, string? InputSchema, string? OutputSchema, int? ToolResultWindow)>();
         await using (var command = SqlCatalogSupport.Command(connection, transaction, VersionSelect + " " + whereClause + " ORDER BY av.AgentId, av.VersionNumber", parameters))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -468,7 +468,8 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
                     reader.GetDateTime(12), reader.IsDBNull(13) ? null : reader.GetDateTime(13),
                     RowVersionToken.Format((byte[])reader.GetValue(14)), reader.GetInt32(15) == 1,
                     reader.GetInt32(16), reader.GetInt32(17),
-                    reader.IsDBNull(18) ? null : reader.GetString(18), reader.IsDBNull(19) ? null : reader.GetString(19)));
+                    reader.IsDBNull(18) ? null : reader.GetString(18), reader.IsDBNull(19) ? null : reader.GetString(19),
+                    reader.IsDBNull(20) ? null : reader.GetInt32(20)));
             }
         }
 
@@ -497,7 +498,7 @@ public sealed class SqlAgentCatalogStore : IAgentCatalogStore
             r.Id, r.AgentId, r.ProjectId, r.Name, r.Number, r.Status, r.Instructions, r.Alias, r.MaxIterations, r.MaxContext,
             r.Author, r.Publisher, r.Created, r.PublishedAt,
             links.TryGetValue(r.Id, out var toolIds) ? toolIds : new List<Guid>(), r.RowVersion, r.Archived,
-            r.ToolCallsPerResponse, r.ToolCallsPerNode, r.InputSchema, r.OutputSchema)).ToList();
+            r.ToolCallsPerResponse, r.ToolCallsPerNode, r.InputSchema, r.OutputSchema, r.ToolResultWindow)).ToList();
     }
 
     /// <summary>Reads agent summaries (latest, draft and latest-published version info) matching a constant WHERE fragment.</summary>

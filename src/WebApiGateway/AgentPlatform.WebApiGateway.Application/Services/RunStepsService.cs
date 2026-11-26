@@ -409,7 +409,8 @@ public sealed class RunStepsService : IRunStepsService
         var rows = ledger.Rows.Where(r => r.NodeId == f.NodeId && r.RecordedAt >= f.StartedAt && (f.CompletedAt is null || r.RecordedAt <= f.CompletedAt)).ToList();
         if (rows.Count > 0)
         {
-            return (true, new RunStepModel(rows.Count, rows.Sum(r => (long)r.PromptTokens), rows.Sum(r => (long)r.CompletionTokens), rows.Sum(r => r.CostUsd)));
+            return (true, new RunStepModel(rows.Count, rows.Sum(r => (long)r.PromptTokens), rows.Sum(r => (long)r.CompletionTokens), rows.Sum(r => r.CostUsd),
+                rows.Sum(r => (long)r.CacheReadTokens), rows.Sum(r => (long)r.CacheWriteTokens)));
         }
 
         return (!ledger.HasUnattributedRows, null);

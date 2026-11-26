@@ -114,7 +114,9 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
         CancellationToken ct,
         Guid? projectId = null,
         Guid? userId = null,
-        Guid? providerKeyRef = null)
+        Guid? providerKeyRef = null,
+        int cacheReadTokens = 0,
+        int cacheWriteTokens = 0)
     {
         var recordedAt = _timeProvider.GetUtcNow().UtcDateTime;
 
@@ -132,6 +134,8 @@ public sealed class EfTenantTokenBudgetGuard : ITenantTokenBudgetGuard
             ProjectId = projectId is { } project && project != Guid.Empty ? project : null,
             UserId = userId is { } user && user != Guid.Empty ? user : null,
             ProviderKeyRef = providerKeyRef,
+            CacheReadTokens = Math.Max(0, cacheReadTokens),
+            CacheWriteTokens = Math.Max(0, cacheWriteTokens),
             RecordedAt = recordedAt
         });
         await _dbContext.SaveChangesAsync(ct).ConfigureAwait(false);

@@ -23,7 +23,9 @@ public sealed record ParsedStepVisit(string NodeId, int Visit, ParsedStepHistory
 /// <param name="PromptTokens">Prompt tokens.</param>
 /// <param name="CompletionTokens">Completion tokens.</param>
 /// <param name="CostUsd">Estimated cost in US dollars.</param>
-public sealed record RunLedgerRow(string NodeId, DateTime RecordedAt, int PromptTokens, int CompletionTokens, decimal CostUsd);
+/// <param name="CacheReadTokens">Prompt tokens served from the provider cache (a subset of <paramref name="PromptTokens"/>).</param>
+/// <param name="CacheWriteTokens">Prompt tokens written to the provider cache (a subset of <paramref name="PromptTokens"/>).</param>
+public sealed record RunLedgerRow(string NodeId, DateTime RecordedAt, int PromptTokens, int CompletionTokens, decimal CostUsd, int CacheReadTokens = 0, int CacheWriteTokens = 0);
 
 /// <summary>A run's whole ledger, read once.</summary>
 /// <param name="Rows">Rows that carry a node key matching one of the run's nodes (capped by the reader).</param>
@@ -73,7 +75,9 @@ public sealed record RunIssueOccurrence(string NodeId, int Visit, int? ToolCallI
 /// <param name="PromptTokens">Prompt tokens.</param>
 /// <param name="CompletionTokens">Completion tokens.</param>
 /// <param name="CostUsd">Cost.</param>
-public sealed record RunStepModel(int Calls, long PromptTokens, long CompletionTokens, decimal CostUsd);
+/// <param name="CacheReadTokens">Prompt tokens served from the provider cache.</param>
+/// <param name="CacheWriteTokens">Prompt tokens written to the provider cache.</param>
+public sealed record RunStepModel(int Calls, long PromptTokens, long CompletionTokens, decimal CostUsd, long CacheReadTokens = 0, long CacheWriteTokens = 0);
 
 /// <summary>One agent tool call, cleaned and capped.</summary>
 /// <param name="Index">0-based position in the Runner's recorded order.</param>
