@@ -75,7 +75,7 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
     /// <returns>The validated secret name.</returns>
     /// <exception cref="ArgumentException">The target or scope is not one valid name segment (the message never echoes it).</exception>
     public static SecretName StaticSecretName(TenantId tenantId, string targetType, string scopeName) =>
-        new($"credentials/{tenantId.Value:D}/{Segment(targetType)}/{Segment(scopeName)}");
+        CredentialSecretNaming.StaticName(tenantId.Value, targetType, scopeName);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -140,18 +140,8 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
     /// <param name="value">The target type or scope name.</param>
     /// <returns>The lower-case segment.</returns>
     /// <exception cref="ArgumentException">The value is not one valid segment (the message never echoes it).</exception>
-    private static string Segment(string value)
-    {
-        // CC-F10: the raw text is checked BEFORE lower-casing, so characters that fold onto ASCII letters (the Kelvin sign) are refused, not collided.
-        var raw = value ?? string.Empty;
-        var lower = raw.ToLowerInvariant();
-        if (!raw.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-') || !SecretName.TryCreate(lower, out _))
-        {
-            throw new ArgumentException("A credential target type and scope name must each be one segment of letters, digits and hyphens (at most 40 characters).");
-        }
-
-        return lower;
-    }
+    /// <remarks>Steps: delegate to the one shared rule, <see cref="CredentialSecretNaming.Segment"/> (build-browser-connection-wizard A5: the write-only login writer uses the same function, CC-F10 included).</remarks>
+    private static string Segment(string value) => CredentialSecretNaming.Segment(value);
 
     /// <summary>Turns a static secret's text into named fields.</summary>
     /// <param name="text">The secret text (never logged).</param>
