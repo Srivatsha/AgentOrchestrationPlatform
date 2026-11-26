@@ -58,8 +58,12 @@ public interface IConnectionStore
     /// against), or null when the definition is missing, foreign or archived.</summary>
     Task<DefinitionVersionRecord?> FindSchemaVersionAsync(Guid tenantId, Guid definitionId, CancellationToken cancellationToken);
 
-    /// <summary>True when (target type, scope name) is in registry.AllowedCredentialScopes (platform-wide, operator curated).</summary>
-    Task<bool> IsScopeAllowedAsync(string targetType, string scopeName, CancellationToken cancellationToken);
+    /// <summary>True when (target type, scope name) is on the platform list (registry.AllowedCredentialScopes, operator curated) OR is a scope this tenant registered by adding a login (security.TenantCredentialScopes; build-browser-connection-wizard A3). Another tenant's row never counts.</summary>
+    /// <param name="tenantId">The caller's tenant (from the validated token).</param>
+    /// <param name="targetType">The target type.</param>
+    /// <param name="scopeName">The scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<bool> IsScopeAllowedAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken);
 
     /// <summary>Inserts a connection and its first Draft revision in one transaction. A taken name throws conflict; a foreign or archived definition throws not-found.</summary>
     Task<ConnectionCreated> InsertAsync(Guid tenantId, Guid userId, Guid definitionId, string name, string description, ConnectionRevisionContent content, CancellationToken cancellationToken);

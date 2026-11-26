@@ -86,13 +86,21 @@ public sealed class SqlConnectionStore : IConnectionStore
     }
 
     /// <inheritdoc />
-    public async Task<bool> IsScopeAllowedAsync(string targetType, string scopeName, CancellationToken cancellationToken)
+    /// <remarks>
+    /// Steps:
+    /// 1. One parameterised statement: the pair is on the platform list (registry.AllowedCredentialScopes) OR the CALLER'S tenant has registered it (security.TenantCredentialScopes,
+    ///    keyed by tenant id: another tenant's row never matches).
+    /// 2. The tenant id comes from the validated token through the callers; it is never a request value.
+    /// </remarks>
+    public async Task<bool> IsScopeAllowedAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
     {
         await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = SqlCatalogSupport.Command(
             connection, null,
-            "SELECT CASE WHEN EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @T AND ScopeName = @S) THEN 1 ELSE 0 END;",
-            ("@T", targetType), ("@S", scopeName));
+            @"SELECT CASE WHEN EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @T AND ScopeName = @S)
+                           OR EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @T AND ScopeName = @S)
+                          THEN 1 ELSE 0 END;",
+            ("@T", targetType), ("@S", scopeName), ("@Tenant", tenantId));
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
     }
 
@@ -465,6 +473,7 @@ public sealed class SqlConnectionStore : IConnectionStore
     /// Steps:
     /// 1. One statement joins the definition (engine, provider, owner), picks the connection's newest Active-else-Draft revision, its relational details when present, and counts the
     ///    non-archived tools whose versions are pinned to the connection (tenant filtered on the tool).
+    ///    The same revision supplies the credential target type and scope name (build-browser-connection-wizard A6: pointers only, additive on the summary).
     /// 2. In code: the type key comes from engine and provider; the target is the base URL's host (port only when not the scheme default) or server[:port]/database. Nothing else of the URL or details is shown.
     /// </remarks>
     private static async Task<IReadOnlyList<ConnectionSummary>> ReadSummariesAsync(
@@ -499,10 +508,11 @@ public sealed class SqlConnectionStore : IConnectionStore
                      CASE WHEN d.OwnerConnectionId = c.ConnectionId THEN 1 ELSE 0 END,
                      d.EngineType, d.Provider, rv.BaseUrl, rd.ServerName, rd.Port, rd.DatabaseName,
                      (SELECT COUNT(DISTINCT t.ToolId) FROM agents.ToolVersions tv INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
-                      WHERE tv.ConnectionId = c.ConnectionId AND t.TenantId = c.TenantId AND t.ArchivedAt IS NULL)
+                      WHERE tv.ConnectionId = c.ConnectionId AND t.TenantId = c.TenantId AND t.ArchivedAt IS NULL),
+                     rv.CredentialTargetType, rv.CredentialScopeName
               FROM connectors.Connections c
               INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = c.DefinitionId AND d.TenantId = c.TenantId
-              OUTER APPLY (SELECT TOP 1 r.RevisionId, r.BaseUrl FROM connectors.ConnectionRevisions r
+              OUTER APPLY (SELECT TOP 1 r.RevisionId, r.BaseUrl, r.CredentialTargetType, r.CredentialScopeName FROM connectors.ConnectionRevisions r
                            WHERE r.ConnectionId = c.ConnectionId AND r.TenantId = c.TenantId AND r.Status IN (N'Active', N'Draft')
                            ORDER BY CASE r.Status WHEN N'Active' THEN 0 ELSE 1 END, r.RevisionNumber DESC) rv
               LEFT JOIN connectors.RelationalConnectionDetails rd ON rd.RevisionId = rv.RevisionId AND rd.ConnectionId = c.ConnectionId AND rd.TenantId = c.TenantId
@@ -519,7 +529,8 @@ public sealed class SqlConnectionStore : IConnectionStore
             list.Add(new ConnectionSummary(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetGuid(5),
                 reader.GetDateTime(6), !reader.IsDBNull(7), SqlConnectorSupport.Token(reader, 8), reader.GetInt32(9) == 1,
-                ConnectionTypeKeys.For(engine, reader.GetString(11)), target, reader.GetInt32(16)));
+                ConnectionTypeKeys.For(engine, reader.GetString(11)), target, reader.GetInt32(16),
+                reader.IsDBNull(17) ? null : reader.GetString(17), reader.IsDBNull(18) ? null : reader.GetString(18)));
         }
 
         return list;

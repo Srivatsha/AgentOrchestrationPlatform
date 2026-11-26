@@ -1,5 +1,5 @@
 // File: SqlCredentialScopeCatalog.cs
-// The SQL implementation of ICredentialScopeCatalog: one read-only, parameterised statement over registry.AllowedCredentialScopes and connectors.ConnectionRevisions, filtered by tenant in SQL.
+// The SQL implementation of ICredentialScopeCatalog: one read-only, parameterised statement over registry.AllowedCredentialScopes (the platform list), security.TenantCredentialScopes (the caller's tenant's own registered logins, build-browser-connection-wizard A3) and connectors.ConnectionRevisions, filtered by tenant in SQL.
 // It never reads the Credential Broker or a vault (the picker shows names only, never a secret or a vault path).
 
 using AgentPlatform.CredentialHosts.Application;
@@ -21,7 +21,7 @@ public sealed class SqlCredentialScopeCatalog : ICredentialScopeCatalog
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: select the catalog scopes (optionally one target type) with the count of the tenant's Active revisions that use each; order most used first, then by target type and name.</remarks>
+    /// <remarks>Steps: select the platform scopes UNION the caller's tenant's own registered scopes (security.TenantCredentialScopes; another tenant's rows never appear), optionally one target type, with the count of the tenant's Active revisions that use each; order most used first, then by target type and name.</remarks>
     public async Task<IReadOnlyList<CredentialScopeCatalogEntry>> ListAsync(Guid tenantId, string? targetType, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(_connectionString());
@@ -31,7 +31,9 @@ public sealed class SqlCredentialScopeCatalog : ICredentialScopeCatalog
 SELECT s.TargetType, s.ScopeName,
        (SELECT COUNT(*) FROM connectors.ConnectionRevisions r
          WHERE r.TenantId = @TenantId AND r.Status = N'Active' AND r.CredentialTargetType = s.TargetType AND r.CredentialScopeName = s.ScopeName) AS ActiveUse
-FROM registry.AllowedCredentialScopes s
+FROM (SELECT TargetType, ScopeName FROM registry.AllowedCredentialScopes
+      UNION
+      SELECT TargetType, ScopeName FROM security.TenantCredentialScopes WHERE TenantId = @TenantId) s
 WHERE @TargetType IS NULL OR s.TargetType = @TargetType;";
         command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
         command.Parameters.Add(new SqlParameter("@TargetType", SqlDbType.NVarChar, 50) { Value = (object?)targetType ?? DBNull.Value });

@@ -187,7 +187,7 @@ public sealed class ConnectionWizardService : IConnectionWizardService
             string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : request.CredentialScopeName.Trim(),
             request.MaxRecordsPerCall ?? ConnectorLimits.MaxRecordsPerCall);
         var scopeAllowed = content.CredentialScopeName is null || content.CredentialTargetType is null
-            || await _connections.IsScopeAllowedAsync(content.CredentialTargetType, content.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+            || await _connections.IsScopeAllowedAsync(tenantId, content.CredentialTargetType, content.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         var problems = _checker.Check(manifest, content, scopeAllowed, descriptor.Engine);
         if (problems.Count > 0)
         {

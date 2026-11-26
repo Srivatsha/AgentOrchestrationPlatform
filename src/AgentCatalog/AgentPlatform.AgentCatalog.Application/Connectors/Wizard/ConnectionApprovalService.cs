@@ -111,7 +111,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
         try
         {
-            await ValidateBundleAsync(bundle, cancellationToken, forApproval: false).ConfigureAwait(false);
+            await ValidateBundleAsync(tenantId, bundle, cancellationToken, forApproval: false).ConfigureAwait(false);
         }
         catch (AgentCatalogValidationException)
         {
@@ -244,7 +244,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var bundle = await _store.ReadSubmissionBundleAsync(tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var connectionId = bundle.Connection.ConnectionId;
         var scopeAllowed = bundle.Revision.CredentialScopeName is null
-            || await _connections.IsScopeAllowedAsync(bundle.Revision.CredentialTargetType!, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+            || await _connections.IsScopeAllowedAsync(tenantId, bundle.Revision.CredentialTargetType!, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
 
         try
@@ -347,12 +347,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <summary>Validates a bundle's manifest and revision content (used at submit and again at approval).</summary>
     /// <param name="bundle">The Draft bundle.</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="tenantId">The caller's tenant (the scope check counts the tenant's own registered scopes).</param>
     /// <param name="forApproval">False at submission: the SQL Server "tables not chosen yet" rule is left to approval (see SubmitAsync).</param>
     /// <remarks>Steps: read whether the scope pair is on the platform catalog and which engines are registered; apply <see cref="ValidateBundle"/>.</remarks>
-    private async Task ValidateBundleAsync(SubmissionBundle bundle, CancellationToken cancellationToken, bool forApproval = true)
+    private async Task ValidateBundleAsync(Guid tenantId, SubmissionBundle bundle, CancellationToken cancellationToken, bool forApproval = true)
     {
         var scopeAllowed = bundle.Revision.CredentialScopeName is null || bundle.Revision.CredentialTargetType is null
-            || await _connections.IsScopeAllowedAsync(bundle.Revision.CredentialTargetType, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+            || await _connections.IsScopeAllowedAsync(tenantId, bundle.Revision.CredentialTargetType, bundle.Revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         var registered = await _engines.GetAsync(cancellationToken).ConfigureAwait(false);
         ValidateBundle(bundle, scopeAllowed, registered, forApproval);
     }

@@ -4,7 +4,7 @@
 // parameters, credential target and scope, record cap) lives on a revision. An edit makes a Draft revision; it takes effect only when a
 // different person with connectors.publish activates it (maker-checker, If-Match compared under the connection lock). The service
 // never opens a socket: a test request only inserts a row for the Runner to claim (C27). Credential scopes are limited to the
-// operator-curated registry.AllowedCredentialScopes list (C23); no API adds one.
+// operator-curated registry.AllowedCredentialScopes list (C23) or a scope the caller's own tenant registered by adding a login (security.TenantCredentialScopes; owner decision 2026-11-25, supersedes "no API adds one").
 
 using System.Text.Json;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
@@ -108,7 +108,7 @@ public sealed class ConnectionService : IConnectionService
         CheckName(name, description);
         var schemaVersion = await _store.FindSchemaVersionAsync(tenantId, definitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         RefuseRelational(schemaVersion);
-        var normalized = await ValidateContentAsync(schemaVersion.ManifestJson, content, cancellationToken).ConfigureAwait(false);
+        var normalized = await ValidateContentAsync(tenantId, schemaVersion.ManifestJson, content, cancellationToken).ConfigureAwait(false);
         var created = await _store.InsertAsync(tenantId, userId, definitionId, name.Trim(), description ?? string.Empty, normalized, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Connectors: connection {ConnectionId} created by {UserId} in tenant {TenantId}.", created.ConnectionId, userId, tenantId);
         return created;
@@ -155,7 +155,7 @@ public sealed class ConnectionService : IConnectionService
         var detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         var schemaVersion = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
         RefuseRelational(schemaVersion);
-        var normalized = await ValidateContentAsync(schemaVersion.ManifestJson, content, cancellationToken).ConfigureAwait(false);
+        var normalized = await ValidateContentAsync(tenantId, schemaVersion.ManifestJson, content, cancellationToken).ConfigureAwait(false);
         var revisionId = await _store.SaveDraftRevisionAsync(tenantId, connectionId, userId, normalized, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Connectors: draft revision {RevisionId} of connection {ConnectionId} saved by {UserId} in tenant {TenantId}.", revisionId, connectionId, userId, tenantId);
         return revisionId;
@@ -197,7 +197,7 @@ public sealed class ConnectionService : IConnectionService
         }
 
         var scopeAllowed = revision.CredentialScopeName is null
-            || await _store.IsScopeAllowedAsync(revision.CredentialTargetType!, revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+            || await _store.IsScopeAllowedAsync(tenantId, revision.CredentialTargetType!, revision.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         try
         {
             await _store.ActivateRevisionAsync(tenantId, revisionId, userId, expected, locked =>
@@ -548,10 +548,10 @@ public sealed class ConnectionService : IConnectionService
     }
 
     /// <summary>Validates and normalises revision content; throws a coded validation exception with masked paths.</summary>
-    private async Task<ConnectionRevisionContent> ValidateContentAsync(string manifestJson, ConnectionRevisionContent content, CancellationToken cancellationToken)
+    private async Task<ConnectionRevisionContent> ValidateContentAsync(Guid tenantId, string manifestJson, ConnectionRevisionContent content, CancellationToken cancellationToken)
     {
         var scopeAllowed = content.CredentialScopeName is null || content.CredentialTargetType is null
-            || await _store.IsScopeAllowedAsync(content.CredentialTargetType, content.CredentialScopeName, cancellationToken).ConfigureAwait(false);
+            || await _store.IsScopeAllowedAsync(tenantId, content.CredentialTargetType, content.CredentialScopeName, cancellationToken).ConfigureAwait(false);
         var details = _checker.Check(manifestJson, content, scopeAllowed);
         if (details.Count > 0)
         {

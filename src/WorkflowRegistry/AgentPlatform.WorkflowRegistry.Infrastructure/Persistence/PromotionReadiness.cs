@@ -30,6 +30,7 @@ internal static class PromotionReadiness
     /// <returns>The blocking issues and the credential scopes promotion would declare.</returns>
     /// <remarks>
     /// Steps:
+    /// 0. Build the allowed credential scopes: the platform list (registry.AllowedCredentialScopes) plus the workflow's tenant's own registered scopes (security.TenantCredentialScopes).
     /// 1. Resolve the agent versions the graph pins (same tenant only), and the connector operation availability of each toolkit.http node.
     /// 2. Validate the graph, including the pins and every derived credential scope against the allowed list.
     /// 3. Derive the scopes with the same pins, so the panel and the declared scopes agree.
@@ -41,6 +42,17 @@ internal static class PromotionReadiness
             .Select(s => new { s.TargetType, s.ScopeName })
             .ToListAsync()
             .ConfigureAwait(false);
+
+        // build-browser-connection-wizard A3: a scope the workflow's OWN tenant registered by adding a login counts too (never another tenant's row). Parameterised raw SQL: the registry
+        // context does not map the security schema, and the pair travels as one scalar column that is split on '|' (a valid target type or scope name never contains it).
+        var tenantScopes = await db.Database
+            .SqlQuery<string>($"SELECT TargetType + N'|' + ScopeName AS [Value] FROM security.TenantCredentialScopes WHERE TenantId = {tenantId}")
+            .ToListAsync()
+            .ConfigureAwait(false);
+        allowed.AddRange(tenantScopes
+            .Select(pair => pair.Split('|', 2))
+            .Where(parts => parts.Length == 2)
+            .Select(parts => new { TargetType = parts[0], ScopeName = parts[1] }));
 
         var pins = await ResolveAgentPinsAsync(graph, tenantId, pinResolver).ConfigureAwait(false);
 

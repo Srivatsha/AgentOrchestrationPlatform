@@ -96,9 +96,11 @@ public sealed record DefinitionCreated(Guid DefinitionId, Guid DefinitionVersion
 /// <param name="TypeKey">The connection type key shown in the list (rest-api, sql-server, or the engine name in lower case), derived from the definition's engine and provider; null when not computed.</param>
 /// <param name="Target">Where the connection points, for display only: the base URL's host (with the port when it is not the scheme default) for REST, or server[:port]/database for a relational connection; never a path, query, user name or secret. Null when unknown.</param>
 /// <param name="ToolCount">How many non-archived tools have a version pinned to this connection. This is a TENANT-WIDE count: the tool catalogue is tenant scoped (a project filter is optional there), so no per-caller project filtering applies.</param>
+/// <param name="CredentialTargetType">build-browser-connection-wizard A6 (additive): the credential target type of the Active revision, else the Draft; null when none or no credential. A pointer only, never a secret.</param>
+/// <param name="CredentialScopeName">build-browser-connection-wizard A6 (additive): the credential scope name of the Active revision, else the Draft; null when none. A pointer only, never a secret.</param>
 public sealed record ConnectionSummary(
     Guid ConnectionId, Guid DefinitionId, string DefinitionKey, string Name, string Description, Guid? ActiveRevisionId, DateTime CreatedAt, bool IsArchived, string RowVersion,
-    bool DefinitionOwned = false, string? TypeKey = null, string? Target = null, int ToolCount = 0);
+    bool DefinitionOwned = false, string? TypeKey = null, string? Target = null, int ToolCount = 0, string? CredentialTargetType = null, string? CredentialScopeName = null);
 
 /// <summary>One connection revision: the security-relevant fields, immutable once Active.</summary>
 /// <param name="RevisionId">Revision id.</param>

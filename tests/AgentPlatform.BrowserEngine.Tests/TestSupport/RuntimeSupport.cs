@@ -124,7 +124,7 @@ public sealed class FakeCatalog : IConnectorDefinitionStore, IConnectionStore
 
     Task<DefinitionVersionRecord?> IConnectionStore.FindSchemaVersionAsync(Guid tenantId, Guid definitionId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    Task<bool> IConnectionStore.IsScopeAllowedAsync(string targetType, string scopeName, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<bool> IConnectionStore.IsScopeAllowedAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     Task<ConnectionCreated> IConnectionStore.InsertAsync(Guid tenantId, Guid userId, Guid definitionId, string name, string description, ConnectionRevisionContent content, CancellationToken cancellationToken) => throw new NotSupportedException();
 

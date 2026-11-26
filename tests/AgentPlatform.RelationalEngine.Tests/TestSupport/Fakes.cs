@@ -241,7 +241,7 @@ public sealed class FakeConnectionStore : IConnectionStore
     public Task<DefinitionVersionRecord?> FindSchemaVersionAsync(Guid tenantId, Guid definitionId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     /// <inheritdoc/>
-    public Task<bool> IsScopeAllowedAsync(string targetType, string scopeName, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<bool> IsScopeAllowedAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     /// <inheritdoc/>
     public Task<ConnectionCreated> InsertAsync(Guid tenantId, Guid userId, Guid definitionId, string name, string description, ConnectionRevisionContent content, CancellationToken cancellationToken) => throw new NotSupportedException();
