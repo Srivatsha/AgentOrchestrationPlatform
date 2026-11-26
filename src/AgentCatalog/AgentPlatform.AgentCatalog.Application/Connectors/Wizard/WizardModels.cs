@@ -27,10 +27,11 @@ namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 /// <param name="Relational">SQL Server (relational engine): the connection details (server, port, database, encryption, cost guard). BaseUrl, parameters and record cap do not apply. No secret member exists.</param>
 /// <param name="DiscoverySelection">SQL Server: the completed Discover job and the operation keys the user ticked; the manifest is generated from that job's proposal.</param>
 /// <param name="Mailbox">Mailbox (build-email-intake): the mailbox details (protocol, server, port, security, Graph mailbox address). BaseUrl, parameters and record cap do not apply. No secret member exists.</param>
+/// <param name="Browser">Browser (build-browser-connection-wizard): the start URL, session mode and evidence settings; the service derives the revision base URL and parameters from them (BaseUrl and ParametersJson of the request are ignored). No secret member exists.</param>
 public sealed record WizardSaveRequest(
     Guid? ConnectionId, string TypeKey, string Name, string? Description, string BaseUrl, string? CredentialTargetType, string? CredentialScopeName,
     int? MaxRecordsPerCall, string? ParametersJson, JsonElement? Auth, IReadOnlyList<WizardOperation>? Operations, string? ManifestJson,
-    RelationalDetailsInput? Relational = null, RelationalDiscoverySelection? DiscoverySelection = null, MailboxDetailsInput? Mailbox = null);
+    RelationalDetailsInput? Relational = null, RelationalDiscoverySelection? DiscoverySelection = null, MailboxDetailsInput? Mailbox = null, BrowserDetailsInput? Browser = null);
 
 /// <summary>What a wizard save returns.</summary>
 /// <param name="ConnectionId">The connection.</param>

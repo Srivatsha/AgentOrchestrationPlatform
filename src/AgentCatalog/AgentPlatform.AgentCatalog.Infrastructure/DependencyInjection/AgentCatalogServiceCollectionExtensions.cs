@@ -87,6 +87,8 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SqlServerConnectionTypeRegistration>();
         // build-email-intake: the Mailbox type (IMAP over TLS, Graph off by default); "coming soon" until a Runner registers the Mailbox engine (EI-C01).
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.MailboxConnectionTypeRegistration>();
+        // build-browser-connection-wizard: the Browser type (start URL, session mode, evidence); "coming soon" until a Runner with the browser engine registers Browser/playwright.
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionTypeRegistration, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.BrowserConnectionTypeRegistration>();
         services.AddSingleton(sp => new AgentPlatform.RelationalEngine.Application.Validation.DatabaseTargetPolicy(BuildRelationalOptions(configuration), HostEnvironmentName(sp)));
         services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.RelationalDetailsChecker>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IRelationalDetailsStore>(_ => new SqlRelationalDetailsStore(connectionString));

@@ -84,6 +84,8 @@ public static class BrowserEngineServiceCollectionExtensions
         services.AddSingleton<BrowserSessionService>();
         services.AddSingleton<IBrowserRunLifecycle>(sp => sp.GetRequiredService<BrowserSessionService>());
         services.AddSingleton<IBrowserToolRuntime, BrowserToolRuntime>();
+        // build-browser-connection-wizard A2: the start-page probe of the wizard's Test step (same launch path as tool sessions; BROWSER_UNAVAILABLE while the engine is not registered).
+        services.AddSingleton<IBrowserStartPageProbe, BrowserStartPageProbe>();
         services.AddHostedService<BrowserSessionReaper>();
 
         var original = services.LastOrDefault(d => d.ServiceType == typeof(IConnectorRegistry))

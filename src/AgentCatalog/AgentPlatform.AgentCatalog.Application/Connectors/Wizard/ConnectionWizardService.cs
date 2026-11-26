@@ -9,6 +9,8 @@
 // Mailbox (build-email-intake): the details (protocol, server, port, security, Graph mailbox) are checked with the shared mailbox rules and written with the Draft revision in
 // the same transaction; the chosen protocol is the definition's provider and must be one a Runner registered (graph only when the Runner enables it); the manifest declares
 // no operations; the revision has no base URL or parameters and its credential target type is Mailbox.
+// Browser (build-browser-connection-wizard): the typed details become the base URL (the start URL) and exactly the five declared parameters; the manifest is the fixed Browser
+// manifest (auth none, no operations); the credential target type is Browser when a login is picked. There is no Discover step.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -168,7 +170,23 @@ public sealed class ConnectionWizardService : IConnectionWizardService
             provider = checkedMailbox.Protocol;
         }
 
-        var manifest = string.IsNullOrWhiteSpace(request.ManifestJson)
+        var browser = string.Equals(descriptor.Engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal);
+        string? browserBaseUrl = null;
+        string? browserParameters = null;
+        if (browser)
+        {
+            // build-browser-connection-wizard: the typed details become the revision's base URL (the start URL) and its five declared parameters; the rest of the request is ignored.
+            var (startUrl, parametersJson, browserProblems) = BrowserDetailsChecker.Check(request.Browser);
+            if (startUrl is null)
+            {
+                throw new AgentCatalogValidationException("CONNECTION_INVALID", browserProblems);
+            }
+
+            browserBaseUrl = startUrl;
+            browserParameters = parametersJson;
+        }
+
+        var manifest = string.IsNullOrWhiteSpace(request.ManifestJson) || browser
             ? registration.BuildManifest(new ConnectionManifestInput(
                 request.Name.Trim(), request.Description, request.Auth, request.Operations ?? Array.Empty<WizardOperation>(), proposal, selected, mailbox ? provider : null))
             : request.ManifestJson;
@@ -178,11 +196,11 @@ public sealed class ConnectionWizardService : IConnectionWizardService
             throw new AgentCatalogValidationException("MANIFEST_INVALID", result.Errors.Take(100).Select(e => new ValidationDetail(e.Code, e.Path, e.Message)).ToList());
         }
 
-        var defaultTarget = mailbox ? MailboxConnectionTypeRegistration.EngineType : relational ? RelationalConstants.EngineType : CredentialPointerRule.HttpApiTargetType;
+        var defaultTarget = browser ? BrowserDefinitionRules.CredentialTargetType : mailbox ? MailboxConnectionTypeRegistration.EngineType : relational ? RelationalConstants.EngineType : CredentialPointerRule.HttpApiTargetType;
         var target = string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : (string.IsNullOrWhiteSpace(request.CredentialTargetType) ? defaultTarget : request.CredentialTargetType.Trim());
         var content = new ConnectionRevisionContent(
-            mailbox ? "mailbox:details" : relational ? "relational:details" : (request.BaseUrl ?? string.Empty).Trim(),
-            relational || mailbox || string.IsNullOrWhiteSpace(request.ParametersJson) ? "{}" : request.ParametersJson,
+            browser ? browserBaseUrl! : mailbox ? "mailbox:details" : relational ? "relational:details" : (request.BaseUrl ?? string.Empty).Trim(),
+            browser ? browserParameters! : relational || mailbox || string.IsNullOrWhiteSpace(request.ParametersJson) ? "{}" : request.ParametersJson,
             target,
             string.IsNullOrWhiteSpace(request.CredentialScopeName) ? null : request.CredentialScopeName.Trim(),
             request.MaxRecordsPerCall ?? ConnectorLimits.MaxRecordsPerCall);

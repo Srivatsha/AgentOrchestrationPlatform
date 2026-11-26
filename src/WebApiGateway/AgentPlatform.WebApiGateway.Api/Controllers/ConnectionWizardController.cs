@@ -169,7 +169,7 @@ public sealed class ConnectionWizardController : CatalogControllerBase
             o.Parameters?.Select(p => new WizardParameter(p.Name ?? string.Empty, p.In ?? string.Empty, p.Type ?? "string", p.Required ?? false)).ToList())).ToList(),
         Text(r.Manifest),
         r.Relational, r.Discovery is { JobId: { } jobId } discovery ? new RelationalDiscoverySelection(jobId, discovery.Keys ?? new List<string>()) : null,
-        r.Mailbox);
+        r.Mailbox, r.Browser);
 
     /// <summary>Reads a manifest sent as a JSON object or as JSON text; null when none was sent.</summary>
     private static string? Text(JsonElement? element) => element switch

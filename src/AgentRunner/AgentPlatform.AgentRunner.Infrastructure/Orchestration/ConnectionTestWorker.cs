@@ -16,6 +16,12 @@
 // refused), and the probe also builds a PROPOSAL of an operation (method, path template, parameter names and types, a schema of types: SampleRequestProposalBuilder; no value of the URL or the
 // response) which is written to ProposalJson with the other result columns. The request path is cleared with the row, and runner.connector.fetch-completed records the finished fetch (host only).
 //
+// Browser start page (build-browser-connection-wizard A2): a row of Kind BrowserOpen is handed, after the same reload from ids and the claimed tenant, to IBrowserStartPageProbe
+// (BrowserEngine.Infrastructure), which opens the revision's start URL ONCE in a fresh browser through the tool sessions' launch path, with NO credential (no lease, no Broker call), no
+// evidence and no downloads, and closes it on every path. The row gets only the fixed result code (OK, HTTP_STATUS, BROWSER_NAVIGATION_FAILED, BROWSER_BLOCKED, BROWSER_BUSY,
+// BROWSER_UNAVAILABLE), the main document's HTTP status, the elapsed time, CredentialMode NotNeeded and PreviewJson {"sameOrigin":true|false} (nothing else: no page text, title, path or
+// query). With no probe composed (the browser engine is off in this Runner) the row completes BROWSER_UNAVAILABLE. runner.connector.fetch-completed records it (host only).
+//
 // Credentialed test. When the connector manifest's auth type is not "none" and the revision names a credential scope, the worker FIRST asks the binding policy about the
 // FINAL URL's host (purpose ConnectionTest, state from the revision: Draft or Active). The binding rule (owner decision 2026-11-20) delivers a credential only to the destination
 // of the revision it belongs to: an Active revision's approved destination, or a SUBMITTED Draft's own destination while no Active revision of the tenant binds the scope elsewhere.
@@ -59,6 +65,7 @@ public sealed class ConnectionTestWorker
     private readonly IConnectorSecretDeliveryAudit? _audit;
     private readonly ICredentialHostPolicy? _hostPolicy;
     private readonly IConnectorFetchAudit? _fetchAudit;
+    private readonly AgentPlatform.BrowserEngine.Infrastructure.Sessions.IBrowserStartPageProbe? _browserProbe;
     private readonly string _instance = "runner-" + Environment.MachineName + "-" + Guid.NewGuid().ToString("N")[..8];
 
     /// <summary>Creates the worker.</summary>
@@ -71,6 +78,7 @@ public sealed class ConnectionTestWorker
     /// <param name="audit">Records the delivery of the credential (required write). Null with a credentialed manifest means the probe fails closed (CONNECT_FAILED).</param>
     /// <param name="hostPolicy">The credential binding policy (the credential goes only to the revision's own destination). Null with a credentialed manifest and scope means the host is refused (the test runs without the credential): a credential is never leased without a host decision.</param>
     /// <param name="fetchAudit">Records the finished sample request in the platform audit (runner.connector.fetch-completed). Null skips it.</param>
+    /// <param name="browserProbe">Opens a Browser connection's start page once (kind BrowserOpen). Null (the browser engine is not composed) completes such a row BROWSER_UNAVAILABLE.</param>
     public ConnectionTestWorker(
         string connectionString,
         IConnectionStore connections,
@@ -80,8 +88,10 @@ public sealed class ConnectionTestWorker
         IProbeCredentialBrokerClient? probeLeases = null,
         IConnectorSecretDeliveryAudit? audit = null,
         ICredentialHostPolicy? hostPolicy = null,
-        IConnectorFetchAudit? fetchAudit = null)
+        IConnectorFetchAudit? fetchAudit = null,
+        AgentPlatform.BrowserEngine.Infrastructure.Sessions.IBrowserStartPageProbe? browserProbe = null)
     {
+        _browserProbe = browserProbe;
         _fetchAudit = fetchAudit;
         _connectionString = connectionString;
         _connections = connections;
@@ -189,7 +199,9 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
         TestOutcome outcome;
         try
         {
-            outcome = await RunTestAsync(claim, detail, revision, cancellationToken).ConfigureAwait(false);
+            outcome = string.Equals(claim.Kind, "BrowserOpen", StringComparison.Ordinal)
+                ? await RunBrowserOpenAsync(claim, detail, revision, cancellationToken).ConfigureAwait(false)
+                : await RunTestAsync(claim, detail, revision, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -200,12 +212,44 @@ OUTPUT inserted.TestId, inserted.TenantId, inserted.ConnectionId, inserted.Revis
 
         _logger.LogInformation("Connection test {TestId} finished with {Code} (credential mode {Mode}).", claim.TestId, outcome.Result.ResultCode, outcome.CredentialMode);
         await WriteAsync(claim.TestId, outcome, cancellationToken).ConfigureAwait(false);
+        if (_fetchAudit is not null && string.Equals(claim.Kind, "BrowserOpen", StringComparison.Ordinal))
+        {
+            // build-browser-connection-wizard A2: the start-page open is an outbound fetch made for the wizard; record it (host only, result code, no credential).
+            var browserHost = Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var startUri) ? CredentialHostNormalizer.FromUrl(startUri).Value?.Display : null;
+            await _fetchAudit.RecordAsync(new ConnectorFetchCompleted(claim.TenantId, "BrowserOpen", claim.TestId, browserHost, outcome.Result.ResultCode, 0, false), cancellationToken).ConfigureAwait(false);
+        }
+
         if (_fetchAudit is not null && string.Equals(claim.Kind, "SampleRequest", StringComparison.Ordinal))
         {
             // build-connection-wizard: the sample request is an outbound fetch made for the wizard; record it (host only, result code, bytes, whether a credential was attached).
             var host = Uri.TryCreate(revision.BaseUrl, UriKind.Absolute, out var baseUri) ? CredentialHostNormalizer.FromUrl(baseUri).Value?.Display : null;
             await _fetchAudit.RecordAsync(new ConnectorFetchCompleted(claim.TenantId, "SampleRequest", claim.TestId, host, outcome.Result.ResultCode, outcome.BytesRead, string.Equals(outcome.CredentialMode, "Used", StringComparison.Ordinal)), cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Runs a BrowserOpen test: opens the revision's start page once through the browser probe, with no credential.</summary>
+    /// <param name="claim">The claimed test.</param>
+    /// <param name="detail">The reloaded connection.</param>
+    /// <param name="revision">The reloaded revision (its base URL is the start URL).</param>
+    /// <param name="cancellationToken">Cancellation of the worker.</param>
+    /// <returns>The outcome: a fixed code, the status, the elapsed time, NotNeeded and the sameOrigin preview.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. No probe composed, or a definition that is not a Browser one (read again from the definition version in force): BROWSER_UNAVAILABLE, nothing started.
+    /// 2. Hand the probe the ids and the revision's start URL (never a URL from the row); it returns only a code, a status, the elapsed time and sameOrigin.
+    /// 3. Keep exactly those: PreviewJson is {"sameOrigin":true|false} when a page was reached, else null. No credential is leased and no Broker call is made.
+    /// </remarks>
+    private async Task<TestOutcome> RunBrowserOpenAsync(Claim claim, ConnectionDetail detail, ConnectionRevisionRecord revision, CancellationToken cancellationToken)
+    {
+        var version = await _connections.FindSchemaVersionAsync(claim.TenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
+        if (_browserProbe is null || version is null || !string.Equals(version.Engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal))
+        {
+            return new TestOutcome(new ProbeResult("BROWSER_UNAVAILABLE", null, 0), "NotNeeded");
+        }
+
+        var found = await _browserProbe.ProbeAsync(claim.TenantId, claim.ConnectionId, revision.RevisionId, claim.TestId, revision.BaseUrl, cancellationToken).ConfigureAwait(false);
+        var preview = found.SameOrigin is { } same ? "{\"sameOrigin\":" + (same ? "true" : "false") + "}" : null;
+        return new TestOutcome(new ProbeResult(found.Code, found.HttpStatus, found.ElapsedMs), "NotNeeded", preview);
     }
 
     /// <summary>The generic result of any problem on the credential path (no status, no text).</summary>

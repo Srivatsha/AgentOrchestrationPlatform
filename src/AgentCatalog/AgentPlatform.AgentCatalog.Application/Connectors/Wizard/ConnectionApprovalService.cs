@@ -455,7 +455,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         var awaitingDiscovery = pending && CarriesDiscoveryPlaceholder(bundle);
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
         return new SubmissionView(
-            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails),
+            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails,
+                string.Equals((bundle.DraftVersion ?? bundle.PublishedVersion)?.Engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal)),
             await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken, bundle.MailboxDetails).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
             NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList(),
             AwaitingDiscovery: awaitingDiscovery, ReadyForApproval: pending && !changed && !awaitingDiscovery,
@@ -728,9 +729,10 @@ public static class RevisionDiffBuilder
     /// <param name="activeRelational">The Active revision's relational details, or null.</param>
     /// <param name="mailbox">The submitted revision's mailbox details, or null.</param>
     /// <param name="activeMailbox">The Active revision's mailbox details, or null.</param>
+    /// <param name="browser">True for a Browser connection: the parameters are shown as plain words (browser lifetime and evidence flags) instead of raw text.</param>
     public static IReadOnlyList<RevisionChange> Build(
         ConnectionRevisionRecord revision, ConnectionRevisionRecord? active, RelationalDetailsRecord? relational = null, RelationalDetailsRecord? activeRelational = null,
-        MailboxDetailsRecord? mailbox = null, MailboxDetailsRecord? activeMailbox = null)
+        MailboxDetailsRecord? mailbox = null, MailboxDetailsRecord? activeMailbox = null, bool browser = false)
     {
         var changes = new List<RevisionChange>();
         void Add(string field, string? before, string? after)
@@ -743,7 +745,20 @@ public static class RevisionDiffBuilder
 
         Add("baseUrl", active?.BaseUrl, revision.BaseUrl);
         Add("credentialScope", active?.CredentialScopeName, revision.CredentialScopeName);
-        Add("parameters", active?.ParametersJson, revision.ParametersJson);
+        if (browser)
+        {
+            // build-browser-connection-wizard: the approver reads the browser settings in plain words (the raw parameters text is not shown); the start URL is the baseUrl line above.
+            Add("browserPer", active is null ? null : BrowserWords.SessionMode(active.ParametersJson), BrowserWords.SessionMode(revision.ParametersJson));
+            Add("screenshotOnFailure", active is null ? null : BrowserWords.Flag(active.ParametersJson, "screenshotOnFailure", true), BrowserWords.Flag(revision.ParametersJson, "screenshotOnFailure", true));
+            Add("screenshotPerStep", active is null ? null : BrowserWords.Flag(active.ParametersJson, "screenshotPerStep", false), BrowserWords.Flag(revision.ParametersJson, "screenshotPerStep", false));
+            Add("trace", active is null ? null : BrowserWords.Flag(active.ParametersJson, "trace", false), BrowserWords.Flag(revision.ParametersJson, "trace", false));
+            Add("acceptDownloads", active is null ? null : BrowserWords.Flag(active.ParametersJson, "acceptDownloads", false), BrowserWords.Flag(revision.ParametersJson, "acceptDownloads", false));
+        }
+        else
+        {
+            Add("parameters", active?.ParametersJson, revision.ParametersJson);
+        }
+
         Add("maxRecordsPerCall", active?.MaxRecordsPerCall.ToString(), revision.MaxRecordsPerCall.ToString());
         if (relational is not null)
         {
@@ -769,5 +784,51 @@ public static class RevisionDiffBuilder
         }
 
         return changes;
+    }
+}
+
+/// <summary>Plain-word renderings of a Browser revision's parameters for the approver's revision diff.</summary>
+internal static class BrowserWords
+{
+    /// <summary>"One per run" or "One per step" from the parameters' sessionMode (perRun by default).</summary>
+    /// <param name="parametersJson">The parameters text.</param>
+    /// <returns>The words.</returns>
+    /// <remarks>Steps: parse (unreadable text is the default); perNode or node is one per step, everything else one per run.</remarks>
+    public static string SessionMode(string? parametersJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(parametersJson) ? "{}" : parametersJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("sessionMode", out var mode)
+                && mode.ValueKind == JsonValueKind.String && mode.GetString() is "perNode" or "node" ? "One browser per step" : "One browser per run";
+        }
+        catch (JsonException)
+        {
+            return "One browser per run";
+        }
+    }
+
+    /// <summary>"yes" or "no" for a boolean parameter, with the default when it is absent or unreadable.</summary>
+    /// <param name="parametersJson">The parameters text.</param>
+    /// <param name="name">The parameter name.</param>
+    /// <param name="defaultValue">The value when absent.</param>
+    /// <returns>yes or no.</returns>
+    public static string Flag(string? parametersJson, string name, bool defaultValue)
+    {
+        var value = defaultValue;
+        try
+        {
+            using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(parametersJson) ? "{}" : parametersJson);
+            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty(name, out var element) && element.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                value = element.ValueKind == JsonValueKind.True;
+            }
+        }
+        catch (JsonException)
+        {
+            // Unreadable parameters show the default.
+        }
+
+        return value ? "yes" : "no";
     }
 }

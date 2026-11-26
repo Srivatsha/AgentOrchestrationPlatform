@@ -46,14 +46,17 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     {
         private readonly bool _relational;
         private readonly bool _mailbox;
+        private readonly bool _browser;
 
         /// <summary>Creates the source.</summary>
         /// <param name="relational">True registers Relational with the SqlServer provider.</param>
         /// <param name="mailbox">True registers Mailbox with the imap provider (what a Runner with EmailIntake:Enabled reports).</param>
-        public PinnedEngines(bool relational, bool mailbox = false)
+        /// <param name="browser">True registers Browser with the playwright provider (what a Runner with the browser engine reports).</param>
+        public PinnedEngines(bool relational, bool mailbox = false, bool browser = false)
         {
             _relational = relational;
             _mailbox = mailbox;
+            _browser = browser;
         }
 
         /// <inheritdoc/>
@@ -70,6 +73,11 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
                 map["Mailbox"] = new HashSet<string> { "imap" };
             }
 
+            if (_browser)
+            {
+                map["Browser"] = new HashSet<string> { "playwright" };
+            }
+
             return Task.FromResult(new RegisteredEngines(map));
         }
     }
@@ -78,10 +86,11 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
     /// <param name="services">The host's service collection.</param>
     /// <param name="relational">Whether the Relational engine is registered.</param>
     /// <param name="mailbox">Whether the Mailbox engine (imap) is registered.</param>
-    private static void PinEngines(IServiceCollection services, bool relational, bool mailbox = false)
+    /// <param name="browser">Whether the Browser engine (playwright) is registered.</param>
+    private static void PinEngines(IServiceCollection services, bool relational, bool mailbox = false, bool browser = false)
     {
         services.RemoveAll<IRegisteredEngineSource>();
-        services.AddScoped<IRegisteredEngineSource>(_ => new PinnedEngines(relational, mailbox));
+        services.AddScoped<IRegisteredEngineSource>(_ => new PinnedEngines(relational, mailbox, browser));
     }
 
     /// <summary>Creates the class over a host whose allow-list names the reserved test host.</summary>
@@ -212,7 +221,7 @@ public sealed class ConnectionWizardHttpTests : IClassFixture<PrincipalKindHttpT
         var cards = (await JsonAsync(await viewer.GetAsync("/api/v1/connection-types"))).EnumerateArray().ToList();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/connection-types")).StatusCode);
-        Assert.Equal(new[] { "sql-server", "postgresql", "oracle", "mongodb", "amazon-s3", "azure-blob", "upload-file", "rest-api", "mcp", "mailbox" }, cards.Select(c => c.GetProperty("typeKey").GetString()).ToArray()); // build-email-intake: the mailbox card (coming soon until the Mailbox engine is registered)
+        Assert.Equal(new[] { "sql-server", "postgresql", "oracle", "mongodb", "amazon-s3", "azure-blob", "upload-file", "rest-api", "mcp", "browser", "mailbox" }, cards.Select(c => c.GetProperty("typeKey").GetString()).ToArray()); // build-email-intake: the mailbox card (coming soon until the Mailbox engine is registered)
         Assert.All(cards, c => Assert.False(string.IsNullOrEmpty(c.GetProperty("iconKey").GetString())));
         var rest = cards.Single(c => c.GetProperty("typeKey").GetString() == "rest-api");
         Assert.Equal("available", rest.GetProperty("status").GetString());
@@ -439,6 +448,90 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         var approved = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
         Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM connectors.ConnectionRevisions WHERE RevisionId = @R AND Status = N'Active';", ("@R", revisionId)));
+    }
+
+    /// <summary>
+    /// build-browser-connection-wizard A1 and A2 over HTTP: with the Browser engine registered the card is available (its JSON: group Services, icon browser, engine Browser, provider playwright,
+    /// the browserOpen test, no Discover options, a closed form with a startUrl and an optional login scope); the save (type browser, the browser details) is 201 and the connection detail gives the
+    /// details back (resume); browserOpen is 202 for it with no submission, 400 TEST_KIND_INVALID for a REST connection; a finished row reads back with code, status, elapsed and sameOrigin; the author cannot
+    /// approve (403 MAKER_CHECKER) and a second Admin approves (204) with no Discover step.
+    /// </summary>
+    [Fact]
+    public async Task BrowserWizard_OverHttp()
+    {
+        using var browserHost = _fixture.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+            }));
+            builder.ConfigureTestServices(services => PinEngines(services, relational: false, browser: true));
+        });
+        var (maker, checker, _) = await AdminsAsync(browserHost);
+        var card = (await JsonAsync(await maker.GetAsync("/api/v1/connection-types"))).EnumerateArray().Single(c => c.GetProperty("typeKey").GetString() == "browser");
+        Assert.Equal(("available", "Services", "browser", "Browser", "playwright", "Browser (website)"), (
+            card.GetProperty("status").GetString(), card.GetProperty("group").GetString(), card.GetProperty("iconKey").GetString(), card.GetProperty("engine").GetString(),
+            card.GetProperty("provider").GetString(), card.GetProperty("displayName").GetString()));
+        Assert.Equal("browserOpen", card.GetProperty("test").GetProperty("kind").GetString());
+        Assert.Equal(0, card.GetProperty("discover").GetArrayLength());
+        var fields = card.GetProperty("formSchema").GetProperty("fields").EnumerateArray().ToList();
+        Assert.Contains(fields, f => f.GetProperty("name").GetString() == "startUrl" && f.GetProperty("type").GetString() == "url" && f.GetProperty("required").GetBoolean());
+        Assert.Contains(fields, f => f.GetProperty("name").GetString() == "scope" && f.GetProperty("type").GetString() == "credential-scope" && !f.GetProperty("required").GetBoolean());
+        Assert.DoesNotContain(fields, f => f.GetProperty("name").GetString()!.Contains("password", StringComparison.OrdinalIgnoreCase));
+
+        var refused = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new { typeKey = "browser", name = "bw-" + Guid.NewGuid().ToString("N")[..10], browser = new { startUrl = "ftp://api.example.test/" } });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+
+        var response = await maker.PostAsJsonAsync("/api/v1/connections/wizard", new
+        {
+            typeKey = "browser", name = "bw-" + Guid.NewGuid().ToString("N")[..10], description = "Supplier portal", credentialScopeName = "portal-login",
+            browser = new { startUrl = Base + "/login", sessionMode = "perNode", screenshotOnFailure = true, screenshotPerStep = false, trace = false, acceptDownloads = true },
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await JsonAsync(response);
+        var connectionId = body.GetProperty("connectionId").GetGuid();
+
+        // Resume: the Draft revision of the connection detail rebuilds the form.
+        var detail = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}"));
+        var revision = detail.GetProperty("revisions").EnumerateArray().Single(r => r.GetProperty("status").GetString() == "Draft");
+        Assert.Equal(Base + "/login", revision.GetProperty("baseUrl").GetString());
+        Assert.Equal("Browser", revision.GetProperty("credentialTargetType").GetString());
+        Assert.Equal("portal-login", revision.GetProperty("credentialScopeName").GetString());
+        var parameters = JsonDocument.Parse(revision.GetProperty("parametersJson").GetString()!).RootElement;
+        Assert.Equal("perNode", parameters.GetProperty("sessionMode").GetString());
+        Assert.True(parameters.GetProperty("acceptDownloads").GetBoolean());
+
+        // The Test step: browserOpen is accepted for a Browser connection without a submission, refused for REST.
+        var requested = await maker.PostAsJsonAsync($"/api/v1/connections/{connectionId}/tests", new { kind = "browserOpen" });
+        Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+        var test = await JsonAsync(requested);
+        Assert.Equal(("BrowserOpen", "Pending"), (test.GetProperty("kind").GetString(), test.GetProperty("status").GetString()));
+        var testId = test.GetProperty("testId").GetGuid();
+        await PersonaTenant.ScalarAsync(
+            "UPDATE connectors.ConnectionTests SET Status = N'Running', ClaimedAt = SYSUTCDATETIME() WHERE TestId = @I; UPDATE connectors.ConnectionTests SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), ResultCode = N'OK', HttpStatus = 200, ElapsedMs = 640, CredentialMode = N'NotNeeded', PreviewJson = N'{\"sameOrigin\":false}' WHERE TestId = @I; SELECT 1;",
+            ("@I", testId));
+        var read = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/tests/{testId}"));
+        Assert.Equal(("Completed", "OK", 200, 640, false), (read.GetProperty("status").GetString(), read.GetProperty("resultCode").GetString(), read.GetProperty("httpStatus").GetInt32(), read.GetProperty("elapsedMs").GetInt32(), read.GetProperty("sameOrigin").GetBoolean()));
+
+        var rest = await CreateAsync(maker);
+        var wrongKind = await maker.PostAsJsonAsync($"/api/v1/connections/{rest.ConnectionId}/tests", new { kind = "browserOpen" });
+        Assert.Equal(HttpStatusCode.BadRequest, wrongKind.StatusCode);
+        Assert.Equal("TEST_KIND_INVALID", Code(await JsonAsync(wrongKind)));
+
+        // One approval, no Discover.
+        var submitted = await maker.PostAsync($"/api/v1/connections/{connectionId}/submit", null);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        var etag = viewResponse.Headers.ETag!.Tag;
+        var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+        Assert.False(view.GetProperty("awaitingDiscovery").GetBoolean());
+        Assert.Contains(view.GetProperty("revision").EnumerateArray(), c => c.GetProperty("field").GetString() == "browserPer" && c.GetProperty("after").GetString() == "One browser per step");
+        var own = await maker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.Forbidden, own.StatusCode);
+        Assert.Equal("MAKER_CHECKER", Code(await JsonAsync(own)));
+        var approved = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", etag, echo));
+        Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
     }
 
     /// <summary>EI-R07, EI-R04 over HTTP: a THIRD Admin who saves the Draft's mailbox details through PUT .../draft/mailbox-details becomes a contributor: after the maker

@@ -459,8 +459,35 @@ public sealed class SqlConnectionStore : IConnectionStore
             ? new ConnectionTestRecord(
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetDateTime(4), reader.IsDBNull(5) ? null : reader.GetDateTime(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.IsDBNull(8) ? null : reader.GetInt32(8),
-                reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11), null, reader.IsDBNull(12) ? null : reader.GetString(12))
+                reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetString(11), null, reader.IsDBNull(12) ? null : reader.GetString(12),
+                SameOriginOf(reader.GetString(9), reader.IsDBNull(11) ? null : reader.GetString(11)))
             : null;
+    }
+
+    /// <summary>Reads sameOrigin out of a BrowserOpen test's stored PreviewJson ({"sameOrigin":true|false}); null for any other kind or an unreadable value.</summary>
+    /// <param name="kind">The test kind.</param>
+    /// <param name="previewJson">The stored PreviewJson, or null.</param>
+    /// <returns>The flag, or null.</returns>
+    /// <remarks>Steps: only the BrowserOpen kind is read; parse the JSON object and take a boolean sameOrigin member; anything else is null.</remarks>
+    private static bool? SameOriginOf(string kind, string? previewJson)
+    {
+        if (!string.Equals(kind, "BrowserOpen", StringComparison.Ordinal) || previewJson is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(previewJson);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && document.RootElement.TryGetProperty("sameOrigin", out var flag)
+                && flag.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
+                ? flag.ValueKind == System.Text.Json.JsonValueKind.True
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Reads connection summaries matching a constant WHERE fragment (the tenant filter is always applied).</summary>

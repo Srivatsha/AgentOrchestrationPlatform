@@ -73,15 +73,21 @@ internal sealed partial class PlaywrightBrowserSession
     /// Steps:
     /// 1. Go to the pre-checked URL and wait for the requested load state.
     /// 2. Apply the page-URL check; a page that ended anywhere unacceptable is closed and the step fails.
-    /// 3. Return the final URL and title (untrusted data, marked by the runtime).
+    /// 3. Return the final URL and title (untrusted data, marked by the runtime); for the start-page probe (operation probe_start_page) return the final URL and the main document's HTTP status instead, with no title.
     /// </remarks>
     private async Task<BrowserCommandResult> NavigateAsync(NavigateCommand command, long refusalsBefore)
     {
         var page = await CurrentPageAsync().ConfigureAwait(false);
-        await page.GotoAsync(command.Url, new PageGotoOptions { WaitUntil = ToWaitUntil(command.Wait), Timeout = command.TimeoutMs }).ConfigureAwait(false);
+        var response = await page.GotoAsync(command.Url, new PageGotoOptions { WaitUntil = ToWaitUntil(command.Wait), Timeout = command.TimeoutMs }).ConfigureAwait(false);
         if (await GuardPageUrlAsync(page, refusalsBefore).ConfigureAwait(false) is { } code)
         {
             return BrowserCommandResult.Fail(code);
+        }
+
+        if (string.Equals(command.Operation, "probe_start_page", StringComparison.Ordinal))
+        {
+            // The start-page probe of the connection wizard (build-browser-connection-wizard A2): only the main document's status and the final URL (the probe keeps the origin, never a title, path or query).
+            return BrowserCommandResult.Ok(new JsonObject { ["succeeded"] = true, ["finalUrl"] = page.Url, ["status"] = response?.Status });
         }
 
         return BrowserCommandResult.Ok(new JsonObject { ["succeeded"] = true, ["finalUrl"] = page.Url, ["title"] = await SafeTitleAsync(page).ConfigureAwait(false) });

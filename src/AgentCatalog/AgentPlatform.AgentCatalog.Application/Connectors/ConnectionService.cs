@@ -288,6 +288,7 @@ public sealed class ConnectionService : IConnectionService
             "reachability" => "Reachability",
             "testrequest" => "TestRequest",
             "samplerequest" => "SampleRequest",
+            "browseropen" => "BrowserOpen",
             _ => null,
         };
         string? method = null;
@@ -346,6 +347,15 @@ public sealed class ConnectionService : IConnectionService
                     }
                 }
             }
+            else if (kind == "BrowserOpen")
+            {
+                // build-browser-connection-wizard A2: only a Browser connection opens a start page; no submission is needed because no credential is used. The engine is read from the definition version in force.
+                var schema = await _store.FindSchemaVersionAsync(tenantId, detail.Connection.DefinitionId, cancellationToken).ConfigureAwait(false);
+                if (schema is null || !string.Equals(ConnectionContentChecker.ReadEngine(schema.ManifestJson), BrowserDefinitionRules.EngineType, StringComparison.Ordinal))
+                {
+                    refusal = "TEST_KIND_INVALID";
+                }
+            }
             else
             {
                 method = string.IsNullOrEmpty(request.Method) ? null : request.Method.ToUpperInvariant();
@@ -364,7 +374,9 @@ public sealed class ConnectionService : IConnectionService
                         ? new AgentCatalogValidationException(refusal, kind == "SampleRequest"
                             ? "Remove credentials from the URL and pick a credential instead; use a plain URL under the base URL."
                             : "The test request path is not acceptable: use a plain path under the base URL, no credentials in it.")
-                        : new AgentCatalogValidationException(refusal, "The test kind must be reachability, testRequest or sampleRequest.");
+                        : new AgentCatalogValidationException(refusal, kind == "BrowserOpen"
+                            ? "Open start page is only for a Browser connection."
+                            : "The test kind must be reachability, testRequest or sampleRequest.");
         }
 
         var revision = ResolveRevision(detail!, request.RevisionId);
@@ -481,6 +493,12 @@ public sealed class ConnectionService : IConnectionService
     /// <summary>The revision state and the credential mode the Runner is expected to use, for the audit record only (the Runner decides for real, and the Broker again).</summary>
     private async Task<(string? RevisionState, string? Expected)> AdvisoryCredentialModeAsync(Guid tenantId, ConnectionRevisionRecord revision, string kind, string? path, CancellationToken cancellationToken)
     {
+        if (string.Equals(kind, "BrowserOpen", StringComparison.Ordinal))
+        {
+            // The start page is opened with no credential at all.
+            return (revision.Status, "NotNeeded");
+        }
+
         if (revision.CredentialTargetType is null || revision.CredentialScopeName is null)
         {
             return (revision.Status, "NoScope");

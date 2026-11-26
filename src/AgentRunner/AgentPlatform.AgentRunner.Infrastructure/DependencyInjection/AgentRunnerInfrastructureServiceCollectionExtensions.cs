@@ -286,7 +286,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
             sp.GetService<AgentPlatform.AgentRuntime.Application.Interfaces.ICredentialBrokerClient>() as AgentPlatform.AgentRuntime.Application.Interfaces.IProbeCredentialBrokerClient,
             sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorSecretDeliveryAudit>(),
             sp.GetService<AgentPlatform.CredentialHosts.Domain.ICredentialHostPolicy>(),
-            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorFetchAudit>()));
+            sp.GetService<AgentPlatform.AgentRunner.Application.Interfaces.IConnectorFetchAudit>(),
+            // build-browser-connection-wizard A2: the Browser start-page probe (kind BrowserOpen); the engine composes it, and it answers BROWSER_UNAVAILABLE while the engine is not registered.
+            sp.GetService<AgentPlatform.BrowserEngine.Infrastructure.Sessions.IBrowserStartPageProbe>()));
         // build-connection-wizard (5.4): import a spec by URL is fetched HERE, never by the Platform API (C27); no credential is ever attached.
         services.AddSingleton(sp => new SpecImportWorker(
             connectionString,

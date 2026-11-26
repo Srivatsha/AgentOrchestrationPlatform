@@ -301,6 +301,35 @@ public sealed class AgentTemplateConnectionTests
         Assert.Equal(10, (await actor.AgentReader.GetVersionAsync(tenant, pinned.DraftVersionId, default))!.ToolVersionIds.Count);
     }
 
+    /// <summary>
+    /// build-browser-connection-wizard: a Web Navigator Use over a connection the BROWSER WIZARD made (owned definition, approved by a second person, no tools generated) and a Credential asset that
+    /// points at the connection's own pair passes the real secure-text asset check (SqlSecureTextAssetCheck) and attaches the eight tools plus the two secure ones.
+    /// </summary>
+    [Fact]
+    public async Task WebNavigator_OverAWizardMadeBrowserConnection_PassesTheSecureTextAssetCheck()
+    {
+        var (tenant, _, _, templates) = await WorldAsync();
+        await ConnectorCatalogTestSeed.EnsureBrowserOperationsAvailableAsync(ConnectionString);
+        var maker = BrowserWizardSupport.Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.MakerCodes);
+        var checker = BrowserWizardSupport.Act(tenant, await CreateUserAsync(), ConnectionWizardSupport.CheckerCodes);
+        var saved = await maker.Wizard.SaveDraftAsync(BrowserWizardSupport.Save(), default);
+        var submission = await maker.Approvals.SubmitAsync(saved.ConnectionId, default);
+        var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
+        await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
+        await CredentialAssetAsync(tenant, null, "Wizard portal login", BrowserWizardSupport.Scope);
+
+        var result = await templates.UseAsync("web-navigator", Use(null, "Wizard portal login", saved.ConnectionId), default);
+
+        Assert.Equal(10, result.Tools.Count);
+        Assert.Equal(10, await ToolCountAsync(tenant));
+        Assert.Equal(0, await ScalarAsync("SELECT COUNT(*) FROM agents.Tools WHERE TenantId = @T AND Name LIKE N'%wizard%';", ("@T", tenant))); // the wizard itself generated no tool
+
+        // An asset pointing at another scope than the connection's is refused by the same check.
+        await CredentialAssetAsync(tenant, null, "Other scope login", "another-scope");
+        var refused = await Assert.ThrowsAsync<AgentCatalogValidationException>(() => templates.UseAsync("web-navigator", Use(null, "Other scope login", saved.ConnectionId) with { Name = "Other" }, default));
+        Assert.NotNull(refused.Code);
+    }
+
     /// <summary>A different asset gets its own two secure tools (the same-secure-reference rule); the plain eight are reused.</summary>
     [Fact]
     public async Task WebNavigator_DifferentAsset_ReusesPlainToolsButNotSecureOnes()
