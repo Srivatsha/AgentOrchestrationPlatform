@@ -91,6 +91,8 @@ public sealed class EfTenantMembershipReader : ITenantMembershipReader
     ///    (only with a search) the first 50 users whose name or email starts with the text. Everything is a bound parameter.
     /// 3. Select every (user, tenant) pair of the picked users with the user's display name and email.
     /// 4. Group per user in memory; users with no membership never appear (inner join).
+    /// OPTION (RECOMPILE): with no search the optimizer drops the name search branch entirely, so the query needs no sort over every user
+    /// and no memory grant (it timed out waiting for one on a loaded machine, owner 2026-11-25).
     /// </remarks>
     public async Task<IReadOnlyList<DevSignInUser>> ListDevSignInUsersAsync(string? search, CancellationToken ct)
     {
@@ -109,7 +111,8 @@ public sealed class EfTenantMembershipReader : ITenantMembershipReader
             JOIN tenancy.Users u ON u.UserId = p.UserId
             JOIN tenancy.TenantUsers tu ON tu.UserId = u.UserId
             JOIN tenancy.Tenants t ON t.TenantId = tu.TenantId
-            ORDER BY u.DisplayName, u.UserId, t.Name;";
+            ORDER BY u.DisplayName, u.UserId, t.Name
+            OPTION (RECOMPILE);";
 
         var trimmed = (search ?? string.Empty).Trim();
         if (trimmed.Length > 64)
