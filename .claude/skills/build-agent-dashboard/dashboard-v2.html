@@ -138,7 +138,7 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-26T05:10:33.230Z",
+    "snapshotAt": "2026-11-26T05:13:10.637Z",
     "rosterLastUpdated": "2026-11-26T04:52:31.227Z",
     "sources": [
       ".claude/build-status.md",
@@ -5809,14 +5809,14 @@
     if (verdicts.indexOf('Escalated') !== -1) return 'Escalated';
     if (verdicts.indexOf('Needs Revision') !== -1) return 'Needs revision';
     if (verdicts.indexOf('Blocked') !== -1) return 'Blocked';
-    if (chunk.postCompletion === 'Approved') return 'Approved';
+    if (/^Approved/i.test(String(chunk.postCompletion || ''))) return 'Approved';
 
     var agents = activeAgents(chunk);
     if (agents.length > 0) {
-      var building = agents.some(function (a) { return /orchestrator|team-member/.test(a.type) || (chunk.preStart === 'Approved' && a.type !== 'architect'); });
+      var building = agents.some(function (a) { return /orchestrator|team-member/.test(a.type) || (/^Approved/i.test(String(chunk.preStart || '')) && a.type !== 'architect'); });
       return building ? 'In progress' : 'In review';
     }
-    if (chunk.preStart === 'Approved') return 'In progress';
+    if (/^Approved/i.test(String(chunk.preStart || ''))) return 'In progress';
 
     var unmet = unmetDependencies(chunk);
     if (unmet.length > 0) {
@@ -5923,7 +5923,7 @@
     tiers.sort(function (a, b) { return tierKey(a) - tierKey(b); });
     return '<section><h2 class="heading">TIERS</h2><div class="panel tiers">' + tiers.map(function (tier) {
       var list = data.chunks.filter(function (c) { return c.tier === tier; });
-      var done = list.filter(function (c) { return c.postCompletion === 'Approved'; }).length;
+      var done = list.filter(function (c) { return /^Approved/i.test(String(c.postCompletion || '')); }).length;
       var label = isNaN(parseFloat(tier)) ? tier : 'Tier ' + tier;
       return '<div class="tier"><span>' + esc(label) + '</span>' + barHtml(done, list.length, label + ': ' + done + ' of ' + list.length + ' approved') +
         '<span class="count">' + done + '/' + list.length + '</span></div>';

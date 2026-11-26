@@ -1942,7 +1942,7 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-26T05:10:33.230Z",
+    "snapshotAt": "2026-11-26T05:13:10.637Z",
     "rosterLastUpdated": "2026-11-26T04:52:31.227Z",
     "sources": [
       ".claude/build-status.md",
@@ -7735,8 +7735,16 @@
   }
 
   // ---- Derive a chunk's overall status purely from real ledger fields. ----
+  // Ledger verdicts often carry detail after the verdict word ("Approved, merged", "Approved (2026-11-25, ...)"),
+  // so only the leading verdict word counts.
+  function verdictWord(v) {
+    var m = /^\s*(Approved|Needs Revision|Blocked|Escalated|Not started|In progress)/i.exec(String(v || ''));
+    if (!m) return '';
+    var w = m[1].toLowerCase();
+    return w === 'approved' ? 'Approved' : w === 'needs revision' ? 'Needs Revision' : w === 'blocked' ? 'Blocked' : w === 'escalated' ? 'Escalated' : '';
+  }
   function chunkStatus(chunk) {
-    var pc = chunk.postCompletion, ps = chunk.preStart;
+    var pc = verdictWord(chunk.postCompletion), ps = verdictWord(chunk.preStart);
     if (pc === 'Approved') return 'Completed';
     if (pc === 'Needs Revision') return 'Needs Revision';
     if (pc === 'Blocked') return 'Blocked';
@@ -8311,8 +8319,8 @@
         stage: 'Post-completion review',
         severity: 'major',
         summary: 'Post-completion review of `' + c.id + '` complete. ' + (verdict || ('Verdict: **' + c.postCompletion + '**')),
-        itemStatus: c.postCompletion === 'Approved' ? 'Completed' : 'In Progress',
-        pending: c.postCompletion === 'Approved' ? [] : c.definitionOfDone,
+        itemStatus: verdictWord(c.postCompletion) === 'Approved' ? 'Completed' : 'In Progress',
+        pending: verdictWord(c.postCompletion) === 'Approved' ? [] : c.definitionOfDone,
         risks: risks
       });
     }
@@ -9107,7 +9115,10 @@
 
   /** Returns the ledger chunk for an id, or null. */
   function queueChunk(id) {
-    return (DATA.chunks || []).find(function (c) { return c.id === id; }) || null;
+    // Queue entries may carry a note: "(new) build-x", "build-x (part 3)". Match on the build-* id inside.
+    var m = /build-[a-z0-9-]+/.exec(String(id || ''));
+    var key = m ? m[0] : id;
+    return (DATA.chunks || []).find(function (c) { return c.id === key; }) || null;
   }
 
   /** Renders the Build Queue tab: ordered steps with live status pills, the next step highlighted. */
