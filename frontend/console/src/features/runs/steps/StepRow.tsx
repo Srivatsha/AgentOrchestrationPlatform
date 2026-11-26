@@ -9,7 +9,7 @@
  * sends none today. Only recorded fields are shown: nothing is drawn for metrics that are not recorded (per-call duration, refusal
  * reason, model versus tool time). Expansion is held by the parent as a set of keys so it survives the live refreshes.
  */
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { Button } from '@/shared/ui';
 import { IconChevronDown, IconChevronRight } from '@/shared/ui/icons';
@@ -17,7 +17,7 @@ import { formatDuration } from '@/features/studio/domain/runs/runView';
 import type { RunIssueDto, RunStepItemDto, RunToolCallDto } from '@/shared/api/IRunStepsClient';
 import { PayloadView } from './PayloadView';
 import { StepChip } from './StepChip';
-import { formatStepTime, formatUsd, stepChips, stepKey, type ChipTone } from './stepFormat';
+import { formatStepTime, formatUsd, stepChips, stepKey, stepTitle, stepTypeText, type ChipTone, type StepNames } from './stepFormat';
 
 /** Tool calls shown before "Show all". */
 export const TOOL_CALLS_SHOWN = 5;
@@ -30,6 +30,8 @@ interface Common {
   /** Keys of everything expanded (steps, tool calls, "show all" lists). */
   expanded: ReadonlySet<string>;
   onToggle(key: string): void;
+  /** Node id to display name from the run's graph. */
+  names?: StepNames;
 }
 
 /** Props of {@link StepRow}. */
@@ -46,6 +48,27 @@ const CALL_TONE: Readonly<Record<RunToolCallDto['outcome'], ChipTone>> = { succe
 
 /** A key of a tool call's own expansion. */
 const callKey = (stepK: string, index: number): string => `${stepK}#tc${index}`;
+
+/**
+ * A chevron button that heads a collapsible section (inside a `band-header`).
+ * @param props Open state, click handler, the title, the id of the controlled region and a test id.
+ * @returns The button with `aria-expanded`.
+ */
+function SectionToggle({ open, onClick, label, controls, testId }: { open: boolean; onClick(): void; label: string; controls: string; testId: string }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={controls}
+      onClick={onClick}
+      data-testid={testId}
+      className="flex items-center gap-1 rounded-sm font-semibold uppercase tracking-wide focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    >
+      {open ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
+      {label}
+    </button>
+  );
+}
 
 /** One labelled fact. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -67,8 +90,10 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
  * 2. When expanded, a second row spans the table with `StepDetails`.
  * 3. Each entry of `children` renders as another `StepRow` with `depth + 1`.
  */
-export function StepRow({ item, issues, depth = 0, runId, expanded, onToggle }: StepRowProps) {
+export function StepRow({ item, issues, depth = 0, runId, expanded, onToggle, names }: StepRowProps) {
   const key = stepKey(item);
+  const title = stepTitle(item.nodeId, names);
+  const typeText = stepTypeText(item);
   const open = expanded.has(key);
   const chips = stepChips(item, issues);
   const detailId = `step-detail-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
@@ -90,12 +115,19 @@ export function StepRow({ item, issues, depth = 0, runId, expanded, onToggle }: 
             className="flex items-center gap-1 rounded-sm text-left text-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
           >
             {open ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
-            <span className="break-all">{item.nodeId}</span>
+            <span className="max-w-[22rem] truncate whitespace-nowrap" title={title.text} data-testid="step-name">
+              {title.name ?? title.id}
+              {title.name && <span className="font-normal text-ink-soft"> ({title.id})</span>}
+            </span>
             {item.visit > 1 && <span className="text-xs font-normal text-ink-soft">visit {item.visit}</span>}
           </button>
           {item.agent?.agentName && <div className="pl-5 text-xs text-ink-soft">{item.agent.agentName}</div>}
         </td>
-        <td className="px-3 py-2 text-sm text-ink">{item.kind}</td>
+        <td className="px-3 py-2 text-sm text-ink">
+          <div className="max-w-[14rem] truncate whitespace-nowrap" title={typeText} data-testid="step-type">
+            {typeText}
+          </div>
+        </td>
         <td className="px-3 py-2">
           <div className="flex flex-wrap gap-1">
             {chips.map((c) => (
@@ -117,13 +149,13 @@ export function StepRow({ item, issues, depth = 0, runId, expanded, onToggle }: 
         <tr className="border-b border-border bg-surface" data-testid="step-detail-row">
           <td colSpan={7} className="px-4 py-3" style={{ paddingLeft: `${1 + depth * 1.25}rem` }}>
             <div id={detailId}>
-              <StepDetails item={item} issues={issues} runId={runId} expanded={expanded} onToggle={onToggle} />
+              <StepDetails item={item} issues={issues} runId={runId} expanded={expanded} onToggle={onToggle} names={names} />
             </div>
           </td>
         </tr>
       )}
       {(item.children ?? []).map((child) => (
-        <StepRow key={stepKey(child)} item={child} issues={issues} depth={depth + 1} runId={runId} expanded={expanded} onToggle={onToggle} />
+        <StepRow key={stepKey(child)} item={child} issues={issues} depth={depth + 1} runId={runId} expanded={expanded} onToggle={onToggle} names={names} />
       ))}
     </Fragment>
   );
@@ -139,17 +171,23 @@ export function StepRow({ item, issues, depth = 0, runId, expanded, onToggle }: 
  * 2. Error category and message, with a plain fix when an issue of this step supplies one.
  * 3. Agent block for an agent step; then the input and output viewers; then the masked property names.
  */
-function StepDetails({ item, issues, runId, expanded, onToggle }: StepRowProps) {
+function StepDetails({ item, issues, runId, expanded, onToggle, names }: StepRowProps) {
   const { runStepsClient } = useClients();
-  const fixes = issues.filter((i) => i.nodeId === item.nodeId && i.visit === item.visit && i.fix && i.toolCallIndex == null);
+  const title = stepTitle(item.nodeId, names);
+  const typeText = stepTypeText(item);
+  const fixes = issues.filter((i) => i.fix && i.toolCallIndex == null && (i.occurrences ?? []).some((o) => o.nodeId === item.nodeId && o.visit === item.visit));
   return (
     <div className="flex flex-col gap-3">
       <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Fact label="Step">
-          <span className="break-all font-mono text-xs">{item.nodeId}</span>
+          <span className="block max-w-full truncate whitespace-nowrap text-xs" title={title.text} data-testid="detail-step">
+            {title.text}
+          </span>
         </Fact>
         <Fact label="Type">
-          <span className="break-all font-mono text-xs">{item.nodeType}</span>
+          <span className="block max-w-full truncate whitespace-nowrap text-xs" title={typeText} data-testid="detail-type">
+            {typeText}
+          </span>
         </Fact>
         <Fact label="Started">{formatStepTime(item.startedAt)}</Fact>
         <Fact label="Ended">{formatStepTime(item.completedAt)}</Fact>
@@ -170,7 +208,7 @@ function StepDetails({ item, issues, runId, expanded, onToggle }: StepRowProps) 
         </div>
       )}
 
-      {item.agent && <AgentBlock item={item} runId={runId} expanded={expanded} onToggle={onToggle} issues={issues} />}
+      {item.agent && <AgentBlock item={item} runId={runId} expanded={expanded} onToggle={onToggle} issues={issues} names={names} />}
 
       <div className="grid gap-3 lg:grid-cols-2">
         <PayloadView
@@ -213,9 +251,15 @@ function StepDetails({ item, issues, runId, expanded, onToggle }: StepRowProps) 
 function AgentBlock({ item, runId, expanded, onToggle }: StepRowProps) {
   const agent = item.agent!;
   const model = item.model;
+  const [metricsOpen, setMetricsOpen] = useState(true);
+  const metricsId = `agent-metrics-${stepKey(item).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border p-3" role="group" aria-label="Agent" data-testid="step-agent">
-      <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <div className="flex flex-col overflow-hidden rounded-md border border-border" role="group" aria-label="Agent" data-testid="step-agent">
+      <div className="band-header">
+        <SectionToggle open={metricsOpen} onClick={() => setMetricsOpen((v) => !v)} label="Agent details" controls={metricsId} testId="agent-metrics-toggle" />
+      </div>
+      {metricsOpen && (
+      <dl id={metricsId} className="m-0 grid grid-cols-2 gap-3 p-3 sm:grid-cols-3 lg:grid-cols-6" data-testid="agent-metrics">
         <Fact label="Agent">
           {agent.agentName ?? '—'}
           {agent.versionNumber !== null && <span className="ml-1 text-xs text-ink-soft">v{agent.versionNumber}</span>}
@@ -226,6 +270,7 @@ function AgentBlock({ item, runId, expanded, onToggle }: StepRowProps) {
         <Fact label="Iterations">{agent.iterationsUsed}</Fact>
         <Fact label="Tool calls">{`${agent.toolCallCount - agent.refusedToolCalls} succeeded, ${agent.refusedToolCalls} refused`}</Fact>
       </dl>
+      )}
       <ToolCallList calls={agent.toolCalls} stepItem={item} runId={runId} expanded={expanded} onToggle={onToggle} depth={0} />
     </div>
   );
@@ -249,11 +294,18 @@ function ToolCallList({ calls, stepItem, runId, expanded, onToggle, depth }: Too
   const stepK = stepKey(stepItem);
   const allKey = `${stepK}#all${depth}`;
   const showAll = expanded.has(allKey);
+  const [listOpen, setListOpen] = useState(true);
   if (calls.length === 0) return null;
   // A call the user (or "Go to step") opened stays visible even when it falls beyond the first five.
   const visible = showAll ? calls : calls.filter((c, i) => i < TOOL_CALLS_SHOWN || expanded.has(callKey(stepK, c.index)));
-  return (
-    <ul className="m-0 flex list-none flex-col gap-1 p-0" style={{ marginLeft: depth > 0 ? '1.25rem' : undefined }} aria-label={depth === 0 ? 'Tool calls' : 'Nested tool calls'}>
+  const listId = `tool-calls-${stepK.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const list = (
+    <ul
+      id={depth === 0 ? listId : undefined}
+      className={`m-0 flex list-none flex-col gap-1 ${depth === 0 ? 'p-3' : 'p-0'}`}
+      style={{ marginLeft: depth > 0 ? '1.25rem' : undefined }}
+      aria-label={depth === 0 ? 'Tool calls' : 'Nested tool calls'}
+    >
       {visible.map((call) => {
         const k = callKey(stepK, call.index);
         const open = expanded.has(k);
@@ -310,5 +362,14 @@ function ToolCallList({ calls, stepItem, runId, expanded, onToggle, depth }: Too
         </li>
       )}
     </ul>
+  );
+  if (depth > 0) return list;
+  return (
+    <div data-testid="tool-call-section">
+      <div className="band-header border-t">
+        <SectionToggle open={listOpen} onClick={() => setListOpen((v) => !v)} label={`Tool calls (${calls.length})`} controls={listId} testId="tool-calls-toggle" />
+      </div>
+      {listOpen && list}
+    </div>
   );
 }

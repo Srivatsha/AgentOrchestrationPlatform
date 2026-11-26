@@ -16,7 +16,7 @@ import { useRunStepsView } from './useRunStepsView';
 import { makeAgentItem, makeCall, makeIssue, makeItem, makePage, makeStepsClient } from './stepsFixtures';
 
 /** Hosts the grid the way the page does: the view hook plus a held expansion set. */
-function Host() {
+function Host({ names }: { names?: ReadonlyMap<string, string> }) {
   const view = useRunStepsView('run-1');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   return (
@@ -33,16 +33,17 @@ function Host() {
         })
       }
       focus={null}
+      names={names}
     />
   );
 }
 
 /** Renders the host with a client. */
-function show(client: IRunStepsClient) {
+function show(client: IRunStepsClient, names?: ReadonlyMap<string, string>) {
   return render(
     <ClientProvider clients={{ runStepsClient: client }}>
       <MemoryRouter>
-        <Host />
+        <Host names={names} />
       </MemoryRouter>
     </ClientProvider>,
   );
@@ -60,7 +61,7 @@ describe('StepsGrid rows', () => {
     const rows = await screen.findAllByTestId('step-row');
     expect(rows.map((r) => r.getAttribute('data-step-key'))).toEqual(['newest#1', 'older#1']);
     const first = within(rows[0]);
-    expect(first.getByText('Agent')).toBeInTheDocument();
+    expect(first.getByText('Agent (agent.invoke)')).toBeInTheDocument();
     expect(first.getByText('Succeeded')).toBeInTheDocument();
     expect(first.getByText('3 calls · $0.12')).toBeInTheDocument();
     expect(first.getByText('2.0 s')).toBeInTheDocument();
@@ -201,5 +202,58 @@ describe('StepsGrid filters', () => {
     await screen.findByTestId('step-row');
     fireEvent.click(screen.getByRole('button', { name: /next/i }));
     await waitFor(() => expect(client.getSteps).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ page: 2 }), expect.anything()));
+  });
+});
+
+describe('StepsGrid revision 1', () => {
+  it('shows the name with the id in brackets and a title tooltip, and the type as Label (type)', async () => {
+    const names = new Map([['agent1', 'Demo Lab Web Navigator']]);
+    show(makeStepsClient(makePage([makeAgentItem(1)])), names);
+    const name = await screen.findByTestId('step-name');
+    expect(name).toHaveTextContent('Demo Lab Web Navigator (agent1)');
+    expect(name.getAttribute('title')).toBe('Demo Lab Web Navigator (agent1)');
+    expect(name.className).toContain('truncate');
+    expect(name.className).not.toContain('break-all');
+    expect(screen.getByTestId('step-type')).toHaveTextContent('Agent (agent.invoke)');
+    expect(screen.getByTestId('step-type').getAttribute('title')).toBe('Agent (agent.invoke)');
+    fireEvent.click(screen.getByRole('button', { name: /Demo Lab Web Navigator/ }));
+    expect(screen.getByTestId('detail-step')).toHaveTextContent('Demo Lab Web Navigator (agent1)');
+    expect(screen.getByTestId('detail-type')).toHaveTextContent('Agent (agent.invoke)');
+  });
+
+  it('falls back to the id alone when the graph has no name', async () => {
+    show(makeStepsClient(makePage([makeItem({ nodeId: 'plain' })])));
+    expect(await screen.findByTestId('step-name')).toHaveTextContent(/^plain$/);
+  });
+
+  it('labels an End step by its kind when the type is not in the catalogue, and offers End in the Kind filter', async () => {
+    show(makeStepsClient(makePage([makeItem({ nodeId: 'finish', nodeType: 'end', kind: 'End' })])));
+    expect(await screen.findByTestId('step-type')).toHaveTextContent('End (end)');
+    expect(within(screen.getByLabelText('Kind')).getByRole('option', { name: 'End' })).toBeInTheDocument();
+  });
+
+  it('puts Not saved only on the step the issue occurrence points at', async () => {
+    const agent = makeAgentItem(1, { nodeId: 'agent_1', hasProblems: true });
+    const end = makeItem({ nodeId: 'end_1', nodeType: 'terminal', kind: 'End', hasProblems: true });
+    const issue = makeIssue({ code: 'ARTIFACT_STORE_NOT_CONFIGURED', nodeId: 'agent_1', severity: 'Warning' });
+    show(makeStepsClient(makePage([end, agent], { issues: [issue] })));
+    const rows = await screen.findAllByTestId('step-row');
+    expect(within(rows[0]).queryByText('Not saved')).toBeNull();
+    expect(within(rows[1]).getByText('Not saved')).toBeInTheDocument();
+  });
+
+  it('collapses the agent metrics and the tool call list independently', async () => {
+    show(makeStepsClient(makePage([makeAgentItem(3)])));
+    fireEvent.click(await screen.findByRole('button', { name: /agent1/ }));
+    expect(screen.getByTestId('agent-metrics')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tool-call')).toHaveLength(3);
+    fireEvent.click(screen.getByTestId('agent-metrics-toggle'));
+    expect(screen.queryByTestId('agent-metrics')).toBeNull();
+    expect(screen.getAllByTestId('tool-call')).toHaveLength(3);
+    expect(screen.getByTestId('agent-metrics-toggle').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByTestId('tool-calls-toggle'));
+    expect(screen.queryAllByTestId('tool-call')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('tool-calls-toggle'));
+    expect(screen.getAllByTestId('tool-call')).toHaveLength(3);
   });
 });

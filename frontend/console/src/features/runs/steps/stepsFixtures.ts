@@ -63,7 +63,7 @@ export function makeAgentItem(calls: number, over: Partial<RunStepItemDto> = {})
   const list = Array.from({ length: calls }, (_, i) => makeCall(calls - 1 - i));
   return makeItem({
     nodeId: 'agent1',
-    nodeType: 'agent.run',
+    nodeType: 'agent.invoke',
     kind: 'Agent',
     resultLine: 'Done',
     model: { calls: 3, promptTokens: 1200, completionTokens: 300, costUsd: 0.1234 },
@@ -72,9 +72,10 @@ export function makeAgentItem(calls: number, over: Partial<RunStepItemDto> = {})
   });
 }
 
-/** An issue. */
+/** An issue; its occurrences default to the one place named by nodeId, visit and toolCallIndex. */
 export function makeIssue(over: Partial<RunIssueDto> = {}): RunIssueDto {
-  return { severity: 'Error', code: 'TOOL_REFUSED', message: 'A tool call was refused.', nodeId: 'fetch', visit: 1, toolCallIndex: null, action: 'goToStep', fix: null, count: 1, ...over };
+  const base = { severity: 'Error' as const, code: 'TOOL_REFUSED', message: 'A tool call was refused.', nodeId: 'fetch', visit: 1, toolCallIndex: null, action: 'goToStep' as const, fix: null, count: 1, ...over };
+  return { ...base, occurrences: over.occurrences ?? [{ nodeId: base.nodeId, visit: base.visit, toolCallIndex: base.toolCallIndex ?? null }] };
 }
 
 /** A page of steps. */

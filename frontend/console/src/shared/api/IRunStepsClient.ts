@@ -13,7 +13,7 @@ export type RunIssueSeverity = 'Error' | 'Warning' | 'Note';
 export type RunIssueAction = 'goToStep' | 'howToFix' | 'showFull';
 
 /** Kinds of step the grid can filter by. */
-export type RunStepKind = 'Agent' | 'Tool' | 'Rule' | 'Decision' | 'Transform' | 'Approval' | 'Other';
+export type RunStepKind = 'Agent' | 'Tool' | 'Rule' | 'Decision' | 'Transform' | 'Approval' | 'End' | 'Other';
 
 /** Header totals of a run. */
 export interface RunStepsTotalsDto {
@@ -22,6 +22,13 @@ export interface RunStepsTotalsDto {
   modelCalls: number;
   costUsd: number;
   durationMs: number;
+}
+
+/** One place an issue happened (newest first; the list holds at most 50 although `count` is the true total). */
+export interface RunIssueOccurrenceDto {
+  nodeId: string;
+  visit: number;
+  toolCallIndex: number | null;
 }
 
 /** One issue of a run. */
@@ -35,6 +42,8 @@ export interface RunIssueDto {
   action: RunIssueAction;
   fix?: string | null;
   count: number;
+  /** Where the issue happened; a step shows an issue chip only when one of these points at it. */
+  occurrences: RunIssueOccurrenceDto[];
 }
 
 /** Model usage of one step. */

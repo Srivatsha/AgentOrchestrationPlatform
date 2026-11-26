@@ -138,6 +138,18 @@
     @apply bg-row-hover;
   }
 
+  /* Section header band (build-run-readability revision 1): the same table-head tokens as the data-table header, for the header
+     strip of a card or section (Issues, totals, agent details, tool-call lists), so every header reads apart from its body in both themes. */
+  .band-header {
+    @apply border-b border-border px-4 py-2 text-xs font-semibold uppercase tracking-wide;
+    color: var(--color-table-head-ink);
+    background-color: var(--color-table-head);
+  }
+
+  .band-header .text-ink-soft {
+    color: var(--color-table-head-muted);
+  }
+
   /* Shared surface card -- the Dashboard's stat tiles, every module's list panel, and every
      create/manage dialog's body all sit on this same raised, bordered surface. */
   .card {

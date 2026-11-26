@@ -4,6 +4,35 @@
  * its tool calls) and the row key. No component code, so they are easy to test.
  */
 import type { RunIssueDto, RunStepItemDto } from '@/shared/api/IRunStepsClient';
+import { buildNodeTypeRegistry } from '@/features/studio/domain/nodeTypes/registry';
+
+/** Node type labels from the Studio catalogue (static definitions only; no fetch). */
+const NODE_TYPES = buildNodeTypeRegistry([]);
+
+/** Node id to display name, built from the run's graph. */
+export type StepNames = ReadonlyMap<string, string>;
+
+/**
+ * The name and id parts of a step's Step cell.
+ * @param nodeId The node id.
+ * @param names Display names from the run's graph.
+ * @returns `name` (null when unknown or the same as the id), `id`, and the full `text` ("Name (id)" or the id) for a tooltip.
+ */
+export function stepTitle(nodeId: string, names?: StepNames): { name: string | null; id: string; text: string } {
+  const raw = names?.get(nodeId)?.trim();
+  const name = raw && raw !== nodeId ? raw : null;
+  return { name, id: nodeId, text: name ? `${name} (${nodeId})` : nodeId };
+}
+
+/**
+ * The Type/Kind text of a step: "Agent (agent.invoke)" using the catalogue's display name, or the Kind label when the type is not in the catalogue.
+ * @param item The step's node type and kind.
+ * @returns The label text.
+ */
+export function stepTypeText(item: { nodeType: string; kind: string }): string {
+  const def = NODE_TYPES.get(item.nodeType);
+  return `${def?.displayName ?? item.kind} (${item.nodeType})`;
+}
 
 /** Tone of a chip; maps to design-token classes in `StepChip`. */
 export type ChipTone = 'success' | 'danger' | 'warning' | 'neutral' | 'info';
@@ -64,7 +93,8 @@ export function stepChips(item: RunStepItemDto, issues: readonly RunIssueDto[]):
   const tone: ChipTone = item.outcome === 'Succeeded' ? 'success' : item.outcome === 'Failed' ? 'danger' : item.outcome === 'Running' ? 'neutral' : 'info';
   const chips: StepChipSpec[] = [{ label, tone }];
   if (!item.hasProblems) return chips;
-  const mine = issues.filter((i) => i.nodeId === item.nodeId && i.visit === item.visit);
+  // Only an issue with an occurrence on this very step counts; a run-level issue about another step never marks this one.
+  const mine = issues.filter((i) => (i.occurrences ?? []).some((o) => o.nodeId === item.nodeId && o.visit === item.visit));
   if ((item.agent?.refusedToolCalls ?? 0) > 0) chips.push({ label: 'Refused', tone: 'danger' });
   else if (mine.some((i) => i.code === 'ARTIFACT_STORE_NOT_CONFIGURED')) chips.push({ label: 'Not saved', tone: 'warning' });
   else if (item.outcome !== 'Failed') chips.push({ label: 'Problems', tone: 'warning' });

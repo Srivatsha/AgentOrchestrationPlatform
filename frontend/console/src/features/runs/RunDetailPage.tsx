@@ -130,6 +130,12 @@ export function RunDetailPage() {
     () => (graphState.status === 'ready' ? deriveRunOverlay(graphState.graph, timeline, timeline?.status ?? run?.status ?? '') : null),
     [graphState, timeline, run?.status],
   );
+  // Node id to display name, from the same graph, for the Steps grid and the issue occurrence lines.
+  const stepNames = useMemo(() => {
+    const map = new Map<string, string>();
+    if (graphState.status === 'ready') for (const n of graphState.graph.nodes) if (n.displayName) map.set(n.nodeId, n.displayName);
+    return map;
+  }, [graphState]);
   const allSteps = timeline?.nodes ?? [];
   const selection = parseStepParam(searchParams.get(STEP_PARAM));
   const selectedStep = resolveSelectedStep(selection, allSteps);
@@ -484,7 +490,7 @@ export function RunDetailPage() {
     >
       <div className="flex flex-col gap-3">
         {stepsView.data && <RunTotalsStrip totals={stepsView.data.totals} />}
-        {stepsView.data && <RunIssuesList runId={run.runId} issues={stepsView.data.issues} onGoToStep={goToIssueStep} />}
+        {stepsView.data && <RunIssuesList runId={run.runId} issues={stepsView.data.issues} onGoToStep={goToIssueStep} names={stepNames} />}
         <Tabs
           label="Run views"
           tabs={[
@@ -494,7 +500,7 @@ export function RunDetailPage() {
           value={tab}
           onChange={(id) => setTab(id === 'steps' ? 'steps' : 'run')}
         />
-        {tab === 'steps' && <StepsGrid runId={run.runId} view={stepsView} expanded={expandedRows} onToggle={toggleRow} focus={stepFocus} />}
+        {tab === 'steps' && <StepsGrid runId={run.runId} view={stepsView} expanded={expandedRows} onToggle={toggleRow} focus={stepFocus} names={stepNames} />}
       <div hidden={tab !== 'run'}>
       <div className="flex min-h-[28rem] flex-col gap-3 lg:h-[calc(100vh-21rem)] lg:flex-row lg:gap-0" data-testid="run-split">
         <section aria-label="Workflow graph" className="relative flex min-h-[24rem] min-w-0 flex-1 overflow-hidden rounded-md border border-border bg-bg" data-testid="run-graph-section">

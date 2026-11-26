@@ -10,10 +10,11 @@ import { useEffect } from 'react';
 import { Pager, pagingFrom } from '@/shared/ui';
 import type { RunStepKind } from '@/shared/api/IRunStepsClient';
 import { StepRow } from './StepRow';
+import type { StepNames } from './stepFormat';
 import type { RunStepsView } from './useRunStepsView';
 
 /** The kinds a person can filter by. */
-const KINDS: readonly RunStepKind[] = ['Agent', 'Tool', 'Rule', 'Decision', 'Transform', 'Approval', 'Other'];
+const KINDS: readonly RunStepKind[] = ['Agent', 'Tool', 'Rule', 'Decision', 'Transform', 'Approval', 'End', 'Other'];
 
 /** A request to bring one row into view. */
 export interface StepFocus {
@@ -30,6 +31,8 @@ export interface StepsGridProps {
   expanded: ReadonlySet<string>;
   onToggle(key: string): void;
   focus: StepFocus | null;
+  /** Node id to display name, from the run's graph (absent: ids only). */
+  names?: StepNames;
 }
 
 /**
@@ -42,7 +45,7 @@ export interface StepsGridProps {
  * 2. Rows render in the order received; the pager is built from the server's total.
  * 3. A focus request scrolls the matching row into view once it is rendered.
  */
-export function StepsGrid({ runId, view, expanded, onToggle, focus }: StepsGridProps) {
+export function StepsGrid({ runId, view, expanded, onToggle, focus, names }: StepsGridProps) {
   const data = view.data;
   const filtered = view.query.outcome !== 'all' || view.query.kind !== '' || view.query.q !== '';
 
@@ -123,12 +126,12 @@ export function StepsGrid({ runId, view, expanded, onToggle, focus }: StepsGridP
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border bg-surface">
-          <table className="w-full min-w-[56rem] border-collapse text-left" aria-label="Run steps">
+        <div className="table-card">
+          <table className="data-table min-w-[56rem] [&_td]:align-top" aria-label="Run steps">
             <thead>
-              <tr className="border-b border-border text-xs uppercase tracking-wide text-ink-soft">
+              <tr>
                 {['Time', 'Step', 'Kind', 'Outcome', 'Result', 'Model', 'Duration'].map((h) => (
-                  <th key={h} scope="col" className="px-3 py-2 font-medium">
+                  <th key={h} scope="col">
                     {h}
                   </th>
                 ))}
@@ -136,7 +139,7 @@ export function StepsGrid({ runId, view, expanded, onToggle, focus }: StepsGridP
             </thead>
             <tbody>
               {data.items.map((item) => (
-                <StepRow key={`${item.nodeId}#${item.visit}`} item={item} issues={data.issues} runId={runId} expanded={expanded} onToggle={onToggle} />
+                <StepRow key={`${item.nodeId}#${item.visit}`} item={item} issues={data.issues} runId={runId} expanded={expanded} onToggle={onToggle} names={names} />
               ))}
             </tbody>
           </table>

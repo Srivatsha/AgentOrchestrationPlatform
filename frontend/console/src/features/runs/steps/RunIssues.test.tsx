@@ -3,10 +3,10 @@
  * Tests of the totals strip and the Issues list: a run with no agents shows 0 and $0.00, severity chips and counts, the three actions
  * (Go to step calls back, How to fix shows the fix inline, Show full opens the full payload), and the list is hidden when empty.
  */
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ClientProvider } from '@/shared/api/ClientProvider';
-import { RunIssuesList, RunTotalsStrip } from './RunIssues';
+import { ISSUES_COLLAPSED_KEY, RunIssuesList, RunTotalsStrip } from './RunIssues';
 import { makeIssue, makeStepsClient } from './stepsFixtures';
 
 describe('RunTotalsStrip', () => {
@@ -66,5 +66,58 @@ describe('RunIssuesList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show full' }));
     await waitFor(() => expect(client.getToolCallPayload).toHaveBeenCalledWith('r', 'ag', 2, 1, 'result', expect.anything()));
     expect(await screen.findByTestId('payload-dialog-json')).toHaveTextContent('"fullCall": true');
+  });
+});
+
+describe('RunIssuesList revision 1', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('collapses from the header chevron and remembers the choice', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const { unmount } = render(<RunIssuesList runId="r" issues={[makeIssue()]} onGoToStep={vi.fn()} />);
+    const toggle = screen.getByTestId('run-issues-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('run-issue')).toBeNull();
+    expect(setItem).toHaveBeenCalledWith(ISSUES_COLLAPSED_KEY, '1');
+    unmount();
+    render(<RunIssuesList runId="r" issues={[makeIssue()]} onGoToStep={vi.fn()} />);
+    expect(screen.getByTestId('run-issues-toggle').getAttribute('aria-expanded')).toBe('false');
+    window.localStorage.removeItem(ISSUES_COLLAPSED_KEY);
+  });
+
+  it('does not crash when localStorage throws', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    render(<RunIssuesList runId="r" issues={[makeIssue()]} onGoToStep={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('run-issues-toggle'));
+    expect(screen.getByTestId('run-issues-toggle').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('expands a grouped issue to its occurrences, each with its own Go to step', () => {
+    const onGoToStep = vi.fn();
+    const issue = makeIssue({
+      count: 3,
+      occurrences: [
+        { nodeId: 'ag', visit: 2, toolCallIndex: 4 },
+        { nodeId: 'ag', visit: 1, toolCallIndex: null },
+      ],
+    });
+    render(<RunIssuesList runId="r" issues={[issue]} onGoToStep={onGoToStep} names={new Map([['ag', 'Navigator']])} />);
+    expect(screen.queryByTestId('run-issue-occurrences')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show occurrences' }));
+    const lines = screen.getAllByTestId('run-issue-occurrence');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toHaveTextContent('Navigator (ag)');
+    expect(lines[0]).toHaveTextContent('visit 2');
+    expect(lines[0]).toHaveTextContent('call #5');
+    expect(lines[1]).not.toHaveTextContent('visit');
+    fireEvent.click(within(lines[0]).getByRole('button', { name: 'Go to step' }));
+    expect(onGoToStep).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 'ag', visit: 2, toolCallIndex: 4 }));
   });
 });
