@@ -116,11 +116,12 @@ public sealed class AgentTemplateDefinitionTests
         Assert.Contains("cannot change anything", Template("data-fetcher").Instructions, StringComparison.Ordinal);
     }
 
-    /// <summary>All six starter templates tell the agent to submit failed when it could not do the task at all, and to use needs_review only when the work was done (revision cycle 2).</summary>
+    /// <summary>The failed-versus-needs_review rule lives in the platform's submit_result description, so no template repeats it and none contradicts it (revision cycle 2).</summary>
     /// <remarks>
     /// Steps:
-    /// 1. For each of the six template ids read the instructions.
-    /// 2. Assert the exact guidance sentence is present and the text still fits the instruction length limit.
+    /// 1. Assert the platform description says failed for a task not done at all and needs_review only when the work was done.
+    /// 2. For each of the six template ids read the instructions.
+    /// 3. Assert none says to stop with needs_review because a tool or system was unavailable, and the text fits the instruction length limit.
     /// </remarks>
     [Theory]
     [InlineData("document-extractor")]
@@ -129,10 +130,14 @@ public sealed class AgentTemplateDefinitionTests
     [InlineData("summarizer-reporter")]
     [InlineData("data-fetcher")]
     [InlineData("web-navigator")]
-    public void Instructions_SayFailedWhenTheTaskCouldNotBeDoneAtAll(string id)
+    public void Instructions_DoNotContradictThePlatformStatusRule(string id)
     {
+        Assert.Contains("'failed' when you could not do the task at all", AgentPlatform.AgentContracts.ResultEnvelopeSchema.ToolDescription, StringComparison.Ordinal);
+        Assert.Contains("'needs_review' only when the work was done but a person should check it", AgentPlatform.AgentContracts.ResultEnvelopeSchema.ToolDescription, StringComparison.Ordinal);
         var instructions = Template(id).Instructions;
-        Assert.Contains("If you could not do the task at all, submit status failed. Use needs_review only when the work was done but a person should check it.", instructions, StringComparison.Ordinal);
+        Assert.DoesNotContain("needs_review when you are unsure", instructions, StringComparison.Ordinal);
+        Assert.DoesNotContain("unavailable, submit status needs_review", instructions, StringComparison.Ordinal);
+        Assert.DoesNotContain("stop. Use envelope status needs_review with completed false", instructions, StringComparison.Ordinal);
         Assert.True(instructions.Length <= new Application.Services.AgentCatalogLimits().MaxInstructionsLength);
     }
 

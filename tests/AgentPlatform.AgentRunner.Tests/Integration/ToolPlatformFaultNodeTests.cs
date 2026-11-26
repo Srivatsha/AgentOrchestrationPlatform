@@ -157,4 +157,44 @@ public sealed class ToolPlatformFaultNodeTests
         Assert.All(recording.Results, r => Assert.Equal(NodeExecutionStatus.Failed, r.Status));
         Assert.Equal(1, log.For("handler").Count(r => r.RunId == runId));
     }
+
+    /// <summary>
+    /// With the default MaxAttempts (1) and no OnFailure edge the harness runs once, the node fails, and the run ends unsuccessful at the agent node carrying the plain message.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Seed a graph of one agent.invoke node with no edges and no MaxAttempts property (the default is one attempt).
+    /// 2. Run it through the real DTF host with the recording executor around the real agent executor.
+    /// 3. Assert one attempt, the harness ran once, the node result is Failed, and the run output is Succeeded=false at the agent node with the plain message.
+    /// 4. Platform note: a run that ends on a failed path is recorded Completed with Succeeded=false (the Gateway reads the engine the same way); only an unhandled fault is Failed.
+    ///    The assertion therefore pins the output (Succeeded=false, final node, message), never a Completed-means-success reading.
+    /// </remarks>
+    [Fact]
+    public async Task PlatformFault_WithDefaultAttemptsAndNoHandler_EndsTheRunUnsuccessfulAtTheAgentNode()
+    {
+        var (world, provider, executor, harness, agentId, versionId) = await BuildAsync();
+        await using var providerScope = provider;
+        var node = N("agent1", "agent.invoke",
+            ("AgentId", agentId.ToString()), ("AgentVersionId", versionId.ToString()), ("TaskInput", "Open the portal."));
+        var recording = new RecordingExecutor(executor);
+        var runId = Guid.NewGuid();
+        Guid workflowVersionId;
+        await using (var connection = await SqlTestSupport.OpenConnectionAsync())
+        {
+            (_, workflowVersionId) = await SeedWorkflowAsync(connection, world.TenantId, Guid.NewGuid(), node.NodeId,
+                new[] { node }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+            await SqlTestSupport.SeedRunHistoryAsync(connection, runId, world.TenantId, workflowVersionId);
+        }
+
+        await using var host = await InProcessDtfHost.StartAsync(new INodeExecutor[] { recording });
+        var outcome = await host.RunAsync(runId, workflowVersionId, "{}", RunTimeout);
+
+        Assert.Equal(new[] { 1 }, recording.Attempts.ToArray());
+        Assert.Equal(1, harness.Runs);
+        Assert.Equal(NodeExecutionStatus.Failed, recording.Results.Single().Status);
+        Assert.NotNull(outcome.Output);
+        Assert.False(outcome.Output!.Succeeded);
+        Assert.Equal("agent1", outcome.Output.FinalNodeId);
+        Assert.Contains("BROWSER_LOW_MEMORY", outcome.Output.OutputSummary, StringComparison.Ordinal);
+    }
 }

@@ -225,7 +225,67 @@ public sealed class BrowserToolRuntimeTests
         var second = await Run(h, h.Call("open_browser", OpenArguments));
         Assert.Equal(BrowserErrorCodes.Busy, second.ErrorCode);
         Assert.True(second.Retryable);
+        Assert.False(second.PlatformFault); // busy is the model's to retry, never a node failure
         Assert.Equal(1, h.Fake.Launches);
+    }
+
+    /// <summary>
+    /// The limiter full while memory is fine (a floor is set and the free memory is above it) is BROWSER_BUSY: retryable, and not a platform fault.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the real runtime with a 512 MB floor, 4096 MB free and a per-run limit of one session.
+    /// 2. Open one session, then ask for a second.
+    /// 3. Assert BROWSER_BUSY, Retryable true, PlatformFault false, and still only one launch.
+    /// </remarks>
+    [Fact]
+    public async Task LimiterFullWithMemoryFine_IsBusy_RetryableAndNotAPlatformFault()
+    {
+        var h = new RuntimeHarness(o => new BrowserEngineOptions { Enabled = true, WorkRoot = o.WorkRoot, MinFreeMemoryMegabytes = 512, MaxSessionsPerRun = 1, MaxSessionsPerTenant = 1, MaxSessionsPerRunner = 1 }, freeMemoryMegabytes: 4096);
+        await h.OpenAsync();
+
+        var second = await Run(h, h.Call("open_browser", OpenArguments));
+
+        Assert.Equal(BrowserErrorCodes.Busy, second.ErrorCode);
+        Assert.True(second.Retryable);
+        Assert.False(second.PlatformFault);
+        Assert.Equal(1, h.Fake.Launches);
+    }
+
+    /// <summary>An engine whose launch always fails with a stable code.</summary>
+    private sealed class LaunchFailingEngine : AgentPlatform.BrowserEngine.Application.Sessions.IBrowserEngine
+    {
+        /// <inheritdoc/>
+        public bool IsAvailable(out string? reason)
+        {
+            reason = null;
+            return true;
+        }
+
+        /// <inheritdoc/>
+        public Task<AgentPlatform.BrowserEngine.Application.Sessions.IBrowserSession> LaunchAsync(AgentPlatform.BrowserEngine.Application.Sessions.BrowserLaunchRequest request, CancellationToken cancellationToken) =>
+            throw new AgentPlatform.BrowserEngine.Application.Sessions.BrowserEngineException(BrowserErrorCodes.LaunchFailed);
+    }
+
+    /// <summary>
+    /// A launch failure (BrowserEngineException LaunchFailed) through the real runtime is a platform fault for open_browser.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the real runtime over an engine that throws LaunchFailed.
+    /// 2. Call open_browser.
+    /// 3. Assert BROWSER_LAUNCH_FAILED with PlatformFault true and nothing registered.
+    /// </remarks>
+    [Fact]
+    public async Task LaunchFailureThroughTheRealRuntime_IsAPlatformFault()
+    {
+        var h = new RuntimeHarness(engine: new LaunchFailingEngine());
+
+        var outcome = await Run(h, h.Call("open_browser", OpenArguments));
+
+        Assert.Equal(BrowserErrorCodes.LaunchFailed, outcome.ErrorCode);
+        Assert.True(outcome.PlatformFault);
+        Assert.Equal(0, h.Registry.Count);
     }
 
     /// <summary>BE-C42: closing a run (cancel, failure or run end) closes its sessions, deletes their profile folders, and leaves another run's session alone.</summary>

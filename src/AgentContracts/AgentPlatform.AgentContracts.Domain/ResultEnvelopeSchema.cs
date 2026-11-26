@@ -23,8 +23,9 @@ public static class ResultEnvelopeSchema
     /// <summary>The description the model sees for the submit_result tool.</summary>
     public const string ToolDescription =
         "Submit your final answer. Call this exactly once, when you are done; it ends your turn. Put the answer in 'result' exactly in the shape its schema requires, "
-        + "give a one or two sentence 'summary', and set 'status': 'succeeded' when you did the job, 'needs_review' when you are unsure and a person should check, "
-        + "or 'failed' when you could not do it (explain in 'issues'). Refer to files or data sets only by artifact reference in 'artifacts', never paste their contents.";
+        + "give a one or two sentence 'summary', and set 'status': 'succeeded' when you did the job, "
+        + "'failed' when you could not do the task at all (for example a required tool or system was unavailable and nothing was done; explain in 'issues'), "
+        + "or 'needs_review' only when the work was done but a person should check it. Refer to files or data sets only by artifact reference in 'artifacts', never paste their contents.";
 
     /// <summary>The schema of the result for an agent with no output schema: <c>{ "text": string }</c>.</summary>
     public const string TextResultSchemaJson = "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false}";
@@ -37,7 +38,7 @@ public static class ResultEnvelopeSchema
         {
           "type": "object",
           "properties": {
-            "status": { "type": "string", "enum": ["succeeded", "needs_review", "failed"], "description": "succeeded, needs_review (you are unsure; a person should look) or failed." },
+            "status": { "type": "string", "enum": ["succeeded", "needs_review", "failed"], "description": "succeeded, failed (you could not do the task at all) or needs_review (the work was done but a person should check it)." },
             "result": { "description": "The answer, in the shape the agent's output schema requires. Required unless status is failed." },
             "summary": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "One or two sentences for people." },
             "artifacts": {

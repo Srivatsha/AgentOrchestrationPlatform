@@ -98,6 +98,85 @@ public class ToolPlatformFaultTests
         Assert.DoesNotContain(result.FinalContext.Turns, t => t.ToolCallOutcomes is { Count: > 0 });
     }
 
+    /// <summary>A binding that succeeds on its first call and reports a platform fault on its second, counting dispatches.</summary>
+    private sealed class SucceedThenFaultBinding : IToolBinding
+    {
+        /// <inheritdoc/>
+        public IReadOnlyCollection<string> AllowedToolNames { get; } = new[] { "open_browser" };
+
+        /// <summary>How many calls reached the binding.</summary>
+        public int Calls { get; private set; }
+
+        /// <inheritdoc/>
+        public Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(Calls == 1
+                ? new ToolInvocationResult(request.ToolCallId, true, "{\"ok\":true}", ToolInvocationErrorKind.None)
+                : new ToolInvocationResult(request.ToolCallId, false, LowMemoryJson, ToolInvocationErrorKind.PlatformFault));
+        }
+    }
+
+    /// <summary>A tool invoker (the non-agent path) that reports a platform fault for every call and counts them.</summary>
+    private sealed class FaultingInvoker : IToolInvoker
+    {
+        /// <summary>How many calls reached the invoker.</summary>
+        public int Calls { get; private set; }
+
+        /// <inheritdoc/>
+        public Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(new ToolInvocationResult(request.ToolCallId, false, LowMemoryJson, ToolInvocationErrorKind.PlatformFault));
+        }
+    }
+
+    /// <summary>
+    /// A fault in the second of three calls of one response: the first ran and is recorded succeeded, the second is recorded failed, the third never runs, and the transcript holds no tool outcome.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Script one response with three open_browser calls, then a final answer that must never be requested.
+    /// 2. Run the real harness over a binding that succeeds once and then faults.
+    /// 3. Assert ToolPlatformFault, one model call, two dispatches, two records (succeeded then failed) and no tool outcome in the transcript.
+    /// </remarks>
+    [Fact]
+    public async Task PlatformFault_InTheSecondOfThreeCalls_FirstRan_ThirdDidNot_NothingInTheTranscript()
+    {
+        var llm = new ScriptedLlmClient(new[] { Calls(0, 3), Done() });
+        var binding = new SucceedThenFaultBinding();
+
+        var result = await Harness(llm).RunTurnAsync(Request(binding), default);
+
+        Assert.Equal(HarnessOutcome.ToolPlatformFault, result.Outcome);
+        Assert.Equal(1, llm.CallCount);
+        Assert.Equal(2, binding.Calls);
+        Assert.Equal(new[] { true, false }, result.ToolCalls!.Select(r => r.Succeeded).ToArray());
+        Assert.Contains("BROWSER_LOW_MEMORY", result.ToolCalls![1].ResultJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(result.FinalContext.Turns, t => t.ToolCallOutcomes is { Count: > 0 });
+    }
+
+    /// <summary>Non-agent mode (Agent is null) keeps its old behaviour: a PlatformFault error kind from the invoker is an ordinary tool result handed to the model, which then finishes.</summary>
+    [Fact]
+    public async Task NonAgentMode_PlatformFaultKind_IsNotSpecial_TheLoopContinues()
+    {
+        var llm = new ScriptedLlmClient(new[] { Calls(0, 1), Done() });
+        var invoker = new FaultingInvoker();
+        var harness = new AgentHarnessService(
+            new InMemoryContextStore(), new PassThroughCompactor(), new CacheFriendlyPromptAssembler(), llm,
+            new NormalizedJsonToolCallParser(), invoker,
+            Options.Create(new AgentHarnessOptions { MaxToolCallIterations = 50 }), new NullTestLogger<AgentHarnessService>());
+        var request = new HarnessRequest(Guid.NewGuid(), "node-1", Guid.NewGuid(), "You are an agent.", "Do it.", new[] { "{\"name\":\"open_browser\"}" }, TokenBudget.Create(100_000, 1000));
+
+        var result = await harness.RunTurnAsync(request, default);
+
+        Assert.Equal(HarnessOutcome.FinalAnswer, result.Outcome);
+        Assert.Equal(2, llm.CallCount);
+        Assert.Equal(1, invoker.Calls);
+        Assert.Null(result.ToolCalls);
+        Assert.Contains(result.FinalContext.Turns, t => t.ToolCallOutcomes is { Count: > 0 });
+    }
+
     /// <summary>An ordinary page-level failure (TargetRejected) goes back to the model, which can finish normally: the loop continues.</summary>
     [Fact]
     public async Task PageLevelFailure_StillReachesTheModel_AndTheRunCanComplete()

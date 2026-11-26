@@ -141,6 +141,29 @@ public sealed class BrowserOpenRunnerTests
         }
     }
 
+    /// <summary>
+    /// A probe answering BROWSER_LOW_MEMORY completes the row with that code (migration 0068 allows it), while a made-up code is still refused by the constraint.
+    /// </summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Compose the real ConnectionTestWorker with a fake probe whose result is BROWSER_LOW_MEMORY and run a BrowserOpen test.
+    /// 2. Assert the row is Completed with ResultCode BROWSER_LOW_MEMORY, NotNeeded and no preview.
+    /// 3. Try to set the same row's ResultCode to a made-up value and assert SQL Server refuses it (CK_ConnectionTests_ResultCode); the stored code is unchanged.
+    /// </remarks>
+    [Fact]
+    public async Task LowMemoryProbeCode_IsStored_AndABogusCodeStillViolatesTheConstraint()
+    {
+        var probe = new RecordingStartPageProbe { Result = new BrowserStartPageResult("BROWSER_LOW_MEMORY", null, 7, null) };
+        await using var rig = await CreateAsync((c, _) => LoopbackServer.WriteAsync(c, 200, "text/plain", "x"), replace: Compose(probe, realAudit: false));
+
+        var testId = await RunAsync(rig, await AddConnectionAsync(rig, "Browser"));
+
+        Assert.Equal("Completed|BROWSER_LOW_MEMORY|null|NotNeeded|null|null", await RowAsync(testId));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => ExecAsync("UPDATE connectors.ConnectionTests SET ResultCode = N'BROWSER_NOT_A_CODE' WHERE TestId = @I;", ("@I", testId)));
+        Assert.Contains("CK_ConnectionTests_ResultCode", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("Completed|BROWSER_LOW_MEMORY|null|NotNeeded|null|null", await RowAsync(testId));
+    }
+
     /// <summary>With no probe composed the row completes BROWSER_UNAVAILABLE and nothing is opened.</summary>
     [Fact]
     public async Task NoProbeComposed_CompletesBrowserUnavailable()
