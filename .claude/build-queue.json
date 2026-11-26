@@ -120,11 +120,11 @@
     },
     {
       "step": 13,
-      "label": "'Add to queue' workflow step",
+      "label": "Queue dispatch and run results",
       "chunks": [
-        "(new) build-queue-add-step"
+        "(new) build-queue-dispatch"
       ],
-      "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. A Studio step that adds one item to a named queue of the run's project, with fields from bindings and a status, typically inside a loop so each processed record is kept as it is made (a reporting queue, visible under Runs > Queues, can feed another workflow). In-memory collection already exists (For Each output items plus Map Data)."
+      "note": "Owner 2026-11-26: dispatcher and performer pattern so queue work scales across Runners. Dispatcher workflow: Read CSV (step 12) > For Each row > 'Add to queue' step, one item per row with fields from bindings and an optional batch id/reference. Performer workflow: the existing Queue trigger (merged queue consumer: one run per item, maxConcurrency, atomic claims, retries, crash recovery) with the item as input. Build: (1) the 'Add to queue' Studio step for a queue of the run's own project; (2) run results saved on the queue item (the run's output fields, such as an entry number, what was read back and issues; today a completed item records only its run id), shown in Runs > Queues; (3) a 'Read queue items' step (by queue, status, batch or date range, capped) so a separate summary workflow, started by a schedule (frequent intervals or end of day), can build the report and send it with the Send email step (step 14). No batch-finished trigger: the owner prefers a scheduled summary workflow. Rule for authors: keep all browser work for one item inside one agent step (one browser per agent step)."
     },
     {
       "step": 14,
@@ -190,7 +190,7 @@
         "build-console-sign-in",
         "build-deployment-target"
       ],
-      "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
+      "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it. Multi-Runner follow-ups (owner 2026-11-26): (a) machine configuration, which decides where runs execute and is designed together with this; (b) keep a run's browser steps on the Runner that opened the browser (today a browser lives in one Runner process; one agent step keeps one browser); (c) a test with two or more Runner instances sharing one queue (no double processing, parallel throughput, crash of one Runner); (d) parallel browser work is about Runners x MaxSessionsPerRunner (4), so queue trigger concurrency should match."
     },
     {
       "step": 22,
