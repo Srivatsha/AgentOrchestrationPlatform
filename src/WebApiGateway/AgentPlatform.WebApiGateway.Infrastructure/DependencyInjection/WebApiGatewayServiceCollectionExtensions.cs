@@ -197,6 +197,11 @@ public static class WebApiGatewayServiceCollectionExtensions
         services.AddScoped<ISecretAssetNameReader>(_ => new SqlSecretAssetNameReader(connectionString));
         services.AddScoped<IRunSecretMaskerFactory, RunSecretMaskerFactory>();
         services.AddScoped<IRunStepDetailsService, RunStepDetailsService>();
+        // Run readability (GET /api/v1/runs/{id}/steps and the full-payload routes): the whole run ledger read once, composed by RunStepsService.
+        services.AddScoped<IRunLedgerReader>(_ => new SqlRunLedgerReader(connectionString));
+        services.AddScoped<IRunStepsService>(sp => new RunStepsService(
+            sp.GetRequiredService<IWorkflowRunReader>(), sp.GetRequiredService<IRunTraceSource>(), sp.GetRequiredService<IRunLedgerReader>(),
+            sp.GetRequiredService<IRunPayloadRedactor>(), sp.GetRequiredService<IRunSecretMaskerFactory>()));
 
         // EnvironmentName is a struct, so the generic AddSingleton<TService> overloads (which
         // require a reference type) don't apply - the non-generic, Type+object overload accepts

@@ -105,6 +105,18 @@ Run again is refused if the workflow has been deleted.
 - Runs started on an older build of the platform (from before cancellation reached sub-workflows) may be unable to cancel their sub-workflows.
 - When a run has several approvals open at once, it can show **Running** after the first is decided, even though others are still waiting.
 
+## Steps, issues and formatted JSON
+
+Above the graph, every run shows **totals**: steps, agent steps, model calls, cost and duration. A run with no agents shows 0 model calls and $0.00.
+
+If something went wrong, an **Issues** list sits under the totals, one issue per row with a severity chip (**Error** red, **Warning** amber, **Note** grey), a plain message, a count when the same issue happened more than once, and an action on the right. **Go to step** opens the Steps tab on that row. **How to fix** shows the fix text right there. **Show full** opens the whole payload. The list is hidden when there are no issues.
+
+The run page has two tabs, **Run** (the graph, details and timeline) and **Steps**. The **Steps** tab is a table of every step, newest first, with Time, Step, Kind, Outcome, Result, Model and Duration. The Step column shows the step's name with its id in brackets, and Kind shows the type, for example "Agent (agent.invoke)". A step with problems also shows a **Refused** (red) or **Not saved** (amber) chip, only on the step that produced the problem. The **Issues** card, the agent details and the tool call list each collapse with their chevron (the Issues card remembers its state), and an issue seen several times expands to show each place with its own **Go to step**. Filter by **Outcome** (All or Problems only), by **Kind**, or search by text. The list refreshes itself every few seconds while the run is going and stops when it ends; rows you opened stay open.
+
+Select a row (or press Enter on its name) to expand it in place and select it again to close it. You see the start and end, duration, attempts, the error with a plain fix when one is known, and the input and output. Agent steps add the agent and its version, model calls, tokens, cost, iterations, and the tool calls it made, newest first (the first 5, then **Show all**). Each tool call opens to its arguments and result. Only what the platform recorded is shown. If a value was cut to keep the list light, **Show full** loads all of it. A value that could not be shown safely says it was withheld, and masked values (such as `[REDACTED_SECRET]`) are marked.
+
+Wherever the Console shows JSON, text values that are themselves JSON are shown **decoded** as nested, formatted JSON, with a small "decoded" label. **Show as stored** switches back to the exact original text, and **Show decoded** returns. Arrays longer than 20 items show the first 20 and a clickable "N more" line. **Copy** copies the stored text, not the decorated view, and the search box highlights matches and counts them.
+
 ## Long lists
 
 The run list is paged like the other lists: choose 25, 50 or 100 rows per page and use the previous and next buttons. It does not know the total, so the bar says **more available** and has no last-page button. The page and filters are held in the address, and a filter change returns to page 1.

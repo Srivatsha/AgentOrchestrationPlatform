@@ -23,6 +23,9 @@
  * a one-line subtitle of start, duration, project and trigger, Step details / Cancel run / Run again top right), and a two-column Details card
  * at the top of the timeline pane (run id, version, project, trigger, times, the run this re-ran), so the graph keeps its width. The facts that used to head that pane are its rows.
  * The failure, waiting and cancellation notices sit in the layout's notice strip. The graph, drawer and timeline are unchanged. Display only.
+ * Updated 2026-11-25 (build-run-readability): every run shows header totals (steps, agent steps, model calls, cost, duration) and, when there are any,
+ * an Issues list above a small tab strip: "Run" (the existing graph and timeline split, kept mounted) and "Steps" (a grid of every step with expandable
+ * details, `features/runs/steps`). Go to step on an issue switches to Steps and opens that row. Totals, issues and the grid share one read that follows the run live.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -30,7 +33,12 @@ import { RUN_STATUS_BADGES } from '@/shared/ui/StatusBadgeRegistry';
 import { RunNodeSteps } from './RunNodeSteps';
 import { HitlWaitingBanner } from '@/features/approvals/HitlWaitingBanner';
 import { assigneeFromRule, assigneeLabel } from '@/features/approvals/approvalFormat';
-import { Button, DetailPageLayout, DetailsCard, type DetailFact } from '@/shared/ui';
+import { Button, DetailPageLayout, DetailsCard, Tabs, type DetailFact } from '@/shared/ui';
+import { RunIssuesList, RunTotalsStrip } from './steps/RunIssues';
+import { StepsGrid, type StepFocus } from './steps/StepsGrid';
+import { useRunStepsView } from './steps/useRunStepsView';
+import { stepKey } from './steps/stepFormat';
+import type { RunIssueDto } from '@/shared/api/IRunStepsClient';
 import { Dialog } from '@/shared/ui/Dialog';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
@@ -110,6 +118,11 @@ export function RunDetailPage() {
   const [timelineWidth, setTimelineWidth] = useState(TIMELINE_DEFAULT);
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  // Steps tab: the shared live read (totals, issues, grid), the open tab, the expanded rows and a scroll request.
+  const stepsView = useRunStepsView(runId);
+  const [tab, setTab] = useState<'run' | 'steps'>(() => (searchParams.get('tab') === 'steps' ? 'steps' : 'run'));
+  const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
+  const [stepFocus, setStepFocus] = useState<StepFocus | null>(null);
 
   // The graph of the exact version this run executed (undefined while the run itself is loading).
   const graphState = useRunGraph(run ? (run.workflowId ?? null) : undefined, run ? (run.workflowVersionId || null) : undefined);
@@ -117,6 +130,12 @@ export function RunDetailPage() {
     () => (graphState.status === 'ready' ? deriveRunOverlay(graphState.graph, timeline, timeline?.status ?? run?.status ?? '') : null),
     [graphState, timeline, run?.status],
   );
+  // Node id to display name, from the same graph, for the Steps grid and the issue occurrence lines.
+  const stepNames = useMemo(() => {
+    const map = new Map<string, string>();
+    if (graphState.status === 'ready') for (const n of graphState.graph.nodes) if (n.displayName) map.set(n.nodeId, n.displayName);
+    return map;
+  }, [graphState]);
   const allSteps = timeline?.nodes ?? [];
   const selection = parseStepParam(searchParams.get(STEP_PARAM));
   const selectedStep = resolveSelectedStep(selection, allSteps);
@@ -136,6 +155,29 @@ export function RunDetailPage() {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [isFinal]);
+
+  /** Opens or closes one row, tool call or "show all" list of the Steps grid (kept across refreshes). */
+  function toggleRow(key: string): void {
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  /** Go to step: switch to the Steps tab, open the issue's row (and its tool call) and ask the grid to scroll to it. */
+  function goToIssueStep(issue: RunIssueDto): void {
+    const key = stepKey(issue);
+    setTab('steps');
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      if (issue.toolCallIndex !== null && issue.toolCallIndex !== undefined) next.add(`${key}#tc${issue.toolCallIndex}`);
+      return next;
+    });
+    setStepFocus((prev) => ({ key, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
 
   /** Writes the selected step to `?step=` (replacing, so Back still leaves the page), keeping the other parameters. */
   function setStepParam(value: string | null): void {
@@ -446,6 +488,20 @@ export function RunDetailPage() {
       notices={notices}
       overlays={dialogs}
     >
+      <div className="flex flex-col gap-3">
+        {stepsView.data && <RunTotalsStrip totals={stepsView.data.totals} />}
+        {stepsView.data && <RunIssuesList runId={run.runId} issues={stepsView.data.issues} onGoToStep={goToIssueStep} names={stepNames} />}
+        <Tabs
+          label="Run views"
+          tabs={[
+            { id: 'run', label: 'Run' },
+            { id: 'steps', label: 'Steps', count: stepsView.data?.totals.steps },
+          ]}
+          value={tab}
+          onChange={(id) => setTab(id === 'steps' ? 'steps' : 'run')}
+        />
+        {tab === 'steps' && <StepsGrid runId={run.runId} view={stepsView} expanded={expandedRows} onToggle={toggleRow} focus={stepFocus} names={stepNames} />}
+      <div hidden={tab !== 'run'}>
       <div className="flex min-h-[28rem] flex-col gap-3 lg:h-[calc(100vh-21rem)] lg:flex-row lg:gap-0" data-testid="run-split">
         <section aria-label="Workflow graph" className="relative flex min-h-[24rem] min-w-0 flex-1 overflow-hidden rounded-md border border-border bg-bg" data-testid="run-graph-section">
           <RunGraphPane
@@ -578,6 +634,8 @@ export function RunDetailPage() {
             </div>
           </section>
         )}
+      </div>
+      </div>
       </div>
     </DetailPageLayout>
   );
