@@ -91,7 +91,7 @@
       "chunks": [
         "(new) build-agent-execution-performance"
       ],
-      "note": "STARTED 2026-11-25 after Run readability merged. Owner 2026-11-25: after Run readability. A Web Navigator run took 2 min 42 s and $0.53 (161k tokens in, 2.7k out, 12 iterations). (1) prompt caching of instructions and tool lists in the LLM Gateway; (2) trim older tool results in the conversation (latest in full, older summarised); (3) fewer wasted turns: tool schemas offer only supported selector kinds, extract_table follows pagination itself, discourage get_text on body; (4) per-agent model choice guidance for browser steps; (5) later: deterministic playbooks for known routines. Target: roughly half to a quarter of time and cost."
+      "note": "MERGED 2026-11-25 (owner approval, migration 0064): prompt caching, tool-result window, browser selector narrowing. Owner run: 41 s (was 2 min 42 s), 62k input tokens with 49k cache reads (was 161k), $0.21 shown (was $0.53). Follow-ups: (a) start-up timing and warm start (owner 2026-11-25): time each start-up phase on the Run page (queued, agent loaded, login fetched, browser or remote session ready, first model call), then overlap session start with agent load and keep a warm Chromium process (fresh isolated context per run); remote sessions once remote logins exist. (b) Price cache reads and writes in tenant price tables and add cache columns to /usage. (c) A Console field for the tool-result window. (d) QA follow-up tests listed in the ledger. (e) Local artifact store in dev (Artifacts:Backend=Local plus a generated dev key ring) so screenshots, traces and full tool results are stored."
     },
     {
       "step": 10,

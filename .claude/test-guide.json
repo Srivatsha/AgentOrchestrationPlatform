@@ -726,6 +726,21 @@
         "5. Show full on a long output loads it whole; the old Step details drawer still opens from the Run tab."
       ],
       "expect": "Any run is readable without opening raw JSON."
+    },
+    {
+      "id": "agent-performance",
+      "area": "Runs",
+      "status": "master",
+      "since": "2026-11-25",
+      "title": "Agent runs: prompt caching, shorter prompts, cache token counts",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 (applies 0064) and open the Console",
+      "as": "Dev Tenant Admin",
+      "steps": [
+        "1. Run the Web Navigator or Data Fetcher agent workflow.",
+        "2. Open the run: total time and cost are much lower than before (Web Navigator was 2 min 42 s and $0.53; side-port run 41 s and $0.21).",
+        "3. Steps tab, agent step: from the second model call on, cache read tokens are above zero.",
+        "4. No tool call is refused for fuzzySelector."
+      ]
     }
   ]
 }

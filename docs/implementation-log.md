@@ -9,7 +9,9 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
-## 2026-11-25: Agent execution performance (not yet merged: branch `feat/agent-execution-performance`, migration 0064)
+## 2026-11-25: Agent execution performance (merged, migration 0064)
+
+- **Merged 2026-11-25 with owner approval after the owner's side-port run:** a Web Navigator run took 41 s (was 2 min 42 s), 62,325 input tokens of which 49,217 were cache reads (was 161,653), 9 model calls (was 12), $0.21 shown (was $0.53; still over-stated because tenant price tables charge cache reads at the full input rate). At merge, the tests that create scratch databases (two LlmGateway migration classes and the AgentRunner relational wizard end-to-end test) became opt-in with `[ScratchDatabaseFact]` (`AGENTPLATFORM_ALLOW_SCRATCH_DATABASES=1`), so no default run creates a database.
 Prompt caching in the LLM Gateway (Anthropic `cache_control` on system, last tool and last message block; cached tokens parsed, recorded in `observability.CostLedger` and priced at 1.25x write and 0.10x read; OpenAI cached tokens read), cache counts carried to the Runner adapter, Harness `TokenUsage` and the run steps API (`cacheReadTokens`, `cacheWriteTokens`). Tool-result windowing in the Harness (agent mode): all but the newest N tool results (default 3, per version and tenant settings, 0 = off, 0 to 50) over 600 characters become a one-line, value-free summary in the prompt only; recorded tool calls keep full results. Fewer wasted browser turns: only strictSelector targets offered (stored for new or re-saved tools, applied at send time for existing ones), `get_text` and `extract_table` steering sentences. Benchmark: a 12-iteration, 15-call transcript sends 39.6 percent of the characters with the default window (about 162k to 64k estimated tokens). Backend only; no Console field for the window yet. Follow-ups: Console field for the window; owner to measure wall time and cost on the demo lab.
 
 ## 2026-11-25: Run readability (phase A) merged
