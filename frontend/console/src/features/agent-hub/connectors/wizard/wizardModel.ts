@@ -5,6 +5,7 @@
  * the mapping of those values and the Discover choices to the wizard save body, the reading of a sample-request
  * proposal and of an imported manifest into operations the user can tick, the choice of the test kind, and the exact
  * plain sentences of the design (threat model connection-wizard.md 5.1.4 and 5.3) for a credential that was not sent.
+ * Updated 2026-11-26 (build-browser-connection-wizard): a Sign-in step after Details for Browser, SQL Server and Mailbox, Discover skipped for Browser (`stepsFor`).
  * Nothing here can hold a secret: a credential is a scope NAME, a proposal holds names and types only.
  */
 import type {
@@ -19,10 +20,11 @@ import type { ConnectionTest } from '@/shared/api/IConnectorFrameworkClient';
 import { parseManifestObject, stringifyManifest } from '../manifestForm';
 import { adapterFor, type DiscoverySelection } from './typeAdapters';
 
-/** The five wizard steps, in order. */
+/** Every wizard step, in order. A type uses the steps it needs (see `stepsFor`): Sign-in only for Browser, SQL Server and Mailbox, and no Discover for Browser. */
 export const WIZARD_STEPS = [
   { id: 'type', label: 'Type' },
   { id: 'details', label: 'Details' },
+  { id: 'signin', label: 'Sign-in' },
   { id: 'test', label: 'Test' },
   { id: 'discover', label: 'Discover' },
   { id: 'review', label: 'Review' },
@@ -30,6 +32,45 @@ export const WIZARD_STEPS = [
 
 /** One step id. */
 export type WizardStepId = (typeof WIZARD_STEPS)[number]['id'];
+
+/** The engines that sign in with a saved login picked by name in the Sign-in step (the credential-scope field moves out of Details). REST keeps its picker in Details. */
+const SIGN_IN_ENGINES: readonly string[] = ['Browser', 'Relational', 'Mailbox'];
+
+/**
+ * Says whether a type has a Sign-in step.
+ * @param card The chosen type card (or null).
+ * @returns True for Browser, SQL Server and Mailbox.
+ */
+export function usesSignIn(card: Pick<ConnectionTypeCard, 'engine'> | null | undefined): boolean {
+  return !!card?.engine && SIGN_IN_ENGINES.includes(card.engine);
+}
+
+/**
+ * Lists the steps a type goes through.
+ * @param card The chosen type card (null before one is chosen: the REST steps).
+ * @returns The steps in order: Sign-in only when the type signs in with a saved login, Discover unless the engine's adapter skips it (Browser).
+ */
+export function stepsFor(card: Pick<ConnectionTypeCard, 'engine'> | null | undefined): readonly (typeof WIZARD_STEPS)[number][] {
+  const signIn = usesSignIn(card);
+  const discover = !adapterFor(card)?.skipsDiscover;
+  return WIZARD_STEPS.filter((s) => (s.id !== 'signin' || signIn) && (s.id !== 'discover' || discover));
+}
+
+/** How the connection signs in, chosen in the Sign-in step. */
+export type SignInChoice = 'saved' | 'add' | 'none';
+
+/**
+ * Checks the Sign-in step before the wizard moves on.
+ * @param card The chosen type card.
+ * @param choice The radio choice.
+ * @param scope The scope name of the chosen or just-added login ('' when none).
+ * @returns A plain sentence when the step is not finished, or null. Only Browser may go on with "No sign-in"; SQL Server and Mailbox need a login.
+ */
+export function signInProblem(card: Pick<ConnectionTypeCard, 'engine'>, choice: SignInChoice, scope: string): string | null {
+  if (choice === 'none') return card.engine === 'Browser' ? null : 'This connection needs a login. Choose a saved login or add one.';
+  if (scope.trim() !== '') return null;
+  return choice === 'add' ? 'Save the login first, or choose a saved login.' : 'Choose a saved login, or add one.';
+}
 
 /** The Details form values by field name (all text; a boolean is "true" or "false"). */
 export type DetailsValues = Record<string, string>;
@@ -84,6 +125,8 @@ export function validateDetails(fields: readonly ConnectionFormField[], values: 
   const adapter = adapterFor(card);
   for (const f of fields) {
     if (adapter && !adapter.isFieldVisible(f.name, values)) continue;
+    // A type with a Sign-in step asks for its login there, not in Details.
+    if (f.type === 'credential-scope' && usesSignIn(card)) continue;
     const v = (values[f.name] ?? '').trim();
     if (v === '') {
       if (f.required) problems[f.name] = `${f.label} is required.`;

@@ -182,7 +182,7 @@ describe('refused login wording per host decision', () => {
 });
 
 describe('Wizard Details step and where a login goes', () => {
-  it('shows the binding note for a picked SQL Server login', async () => {
+  it('asks for the SQL Server login in the Sign-in step, not in Details', async () => {
     const client = fakeWizardClient({ listTypes: vi.fn().mockResolvedValue([SQL_CARD]) });
     renderFramework(<ConnectionWizard onClose={vi.fn()} onOpenConnection={vi.fn()} pollMs={5} />, {
       codes: MANAGE,
@@ -190,10 +190,12 @@ describe('Wizard Details step and where a login goes', () => {
     });
     fireEvent.click(await screen.findByTestId('type-card-sql-server'));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    await screen.findByRole('option', { name: 'new-sql' });
-    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'new-sql' } });
-    expect(screen.getByText('Where this credential goes')).toBeInTheDocument();
-    expect(screen.getByText(/only to the destination of this connection, and only after a second person approves it/)).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Orders DB' } });
+    fireEvent.change(screen.getByLabelText('Server'), { target: { value: 'db.example.com' } });
+    fireEvent.change(screen.getByLabelText('Database'), { target: { value: 'orders' } });
+    expect(screen.queryByLabelText('Database login')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByTestId('signin-step')).toHaveTextContent(/sent only to the site of this connection after a second person approves it/);
     expect(screen.queryByText(/allowed hosts/i)).toBeNull();
   });
 });

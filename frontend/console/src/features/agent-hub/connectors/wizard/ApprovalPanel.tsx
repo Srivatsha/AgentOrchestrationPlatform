@@ -53,12 +53,21 @@ const FIELD_LABEL: Record<string, string> = {
   readIntent: 'Read from a read-only replica',
   costGuardMode: 'Query cost limit',
   costGuardLimit: 'Custom cost limit',
+  browserPer: 'Browser per',
+  screenshotOnFailure: 'Screenshot when a step fails',
+  screenshotPerStep: 'Screenshot after every step',
+  trace: 'Record a trace',
+  acceptDownloads: 'Accept downloads',
 };
+
+/** The Browser revision rows whose value the server sends as "yes" or "no". */
+const YES_NO_FIELDS = new Set(['screenshotOnFailure', 'screenshotPerStep', 'trace', 'acceptDownloads']);
 
 /** Words a stored value of a relational detail (the server sends booleans as True or False). */
 function plainValue(field: string, value: string | null): string | null {
   if (value === null) return null;
   if (field === 'trustServerCertificate' || field === 'readIntent') return /^true$/i.test(value) ? 'Yes' : 'No';
+  if (YES_NO_FIELDS.has(field)) return /^(yes|true)$/i.test(value) ? 'Yes' : 'No';
   if (field === 'costGuardMode') return value === 'Off' ? 'Off (no limit)' : value === 'Custom' ? 'Custom' : 'Default';
   return value;
 }

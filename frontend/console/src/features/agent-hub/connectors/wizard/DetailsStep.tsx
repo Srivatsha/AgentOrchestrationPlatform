@@ -10,6 +10,8 @@
  * reads data.  Part B: a data engine's adapter (`typeAdapters.ts`) decides which fields show for the values chosen (the custom cost
  * limit only with Custom), tags a label ("Development only"), and names the credential target type and the no-credential text.
  * `Field` is exported so a saved connection's Details tab draws the same schema-driven controls.
+ * Updated 2026-11-26 (build-browser-connection-wizard): for Browser, SQL Server and Mailbox the credential-scope field is not drawn here (the Sign-in step
+ * asks for the login), a select can show plain option words, and an adapter can group fields (Browser: the Evidence switches in one fieldset).
  */
 import { useId } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -18,7 +20,7 @@ import { Alert, ReadOnlyNote } from '@/shared/ui';
 import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
 import { useHubLoad } from '../../useHubLoad';
 import { adapterFor } from './typeAdapters';
-import { type AuthChoice, type DetailsValues } from './wizardModel';
+import { usesSignIn, type AuthChoice, type DetailsValues } from './wizardModel';
 
 /**
  * One field of the schema.
@@ -34,6 +36,7 @@ export function Field({
   label,
   noScopeLabel = 'None (an open API)',
   disabled = false,
+  optionLabel,
 }: {
   field: ConnectionFormField;
   value: string;
@@ -46,6 +49,8 @@ export function Field({
   noScopeLabel?: string;
   /** Draws the control read-only (a frozen revision). */
   disabled?: boolean;
+  /** Words a select option (Browser: "One per run"); the option value is still what is stored. */
+  optionLabel?(option: string): string;
 }) {
   const id = useId();
   const help = field.helpText ? `${id}-help` : undefined;
@@ -72,7 +77,7 @@ export function Field({
         {!field.required && !field.defaultValue && <option value="">None</option>}
         {(field.options ?? []).map((o) => (
           <option key={o} value={o}>
-            {o}
+            {optionLabel ? optionLabel(o) : o}
           </option>
         ))}
       </select>
@@ -145,11 +150,29 @@ export function DetailsStep({
   const { credentialScopesClient } = useClients();
   const adapter = adapterFor(card);
   const targetType = adapter?.scopeTargetType ?? 'HttpApi';
-  const scopes = useHubLoad(() => credentialScopesClient.list(targetType), [credentialScopesClient, targetType]);
+  const signIn = usesSignIn(card);
+  // A type with a Sign-in step picks its login there, so Details needs no scope list.
+  const scopes = useHubLoad(() => (signIn ? Promise.resolve([]) : credentialScopesClient.list(targetType)), [credentialScopesClient, targetType, signIn]);
   const scopeList = scopes.state.status === 'ready' ? scopes.state.data : scopes.state.status === 'loading' ? [] : null;
   const fields = card.formSchema?.fields ?? [];
   const picked = (values.scope ?? '').trim();
-  const pickedScope = scopeList?.find((s) => s.scopeName === picked);
+  const pickedScope = signIn ? undefined : scopeList?.find((s) => s.scopeName === picked);
+  const shown = fields.filter((f) => !(signIn && f.type === 'credential-scope') && (!adapter || adapter.isFieldVisible(f.name, values)));
+  /** Draws one schema field in its grid cell. */
+  const cell = (f: ConnectionFormField) => (
+    <div key={f.name} className={f.name === 'description' || f.name === 'baseUrl' || f.name === 'startUrl' ? 'sm:col-span-2' : ''}>
+      <Field field={f} label={adapter?.fieldLabel(f.name, f.label)} optionLabel={adapter?.optionLabel ? (o) => adapter.optionLabel!(f.name, o) : undefined} noScopeLabel={adapter?.noScopeLabel} value={values[f.name] ?? ''} problem={problems[f.name]} scopes={f.type === 'credential-scope' ? scopeList : null} onChange={(v) => onValues({ ...values, [f.name]: v })} />
+    </div>
+  );
+  /** Splits the fields into plain cells and fieldset groups, keeping the schema order. */
+  const blocks: { group: string | null; items: ConnectionFormField[] }[] = [];
+  for (const f of shown) {
+    const group = adapter?.fieldGroup?.(f.name) ?? null;
+    const last = blocks[blocks.length - 1];
+    if (group !== null && last && last.group === group) last.items.push(f);
+    else if (group === null && last && last.group === null) last.items.push(f);
+    else blocks.push({ group, items: [f] });
+  }
   const authId = useId();
 
   return (
@@ -159,13 +182,18 @@ export function DetailsStep({
         <h3 className="font-display text-lg font-semibold text-ink">{card.displayName}</h3>
       </div>
       {adapter?.detailsNote !== null && <ReadOnlyNote>{adapter?.detailsNote ?? 'A connection only reads data. It can never change anything in the service it connects to.'}</ReadOnlyNote>}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {fields.filter((f) => !adapter || adapter.isFieldVisible(f.name, values)).map((f) => (
-          <div key={f.name} className={f.name === 'description' || f.name === 'baseUrl' ? 'sm:col-span-2' : ''}>
-            <Field field={f} label={adapter?.fieldLabel(f.name, f.label)} noScopeLabel={adapter?.noScopeLabel} value={values[f.name] ?? ''} problem={problems[f.name]} scopes={f.type === 'credential-scope' ? scopeList : null} onChange={(v) => onValues({ ...values, [f.name]: v })} />
+      {blocks.map((b, i) =>
+        b.group === null ? (
+          <div key={`plain-${i}`} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {b.items.map(cell)}
           </div>
-        ))}
-      </div>
+        ) : (
+          <fieldset key={b.group} className="flex flex-col gap-2 rounded-md border border-line p-3">
+            <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">{b.group}</legend>
+            {b.items.map(cell)}
+          </fieldset>
+        ),
+      )}
       {pickedScope && (
         <Alert tone="info" title="Where this credential goes">
           {picked} is sent only to the destination of this connection, and only after a second person approves it. To try it before approval, use Run test on the Test step: it submits the draft first as 'still setting up'.

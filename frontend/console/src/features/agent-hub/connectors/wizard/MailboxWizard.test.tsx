@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { renderFramework } from '@/shared/test/connectorFrameworkFixtures';
-import { fakeScopesClient, fakeWizardClient } from '@/shared/test/connectionWizardFixtures';
+import { fakeScopesClient, fakeWizardClient, signInWithSavedLogin } from '@/shared/test/connectionWizardFixtures';
 import { MAILBOX_CARD, fakeIntakeClient, folderJob, mailboxJob } from '@/shared/test/intakeFixtures';
 import { mailboxAdapter } from './mailboxAdapter';
 import { ConnectionWizard } from './ConnectionWizard';
@@ -37,8 +37,7 @@ async function toDetails() {
 /** Saves Details and lands on Test. */
 async function toTest() {
   await toDetails();
-  fireEvent.change(screen.getByLabelText('Mailbox login'), { target: { value: 'orders-read' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+  await signInWithSavedLogin('orders-read');
   await screen.findByTestId('mailbox-test');
 }
 
@@ -46,7 +45,9 @@ describe('Mailbox Details', () => {
   it('draws the schema form with no secret field and no protocol choice, and says Microsoft 365 is not available yet', async () => {
     mount();
     await toDetails();
-    for (const label of ['Name', 'Description', 'IMAP server', 'Port', 'Security', 'Mailbox login']) expect(screen.getByLabelText(label)).toBeInTheDocument();
+    for (const label of ['Name', 'Description', 'IMAP server', 'Port', 'Security']) expect(screen.getByLabelText(label)).toBeInTheDocument();
+    // The login is asked in the Sign-in step, not here.
+    expect(screen.queryByLabelText('Mailbox login')).toBeNull();
     expect(screen.getByLabelText('Port')).toHaveValue(993);
     expect(screen.getByLabelText('Security')).toHaveValue('implicitTls');
     expect(screen.queryByLabelText('Protocol')).toBeNull();
@@ -69,15 +70,21 @@ describe('Mailbox Details', () => {
     const { wizard } = mount();
     await toDetails();
     fireEvent.change(screen.getByLabelText('IMAP server'), { target: { value: 'imap.example.com/inbox' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText(/Use a host name or IP address only/)).toBeInTheDocument();
-    expect(await screen.findByText('Mailbox login is required.')).toBeInTheDocument();
     expect(wizard.create).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('IMAP server'), { target: { value: 'imap.example.com' } });
     fireEvent.change(screen.getByLabelText('Security'), { target: { value: 'startTls' } });
     fireEvent.change(screen.getByLabelText('Port'), { target: { value: '143' } });
-    fireEvent.change(screen.getByLabelText('Mailbox login'), { target: { value: 'orders-read' } });
+    // Sign-in needs a login: Next without one says so and saves nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByTestId('signin-step');
+    expect(screen.queryByRole('radio', { name: 'No sign-in' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByText('Choose a saved login, or add one.')).toBeInTheDocument();
+    expect(wizard.create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await signInWithSavedLogin('orders-read');
     await waitFor(() => expect(wizard.create).toHaveBeenCalled());
     const body = wizard.create.mock.calls[0][0];
     expect(body).toMatchObject({ typeKey: 'mailbox', name: 'AP inbox', credentialTargetType: 'Mailbox', credentialScopeName: 'orders-read', mailbox: { protocol: 'imap', server: 'imap.example.com', port: 143, security: 'startTls', mailboxAddress: null } });

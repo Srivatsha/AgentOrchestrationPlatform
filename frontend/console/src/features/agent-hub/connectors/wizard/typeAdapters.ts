@@ -6,11 +6,13 @@
  * they are checked, and how a saved details record maps back to form values. Those facts live in ONE adapter per engine,
  * found by `adapterFor(card)`, so the wizard has no `if (sql-server)` scattered through it and the document, file and MCP
  * engines plug in by adding an adapter here. The REST (HttpApi) type has no adapter: it uses the generic mapping.
+ * Updated 2026-11-26 (build-browser-connection-wizard): the Browser adapter is registered, with optional wording hooks (option labels, field groups, the no-login text) and a flag for an engine with no Discover step.
  * Updated 2026-11-20 (build-email-intake): the adapter is generic over its details record (SQL Server's `RelationalDetails`,
  * the mailbox's `MailboxDetails`), and carries the few wording facts the wizard needs per engine (the Details note, the
  * credential noun, the Review note and whether Review lists "what it will read"); the mailbox adapter is registered here.
  */
 import type { ConnectionTypeCard, WizardSaveInput } from '@/shared/api/IConnectionWizardClient';
+import { browserAdapter } from './browserAdapter';
 import { mailboxAdapter } from './mailboxAdapter';
 import { relationalAdapter } from './relationalAdapter';
 import type { DetailsValues } from './wizardModel';
@@ -53,13 +55,21 @@ export interface ConnectionTypeAdapter<D = unknown> {
   reviewNote?: { title: string; text: string } | null;
   /** True when Review has no "Will read" row (the engine's items are not tables or operations). */
   hidesReads?: boolean;
+  /** Maps a select option to its plain words (Browser: "One per run"). */
+  optionLabel?(fieldName: string, option: string): string;
+  /** Names the group a field is drawn in (a fieldset legend), or null for none (Browser: Evidence). */
+  fieldGroup?(fieldName: string): string | null;
+  /** The Review row's words when no login is chosen (default "None chosen yet"). */
+  noCredentialText?: string;
+  /** True when the engine has no Discover step (Browser: decision B, no per-site tools). */
+  skipsDiscover?: boolean;
 }
 
 /** An adapter whose details type is not known to the caller (the wizard's generic steps). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyConnectionTypeAdapter = ConnectionTypeAdapter<any>;
 
-const ADAPTERS: readonly AnyConnectionTypeAdapter[] = [relationalAdapter, mailboxAdapter];
+const ADAPTERS: readonly AnyConnectionTypeAdapter[] = [relationalAdapter, mailboxAdapter, browserAdapter];
 
 /**
  * Finds the adapter of a card's engine.

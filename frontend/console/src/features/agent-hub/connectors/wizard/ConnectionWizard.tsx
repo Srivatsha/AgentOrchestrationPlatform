@@ -17,6 +17,9 @@
  * Updated 2026-11-25 (build-destination-simplification): with a credential picked, the Test and Discover steps offer "Submit for approval to test"
  * (`EarlySubmit`): a credential goes only to the destination of a submitted revision. A SQL Server Draft is submitted with the placeholder
  * and the final submit from Review follows the choice of tables.
+ * Updated 2026-11-26 (build-browser-connection-wizard): the steps depend on the type (`stepsFor`). Browser, SQL Server and Mailbox get a Sign-in step after Details (a saved login
+ * by name, or Add a login; Browser may also pick No sign-in) and their first save happens when Sign-in is finished, so the Draft carries the login. Browser has no Discover (it
+ * resumes at Review) and its Test never submits early (no login is used). REST is unchanged: five steps, its credential picker stays in Details.
  * Updated 2026-11-25 (build-setup-getting-started): the separate button is gone. "Run test" and the Discover buttons call `ensureSubmitted`
  * first (the same submit route), one click each; `EarlySubmitNote` is the one explanatory line. Review's Submit stays the final submit.
  */
@@ -27,15 +30,18 @@ import { Alert, Button, StickyActionBar } from '@/shared/ui';
 import { HubLoadNotice } from '../../HubParts';
 import { useHubLoad } from '../../useHubLoad';
 import { FailureAlert, describeFrameworkFailure, type FrameworkFailure } from '../connectorDisplay';
+import { browserValuesFromRevision } from './browserAdapter';
 import { DetailsStep } from './DetailsStep';
 import { EarlySubmitNote } from './EarlySubmit';
 import { DiscoverStep, type ImportedState } from './DiscoverStep';
 import type { RelationalDiscoverState } from './RelationalTablesPanel';
 import { ReviewStep } from './ReviewStep';
+import { SignInStep } from './SignInStep';
 import { TestStep } from './TestStep';
 import { TypeStep } from './TypeStep';
 import { adapterFor } from './typeAdapters';
-import { DEFAULT_AUTH, WIZARD_STEPS, hasRealReadableItem, initialValues, manifestOperationRows, keepManifestOperations, toSaveInput, validateDetails, validateOperations, type AuthChoice, type ChosenOperation, type DetailsValues, type WizardStepId } from './wizardModel';
+import { DEFAULT_AUTH, hasRealReadableItem, initialValues, manifestOperationRows, keepManifestOperations, signInProblem, stepsFor, toSaveInput, usesSignIn, validateDetails, validateOperations, type AuthChoice, type ChosenOperation, type DetailsValues, type SignInChoice, type WizardStepId } from './wizardModel';
+import type { LoginConnectionType } from '@/shared/api/ICredentialLoginsClient';
 
 /** What the wizard knows about the saved Draft. */
 interface Saved {
@@ -66,6 +72,8 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   const [values, setValues] = useState<DetailsValues>({});
   const [auth, setAuth] = useState<AuthChoice>(DEFAULT_AUTH);
   const [showProblems, setShowProblems] = useState(false);
+  const [signIn, setSignIn] = useState<SignInChoice>('saved');
+  const [signInShown, setSignInShown] = useState(false);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [operations, setOperations] = useState<ChosenOperation[]>([]);
   const [imported, setImported] = useState<ImportedState | null>(null);
@@ -77,7 +85,9 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   // True when the last save said the credential scope is already approved for exactly this destination: Test and Discover then need no early submission.
   const [approvedForDestination, setApprovedForDestination] = useState(false);
 
-  const index = WIZARD_STEPS.findIndex((s) => s.id === step);
+  const steps = stepsFor(card);
+  const index = steps.findIndex((s) => s.id === step);
+  const hasSignIn = usesSignIn(card);
   const fields = card?.formSchema?.fields ?? [];
   const problems = useMemo(() => (card ? validateDetails(fields, values, card) : {}), [card, fields, values]);
 
@@ -101,6 +111,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         const base: DetailsValues = { ...initialValues(found.formSchema?.fields ?? []), name: detail.connection.name, description: detail.connection.description, scope: draft.credentialScopeName ?? '' };
         let more: DetailsValues;
         if (!adapter) more = { baseUrl: draft.baseUrl };
+        else if (found.engine === 'Browser') more = browserValuesFromRevision(draft.baseUrl, draft.parametersJson);
         else if (found.engine === 'Relational') more = adapter.fromDetails(await connectionWizardClient.getRelationalDetails(resumeId, draft.revisionId));
         else more = adapter.fromDetails(await intakeClient.getMailboxDetails(resumeId, draft.revisionId));
         let real = false;
@@ -114,8 +125,11 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         setValues({ ...base, ...more });
         setSaved({ connectionId: resumeId, revisionId: draft.revisionId });
         setExistingItems(real);
-        setReached(WIZARD_STEPS.length - 1);
-        setStep('discover');
+        const resumedSteps = stepsFor(found);
+        setReached(resumedSteps.length - 1);
+        setSignIn(draft.credentialScopeName || found.engine !== 'Browser' ? 'saved' : 'none');
+        // Browser has no Discover: it reopens at Review.
+        setStep(found.engine === 'Browser' ? 'review' : 'discover');
         setResumed(true);
       } catch (e) {
         if (!cancelled) {
@@ -135,6 +149,17 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
     setValues(initialValues(c.formSchema?.fields ?? []));
     setAuth(DEFAULT_AUTH);
     setTables(null);
+    setSignIn('saved');
+    setSignInShown(false);
+  }
+
+  /**
+   * Takes the Sign-in step's choice of login.
+   * @param choice saved, add or none. None clears the scope (Browser only); the others keep it.
+   */
+  function changeSignIn(choice: SignInChoice) {
+    setSignIn(choice);
+    if (choice === 'none' && (values.scope ?? '') !== '') changeValues({ ...values, scope: '' });
   }
 
   /** Takes edited Details values; a discovery made for the old details no longer applies, so it is cleared. */
@@ -172,7 +197,8 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
    * @remarks Steps: no login or already submitted means nothing to do; otherwise submit the saved Draft (the same call as the final submit, which marks it "still setting up"); on success remember it; on failure return the worded error.
    */
   async function ensureSubmitted(): Promise<FrameworkFailure | null> {
-    if (!saved || (values.scope ?? '').trim() === '' || earlySubmitted || approvedForDestination) return null;
+    // A Browser test opens the start page without any login, so it never needs an early submission.
+    if (!saved || card?.engine === 'Browser' || (values.scope ?? '').trim() === '' || earlySubmitted || approvedForDestination) return null;
     try {
       await connectionWizardClient.submit(saved.connectionId);
       setEarlySubmitted(true);
@@ -190,9 +216,15 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
     } else if (step === 'details') {
       setShowProblems(true);
       if (Object.keys(problems).length > 0) return;
+      // A type with a Sign-in step saves once the login is chosen, so the first Draft already carries it.
+      if (hasSignIn) setStep('signin');
+      else if (await save()) setStep('test');
+    } else if (step === 'signin') {
+      setSignInShown(true);
+      if (card && signInProblem(card, signIn, (values.scope ?? '').trim()) !== null) return;
       if (await save()) setStep('test');
     } else if (step === 'test') {
-      setStep('discover');
+      setStep(steps.some((s) => s.id === 'discover') ? 'discover' : 'review');
     } else if (step === 'discover') {
       const found = validateOperations(operations);
       if (!imported && found.length > 0) {
@@ -206,7 +238,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
   /** Goes to the step before. */
   function back() {
     setFailure(null);
-    const prev = WIZARD_STEPS[index - 1];
+    const prev = steps[index - 1];
     if (prev) setStep(prev.id);
   }
 
@@ -238,8 +270,8 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         </Button>
       </header>
       <ol aria-label="Steps" className="flex flex-wrap gap-2">
-        {WIZARD_STEPS.map((s, i) => {
-          const visited = i <= reached && (i === 0 || card !== null) && (i < 2 || saved !== null);
+        {steps.map((s, i) => {
+          const visited = i <= reached && (i === 0 || card !== null) && (s.id === 'type' || s.id === 'details' || s.id === 'signin' || saved !== null);
           return (
             <li key={s.id}>
               <button
@@ -262,7 +294,19 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         <div className="rounded-lg border border-line bg-surface p-4 shadow-sm">
           {step === 'type' && <TypeStep cards={types.state.data} chosen={card?.typeKey ?? null} locked={saved !== null} onChoose={choose} />}
           {step === 'details' && card && <DetailsStep card={card} values={values} auth={auth} problems={showProblems ? problems : {}} onValues={changeValues} onAuth={setAuth} />}
-          {(step === 'test' || step === 'discover') && card && saved && (values.scope ?? '').trim() !== '' && !approvedForDestination && (
+          {step === 'signin' && card && (
+            <SignInStep
+              connectionType={card.typeKey as LoginConnectionType}
+              connectionName={values.name ?? ''}
+              savedOnly={card.engine === 'Mailbox' && (values.protocol ?? '') === 'graph'}
+              scope={(values.scope ?? '').trim()}
+              choice={signIn}
+              problem={signInShown ? signInProblem(card, signIn, (values.scope ?? '').trim()) : null}
+              onChoice={changeSignIn}
+              onScope={(scopeName) => changeValues({ ...values, scope: scopeName })}
+            />
+          )}
+          {(step === 'test' || step === 'discover') && card && card.engine !== 'Browser' && saved && (values.scope ?? '').trim() !== '' && !approvedForDestination && (
             <div className="mb-4">
               <EarlySubmitNote scope={(values.scope ?? '').trim()} action={step === 'test' ? 'Testing' : 'Discovering'} />
             </div>
@@ -294,13 +338,13 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
         <Alert tone="info">A draft of this connection is saved. It is not usable until you submit it and a second person approves it.</Alert>
       )}
       {outcome !== 'submitted' && (
-        <StickyActionBar label="Wizard navigation" note={`Step ${index + 1} of ${WIZARD_STEPS.length}: ${WIZARD_STEPS[index].label}`}>
+        <StickyActionBar label="Wizard navigation" note={`Step ${index + 1} of ${steps.length}: ${steps[index].label}`}>
           <Button disabled={index === 0 || busy} onClick={back}>
             Back
           </Button>
           {step !== 'review' && (
             <Button variant="primary" disabled={busy || (step === 'type' && !card)} onClick={() => void next()}>
-              {step === 'details' ? (busy ? 'Saving...' : 'Save and continue') : 'Next'}
+              {step === 'signin' || (step === 'details' && !hasSignIn) ? (busy ? 'Saving...' : 'Save and continue') : 'Next'}
             </Button>
           )}
         </StickyActionBar>

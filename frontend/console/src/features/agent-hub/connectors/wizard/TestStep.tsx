@@ -6,11 +6,13 @@
  * revision is not submitted for approval or the credential is approved for a different server, shows a short redacted preview, and has its own sentence for the rate
  * limit. Testing is optional: the user can go on without it. A SQL Server type (test kind `relationalTest`) shows the relational
  * test panel instead: a Runner job with the vault login, worded per outcome code with the login's warnings (part B).
+ * Updated 2026-11-26 (build-browser-connection-wizard): a Browser type (test kind `browserOpen`) shows the Browser panel: "Open start page", with no login and no early submission.
  * Updated 2026-11-25 (build-setup-getting-started): `beforeRun` (the wizard's early submit) runs before the test in the same click.
  */
 import { Button } from '@/shared/ui';
 import type { ConnectionTypeCard } from '@/shared/api/IConnectionWizardClient';
 import { FailureAlert, type FrameworkFailure } from '../connectorDisplay';
+import { BrowserTestPanel } from './BrowserTestPanel';
 import { useBeforeRun } from './useBeforeRun';
 import { DraftTestResult } from './DraftTestResult';
 import { MailboxTestPanel } from './MailboxPanels';
@@ -27,6 +29,9 @@ import { useTestJob } from './useTestJob';
 export function TestStep({ card, values, connectionId, revisionId, pollMs, beforeRun }: { card: ConnectionTypeCard; values: DetailsValues; connectionId: string; revisionId: string; pollMs?: number; beforeRun?: () => Promise<FrameworkFailure | null> }) {
   const job = useTestJob(pollMs);
   const prep = useBeforeRun(beforeRun);
+  if (card.test?.kind === 'browserOpen') {
+    return <BrowserTestPanel connectionId={connectionId} revisionId={revisionId} startUrl={values.startUrl ?? ''} pollMs={pollMs} intro={card.test.description} />;
+  }
   if (card.test?.kind === 'relationalTest') {
     return (
       <div className="flex flex-col gap-3" data-testid="test-step">

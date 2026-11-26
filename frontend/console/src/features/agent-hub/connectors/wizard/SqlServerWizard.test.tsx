@@ -10,8 +10,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
-import { CONN_ID, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
-import { SQL_CARD, discoverJob, fakeScopesClient, fakeWizardClient, relationalJob } from '@/shared/test/connectionWizardFixtures';
+import { CONN_ID, REV_2, renderFramework } from '@/shared/test/connectorFrameworkFixtures';
+import { SQL_CARD, discoverJob, fakeScopesClient, fakeWizardClient, relationalJob, signInWithSavedLogin } from '@/shared/test/connectionWizardFixtures';
 import { ConnectionWizard } from './ConnectionWizard';
 
 const MANAGE = [PERMISSIONS.agentsView, PERMISSIONS.connectorsManage];
@@ -35,7 +35,7 @@ async function toDetails() {
 /** Saves Details and lands on Test. */
 async function toTest(client: ReturnType<typeof mount>) {
   await toDetails();
-  fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+  await signInWithSavedLogin('orders-read');
   await screen.findByTestId('relational-test');
   return client;
 }
@@ -57,7 +57,9 @@ describe('SQL Server Details', () => {
   it('draws the schema form with the read-only note, no secret field, and hides the cost limit until Custom', async () => {
     mount();
     await toDetails();
-    for (const label of ['Name', 'Description', 'Server', 'Port', 'Database', 'Encryption', 'Read intent', 'Query cost limit', 'Database login']) expect(screen.getByLabelText(label)).toBeInTheDocument();
+    for (const label of ['Name', 'Description', 'Server', 'Port', 'Database', 'Encryption', 'Read intent', 'Query cost limit']) expect(screen.getByLabelText(label)).toBeInTheDocument();
+    // The login is asked in the Sign-in step, not here.
+    expect(screen.queryByLabelText('Database login')).toBeNull();
     expect(screen.getByLabelText('Port')).toHaveValue(1433);
     expect(screen.getByLabelText('Encryption')).toHaveValue('Mandatory');
     expect(screen.getByText(/It is read-only: tools can read, never write/)).toBeInTheDocument();
@@ -79,7 +81,7 @@ describe('SQL Server Details', () => {
     const client = mount();
     await toDetails();
     fireEvent.change(screen.getByLabelText('Query cost limit'), { target: { value: 'Custom' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText(/custom cost limit must be a whole number from 1 to 10,000/i)).toBeInTheDocument();
     expect(client.create).not.toHaveBeenCalled();
   });
@@ -87,8 +89,7 @@ describe('SQL Server Details', () => {
   it('saves the details only on the first save, then the discovery on the save after Discover', async () => {
     const client = mount({ requestRelationalJob: vi.fn().mockResolvedValue(discoverJob()) });
     await toDetails();
-    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-read' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await signInWithSavedLogin('orders-read');
     await screen.findByTestId('relational-test');
     expect(client.create).toHaveBeenCalledTimes(1);
     const first = client.create.mock.calls[0][0];
@@ -138,7 +139,7 @@ describe('SQL Server Test step', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
     const outcome = await screen.findByTestId('relational-outcome');
     expect(outcome).toHaveAttribute('data-code', 'LOGIN_REFUSED');
-    expect(within(outcome).getByText(/the login you picked was not sent: this draft is not submitted yet/i)).toBeInTheDocument();
+    expect(within(outcome).getByText(/login orders-read was not sent: this draft is not submitted yet/i)).toBeInTheDocument();
     expect(within(outcome).getByText(/or use a login approved for this server/)).toBeInTheDocument();
     expect(screen.queryByTestId('allowed-hosts-hint')).toBeNull();
     expect(screen.queryByRole('link', { name: /Allowed hosts/ })).toBeNull();
@@ -210,7 +211,7 @@ describe('SQL Server Discover step', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Offer dbo.orders' }));
     fireEvent.click(screen.getByRole('button', { name: '2. Details' }));
     fireEvent.change(await screen.findByLabelText('Database'), { target: { value: 'other' } });
-    fireEvent.click(screen.getByRole('button', { name: '4. Discover' }));
+    fireEvent.click(screen.getByRole('button', { name: '5. Discover' }));
     await screen.findByTestId('tables-panel');
     expect(screen.queryByTestId('tables-list')).toBeNull();
   });
@@ -220,8 +221,7 @@ describe('SQL Server one-click test with the login', () => {
   /** Picks a login on Details and saves, landing on the Test step. */
   async function toTestWithLogin() {
     await toDetails();
-    fireEvent.change(screen.getByLabelText('Database login'), { target: { value: 'orders-read' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await signInWithSavedLogin('orders-read');
     await screen.findByTestId('relational-test');
   }
 
@@ -274,9 +274,9 @@ describe('SQL Server one-click test with the login', () => {
     expect(requestRelationalJob).not.toHaveBeenCalled();
   });
 
-  it('shows no note and does not submit when no login is picked', async () => {
+  it('does not submit again when the draft is already approved for this destination', async () => {
     const submit = vi.fn().mockResolvedValue({});
-    const client = mount({ submit });
+    const client = mount({ submit, create: vi.fn().mockResolvedValue({ connectionId: CONN_ID, revisionId: REV_2, definitionId: 'd', definitionVersionId: null, revisionRowVersion: 'r', created: true, credentialApprovedForDestination: true }) });
     await toTest(client);
     expect(screen.queryByTestId('early-submit-note')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
@@ -301,7 +301,8 @@ describe('SQL Server submit', () => {
   });
 
   it('words a submit the server still refuses because no table or view was chosen', async () => {
-    const submit = vi.fn().mockRejectedValue(Object.assign(new ApiError('Invalid', 400, 'unknown', 'CONNECTION_INVALID'), { errors: [{ code: 'DISCOVERY_REQUIRED', path: '$.operations', message: 'server text' }] }));
+    // The first submit is the early one before Discover (it works); the final one from Review is refused.
+    const submit = vi.fn().mockResolvedValueOnce({}).mockRejectedValue(Object.assign(new ApiError('Invalid', 400, 'unknown', 'CONNECTION_INVALID'), { errors: [{ code: 'DISCOVERY_REQUIRED', path: '$.operations', message: 'server text' }] }));
     const client = mount({ submit, requestRelationalJob: vi.fn().mockResolvedValue(discoverJob()) });
     await toDiscover(client);
     await discover();
@@ -309,7 +310,7 @@ describe('SQL Server submit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     const review = await screen.findByTestId('review-step');
     fireEvent.click(within(review).getByRole('button', { name: 'Submit for approval' }));
-    await waitFor(() => expect(submit).toHaveBeenCalledWith(CONN_ID));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/waiting for Discover. Choose at least one table or view in Discover, then submit for approval again/)).toBeInTheDocument();
   });
 
@@ -317,7 +318,7 @@ describe('SQL Server submit', () => {
     const create = vi.fn().mockRejectedValue(Object.assign(new ApiError('Invalid', 400, 'unknown', 'CONNECTION_INVALID'), { errors: [{ code: 'SERVER_NOT_ALLOWED', path: '$.relational.server', message: 'x' }] }));
     mount({ create });
     await toDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    await signInWithSavedLogin('orders-read');
     expect(await screen.findByText(/This server isn't allowed: cloud metadata, link-local/)).toBeInTheDocument();
   });
 });

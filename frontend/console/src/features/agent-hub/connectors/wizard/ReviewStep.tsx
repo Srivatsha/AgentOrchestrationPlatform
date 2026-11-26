@@ -7,6 +7,7 @@
  * approves the connection, which publishes its generated definition in the same step). After a submit it says who
  * decides next and what happens, and links to the connection. Part B: a data engine's adapter supplies the summary rows (SQL Server:
  * server and port, database, encryption, cost guard) and the tables ticked in Discover are listed as what will be read.
+ * Updated 2026-11-26 (build-browser-connection-wizard): an adapter can word "no login" (Browser: "No sign-in (the start page is public)") and the Credential row says "login" for Browser.
  * Updated 2026-11-20 (build-console-polish): the summary sits on a card so it reads as one short list to check before submitting.
  * Updated 2026-11-20 (part 2b): a relational connection with nothing ticked (and no real item already saved) cannot be submitted; the step says
  * "Choose at least one table or view in Discover" with a button that goes to Discover.
@@ -64,7 +65,7 @@ export function ReviewStep({
   const rows: [string, string][] = [
     ['Name', (values.name ?? '').trim()],
     ...(adapter ? adapter.reviewRows(values) : ([['Address', (values.baseUrl ?? '').trim()]] as [string, string][])),
-    ['Credential', scope === '' ? (adapter ? 'None chosen yet' : 'None (an open API)') : `${scope} (${card.engine === 'HttpApi' ? (auth.type === 'apiKey' ? `API key in the ${auth.headerName} header` : auth.type === 'basic' ? 'basic' : 'bearer token') : (adapter?.credentialNoun ?? 'database login')}). The secret stays in the vault.`],
+    ['Credential', scope === '' ? (adapter ? (adapter.noCredentialText ?? 'None chosen yet') : 'None (an open API)') : `${scope} (${card.engine === 'HttpApi' ? (auth.type === 'apiKey' ? `API key in the ${auth.headerName} header` : auth.type === 'basic' ? 'basic' : 'bearer token') : (adapter?.credentialNoun ?? 'database login')}). The secret stays in the vault.`],
   ];
   const note = adapter?.reviewNote === undefined ? { title: 'Tools come after approval', text: "Once a second person approves this connection, you can generate draft tools for what it reads from the connection's Tools tab. Nothing here can be used by a tool until then." } : adapter.reviewNote;
   return (
