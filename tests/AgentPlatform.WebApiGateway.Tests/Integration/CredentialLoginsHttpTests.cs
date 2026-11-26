@@ -749,7 +749,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         {
             var definition = catalog.All.SingleOrDefault(d => d.EventType == type);
             Assert.NotNull(definition);
-            Assert.Equal(new[] { "activeConnectionCount", "assetId", "scopeName", "targetType" }, definition!.Attributes.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+            Assert.Equal(new[] { "activeConnectionCount", "assetId", "projectId", "scopeName", "targetType" }, definition!.Attributes.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         }
 
         var controller = typeof(AgentPlatform.WebApiGateway.Api.Controllers.CredentialLoginsController);

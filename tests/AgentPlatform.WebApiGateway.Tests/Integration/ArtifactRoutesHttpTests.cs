@@ -505,6 +505,12 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         {
             ["POST api/v1/credential-logins"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsStored",
             ["PUT api/v1/credential-logins/{}"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsStored",
+            ["POST api/v1/connection-links"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
+            ["PUT api/v1/connection-links/{}"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
+            ["POST api/v1/connection-links/revisions/{}/approve"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
+            ["POST api/v1/connection-links/revisions/{}/reject"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
+            ["POST api/v1/connection-links/revisions/{}/withdraw"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
+            ["DELETE api/v1/connection-links/{}"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
         };
 
         Assert.True(required.Count >= 6, "Expected the Required endpoints, found " + required.Count);

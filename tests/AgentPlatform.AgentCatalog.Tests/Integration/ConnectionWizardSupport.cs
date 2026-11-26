@@ -73,6 +73,9 @@ internal static class ConnectionWizardSupport
     /// <summary>The "login replaced" marker reader used by the SE-L01 view tests; null means "not composed". Tests that set it answer a marker for ONE unique scope only.</summary>
     public static ICredentialLoginMarkerReader? Markers { get; set; }
 
+    /// <summary>The project link store used by the SE-P07 and SE-P16 submission view tests (build-project-connections); null means "not composed".</summary>
+    public static AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectConnectionLinkStore? Links { get; set; }
+
     /// <summary>Builds the real services for a caller.</summary>
     /// <param name="tenantId">Tenant.</param>
     /// <param name="userId">User.</param>
@@ -96,7 +99,7 @@ internal static class ConnectionWizardSupport
         return new WizardActor(
             tenantId, userId,
             new ConnectionWizardService(new SqlConnectionWizardStore(ConnectionString), connectionStore, engines, validator, types, Policy, guard, NullLogger<ConnectionWizardService>.Instance),
-            new ConnectionApprovalService(new SqlConnectionApprovalStore(ConnectionString), connectionStore, engines, validator, Policy, guard, NullLogger<ConnectionApprovalService>.Instance, audit, HostPolicy, null, Markers),
+            new ConnectionApprovalService(new SqlConnectionApprovalStore(ConnectionString), connectionStore, engines, validator, Policy, guard, NullLogger<ConnectionApprovalService>.Instance, audit, HostPolicy, null, Markers, Links),
             new SpecImportService(new SqlSpecImportStore(ConnectionString), connectionStore, definitions, Policy, guard, NullLogger<SpecImportService>.Instance, audit),
             connections, definitions,
             new ConnectionDraftToolService(connectionStore, definitionStore, toolActor.Tools, guard, NullLogger<ConnectionDraftToolService>.Instance, audit),

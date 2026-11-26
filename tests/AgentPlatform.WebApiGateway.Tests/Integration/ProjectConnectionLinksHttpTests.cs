@@ -56,6 +56,16 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         });
     }
 
+    /// <summary>The publish-gated link routes the persona matrix lists (method, path); each is proven by ApprovalRoutes_NeedPublish: Author, Project Owner and Viewer are 403 and an Approver is not.</summary>
+    /// <returns>The routes.</returns>
+    public static IEnumerable<object[]> Routes()
+    {
+        yield return new object[] { "GET", "/api/v1/connection-links/pending" };
+        yield return new object[] { "GET", "/api/v1/connection-links/revisions/{RANDOM}" };
+        yield return new object[] { "POST", "/api/v1/connection-links/revisions/{RANDOM}/approve" };
+        yield return new object[] { "POST", "/api/v1/connection-links/revisions/{RANDOM}/reject" };
+    }
+
     private string FilePath => Path.Combine(_folder, "dev-logins.json");
 
     /// <summary>Disposes the derived host and deletes the temporary folder.</summary>
@@ -428,7 +438,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         using var failing = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.Replace(ServiceDescriptor.Singleton<IAuditStore>(sp => new SelectivelyFailingAuditStore(
                 ActivatorUtilities.CreateInstance<SqlAuditStore>(sp),
-                new[] { "connectors.link.requested", "connectors.link.change-requested", "connectors.link.approved", "connectors.link.removed" },
+                new[] { "connectors.link.requested", "connectors.link.change-requested", "connectors.link.approved", "connectors.link.rejected", "connectors.link.withdrawn", "connectors.link.removed" },
                 grantedOnly: true)))));
         using var failingOwner = await s.Tenant.ClientAsync(failing, "Project Owner");
         using var failingApprover = await s.Tenant.ClientAsync(failing, "Approver");
@@ -448,6 +458,10 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var second = await JsonOf(await owner.PostAsJsonAsync(Links, new { connectionId = otherConnection, projectId = s.Project, credentialAssetId = otherAsset, dataScope = "all", operations = Array.Empty<string>() }));
         using var blocked = await failingApprover.PostAsJsonAsync($"{Links}/revisions/{second.GetProperty("revisionId").GetGuid()}/approve", new { });
         Assert.Equal(HttpStatusCode.ServiceUnavailable, blocked.StatusCode);
+        using var rejectBlocked = await failingApprover.PostAsJsonAsync($"{Links}/revisions/{second.GetProperty("revisionId").GetGuid()}/reject", new { comment = "no" });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, rejectBlocked.StatusCode);
+        using var withdrawBlocked = await failingOwner.PostAsync($"{Links}/revisions/{second.GetProperty("revisionId").GetGuid()}/withdraw", null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, withdrawBlocked.StatusCode);
         Assert.Equal("Pending", await TextAsync("SELECT Status FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", second.GetProperty("revisionId").GetGuid())));
     }
 

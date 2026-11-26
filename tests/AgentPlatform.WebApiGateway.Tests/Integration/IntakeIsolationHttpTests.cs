@@ -179,6 +179,10 @@ VALUES (@R1, @C, @T, 1, N'Draft', N'imaps://imap.iso.example.test:993', N'Mailbo
 INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode) VALUES (@T, @C, @R1, N'imap', N'imap.iso.example.test', 993, N'implicitTls');
 UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @B, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R1;
 UPDATE connectors.Connections SET ActiveRevisionId = @R1 WHERE ConnectionId = @C;
+INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @A);
+INSERT INTO connectors.ProjectConnectionLinkRevisions (RevisionId, LinkId, TenantId, RevisionNumber, ChangeKind, Status, DataScope, RequestedBy) VALUES (@LR, @L, @T, 1, N'Create', N'Pending', N'All', @A);
+UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Approved', DecidedBy = @B, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @LR;
+UPDATE connectors.ProjectConnectionLinks SET ApprovedRevisionId = @LR WHERE LinkId = @L;
 INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy)
 VALUES (@R2, @C, @T, 2, N'Draft', N'imaps://imap.iso.example.test:993', N'Mailbox', N'mailbox-intake', @A);
 INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode) VALUES (@T, @C, @R2, N'imap', N'imap.iso.example.test', 993, N'implicitTls');
@@ -188,7 +192,7 @@ VALUES (@I, @T, @P, @C, @N, N'Stopped', N'INBOX', N'Keyword', N'Queue', @Q, @A),
 INSERT INTO intake.MailboxJobs (JobId, TenantId, ConnectionId, RevisionId, Kind, RequestedBy, Protocol, ServerName, Port, SecurityMode)
 VALUES (@J, @T, @C, @R2, N'Test', @A, N'imap', N'imap.iso.example.test', 993, N'implicitTls');",
             ("@P", s.ProjectId), ("@T", tenant.TenantId), ("@A", tenant.Users["Admin"]), ("@B", tenant.Users["Approver"]), ("@Q", s.QueueId), ("@D", definition), ("@C", s.ConnectionId),
-            ("@R1", s.ActiveRevisionId), ("@R2", s.DraftRevisionId), ("@I", s.IntakeId), ("@N", s.IntakeName), ("@I2", s.SpareIntakeId), ("@J", s.JobId));
+            ("@R1", s.ActiveRevisionId), ("@R2", s.DraftRevisionId), ("@I", s.IntakeId), ("@N", s.IntakeName), ("@I2", s.SpareIntakeId), ("@J", s.JobId), ("@L", Guid.NewGuid()), ("@LR", Guid.NewGuid()));
         return s;
     }
 

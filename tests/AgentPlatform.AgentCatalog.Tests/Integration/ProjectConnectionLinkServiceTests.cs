@@ -537,7 +537,7 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(("LOGIN_KIND_NOT_ACCEPTED", 400), Of(await RefusedAsync(r.Maker.RequestAsync(new CreateLinkCommand(withPair.Id, r.W.ProjectA, browserAsset, "all", null), CancellationToken.None))));
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(noPair.Id, r.W.ProjectA, null, "all", null), CancellationToken.None);
         await r.Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None);
-        Assert.Null(Assert.Single(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None)).Row.Login);
+        Assert.Null(Assert.Single(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None)).Login);
         var choices = await r.Maker.GetChoicesAsync(noPair.Id, r.W.ProjectA, CancellationToken.None);
         Assert.False(choices.NeedsLogin);
     }
