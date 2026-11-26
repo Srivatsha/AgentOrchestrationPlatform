@@ -164,6 +164,9 @@ public sealed class RunStepsServiceTests
     [InlineData("data.transform", "Transform")]
     [InlineData("transform.set", "Transform")]
     [InlineData("approval.human", "Approval")]
+    [InlineData("terminal", "End")]
+    [InlineData("start", "End")]
+    [InlineData("end", "End")]
     [InlineData("ruleset.eval", "Rule")]
     [InlineData("wait.timer", "Other")]
     [InlineData("loop.foreach", "Other")]
@@ -460,6 +463,58 @@ public sealed class RunStepsServiceTests
         Assert.True(item.HasProblems);
         Assert.Equal("Succeeded", item.Outcome);
         Assert.Equal("ARTIFACT_STORE_NOT_CONFIGURED", item.Agent!.ToolCalls[0].ErrorCode);
+    }
+
+    /// <summary>The artifact warning belongs to the agent step that produced it, never to the terminal step that passes the agent's output through; the End kind filter works.</summary>
+    [Fact]
+    public async Task ArtifactWarning_PointsAtTheProducingStep_NotTheTerminalStep()
+    {
+        var output = AgentOutput("a", ("open_page", "succeeded", "{}", "{}"), ("shot", "succeeded", "{}", "{\"artifactUnavailable\":\"ARTIFACT_STORE_NOT_CONFIGURED\"}"));
+        var history = History(
+            Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "01Z", 0, output: output),
+            Scheduled("done", 2, Base + "02Z", nodeType: "terminal"), Done(2, Base + "03Z", 0, output: output));
+        var (service, _, _) = Build(history);
+
+        var page = await Page(service, Q(size: 100));
+        var problems = await Page(service, Q(problems: true));
+        var ends = await Page(service, Q(kind: "end"));
+
+        Assert.Equal("agent1", Assert.Single(problems.Items).NodeId);
+        var done = page.Items.Single(i => i.NodeId == "done");
+        Assert.False(done.HasProblems);
+        Assert.Equal("End", done.Kind);
+        Assert.Equal("done", Assert.Single(ends.Items).NodeId);
+        var issue = page.Issues.Single(i => i.Code == "ARTIFACT_STORE_NOT_CONFIGURED");
+        Assert.Equal("agent1", issue.NodeId);
+        Assert.Equal(1, issue.ToolCallIndex);
+        Assert.Equal(1, issue.Count);
+        var occurrence = Assert.Single(issue.Occurrences);
+        Assert.Equal(("agent1", 1, (int?)1), (occurrence.NodeId, occurrence.Visit, occurrence.ToolCallIndex));
+    }
+
+    /// <summary>Every issue lists its occurrences newest first: grouped calls list each call, a failed step lists itself.</summary>
+    [Fact]
+    public async Task Issues_ListTheirOccurrences_NewestFirst()
+    {
+        var refusedResult = "{\"error\":{\"code\":\"HOST_NOT_ALLOWED\"}}";
+        var out1 = AgentOutput("a", ("open_page", "refused", "{}", refusedResult), ("open_page", "refused", "{}", refusedResult));
+        var out2 = AgentOutput("b", ("open_page", "refused", "{}", refusedResult));
+        var history = History(
+            Scheduled("agent1", 1, Base + "00Z", nodeType: "agent.invoke"), Done(1, Base + "01Z", 0, output: out1),
+            Scheduled("agent2", 2, Base + "02Z", nodeType: "agent.invoke"), Done(2, Base + "03Z", 0, output: out2),
+            Scheduled("bad", 3, Base + "04Z"), Done(3, Base + "05Z", 1, category: 2, error: "login rejected"));
+        var (service, _, _) = Build(history);
+
+        var issues = (await Page(service, Q())).Issues;
+
+        var refused = issues.Single(i => i.Code == "HOST_NOT_ALLOWED");
+        Assert.Equal(3, refused.Count);
+        Assert.Equal(
+            new[] { ("agent2", 1, (int?)0), ("agent1", 1, (int?)1), ("agent1", 1, (int?)0) },
+            refused.Occurrences.Select(o => (o.NodeId, o.Visit, o.ToolCallIndex)));
+        var failed = issues.Single(i => i.Code == "CredentialFailure");
+        var self = Assert.Single(failed.Occurrences);
+        Assert.Equal(("bad", 1, (int?)null), (self.NodeId, self.Visit, self.ToolCallIndex));
     }
 
     /// <summary>A failed step's issue text is cleaned (an email in the message is redacted) and an error code that the cleaning would change is dropped.</summary>

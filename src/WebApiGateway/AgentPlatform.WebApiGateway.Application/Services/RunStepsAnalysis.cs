@@ -109,19 +109,22 @@ internal static class RunStepsAnalysis
     /// <summary>The most issues returned.</summary>
     private const int MaxIssues = 100;
 
+    /// <summary>The most occurrences listed on one issue (Count stays the true total).</summary>
+    private const int MaxOccurrences = 50;
+
     private static readonly Regex CodePattern = new(
         "\"(?:errorCode|error_code|code)\"\\s*:\\s*\"(?<c>[A-Za-z0-9_.\\-]{1,64})\"",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>The kind names the route accepts for its filter.</summary>
-    public static readonly IReadOnlyList<string> Kinds = new[] { "Agent", "Tool", "Rule", "Decision", "Transform", "Approval", "Other" };
+    public static readonly IReadOnlyList<string> Kinds = new[] { "Agent", "Tool", "Rule", "Decision", "Transform", "Approval", "End", "Other" };
 
     /// <summary>
     /// Maps a node type key to a kind name.
     /// </summary>
     /// <param name="nodeType">The node type key, e.g. agent.invoke.</param>
     /// <returns>Agent (agent.invoke, harness.turn), Tool (toolkit.http, tool.run, notify.webhook), Decision (decision), Transform (data.transform, transform.set),
-    /// Approval (approval.human), Rule (a type key containing "rule"; no such node type exists today), otherwise Other.</returns>
+    /// Approval (approval.human), End (terminal, start, end; only terminal exists today), Rule (a type key containing "rule"; no such node type exists today), otherwise Other.</returns>
     public static string KindOf(string nodeType) => nodeType switch
     {
         "agent.invoke" or "harness.turn" => "Agent",
@@ -129,6 +132,7 @@ internal static class RunStepsAnalysis
         "decision" => "Decision",
         "data.transform" or "transform.set" => "Transform",
         "approval.human" => "Approval",
+        "terminal" or "start" or "end" => "End",
         _ when nodeType.Contains("rule", StringComparison.OrdinalIgnoreCase) => "Rule",
         _ => "Other",
     };
@@ -155,7 +159,7 @@ internal static class RunStepsAnalysis
             var finished = last.State is RunNodeState.Succeeded or RunNodeState.Failed;
             var kind = KindOf(v.History.NodeType);
             var agent = kind == "Agent" ? ReadAgentOutput(v.History.OutputJson) : null;
-            var artifact = v.History.OutputJson is { } o && o.Contains(ArtifactStoreCode, StringComparison.Ordinal);
+            var artifact = ProducedArtifactMarker(kind, agent, v.History.OutputJson);
             var badCalls = agent?.Calls.Any(c => c.Outcome != "succeeded") ?? false;
             facts.Add(new RunStepFacts
             {
@@ -200,6 +204,32 @@ internal static class RunStepsAnalysis
 
         return facts;
     }
+
+    /// <summary>True when a text carries the artifact-store marker: the not-configured code or an artifactUnavailable member.</summary>
+    /// <param name="text">Raw text, or null.</param>
+    /// <returns>True when the marker is present.</returns>
+    public static bool HasArtifactMarker(string? text) =>
+        text is not null && (text.Contains(ArtifactStoreCode, StringComparison.Ordinal) || text.Contains("artifactUnavailable", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Decides whether a step itself produced the artifact-missing marker (never a pass-through of an earlier step's output).
+    /// </summary>
+    /// <param name="kind">The step's kind.</param>
+    /// <param name="agent">The agent's recorded output, for an agent step.</param>
+    /// <param name="outputJson">The step's raw output.</param>
+    /// <returns>True for an agent step with a marked tool call result, or a Tool step whose own output is marked; false for every other kind.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Agent: any of its own recorded tool call results carries the marker.
+    /// 2. Tool: its own output carries the marker.
+    /// 3. End, Decision, Transform, Approval, Rule and Other only pass data along, so never.
+    /// </remarks>
+    public static bool ProducedArtifactMarker(string kind, RawAgentOutput? agent, string? outputJson) => kind switch
+    {
+        "Agent" => agent?.Calls.Any(c => HasArtifactMarker(c.Result)) ?? false,
+        "Tool" => HasArtifactMarker(outputJson),
+        _ => false,
+    };
 
     /// <summary>
     /// Reads an agent step's recorded output.
@@ -315,11 +345,14 @@ internal static class RunStepsAnalysis
 
         var callGroups = new Dictionary<(string Tool, string Code, string Outcome), (RunStepFacts Step, RawToolCall Call, int Count)>();
         var callGroupOrder = new List<(string, string, string)>();
+        var callOccurrences = new Dictionary<(string Tool, string Code, string Outcome), List<RunIssueOccurrence>>();
+        var artifactOccurrences = new List<RunIssueOccurrence>();
         var artifactCount = 0;
         RunStepFacts? artifactFirst = null;
         int? artifactCall = null;
         var largeByNode = new Dictionary<(string Node, string Part), (RunStepFacts Step, int Count, int? Call)>();
         var largeOrder = new List<(string, string)>();
+        var largeOccurrences = new Dictionary<(string Node, string Part), List<RunIssueOccurrence>>();
 
         foreach (var f in ordered)
         {
@@ -330,7 +363,7 @@ internal static class RunStepsAnalysis
                 var text = string.IsNullOrEmpty(f.ErrorMessage)
                     ? $"Step \"{f.NodeId}\" failed."
                     : message is null ? $"Step \"{f.NodeId}\" failed (the message was withheld)." : $"Step \"{f.NodeId}\" failed: {Cut(message, 500)}";
-                issues.Add(new RunIssue("Error", category, text, f.NodeId, f.Visit, null, "goToStep", FixFor(category), 1));
+                issues.Add(new RunIssue("Error", category, text, f.NodeId, f.Visit, null, "goToStep", FixFor(category), 1, new[] { new RunIssueOccurrence(f.NodeId, f.Visit, null) }));
             }
 
             var callIndexWithArtifact = default(int?);
@@ -342,6 +375,12 @@ internal static class RunStepsAnalysis
                     {
                         var code = ReadErrorCode(c.Result);
                         var key = (c.ToolName, code ?? c.Outcome, c.Outcome);
+                        if (!callOccurrences.TryGetValue(key, out var occ))
+                        {
+                            callOccurrences[key] = occ = new List<RunIssueOccurrence>();
+                        }
+
+                        occ.Add(new RunIssueOccurrence(f.NodeId, f.Visit, c.Index));
                         if (callGroups.TryGetValue(key, out var existing))
                         {
                             callGroups[key] = (existing.Step, existing.Call, existing.Count + 1);
@@ -353,14 +392,14 @@ internal static class RunStepsAnalysis
                         }
                     }
 
-                    if (c.Result is { } r && r.Contains(ArtifactStoreCode, StringComparison.Ordinal))
+                    if (f.ArtifactMissing && HasArtifactMarker(c.Result))
                     {
                         callIndexWithArtifact ??= c.Index;
                     }
 
                     if ((c.Arguments?.Length > ToolCallInlineLimit) || (c.Result?.Length > ToolCallInlineLimit))
                     {
-                        AddLarge(largeByNode, largeOrder, f, "toolcall", c.Index);
+                        AddLarge(largeByNode, largeOrder, largeOccurrences, f, "toolcall", c.Index);
                     }
                 }
             }
@@ -368,6 +407,7 @@ internal static class RunStepsAnalysis
             if (f.ArtifactMissing)
             {
                 artifactCount++;
+                artifactOccurrences.Add(new RunIssueOccurrence(f.NodeId, f.Visit, callIndexWithArtifact));
                 if (artifactFirst is null)
                 {
                     artifactFirst = f;
@@ -377,12 +417,12 @@ internal static class RunStepsAnalysis
 
             if (f.InputJson?.Length > InlineLimit)
             {
-                AddLarge(largeByNode, largeOrder, f, "input", null);
+                AddLarge(largeByNode, largeOrder, largeOccurrences, f, "input", null);
             }
 
             if (f.OutputJson?.Length > InlineLimit)
             {
-                AddLarge(largeByNode, largeOrder, f, "output", null);
+                AddLarge(largeByNode, largeOrder, largeOccurrences, f, "output", null);
             }
         }
 
@@ -400,7 +440,7 @@ internal static class RunStepsAnalysis
             var fix = refused
                 ? "The tool or action is not allowed for this agent right now. Check the tool's connection, its approval and the agent's limits in Agent Hub, or change the agent's instructions so it stops asking for it."
                 : "Open the step and read the recorded result to see why the tool failed; if it keeps failing check the connection the tool uses.";
-            issues.Add(new RunIssue("Error", SafeCode(key.Item2, clean) ?? key.Item3, message, g.Step.NodeId, g.Step.Visit, g.Call.Index, refused ? "howToFix" : "goToStep", fix, g.Count));
+            issues.Add(new RunIssue("Error", SafeCode(key.Item2, clean) ?? key.Item3, message, g.Step.NodeId, g.Step.Visit, g.Call.Index, refused ? "howToFix" : "goToStep", fix, g.Count, Capped(callOccurrences[key])));
         }
 
         if (artifactFirst is not null)
@@ -415,7 +455,8 @@ internal static class RunStepsAnalysis
                 artifactCall,
                 "howToFix",
                 "Ask an administrator to turn on the artifact store for the Agent Runner (set Artifacts:Backend to Local or S3), then run again.",
-                artifactCount));
+                artifactCount,
+                Capped(artifactOccurrences)));
         }
 
         foreach (var key in largeOrder)
@@ -431,7 +472,8 @@ internal static class RunStepsAnalysis
                 g.Call,
                 "showFull",
                 null,
-                g.Count));
+                g.Count,
+                Capped(largeOccurrences[key])));
         }
 
         return issues
@@ -445,9 +487,16 @@ internal static class RunStepsAnalysis
 
     /// <summary>Counts a large payload for a node, remembering the latest visit as the one the issue points at.</summary>
     private static void AddLarge(
-        Dictionary<(string Node, string Part), (RunStepFacts Step, int Count, int? Call)> map, List<(string, string)> order, RunStepFacts step, string part, int? call)
+        Dictionary<(string Node, string Part), (RunStepFacts Step, int Count, int? Call)> map, List<(string, string)> order,
+        Dictionary<(string Node, string Part), List<RunIssueOccurrence>> occurrences, RunStepFacts step, string part, int? call)
     {
         var key = (step.NodeId, part);
+        if (!occurrences.TryGetValue(key, out var occ))
+        {
+            occurrences[key] = occ = new List<RunIssueOccurrence>();
+        }
+
+        occ.Add(new RunIssueOccurrence(step.NodeId, step.Visit, call));
         if (map.TryGetValue(key, out var existing))
         {
             map[key] = (existing.Step, existing.Count + 1, existing.Call);
@@ -458,6 +507,9 @@ internal static class RunStepsAnalysis
             order.Add(key);
         }
     }
+
+    /// <summary>Keeps the first MaxOccurrences occurrences (they are collected newest first).</summary>
+    private static IReadOnlyList<RunIssueOccurrence> Capped(List<RunIssueOccurrence> list) => list.Count <= MaxOccurrences ? list : list.GetRange(0, MaxOccurrences);
 
     /// <summary>Sort rank of a severity: Error, Warning, Note.</summary>
     private static int SeverityRank(string severity) => severity switch { "Error" => 0, "Warning" => 1, _ => 2 };

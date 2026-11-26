@@ -58,7 +58,15 @@ public sealed record RunStepsTotals(int Steps, int AgentSteps, int ModelCalls, d
 /// <param name="Action">goToStep, howToFix or showFull.</param>
 /// <param name="Fix">A plain-language fix when one is known.</param>
 /// <param name="Count">How many occurrences were grouped into this issue (1 when not grouped).</param>
-public sealed record RunIssue(string Severity, string Code, string Message, string NodeId, int Visit, int? ToolCallIndex, string Action, string? Fix, int Count);
+/// <param name="Occurrences">Where it happened, newest first, at most 50 (Count is the true total).</param>
+public sealed record RunIssue(
+    string Severity, string Code, string Message, string NodeId, int Visit, int? ToolCallIndex, string Action, string? Fix, int Count, IReadOnlyList<RunIssueOccurrence> Occurrences);
+
+/// <summary>One place an issue happened.</summary>
+/// <param name="NodeId">The step's graph node id.</param>
+/// <param name="Visit">The step's visit.</param>
+/// <param name="ToolCallIndex">The recorded tool call index, when the occurrence is a tool call.</param>
+public sealed record RunIssueOccurrence(string NodeId, int Visit, int? ToolCallIndex);
 
 /// <summary>Model usage attributed to one step visit.</summary>
 /// <param name="Calls">Ledger rows in the visit's time window.</param>

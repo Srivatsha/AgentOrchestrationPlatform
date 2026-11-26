@@ -349,7 +349,7 @@ public sealed class RunStepsService : IRunStepsService
                 {
                     code = ReadCode(c.Result, clean);
                 }
-                else if (c.Result?.Contains(RunStepsAnalysis.ArtifactStoreCode, StringComparison.Ordinal) == true)
+                else if (RunStepsAnalysis.HasArtifactMarker(c.Result))
                 {
                     code = RunStepsAnalysis.ArtifactStoreCode;
                 }

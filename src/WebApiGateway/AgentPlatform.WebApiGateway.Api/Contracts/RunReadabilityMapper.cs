@@ -16,7 +16,8 @@ internal static class RunReadabilityMapper
     public static RunStepsPageHttpResponse ToHttp(RunStepsPage page) => new(
         page.IsTerminal,
         new RunStepsTotalsHttpResponse(page.Totals.Steps, page.Totals.AgentSteps, page.Totals.ModelCalls, page.Totals.CostUsd, page.Totals.DurationMs),
-        page.Issues.Select(i => new RunIssueHttpResponse(i.Severity, i.Code, i.Message, i.NodeId, i.Visit, i.ToolCallIndex, i.Action, i.Fix, i.Count)).ToList(),
+        page.Issues.Select(i => new RunIssueHttpResponse(i.Severity, i.Code, i.Message, i.NodeId, i.Visit, i.ToolCallIndex, i.Action, i.Fix, i.Count,
+            i.Occurrences.Select(o => new RunIssueOccurrenceHttpResponse(o.NodeId, o.Visit, o.ToolCallIndex)).ToList())).ToList(),
         page.Items.Select(ToHttp).ToList(),
         page.Page,
         page.PageSize,

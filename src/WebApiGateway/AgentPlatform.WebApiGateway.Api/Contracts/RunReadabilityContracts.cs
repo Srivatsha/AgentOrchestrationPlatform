@@ -26,7 +26,13 @@ public sealed record RunStepsTotalsHttpResponse(int Steps, int AgentSteps, int M
 /// <param name="Action">goToStep, howToFix or showFull.</param>
 /// <param name="Fix">Plain-language fix when known.</param>
 /// <param name="Count">Occurrences grouped into this issue.</param>
-public sealed record RunIssueHttpResponse(string Severity, string Code, string Message, string NodeId, int Visit, int? ToolCallIndex, string Action, string? Fix, int Count);
+public sealed record RunIssueHttpResponse(string Severity, string Code, string Message, string NodeId, int Visit, int? ToolCallIndex, string Action, string? Fix, int Count, IReadOnlyList<RunIssueOccurrenceHttpResponse> Occurrences);
+
+/// <summary>One place an issue happened.</summary>
+/// <param name="NodeId">The step's graph node id.</param>
+/// <param name="Visit">The step's visit.</param>
+/// <param name="ToolCallIndex">The recorded tool call index, when it is a tool call.</param>
+public sealed record RunIssueOccurrenceHttpResponse(string NodeId, int Visit, int? ToolCallIndex);
 
 /// <summary>Model usage of one step.</summary>
 /// <param name="Calls">LLM calls.</param>
