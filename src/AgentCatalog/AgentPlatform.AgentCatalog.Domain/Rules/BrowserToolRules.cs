@@ -11,6 +11,8 @@
 //     when it is fixed the model also loses the `text` property (nothing typed comes from the model, T17a);
 //   * a fixed url must not carry user information (BE-C29); literal secrets in the other values are caught by the shared SecretLikeContent scan the caller already runs;
 //   * the derived schema is closed (additionalProperties false) and lists what the model may still supply, in the catalog's own order.
+//   * build-agent-execution-performance: only the target kind the engine supports (strictSelector) is offered to the model (NarrowTargetKinds), and two operations carry a
+//     steering sentence in their description (ModelHint) so the model stops reading whole pages and paging by hand. Both are narrowing/wording only: the binder still refuses the other kinds.
 // No I/O, no clock, no randomness: the same input always gives the same answer.
 
 using System.Text.Json;
@@ -51,6 +53,15 @@ public static class BrowserToolRules
 
     /// <summary>The message of <see cref="ScopeMismatchCode"/>.</summary>
     public const string ScopeMismatchMessage = "The Credential asset must point at the credential of the tool's connection (the same target type and scope).";
+
+    /// <summary>Model-facing description of get_text (also appended at send time to existing tools of that operation).</summary>
+    public const string GetTextDescription = "Read the text of ONE specific element. Do not target body or html; use extract_table for tables.";
+
+    /// <summary>Model-facing description of extract_table (also appended at send time to existing tools of that operation).</summary>
+    public const string ExtractTableDescription = "Read a table as rows. To read several pages in ONE call, pass pagination {nextButton: {strictSelector}, maxPages}.";
+
+    /// <summary>What the model is told a target is: strictSelector only, with the selector forms the engine's grammar accepts (see BrowserTarget in the Browser Engine).</summary>
+    public const string NarrowedTargetDescription = "Where on the page the operation acts. Give strictSelector: a CSS selector (for example #save or css=#save), text=<visible text>, role=<role>[name=\"<accessible name>\"] (for example role=button[name=\"Next\"]), or testid=<id>. Prefix frame=<css> >> to look inside an iframe.";
 
     /// <summary>The longest asset name (assets.Assets.Name is NVARCHAR(200)).</summary>
     public const int MaxAssetNameLength = 200;
@@ -168,7 +179,65 @@ public static class BrowserToolRules
             derived["$defs"] = definitions.DeepClone(); // the target and other shared shapes the remaining properties refer to
         }
 
-        return derived.ToJsonString();
+        return NarrowTargetKinds(derived.ToJsonString());
+    }
+
+    /// <summary>Narrows a browser input schema so the model is offered only the target kind the engine supports.</summary>
+    /// <param name="schemaJson">An input schema that may hold <c>$defs.target</c> with a <c>oneOf</c> of target kinds.</param>
+    /// <returns>The schema with only the strictSelector branch left and a description that names strictSelector only; the input unchanged when it does not have that shape (or does not parse).</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse; find $defs.target.oneOf as an array; anything else returns the input as is.
+    /// 2. Keep only the branch whose required list holds strictSelector; when there is none, or it is already the only branch with the narrowed description, return the input as is.
+    /// 3. Replace the oneOf with that one branch and set the target description to <see cref="NarrowedTargetDescription"/>.
+    /// Narrowing only: nothing is added, and applying it twice gives the same text.
+    /// </remarks>
+    public static string NarrowTargetKinds(string schemaJson)
+    {
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(schemaJson, null, new JsonDocumentOptions { MaxDepth = 32 });
+        }
+        catch (JsonException)
+        {
+            return schemaJson;
+        }
+
+        if (root?["$defs"]?["target"] is not JsonObject target || target["oneOf"] is not JsonArray branches)
+        {
+            return schemaJson;
+        }
+
+        var strict = branches.FirstOrDefault(b => b?["required"] is JsonArray required && required.Any(r => r?.GetValue<string>() == "strictSelector"));
+        if (strict is null)
+        {
+            return schemaJson;
+        }
+
+        target["oneOf"] = new JsonArray(strict.DeepClone());
+        target["description"] = NarrowedTargetDescription;
+        return root.ToJsonString();
+    }
+
+    /// <summary>Appends the steering sentence of get_text or extract_table to a tool description, once.</summary>
+    /// <param name="description">The tool's stored description.</param>
+    /// <param name="operationKey">The browser operation key.</param>
+    /// <returns>The description with the hint appended (separated by a space) when the operation has one and the text is not already there; otherwise unchanged.</returns>
+    public static string WithModelHint(string description, string? operationKey)
+    {
+        var hint = operationKey switch
+        {
+            "get_text" => GetTextDescription,
+            "extract_table" => ExtractTableDescription,
+            _ => null,
+        };
+        if (hint is null || description.Contains(hint, StringComparison.Ordinal))
+        {
+            return description;
+        }
+
+        return string.IsNullOrWhiteSpace(description) ? hint : description.TrimEnd() + " " + hint;
     }
 
     /// <summary>The publish-time repeat of BE-C18 over a stored version: the shape of the fixed secure reference, when there is one.</summary>

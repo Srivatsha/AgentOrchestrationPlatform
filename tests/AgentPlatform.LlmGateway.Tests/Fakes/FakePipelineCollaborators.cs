@@ -103,7 +103,7 @@ public sealed class FixedTenantTokenBudgetGuard : ITenantTokenBudgetGuard
     }
 
     /// <inheritdoc/>
-    public Task<BudgetStatus> RecordAndEvaluateAsync(Guid tenantId, Guid? runId, string provider, string model, int promptTokens, int completionTokens, decimal costUsd, long? runTokenBudgetTokens, Guid? nodeKey, CancellationToken ct, Guid? projectId = null, Guid? userId = null, Guid? providerKeyRef = null)
+    public Task<BudgetStatus> RecordAndEvaluateAsync(Guid tenantId, Guid? runId, string provider, string model, int promptTokens, int completionTokens, decimal costUsd, long? runTokenBudgetTokens, Guid? nodeKey, CancellationToken ct, Guid? projectId = null, Guid? userId = null, Guid? providerKeyRef = null, int cacheReadTokens = 0, int cacheWriteTokens = 0)
     {
         RecordedCalls.Add((tenantId, runId, promptTokens, completionTokens));
         RecordedNodeKeys.Add(nodeKey);

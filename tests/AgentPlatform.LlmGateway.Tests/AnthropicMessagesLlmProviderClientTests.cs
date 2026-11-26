@@ -91,7 +91,8 @@ public sealed class AnthropicMessagesLlmProviderClientTests
         await client.CompleteAsync(BuildRequest("hi", systemContent: "you are a helpful assistant"), CancellationToken.None);
 
         Assert.NotNull(handler.LastRequestBody);
-        Assert.Contains("\"system\":\"you are a helpful assistant\"", handler.LastRequestBody);
+        Assert.Contains("\"text\":\"you are a helpful assistant\"", handler.LastRequestBody);
+        Assert.Contains("\"system\":[{", handler.LastRequestBody);
         Assert.DoesNotContain("\"role\":\"system\"", handler.LastRequestBody);
     }
 

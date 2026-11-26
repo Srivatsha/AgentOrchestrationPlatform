@@ -52,6 +52,12 @@ public sealed class CostLedgerRecord
     /// <summary>The opaque id of the provider key used (never the key); no foreign key so history survives key deletion.</summary>
     public Guid? ProviderKeyRef { get; set; }
 
+    /// <summary>Prompt tokens served from the provider's prompt cache (a subset of <see cref="PromptTokens"/>); 0 when none (migration 0064).</summary>
+    public int CacheReadTokens { get; set; }
+
+    /// <summary>Prompt tokens written to the provider's prompt cache (a subset of <see cref="PromptTokens"/>); 0 when none (migration 0064).</summary>
+    public int CacheWriteTokens { get; set; }
+
     /// <summary>When this row was recorded.</summary>
     public DateTime RecordedAt { get; set; }
 }

@@ -350,16 +350,16 @@ public sealed class AgentToolCallingGoldenPathTests
         AssertProjectKeyOnEveryRequest(rig, Wire.Anthropic);
 
         var first = JsonDocument.Parse(rig.Stub.Requests[0].Body).RootElement;
-        Assert.Equal(Instructions, first.GetProperty("system").GetString());
+        Assert.Equal(Instructions, first.GetProperty("system")[0].GetProperty("text").GetString());
         Assert.Equal("lookup_items", first.GetProperty("tools")[0].GetProperty("name").GetString());
         Assert.Equal("string", first.GetProperty("tools")[0].GetProperty("input_schema").GetProperty("properties").GetProperty("q").GetProperty("type").GetString());
         var firstMessages = first.GetProperty("messages");
         Assert.Equal(1, firstMessages.GetArrayLength());
         Assert.Equal("user", firstMessages[0].GetProperty("role").GetString());
-        Assert.Equal(Task, firstMessages[0].GetProperty("content").GetString());
+        Assert.Equal(Task, firstMessages[0].GetProperty("content")[0].GetProperty("text").GetString()); // the last message is sent as a cached text block
 
         var second = JsonDocument.Parse(rig.Stub.Requests[1].Body).RootElement;
-        Assert.Equal(Instructions, second.GetProperty("system").GetString());
+        Assert.Equal(Instructions, second.GetProperty("system")[0].GetProperty("text").GetString());
         var messages = second.GetProperty("messages");
         Assert.Equal(new[] { "user", "assistant", "user" }, messages.EnumerateArray().Select(m => m.GetProperty("role").GetString()).ToArray());
         Assert.Equal("toolu_g1", messages[1].GetProperty("content").EnumerateArray().Single(b => b.GetProperty("type").GetString() == "tool_use").GetProperty("id").GetString());
@@ -367,7 +367,7 @@ public sealed class AgentToolCallingGoldenPathTests
         Assert.Equal("tool_result", toolResult.GetProperty("type").GetString());
         Assert.Equal("toolu_g1", toolResult.GetProperty("tool_use_id").GetString());
         Assert.Contains("recorded", toolResult.GetProperty("content").GetString());
-        Assert.DoesNotContain("recorded", second.GetProperty("system").GetString());
+        Assert.DoesNotContain("recorded", second.GetProperty("system")[0].GetProperty("text").GetString());
         Assert.DoesNotContain("recorded", messages[0].GetProperty("content").GetString());
 
         Assert.Single(rig.Registry.Connector.Invocations);

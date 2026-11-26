@@ -48,7 +48,7 @@ public sealed class SqlRunLedgerReader : IRunLedgerReader
         }
 
         var sql = $@"
-            SELECT TOP ({MaxRows}) NodeKey, PromptTokens, CompletionTokens, CostUsd, RecordedAt
+            SELECT TOP ({MaxRows}) NodeKey, PromptTokens, CompletionTokens, CostUsd, RecordedAt, CacheReadTokens, CacheWriteTokens
             FROM observability.CostLedger
             WHERE RunId = @RunId AND TenantId = @TenantId AND NodeKey IS NOT NULL
             ORDER BY RecordedAt ASC;
@@ -77,7 +77,9 @@ public sealed class SqlRunLedgerReader : IRunLedgerReader
                     DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc),
                     reader.GetInt32(1),
                     reader.GetInt32(2),
-                    reader.GetDecimal(3)));
+                    reader.GetDecimal(3),
+                    reader.GetInt32(5),
+                    reader.GetInt32(6)));
             }
         }
 

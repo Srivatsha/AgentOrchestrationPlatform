@@ -79,11 +79,11 @@ public sealed class ToolCallingAdapterTests
         Assert.Equal("lookup_items", tool.GetProperty("name").GetString());
         Assert.Equal("Finds items by text.", tool.GetProperty("description").GetString());
         Assert.Equal("object", tool.GetProperty("input_schema").GetProperty("type").GetString());
-        Assert.Equal("You are the invoice agent.", body.GetProperty("system").GetString());
+        Assert.Equal("You are the invoice agent.", body.GetProperty("system")[0].GetProperty("text").GetString());
         var messages = body.GetProperty("messages");
         Assert.Equal(1, messages.GetArrayLength());
         Assert.Equal("user", messages[0].GetProperty("role").GetString());
-        Assert.Equal("Find invoice 7.", messages[0].GetProperty("content").GetString());
+        Assert.Equal("Find invoice 7.", messages[0].GetProperty("content")[0].GetProperty("text").GetString());
     }
 
     /// <summary>Anthropic: tool_use blocks (after a thinking block and text) become normalized tool calls with their ids and argument text.</summary>
@@ -129,7 +129,7 @@ public sealed class ToolCallingAdapterTests
         await Anthropic(handler).CompleteAsync(request, default);
 
         var body = JsonDocument.Parse(handler.LastRequestBody!).RootElement;
-        Assert.Equal("Instructions only.", body.GetProperty("system").GetString());
+        Assert.Equal("Instructions only.", body.GetProperty("system")[0].GetProperty("text").GetString());
         var messages = body.GetProperty("messages");
         Assert.Equal(3, messages.GetArrayLength());
         Assert.DoesNotContain(messages.EnumerateArray(), m => m.GetProperty("role").GetString() == "system");
@@ -148,7 +148,7 @@ public sealed class ToolCallingAdapterTests
         Assert.Equal("""{"items":["x"]}""", results[0].GetProperty("content").GetString());
         Assert.False(results[0].TryGetProperty("is_error", out _));
         Assert.True(results[1].GetProperty("is_error").GetBoolean());
-        Assert.DoesNotContain("items", body.GetProperty("system").GetString());
+        Assert.DoesNotContain("items", body.GetProperty("system")[0].GetProperty("text").GetString());
     }
 
     /// <summary>Anthropic multi-turn: the call id from the first response comes back as the tool_use_id on the second request.</summary>
@@ -570,7 +570,7 @@ public sealed class ToolCallingAdapterTests
             default);
 
         var body = JsonDocument.Parse(handler.LastRequestBody!).RootElement;
-        Assert.Equal("Instructions only.", body.GetProperty("system").GetString());
+        Assert.Equal("Instructions only.", body.GetProperty("system")[0].GetProperty("text").GetString());
         var messages = body.GetProperty("messages");
         Assert.Equal(new[] { "user", "assistant", "user" }, messages.EnumerateArray().Select(m => m.GetProperty("role").GetString()).ToArray());
         Assert.Equal(Forged, messages[1].GetProperty("content")[0].GetProperty("input").GetProperty("q").GetString());

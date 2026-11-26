@@ -15,6 +15,11 @@
 // usage.input_tokens/usage.output_tokens fields (not estimated) - CostUsd is computed from a
 // per-model rate-card table also carried on this class, since Anthropic's Messages API response
 // does not itself report a dollar cost.
+//
+// Prompt caching (build-agent-execution-performance): the request carries up to three cache_control
+// breakpoints (system, last tool definition, last content block of the last message; the API allows 4).
+// usage.input_tokens EXCLUDES cache counts, so PromptTokens is recorded as input + cache write + cache read,
+// and cost is priced as input x rate + write x 1.25 x rate + read x 0.10 x rate + output x rate.
 
 namespace AgentPlatform.LlmGateway.Infrastructure.ExternalServices;
 
@@ -63,6 +68,12 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
     private const decimal DefaultInputRatePerMillionTokensUsd = 3.00m;
     private const decimal DefaultOutputRatePerMillionTokensUsd = 15.00m;
 
+    /// <summary>Anthropic 5-minute cache pricing: a cache write costs this multiple of the input rate.</summary>
+    private const decimal CacheWriteRateMultiplier = 1.25m;
+
+    /// <summary>Anthropic cache pricing: a cache read costs this multiple of the input rate.</summary>
+    private const decimal CacheReadRateMultiplier = 0.10m;
+
     private readonly HttpClient _httpClient;
     private readonly ILogger<AnthropicMessagesLlmProviderClient> _logger;
 
@@ -85,9 +96,9 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
     ///    messages go to the top-level "system" field, typed tool definitions to "tools[].input_schema", assistant
     ///    tool calls to "tool_use" blocks, and consecutive "tool" messages to ONE user message of "tool_result" blocks.
     /// 2. POST to /v1/messages and time the call.
-    /// 3. Parse Anthropic's real response envelope (text blocks, tool_use blocks, usage.input_tokens/output_tokens);
+    /// 3. Parse Anthropic's real response envelope (text blocks, tool_use blocks, usage incl. the optional cache counts; PromptTokens = input + cache write + cache read);
     ///    tool_use blocks become the normalized ToolCallsJson (malformed ones flagged, see ProviderToolCallSupport).
-    /// 4. Compute cost from the rate card and return the normalized LlmResponse.
+    /// 4. Compute cost from the rate card (cache write 1.25x, cache read 0.10x of the input rate) and return the normalized LlmResponse.
     /// </remarks>
     /// <exception cref="LlmProviderCallException">Thrown on any HTTP failure, non-success status, or unparseable response - normalizes Anthropic's own failure shape (including 429 rate-limit responses, flagged via IsRateLimitError) into the Gateway's uniform provider-failure type.</exception>
     public async Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct)
@@ -167,15 +178,22 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
                 b.Id, b.Name,
                 b.Input is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } input ? input.GetRawText() : null))
             .ToList());
-        var promptTokens = body.Usage?.InputTokens ?? 0;
+        var uncachedInputTokens = body.Usage?.InputTokens ?? 0;
+        var cacheWriteTokens = Math.Max(0, body.Usage?.CacheCreationInputTokens ?? 0);
+        var cacheReadTokens = Math.Max(0, body.Usage?.CacheReadInputTokens ?? 0);
+        var promptTokens = uncachedInputTokens + cacheWriteTokens + cacheReadTokens;
         var completionTokens = body.Usage?.OutputTokens ?? 0;
 
         var (inputRate, outputRate) = RateCard.TryGetValue(modelId, out var rates)
             ? rates
             : (DefaultInputRatePerMillionTokensUsd, DefaultOutputRatePerMillionTokensUsd);
-        var costUsd = (promptTokens * inputRate + completionTokens * outputRate) / 1_000_000m;
+        var costUsd = (uncachedInputTokens * inputRate
+                       + cacheWriteTokens * CacheWriteRateMultiplier * inputRate
+                       + cacheReadTokens * CacheReadRateMultiplier * inputRate
+                       + completionTokens * outputRate) / 1_000_000m;
 
-        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok, ToolCallsJson: toolCallsJson);
+        return new LlmResponse(ProviderId, modelId, completionText, promptTokens, completionTokens, stopwatch.Elapsed, costUsd, BudgetStatus.Ok, ToolCallsJson: toolCallsJson,
+            CacheReadTokens: cacheReadTokens, CacheWriteTokens: cacheWriteTokens);
     }
 
     /// <summary>Builds the Anthropic Messages request body from the normalized request.</summary>
@@ -190,6 +208,8 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
     ///    with each call's input an object (an earlier malformed call is replaced by {}).
     /// 4. "tool" messages are held and written as ONE user message of tool_result blocks { tool_use_id, content, is_error? } when the next
     ///    non-tool message (or the end) is reached, which is the shape Anthropic requires after parallel tool calls.
+    /// 5. Prompt caching: "system" is sent as an array of one text block, and cache_control {"type":"ephemeral"} is put on that block,
+    ///    on the last tools[] entry, and on the last content block of the last message (three of the four allowed breakpoints).
     /// </remarks>
     private static JsonObject BuildRequestBody(LlmRequest request, string modelId)
     {
@@ -201,7 +221,12 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
         };
         if (!string.IsNullOrEmpty(systemPrompt))
         {
-            body["system"] = systemPrompt;
+            body["system"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = systemPrompt,
+                ["cache_control"] = EphemeralCacheControl()
+            });
         }
 
         if (request.Tools is { Count: > 0 } tools)
@@ -215,6 +240,11 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
                     ["description"] = tool.Description,
                     ["input_schema"] = ProviderToolCallSupport.ParseSchema(tool)
                 });
+            }
+
+            if (toolArray[^1] is JsonObject lastTool)
+            {
+                lastTool["cache_control"] = EphemeralCacheControl();
             }
 
             body["tools"] = toolArray;
@@ -283,8 +313,50 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
         }
 
         FlushResults();
+        MarkLastMessageForCaching(messages);
         body["messages"] = messages;
         return body;
+    }
+
+    /// <summary>Builds a fresh <c>{"type":"ephemeral"}</c> cache_control node (a JsonNode can have only one parent).</summary>
+    /// <returns>The cache_control object.</returns>
+    private static JsonObject EphemeralCacheControl() => new() { ["type"] = "ephemeral" };
+
+    /// <summary>Puts a cache breakpoint on the last content block of the last message so the whole conversation prefix is cacheable.</summary>
+    /// <param name="messages">The built messages array, modified in place.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Do nothing when there are no messages.
+    /// 2. A string content (non-empty) becomes [{type:"text", text, cache_control}]; an empty string is left alone (empty text blocks cannot be cached).
+    /// 3. An array content gets cache_control on its last block (a tool_result, tool_use or text block may carry it).
+    /// </remarks>
+    private static void MarkLastMessageForCaching(JsonArray messages)
+    {
+        if (messages.Count == 0 || messages[^1] is not JsonObject last)
+        {
+            return;
+        }
+
+        if (last["content"] is JsonArray blocks)
+        {
+            if (blocks.Count > 0 && blocks[^1] is JsonObject lastBlock)
+            {
+                lastBlock["cache_control"] = EphemeralCacheControl();
+            }
+
+            return;
+        }
+
+        var text = last["content"]?.GetValue<string>();
+        if (!string.IsNullOrEmpty(text))
+        {
+            last["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = text,
+                ["cache_control"] = EphemeralCacheControl()
+            });
+        }
     }
 
     /// <summary>The real response envelope shape for POST /v1/messages.</summary>
@@ -304,8 +376,10 @@ public sealed class AnthropicMessagesLlmProviderClient : ILlmProviderClient
         [property: JsonPropertyName("name")] string? Name = null,
         [property: JsonPropertyName("input")] JsonElement? Input = null);
 
-    /// <summary>Anthropic's real token-usage shape.</summary>
+    /// <summary>Anthropic's real token-usage shape. input_tokens EXCLUDES the two optional cache counts.</summary>
     private sealed record AnthropicUsage(
         [property: JsonPropertyName("input_tokens")] int InputTokens,
-        [property: JsonPropertyName("output_tokens")] int OutputTokens);
+        [property: JsonPropertyName("output_tokens")] int OutputTokens,
+        [property: JsonPropertyName("cache_creation_input_tokens")] int? CacheCreationInputTokens = null,
+        [property: JsonPropertyName("cache_read_input_tokens")] int? CacheReadInputTokens = null);
 }

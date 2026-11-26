@@ -104,6 +104,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\TestDatabase.cs" Link="TestSupport\TestDatabase.cs" />
+    <Compile Include="..\Shared\ScratchDatabaseFactAttribute.cs" Link="TestSupport\ScratchDatabaseFactAttribute.cs" />
     <Compile Include="..\Shared\DtfSchemaGate.cs" Link="TestSupport\DtfSchemaGate.cs" />
     <Compile Include="..\Shared\BrokerTestAuth.cs" Link="TestSupport\BrokerTestAuth.cs" />
     <Compile Include="..\Shared\LoopbackServer.cs" Link="TestSupport\LoopbackServer.cs" />

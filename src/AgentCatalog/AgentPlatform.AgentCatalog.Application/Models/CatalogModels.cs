@@ -31,6 +31,7 @@ public sealed record CreateAgentRequest(Guid? ProjectId, string Name, string? De
 /// Null means the platform default, lowered to the tenant maximum when that is lower. Amended 2026-11-12.</param>
 /// <param name="InputSchemaJson">Optional JSON Schema (as opaque JSON text) of the agent's input; null means a schema-less agent that takes { text } (ADR 0002).</param>
 /// <param name="OutputSchemaJson">Optional JSON Schema (as opaque JSON text) of the output envelope's result member; null means { text } (ADR 0002).</param>
+/// <param name="ToolResultWindow">How many of the newest tool results a run of this version keeps in full (0 to 50; 0 keeps all); null means the tenant default, then the platform default of 3 (build-agent-execution-performance).</param>
 public sealed record AgentDraft(
     string SystemInstructions,
     string? ModelAlias,
@@ -40,7 +41,8 @@ public sealed record AgentDraft(
     int? MaxToolCallsPerResponse = null,
     int? MaxToolCallsPerNode = null,
     string? InputSchemaJson = null,
-    string? OutputSchemaJson = null);
+    string? OutputSchemaJson = null,
+    int? ToolResultWindow = null);
 
 /// <summary>One agent in a list.</summary>
 public sealed record AgentSummary(
@@ -68,7 +70,8 @@ public sealed record AgentSummary(
 /// IsArchived is true when the owning agent has been archived; a run refuses to start from an archived agent.
 /// MaxToolCallsPerResponse and MaxToolCallsPerNode are the version's tool-call caps (amended 2026-11-12); on a Published version they are
 /// the publish-time snapshot and never change. InputSchemaJson and OutputSchemaJson (ADR 0002) are the optional contract schemas as opaque JSON text,
-/// null for a schema-less agent; on a Published version they are frozen by a SQL trigger.</remarks>
+/// null for a schema-less agent; on a Published version they are frozen by a SQL trigger. ToolResultWindow (build-agent-execution-performance) is the optional
+/// per-version count of newest tool results kept in full (null = tenant default); frozen on a Published version like the caps.</remarks>
 public sealed record AgentVersionDefinition(
     Guid AgentVersionId,
     Guid AgentId,
@@ -90,7 +93,8 @@ public sealed record AgentVersionDefinition(
     int MaxToolCallsPerResponse = AgentToolCallLimits.DefaultPerResponse,
     int MaxToolCallsPerNode = AgentToolCallLimits.DefaultPerNode,
     string? InputSchemaJson = null,
-    string? OutputSchemaJson = null);
+    string? OutputSchemaJson = null,
+    int? ToolResultWindow = null);
 
 /// <summary>Tool-call caps: how many calls one model response may make, and how many one agent.invoke node may make in total.</summary>
 /// <param name="MaxToolCallsPerResponse">Per model response, 1 to 64.</param>
@@ -109,6 +113,12 @@ public sealed record AgentToolCallLimits(int MaxToolCallsPerResponse, int MaxToo
     /// <summary>The largest per-node cap any version or tenant maximum may hold (matches the database CHECK).</summary>
     public const int AbsolutePerNode = 1000;
 
+    /// <summary>Platform default for how many of the newest tool results an agent run keeps in full (used when neither the version nor the tenant sets one).</summary>
+    public const int DefaultToolResultWindow = 3;
+
+    /// <summary>The largest tool-result window any version or tenant may set (matches the database CHECK); 0 turns windowing off.</summary>
+    public const int AbsoluteToolResultWindow = 50;
+
     /// <summary>The smaller of each cap in two sets; the result keeps per-response not above per-node when both inputs do.</summary>
     /// <param name="other">The set to take the minimum with.</param>
     /// <returns>The element-wise minimum.</returns>
@@ -125,6 +135,7 @@ public sealed record AgentToolCallLimits(int MaxToolCallsPerResponse, int MaxToo
 /// <param name="PlatformDefaultMaxToolCallsPerNode">The configured platform default per node.</param>
 /// <param name="UpdatedAt">When the tenant last changed it (UTC), or null when never.</param>
 /// <param name="UpdatedByUserId">Who last changed it, or null.</param>
+/// <param name="ToolResultWindow">The tenant default tool-result window (0 to 50), or null for the platform default of 3.</param>
 public sealed record AgentToolCallSettings(
     int MaxToolCallsPerResponse,
     int MaxToolCallsPerNode,
@@ -132,7 +143,8 @@ public sealed record AgentToolCallSettings(
     int PlatformDefaultMaxToolCallsPerResponse,
     int PlatformDefaultMaxToolCallsPerNode,
     DateTime? UpdatedAt,
-    Guid? UpdatedByUserId)
+    Guid? UpdatedByUserId,
+    int? ToolResultWindow = null)
 {
     /// <summary>The two maximums as a caps pair.</summary>
     /// <returns>The tenant maximum.</returns>
@@ -143,7 +155,8 @@ public sealed record AgentToolCallSettings(
 /// <param name="Limits">The two maximums.</param>
 /// <param name="UpdatedAt">When it was last changed (UTC).</param>
 /// <param name="UpdatedByUserId">Who changed it, or null.</param>
-public sealed record TenantAgentSettingsRow(AgentToolCallLimits Limits, DateTime UpdatedAt, Guid? UpdatedByUserId);
+/// <param name="ToolResultWindow">The tenant default tool-result window, or null for the platform default.</param>
+public sealed record TenantAgentSettingsRow(AgentToolCallLimits Limits, DateTime UpdatedAt, Guid? UpdatedByUserId, int? ToolResultWindow = null);
 
 /// <summary>One agent with every version. An addition beyond section 21.</summary>
 /// <param name="Agent">The agent summary.</param>

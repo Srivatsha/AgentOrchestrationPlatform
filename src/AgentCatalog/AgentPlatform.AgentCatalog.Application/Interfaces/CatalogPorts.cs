@@ -113,7 +113,7 @@ public interface ITenantAgentSettingsStore
     Task<TenantAgentSettingsRow?> FindAsync(Guid tenantId, CancellationToken cancellationToken);
 
     /// <summary>Inserts or replaces the tenant's row, recording who changed it.</summary>
-    Task UpsertAsync(Guid tenantId, AgentToolCallLimits limits, Guid actorUserId, CancellationToken cancellationToken);
+    Task UpsertAsync(Guid tenantId, AgentToolCallLimits limits, Guid actorUserId, CancellationToken cancellationToken, int? toolResultWindow = null);
 }
 
 /// <summary>Who is calling. Populated once per request by the host, after authentication.</summary>

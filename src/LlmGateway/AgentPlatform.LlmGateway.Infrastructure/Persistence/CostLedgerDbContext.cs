@@ -57,6 +57,8 @@ public sealed class CostLedgerDbContext : DbContext
             entity.Property(record => record.ProjectId);
             entity.Property(record => record.UserId);
             entity.Property(record => record.ProviderKeyRef);
+            entity.Property(record => record.CacheReadTokens).HasDefaultValue(0);
+            entity.Property(record => record.CacheWriteTokens).HasDefaultValue(0);
             entity.HasIndex(record => record.RunId);
             entity.HasIndex(record => new { record.RunId, record.NodeKey });
         });

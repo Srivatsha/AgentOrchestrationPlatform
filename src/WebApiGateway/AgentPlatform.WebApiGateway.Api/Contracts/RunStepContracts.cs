@@ -29,7 +29,9 @@ public sealed record RunStepAttemptHttpResponse(
 /// <param name="CompletionTokens">Completion tokens.</param>
 /// <param name="CostUsd">Estimated cost in US dollars.</param>
 /// <param name="RecordedAt">When the call was recorded, UTC.</param>
-public sealed record RunStepUsageCallHttpResponse(string Provider, string Model, int PromptTokens, int CompletionTokens, decimal CostUsd, DateTime RecordedAt);
+/// <param name="CacheReadTokens">Prompt tokens served from the provider cache (included in <paramref name="PromptTokens"/>).</param>
+/// <param name="CacheWriteTokens">Prompt tokens written to the provider cache (included in <paramref name="PromptTokens"/>).</param>
+public sealed record RunStepUsageCallHttpResponse(string Provider, string Model, int PromptTokens, int CompletionTokens, decimal CostUsd, DateTime RecordedAt, int CacheReadTokens = 0, int CacheWriteTokens = 0);
 
 /// <summary>The LLM calls a step made, with totals.</summary>
 /// <param name="Calls">The calls, oldest first (at most 100).</param>

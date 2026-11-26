@@ -102,7 +102,8 @@ public sealed class PinnedAgentLoader
         }
 
         var settings = scope.ServiceProvider.GetRequiredService<ITenantAgentSettingsService>();
-        var tenantMaximum = (await settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false)).ToLimits();
-        return PinnedAgentLoadResult.Ok(new PinnedAgent(version, definitions.Select(d => new PinnedTool(d)).ToList(), tenantMaximum));
+        var tenantSettings = await settings.GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        return PinnedAgentLoadResult.Ok(new PinnedAgent(
+            version, definitions.Select(d => new PinnedTool(d)).ToList(), tenantSettings.ToLimits(), tenantSettings.ToolResultWindow));
     }
 }

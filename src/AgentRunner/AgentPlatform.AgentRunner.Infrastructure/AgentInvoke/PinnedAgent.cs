@@ -19,8 +19,12 @@ public sealed record PinnedTool(ToolVersionDefinition Definition)
 /// <param name="Version">The Published agent version.</param>
 /// <param name="Tools">The tool versions it pins, all Published, not archived, uniquely named and with provider-safe names.</param>
 /// <param name="TenantMaximum">The tenant's tool-call maximum as read when the pin was loaded; the run is held to the lower of this and the version's own caps.</param>
-public sealed record PinnedAgent(AgentVersionDefinition Version, IReadOnlyList<PinnedTool> Tools, AgentToolCallLimits TenantMaximum)
+/// <param name="TenantToolResultWindow">The tenant default tool-result window as read when the pin was loaded, or null for the platform default.</param>
+public sealed record PinnedAgent(AgentVersionDefinition Version, IReadOnlyList<PinnedTool> Tools, AgentToolCallLimits TenantMaximum, int? TenantToolResultWindow = null)
 {
+    /// <summary>How many of the newest tool results the run keeps in full: the version's own value, else the tenant default, else the platform default of 3 (0 keeps all).</summary>
+    public int EffectiveToolResultWindow => Version.ToolResultWindow ?? TenantToolResultWindow ?? AgentToolCallLimits.DefaultToolResultWindow;
+
     /// <summary>The pinned version's input JSON Schema (opaque JSON text), or null for a schema-less agent that takes { text } (ADR 0002). Frozen at publish.</summary>
     public string? InputSchemaJson => Version.InputSchemaJson;
 

@@ -9,7 +9,9 @@ namespace AgentPlatform.AgentHarness.Application.Models;
 /// </summary>
 /// <param name="PromptTokens">Tokens consumed by the request's prompt.</param>
 /// <param name="CompletionTokens">Tokens consumed by the model's response.</param>
-public sealed record TokenUsage(int PromptTokens, int CompletionTokens)
+/// <param name="CacheReadTokens">Prompt tokens the provider served from its cache (a subset of <paramref name="PromptTokens"/>); 0 when none.</param>
+/// <param name="CacheWriteTokens">Prompt tokens the provider wrote to its cache (a subset of <paramref name="PromptTokens"/>); 0 when none.</param>
+public sealed record TokenUsage(int PromptTokens, int CompletionTokens, int CacheReadTokens = 0, int CacheWriteTokens = 0)
 {
     /// <summary>The total tokens billed for this call.</summary>
     public int TotalTokens => PromptTokens + CompletionTokens;

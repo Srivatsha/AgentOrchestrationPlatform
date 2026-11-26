@@ -14,6 +14,7 @@ namespace AgentPlatform.AgentHarness.Application.Dtos;
 /// <param name="MaxIterations">The agent version's iteration ceiling (LLM calls); replaces the Harness default for this request.</param>
 /// <param name="MaxToolCallsPerResponse">Most tool calls the model may make in one response (every call counts: dispatched, malformed, unknown or refused). agent.invoke passes the pinned version's cap lowered to the tenant maximum; the constant default is only a fallback for other callers; extra calls in that response are refused with a structured <c>tool_limit_exceeded</c> result and never reach the binding.</param>
 /// <param name="MaxToolCallsPerRun">Most tool calls the model may make across the whole node execution (every call counts: dispatched, malformed, unknown or refused) (agent.invoke passes the pinned version's per-node cap lowered to the tenant maximum; the constant default is only a fallback); calls beyond it are refused the same way.</param>
+/// <param name="ToolResultWindow">How many of the newest tool results stay in full in each prompt; older long ones are replaced by a one-line summary (build-agent-execution-performance). 0 keeps all. agent.invoke passes the version value, else the tenant default, else 3.</param>
 /// <param name="ResultSubmission">Agent contracts (ADR 0002): when set, the turn ends ONLY when the model calls the named submit tool with a result that validates; null (every existing caller) keeps the free-text ending.</param>
 public sealed record HarnessAgentOptions(
     IToolBinding ToolBinding,
@@ -21,8 +22,12 @@ public sealed record HarnessAgentOptions(
     int MaxIterations,
     int MaxToolCallsPerResponse = HarnessAgentOptions.DefaultMaxToolCallsPerResponse,
     int MaxToolCallsPerRun = HarnessAgentOptions.DefaultMaxToolCallsPerRun,
-    HarnessResultSubmission? ResultSubmission = null)
+    HarnessResultSubmission? ResultSubmission = null,
+    int ToolResultWindow = HarnessAgentOptions.DefaultToolResultWindow)
 {
+    /// <summary>Platform default for the tool-result window (matches the catalog default).</summary>
+    public const int DefaultToolResultWindow = 3;
+
     /// <summary>Fallback per-response cap for a caller that supplies none; agent.invoke never relies on it (its cap is data on the agent version).</summary>
     public const int DefaultMaxToolCallsPerResponse = 8;
 

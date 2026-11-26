@@ -476,7 +476,8 @@ public sealed class RunsController : ControllerBase
                     ? null
                     : new RunStepUsageHttpResponse(
                         details.Usage.Calls.Select(c => new RunStepUsageCallHttpResponse(
-                            c.Provider, c.Model, c.PromptTokens, c.CompletionTokens, c.CostUsd, c.RecordedAt)).ToList(),
+                            c.Provider, c.Model, c.PromptTokens, c.CompletionTokens, c.CostUsd, c.RecordedAt,
+                            c.CacheReadTokens, c.CacheWriteTokens)).ToList(),
                         details.Usage.CallCount,
                         details.Usage.TotalPromptTokens,
                         details.Usage.TotalCompletionTokens,

@@ -7,6 +7,7 @@
 //     change nothing (the row survives, the old single-column key stays), and once the row is corrected the script applies.
 // The scratch database is dropped at the end; the shared test database is only read from and written inside rows unique to a run.
 
+using AgentPlatform.Tests.Shared;
 using System.Reflection;
 
 using DbUp;
@@ -71,7 +72,7 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
     }
 
     /// <summary>F1: with a mismatching row present the script throws with a count and changes nothing; once corrected it applies.</summary>
-    [Fact]
+    [ScratchDatabaseFact]
     public void F1_GuardThrowsOnMismatchingRow_ThenAppliesAfterCorrection()
     {
         var scratchName = "AgentPlatformMig" + Guid.NewGuid().ToString("N")[..12];
@@ -130,7 +131,7 @@ public sealed class CompositeForeignKeyMigrationTests : IClassFixture<LlmKeysFix
     }
 
     /// <summary>NB-5: a mismatching CostLedger row makes the script THROW with the count and leaves the old single-column ledger key; once corrected it applies.</summary>
-    [Fact]
+    [ScratchDatabaseFact]
     public void F2_MismatchingCostLedgerRow_MakesScriptThrowWithCount_AndKeepsOldKey()
     {
         var scratchName = "AgentPlatformMig" + Guid.NewGuid().ToString("N")[..12];

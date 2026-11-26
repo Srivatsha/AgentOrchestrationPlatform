@@ -236,7 +236,7 @@ public sealed class AgentsController : CatalogControllerBase
                 request.SystemInstructions ?? string.Empty, request.ModelAlias, request.MaxIterations, request.MaxContextTokens,
                 request.ToolVersionIds ?? Array.Empty<Guid>(),
                 request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode,
-                request.InputSchemaJson, request.OutputSchemaJson),
+                request.InputSchemaJson, request.OutputSchemaJson, request.ToolResultWindow),
             cancellationToken).ConfigureAwait(false);
         return Ok(new { agentVersionId });
     });
@@ -274,7 +274,7 @@ public sealed class AgentsController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanManageAgent)]
     public Task<IActionResult> PutSettings([FromBody] AgentSettingsHttpBody request, CancellationToken cancellationToken) => AdminOnlyAsync(async () =>
         Ok(await _settings.SetAsync(
-            _tenant.Current.Value, request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode, CallerUserId(), cancellationToken).ConfigureAwait(false)));
+            _tenant.Current.Value, request.MaxToolCallsPerResponse, request.MaxToolCallsPerNode, CallerUserId(), cancellationToken, request.ToolResultWindow).ConfigureAwait(false)));
 
     /// <summary>Archives an agent (idempotent). Its published versions stay readable by id.</summary>
     /// <param name="agentId">The agent id.</param>

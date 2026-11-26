@@ -39,7 +39,9 @@ public sealed record RunIssueOccurrenceHttpResponse(string NodeId, int Visit, in
 /// <param name="PromptTokens">Prompt tokens.</param>
 /// <param name="CompletionTokens">Completion tokens.</param>
 /// <param name="CostUsd">Cost in US dollars.</param>
-public sealed record RunStepModelHttpResponse(int Calls, long PromptTokens, long CompletionTokens, decimal CostUsd);
+/// <param name="CacheReadTokens">Prompt tokens served from the provider cache (included in <paramref name="PromptTokens"/>).</param>
+/// <param name="CacheWriteTokens">Prompt tokens written to the provider cache (included in <paramref name="PromptTokens"/>).</param>
+public sealed record RunStepModelHttpResponse(int Calls, long PromptTokens, long CompletionTokens, decimal CostUsd, long CacheReadTokens = 0, long CacheWriteTokens = 0);
 
 /// <summary>One agent tool call.</summary>
 /// <param name="Index">0-based recorded index (use it for the payload route).</param>

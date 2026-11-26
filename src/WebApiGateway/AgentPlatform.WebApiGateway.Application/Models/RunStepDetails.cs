@@ -43,7 +43,9 @@ public sealed record ParsedStepHistory(string NodeType, string? InputJson, strin
 /// <param name="CompletionTokens">Completion tokens.</param>
 /// <param name="CostUsd">Estimated cost in US dollars.</param>
 /// <param name="RecordedAt">When the ledger row was written, UTC.</param>
-public sealed record StepUsageCall(string Provider, string Model, int PromptTokens, int CompletionTokens, decimal CostUsd, DateTime RecordedAt);
+/// <param name="CacheReadTokens">Prompt tokens served from the provider cache (a subset of <paramref name="PromptTokens"/>).</param>
+/// <param name="CacheWriteTokens">Prompt tokens written to the provider cache (a subset of <paramref name="PromptTokens"/>).</param>
+public sealed record StepUsageCall(string Provider, string Model, int PromptTokens, int CompletionTokens, decimal CostUsd, DateTime RecordedAt, int CacheReadTokens = 0, int CacheWriteTokens = 0);
 
 /// <summary>What the cost ledger holds for one run step, as the reader returns it.</summary>
 /// <param name="Calls">The calls recorded for the step inside its time window, oldest first, capped by the reader.</param>

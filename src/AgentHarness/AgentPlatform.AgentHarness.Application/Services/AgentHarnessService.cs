@@ -118,7 +118,8 @@ public sealed class AgentHarnessService : IAgentHarness
     ///       fit, invoke IContextCompactor before building the next prompt — never send an
     ///       over-budget prompt. This check runs before every single LLM call, not only once at
     ///       the top of RunTurnAsync.
-    ///    c. Assemble the prompt via IPromptAssembler (stable content first, volatile last).
+    ///    c. Assemble the prompt via IPromptAssembler (stable content first, volatile last). In agent mode the context is first passed
+    ///       through ToolResultWindow.Apply, which replaces tool results older than the newest N with a one-line summary in the prompt only.
     ///    d. Call ILlmClient.CompleteAsync. If the Gateway reports the run's budget now exceeded,
     ///       stop and return LlmBudgetExceeded — the graceful-halt signal the Gateway itself
     ///       produces per §9.
@@ -189,7 +190,10 @@ public sealed class AgentHarnessService : IAgentHarness
                 context = await _contextCompactor.CompactAsync(context, request.Budget).ConfigureAwait(false);
             }
 
-            var assembled = _promptAssembler.Assemble(context, request.SystemInstructions, request.ToolSchemas);
+            // Agent runs only: older long tool results are summarised in the prompt (a pure, deterministic view; the real context and the
+            // recorded tool calls keep the full results). harness.turn (no Agent) is unchanged.
+            var promptContext = agent is null ? context : ToolResultWindow.Apply(context, agent.ToolResultWindow);
+            var assembled = _promptAssembler.Assemble(promptContext, request.SystemInstructions, request.ToolSchemas);
 
             // Agent runs only: the prompt (instructions + tool schemas + context) must fit the agent's own
             // context limit even after compaction; harness.turn keeps its older, context-only check.

@@ -113,6 +113,35 @@ public sealed class EfTenantTokenBudgetGuardRealDbTests : IClassFixture<CostLedg
         Assert.True(reader.IsDBNull(1));
     }
 
+    /// <summary>The cache read and write counts passed to RecordAndEvaluateAsync persist in the new CostLedger columns (migration 0064); a call without them stores 0.</summary>
+    [Fact]
+    public async Task RecordAndEvaluateAsync_WithCacheCounts_PersistsThemOnTheRealLedgerRow_AndDefaultsToZero()
+    {
+        var guard = BuildRealGuard(DateTimeOffset.UtcNow);
+
+        await guard.RecordAndEvaluateAsync(
+            _fixture.NodeKeyTenantId, _fixture.NodeKeyRunId, "anthropic", "claude-sonnet-5-5",
+            promptTokens: 1234, completionTokens: 5, costUsd: 0.001m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None,
+            cacheReadTokens: 1000, cacheWriteTokens: 200);
+        await guard.RecordAndEvaluateAsync(
+            _fixture.NodeKeyTenantId, _fixture.NodeKeyRunId, "anthropic", "claude-sonnet-5-5",
+            promptTokens: 1235, completionTokens: 5, costUsd: 0.001m, runTokenBudgetTokens: null, nodeKey: null, CancellationToken.None);
+
+        await using var connection = new SqlConnection(CostLedgerIntegrationFixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT PromptTokens, CacheReadTokens, CacheWriteTokens FROM observability.CostLedger WHERE RunId = @RunId AND PromptTokens IN (1234, 1235) ORDER BY PromptTokens;";
+        command.Parameters.AddWithValue("@RunId", _fixture.NodeKeyRunId);
+        await using var reader = await command.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1000, reader.GetInt32(1));
+        Assert.Equal(200, reader.GetInt32(2));
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(0, reader.GetInt32(1));
+        Assert.Equal(0, reader.GetInt32(2));
+    }
+
     /// <summary>The tenant daily budget check, proven against the real tenancy.TenantQuotas row this fixture seeded with MaxTokensPerDay = 10.</summary>
     [Fact]
     public async Task RecordAndEvaluateAsync_TinyDailyBudgetTenant_FirstCallOk_SecondCallExceedsRealTenantQuota()

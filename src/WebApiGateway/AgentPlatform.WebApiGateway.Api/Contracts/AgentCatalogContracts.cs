@@ -29,6 +29,7 @@ public sealed record UpdateAgentHttpRequest(string? Name, string? Description);
 /// <param name="MaxToolCallsPerNode">Most tool calls one agent.invoke node may make in total (1 to 1000, at least the per-response cap, at most the tenant maximum); null means the platform default (lowered to the tenant maximum).</param>
 /// <param name="InputSchemaJson">Optional JSON Schema of the agent's input, as JSON text; null means a schema-less agent ({ text }). Passed through opaquely (ADR 0002).</param>
 /// <param name="OutputSchemaJson">Optional JSON Schema of the output envelope's result, as JSON text; null means a schema-less agent ({ text }). Passed through opaquely (ADR 0002).</param>
+/// <param name="ToolResultWindow">Optional: how many of the newest tool results a run keeps in full (0 to 50; 0 keeps all); null means the tenant default, then the platform default of 3.</param>
 public sealed record SaveAgentDraftHttpRequest(
     string? SystemInstructions,
     string? ModelAlias,
@@ -38,12 +39,14 @@ public sealed record SaveAgentDraftHttpRequest(
     int? MaxToolCallsPerResponse = null,
     int? MaxToolCallsPerNode = null,
     string? InputSchemaJson = null,
-    string? OutputSchemaJson = null);
+    string? OutputSchemaJson = null,
+    int? ToolResultWindow = null);
 
 /// <summary>Body of PUT /api/v1/agents/settings: the tenant-wide maximum for agent tool calls.</summary>
 /// <param name="MaxToolCallsPerResponse">The most tool calls any agent version may allow per model response (1 to 64).</param>
 /// <param name="MaxToolCallsPerNode">The most tool calls any agent version may allow per node (1 to 1000, at least the per-response value).</param>
-public sealed record AgentSettingsHttpBody(int MaxToolCallsPerResponse, int MaxToolCallsPerNode);
+/// <param name="ToolResultWindow">Optional tenant default for how many of the newest tool results a run keeps in full (0 to 50; 0 keeps all); null stores the platform default of 3.</param>
+public sealed record AgentSettingsHttpBody(int MaxToolCallsPerResponse, int MaxToolCallsPerNode, int? ToolResultWindow = null);
 
 /// <summary>Body of POST /api/v1/tools.</summary>
 /// <param name="ProjectId">Project the tool belongs to, or null for tenant-wide.</param>

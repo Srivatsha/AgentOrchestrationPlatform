@@ -68,6 +68,8 @@ public interface ITenantTokenBudgetGuard
     /// call has no node (<see cref="Guid.Empty"/> is treated as none).
     /// </param>
     /// <param name="ct">Propagates cancellation of the underlying database calls.</param>
+    /// <param name="cacheReadTokens">Prompt tokens served from the provider cache (already included in <paramref name="promptTokens"/>); counts only.</param>
+    /// <param name="cacheWriteTokens">Prompt tokens written to the provider cache (already included in <paramref name="promptTokens"/>); counts only.</param>
     /// <returns>
     /// <see cref="BudgetStatus.TenantDailyBudgetExceeded"/> or <see cref="BudgetStatus.RunBudgetExceeded"/>
     /// if this call's recording pushed the respective ceiling to or past its limit (tenant checked
@@ -91,5 +93,7 @@ public interface ITenantTokenBudgetGuard
         CancellationToken ct,
         Guid? projectId = null,
         Guid? userId = null,
-        Guid? providerKeyRef = null);
+        Guid? providerKeyRef = null,
+        int cacheReadTokens = 0,
+        int cacheWriteTokens = 0);
 }

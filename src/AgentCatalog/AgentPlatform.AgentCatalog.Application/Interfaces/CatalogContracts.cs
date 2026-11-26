@@ -174,7 +174,8 @@ public interface ITenantAgentSettingsService
     /// <param name="maxToolCallsPerNode">1 to 1000, at least the per-response value.</param>
     /// <param name="actorUserId">The authenticated user making the change.</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="toolResultWindow">Optional tenant default for how many newest tool results a run keeps in full (0 to 50; 0 keeps all); null stores the platform default.</param>
     /// <returns>The stored settings.</returns>
     /// <exception cref="AgentPlatform.AgentCatalog.Domain.Exceptions.AgentCatalogValidationException">When a value is out of range or the order is wrong.</exception>
-    Task<AgentToolCallSettings> SetAsync(Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken);
+    Task<AgentToolCallSettings> SetAsync(Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken, int? toolResultWindow = null);
 }

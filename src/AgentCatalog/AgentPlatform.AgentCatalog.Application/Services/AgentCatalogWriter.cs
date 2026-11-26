@@ -144,7 +144,7 @@ public sealed class AgentCatalogWriter : IAgentCatalogWriter
                 _validation.ValidateAgentDraft(new AgentDraft(
                     version.SystemInstructions, version.ModelAlias, version.MaxIterations, version.MaxContextTokens, version.ToolVersionIds,
                     version.MaxToolCallsPerResponse, version.MaxToolCallsPerNode,
-                    version.InputSchemaJson, version.OutputSchemaJson), tenantMaximum);
+                    version.InputSchemaJson, version.OutputSchemaJson, version.ToolResultWindow), tenantMaximum);
 
                 RequireIntendedToolsPinned(intended, tools);
 

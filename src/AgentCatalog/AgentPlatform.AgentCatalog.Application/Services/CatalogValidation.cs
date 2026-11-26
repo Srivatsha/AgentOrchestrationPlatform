@@ -121,6 +121,10 @@ public sealed class CatalogValidation
         }
 
         ValidateCaps(draft.MaxToolCallsPerResponse, draft.MaxToolCallsPerNode, tenantMaximum, errors);
+        if (draft.ToolResultWindow is < 0 or > AgentToolCallLimits.AbsoluteToolResultWindow)
+        {
+            errors.Add($"ToolResultWindow must be between 0 and {AgentToolCallLimits.AbsoluteToolResultWindow}.");
+        }
 
         var schemaProblems = ContractSchemaProblems(draft);
         if (schemaProblems.Count > 0)
