@@ -19,18 +19,29 @@ The same name can exist once as a tenant default and once per project. They are 
 - **Integer:** a whole number, for example `42`.
 - **Bool:** true or false.
 - **Json:** a valid JSON value, for example `{"a": 1}`. In the list, the value is coloured by kind (names, text, numbers, true or false, null).
-- **Credential:** a pointer made of a **Credential target type** and a **Credential scope name** (for example a target type such as `Salesforce` and a scope such as `read-only`). It never holds a secret: the secret stays in the vault. A **browser tool** names a Credential asset to type a username or password into a page (see [Browser automation](/help/browser-automation#secure-text-a-credential-asset)). The tool can pick Credential assets that are shared or belong to its own project; the model never chooses one.
+- **Credential:** a pointer to a login in the vault. You name it and choose the **Connection** it is for. It never holds a secret: the secret stays in the vault. A **browser tool** names a Credential asset to type a username or password into a page (see [Browser automation](/help/browser-automation#secure-text-a-credential-asset)). The tool can pick Credential assets that are shared or belong to its own project; the model never chooses one.
 
 ## Create an asset
 
 1. Select **New asset**.
 2. Enter a **Name** and choose a **Type**.
-3. For a credential, enter the target type and scope name. For anything else, enter the **Value**.
+3. For a credential, choose the **Connection** it is for. The list shows connections that have a login, by name. A line under it says **Uses the login of** that connection. For anything else, enter the **Value**.
 4. Select **Create asset**. The form checks the value against the type before sending, and tells you what is wrong (for example that an Integer needs a whole number or that Json is invalid).
 
 New asset only creates. If the name already exists in that scope you get a message saying so, and your existing asset is not overwritten. Use **Edit** on the existing row instead.
 
 Created on a project's **Assets** tab (Configure > Projects), an asset belongs to that project. Created on the **Shared** entry at the top of the Projects page, it is a tenant default. Assets no longer have their own item in the left menu, and an old `/assets` link opens the selected project's Assets tab, or **Shared** when no project is chosen.
+
+## The Credential form
+
+A Credential asset asks only two things: a **Name** and the **Connection** it is for.
+
+- **Connection:** pick a connection that has a login (a Browser, SQL Server or Mailbox connection, or any connection with a credential). The platform fills in the target type and scope name from that connection. You do not type them.
+- **Advanced** (closed by default) shows the **Credential target type** and **Credential scope name**. Open it to name a pair yourself, for example one a platform team stored. If you change either one, the **Connection** choice is cleared, because the pair no longer comes from a connection.
+- If no connection has a login yet, the form says so. Add a login while you create a connection (see [Add a connection](/help/add-a-connection#sign-in-logins-by-name)), or open **Advanced**.
+- **Edit** a Credential asset and the form chooses the connection whose login matches, when there is one.
+
+The asset is still a pointer only. The user name and password are never entered or shown here.
 
 ## Secret Text assets
 
@@ -45,7 +56,7 @@ Tick **Secret** on a Text asset when its value should not be seen again after it
 
 ## Edit an asset
 
-Select **Edit** on a row. The name, type and scope are fixed. Only the value, or a credential's pointer, changes. Select **Save changes** to apply it.
+Select **Edit** on a row. The name, type and scope are fixed. Only the value, or a credential's pointer (its connection, or the pair under Advanced), changes. Select **Save changes** to apply it.
 
 ## Delete an asset
 

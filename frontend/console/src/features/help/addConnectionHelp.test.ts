@@ -15,7 +15,7 @@ describe('Add a connection help', () => {
     expect(page?.group).toBe('Configure');
     expect(page?.title).toBe('Add a connection');
     const headings = page?.headings.map((h) => h.text) ?? [];
-    for (const h of ['The five steps', 'One approval', 'Where a credential goes', 'REST API', 'SQL Server', 'Other types']) expect(headings, h).toContain(h);
+    for (const h of ['The five steps', 'Sign-in: logins by name', 'Browser (website)', 'One approval', 'Where a credential goes', 'REST API', 'SQL Server', 'Other types']) expect(headings, h).toContain(h);
   });
 
   it('documents the draft test sentence, the approval rule and tools after approval', () => {

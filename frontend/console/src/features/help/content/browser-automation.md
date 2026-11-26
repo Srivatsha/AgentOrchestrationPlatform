@@ -25,16 +25,14 @@ A browser session is **one private browser per run** (or one per step, if the co
 
 ## Create a Browser connection
 
-First create a **Browser** definition: in **Connectors > Definitions**, choose **New definition** and set **Engine** to **Browser**, then publish it. Then add a connection to it in **Connections**. Its settings include:
+Use the wizard: **Configure > Connections > + Add connection**, then the **Browser (website)** card under **Services**. You do not create a definition first. See [Add a connection](/help/add-a-connection#browser-website).
 
-- the **start URL** (the base URL);
-- **outbound hosts**: deprecated and has **no effect** (an old setting the platform now ignores; you can leave it empty);
-- **session mode**: `perRun` (one browser per run) or `perNode` (one per step);
-- whether **downloads** are accepted;
-- **evidence**: screenshot on failure (on by default), screenshot for every step, and a trace (both off by default);
-- an optional **credential scope** for logins (use the target type `Browser`; the login a step types comes from a **Credential asset**, see below).
+1. **Details:** a **Name**, the **Start URL** (the page the browser opens first; no `?` query part), **Browser per** (**One per run** or **One per step**), the **Evidence** to keep (**Screenshot when a step fails**, on by default; **Screenshot after every step**; **Record a trace**) and **Accept downloads**.
+2. **Sign-in:** pick a **saved login**, **add a login** (the user name and password go to the vault once and are never shown again), or choose **No sign-in** for a public site. See [Sign-in: logins by name](/help/add-a-connection#sign-in-logins-by-name).
+3. **Test:** **Open start page** opens the page once with no login and tells you in words whether it loaded. A warning shows if the page sent the browser to another site: a login is typed only on the start site.
+4. **Review:** **Save draft**, or **Submit for approval**. There is no Discover step and no tool is generated: agents use the connection through the **Web Navigator** template and the browser actions.
 
-Changing the connection follows the usual two-person rule: a second person activates a revision.
+A second person with publish rights approves the connection. Changing a live connection follows the same rule: the change is a new draft that a second person approves.
 
 ## Where a page may go
 

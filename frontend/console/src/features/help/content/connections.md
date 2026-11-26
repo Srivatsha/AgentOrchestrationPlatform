@@ -2,7 +2,9 @@
 
 A **connection** binds a [connector definition](/help/connectors) to a real service: a base URL, the definition's parameters and the **name** of a credential. You find connections in **Configure > Connections** (visible to tenant and project administrators, and to anyone who can approve connections, such as the Approver persona). A user who can approve but not manage connectors sees the list, each connection and its approval panel with **Approve**, and nothing that changes a connection.
 
-**To add a new connection, use [+ Add connection](/help/add-a-connection)**, the wizard for every type. It creates the definition for you and needs only one approval. The list shows each connection's name, type, target, status and tools.
+**To add a new connection, use [+ Add connection](/help/add-a-connection)**, the wizard for every type: REST API, SQL Server, Mailbox and Browser (website). It creates the definition for you and needs only one approval. The list shows each connection's name, type, target, status and tools.
+
+**Logins.** A connection that signs in uses a **login by name**. The wizard's **Sign-in** step lets you pick a saved login or add one (the user name and password go to the vault once and are never shown again). The same login can serve several connections, and each saved login shows **used by N connections**. To name a login for a **Credential asset**, see [Assets](/help/assets).
 
 ## Create from an existing definition (older flow)
 
@@ -22,7 +24,7 @@ An open connection is a page of its own. A **breadcrumb** (*Agent Hub / Connecto
 - **Save draft** stores your changes as a draft version.
 - **Activate version N** makes the draft the Active version. The author of a version cannot activate it: **Another person with publish rights must activate this revision.** A connection made with the wizard is not activated this way: it is **submitted for approval** and approved once, together with its generated definition (see [Add a connection](/help/add-a-connection)).
 - **Discard draft** removes the draft after you confirm.
-- **Continue setup** reopens a wizard-made draft in the wizard at **Discover**; **Withdraw submission** (in the approval panel) takes a pending submission back to a draft. You do not need to withdraw before submitting again: submitting again after Discover replaces your own waiting submission. See [Add a connection](/help/add-a-connection).
+- **Continue setup** reopens a wizard-made draft in the wizard at **Discover** (at **Review** for a Browser connection); **Withdraw submission** (in the approval panel) takes a pending submission back to a draft. You do not need to withdraw before submitting again: submitting again after Discover replaces your own waiting submission. See [Add a connection](/help/add-a-connection).
 - **Archive connection** asks you to confirm. Tools that use an archived connection stop running.
 
 If a connection has no Active version, the status line says *Not active yet*, and no tool can run against it.
@@ -37,6 +39,7 @@ If a connection has no Active version, the status line says *Not active yet*, an
 - **Name not found**, **cannot connect**, **secure connection failed**, **timeout**: the network or the server is the problem.
 - **Error status**: the server is reachable but answered with an error. For an **Active** revision a 401 or 403 means the server rejected the credential: check the credential scope and that the secret in the vault is current. A Draft is tested with its credential only **after it has been submitted for approval**, and only at its own server; an Active revision is tested with it at its approved server. Otherwise it is tested without it (a 401 or 403 is then expected) and the page says: **The credential orders-read was not sent: it goes only to the server of a connection a second person approved. Submit this revision for approval to test with the login, or, if it is already approved for a different server, get this revision approved first or test without the login.** See [Add a connection](/help/add-a-connection#testing-with-the-credential).
 - **Redirect**: redirects are not followed; use the final address.
+- **Browser connections** are tested by opening the start page once, with no login. The result says how long it took and the status, or the reason and the fix (the page did not load, the address is refused by a fixed protection, the browsers are busy, or browsers are not turned on). A warning appears when the start page sent the browser to another site, because a login is typed only on the start site.
 - **Expired**: no test runner finished in time. This is not a failure of your connection; try again.
 
 A **cannot connect** result can also mean a credential problem on the test runner; an Admin can see the reason in the audit.

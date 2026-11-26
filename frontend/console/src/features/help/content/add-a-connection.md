@@ -1,16 +1,34 @@
 # Add a connection
 
-A **connection** is how the platform reaches a service it reads from: an API, a database or a file store. You add every kind the same way, with one wizard: **Configure > Connections > + Add connection**. You need permission to manage connectors to start it. You never create a connector definition first: the wizard writes one for you behind the scenes from what you choose, and shows it only under the connection's **Advanced** tab, for developers.
+A **connection** is how the platform reaches a service it reads from: an API, a database, a mailbox or a website. You add every kind the same way, with one wizard: **Configure > Connections > + Add connection**. You need permission to manage connectors to start it. You never create a connector definition first: the wizard writes one for you behind the scenes from what you choose, and shows it only under the connection's **Advanced** tab, for developers.
 
 A connection only **reads**. It can never change anything in the service it connects to. The one exception is a **mailbox**: an email intake marks each message it has handled (see [Mailbox (email)](#mailbox-email)).
 
 ## The five steps
 
+A REST API has five steps. **SQL Server** and **Mailbox** add a **Sign-in** step after Details (six steps). **Browser** adds Sign-in too but has no Discover step: Type, Details, Sign-in, Test and Review (five steps).
+
 1. **Type.** Pick what you are connecting to. The cards are grouped as **Databases**, **Files and storage** and **Services**. A type that is not enabled yet shows **Coming soon** and cannot be chosen. Once you have saved a draft the type is fixed; to use another type, start a new connection.
-2. **Details.** A short form for that type: a name, the address, and a **credential picked by name**. The secret itself stays in the vault and is never typed or shown here. Leaving this step saves a **draft** of the connection, which the next steps need.
-3. **Test.** The platform's test runner sends one read-only request (or checks that the address is reachable) and tells you in plain words what happened: the status, the time, and a short **redacted preview** of the answer. The preview shows the shape of the answer, never the values. If you picked a credential, **Run test** first submits the draft for you, in the same click: see [Testing with the credential](#testing-with-the-credential). Testing is optional and you can skip it. Tests are rate limited (10 per 10 minutes for you, 20 per hour for a connection); if you hit the limit, wait a while.
-4. **Discover.** Choose what the connection can read, with tick boxes. See the section for your type below.
-5. **Review.** A summary of what will be saved. **Save draft** keeps your work for later. **Submit for approval** sends it to a second person.
+2. **Details.** A short form for that type: a name, the address, and, for a REST API, a **credential picked by name**. The secret itself stays in the vault and is never typed or shown here. For Browser, SQL Server and Mailbox the login is chosen in the next step, **Sign-in**. Leaving the last of these steps saves a **draft** of the connection, which the Test step needs.
+3. **Sign-in** (Browser, SQL Server and Mailbox only). See [Sign-in: logins by name](#sign-in-logins-by-name).
+4. **Test.** The platform's test runner sends one read-only request (or checks that the address is reachable) and tells you in plain words what happened: the status, the time, and a short **redacted preview** of the answer. The preview shows the shape of the answer, never the values. If you picked a credential, **Run test** first submits the draft for you, in the same click: see [Testing with the credential](#testing-with-the-credential). Testing is optional and you can skip it. Tests are rate limited (10 per 10 minutes for you, 20 per hour for a connection); if you hit the limit, wait a while.
+5. **Discover.** Choose what the connection can read, with tick boxes. See the section for your type below. Browser has no Discover step.
+6. **Review.** A summary of what will be saved. **Save draft** keeps your work for later. **Submit for approval** sends it to a second person.
+
+## Sign-in: logins by name
+
+A login is a user name and password kept in the platform's **vault**. You pick it **by name**. You never type a scope name or a target type: the platform works those out. The step has up to three choices:
+
+- **Use a saved login.** Pick one from the list. Each shows **used by N connections**, so you can see what else uses it. **Replace login** (shown beside a chosen login, when the platform allows it) swaps the stored user name and password for everything that uses it.
+- **Add a login.** Give it a name (it starts as the connection name followed by the word login), a **Username** and a **Password**, then choose **Save login**. They go straight to the vault. **They are never shown again, not even to you**, and the page clears them as soon as they are sent. A line then says *Login Demo Portal login saved to the vault. It is never shown again.*, and the new login is chosen for you.
+- **No sign-in** (Browser only). Use it when the start page is public.
+
+SQL Server and Mailbox need a login, so they have no **No sign-in** choice.
+
+- **Add a login is greyed out** when the platform's vault does not take logins from the Console yet. The step says so. Ask your platform team to store the login, then pick it from **Use a saved login**. A Microsoft 365 mailbox can use saved logins only.
+- You need permission to manage connections and assets to add a login. If you lack it, the step says so.
+- **Advanced** (closed by default) shows the credential target type and scope name the platform chose, read only.
+- Adding a login approves nothing. The login is sent only to the site of the connection a second person approves.
 
 ## One approval
 
@@ -24,7 +42,7 @@ One approval covers the connection **and** its generated definition. A second pe
 
 ## Continue a draft
 
-A draft connection can be reopened where you left off. On its page, choose **Continue setup** (top right): the wizard opens at **Discover** with the name, credential and details you saved. A SQL Server draft also offers **Discover tables and views** on its **Readable items** tab, and **Cancel** takes you back to the connection. A SQL Server connection with no table or view chosen cannot be **approved**: it says **Choose at least one table or view in Discover** and a button goes there. Clicking **Run test** or a Discover button submits it early for you, which lets you test and discover with the login; the approver sees it as **Waiting for Discover** with **Approve** unavailable, until you choose tables and submit again.
+A draft connection can be reopened where you left off. On its page, choose **Continue setup** (top right): the wizard opens at **Discover** (at **Review** for a Browser connection, which has no Discover) with the name, login and details you saved. A SQL Server draft also offers **Discover tables and views** on its **Readable items** tab, and **Cancel** takes you back to the connection. A SQL Server connection with no table or view chosen cannot be **approved**: it says **Choose at least one table or view in Discover** and a button goes there. Clicking **Run test** or a Discover button submits it early for you, which lets you test and discover with the login; the approver sees it as **Waiting for Discover** with **Approve** unavailable, until you choose tables and submit again.
 
 ## Tools come after approval
 
@@ -65,7 +83,7 @@ Use this for any web API that answers JSON.
 The **SQL Server** card is available once your platform's test runner offers the SQL Server engine; until then it shows **Coming soon**. It reads tables and views through tools an owner approves. See [Connect a database](/help/connect-a-database) for what the engine allows.
 
 **Before you start**
-- Ask for a **read-only login** for the database and have an Admin store it in the vault. In the wizard you pick it **by name** under **Database login**; its user name and password are never typed or shown in the Console.
+- Ask for a **read-only login** for the database. In the wizard you pick it **by name** in the **Sign-in** step, or add it there; its user name and password are never typed or shown in the Console.
 - There is no server list to ask for: the login goes only to the server you enter here, once a second person approves the connection (see [Where a credential goes](#where-a-credential-goes)).
 
 **Details**
@@ -75,11 +93,11 @@ The **SQL Server** card is available once your platform's test runner offers the
 - **Trust the server certificate** is for **Development only**: it skips certificate checks. Leave it off anywhere else.
 - **Read intent** (on by default) asks for a read-only replica where the server offers one.
 - **Query cost limit:** **Default** refuses queries the server estimates as very expensive. **Custom** lets you enter your own limit from 1 to 10,000 (the limit box appears only then). **Off** removes the limit. Custom and Off are part of what the approver sees, so a second person confirms them.
-- **Database login:** the vault login, picked by name.
+- The login is chosen in the **Sign-in** step, not here.
 
 Leaving Details saves a **draft**. The draft cannot be **approved** yet: it has no tables chosen. To try the login first, just use **Run test** on the Test step (below).
 
-**Run test submits the draft.** The login is sent only to the server of a submitted revision. So with a login picked, **Run test** (and **Discover tables and views**) first submits the draft early, with no tables chosen yet, then runs with the vault login against that server, all in one click. A short line above the button says so, naming the login. The approver sees the draft as **Waiting for Discover** until you choose tables and submit from **Review**. If that early submit fails, its error is shown and no test runs. On a developer machine, for example a database at `localhost\SRI` port 1433, Details, Save and continue, **Run test**, then **Next** to Discover works with no other setup (loopback is allowed in Development only). If a test says the login was not sent, read the sentence: the draft is not submitted yet, or the login is already approved for a different server (submit for approval, or use a login approved for this server), or, when the login is approved for this server, the cause is something else (the login itself or the vault; an Admin can see the reason in the audit).
+**Run test submits the draft.** The login is sent only to the server of a submitted revision. So with a login picked, **Run test** (and **Discover tables and views**) first submits the draft early, with no tables chosen yet, then runs with the vault login against that server, all in one click. A short line above the button says so, naming the login. The approver sees the draft as **Waiting for Discover** until you choose tables and submit from **Review**. If that early submit fails, its error is shown and no test runs. On a developer machine, for example a database at `localhost\SRI` port 1433, Details, Sign-in, **Run test**, then **Next** to Discover works with no other setup (loopback is allowed in Development only). If a test says the login was not sent, read the sentence: the draft is not submitted yet, or the login is already approved for a different server (submit for approval, or use a login approved for this server), or, when the login is approved for this server, the cause is something else (the login itself or the vault; an Admin can see the reason in the audit).
 
 **Test.** The test runner connects once from the execution zone with the vault login and tells you in plain words what happened (the server could not be found, the login was refused, the database name does not match, and so on). It also checks the login's rights and **warns when it can do more than read**, for example: *This login can write data. Use a read-only login.* It can also warn that the login can change the database structure, run stored procedures, is a server administrator, or can reach other databases. Fix the login, then test again. Testing is optional; it is rate limited like other tests.
 
@@ -93,11 +111,21 @@ Leaving Details saves a **draft**. The draft cannot be **approved** yet: it has 
 
 The **Mailbox (email)** card is available once your platform's test runner offers the mailbox engine; until then it shows **Coming soon**. A mailbox connection lets an **email intake** read one folder of an inbox and start a queue item or a workflow run from each message. See [Start a workflow from an email inbox](/help/start-a-workflow-from-an-email-inbox). Unlike the other types, an intake does more than read: after it stores a message it **marks it on the server** (a keyword, or a move to a folder) so the message is handled once.
 
-- **Details:** a name, the **IMAP server**, the **port** (993 by default), the **security** (**implicit TLS** or **STARTTLS**; there is no plain option) and the **mailbox login**, picked by name (target type **Mailbox**). The user name and password stay in the vault and are never typed or shown. **Microsoft 365 is not available yet.**
+- **Details:** a name, the **IMAP server**, the **port** (993 by default), the **security** (**implicit TLS** or **STARTTLS**; there is no plain option) and, in the **Sign-in** step, the **mailbox login**, picked by name. The user name and password stay in the vault and are never typed or shown. **Microsoft 365 is not available yet.**
 - **Where the login goes:** like any login, it is sent only to the mail server of an approved revision. On the Test step, **Run test** submits the draft first and then signs in with the vault login.
 - **Test:** signs in and opens the inbox without reading a message, and says whether the server accepts custom keywords and MOVE.
 - **Discover:** **List folders** shows the folder names (at most 200). Nothing is ticked here; you choose the folder when you create an intake.
 - **Review and approval:** a second person must approve the connection, as for every type. After that, its **Email intake** tab creates and runs intakes. A mailbox has no tools, so it has no Readable items or Tools tab.
+
+## Browser (website)
+
+The **Browser (website)** card, under **Services**, lets agents use a website through a browser the platform runs on its Runner. It is available once the platform team has switched the browser engine on; until then it shows **Coming soon**. See [Browser automation](/help/browser-automation).
+
+- **Details:** a **Name**, a **Description**, the **Start URL** (the page the browser opens first; it cannot have a `?` query string), **Browser per** (**One per run** or **One per step**), the **Evidence** to keep (**Screenshot when a step fails**, which is on by default, **Screenshot after every step**, **Record a trace**) and **Accept downloads**.
+- **Sign-in:** a saved login, a new login, or **No sign-in**. The login is typed only on the start site.
+- **Test:** **Open start page** opens the start page once in a fresh browser, with **no login**, and tells you in words what happened: how long it took and the status, or the reason and what to do. Nothing is stored from the page. If the start page sent the browser to another site, a warning says *A login is typed only on the start site*. The platform always refuses some addresses (cloud metadata, link-local, the platform's own servers, and this machine's own address outside Development).
+- **No Discover, no tools.** Agents use the connection through the **Web Navigator** template and the browser actions. Review says so.
+- **Approval:** a second person with publish rights approves the connection and sees the start page, how the browser is shared, the evidence and downloads, and the login with the site it goes to.
 
 ## Other types
 
