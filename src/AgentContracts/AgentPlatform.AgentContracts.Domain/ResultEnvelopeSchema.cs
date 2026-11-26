@@ -20,6 +20,7 @@ public static class ResultEnvelopeSchema
     /// <summary>The key under which an agent's output schema is nested when it uses references.</summary>
     private const string ResultDefinitionKey = "agentResult";
 
+    // Stopgap: this text moves to versioned platform data in the parked build-agent-instruction-layers chunk (owner, 2026-11-26).
     /// <summary>The description the model sees for the submit_result tool.</summary>
     public const string ToolDescription =
         "Submit your final answer. Call this exactly once, when you are done; it ends your turn. Put the answer in 'result' exactly in the shape its schema requires, "
