@@ -1942,13 +1942,13 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-26T14:33:13.339Z",
-    "rosterLastUpdated": "2026-11-26T07:32:48.920Z",
+    "snapshotAt": "2026-11-26T20:46:14.189Z",
+    "rosterLastUpdated": "2026-11-26T20:09:16.561Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 102 chunk .claude/skills/build-*/SKILL.md files"
+      "all 103 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -4488,7 +4488,7 @@
       "chunk": "build-browser-connection-wizard",
       "status": "Completed",
       "presence": "Offline",
-      "startedAt": "2026-11-26T04:52:31.000Z"
+      "startedAt": "2026-11-26T19:32:50.022Z"
     },
     {
       "name": "Backend Dev (connections)",
@@ -4496,7 +4496,7 @@
       "chunk": "build-browser-connection-wizard",
       "status": "Completed",
       "presence": "Offline",
-      "startedAt": "2026-11-26T04:52:31.000Z"
+      "startedAt": "2026-11-26T19:32:50.022Z"
     },
     {
       "name": "UI Dev (connections)",
@@ -6639,7 +6639,7 @@
       "preStart": "Approved",
       "postCompletion": "Approved",
       "revisionCycles": 1,
-      "notes": "**Post-Completion: Approved after revision 1, Frontend Architect (paging), 2026-11-18** (branch feat/pagination, head b4391565, not merged). Paging now in the data query for approvals, users, assets, members, agents, tools; grids request one server page; Pager on Models routes, persona cards, archived projects. Builder-reported: Console 1480, Gateway 1017, Approvals 91, AgentRunner 517, build OK; I re-ran paging HTTP tests (7) and ui vitest (47) green. Limits: Add-member picker excludes only current page; unpaged list methods remain for Studio pickers; approvals `limit` ignored; added assets `sharedOnly` filter. **Needs Revision (coordinator, 2026-11-18, the one allowed cycle): paging must be in the data query and grids must request one server page; Models routes, persona holders, archived projects get the Pager. Earlier verdict withdrawn:** ~~Post-Completion: Approved, Frontend Architect (paging), 2026-11-18~~ (branch feat/pagination, head 128de327, not merged; lean mode, no QA or Security). Verified: Pager and PagingHttpTests re-run green (7 and 7); builder reports Console 1466, Gateway 1015, Approvals 88, AgentRunner 517 pass, build passes; no Console.Write, no trailer, no migration. **Follow-ups for the owner (accepted, not blocking):** (1) grids still load whole lists via fetchAllPages and page client-side; server envelope is applied in the controller after the service call, so no load saving yet; (2) Models routes list, persona holders and archived projects not paged; (3) resolved approvals total capped at 200. **Pre-Start: Approved, Frontend Architect (paging), 2026-11-18:** dependencies build-workflow-names-per-project and build-connector-framework are Post-Completion Approved and merged (master a698385e). No scope collision with build-run-tool-step (Studio palette, node editor, Runner, promotion). Builder: UI Dev (paging). Added 2026-11-18 (owner): one shared Pager; server-side paging for approvals, users, assets, project members, agents and tools; client-side for small fixed lists. Lean mode: Architect reviews, one builder, at most one revision cycle. After workflow names and the connector framework merge. Security: none.",
+      "notes": "**MERGED 2026-11-26 as 79c5314e (owner approval after side-port testing; full suites at merge: AgentRunner 997/998 with the one failure an expected-outcome update for revision 2, fixed; WebApiGateway Required-endpoint sweep updated to name the credential-login routes as proven by CredentialLoginsHttpTests; AgentCatalog and CredentialBroker load flakes passed alone; all other suites and Console 2414/2414 passed; databases unchanged).** Post-Completion: Approved after revision 1, Frontend Architect (paging), 2026-11-18** (branch feat/pagination, head b4391565, not merged). Paging now in the data query for approvals, users, assets, members, agents, tools; grids request one server page; Pager on Models routes, persona cards, archived projects. Builder-reported: Console 1480, Gateway 1017, Approvals 91, AgentRunner 517, build OK; I re-ran paging HTTP tests (7) and ui vitest (47) green. Limits: Add-member picker excludes only current page; unpaged list methods remain for Studio pickers; approvals `limit` ignored; added assets `sharedOnly` filter. **Needs Revision (coordinator, 2026-11-18, the one allowed cycle): paging must be in the data query and grids must request one server page; Models routes, persona holders, archived projects get the Pager. Earlier verdict withdrawn:** ~~Post-Completion: Approved, Frontend Architect (paging), 2026-11-18~~ (branch feat/pagination, head 128de327, not merged; lean mode, no QA or Security). Verified: Pager and PagingHttpTests re-run green (7 and 7); builder reports Console 1466, Gateway 1015, Approvals 88, AgentRunner 517 pass, build passes; no Console.Write, no trailer, no migration. **Follow-ups for the owner (accepted, not blocking):** (1) grids still load whole lists via fetchAllPages and page client-side; server envelope is applied in the controller after the service call, so no load saving yet; (2) Models routes list, persona holders and archived projects not paged; (3) resolved approvals total capped at 200. **Pre-Start: Approved, Frontend Architect (paging), 2026-11-18:** dependencies build-workflow-names-per-project and build-connector-framework are Post-Completion Approved and merged (master a698385e). No scope collision with build-run-tool-step (Studio palette, node editor, Runner, promotion). Builder: UI Dev (paging). Added 2026-11-18 (owner): one shared Pager; server-side paging for approvals, users, assets, project members, agents and tools; client-side for small fixed lists. Lean mode: Architect reviews, one builder, at most one revision cycle. After workflow names and the connector framework merge. Security: none.",
       "assignedAgent": null,
       "deliverables": [],
       "definitionOfDone": [
@@ -7418,22 +7418,32 @@
     {
       "id": "build-browser-connection-wizard",
       "tier": "10",
-      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
-      "dependsOn": "See ledger notes",
-      "blocks": "See ledger notes",
+      "description": "Tier 10 (owner, 2026-11-25), \"Connections without plumbing\". Browser becomes a type in the Add connection wizard (start URL, session mode, evidence; Test opens the start page once; one approval; definition generated behind the scenes; no auth type asked). Logins by name for Browser, SQL Server and Mailbox: a Sign-in step offers \"Use a saved login\" (Credential assets by name) or \"Add a login\" (username and password sent once to the vault, never shown again; scope and target type derived by the platform). The Credential asset form asks only a name and the connection it is for.",
+      "dependsOn": "",
+      "blocks": "",
       "precondition": null,
       "preStart": "Approved (2026-11-25, Frontend Architect (connections))",
-      "postCompletion": "Approved (2026-11-26, not merged)",
-      "revisionCycles": 1,
-      "notes": "**Post-Completion: Approved after revision cycle 1, Frontend Architect (connections), 2026-11-26. Branch feat/connections-plumbing (C:/wt/conn), head 6b8f81bb, NOT MERGED; migrations 0065_Security_TenantCredentialScopes, 0066_Connectors_BrowserOpenTest, 0067_Security_TenantCredentialScopeReplaced applied to OwnerTest only (renumber at merge if master moves).** Security Engineer (connections): Needs Revision on 118a5b9c (SE-L01 blocking: one person could replace the login of an Active connection; SE-L02..L07), all closed in 664e9f3c/6b8f81bb, re-review Approved; accepted non-blocking follow-ups: malformed bodies outside the refusal budget, Active-count race on replace, HoldsAsync doc comment, marker wording and active-revision display. QA Engineer (connections): Approved; non-blocking QA-C01 cross-process lock test, QA-C02 run StartPageProbeLiveTests where Chromium launches, QA-C03 Console test for Mailbox Microsoft 365 saved logins only. Owner follow-ups: pending second-person login replace (threat note R5); production vault writers (HashiCorp KV, Azure Key Vault, Conjur) with tenant-segment assertion. Architect checks: every changed non-test .cs file has a header, no Console.Write/AddConsole, no csproj changes, docs and threat note present. Builders ran touched suites only; coordinator to run full suites at merge (full AgentRunner mandatory). Known: PlatformApi BackgroundServiceLeaseHostTests timing test flaky (unrelated); WebApiGateway PlatformAuditApprovalsHttpTests flaked once under load. Earlier: pre-start Approved 2026-11-25 (brief 454b37c4); revision cycle 1 opened 2026-11-26 after the security review.",
+      "postCompletion": "Approved (merged 2026-11-26)",
+      "revisionCycles": 2,
+      "notes": "**Post-Completion: Approved after revision cycle 2 (2026-11-26), head ef1c4d6d, NOT MERGED; migration 0068_Connectors_BrowserLowMemoryCode added (OwnerTest only).** BROWSER_LOW_MEMORY distinct from BROWSER_BUSY; browser platform faults (LOW_MEMORY, LAUNCH_FAILED, ENGINE_NOT_AVAILABLE, AUDIT_FAILED, SESSION_LOST under a live session) fail the agent node Transient and retryable, never handed to the model; registry-miss SESSION_LOST and page errors still go to the model; needs_review unchanged. submit_result ToolDescription reworded (failed vs needs_review) with a stopgap comment; no preamble added (owner); template copies removed. QA Engineer: QA-R01 blocking (end-to-end test) closed in 79da8b3f, verified by the Architect (AgentRunner ToolPlatformFault 8/8); QA-R02..R05 closed. Owner decision open: a failed node ends the run Completed with Succeeded=false, not Failed (platform rule, RunStatusRecordingDtfTests). **Revision cycle 2 opened 2026-11-26 (owner request after run b44ffd9a on OwnerTest; last cycle allowed):** a browser launch refused for the memory floor was reported as BROWSER_BUSY and the model submitted needs_review, so the run ended Completed. Fix: distinct BROWSER_LOW_MEMORY (Infrastructure); platform failures to get a browser (low memory, launch failure, engine crash, session lost) fail the agent node deterministically and retryably instead of going back to the model; needs_review semantics unchanged (owner); six starter templates told to submit failed when the task could not be done. QA Engineer review required; Security not needed (no credential change). **Post-Completion: Approved after revision cycle 1, Frontend Architect (connections), 2026-11-26. Branch feat/connections-plumbing (C:/wt/conn), head 6b8f81bb, NOT MERGED; migrations 0065_Security_TenantCredentialScopes, 0066_Connectors_BrowserOpenTest, 0067_Security_TenantCredentialScopeReplaced applied to OwnerTest only (renumber at merge if master moves).** Security Engineer (connections): Needs Revision on 118a5b9c (SE-L01 blocking: one person could replace the login of an Active connection; SE-L02..L07), all closed in 664e9f3c/6b8f81bb, re-review Approved; accepted non-blocking follow-ups: malformed bodies outside the refusal budget, Active-count race on replace, HoldsAsync doc comment, marker wording and active-revision display. QA Engineer (connections): Approved; non-blocking QA-C01 cross-process lock test, QA-C02 run StartPageProbeLiveTests where Chromium launches, QA-C03 Console test for Mailbox Microsoft 365 saved logins only. Owner follow-ups: pending second-person login replace (threat note R5); production vault writers (HashiCorp KV, Azure Key Vault, Conjur) with tenant-segment assertion. Architect checks: every changed non-test .cs file has a header, no Console.Write/AddConsole, no csproj changes, docs and threat note present. Builders ran touched suites only; coordinator to run full suites at merge (full AgentRunner mandatory). Known: PlatformApi BackgroundServiceLeaseHostTests timing test flaky (unrelated); WebApiGateway PlatformAuditApprovalsHttpTests flaked once under load. Earlier: pre-start Approved 2026-11-25 (brief 454b37c4); revision cycle 1 opened 2026-11-26 after the security review.",
       "assignedAgent": null,
-      "deliverables": [
-        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
-      ],
+      "deliverables": [],
       "definitionOfDone": [
-        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+        "Backend tests: the Browser card is coming soon until the engine is registered; a Browser save creates the owned definition, version and revision in one transaction with the right parameters and no `outboundHosts`; approval by a second person activates it without Discover, and the author is refused; `browserOpen` is refused for non-Browser connections; the Runner probe completes OK, blocked (fixed protection) and unavailable rows, closes the browser and stores no text (a fake engine, plus one live test over the local test site when Chromium is present); scope derivation and collision suffixes; target type mapping and REST refused; the client cannot choose the scope or target; `connectors.manage` required (the 403 audited), service principal refused, another tenant's asset or scope 404; no value in any response, log, audit row or exception (including the harvested-parameter case); the required audit fails closed (no audit, no write); rate limits; `LOGIN_STORE_NOT_CONFIGURED`; the Development store refused outside Development, atomic writes, and the Broker reading a newly written login without restart; a scope allowed through the tenant row for save, approval, picker and promotion, never through another tenant's row.",
+        "**Real implementations, not only fakes:** the real `SqlCredentialScopeCatalog`, `SqlConnectionStore.IsScopeAllowedAsync`, `PromotionReadiness` and Development file store are each exercised by an integration test; a Web Navigator template Use over a wizard-made Browser connection and its auto-created Credential asset passes the secure-text asset check.",
+        "Console tests: the Sign-in choices, the saved-login list, an add-login success that clears the password and selects the login, `canAdd` false, Browser steps without Discover, the Browser test result and the `sameOrigin` warning, and the Credential asset form with Connection and Advanced.",
+        "Suites the builders run: the ones they touch (AgentCatalog, CredentialHosts, Secrets, CredentialBroker, WebApiGateway, the AgentRunner connection-test classes, BrowserEngine probe tests, Console vitest and `npm run build`). The coordinator runs the full suites at merge; the full AgentRunner suite is mandatory, since this touches the Broker's secret source and promotion.",
+        "Docs: `docs/platform-status.md` (Connections, Credential Broker, Assets, Browser engine), `docs/implementation-log.md` (marked not yet merged), `docs/secrets.md`, `docs/audit.md`, `docs/local-development.md` (dev logins are now also written from the Console), the threat note and the help pages. File headers and method doc comments with Steps."
       ],
-      "doNot": []
+      "doNot": [
+        "Do not generate per-portal tools or add Discover for Browser (decision B).",
+        "Do not add an allow-list, a host list or a setting that weakens the fixed protections.",
+        "Do not store, return, log or audit a username or password; do not put a secret in the platform database; do not read a secret back anywhere in the Platform API.",
+        "Do not write vault SDK or vault HTTP code outside `src/Secrets/*Adapters*`; do not build production vault writers here.",
+        "Do not let a client choose the scope name, the target type or the tenant of a login.",
+        "Do not change the binding rule, the approval rule or the Broker's lease rules.",
+        "Do not add a third-party library or UI library."
+      ]
     },
     {
       "id": "build-notifications",

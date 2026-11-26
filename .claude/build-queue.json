@@ -95,7 +95,7 @@
     },
     {
       "step": 10,
-      "label": "Connections without plumbing: Browser in the wizard, and logins by name",
+      "label": "MERGED 2026-11-26 (79c5314e): Connections without plumbing: Browser in the wizard, and logins by name",
       "chunks": [
         "(new) build-browser-connection-wizard"
       ],

@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-25T23:55:13.452Z",
+  "lastUpdated": "2026-11-26T20:09:16.561Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -3197,6 +3197,49 @@
       "presence": "Offline",
       "status": "Completed",
       "completedAt": "2026-11-26T02:45:48.281Z"
+    },
+    {
+      "name": "Frontend Architect (connections)",
+      "type": "architect",
+      "chunk": "build-browser-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-26T19:32:50.022Z",
+      "completedAt": "2026-11-26T07:32:48.000Z"
+    },
+    {
+      "name": "Backend Dev (connections)",
+      "type": "middleware-api-agent",
+      "chunk": "build-browser-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-26T19:32:50.022Z",
+      "completedAt": "2026-11-26T07:32:48.000Z"
+    },
+    {
+      "name": "UI Dev (connections)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-browser-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-26T06:13:56.000Z",
+      "completedAt": "2026-11-26T07:32:48.000Z"
+    },
+    {
+      "name": "Security Engineer (connections)",
+      "type": "security-agent",
+      "chunk": "build-browser-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "completedAt": "2026-11-26T07:32:48.000Z"
+    },
+    {
+      "name": "QA Engineer (connections)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-connection-wizard",
+      "presence": "Offline",
+      "status": "Completed",
+      "completedAt": "2026-11-26T07:32:48.000Z"
     }
   ]
 }
