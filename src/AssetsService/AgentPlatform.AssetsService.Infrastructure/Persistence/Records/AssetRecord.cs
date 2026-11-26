@@ -56,6 +56,9 @@ public sealed class AssetRecord : IHasTenant
     /// <summary>Populated together with <see cref="CredentialTargetType"/> iff <c>AssetTypeId</c> is <c>Credential</c>. Never a secret value.</summary>
     public string? CredentialScopeName { get; set; }
 
+    /// <summary>The kind of a Credential asset (build-project-connections D5): UsernamePassword, Microsoft365App, ApiCredential, or null (not stated); always null for other types (a CHECK constraint says so). Never a secret.</summary>
+    public string? CredentialKind { get; set; }
+
     /// <summary>True for a secret Text asset (build-asset-secrets): write-only, never selected into a read model.</summary>
     public bool IsSecret { get; set; }
 

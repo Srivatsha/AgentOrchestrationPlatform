@@ -156,6 +156,8 @@ builder.Services.AddCredentialLogins(
         ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."));
 AgentPlatform.PlatformApi.CredentialLoginHost.AddCredentialLoginsHost(builder.Services, builder.Configuration, builder.Environment);
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.CredentialLoginAuditEventTypes>();
+// build-project-connections D8: the six link event types (requested, change-requested, approved, rejected, withdrawn, removed), each REQUIRED.
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.ProjectLinkAuditEventTypes>();
 
 // build-platform-audit: the event types of every audited route family (Gateway controllers, Registry and Approvals minimal APIs, the audit export).
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.GatewayAuditEventTypes>();

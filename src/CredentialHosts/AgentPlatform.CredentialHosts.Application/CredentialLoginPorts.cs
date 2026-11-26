@@ -86,8 +86,50 @@ public sealed record StoredLogin(Guid AssetId, string LoginName, string TargetTy
 /// <param name="TargetType">The credential target type.</param>
 /// <param name="ScopeName">The credential scope name.</param>
 /// <param name="ConnectionCount">Connections using the pair (0 when not computed).</param>
-/// <param name="ActiveConnectionCount">Connections (archived ones too) with an Active revision that uses the pair.</param>
-public sealed record CredentialAssetRow(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount = 0);
+/// <param name="ActiveConnectionCount">Distinct connections (archived ones too) with an Active revision that uses the pair, plus connections whose live project link has an Approved revision that froze the pair (D7).</param>
+/// <param name="Kind">The asset's kind (UsernamePassword, Microsoft365App, ApiCredential) or null when not stated.</param>
+public sealed record CredentialAssetRow(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount = 0, string? Kind = null);
+
+/// <summary>Whether the tenant's scope registry names a pair, and the project it was added for (SE-P04, SE-P01).</summary>
+/// <param name="Registered">True when the tenant registered the pair (and it is not also on the platform list).</param>
+/// <param name="ProjectId">The project the login was added for, or null for a tenant login.</param>
+public sealed record LoginScopeRegistration(bool Registered, Guid? ProjectId);
+
+/// <summary>One place a login's pair reaches, for the Credential asset's usage view. Names only; never a value.</summary>
+/// <param name="ConnectionId">The connection.</param>
+/// <param name="ConnectionName">Its name.</param>
+/// <param name="TypeKey">Its type key.</param>
+/// <param name="ProjectName">The project of a link (null for a connection's own login or an outside-project link).</param>
+/// <param name="Status">Approved or WaitingForApproval.</param>
+/// <param name="Via">link or connection.</param>
+public sealed record LoginUsageRow(Guid ConnectionId, string ConnectionName, string TypeKey, string? ProjectName, string Status, string Via);
+
+/// <summary>The usage of a pair: when and by whom the vault value was last written, and every connection and link that uses it.</summary>
+/// <param name="LastChangedAt">When the login was last written or replaced (UTC), or null.</param>
+/// <param name="LastChangedByName">The display name of who wrote it ("Unknown user" when no longer in the tenant), or null.</param>
+/// <param name="Rows">The places the pair reaches, computed by PAIR (never by asset id).</param>
+public sealed record LoginUsage(DateTime? LastChangedAt, string? LastChangedByName, IReadOnlyList<LoginUsageRow> Rows);
+
+/// <summary>The answer of the usage route for one Credential asset (the Assets page's "Signs in to these connections").</summary>
+/// <param name="Name">The asset name.</param>
+/// <param name="KindLabel">SQL login, Website login, Mailbox login, Microsoft 365 app, API credential or Credential.</param>
+/// <param name="Scope">project or shared.</param>
+/// <param name="LastChangedAt">When the login was last written, or null.</param>
+/// <param name="LastChangedByName">Who wrote it (a display name), or null.</param>
+/// <param name="Connections">The connections and links that use the login.</param>
+public sealed record LoginUsageView(string Name, string KindLabel, string Scope, DateTime? LastChangedAt, string? LastChangedByName, IReadOnlyList<LoginUsageRow> Connections);
+
+/// <summary>Reads where a credential pair is used (read only, tenant filtered, by pair).</summary>
+public interface ICredentialLoginUsageReader
+{
+    /// <summary>Reads the usage of a pair.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="targetType">The target type.</param>
+    /// <param name="scopeName">The scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The usage.</returns>
+    Task<LoginUsage> ReadAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken);
+}
 
 /// <summary>The state of a scope name in the registry, for derivation.</summary>
 public enum LoginScopeState
@@ -105,22 +147,37 @@ public enum LoginScopeState
 /// <summary>The tenant's scope registry (security.TenantCredentialScopes) as the login service uses it.</summary>
 public interface ICredentialLoginScopes
 {
-    /// <summary>Reads a scope name's state for the tenant (the platform list counts as taken, so a login can never squat a platform scope).</summary>
+    /// <summary>
+    /// Reads a scope name's state for an ADD (SE-P03). A pair is Taken when it is on the platform list, or when the tenant has for it ANY connection revision (any status), Credential asset, link
+    /// revision, workflow credential declaration or scope registry row (so an add can never overwrite a vault entry some other thing already reads). The one exception is a reservation row that
+    /// no login was ever written to and that THIS caller made for THIS project (ReservedUnwritten): an earlier failed attempt, reusable.
+    /// </summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="targetType">Browser, Relational or Mailbox.</param>
     /// <param name="scopeName">The scope name.</param>
+    /// <param name="userId">The caller (a reservation is reusable only by its creator).</param>
+    /// <param name="projectId">The project the add is for, or null for a tenant login (a reservation is reusable only for the same project).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The state.</returns>
-    Task<LoginScopeState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken);
+    Task<LoginScopeState> GetStateAsync(Guid tenantId, string targetType, string scopeName, Guid userId, Guid? projectId, CancellationToken cancellationToken);
 
-    /// <summary>Reserves the scope for the tenant (inserts the registry row).</summary>
+    /// <summary>Reserves the scope for the tenant (inserts the registry row with the project the login is added for).</summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="userId">The caller (CreatedBy).</param>
     /// <param name="targetType">Browser, Relational or Mailbox.</param>
     /// <param name="scopeName">The scope name.</param>
+    /// <param name="projectId">The project the login is added for, or null for a tenant login (set once; never updated).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>True when the row was inserted now; false when it already existed (a concurrent add).</returns>
-    Task<bool> TryReserveAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken);
+    Task<bool> TryReserveAsync(Guid tenantId, Guid userId, string targetType, string scopeName, Guid? projectId, CancellationToken cancellationToken);
+
+    /// <summary>Reads the tenant's registry row of a pair: whether it exists (and is not also on the platform list) and the project it was added for (SE-P04).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="targetType">The target type.</param>
+    /// <param name="scopeName">The scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The registration.</returns>
+    Task<LoginScopeRegistration> FindRegistrationAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken);
 
     /// <summary>Records that the login was stored (LoginWrittenBy, LoginWrittenAt).</summary>
     /// <param name="tenantId">The caller's tenant.</param>
@@ -178,20 +235,36 @@ public interface ICredentialLoginAssetReader
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The asset id, or null when the name is free.</returns>
     Task<Guid?> FindTenantAssetIdByNameAsync(Guid tenantId, string name, CancellationToken cancellationToken);
+
+    /// <summary>Finds the asset of a name at one scope (a project, or tenant level when <paramref name="projectId"/> is null), of any type.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="projectId">The project, or null for tenant level.</param>
+    /// <param name="name">The asset name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The asset id, or null when the name is free at that scope.</returns>
+    Task<Guid?> FindAssetIdAsync(Guid tenantId, Guid? projectId, string name, CancellationToken cancellationToken);
+
+    /// <summary>Reads a project's name (the scope of a project login is derived from it), or null when missing or in another tenant.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="projectId">The project.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The name, or null.</returns>
+    Task<string?> FindProjectNameAsync(Guid tenantId, Guid projectId, CancellationToken cancellationToken);
 }
 
 /// <summary>Creates the tenant-default Credential asset through the Assets service's own application port.</summary>
 public interface ICredentialLoginAssetCreator
 {
-    /// <summary>Creates a tenant-wide Credential asset (target type and scope name only, never a secret).</summary>
+    /// <summary>Creates a Credential asset of kind UsernamePassword (target type and scope name only, never a secret): tenant-wide, or in a project.</summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="name">The asset name.</param>
     /// <param name="targetType">The derived target type.</param>
     /// <param name="scopeName">The derived scope name.</param>
+    /// <param name="projectId">The project the asset belongs to, or null for a tenant-wide asset.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The new asset id.</returns>
     /// <exception cref="CredentialLoginException">LOGIN_NAME_TAKEN when the name was taken concurrently.</exception>
-    Task<Guid> CreateAsync(Guid tenantId, string name, string targetType, string scopeName, CancellationToken cancellationToken);
+    Task<Guid> CreateAsync(Guid tenantId, string name, string targetType, string scopeName, Guid? projectId, CancellationToken cancellationToken);
 }
 
 /// <summary>Project reach of the caller (the host implements it over IProjectAccessPolicy; a second membership check is never written here).</summary>
@@ -204,6 +277,14 @@ public interface ICredentialLoginProjectAccess
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>True when reachable; missing, foreign and not-a-member are all false.</returns>
     Task<bool> CanAccessAsync(Guid tenantId, Guid userId, Guid projectId, CancellationToken cancellationToken);
+
+    /// <summary>Tells whether the caller may administer a project (a tenant Admin or a Project Owner member): who may add or replace a project's login without connectors.manage (SE-P04).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller.</param>
+    /// <param name="projectId">The project.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when allowed; missing, foreign and not-an-admin are all false.</returns>
+    Task<bool> CanAdministerAsync(Guid tenantId, Guid userId, Guid projectId, CancellationToken cancellationToken);
 }
 
 /// <summary>The write-only vault the logins go to (the host implements it over ICredentialSecretWriter; there is no read method).</summary>
@@ -253,7 +334,8 @@ public enum LoginAuditOutcome
 /// <param name="ScopeName">The derived scope name, when known.</param>
 /// <param name="AssetId">The Credential asset id, when known.</param>
 /// <param name="ActiveConnectionCount">For a replace: how many connections have an Active revision using the pair (a count only, SE-L01); null when not known.</param>
-public sealed record LoginAuditEvent(LoginAuditAction Action, LoginAuditOutcome Outcome, string? ReasonCode, Guid TenantId, string? TargetType, string? ScopeName, Guid? AssetId, int? ActiveConnectionCount = null);
+/// <param name="ProjectId">The project a login was added for or replaced in (SE-P12), or null for a tenant login.</param>
+public sealed record LoginAuditEvent(LoginAuditAction Action, LoginAuditOutcome Outcome, string? ReasonCode, Guid TenantId, string? TargetType, string? ScopeName, Guid? AssetId, int? ActiveConnectionCount = null, Guid? ProjectId = null);
 
 /// <summary>Writes the login audit records (the host implements it over the shared audit writer).</summary>
 public interface ICredentialLoginAudit

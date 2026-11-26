@@ -61,6 +61,7 @@ public static class CredentialHostServiceCollectionExtensions
         services.TryAddSingleton<ICredentialLoginScopes>(sp => new SqlCredentialLoginScopes(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginAssetReader>(sp => new SqlCredentialLoginAssetReader(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginMarkerReader>(sp => new SqlCredentialLoginMarkerReader(() => connectionString(sp)));
+        services.TryAddSingleton<ICredentialLoginUsageReader>(sp => new SqlCredentialLoginUsageReader(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginRateLimiter>(sp => new SlidingWindowLoginRateLimiter(sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddScoped<CredentialLoginService>();
         return services;

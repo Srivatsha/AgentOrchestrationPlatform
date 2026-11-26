@@ -31,6 +31,10 @@ public static class GatewayApiServiceCollectionExtensions
         services.AddScoped<CallerProjectAccess>();
         services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialLoginProjectAccess, PolicyBackedProjectAccess>(); // build-browser-connection-wizard A4
         services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialLoginAssetCreator, AssetsBackedCredentialAssetCreator>();
+        // build-project-connections A3: the project link service's three seams (project reach over IProjectAccessPolicy, the login store capability, the audited-endpoint pipeline).
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectLinkProjectAccess, PolicyBackedProjectLinkAccess>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectLinkLoginStore, LoginVaultBackedLinkLoginStore>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectLinkAudit, ProjectLinkAuditAdapter>();
 
         services.AddScoped<IValidator<StartRunHttpRequest>, StartRunHttpRequestValidator>();
         services.AddScoped<IValidator<ResolveApprovalHttpRequest>, ResolveApprovalHttpRequestValidator>();

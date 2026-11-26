@@ -175,6 +175,12 @@ public sealed class CredentialLoginAuditAdapter : ICredentialLoginAudit
             attributes["activeConnectionCount"] = activeConnections;
         }
 
+        // build-project-connections SE-P12: the project a login was added for or replaced in (an id, never a name), as an attribute and as the typed project column.
+        if (auditEvent.ProjectId is { } projectId)
+        {
+            attributes["projectId"] = projectId;
+        }
+
         if (auditEvent.Outcome == LoginAuditOutcome.Granted)
         {
             var facts = http.AuditFacts();
@@ -194,6 +200,7 @@ public sealed class CredentialLoginAuditAdapter : ICredentialLoginAudit
             Outcome = auditEvent.Outcome == LoginAuditOutcome.Denied ? AuditOutcome.Denied : AuditOutcome.Error,
             ReasonCode = auditEvent.ReasonCode,
             TenantId = auditEvent.TenantId,
+            ProjectId = auditEvent.ProjectId,
             Caller = _context.Current,
             Attributes = attributes,
         };

@@ -40,6 +40,11 @@ public interface IAssetWriter
     /// called for a real run.</remarks>
     Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName);
 
+    /// <summary>Upserts a <c>Credential</c> pointer with its kind (build-project-connections D5). <paramref name="credentialKind"/> null keeps the stored kind (a new asset has none);
+    /// an empty or "NotStated" value clears it; <c>UsernamePassword</c>, <c>Microsoft365App</c> and <c>ApiCredential</c> set it; anything else is <c>AssetInvalidInputException</c>.
+    /// Changing the pair or kind of, or replacing, an asset a live project link uses is <c>CredentialAssetLinkedException</c> (D7).</summary>
+    Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName, string? credentialKind);
+
     /// <summary>Deletes an asset (of any type) by name and scope.</summary>
     Task DeleteAsync(string name, Guid? projectId);
 }

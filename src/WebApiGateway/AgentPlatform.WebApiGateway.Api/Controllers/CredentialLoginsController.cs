@@ -7,6 +7,10 @@
 //                                                        tenant's connections, archived ones too, with an Active revision on the login: replacing it then needs connectors.publish.
 //   POST /api/v1/credential-logins                       { connectionType, connectionName, loginName, username, password } -> 201 { assetId, loginName, targetType, scopeName }.
 //   PUT  /api/v1/credential-logins/{assetId}             { username, password } -> 204: replaces the stored login of a Credential asset whose pair is a scope THIS tenant registered.
+//   GET  /api/v1/credential-logins/{assetId}/usage       { name, kindLabel, scope, lastChangedAt, lastChangedByName, connections: [{ connectionId, connectionName, typeKey, projectName, status, via }] }: where the
+//                                                        login's PAIR is used (never a value); the same 404 and permission rules as the PUT (build-project-connections A6).
+// build-project-connections D7: POST also takes an optional projectId (a login for a project: the caller must reach it (404) and administer it (403 PROJECT_ADMIN_REQUIRED); connectors.manage is not
+// required, assets.manage still is), PUT needs connectors.manage OR project admin of the project the login was added for, and a login a live link uses needs connectors.publish to replace.
 // No business logic here: every action calls CredentialLoginService. Tenant and user come from the validated principal through CatalogCallerGuard (connectors.manage, database
 // personas; user principals only: the class declares the user kind, so a service principal is refused). The client never sends a tenant, a user, a scope or a target type.
 //
@@ -76,8 +80,9 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     /// <returns>201 { assetId, loginName, targetType, scopeName }; 400, 403, 409, 413, 429, 501 or 503 with a fixed code.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. no-store; require connectors.manage and assets.manage (the Credential asset is created through the Assets service, so a caller who may not create assets is refused BEFORE a secret is stored).
-    /// 2. Read the body by hand (8 KiB cap, JSON object, string members); anything else is a fixed 400 or 413 that echoes nothing.
+    /// 1. no-store; read the body by hand (8 KiB cap, JSON object, string members) so the optional projectId can choose the gate; anything else is a fixed 400 or 413 that echoes nothing.
+    /// 2. Without a projectId: require connectors.manage and assets.manage (the Credential asset is created through the Assets service, so a caller who may not create assets is refused BEFORE a secret is stored).
+    ///    With a projectId: require assets.manage; the service checks that the caller reaches (404) and administers (403 PROJECT_ADMIN_REQUIRED) the project, and connectors.manage is not required.
     /// 3. Call the service (it validates, derives, checks the store, rate-limits, writes the REQUIRED Granted audit record, stores the secret and creates the asset) and answer 201 with ids and names only.
     /// </remarks>
     [Audited(CredentialLoginAuditEventTypes.Stored, Required = true)]
@@ -85,17 +90,28 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     [HttpPost]
     public Task<IActionResult> Add(CancellationToken cancellationToken) => LoginRunAsync(async () =>
     {
-        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
-        await _guard.RequireAsync(AssetsManage).ConfigureAwait(false);
         using var body = await ReadBodyAsync(cancellationToken).ConfigureAwait(false);
+        var hasProject = body is not null && body.Has("projectId");
+        var (tenantId, userId) = hasProject ? _guard.Current() : await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        await _guard.RequireAsync(AssetsManage).ConfigureAwait(false);
         if (body is null)
         {
             return BodyProblem();
         }
 
+        Guid? projectId = null;
+        if (hasProject)
+        {
+            projectId = body.GuidOrNull("projectId");
+            if (projectId is null)
+            {
+                throw new CredentialLoginException("LOGIN_INVALID", 400, "The projectId is missing or not acceptable.", "projectId");
+            }
+        }
+
         var credentials = new LoginCredentials(body.Text("username"), body.Text("password"));
         var stored = await _service.AddAsync(
-            tenantId, userId, body.Text("connectionType"), body.Text("connectionName"), body.Text("loginName"), credentials, cancellationToken).ConfigureAwait(false);
+            tenantId, userId, body.Text("connectionType"), body.Text("connectionName"), body.Text("loginName"), credentials, projectId, cancellationToken).ConfigureAwait(false);
         return StatusCode(StatusCodes.Status201Created, new StoredLoginHttpResponse(stored.AssetId, stored.LoginName, stored.TargetType, stored.ScopeName));
     });
 
@@ -105,7 +121,7 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     /// <returns>204; 403 PUBLISH_REQUIRED (an Active connection uses the login and the caller lacks connectors.publish); 404 (the same body for missing, another tenant's, an unreachable project, a platform-list scope and an unsupported type); 400, 413, 429, 501 or 503 with a fixed code.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. no-store; require connectors.manage; read whether the caller also holds connectors.publish (database personas; SE-L01 needs it when an Active connection uses the login).
+    /// 1. no-store; read whether the caller holds connectors.manage and connectors.publish (database personas); the service decides (SE-P04: connectors.manage, or project admin of the project the login was added for; SE-L01 / D7: connectors.publish when an Active connection or an approved project link uses the login).
     /// 2. Read the body by hand (as for add); call the service (project reach, tenant-registered scope, publish rule, rate limit, REQUIRED Granted audit record, vault write); answer 204 (403 PUBLISH_REQUIRED when the rule refuses).
     /// </remarks>
     [Audited(CredentialLoginAuditEventTypes.Replaced, Required = true, IdAttribute = "assetId")]
@@ -113,16 +129,45 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     [HttpPut("{assetId:guid}")]
     public Task<IActionResult> Replace(Guid assetId, CancellationToken cancellationToken) => LoginRunAsync(async () =>
     {
-        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        var (tenantId, userId) = _guard.Current();
+        var canManage = await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         using var body = await ReadBodyAsync(cancellationToken).ConfigureAwait(false);
         if (body is null)
         {
+            // A caller who can neither manage connectors nor (as far as this cheap check knows) administer a project gets the same 403 as before, never a body-shape answer.
+            if (!canManage)
+            {
+                await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+            }
+
             return BodyProblem();
         }
 
         var canPublish = await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
-        await _service.ReplaceAsync(tenantId, userId, assetId, new LoginCredentials(body.Text("username"), body.Text("password")), canPublish, cancellationToken).ConfigureAwait(false);
+        await _service.ReplaceAsync(tenantId, userId, assetId, new LoginCredentials(body.Text("username"), body.Text("password")), canPublish, canManage, cancellationToken).ConfigureAwait(false);
         return NoContent();
+    });
+
+    /// <summary>Reads where a login is used: the connections and project links on its pair. Never a value.</summary>
+    /// <param name="assetId">The Credential asset.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 { name, kindLabel, scope, lastChangedAt, lastChangedByName, connections }; 403 FORBIDDEN or 404 (the same body for every miss, as the PUT).</returns>
+    /// <remarks>Steps: no-store; read whether the caller holds connectors.manage; the service applies the replace route's rules (a project asset needs reach, the pair must be a scope this tenant registered; without connectors.manage the caller must administer the login's project) and reads the usage by pair.</remarks>
+    [HttpGet("{assetId:guid}/usage")]
+    public Task<IActionResult> Usage(Guid assetId, CancellationToken cancellationToken) => LoginRunAsync(async () =>
+    {
+        var (tenantId, userId) = _guard.Current();
+        var canManage = await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
+        var usage = await _service.GetUsageAsync(tenantId, userId, assetId, canManage, cancellationToken).ConfigureAwait(false);
+        return Ok(new
+        {
+            name = usage.Name,
+            kindLabel = usage.KindLabel,
+            scope = usage.Scope,
+            lastChangedAt = usage.LastChangedAt,
+            lastChangedByName = usage.LastChangedByName,
+            connections = usage.Connections.Select(c => new { connectionId = c.ConnectionId, connectionName = c.ConnectionName, typeKey = c.TypeKey, projectName = c.ProjectName, status = c.Status, via = c.Via }).ToList(),
+        });
     });
 
     /// <summary>Marks the response no-store, runs the action and maps the login service's coded refusals.</summary>
@@ -222,6 +267,18 @@ public sealed class CredentialLoginsController : CatalogControllerBase
         {
             _document = document;
         }
+
+        /// <summary>Tells whether the member exists and is not JSON null.</summary>
+        /// <param name="name">The member name.</param>
+        /// <returns>True when present with a value other than null.</returns>
+        public bool Has(string name) =>
+            _document.RootElement.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
+
+        /// <summary>Reads one member as a GUID.</summary>
+        /// <param name="name">The member name.</param>
+        /// <returns>The GUID, or null when absent, not a string or not a GUID (the caller then refuses it as invalid).</returns>
+        public Guid? GuidOrNull(string name) =>
+            _document.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && System.Guid.TryParse(value.GetString(), out var id) ? id : null;
 
         /// <summary>Reads one member as text.</summary>
         /// <param name="name">The member name (case-sensitive, camelCase).</param>

@@ -22,18 +22,33 @@ public sealed class SqlCredentialLoginScopes : ICredentialLoginScopes
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: one statement answers 2 (Taken) when the pair is on the platform list or the tenant's row has a login written, 1 (ReservedUnwritten) when the tenant's row exists with no login yet, else 0 (Free).</remarks>
-    public async Task<LoginScopeState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
+    /// <remarks>
+    /// Steps: one statement answers 2 (Taken) when the pair is on the platform list, or when the tenant has for it ANY connection revision (any status), Credential asset, project link revision, workflow
+    /// credential declaration or registry row with a login written (SE-P03: an add must never overwrite a vault entry something else reads); 1 (ReservedUnwritten) only for a registry row with no login
+    /// ever written that THIS caller created for THIS project (null-safe); 2 for any other registry row; else 0 (Free).
+    /// </remarks>
+    public async Task<LoginScopeState> GetStateAsync(Guid tenantId, string targetType, string scopeName, Guid userId, Guid? projectId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = Command(
             connection,
             @"SELECT CASE
                    WHEN EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @Target AND ScopeName = @Scope) THEN 2
+                   WHEN EXISTS (SELECT 1 FROM connectors.ConnectionRevisions WHERE TenantId = @Tenant AND CredentialTargetType = @Target AND CredentialScopeName = @Scope) THEN 2
+                   WHEN EXISTS (SELECT 1 FROM assets.Assets WHERE TenantId = @Tenant AND AssetTypeId = 5 AND CredentialTargetType = @Target AND CredentialScopeName = @Scope) THEN 2
+                   WHEN EXISTS (SELECT 1 FROM connectors.ProjectConnectionLinkRevisions WHERE TenantId = @Tenant AND CredentialTargetType = @Target AND CredentialScopeName = @Scope) THEN 2
+                   WHEN EXISTS (SELECT 1 FROM registry.CredentialScopeDeclarations d
+                                INNER JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = d.WorkflowVersionId
+                                INNER JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId
+                                WHERE w.TenantId = @Tenant AND d.TargetType = @Target AND d.ScopeName = @Scope) THEN 2
                    WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope AND LoginWrittenAt IS NOT NULL) THEN 2
-                   WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope) THEN 1
+                   WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope
+                                AND CreatedBy = @User AND ((ProjectId IS NULL AND @Project IS NULL) OR ProjectId = @Project)) THEN 1
+                   WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope) THEN 2
                    ELSE 0 END;",
             tenantId, targetType, scopeName);
+        command.Parameters.Add(new SqlParameter("@User", SqlDbType.UniqueIdentifier) { Value = userId });
+        command.Parameters.Add(new SqlParameter("@Project", SqlDbType.UniqueIdentifier) { Value = (object?)projectId ?? DBNull.Value });
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) switch
         {
             2 => LoginScopeState.Taken,
@@ -43,15 +58,16 @@ public sealed class SqlCredentialLoginScopes : ICredentialLoginScopes
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: INSERT the row (CreatedBy the caller); a primary-key violation (2627 or 2601) means a concurrent add took it and answers false.</remarks>
-    public async Task<bool> TryReserveAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
+    /// <remarks>Steps: INSERT the row (CreatedBy the caller, ProjectId the project the login is added for; set once, never updated); a primary-key violation (2627 or 2601) means a concurrent add took it and answers false.</remarks>
+    public async Task<bool> TryReserveAsync(Guid tenantId, Guid userId, string targetType, string scopeName, Guid? projectId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = Command(
             connection,
-            "INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy) VALUES (@Tenant, @Target, @Scope, @User);",
+            "INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@Tenant, @Target, @Scope, @User, @Project);",
             tenantId, targetType, scopeName);
         command.Parameters.Add(new SqlParameter("@User", SqlDbType.UniqueIdentifier) { Value = userId });
+        command.Parameters.Add(new SqlParameter("@Project", SqlDbType.UniqueIdentifier) { Value = (object?)projectId ?? DBNull.Value });
         try
         {
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -146,6 +162,25 @@ public sealed class SqlCredentialLoginScopes : ICredentialLoginScopes
                   AND NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @Target AND ScopeName = @Scope) THEN 1 ELSE 0 END;",
             tenantId, targetType, scopeName);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: one tenant-filtered SELECT of the caller's registry row's ProjectId; a pair that is also on the platform list is never "registered" here (operator curated, SE-L02).</remarks>
+    public async Task<LoginScopeRegistration> FindRegistrationAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = Command(
+            connection,
+            @"SELECT s.ProjectId, CASE WHEN EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @Target AND ScopeName = @Scope) THEN 1 ELSE 0 END
+              FROM security.TenantCredentialScopes s WHERE s.TenantId = @Tenant AND s.TargetType = @Target AND s.ScopeName = @Scope;",
+            tenantId, targetType, scopeName);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return new LoginScopeRegistration(false, null);
+        }
+
+        return new LoginScopeRegistration(reader.GetInt32(1) == 0, reader.IsDBNull(0) ? null : reader.GetGuid(0));
     }
 
     /// <summary>Builds the handle that holds a Session applock until it is disposed.</summary>

@@ -61,6 +61,10 @@ public sealed class CatalogCallerGuard
         _logger = logger;
     }
 
+    /// <summary>Returns the validated caller's tenant and user WITHOUT checking a permission (build-project-connections: the project link routes decide by project access, not by a persona code).</summary>
+    /// <returns>The tenant id from the validated claims and the user id the host resolved after authentication.</returns>
+    public (Guid TenantId, Guid UserId) Current() => (_tenant.Current.Value, _caller.CurrentUserId);
+
     /// <summary>Returns the caller's tenant and user, or throws when the caller lacks <paramref name="permissionCode"/>.</summary>
     /// <param name="permissionCode">One of the code constants on this type.</param>
     /// <returns>The validated tenant id and user id.</returns>

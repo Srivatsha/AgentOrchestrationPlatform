@@ -3,7 +3,7 @@
 //   credentials.login.stored     a login was added for a Browser, SQL Server or Mailbox connection (POST /api/v1/credential-logins).
 //   credentials.login.replaced   the login of a Credential asset was replaced (PUT /api/v1/credential-logins/{assetId}).
 // Each is Granted (required, written BEFORE anything is stored: no audit row, nothing stored, 503), Denied with a fixed reason code for a refusal, or Error with a fixed code for a
-// failure after the Granted row. The attribute list is CLOSED: the target type (Browser, Relational or Mailbox), the derived scope name, the Credential asset id and (replace only, SE-L01) activeConnectionCount, a count of connections with an Active revision on the login. There is
+// failure after the Granted row. The attribute list is CLOSED: the target type (Browser, Relational or Mailbox), the derived scope name, the Credential asset id, (replace only, SE-L01) activeConnectionCount, a count of connections with an Active revision or an approved project link on the login, and (SE-P12, build-project-connections) projectId, the project a login was added for or replaced in. There is
 // deliberately NO attribute for a username, a password, a connection name, a login name, a vault path or a secret name, and the audited pipeline never reads a request body, so
 // none of them can be recorded. Registered by the Platform API host (Program.cs).
 
@@ -39,5 +39,6 @@ public sealed class CredentialLoginAuditEventTypes : IAuditEventTypeProvider
         AuditAttributeSpec.Text("targetType", 50, loggable: true),
         AuditAttributeSpec.Text("scopeName", 40, loggable: true),
         AuditAttributeSpec.Identifier("assetId", loggable: true),
-        AuditAttributeSpec.Integer("activeConnectionCount", loggable: true));
+        AuditAttributeSpec.Integer("activeConnectionCount", loggable: true),
+        AuditAttributeSpec.Identifier("projectId", loggable: true));
 }
