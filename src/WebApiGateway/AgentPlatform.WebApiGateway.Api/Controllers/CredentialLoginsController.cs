@@ -3,7 +3,8 @@
 // connection wizard and the Credential asset form use these routes:
 //   GET  /api/v1/credential-logins/capabilities          { canAdd, reason }: whether this platform has a login store (reason LOGIN_STORE_NOT_CONFIGURED when not).
 //   GET  /api/v1/credential-logins?connectionType=       the saved logins (Credential assets) of browser, sql-server or mailbox the caller can reach: [{ assetId, name, projectId,
-//                                                        targetType, scopeName, connectionCount }]. Never a value.
+//                                                        targetType, scopeName, connectionCount, activeConnectionCount }]. Never a value. activeConnectionCount (SE-L01) counts the
+//                                                        tenant's connections, archived ones too, with an Active revision on the login: replacing it then needs connectors.publish.
 //   POST /api/v1/credential-logins                       { connectionType, connectionName, loginName, username, password } -> 201 { assetId, loginName, targetType, scopeName }.
 //   PUT  /api/v1/credential-logins/{assetId}             { username, password } -> 204: replaces the stored login of a Credential asset whose pair is a scope THIS tenant registered.
 // No business logic here: every action calls CredentialLoginService. Tenant and user come from the validated principal through CatalogCallerGuard (connectors.manage, database
@@ -67,7 +68,7 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
         var logins = await _service.ListAsync(tenantId, userId, connectionType, cancellationToken).ConfigureAwait(false);
-        return Ok(logins.Select(l => new SavedLoginHttpResponse(l.AssetId, l.Name, l.ProjectId, l.TargetType, l.ScopeName, l.ConnectionCount)).ToList());
+        return Ok(logins.Select(l => new SavedLoginHttpResponse(l.AssetId, l.Name, l.ProjectId, l.TargetType, l.ScopeName, l.ConnectionCount, l.ActiveConnectionCount)).ToList());
     });
 
     /// <summary>Adds a login: the username and password go once to the vault; the platform derives the scope and the target type.</summary>
@@ -101,8 +102,12 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     /// <summary>Replaces the stored login of a Credential asset (the vault value changes; nothing else does).</summary>
     /// <param name="assetId">The Credential asset.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
-    /// <returns>204; 404 (the same body for missing, another tenant's, an unreachable project, a platform-list scope and an unsupported type); 400, 413, 429, 501 or 503 with a fixed code.</returns>
-    /// <remarks>Steps: no-store; require connectors.manage; read the body by hand (as for add); call the service (project reach, tenant-registered scope, rate limit, REQUIRED Granted audit record, vault write); answer 204.</remarks>
+    /// <returns>204; 403 PUBLISH_REQUIRED (an Active connection uses the login and the caller lacks connectors.publish); 404 (the same body for missing, another tenant's, an unreachable project, a platform-list scope and an unsupported type); 400, 413, 429, 501 or 503 with a fixed code.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. no-store; require connectors.manage; read whether the caller also holds connectors.publish (database personas; SE-L01 needs it when an Active connection uses the login).
+    /// 2. Read the body by hand (as for add); call the service (project reach, tenant-registered scope, publish rule, rate limit, REQUIRED Granted audit record, vault write); answer 204 (403 PUBLISH_REQUIRED when the rule refuses).
+    /// </remarks>
     [Audited(CredentialLoginAuditEventTypes.Replaced, Required = true, IdAttribute = "assetId")]
     [RequestSizeLimit(CredentialLoginRules.MaxBodyBytes)]
     [HttpPut("{assetId:guid}")]
@@ -115,7 +120,8 @@ public sealed class CredentialLoginsController : CatalogControllerBase
             return BodyProblem();
         }
 
-        await _service.ReplaceAsync(tenantId, userId, assetId, new LoginCredentials(body.Text("username"), body.Text("password")), cancellationToken).ConfigureAwait(false);
+        var canPublish = await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
+        await _service.ReplaceAsync(tenantId, userId, assetId, new LoginCredentials(body.Text("username"), body.Text("password")), canPublish, cancellationToken).ConfigureAwait(false);
         return NoContent();
     });
 

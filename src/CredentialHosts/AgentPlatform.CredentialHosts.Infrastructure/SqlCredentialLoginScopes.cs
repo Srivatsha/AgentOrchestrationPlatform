@@ -1,7 +1,7 @@
 // File: SqlCredentialLoginScopes.cs
 // The SQL implementation of ICredentialLoginScopes over security.TenantCredentialScopes (migration 0065) and registry.AllowedCredentialScopes (build-browser-connection-wizard A3/A4).
 // Every statement is parameterised and filtered by the caller's tenant id (from the validated token). The table never holds a username, password, vault path or secret name.
-// app_role may read and insert, update only LoginWrittenBy and LoginWrittenAt, and never delete (migration 0065), so a registered scope cannot be unregistered or re-keyed here.
+// app_role may read and insert, update only LoginWrittenBy, LoginWrittenAt, LoginReplacedBy and LoginReplacedAt, and never delete (migrations 0065 and 0067), so a registered scope cannot be unregistered or re-keyed here.
 
 using AgentPlatform.CredentialHosts.Application;
 using Microsoft.Data.SqlClient;
@@ -80,15 +80,111 @@ public sealed class SqlCredentialLoginScopes : ICredentialLoginScopes
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: one existence check on the CALLER'S tenant row only (a platform-list scope has no tenant row, another tenant's row has another key).</remarks>
+    /// <remarks>Steps: UPDATE LoginWrittenBy and LoginWrittenAt as for any write, plus LoginReplacedBy and LoginReplacedAt (migration 0067); no row updated is a failure.</remarks>
+    public async Task MarkLoginReplacedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = Command(
+            connection,
+            @"UPDATE security.TenantCredentialScopes
+                 SET LoginWrittenBy = @User, LoginWrittenAt = SYSUTCDATETIME(), LoginReplacedBy = @User, LoginReplacedAt = SYSUTCDATETIME()
+               WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope;",
+            tenantId, targetType, scopeName);
+        command.Parameters.Add(new SqlParameter("@User", SqlDbType.UniqueIdentifier) { Value = userId });
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+        {
+            throw new InvalidOperationException("The registered scope row was not found.");
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Open a DEDICATED connection and ask sp_getapplock for an exclusive, Session-owned lock named after the tenant, target type and scope, with a zero timeout (nobody waits).
+    /// 2. Not granted (code below 0): close the connection and answer null.
+    /// 3. Granted: the returned handle releases the lock with sp_releaseapplock and closes the connection on dispose; a dropped connection also frees a session lock, so no path leaves it held.
+    /// </remarks>
+    public async Task<IAsyncDisposable?> TryLockAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
+    {
+        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var resource = "credlogin:" + tenantId.ToString("N") + ":" + targetType + ":" + scopeName.ToLowerInvariant();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "sp_getapplock";
+            command.CommandType = CommandType.StoredProcedure;
+            command.Parameters.Add(new SqlParameter("@Resource", SqlDbType.NVarChar, 255) { Value = resource });
+            command.Parameters.Add(new SqlParameter("@LockMode", SqlDbType.NVarChar, 32) { Value = "Exclusive" });
+            command.Parameters.Add(new SqlParameter("@LockOwner", SqlDbType.NVarChar, 32) { Value = "Session" });
+            command.Parameters.Add(new SqlParameter("@LockTimeout", SqlDbType.Int) { Value = 0 });
+            var result = new SqlParameter("@Result", SqlDbType.Int) { Direction = ParameterDirection.ReturnValue };
+            command.Parameters.Add(result);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            if (Convert.ToInt32(result.Value) < 0)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+                return null;
+            }
+
+            return new AppLock(connection, resource);
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: one existence check on the CALLER'S tenant row only (a platform-list scope has no tenant row, another tenant's row has another key) that is NOT also on the platform list (SE-L02: a pair on both is operator curated, so a tenant row must never open it to replacement).</remarks>
     public async Task<bool> IsTenantRegisteredAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = Command(
             connection,
-            "SELECT CASE WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope) THEN 1 ELSE 0 END;",
+            @"SELECT CASE WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope)
+                  AND NOT EXISTS (SELECT 1 FROM registry.AllowedCredentialScopes WHERE TargetType = @Target AND ScopeName = @Scope) THEN 1 ELSE 0 END;",
             tenantId, targetType, scopeName);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
+    }
+
+    /// <summary>Builds the handle that holds a Session applock until it is disposed.</summary>
+    private sealed class AppLock : IAsyncDisposable
+    {
+        private readonly SqlConnection _connection;
+        private readonly string _resource;
+
+        /// <summary>Wraps the connection that owns the lock.</summary>
+        /// <param name="connection">The dedicated open connection.</param>
+        /// <param name="resource">The lock resource name.</param>
+        public AppLock(SqlConnection connection, string resource)
+        {
+            _connection = connection;
+            _resource = resource;
+        }
+
+        /// <summary>Releases the lock (best effort: the session ending frees it anyway) and closes the connection.</summary>
+        /// <returns>A task.</returns>
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await using var command = _connection.CreateCommand();
+                command.CommandText = "sp_releaseapplock";
+                command.CommandType = CommandType.StoredProcedure;
+                command.Parameters.Add(new SqlParameter("@Resource", SqlDbType.NVarChar, 255) { Value = _resource });
+                command.Parameters.Add(new SqlParameter("@LockOwner", SqlDbType.NVarChar, 32) { Value = "Session" });
+                await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (SqlException)
+            {
+                // The session lock is freed when the connection closes below.
+            }
+            finally
+            {
+                await _connection.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>Opens a connection to the platform database.</summary>

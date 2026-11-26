@@ -58,11 +58,13 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. A cached value younger than the refresh interval is returned.
-    /// 2. Otherwise refresh through the store (single flight per name).
+    /// 1. SE-L04: a customer credential name (credentials/...) is never served by the PLATFORM provider: it is answered "not found" before any store is asked. Only the Credential Broker reads those names, through its own store.
+    /// 2. A cached value younger than the refresh interval is returned.
+    /// 3. Otherwise refresh through the store (single flight per name).
     /// </remarks>
     public Task<SecretValue> GetAsync(SecretName name, CancellationToken ct = default)
     {
+        RefuseCustomerCredential(name);
         if (_cache.TryGetValue(name, out var entry) && _time.GetUtcNow() - entry.LoadedAt < _options.RefreshInterval)
         {
             return Task.FromResult(entry.Value);
@@ -73,8 +75,22 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
 
     /// <inheritdoc/>
     /// <remarks>Specific versions are immutable, so they are read straight through the store (not cached).</remarks>
-    public Task<SecretValue> GetVersionAsync(SecretName name, string version, CancellationToken ct = default) =>
-        _store.GetVersionAsync(name, version, ct);
+    public Task<SecretValue> GetVersionAsync(SecretName name, string version, CancellationToken ct = default)
+    {
+        RefuseCustomerCredential(name);
+        return _store.GetVersionAsync(name, version, ct);
+    }
+
+    /// <summary>Refuses a customer credential name (SE-L04): the platform's own secrets are keys and passwords, never a tenant's logins, so a host that asks for one gets "not found".</summary>
+    /// <param name="name">The requested logical name.</param>
+    /// <exception cref="SecretNotFoundException">The name is under the credentials/ prefix.</exception>
+    private static void RefuseCustomerCredential(SecretName name)
+    {
+        if (name.Value.StartsWith(CredentialSecretNaming.Prefix + "/", StringComparison.Ordinal))
+        {
+            throw new SecretNotFoundException();
+        }
+    }
 
     /// <inheritdoc/>
     /// <remarks>

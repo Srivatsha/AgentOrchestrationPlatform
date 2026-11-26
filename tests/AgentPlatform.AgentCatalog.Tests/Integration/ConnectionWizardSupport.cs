@@ -70,6 +70,9 @@ internal static class ConnectionWizardSupport
     /// <summary>The host policy used by the credential line tests; null means "not composed".</summary>
     public static ICredentialHostPolicy? HostPolicy { get; set; }
 
+    /// <summary>The "login replaced" marker reader used by the SE-L01 view tests; null means "not composed". Tests that set it answer a marker for ONE unique scope only.</summary>
+    public static ICredentialLoginMarkerReader? Markers { get; set; }
+
     /// <summary>Builds the real services for a caller.</summary>
     /// <param name="tenantId">Tenant.</param>
     /// <param name="userId">User.</param>
@@ -88,12 +91,12 @@ internal static class ConnectionWizardSupport
         var types = new ConnectionTypeCatalog(new IConnectionTypeRegistration[] { new RestConnectionTypeRegistration() });
         var definitions = new ConnectorDefinitionService(definitionStore, engines, validator, new ConnectorImporter(), guard, NullLogger<ConnectorDefinitionService>.Instance);
         var testAudit = new RecordingTestAudit();
-        var connections = new ConnectionService(connectionStore, Policy, guard, NullLogger<ConnectionService>.Instance, testAudit, HostPolicy, audit);
+        var connections = new ConnectionService(connectionStore, Policy, guard, NullLogger<ConnectionService>.Instance, testAudit, HostPolicy, audit, Markers);
         var toolActor = ActAs(tenantId, userId, codeList);
         return new WizardActor(
             tenantId, userId,
             new ConnectionWizardService(new SqlConnectionWizardStore(ConnectionString), connectionStore, engines, validator, types, Policy, guard, NullLogger<ConnectionWizardService>.Instance),
-            new ConnectionApprovalService(new SqlConnectionApprovalStore(ConnectionString), connectionStore, engines, validator, Policy, guard, NullLogger<ConnectionApprovalService>.Instance, audit, HostPolicy),
+            new ConnectionApprovalService(new SqlConnectionApprovalStore(ConnectionString), connectionStore, engines, validator, Policy, guard, NullLogger<ConnectionApprovalService>.Instance, audit, HostPolicy, null, Markers),
             new SpecImportService(new SqlSpecImportStore(ConnectionString), connectionStore, definitions, Policy, guard, NullLogger<SpecImportService>.Instance, audit),
             connections, definitions,
             new ConnectionDraftToolService(connectionStore, definitionStore, toolActor.Tools, guard, NullLogger<ConnectionDraftToolService>.Instance, audit),

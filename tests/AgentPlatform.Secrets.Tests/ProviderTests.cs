@@ -22,6 +22,23 @@ public sealed class PlatformSecretProviderTests
         return (provider, store, time, log);
     }
 
+    /// <summary>SE-L04: the PLATFORM provider never serves a customer credential name (credentials/...), whatever the store holds: "not found", and the store is not even asked. Other names are unaffected.</summary>
+    [Fact]
+    public async Task Get_RefusesCustomerCredentialNames_WithoutAskingTheStore()
+    {
+        var (provider, store, _, _) = Create();
+        var tenant = Guid.NewGuid();
+        var name = CredentialSecretNaming.StaticName(tenant, "browser", "portal-login");
+        store.Put(name.Value, "{\"username\":\"u\",\"password\":\"p\"}");
+
+        await Assert.ThrowsAsync<SecretNotFoundException>(() => provider.GetAsync(name));
+        await Assert.ThrowsAsync<SecretNotFoundException>(() => provider.GetVersionAsync(name, "1"));
+        Assert.Equal(0, store.Reads);
+
+        store.Put("credentialsx/one", "v");
+        Assert.Equal("v", (await provider.GetAsync(new SecretName("credentialsx/one"))).Reveal());
+    }
+
     /// <summary>A value is read once and served from the cache until the refresh interval passes.</summary>
     [Fact]
     public async Task Get_IsCached_UntilTheRefreshInterval()

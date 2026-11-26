@@ -69,7 +69,8 @@ public sealed record CredentialLoginCapabilities(bool CanAdd, string? Reason);
 /// <param name="TargetType">The target type.</param>
 /// <param name="ScopeName">The scope name.</param>
 /// <param name="ConnectionCount">How many of the tenant's non-archived connections use the pair.</param>
-public sealed record SavedLogin(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount);
+/// <param name="ActiveConnectionCount">How many of the tenant's connections (archived ones too) have an Active revision that uses the pair; replacing the login of such a pair needs connectors.publish (SE-L01).</param>
+public sealed record SavedLogin(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount = 0);
 
 /// <summary>The answer to adding a login.</summary>
 /// <param name="AssetId">The new Credential asset.</param>
@@ -85,7 +86,8 @@ public sealed record StoredLogin(Guid AssetId, string LoginName, string TargetTy
 /// <param name="TargetType">The credential target type.</param>
 /// <param name="ScopeName">The credential scope name.</param>
 /// <param name="ConnectionCount">Connections using the pair (0 when not computed).</param>
-public sealed record CredentialAssetRow(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount);
+/// <param name="ActiveConnectionCount">Connections (archived ones too) with an Active revision that uses the pair.</param>
+public sealed record CredentialAssetRow(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount = 0);
 
 /// <summary>The state of a scope name in the registry, for derivation.</summary>
 public enum LoginScopeState
@@ -127,6 +129,22 @@ public interface ICredentialLoginScopes
     /// <param name="scopeName">The scope name.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     Task MarkLoginWrittenAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken);
+
+    /// <summary>Records that the login was REPLACED (LoginWrittenBy and LoginWrittenAt as for any write, plus LoginReplacedBy and LoginReplacedAt so the Console can show the marker).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller.</param>
+    /// <param name="targetType">Browser, Relational or Mailbox.</param>
+    /// <param name="scopeName">The scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task MarkLoginReplacedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken);
+
+    /// <summary>Takes the exclusive per-(tenant, target type, scope) lock that serialises an add from reserving the scope through marking its login written (SE-L03).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="targetType">Browser, Relational or Mailbox.</param>
+    /// <param name="scopeName">The scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A handle that releases the lock when disposed, or null when another add holds it (the caller answers LOGIN_SCOPE_CONFLICT; nothing waits).</returns>
+    Task<IAsyncDisposable?> TryLockAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken);
 
     /// <summary>Tells whether the pair is a scope THIS tenant registered (the only scopes a login may be replaced for; a platform-list scope or another tenant's row is false).</summary>
     /// <param name="tenantId">The caller's tenant.</param>
@@ -234,7 +252,8 @@ public enum LoginAuditOutcome
 /// <param name="TargetType">The derived target type, when known.</param>
 /// <param name="ScopeName">The derived scope name, when known.</param>
 /// <param name="AssetId">The Credential asset id, when known.</param>
-public sealed record LoginAuditEvent(LoginAuditAction Action, LoginAuditOutcome Outcome, string? ReasonCode, Guid TenantId, string? TargetType, string? ScopeName, Guid? AssetId);
+/// <param name="ActiveConnectionCount">For a replace: how many connections have an Active revision using the pair (a count only, SE-L01); null when not known.</param>
+public sealed record LoginAuditEvent(LoginAuditAction Action, LoginAuditOutcome Outcome, string? ReasonCode, Guid TenantId, string? TargetType, string? ScopeName, Guid? AssetId, int? ActiveConnectionCount = null);
 
 /// <summary>Writes the login audit records (the host implements it over the shared audit writer).</summary>
 public interface ICredentialLoginAudit
@@ -244,6 +263,9 @@ public interface ICredentialLoginAudit
     /// <param name="required">True for the Granted record written before the effect: a failure propagates and nothing is applied. False: best effort (a failure is logged by exception type).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     Task RecordAsync(LoginAuditEvent auditEvent, bool required, CancellationToken cancellationToken);
+
+    /// <summary>Tells the host's audited-endpoint pipeline that this request writes no record at all (a refusal beyond the refused-attempt budget, SE-L05), so the pipeline adds none either.</summary>
+    void SuppressPipelineRecord();
 }
 
 /// <summary>Limits how often logins may be added or replaced.</summary>
@@ -254,4 +276,13 @@ public interface ICredentialLoginRateLimiter
     /// <param name="userId">The caller.</param>
     /// <returns>False when a limit is exceeded (the attempt is then not counted again).</returns>
     bool TryAcquire(Guid tenantId, Guid userId);
+
+    /// <summary>Tells whether the user has used up the budget of REFUSED attempts (validation failures, 404s, refusals): checked first, before any other work (SE-L05).</summary>
+    /// <param name="userId">The caller.</param>
+    /// <returns>True when the budget is spent: the request is answered 429 and nothing is audited.</returns>
+    bool RefusalBudgetExhausted(Guid userId);
+
+    /// <summary>Counts one refused attempt against the user's refusal budget.</summary>
+    /// <param name="userId">The caller.</param>
+    void RecordRefusal(Guid userId);
 }

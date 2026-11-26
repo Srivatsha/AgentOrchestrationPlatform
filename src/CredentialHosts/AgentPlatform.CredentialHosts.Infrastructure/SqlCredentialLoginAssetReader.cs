@@ -17,7 +17,11 @@ SELECT a.AssetId, a.Name, a.ProjectId, a.CredentialTargetType, a.CredentialScope
        (SELECT COUNT(DISTINCT r.ConnectionId) FROM connectors.ConnectionRevisions r
           INNER JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
          WHERE r.TenantId = a.TenantId AND c.ArchivedAt IS NULL AND r.Status IN (N'Active', N'Draft')
-           AND r.CredentialTargetType = a.CredentialTargetType AND r.CredentialScopeName = a.CredentialScopeName) AS ConnectionCount
+           AND r.CredentialTargetType = a.CredentialTargetType AND r.CredentialScopeName = a.CredentialScopeName) AS ConnectionCount,
+       (SELECT COUNT(DISTINCT r.ConnectionId) FROM connectors.ConnectionRevisions r
+          INNER JOIN connectors.Connections c ON c.ConnectionId = r.ConnectionId AND c.TenantId = r.TenantId
+         WHERE r.TenantId = a.TenantId AND r.Status = N'Active'
+           AND r.CredentialTargetType = a.CredentialTargetType AND r.CredentialScopeName = a.CredentialScopeName) AS ActiveConnectionCount
 FROM assets.Assets a
 WHERE a.TenantId = @Tenant AND a.AssetTypeId = 5 AND a.CredentialTargetType IS NOT NULL AND a.CredentialScopeName IS NOT NULL";
 
@@ -31,7 +35,7 @@ WHERE a.TenantId = @Tenant AND a.AssetTypeId = 5 AND a.CredentialTargetType IS N
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: select the tenant's Credential assets of the target type with the count of non-archived connections whose Active or Draft revision uses the pair.</remarks>
+    /// <remarks>Steps: select the tenant's Credential assets of the target type with the count of non-archived connections whose Active or Draft revision uses the pair, and (SE-L01) the count of connections, archived ones too, whose Active revision uses it.</remarks>
     public async Task<IReadOnlyList<CredentialAssetRow>> ListAsync(Guid tenantId, string targetType, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -87,7 +91,7 @@ WHERE a.TenantId = @Tenant AND a.AssetTypeId = 5 AND a.CredentialTargetType IS N
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             rows.Add(new CredentialAssetRow(
-                reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetGuid(2), reader.GetString(3), reader.GetString(4), reader.GetInt32(5)));
+                reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetGuid(2), reader.GetString(3), reader.GetString(4), reader.GetInt32(5), reader.GetInt32(6)));
         }
 
         return rows;

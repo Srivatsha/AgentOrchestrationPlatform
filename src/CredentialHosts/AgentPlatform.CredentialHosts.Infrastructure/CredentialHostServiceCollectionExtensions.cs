@@ -55,11 +55,12 @@ public static class CredentialHostServiceCollectionExtensions
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">Resolves the host's platform connection string when first needed (after any vault overlay).</param>
     /// <returns><paramref name="services"/>.</returns>
-    /// <remarks>Steps: register the tenant scope registry and the Credential asset reader (singletons, stateless), the in-memory rate limiter (one per process) and the scoped service.</remarks>
+    /// <remarks>Steps: register the tenant scope registry, the Credential asset reader and the SE-L01 "login replaced" marker reader (singletons, stateless), the in-memory rate limiter (one per process) and the scoped service.</remarks>
     public static IServiceCollection AddCredentialLogins(this IServiceCollection services, Func<IServiceProvider, string> connectionString)
     {
         services.TryAddSingleton<ICredentialLoginScopes>(sp => new SqlCredentialLoginScopes(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginAssetReader>(sp => new SqlCredentialLoginAssetReader(() => connectionString(sp)));
+        services.TryAddSingleton<ICredentialLoginMarkerReader>(sp => new SqlCredentialLoginMarkerReader(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginRateLimiter>(sp => new SlidingWindowLoginRateLimiter(sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddScoped<CredentialLoginService>();
         return services;

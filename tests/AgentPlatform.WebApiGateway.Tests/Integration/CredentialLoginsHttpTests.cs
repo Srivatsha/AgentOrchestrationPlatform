@@ -10,6 +10,10 @@
 //     members; Cache-Control: no-store; the audit pipeline cannot harvest the body (the routes bind no body parameter and the event declares no username or password attribute).
 //   * audit: Granted rows (required, first) carry the target type and scope name; a refusal is Denied with its fixed code; when the required audit write fails the answer is 503 and nothing is
 //     stored (no file row, no scope row, no asset).
+//   * revision cycle 1 (Security findings): SE-L01 replacing a login an ACTIVE connection uses needs connectors.publish (403 PUBLISH_REQUIRED, audited Denied with the count, nothing written), the
+//     list carries activeConnectionCount and the connection detail carries who replaced the login and when; SE-L02 a pair on the platform list AND the tenant list is the same 404 and the vault is
+//     untouched; SE-L04 the Platform API's own platform secret provider and store answer "not found" for the written credentials/... name; SE-L05 refused attempts beyond the per-user budget are 429
+//     with no audit row beyond the budget's rows.
 //   * host composition: CredentialLogins:Store None registers the "not configured" vault; Development outside the Development environment, without a credentials file or any other value stops the host.
 
 using System.Net;
@@ -21,8 +25,12 @@ using System.Text.Json;
 using AgentPlatform.Audit.Application;
 using AgentPlatform.Audit.Domain;
 using AgentPlatform.Audit.Infrastructure;
+using AgentPlatform.AgentCatalog.Application.Interfaces;
 using AgentPlatform.CredentialHosts.Application;
 using AgentPlatform.PlatformApi;
+using AgentPlatform.Secrets.Application;
+using AgentPlatform.Secrets.Domain;
+using AgentPlatform.WebApiGateway.Infrastructure.DependencyInjection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -57,7 +65,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         _factory = fixture.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("CredentialLogins:Store", "Development");
-            builder.UseSetting("Secrets:Development:CredentialsFile", FilePath);
+            builder.UseSetting(CredentialLoginHost.DevelopmentFileKey, FilePath); // the WRITER's own key (SE-L04): the host's platform secret provider is not given the file
             builder.ConfigureLogging(logging => logging.AddProvider(_logs));
         });
     }
@@ -386,7 +394,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         var text = AssertDoesNotLeak(await response.Content.ReadAsStringAsync());
         var item = Assert.Single(JsonDocument.Parse(text).RootElement.EnumerateArray());
         Assert.Equal(assetId, item.GetProperty("assetId").GetGuid());
-        Assert.Equal(("Portal login", "Browser", "acme-portal", 0), (item.GetProperty("name").GetString(), item.GetProperty("targetType").GetString(), item.GetProperty("scopeName").GetString(), item.GetProperty("connectionCount").GetInt32()));
+        Assert.Equal(("Portal login", "Browser", "acme-portal", 0, 0), (item.GetProperty("name").GetString(), item.GetProperty("targetType").GetString(), item.GetProperty("scopeName").GetString(), item.GetProperty("connectionCount").GetInt32(), item.GetProperty("activeConnectionCount").GetInt32()));
         Assert.Equal(JsonValueKind.Null, item.GetProperty("projectId").ValueKind);
         Assert.DoesNotContain("Other Portal", text, StringComparison.Ordinal);
         using var rest = await admin.GetAsync(Collection + "?connectionType=rest-api");
@@ -477,6 +485,199 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.Equal(before, await File.ReadAllTextAsync(FilePath));
     }
 
+    // ------------------------------------------------------------------ revision cycle 1 (SE-L01, SE-L02, SE-L04, SE-L05)
+
+    /// <summary>Denies connectors.publish to chosen users (the database personas stay the authority; this only models a caller who holds connectors.manage without connectors.publish).</summary>
+    private sealed class NoPublishChecker : IPermissionChecker
+    {
+        private readonly IPermissionChecker _inner;
+        private readonly HashSet<Guid> _denied;
+
+        public NoPublishChecker(IPermissionChecker inner, HashSet<Guid> denied)
+        {
+            _inner = inner;
+            _denied = denied;
+        }
+
+        public Task<bool> HasPermissionAsync(Guid tenantId, Guid userId, string permissionCode) =>
+            _denied.Contains(userId) && permissionCode == "connectors.publish" ? Task.FromResult(false) : _inner.HasPermissionAsync(tenantId, userId, permissionCode);
+    }
+
+    private WebApplicationFactory<Program> HostWithoutPublishFor(params Guid[] users)
+    {
+        var denied = users.ToHashSet();
+        return _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.Replace(ServiceDescriptor.Scoped<IPermissionChecker>(sp => new NoPublishChecker(ActivatorUtilities.CreateInstance<AgentCatalogPermissionCheckerAdapter>(sp), denied)))));
+    }
+
+    /// <summary>Inserts a connection with one revision (Draft or Active) using the pair; returns the connection id.</summary>
+    private static async Task<Guid> ConnectionUsingAsync(PersonaTenant tenant, string scope, string status)
+    {
+        var definition = Guid.NewGuid();
+        var connection = Guid.NewGuid();
+        var revision = Guid.NewGuid();
+        var admin = tenant.Users["Admin"];
+        await PersonaTenant.ScalarAsync(
+            "INSERT INTO connectors.ConnectorDefinitions (DefinitionId, TenantId, [Key], EngineType, Provider, DisplayName, IconKey, CreatedBy) VALUES (@D, @T, @K, N'HttpApi', N'generic', N'Test definition', N'globe', @U); SELECT 1;",
+            ("@D", definition), ("@T", tenant.TenantId), ("@K", "d" + definition.ToString("N")[..12]), ("@U", admin));
+        await PersonaTenant.ScalarAsync(
+            "INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U); SELECT 1;",
+            ("@C", connection), ("@T", tenant.TenantId), ("@D", definition), ("@N", "conn-" + connection.ToString("N")), ("@U", admin));
+        await PersonaTenant.ScalarAsync(
+            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'https://portal.example.test/', N'Browser', @S, @U); SELECT 1;",
+            ("@R", revision), ("@C", connection), ("@T", tenant.TenantId), ("@S", scope), ("@U", admin));
+        if (status == "Active")
+        {
+            await PersonaTenant.ScalarAsync(
+                "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @U, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R; UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C; SELECT 1;",
+                ("@U", tenant.Users["Approver"]), ("@R", revision), ("@C", connection));
+        }
+
+        return connection;
+    }
+
+    /// <summary>SE-L01: replacing a login an ACTIVE connection uses needs connectors.publish: without it 403 PUBLISH_REQUIRED, audited Denied with the count, nothing written; with it 204 and a Granted row carrying the count; a pair used by Drafts only needs no publish; the list shows the count and the connection detail shows who replaced the login and when.</summary>
+    [Fact]
+    public async Task Replace_OfAPairUsedByAnActiveConnection_NeedsPublish_AndAuditsTheCount()
+    {
+        var (assetId, tenant) = await AddedAsync();
+        var connection = await ConnectionUsingAsync(tenant, "acme-portal", "Active");
+        var admin = tenant.Users["Admin"];
+        using var noPublish = HostWithoutPublishFor(admin);
+        using var limited = await tenant.ClientAsync(noPublish, "Admin");
+        var before = await File.ReadAllTextAsync(FilePath);
+
+        using var denied = await limited.PutAsJsonAsync(Collection + "/" + assetId, new { username = "new-user-5b", password = "new-password-5b" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal("PUBLISH_REQUIRED", (await JsonOf(denied)).GetProperty("code").GetString());
+        Assert.Equal(before, await File.ReadAllTextAsync(FilePath));
+        var rows = (await LoginAuditAsync(tenant.TenantId)).Where(r => r.EventType == "credentials.login.replaced").ToList();
+        var deniedRow = Assert.Single(rows);
+        Assert.Equal(("Denied", "PUBLISH_REQUIRED"), (deniedRow.Outcome, deniedRow.ReasonCode));
+        using (var attributes = JsonDocument.Parse(deniedRow.Attributes))
+        {
+            Assert.Equal(1, attributes.RootElement.GetProperty("activeConnectionCount").GetInt32());
+            Assert.Equal(assetId, attributes.RootElement.GetProperty("assetId").GetGuid());
+        }
+
+        Assert.Equal(0, await PersonaTenant.ScalarAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T AND LoginReplacedAt IS NOT NULL;", ("@T", tenant.TenantId)));
+
+        // The list tells the Console before it asks.
+        using var list = await limited.GetAsync(Collection + "?connectionType=browser");
+        Assert.Equal(1, Assert.Single(JsonDocument.Parse(await list.Content.ReadAsStringAsync()).RootElement.EnumerateArray()).GetProperty("activeConnectionCount").GetInt32());
+
+        // With connectors.publish (the real Admin persona) the replace goes through.
+        using var admins = await tenant.ClientAsync(_factory, "Admin");
+        using var ok = await admins.PutAsJsonAsync(Collection + "/" + assetId, new { username = "new-user-5b", password = "new-password-5b" });
+        Assert.Equal(HttpStatusCode.NoContent, ok.StatusCode);
+        var granted = (await LoginAuditAsync(tenant.TenantId)).Single(r => r.EventType == "credentials.login.replaced" && r.Outcome == "Granted");
+        using (var attributes = JsonDocument.Parse(granted.Attributes))
+        {
+            Assert.Equal(1, attributes.RootElement.GetProperty("activeConnectionCount").GetInt32());
+        }
+
+        AssertNoSecretAnywhere(granted.AllText, deniedRow.AllText);
+
+        // The connection detail shows when and by whom (a display name, never an e-mail address).
+        using var detail = await admins.GetAsync("/api/v1/connections/" + connection);
+        var revision = (await JsonOf(detail)).GetProperty("revisions").EnumerateArray().Single();
+        Assert.NotEqual(JsonValueKind.Null, revision.GetProperty("loginReplacedAt").ValueKind);
+        var name = revision.GetProperty("loginReplacedByName").GetString();
+        Assert.Equal(await TextAsync("SELECT DisplayName FROM tenancy.Users WHERE UserId = @U;", ("@U", admin)), name);
+        Assert.DoesNotContain("@", name, StringComparison.Ordinal);
+
+        // A pair used by Drafts only keeps connectors.manage.
+        var draftAsset = Guid.NewGuid();
+        await PersonaTenant.ScalarAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, LoginWrittenBy, LoginWrittenAt) VALUES (@T, N'Browser', N'drafts-only', @U, @U, SYSUTCDATETIME()); SELECT 1;", ("@T", tenant.TenantId), ("@U", admin));
+        await PersonaTenant.ScalarAsync("INSERT INTO assets.Assets (AssetId, TenantId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, N'Drafts only', 5, N'Browser', N'drafts-only'); SELECT 1;", ("@A", draftAsset), ("@T", tenant.TenantId));
+        await ConnectionUsingAsync(tenant, "drafts-only", "Draft");
+        using var draftOk = await limited.PutAsJsonAsync(Collection + "/" + draftAsset, new { username = "u2", password = "p2" });
+        Assert.Equal(HttpStatusCode.NoContent, draftOk.StatusCode);
+    }
+
+    /// <summary>SE-L01: an ARCHIVED connection with an Active revision still counts, so the publish rule cannot be dodged by archiving.</summary>
+    [Fact]
+    public async Task Replace_CountsArchivedActiveConnections_ForThePublishRule()
+    {
+        var (assetId, tenant) = await AddedAsync();
+        var connection = await ConnectionUsingAsync(tenant, "acme-portal", "Active");
+        await PersonaTenant.ScalarAsync("UPDATE connectors.Connections SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C; SELECT 1;", ("@U", tenant.Users["Admin"]), ("@C", connection));
+        using var noPublish = HostWithoutPublishFor(tenant.Users["Admin"]);
+        using var client = await tenant.ClientAsync(noPublish, "Admin");
+
+        using var denied = await client.PutAsJsonAsync(Collection + "/" + assetId, new { username = "u", password = "p" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal("PUBLISH_REQUIRED", (await JsonOf(denied)).GetProperty("code").GetString());
+    }
+
+    /// <summary>SE-L02: a pair that is on the platform list AND registered by the tenant is the same 404 as any miss, and the vault (the credentials file) is untouched.</summary>
+    [Fact]
+    public async Task Replace_OfAPairOnBothLists_Is404_AndTheVaultIsUntouched()
+    {
+        var (_, _) = await AddedAsync();
+        var tenant = await PersonaTenant.CreateAsync();
+        var scope = "both" + Guid.NewGuid().ToString("N")[..10];
+        var asset = Guid.NewGuid();
+        await PersonaTenant.ScalarAsync("INSERT INTO registry.AllowedCredentialScopes (TargetType, ScopeName) VALUES (N'Browser', @S); SELECT 1;", ("@S", scope));
+        await PersonaTenant.ScalarAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, LoginWrittenBy, LoginWrittenAt) VALUES (@T, N'Browser', @S, @U, @U, SYSUTCDATETIME()); SELECT 1;", ("@T", tenant.TenantId), ("@S", scope), ("@U", tenant.Users["Admin"]));
+        await PersonaTenant.ScalarAsync("INSERT INTO assets.Assets (AssetId, TenantId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, N'Both lists', 5, N'Browser', @S); SELECT 1;", ("@A", asset), ("@T", tenant.TenantId), ("@S", scope));
+        using var client = await tenant.ClientAsync(_factory, "Admin");
+        var before = await File.ReadAllTextAsync(FilePath);
+
+        using var response = await client.PutAsJsonAsync(Collection + "/" + asset, new { username = Username, password = Password });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(before, await File.ReadAllTextAsync(FilePath));
+        AssertDoesNotLeak(await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>SE-L04: after a write, the Platform API host's own platform secret provider AND its secret store answer "not found" for the written credentials/... name: the host is write-only toward customer logins.</summary>
+    [Fact]
+    public async Task AfterAWrite_ThePlatformApiHostCannotReadTheLoginBack()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var client = await tenant.ClientAsync(_factory, "Admin");
+        using var response = await client.PostAsJsonAsync(Collection, Add());
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Contains(tenant.TenantId.ToString("D"), await File.ReadAllTextAsync(FilePath), StringComparison.Ordinal); // the write happened
+        var name = CredentialSecretNaming.StaticName(tenant.TenantId, "Browser", "acme-portal");
+
+        var provider = _factory.Services.GetRequiredService<IPlatformSecretProvider>();
+        await Assert.ThrowsAsync<SecretNotFoundException>(() => provider.GetAsync(name));
+        if (_factory.Services.GetService<ISecretStore>() is { } store)
+        {
+            await Assert.ThrowsAsync<SecretNotFoundException>(() => store.GetAsync(name, CancellationToken.None));
+        }
+    }
+
+    /// <summary>SE-L05: refused attempts are budgeted per user (30 per 10 minutes): the first 30 invalid adds are 400 with a Denied row each; the 31st is 429 LOGIN_RATE_LIMITED and writes NO audit row (so at most 30 Denied rows exist).</summary>
+    [Fact]
+    public async Task RefusedAttempts_BeyondTheBudget_Are429_WithAtMostTheBudgetsDeniedRows()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var client = await tenant.ClientAsync(_factory, "Admin");
+        for (var i = 0; i < 30; i++)
+        {
+            using var invalid = await client.PostAsJsonAsync(Collection, Add(password: string.Empty));
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+
+        using var over = await client.PostAsJsonAsync(Collection, Add(password: string.Empty));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, over.StatusCode);
+        Assert.Equal("LOGIN_RATE_LIMITED", (await JsonOf(over)).GetProperty("code").GetString());
+        var rows = await LoginAuditAsync(tenant.TenantId);
+        Assert.Equal(30, rows.Count(r => r.Outcome == "Denied"));
+        Assert.DoesNotContain(rows, r => r.ReasonCode == "LOGIN_RATE_LIMITED");
+        Assert.Equal(30, rows.Count);
+
+        // Even a valid request from the same user is refused until the window drains.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.PostAsJsonAsync(Collection, Add())).StatusCode);
+    }
+
+
     // ------------------------------------------------------------------ fail closed and no store
 
     /// <summary>When the REQUIRED audit write fails the answer is 503 and nothing is stored: no file row, no scope row, no asset.</summary>
@@ -548,7 +749,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         {
             var definition = catalog.All.SingleOrDefault(d => d.EventType == type);
             Assert.NotNull(definition);
-            Assert.Equal(new[] { "assetId", "scopeName", "targetType" }, definition!.Attributes.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+            Assert.Equal(new[] { "activeConnectionCount", "assetId", "scopeName", "targetType" }, definition!.Attributes.Select(a => a.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         }
 
         var controller = typeof(AgentPlatform.WebApiGateway.Api.Controllers.CredentialLoginsController);
@@ -567,7 +768,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         IConfiguration Config(string? store, string? file = null) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["CredentialLogins:Store"] = store,
-            ["Secrets:Development:CredentialsFile"] = file,
+            [CredentialLoginHost.DevelopmentFileKey] = file,
         }).Build();
 
         var none = new ServiceCollection().AddCredentialLoginsHost(Config(null), new FakeEnvironment("Production"));
@@ -577,6 +778,9 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
 
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddCredentialLoginsHost(Config("Development", FilePath), new FakeEnvironment("Production")));
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddCredentialLoginsHost(Config("Development"), new FakeEnvironment("Development")));
+        // The Broker's key does NOT start the writer (SE-L04): only CredentialLogins:Development:File does.
+        var brokerKeyOnly = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["CredentialLogins:Store"] = "Development", ["Secrets:Development:CredentialsFile"] = FilePath }).Build();
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddCredentialLoginsHost(brokerKeyOnly, new FakeEnvironment("Development")));
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddCredentialLoginsHost(Config("HashiCorp"), new FakeEnvironment("Development")));
     }
 

@@ -218,8 +218,9 @@ internal static class DevLoginsFile
             {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // Windows reports a lock file another writer is deleting (DeleteOnClose) as access denied, not as a sharing violation (SE-L06): both mean "busy, try again".
                 Thread.Sleep(LockDelay);
             }
         }

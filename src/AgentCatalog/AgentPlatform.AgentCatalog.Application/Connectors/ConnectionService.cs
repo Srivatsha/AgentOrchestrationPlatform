@@ -71,6 +71,7 @@ public sealed class ConnectionService : IConnectionService
     private readonly IConnectorTestAudit? _testAudit;
     private readonly ICredentialHostPolicy? _hostPolicy;
     private readonly IConnectionWizardAudit? _discoveryAudit;
+    private readonly ICredentialLoginMarkerReader? _markers;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">Persistence.</param>
@@ -80,10 +81,12 @@ public sealed class ConnectionService : IConnectionService
     /// <param name="testAudit">Writes the platform audit record of every test request and refusal (build-connection-wizard W14). Null (hosts that do not compose the platform audit) refuses a test request that needs one: see <see cref="RequestConnectionTestAsync"/>.</param>
     /// <param name="hostPolicy">The destination binding rule, used only for the advisory "will the credential be used" answer recorded in the audit. Null records "Unknown".</param>
     /// <param name="discoveryAudit">Writes connectors.discovery.requested for a sample request (kind SampleRequest, host only). Null skips it.</param>
+    /// <param name="markers">Reads the "login replaced" marker of a revision's credential pair (SE-L01). Null leaves the marker fields empty.</param>
     public ConnectionService(
         IConnectionStore store, BaseUrlPolicy baseUrlPolicy, CatalogCallerGuard guard, ILogger<ConnectionService> logger,
-        IConnectorTestAudit? testAudit = null, ICredentialHostPolicy? hostPolicy = null, IConnectionWizardAudit? discoveryAudit = null)
+        IConnectorTestAudit? testAudit = null, ICredentialHostPolicy? hostPolicy = null, IConnectionWizardAudit? discoveryAudit = null, ICredentialLoginMarkerReader? markers = null)
     {
+        _markers = markers;
         _discoveryAudit = discoveryAudit;
         _store = store;
         _checker = new ConnectionContentChecker(baseUrlPolicy);
@@ -127,10 +130,35 @@ public sealed class ConnectionService : IConnectionService
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Require agents.view; read the connection in the caller's tenant (missing is the same not-found).
+    /// 2. SE-L01: for each revision with a credential pair, read the pair's "login replaced" marker (when and by whom, display name only) and attach it to that revision.
+    /// </remarks>
     public async Task<ConnectionDetail> GetAsync(Guid connectionId, CancellationToken cancellationToken)
     {
         var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.AgentsView).ConfigureAwait(false);
-        return await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        var detail = await _store.FindAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
+        if (_markers is null)
+        {
+            return detail;
+        }
+
+        var revisions = new List<ConnectionRevisionRecord>(detail.Revisions.Count);
+        foreach (var revision in detail.Revisions)
+        {
+            if (revision.CredentialTargetType is { } target && revision.CredentialScopeName is { } scope
+                && await _markers.FindAsync(tenantId, target, scope, cancellationToken).ConfigureAwait(false) is { } marker)
+            {
+                revisions.Add(revision with { LoginReplacedAt = marker.ReplacedAt, LoginReplacedByName = marker.ReplacedByName });
+            }
+            else
+            {
+                revisions.Add(revision);
+            }
+        }
+
+        return detail with { Revisions = revisions };
     }
 
     /// <inheritdoc />

@@ -11,6 +11,11 @@
 // Deviation from the brief's wording, recorded in the threat note: LoginWrittenAt is set right after the vault write and BEFORE the asset is created. A scope row that never got a
 // login written is reusable by the next add; if the write-time mark came last, a failure of that mark would leave a live asset pointing at a scope the next add could overwrite.
 // Replace follows the same order with its own event, for a Credential asset whose pair is a scope THIS tenant registered.
+//
+// Revision cycle 1 (Security findings): (SE-L01) replacing a login whose pair is used by ANY Active revision of the tenant (archived connections count too) also needs connectors.publish,
+// checked server-side (403 PUBLISH_REQUIRED, audited Denied); the replaced audit rows carry activeConnectionCount (a count only) and the replace is stamped so the Console can show who replaced
+// it and when. (SE-L03) an add holds a per-(tenant, target, scope) lock from re-reading the scope state through marking the login written, so two adds cannot share a reservation.
+// (SE-L05) a per-user budget of REFUSED attempts is checked first; beyond it the answer is 429 LOGIN_RATE_LIMITED and NO audit row is written (the budget's rows are the trail).
 
 using Microsoft.Extensions.Logging;
 
@@ -103,7 +108,7 @@ public sealed class CredentialLoginService
                 }
             }
 
-            list.Add(new SavedLogin(row.AssetId, row.Name, row.ProjectId, row.TargetType, row.ScopeName, row.ConnectionCount));
+            list.Add(new SavedLogin(row.AssetId, row.Name, row.ProjectId, row.TargetType, row.ScopeName, row.ConnectionCount, row.ActiveConnectionCount));
         }
 
         return list;
@@ -125,31 +130,34 @@ public sealed class CredentialLoginService
     /// 2. Derive the scope: the base from the connection name, then -2 to -99 while the pair is taken (platform list or a written tenant row); none left is 409 LOGIN_SCOPE_EXHAUSTED.
     /// 3. Require a login store (501), take a rate-limit slot (429) and require the asset name to be free (409).
     /// 4. Write the REQUIRED Granted audit record first; when it cannot be written nothing is stored (the exception propagates and the host answers 503).
-    /// 5. Reserve the scope row (a row left by an earlier failed attempt is reused), write the secret, record LoginWrittenAt, then create the tenant-default Credential asset.
+    /// 5. Take the per-scope lock (not granted is 409 LOGIN_SCOPE_CONFLICT, SE-L03), read the scope state again under it (taken is the same conflict), reserve the scope row (a row left by an earlier failed
+    ///    attempt is reused; nobody else holds it), write the secret, record LoginWrittenAt, then create the tenant-default Credential asset; the lock is released on every path.
     /// 6. A failure after step 4 writes an Error record with a fixed code and answers with a fixed message.
+    /// 0. (first of all, SE-L05) A user who has used up the refused-attempt budget gets 429 LOGIN_RATE_LIMITED with no audit row.
     /// </remarks>
     public async Task<StoredLogin> AddAsync(
         Guid tenantId, Guid userId, string? connectionType, string? connectionName, string? loginName, LoginCredentials credentials, CancellationToken cancellationToken)
     {
         const LoginAuditAction action = LoginAuditAction.Stored;
+        RefuseWhenBudgetSpent(userId, tenantId);
         if (!CredentialLoginRules.TryMapTargetType(connectionType, out var target))
         {
-            throw await RefuseAsync(action, tenantId, Unsupported(), null, null, null).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, Unsupported(), null, null, null).ConfigureAwait(false);
         }
 
         if (!CredentialLoginRules.IsValidName(connectionName))
         {
-            throw await RefuseAsync(action, tenantId, Invalid("connectionName"), target, null, null).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, Invalid("connectionName"), target, null, null).ConfigureAwait(false);
         }
 
         if (!CredentialLoginRules.IsValidName(loginName))
         {
-            throw await RefuseAsync(action, tenantId, Invalid("loginName"), target, null, null).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, Invalid("loginName"), target, null, null).ConfigureAwait(false);
         }
 
         if (CredentialLoginRules.ValidateCredentials(credentials.Username, credentials.Password) is { } badField)
         {
-            throw await RefuseAsync(action, tenantId, Invalid(badField), target, null, null).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, Invalid(badField), target, null, null).ConfigureAwait(false);
         }
 
         var baseScope = CredentialLoginRules.DeriveScope(connectionName!.Trim());
@@ -169,31 +177,42 @@ public sealed class CredentialLoginService
         if (scope is null)
         {
             throw await RefuseAsync(
-                action, tenantId, new CredentialLoginException("LOGIN_SCOPE_EXHAUSTED", 409, "Too many logins already use a name like this one. Choose a different connection name."), target, null, null).ConfigureAwait(false);
+                action, tenantId, userId, new CredentialLoginException("LOGIN_SCOPE_EXHAUSTED", 409, "Too many logins already use a name like this one. Choose a different connection name."), target, null, null).ConfigureAwait(false);
         }
 
         if (!_vault.CanStore)
         {
-            throw await RefuseAsync(action, tenantId, NotConfigured(scope), target, scope, null).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, NotConfigured(scope), target, scope, null).ConfigureAwait(false);
         }
 
         if (!_limiter.TryAcquire(tenantId, userId))
         {
-            throw await RefuseAsync(action, tenantId, RateLimited(), target, scope, null).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, RateLimited(), target, scope, null).ConfigureAwait(false);
         }
 
         var loginAssetName = loginName!.Trim();
         if (await _assets.FindTenantAssetIdByNameAsync(tenantId, loginAssetName, cancellationToken).ConfigureAwait(false) is not null)
         {
-            throw await RefuseAsync(action, tenantId, new CredentialLoginException("LOGIN_NAME_TAKEN", 409, "A shared asset with this name already exists. Choose another login name."), target, scope, null).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, new CredentialLoginException("LOGIN_NAME_TAKEN", 409, "A shared asset with this name already exists. Choose another login name."), target, scope, null).ConfigureAwait(false);
         }
 
         await GrantAsync(action, tenantId, target, scope, null, cancellationToken).ConfigureAwait(false);
 
         string stage = "SCOPE_RESERVE_FAILED";
+        IAsyncDisposable? scopeLock = null;
         try
         {
-            if (state == LoginScopeState.Free && !await _scopes.TryReserveAsync(tenantId, userId, target, scope, cancellationToken).ConfigureAwait(false))
+            // SE-L03: nobody waits; a second add of the same scope while the first is between reserve and mark gets LOGIN_SCOPE_CONFLICT. The state is read again UNDER the lock, so a
+            // reservation is reused only when no other add holds it, and a scope another add finished in the meantime is refused.
+            scopeLock = await _scopes.TryLockAsync(tenantId, target, scope, cancellationToken).ConfigureAwait(false);
+            if (scopeLock is not null)
+            {
+                state = await _scopes.GetStateAsync(tenantId, target, scope, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (scopeLock is null
+                || state == LoginScopeState.Taken
+                || (state == LoginScopeState.Free && !await _scopes.TryReserveAsync(tenantId, userId, target, scope, cancellationToken).ConfigureAwait(false)))
             {
                 await FailAsync(action, tenantId, "SCOPE_CONFLICT", target, scope, null).ConfigureAwait(false);
                 throw new CredentialLoginException("LOGIN_SCOPE_CONFLICT", 409, "Another login took this name a moment ago. Try again.") { AuditWritten = true };
@@ -224,6 +243,13 @@ public sealed class CredentialLoginService
             _logger.LogError("Credential login add failed at {Stage} ({FailureType}) for tenant {TenantId}.", stage, ex.GetType().Name, tenantId);
             throw FailureFor(stage);
         }
+        finally
+        {
+            if (scopeLock is not null)
+            {
+                await scopeLock.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>Replaces the stored login of a Credential asset whose pair is a scope this tenant registered.</summary>
@@ -231,22 +257,26 @@ public sealed class CredentialLoginService
     /// <param name="userId">The caller (validated claims).</param>
     /// <param name="assetId">The Credential asset.</param>
     /// <param name="credentials">The new username and password (dropped when this returns).</param>
+    /// <param name="canPublish">Whether the caller holds connectors.publish (resolved by the controller from the caller's database personas; never from the request). SE-L01: required when an Active connection uses the pair.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <exception cref="CredentialLoginException">404 NOT_FOUND (missing, another tenant's, a project the caller cannot reach, a platform-list scope or a type that takes no login: all the same), 400 LOGIN_INVALID, 501, 429, 503.</exception>
+    /// <exception cref="CredentialLoginException">403 PUBLISH_REQUIRED (the pair is used by an Active connection and the caller lacks connectors.publish), 404 NOT_FOUND (missing, another tenant's, a project the caller cannot reach, a platform-list scope or a type that takes no login: all the same), 400 LOGIN_INVALID, 501, 429, 503.</exception>
     /// <remarks>
     /// Steps:
     /// 1. Validate the credentials.
     /// 2. Find the Credential asset in the tenant; a project asset needs project reach; its target type must be Browser, Relational or Mailbox and its pair must be a scope THIS tenant
     ///    registered. Every miss is the same 404.
-    /// 3. Require a login store (501) and a rate-limit slot (429).
-    /// 4. Write the REQUIRED Granted audit record; then write the secret and record LoginWrittenAt. A failure writes an Error record with a fixed code.
+    /// 3. SE-L01: when any Active revision of the tenant (archived connections too) uses the pair, require connectors.publish (403 PUBLISH_REQUIRED, audited Denied with the count); a pair used by Drafts only stays connectors.manage.
+    /// 4. Require a login store (501) and a rate-limit slot (429).
+    /// 5. Write the REQUIRED Granted audit record (with activeConnectionCount); then write the secret and record LoginWrittenAt plus the replaced marker. A failure writes an Error record with a fixed code.
+    /// 0. (first of all, SE-L05) a user who has used up the refused-attempt budget gets 429 with no audit row.
     /// </remarks>
-    public async Task ReplaceAsync(Guid tenantId, Guid userId, Guid assetId, LoginCredentials credentials, CancellationToken cancellationToken)
+    public async Task ReplaceAsync(Guid tenantId, Guid userId, Guid assetId, LoginCredentials credentials, bool canPublish, CancellationToken cancellationToken)
     {
         const LoginAuditAction action = LoginAuditAction.Replaced;
+        RefuseWhenBudgetSpent(userId, tenantId);
         if (CredentialLoginRules.ValidateCredentials(credentials.Username, credentials.Password) is { } badField)
         {
-            throw await RefuseAsync(action, tenantId, Invalid(badField), null, null, assetId).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, Invalid(badField), null, null, assetId).ConfigureAwait(false);
         }
 
         var asset = await _assets.FindAsync(tenantId, assetId, cancellationToken).ConfigureAwait(false);
@@ -256,33 +286,40 @@ public sealed class CredentialLoginService
             && await _scopes.IsTenantRegisteredAsync(tenantId, asset.TargetType, asset.ScopeName, cancellationToken).ConfigureAwait(false);
         if (!found)
         {
-            throw await RefuseAsync(action, tenantId, new CredentialLoginException("NOT_FOUND", 404, "The requested item was not found."), null, null, assetId).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, new CredentialLoginException("NOT_FOUND", 404, "The requested item was not found."), null, null, assetId).ConfigureAwait(false);
         }
 
         var target = asset!.TargetType;
         var scope = asset.ScopeName;
+        var activeCount = asset.ActiveConnectionCount;
+        if (activeCount > 0 && !canPublish)
+        {
+            throw await RefuseAsync(
+                action, tenantId, userId, new CredentialLoginException("PUBLISH_REQUIRED", 403, "This login is used by an Active connection. Replacing it needs the connectors.publish permission."), target, scope, assetId, activeCount).ConfigureAwait(false);
+        }
+
         if (!_vault.CanStore)
         {
-            throw await RefuseAsync(action, tenantId, NotConfigured(scope), target, scope, assetId).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, NotConfigured(scope), target, scope, assetId, activeCount).ConfigureAwait(false);
         }
 
         if (!_limiter.TryAcquire(tenantId, userId))
         {
-            throw await RefuseAsync(action, tenantId, RateLimited(), target, scope, assetId).ConfigureAwait(false);
+            throw await RefuseAsync(action, tenantId, userId, RateLimited(), target, scope, assetId, activeCount).ConfigureAwait(false);
         }
 
-        await GrantAsync(action, tenantId, target, scope, assetId, cancellationToken).ConfigureAwait(false);
+        await GrantAsync(action, tenantId, target, scope, assetId, cancellationToken, activeCount).ConfigureAwait(false);
         var stage = "VAULT_WRITE_FAILED";
         try
         {
             await _vault.StoreAsync(tenantId, target, scope, credentials, cancellationToken).ConfigureAwait(false);
             stage = "SCOPE_MARK_FAILED";
-            await _scopes.MarkLoginWrittenAsync(tenantId, userId, target, scope, cancellationToken).ConfigureAwait(false);
-            _logger.LogInformation("Credential login replaced: asset {AssetId}, target type {TargetType}, tenant {TenantId}, user {UserId}.", assetId, target, tenantId, userId);
+            await _scopes.MarkLoginReplacedAsync(tenantId, userId, target, scope, cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Credential login replaced: asset {AssetId}, target type {TargetType}, active connections {ActiveConnections}, tenant {TenantId}, user {UserId}.", assetId, target, activeCount, tenantId, userId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await FailAsync(action, tenantId, stage, target, scope, assetId).ConfigureAwait(false);
+            await FailAsync(action, tenantId, stage, target, scope, assetId, activeCount).ConfigureAwait(false);
             _logger.LogError("Credential login replace failed at {Stage} ({FailureType}) for tenant {TenantId}.", stage, ex.GetType().Name, tenantId);
             throw FailureFor(stage);
         }
@@ -296,20 +333,40 @@ public sealed class CredentialLoginService
     /// <param name="assetId">The asset id when known.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <remarks>Steps: append the Granted record with required = true. A failure PROPAGATES UNCHANGED (nothing has been stored yet); the host's audited-endpoint pipeline turns the audit write failure into 503 and queues its own Error row.</remarks>
-    private Task GrantAsync(LoginAuditAction action, Guid tenantId, string target, string scope, Guid? assetId, CancellationToken cancellationToken) =>
-        _audit.RecordAsync(new LoginAuditEvent(action, LoginAuditOutcome.Granted, null, tenantId, target, scope, assetId), required: true, cancellationToken);
+    private Task GrantAsync(LoginAuditAction action, Guid tenantId, string target, string scope, Guid? assetId, CancellationToken cancellationToken, int? activeConnectionCount = null) =>
+        _audit.RecordAsync(new LoginAuditEvent(action, LoginAuditOutcome.Granted, null, tenantId, target, scope, assetId, activeConnectionCount), required: true, cancellationToken);
+
+    /// <summary>Answers 429 with no audit row when the user has used up the refused-attempt budget (SE-L05).</summary>
+    /// <param name="userId">The caller (validated claims).</param>
+    /// <param name="tenantId">The caller's tenant (for the operational log only).</param>
+    /// <exception cref="CredentialLoginException">429 LOGIN_RATE_LIMITED, marked audited so the host adds nothing.</exception>
+    /// <remarks>Steps: ask the limiter; when spent, tell the audit port to suppress the pipeline's own record, log by ids only, and throw. Nothing is recorded, so the window drains on its own.</remarks>
+    private void RefuseWhenBudgetSpent(Guid userId, Guid tenantId)
+    {
+        if (!_limiter.RefusalBudgetExhausted(userId))
+        {
+            return;
+        }
+
+        _audit.SuppressPipelineRecord();
+        _logger.LogWarning("Credential login attempt refused without an audit row: refused-attempt budget spent for user {UserId} in tenant {TenantId}.", userId, tenantId);
+        throw new CredentialLoginException("LOGIN_RATE_LIMITED", 429, "Too many logins were added or replaced recently. Wait a few minutes and try again.") { AuditWritten = true };
+    }
 
     /// <summary>Writes a best-effort Denied record for a refusal and returns the exception to throw.</summary>
     /// <param name="action">Stored or Replaced.</param>
     /// <param name="tenantId">The tenant.</param>
+    /// <param name="userId">The caller (counted against the refused-attempt budget).</param>
     /// <param name="exception">The refusal.</param>
     /// <param name="target">The target type when known.</param>
     /// <param name="scope">The scope name when known.</param>
     /// <param name="assetId">The asset id when known.</param>
     /// <returns>The same exception, marked as audited.</returns>
-    private async Task<CredentialLoginException> RefuseAsync(LoginAuditAction action, Guid tenantId, CredentialLoginException exception, string? target, string? scope, Guid? assetId)
+    private async Task<CredentialLoginException> RefuseAsync(
+        LoginAuditAction action, Guid tenantId, Guid userId, CredentialLoginException exception, string? target, string? scope, Guid? assetId, int? activeConnectionCount = null)
     {
-        await WriteBestEffortAsync(new LoginAuditEvent(action, LoginAuditOutcome.Denied, exception.Code, tenantId, target, scope, assetId)).ConfigureAwait(false);
+        _limiter.RecordRefusal(userId);
+        await WriteBestEffortAsync(new LoginAuditEvent(action, LoginAuditOutcome.Denied, exception.Code, tenantId, target, scope, assetId, activeConnectionCount)).ConfigureAwait(false);
         exception.AuditWritten = true;
         return exception;
     }
@@ -321,8 +378,8 @@ public sealed class CredentialLoginService
     /// <param name="target">The target type.</param>
     /// <param name="scope">The scope name.</param>
     /// <param name="assetId">The asset id when known.</param>
-    private Task FailAsync(LoginAuditAction action, Guid tenantId, string reason, string target, string scope, Guid? assetId) =>
-        WriteBestEffortAsync(new LoginAuditEvent(action, LoginAuditOutcome.Error, reason, tenantId, target, scope, assetId));
+    private Task FailAsync(LoginAuditAction action, Guid tenantId, string reason, string target, string scope, Guid? assetId, int? activeConnectionCount = null) =>
+        WriteBestEffortAsync(new LoginAuditEvent(action, LoginAuditOutcome.Error, reason, tenantId, target, scope, assetId, activeConnectionCount));
 
     /// <summary>Writes a non-required record; a failure is logged by exception type and never changes the answer.</summary>
     /// <param name="auditEvent">The record.</param>

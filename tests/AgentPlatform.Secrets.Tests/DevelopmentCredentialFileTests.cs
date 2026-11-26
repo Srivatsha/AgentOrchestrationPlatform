@@ -144,17 +144,19 @@ public sealed class DevelopmentCredentialFileTests : IDisposable
         Assert.False(File.Exists(FilePath));
     }
 
-    /// <summary>Many writers in parallel lose no row (the cross-process lock serialises the read-modify-write); the file is always complete JSON.</summary>
+    /// <summary>Many writers in parallel (16 stores, 96 writes; SE-L06: on Windows the lock file another writer is deleting can answer access denied, which is retried like a sharing violation) lose no row (the cross-process lock serialises the read-modify-write); the file is always complete JSON.</summary>
     [Fact]
     public async Task ConcurrentWriters_LoseNoRow()
     {
-        var writers = Enumerable.Range(0, 3).Select(_ => new DevelopmentCredentialFileStore(FilePath, isDevelopment: true)).ToArray();
-        await Task.WhenAll(Enumerable.Range(0, 24).Select(i => Task.Run(() =>
-            writers[i % 3].StoreAsync(Tenant, "Browser", "scope-" + i, Login("u" + i, "p" + i), CancellationToken.None))));
+        const int writerCount = 16;
+        const int writes = 96;
+        var writers = Enumerable.Range(0, writerCount).Select(_ => new DevelopmentCredentialFileStore(FilePath, isDevelopment: true)).ToArray();
+        await Task.WhenAll(Enumerable.Range(0, writes).Select(i => Task.Run(() =>
+            writers[i % writerCount].StoreAsync(Tenant, "Browser", "scope-" + i, Login("u" + i, "p" + i), CancellationToken.None))));
 
         var rows = JsonNode.Parse(File.ReadAllText(FilePath))!["logins"]!.AsArray();
-        Assert.Equal(24, rows.Count);
-        Assert.Equal(24, rows.Select(r => (string?)r!["scope"]).Distinct().Count());
+        Assert.Equal(writes, rows.Count);
+        Assert.Equal(writes, rows.Select(r => (string?)r!["scope"]).Distinct().Count());
     }
 
     /// <summary>The reader built BEFORE the write serves a login written later, and a replacement of the SAME size straight afterwards (no restart, no stale cache).</summary>

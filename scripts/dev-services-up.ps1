@@ -449,7 +449,8 @@ Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Reg
 # build-browser-connection-wizard A5: a login added in the Console is written (write only) to the SAME git-ignored dev-logins file the Credential Broker reads, so the next test or run
 # uses it without restarting the Broker. Development only (the host refuses CredentialLogins:Store=Development anywhere else); not with -Vault, where production vault writers are a follow-up
 # and the Console says "your platform team stores the login". The values are in this window's environment only, never on a command line.
-$apiLoginEnv = if ($Vault) { "" } else { "`$env:CredentialLogins__Store = 'Development'; `$env:Secrets__Development__CredentialsFile = '$devLoginsFile'; " }
+$apiLoginEnv = if ($Vault) { "" } else { "`$env:CredentialLogins__Store = 'Development'; `$env:CredentialLogins__Development__File = '$devLoginsFile'; " }
+# SE-L04: the Platform API gets the WRITER's own key (CredentialLogins__Development__File), never Secrets__Development__CredentialsFile, which would let its platform secret provider read the file. Only the Broker gets that one.
 $apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; ${publicKeyEnv}${apiLoginEnv}dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"

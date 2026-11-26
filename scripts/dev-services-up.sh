@@ -191,7 +191,8 @@ step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry
 # uses it without restarting the Broker. Development only; not with VAULT=true (production vault writers are a follow-up: the Console then says "your platform team stores the login").
 API_LOGIN_ENV=()
 if [ "$VAULT" != "true" ]; then
-    API_LOGIN_ENV=("CredentialLogins__Store=Development" "Secrets__Development__CredentialsFile=$LOG_DIR/dev-logins.json")
+    API_LOGIN_ENV=("CredentialLogins__Store=Development" "CredentialLogins__Development__File=$LOG_DIR/dev-logins.json")
+    # SE-L04: the writer's own key, never Secrets__Development__CredentialsFile (Broker only: it would let the Platform API's own secret provider read the file).
 fi
 (cd "$REPO_ROOT" && env ASPNETCORE_ENVIRONMENT=Development ${API_LOGIN_ENV[@]+"${API_LOGIN_ENV[@]}"} nohup dotnet run \
     --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj \

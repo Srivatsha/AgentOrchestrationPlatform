@@ -17,6 +17,9 @@ public sealed class SlidingWindowLoginRateLimiter : ICredentialLoginRateLimiter
     private readonly TimeSpan _tenantWindow;
     private readonly ConcurrentDictionary<Guid, Queue<DateTimeOffset>> _users = new();
     private readonly ConcurrentDictionary<Guid, Queue<DateTimeOffset>> _tenants = new();
+    private readonly ConcurrentDictionary<Guid, Queue<DateTimeOffset>> _refusals = new();
+    private readonly int _perUserRefusals;
+    private readonly TimeSpan _refusalWindow;
     private readonly object _gate = new();
 
     /// <summary>Creates the limiter.</summary>
@@ -25,8 +28,13 @@ public sealed class SlidingWindowLoginRateLimiter : ICredentialLoginRateLimiter
     /// <param name="userWindow">The per-user window (default 10 minutes).</param>
     /// <param name="perTenant">Attempts allowed per tenant per <paramref name="tenantWindow"/> (default 30).</param>
     /// <param name="tenantWindow">The per-tenant window (default 1 hour).</param>
-    public SlidingWindowLoginRateLimiter(TimeProvider time, int perUser = 10, TimeSpan? userWindow = null, int perTenant = 30, TimeSpan? tenantWindow = null)
+    /// <param name="perUserRefusals">Refused attempts allowed per user per <paramref name="refusalWindow"/> (default 30, SE-L05).</param>
+    /// <param name="refusalWindow">The refused-attempt window (default 10 minutes).</param>
+    public SlidingWindowLoginRateLimiter(
+        TimeProvider time, int perUser = 10, TimeSpan? userWindow = null, int perTenant = 30, TimeSpan? tenantWindow = null, int perUserRefusals = 30, TimeSpan? refusalWindow = null)
     {
+        _perUserRefusals = perUserRefusals;
+        _refusalWindow = refusalWindow ?? TimeSpan.FromMinutes(10);
         _time = time;
         _perUser = perUser;
         _userWindow = userWindow ?? TimeSpan.FromMinutes(10);
@@ -58,6 +66,30 @@ public sealed class SlidingWindowLoginRateLimiter : ICredentialLoginRateLimiter
             user.Enqueue(now);
             tenant.Enqueue(now);
             return true;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: under the lock, drop the user's refusals that fell out of the window and compare the rest with the budget. Nothing is recorded here.</remarks>
+    public bool RefusalBudgetExhausted(Guid userId)
+    {
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            var queue = _refusals.GetOrAdd(userId, _ => new Queue<DateTimeOffset>());
+            Trim(queue, now - _refusalWindow);
+            return queue.Count >= _perUserRefusals;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: under the lock, record the time of the refusal in the user's window.</remarks>
+    public void RecordRefusal(Guid userId)
+    {
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            _refusals.GetOrAdd(userId, _ => new Queue<DateTimeOffset>()).Enqueue(now);
         }
     }
 

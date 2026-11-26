@@ -117,9 +117,12 @@ public sealed record ConnectionSummary(
 /// <param name="ActivatedBy">The activator.</param>
 /// <param name="ActivatedAt">When.</param>
 /// <param name="RowVersion">Concurrency token (If-Match on activate).</param>
+/// <param name="LoginReplacedAt">SE-L01 (additive, read-only, set by GET /connections/{id} only): when the stored login behind this revision's credential pair was last replaced after its first write; null when never replaced or the pair is not a login registered from the Console.</param>
+/// <param name="LoginReplacedByName">SE-L01: the display name (never an e-mail address) of the person who replaced it; null with <paramref name="LoginReplacedAt"/>.</param>
 public sealed record ConnectionRevisionRecord(
     Guid RevisionId, Guid ConnectionId, int RevisionNumber, string Status, string BaseUrl, string ParametersJson, string? CredentialTargetType,
-    string? CredentialScopeName, int MaxRecordsPerCall, Guid AuthoredBy, DateTime AuthoredAt, Guid? ActivatedBy, DateTime? ActivatedAt, string RowVersion);
+    string? CredentialScopeName, int MaxRecordsPerCall, Guid AuthoredBy, DateTime AuthoredAt, Guid? ActivatedBy, DateTime? ActivatedAt, string RowVersion,
+    DateTime? LoginReplacedAt = null, string? LoginReplacedByName = null);
 
 /// <summary>A connection with its revisions.</summary>
 /// <param name="Connection">The connection.</param>

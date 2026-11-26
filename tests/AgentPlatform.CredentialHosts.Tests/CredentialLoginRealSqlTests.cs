@@ -2,9 +2,11 @@
 // [DB] build-browser-connection-wizard A3/A4 against the REAL implementations and the real test database named by AGENTPLATFORM_TEST_DATABASE (migration 0065 applied): the REAL
 // SqlCredentialScopeCatalog (the picker lists the platform list AND the caller's own registered scopes, never another tenant's), the REAL SqlCredentialLoginScopes (state, reserve race,
 // written mark, tenant-only registration), the REAL SqlCredentialLoginAssetReader (Credential assets by id and tenant, connection counts, tenant-wide name lookup), the table's CHECK
-// constraints (the Broker's scope rule), and its grants (app_role may insert and mark a login written, never delete or re-key a row; the Runner and Broker role may only read).
+// constraints (the Broker's scope rule), the revision-cycle-1 additions (migration 0067: the replaced marker and its display-name reader, the per-scope applock, a pair on the platform list
+// is never "tenant registered", Active connection counts that include archived connections), and its grants (app_role may insert and mark a login written, never delete or re-key a row; the Runner and Broker role may only read).
 
 using AgentPlatform.CredentialHosts.Application;
+using AgentPlatform.CredentialHosts.Domain;
 using AgentPlatform.CredentialHosts.Infrastructure;
 using Microsoft.Data.SqlClient;
 using Xunit;
@@ -110,6 +112,77 @@ public sealed class CredentialLoginRealSqlTests
         Assert.False(await scopes.IsTenantRegisteredAsync(tenant, "Browser", platform, CancellationToken.None));
     }
 
+    /// <summary>SE-L02: a pair that is on the platform list AND has a tenant row is NOT replaceable as a tenant login (operator curated wins).</summary>
+    [Fact]
+    public async Task Scopes_IsTenantRegistered_IsFalseWhenThePairIsAlsoOnThePlatformList()
+    {
+        var tenant = await NewTenantAsync();
+        var user = await NewUserAsync();
+        var platform = await NewScopeAsync("Browser");
+        await AddScopeRowAsync(tenant, user, "Browser", platform, written: true);
+
+        Assert.False(await Scopes().IsTenantRegisteredAsync(tenant, "Browser", platform, CancellationToken.None));
+    }
+
+    /// <summary>SE-L01: MarkLoginReplaced stamps the replacer and the time (and the last write); the marker reader answers the display name through the tenant's membership, null before any replace, never another tenant's.</summary>
+    [Fact]
+    public async Task Scopes_MarkLoginReplaced_ShowsWhenAndByWhom()
+    {
+        var tenant = await NewTenantAsync();
+        var other = await NewTenantAsync();
+        var user = await NewUserAsync();
+        await ExecAsync("INSERT INTO tenancy.TenantUsers (TenantId, UserId) VALUES (@T, @U);", ("@T", tenant), ("@U", user));
+        var scope = NewName();
+        var scopes = Scopes();
+        var markers = new SqlCredentialLoginMarkerReader(() => ConnectionString);
+        Assert.True(await scopes.TryReserveAsync(tenant, user, "Browser", scope, CancellationToken.None));
+        await scopes.MarkLoginWrittenAsync(tenant, user, "Browser", scope, CancellationToken.None);
+
+        Assert.Null(await markers.FindAsync(tenant, "Browser", scope, CancellationToken.None)); // the first write is not a replace
+
+        await scopes.MarkLoginReplacedAsync(tenant, user, "Browser", scope, CancellationToken.None);
+
+        var marker = await markers.FindAsync(tenant, "Browser", scope, CancellationToken.None);
+        Assert.NotNull(marker);
+        Assert.Equal("CredentialHosts Test User", marker!.ReplacedByName);
+        Assert.InRange((DateTime.UtcNow - marker.ReplacedAt).TotalMinutes, -1, 5);
+        Assert.Null(await markers.FindAsync(other, "Browser", scope, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scopes.MarkLoginReplacedAsync(tenant, user, "Browser", NewName(), CancellationToken.None));
+
+        // A replacer who is not (any longer) a member of the tenant is shown as "Unknown user", never by e-mail.
+        var stranger = await NewUserAsync();
+        var scope2 = NewName();
+        await AddScopeRowAsync(tenant, user, "Browser", scope2, written: true);
+        await scopes.MarkLoginReplacedAsync(tenant, stranger, "Browser", scope2, CancellationToken.None);
+        Assert.Equal("Unknown user", (await markers.FindAsync(tenant, "Browser", scope2, CancellationToken.None))!.ReplacedByName);
+    }
+
+    /// <summary>SE-L03: the per-scope applock is exclusive per (tenant, target, scope), never waits, is independent across scopes and tenants, and is free again after dispose.</summary>
+    [Fact]
+    public async Task Scopes_TryLock_IsExclusivePerScope_AndReleasedOnDispose()
+    {
+        var tenant = await NewTenantAsync();
+        var other = await NewTenantAsync();
+        var scope = NewName();
+        var scopes = Scopes();
+
+        var first = await scopes.TryLockAsync(tenant, "Browser", scope, CancellationToken.None);
+        Assert.NotNull(first);
+        Assert.Null(await scopes.TryLockAsync(tenant, "Browser", scope, CancellationToken.None));
+        Assert.Null(await scopes.TryLockAsync(tenant, "Browser", scope.ToUpperInvariant(), CancellationToken.None)); // the Broker folds case, so the lock does too
+        var otherScope = await scopes.TryLockAsync(tenant, "Browser", NewName(), CancellationToken.None);
+        var otherTenant = await scopes.TryLockAsync(other, "Browser", scope, CancellationToken.None);
+        Assert.NotNull(otherScope);
+        Assert.NotNull(otherTenant);
+
+        await first!.DisposeAsync();
+        var again = await scopes.TryLockAsync(tenant, "Browser", scope, CancellationToken.None);
+        Assert.NotNull(again);
+        await again!.DisposeAsync();
+        await otherScope!.DisposeAsync();
+        await otherTenant!.DisposeAsync();
+    }
+
     /// <summary>The table enforces the Broker's scope rule and the three target types; a bad row is refused by the database itself.</summary>
     [Theory]
     [InlineData("Browser", "a_b")]
@@ -203,6 +276,32 @@ public sealed class CredentialLoginRealSqlTests
         Assert.Equal(asset, await reader.FindTenantAssetIdByNameAsync(t.TenantId, "Portal login", CancellationToken.None));
         Assert.NotNull(await reader.FindTenantAssetIdByNameAsync(t.TenantId, "Plain text", CancellationToken.None)); // a name taken by ANY type is taken
         Assert.Null(await reader.FindTenantAssetIdByNameAsync(t.TenantId, "Nothing here", CancellationToken.None));
+    }
+
+    /// <summary>SE-L01: ActiveConnectionCount counts connections with an ACTIVE revision on the pair, archived connections included; Drafts and Superseded revisions do not count; ConnectionCount keeps its meaning (non-archived, Active or Draft).</summary>
+    [Fact]
+    public async Task AssetReader_CountsActiveConnections_IncludingArchivedOnes()
+    {
+        var t = await NewTenantAsync2();
+        var scope = NewName();
+        var asset = await AddCredentialAssetAsync(t.TenantId, "Portal login", "Browser", scope);
+        var reader = new SqlCredentialLoginAssetReader(() => ConnectionString);
+
+        var draftOnly = await NewConnectionAsync(t);
+        await NewDraftAsync(t, draftOnly, 1, "https://portal.example.test/", "Browser", scope);
+        var row = (await reader.FindAsync(t.TenantId, asset, CancellationToken.None))!;
+        Assert.Equal((1, 0), (row.ConnectionCount, row.ActiveConnectionCount));
+
+        var active = await NewConnectionAsync(t);
+        var revision = await NewDraftAsync(t, active, 1, "https://portal.example.test/", "Browser", scope);
+        await ExecAsync("UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @U, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@U", t.Checker), ("@R", revision));
+        row = (await reader.FindAsync(t.TenantId, asset, CancellationToken.None))!;
+        Assert.Equal((2, 1), (row.ConnectionCount, row.ActiveConnectionCount));
+
+        await ExecAsync("UPDATE connectors.Connections SET ArchivedAt = SYSUTCDATETIME(), ArchivedBy = @U WHERE ConnectionId = @C;", ("@U", t.Checker), ("@C", active));
+        row = (await reader.FindAsync(t.TenantId, asset, CancellationToken.None))!;
+        Assert.Equal((1, 1), (row.ConnectionCount, row.ActiveConnectionCount)); // archived: no longer listed as a connection, still counted as Active for the publish rule
+        Assert.Equal(1, Assert.Single(await reader.ListAsync(t.TenantId, "Browser", CancellationToken.None)).ActiveConnectionCount);
     }
 
     /// <summary>The asset reader finds only Credential assets by id (a text asset id is not found), and a project asset carries its project id.</summary>

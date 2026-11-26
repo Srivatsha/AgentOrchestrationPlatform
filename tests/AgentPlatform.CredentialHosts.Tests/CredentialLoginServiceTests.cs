@@ -317,7 +317,7 @@ public sealed class CredentialLoginServiceTests
     {
         var rig = RigWithAsset(out var assetId);
 
-        await rig.Service.ReplaceAsync(Tenant, User, assetId, Creds(), CancellationToken.None);
+        await rig.Service.ReplaceAsync(Tenant, User, assetId, Creds(), true, CancellationToken.None);
 
         Assert.Equal(new[] { "audit:Replaced:Granted", "vault", "mark" }, rig.Order);
         Assert.Equal(assetId, rig.Audit.Events.Single().AssetId);
@@ -344,14 +344,14 @@ public sealed class CredentialLoginServiceTests
 
         foreach (var (rig, id) in cases)
         {
-            var error = await RefusedAsync(rig.Service.ReplaceAsync(Tenant, User, id, Creds(), CancellationToken.None));
+            var error = await RefusedAsync(rig.Service.ReplaceAsync(Tenant, User, id, Creds(), true, CancellationToken.None));
             Assert.Equal(("NOT_FOUND", 404), (error.Code, error.Status));
             Assert.Empty(rig.Vault.Calls);
         }
 
         var reachable = RigWithAsset(out var reachableId, project: project);
         reachable.Access.Allowed.Add(project);
-        await reachable.Service.ReplaceAsync(Tenant, User, reachableId, Creds(), CancellationToken.None);
+        await reachable.Service.ReplaceAsync(Tenant, User, reachableId, Creds(), true, CancellationToken.None);
         Assert.Single(reachable.Vault.Calls);
     }
 
@@ -361,16 +361,16 @@ public sealed class CredentialLoginServiceTests
     {
         var noStore = RigWithAsset(out var a);
         noStore.Vault.Can = false;
-        Assert.Equal("LOGIN_STORE_NOT_CONFIGURED", (await RefusedAsync(noStore.Service.ReplaceAsync(Tenant, User, a, Creds(), CancellationToken.None))).Code);
+        Assert.Equal("LOGIN_STORE_NOT_CONFIGURED", (await RefusedAsync(noStore.Service.ReplaceAsync(Tenant, User, a, Creds(), true, CancellationToken.None))).Code);
 
         var auditDown = RigWithAsset(out var b);
         auditDown.Audit.FailRequired = true;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => auditDown.Service.ReplaceAsync(Tenant, User, b, Creds(), CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => auditDown.Service.ReplaceAsync(Tenant, User, b, Creds(), true, CancellationToken.None));
         Assert.Empty(auditDown.Vault.Calls);
 
         var vaultDown = RigWithAsset(out var c);
         vaultDown.Vault.Fail = true;
-        var error = await RefusedAsync(vaultDown.Service.ReplaceAsync(Tenant, User, c, Creds(), CancellationToken.None));
+        var error = await RefusedAsync(vaultDown.Service.ReplaceAsync(Tenant, User, c, Creds(), true, CancellationToken.None));
         Assert.Equal(("LOGIN_STORE_UNAVAILABLE", 503), (error.Code, error.Status));
         Assert.Equal((LoginAuditOutcome.Error, "VAULT_WRITE_FAILED"), (vaultDown.Audit.Events.Last().Outcome, vaultDown.Audit.Events.Last().ReasonCode));
         AssertNoSecretAnywhere(vaultDown, error.Message);
@@ -381,7 +381,7 @@ public sealed class CredentialLoginServiceTests
     public async Task Replace_InvalidCredentials_Is400()
     {
         var rig = RigWithAsset(out var id);
-        var error = await RefusedAsync(rig.Service.ReplaceAsync(Tenant, User, id, new LoginCredentials("", "x"), CancellationToken.None));
+        var error = await RefusedAsync(rig.Service.ReplaceAsync(Tenant, User, id, new LoginCredentials("", "x"), true, CancellationToken.None));
         Assert.Equal(("LOGIN_INVALID", "username"), (error.Code, error.Field));
     }
 
@@ -412,11 +412,124 @@ public sealed class CredentialLoginServiceTests
         Assert.DoesNotContain(Password, text, StringComparison.Ordinal);
     }
 
+    private static Rig RigWithActiveAsset(out Guid assetId, int active)
+    {
+        var rig = new Rig();
+        assetId = Guid.NewGuid();
+        rig.Assets.Rows.Add(new CredentialAssetRow(assetId, "Portal login", null, "Browser", "portal-login", active, active));
+        rig.Scopes.Registered.Add(("Browser", "portal-login"));
+        return rig;
+    }
+
+    /// <summary>SE-L01: replacing a login an Active connection uses needs connectors.publish (403 PUBLISH_REQUIRED, audited Denied with the count, nothing written); with it, the replace goes through, the Granted row carries the count and the replaced marker is written; a pair used by Drafts only needs no publish.</summary>
+    [Fact]
+    public async Task Replace_OfAPairUsedByAnActiveConnection_NeedsPublish_AndAuditsTheCount()
+    {
+        var denied = RigWithActiveAsset(out var id, 2);
+        var error = await RefusedAsync(denied.Service.ReplaceAsync(Tenant, User, id, Creds(), false, CancellationToken.None));
+        Assert.Equal(("PUBLISH_REQUIRED", 403), (error.Code, error.Status));
+        Assert.Empty(denied.Vault.Calls);
+        Assert.Equal(0, denied.Scopes.Replaced);
+        var row = Assert.Single(denied.Audit.Events);
+        Assert.Equal((LoginAuditOutcome.Denied, "PUBLISH_REQUIRED", 2), (row.Outcome, row.ReasonCode, row.ActiveConnectionCount));
+        AssertNoSecretAnywhere(denied, error.Message);
+
+        var allowed = RigWithActiveAsset(out var id2, 3);
+        await allowed.Service.ReplaceAsync(Tenant, User, id2, Creds(), true, CancellationToken.None);
+        Assert.Single(allowed.Vault.Calls);
+        Assert.Equal(1, allowed.Scopes.Replaced);
+        Assert.Equal(0, allowed.Scopes.Marked);
+        var granted = Assert.Single(allowed.Audit.Events);
+        Assert.Equal((LoginAuditOutcome.Granted, 3), (granted.Outcome, granted.ActiveConnectionCount));
+
+        var draftsOnly = RigWithActiveAsset(out var id3, 0);
+        await draftsOnly.Service.ReplaceAsync(Tenant, User, id3, Creds(), false, CancellationToken.None);
+        Assert.Single(draftsOnly.Vault.Calls);
+    }
+
+    /// <summary>SE-L03: an add whose scope lock is held by another add is 409 LOGIN_SCOPE_CONFLICT with no vault write; the lock of a finished add is released on success AND on a vault failure.</summary>
+    [Fact]
+    public async Task Add_WhenTheScopeLockIsHeld_IsAConflict_AndTheLockIsReleasedOnEveryPath()
+    {
+        var held = new Rig();
+        held.Scopes.Locked.Add(("Browser", "portal"));
+        var error = await RefusedAsync(held.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), CancellationToken.None));
+        Assert.Equal(("LOGIN_SCOPE_CONFLICT", 409), (error.Code, error.Status));
+        Assert.Empty(held.Vault.Calls);
+
+        var ok = new Rig();
+        await ok.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), CancellationToken.None);
+        Assert.Equal((1, 0), (ok.Scopes.LocksTaken, ok.Scopes.LocksHeld));
+
+        var failed = new Rig();
+        failed.Vault.Fail = true;
+        await RefusedAsync(failed.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), CancellationToken.None));
+        Assert.Equal(0, failed.Scopes.LocksHeld);
+
+        var assetFailed = new Rig();
+        assetFailed.Assets.Fail = true;
+        await RefusedAsync(assetFailed.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), CancellationToken.None));
+        Assert.Equal(0, assetFailed.Scopes.LocksHeld);
+    }
+
+    /// <summary>SE-L03: while the first add's vault write is blocked, a second add of the same name finds the reservation unwritten, cannot take the lock and gets LOGIN_SCOPE_CONFLICT: exactly one vault write ever happens for the scope.</summary>
+    [Fact]
+    public async Task Add_TwoConcurrentAddsOfTheSameName_OnlyOneWrites()
+    {
+        var rig = new Rig();
+        rig.Vault.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Vault.Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var first = rig.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), CancellationToken.None);
+        await rig.Vault.Entered.Task;
+
+        var second = await RefusedAsync(rig.Service.AddAsync(Tenant, User, "browser", "Portal", "Other login", Creds(), CancellationToken.None));
+        Assert.Equal(("LOGIN_SCOPE_CONFLICT", 409), (second.Code, second.Status));
+
+        rig.Vault.Gate.SetResult();
+        var stored = await first;
+        Assert.Equal("portal", stored.ScopeName);
+        Assert.Single(rig.Vault.Calls);
+        Assert.Equal(0, rig.Scopes.LocksHeld);
+    }
+
+    /// <summary>SE-L05: refused attempts are budgeted per user: the first N each answer their own refusal and write a Denied row; the next is 429 LOGIN_RATE_LIMITED with NO audit row (the pipeline's own record is suppressed); another user is unaffected.</summary>
+    [Fact]
+    public async Task Refusals_BeyondTheBudget_Are429_WithoutAuditRows()
+    {
+        var rig = new Rig();
+        rig.Limiter = new SlidingWindowLoginRateLimiter(TimeProvider.System, perUserRefusals: 3);
+        rig.Build();
+
+        for (var i = 0; i < 3; i++)
+        {
+            var refused = await RefusedAsync(rig.Service.AddAsync(Tenant, User, "browser", string.Empty, "Portal login", Creds(), CancellationToken.None));
+            Assert.Equal("LOGIN_INVALID", refused.Code);
+        }
+
+        Assert.Equal(3, rig.Audit.Events.Count(e => e.Outcome == LoginAuditOutcome.Denied));
+        var over = await RefusedAsync(rig.Service.AddAsync(Tenant, User, "browser", string.Empty, "Portal login", Creds(), CancellationToken.None));
+        Assert.Equal(("LOGIN_RATE_LIMITED", 429), (over.Code, over.Status));
+        Assert.Equal(3, rig.Audit.Events.Count);
+        Assert.Equal(1, rig.Audit.Suppressed);
+        var overReplace = await RefusedAsync(rig.Service.ReplaceAsync(Tenant, User, Guid.NewGuid(), Creds(), true, CancellationToken.None));
+        Assert.Equal("LOGIN_RATE_LIMITED", overReplace.Code);
+
+        var other = await RefusedAsync(rig.Service.AddAsync(Tenant, Guid.NewGuid(), "browser", string.Empty, "Portal login", Creds(), CancellationToken.None));
+        Assert.Equal("LOGIN_INVALID", other.Code);
+    }
+
     // ------------------------------------------------------------------ fakes
 
     private sealed class AlwaysAllow : ICredentialLoginRateLimiter
     {
         public bool TryAcquire(Guid tenantId, Guid userId) => true;
+
+        public bool RefusalBudgetExhausted(Guid userId) => false;
+
+        public void RecordRefusal(Guid userId)
+        {
+        }
     }
 
     private sealed class CountingLimiter : ICredentialLoginRateLimiter
@@ -427,6 +540,12 @@ public sealed class CredentialLoginServiceTests
         {
             Count++;
             return true;
+        }
+
+        public bool RefusalBudgetExhausted(Guid userId) => false;
+
+        public void RecordRefusal(Guid userId)
+        {
         }
     }
 
@@ -440,6 +559,10 @@ public sealed class CredentialLoginServiceTests
         public int Marked;
         public bool AllTaken;
         public bool ReserveReturnsFalse;
+        public int Replaced;
+        public int LocksHeld;
+        public int LocksTaken;
+        public readonly HashSet<(string Target, string Scope)> Locked = new();
 
         public Task<LoginScopeState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
         {
@@ -460,7 +583,54 @@ public sealed class CredentialLoginServiceTests
 
             Order.Add("reserve");
             Reserved.Add((targetType, scopeName));
+            State[(targetType, scopeName)] = LoginScopeState.ReservedUnwritten;
             return Task.FromResult(true);
+        }
+
+        public Task MarkLoginReplacedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
+        {
+            Order.Add("mark");
+            Replaced++;
+            return Task.CompletedTask;
+        }
+
+        public Task<IAsyncDisposable?> TryLockAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
+        {
+            lock (Locked)
+            {
+                if (!Locked.Add((targetType, scopeName)))
+                {
+                    return Task.FromResult<IAsyncDisposable?>(null);
+                }
+
+                LocksHeld++;
+                LocksTaken++;
+            }
+
+            return Task.FromResult<IAsyncDisposable?>(new Handle(this, (targetType, scopeName)));
+        }
+
+        private sealed class Handle : IAsyncDisposable
+        {
+            private readonly FakeScopes _owner;
+            private readonly (string Target, string Scope) _key;
+
+            public Handle(FakeScopes owner, (string Target, string Scope) key)
+            {
+                _owner = owner;
+                _key = key;
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                lock (_owner.Locked)
+                {
+                    _owner.Locked.Remove(_key);
+                    _owner.LocksHeld--;
+                }
+
+                return ValueTask.CompletedTask;
+            }
         }
 
         public Task MarkLoginWrittenAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
@@ -515,20 +685,27 @@ public sealed class CredentialLoginServiceTests
         public List<string> Order = new();
         public bool Can = true;
         public bool Fail;
+        public TaskCompletionSource? Gate;
+        public TaskCompletionSource? Entered;
         public readonly List<(Guid Tenant, string Target, string Scope, string? Username, string? Password)> Calls = new();
 
         public bool CanStore => Can;
 
-        public Task StoreAsync(Guid tenantId, string targetType, string scopeName, LoginCredentials credentials, CancellationToken cancellationToken)
+        public async Task StoreAsync(Guid tenantId, string targetType, string scopeName, LoginCredentials credentials, CancellationToken cancellationToken)
         {
             Order.Add("vault");
+            Entered?.TrySetResult();
+            if (Gate is not null)
+            {
+                await Gate.Task.ConfigureAwait(false);
+            }
+
             if (Fail)
             {
                 throw new IOException("vault unreachable for " + credentials.Username + " " + credentials.Password); // a hostile message: the service must never surface it
             }
 
             Calls.Add((tenantId, targetType, scopeName, credentials.Username, credentials.Password));
-            return Task.CompletedTask;
         }
     }
 
@@ -538,6 +715,9 @@ public sealed class CredentialLoginServiceTests
         public bool FailRequired;
         public readonly List<LoginAuditEvent> Events = new();
         public readonly List<bool> RequiredFlags = new();
+        public int Suppressed;
+
+        public void SuppressPipelineRecord() => Suppressed++;
 
         public Task RecordAsync(LoginAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
         {

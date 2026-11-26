@@ -25,16 +25,22 @@ public static class CredentialLoginHost
     /// <summary>The configuration key that selects the login store.</summary>
     public const string StoreKey = "CredentialLogins:Store";
 
+    /// <summary>
+    /// The configuration key that names the Development login file the WRITER appends to (SE-L04). It is deliberately NOT Secrets:Development:CredentialsFile: that key makes a host's own
+    /// platform secret provider able to read the file, and the Platform API must be write-only toward customer logins. The Credential Broker alone is given the other key.
+    /// </summary>
+    public const string DevelopmentFileKey = "CredentialLogins:Development:File";
+
     /// <summary>Registers the selected login store and the audit adapter.</summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">Host configuration.</param>
     /// <param name="environment">The host environment.</param>
     /// <returns><paramref name="services"/>.</returns>
-    /// <exception cref="InvalidOperationException">The store is Development outside the Development environment, Development without a credentials file, or an unknown value (the host stops; the message never holds a path).</exception>
+    /// <exception cref="InvalidOperationException">The store is Development outside the Development environment, Development without CredentialLogins:Development:File, or an unknown value (the host stops; the message never holds a path).</exception>
     /// <remarks>
     /// Steps:
     /// 1. Read CredentialLogins:Store: empty or None registers the "not configured" vault.
-    /// 2. Development: refuse outside the Development environment, require Secrets:Development:CredentialsFile, register the write-only file store and the vault adapter over it.
+    /// 2. Development: refuse outside the Development environment, require CredentialLogins:Development:File (the writer's own key, SE-L04: never Secrets:Development:CredentialsFile, which would let this host's platform secret provider read the file), register the write-only file store and the vault adapter over it.
     /// 3. Anything else stops the host. Register the audit adapter.
     /// </remarks>
     public static IServiceCollection AddCredentialLoginsHost(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
@@ -51,10 +57,10 @@ public static class CredentialLoginHost
                 throw new InvalidOperationException("CredentialLogins:Store=Development is allowed only in the Development environment.");
             }
 
-            var file = configuration[DevelopmentCredentialFileStore.CredentialsFileKey];
+            var file = configuration[DevelopmentFileKey];
             if (string.IsNullOrWhiteSpace(file))
             {
-                throw new InvalidOperationException("CredentialLogins:Store=Development needs Secrets:Development:CredentialsFile.");
+                throw new InvalidOperationException("CredentialLogins:Store=Development needs CredentialLogins:Development:File.");
             }
 
             services.AddSingleton<ICredentialSecretWriter>(new DevelopmentCredentialFileStore(file, environment.IsDevelopment()));
@@ -128,6 +134,16 @@ public sealed class CredentialLoginAuditAdapter : ICredentialLoginAudit
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: mark the request Handled without appending anything, so the audited-endpoint pipeline writes no record for it (a refusal beyond the refused-attempt budget, SE-L05).</remarks>
+    public void SuppressPipelineRecord()
+    {
+        if (_http.HttpContext is { } http)
+        {
+            http.AuditFacts().Handled = true;
+        }
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// Steps:
     /// 1. Granted (required): set the target type, scope name and asset id as facts and call RequireAuditAsync, which writes the declared event before the effect; a failure propagates.
@@ -152,6 +168,11 @@ public sealed class CredentialLoginAuditAdapter : ICredentialLoginAudit
         if (auditEvent.AssetId is { } assetId)
         {
             attributes["assetId"] = assetId;
+        }
+
+        if (auditEvent.ActiveConnectionCount is { } activeConnections)
+        {
+            attributes["activeConnectionCount"] = activeConnections;
         }
 
         if (auditEvent.Outcome == LoginAuditOutcome.Granted)

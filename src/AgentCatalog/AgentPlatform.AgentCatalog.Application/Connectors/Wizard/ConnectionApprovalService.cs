@@ -55,6 +55,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     private readonly CatalogCallerGuard _guard;
     private readonly IConnectionWizardAudit? _audit;
     private readonly ICredentialHostPolicy? _hostPolicy;
+    private readonly ICredentialLoginMarkerReader? _markers;
     private readonly ILogger<ConnectionApprovalService> _logger;
 
     /// <summary>Creates the service.</summary>
@@ -68,11 +69,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <param name="audit">The platform audit seam; null (a host without it) refuses every action that needs a required record.</param>
     /// <param name="hostPolicy">The destination binding rule for the credential line; null shows "unknown".</param>
     /// <param name="relationalChecker">The relational details rules (SQL Server connections); null refuses to submit or approve a relational connection (fail closed).</param>
+    /// <param name="markers">Reads the "login replaced" marker of the credential pair for the credential line (SE-L01). Null leaves it empty.</param>
     public ConnectionApprovalService(
         IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
         CatalogCallerGuard guard, ILogger<ConnectionApprovalService> logger, IConnectionWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null,
-        RelationalDetailsChecker? relationalChecker = null)
+        RelationalDetailsChecker? relationalChecker = null, ICredentialLoginMarkerReader? markers = null)
     {
+        _markers = markers;
         _relationalChecker = relationalChecker;
         _store = store;
         _connections = connections;
@@ -519,10 +522,23 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
 
     /// <summary>The credential line: which destination the credential would go to once the revision is Active, and whether another approved connection already binds the same credential elsewhere.</summary>
     /// <remarks>
-    /// Steps: no credential pair is "noCredential"; the destination is the relational server, the IMAP server (mailbox; Graph is graph.microsoft.com), or the base URL's host; the binding rule decides for the
+    /// Steps: no credential pair is "noCredential"; (SE-L01) the pair's "login replaced" marker, when there is one, is attached to the line; the destination is the relational server, the IMAP server (mailbox; Graph is graph.microsoft.com), or the base URL's host; the binding rule decides for the
     /// Draft (a submitted Draft is "listed" = bound to this destination only; ScopeBoundElsewhere is "notListed" with its own sentence: the credential is already approved for a different destination).
     /// </remarks>
     private async Task<CredentialLine> CredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, RelationalDetailsRecord? relational, CancellationToken cancellationToken, MailboxDetailsRecord? mailbox = null)
+    {
+        var line = await DecideCredentialLineAsync(tenantId, revision, relational, cancellationToken, mailbox).ConfigureAwait(false);
+        if (_markers is not null && revision.CredentialTargetType is { } target && revision.CredentialScopeName is { } scope
+            && await _markers.FindAsync(tenantId, target, scope, cancellationToken).ConfigureAwait(false) is { } marker)
+        {
+            return line with { LoginReplacedAt = marker.ReplacedAt, LoginReplacedByName = marker.ReplacedByName };
+        }
+
+        return line;
+    }
+
+    /// <summary>The destination part of the credential line (see <see cref="CredentialLineAsync"/>, which adds the SE-L01 "login replaced" marker).</summary>
+    private async Task<CredentialLine> DecideCredentialLineAsync(Guid tenantId, ConnectionRevisionRecord revision, RelationalDetailsRecord? relational, CancellationToken cancellationToken, MailboxDetailsRecord? mailbox)
     {
         if (revision.CredentialScopeName is null || revision.CredentialTargetType is null)
         {

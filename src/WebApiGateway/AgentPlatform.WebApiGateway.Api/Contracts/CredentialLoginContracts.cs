@@ -17,7 +17,8 @@ public sealed record CredentialLoginCapabilitiesHttpResponse(bool CanAdd, string
 /// <param name="TargetType">Browser, Relational or Mailbox.</param>
 /// <param name="ScopeName">The credential scope name.</param>
 /// <param name="ConnectionCount">How many of the tenant's connections use the login.</param>
-public sealed record SavedLoginHttpResponse(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount);
+/// <param name="ActiveConnectionCount">How many of the tenant's connections (archived ones too) have an Active revision that uses the login; above 0, replacing it needs connectors.publish (SE-L01).</param>
+public sealed record SavedLoginHttpResponse(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount);
 
 /// <summary>201 of POST /api/v1/credential-logins.</summary>
 /// <param name="AssetId">The new Credential asset id.</param>

@@ -179,7 +179,9 @@ public sealed record RevisionChange(string Field, string? Before, string? After)
 /// <param name="HostStatus">listed (the credential goes only to this connection's destination), notListed (cannot be bound to this destination, or already approved for a different one) or noCredential.</param>
 /// <param name="Text">The sentence the Console shows.</param>
 /// <param name="ServerApproved">True when the shared binding rule says the credential scope is already approved for exactly this revision's destination (information only: the second-person approval stays required).</param>
-public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text, bool ServerApproved = false);
+/// <param name="LoginReplacedAt">SE-L01: when the stored login behind the credential was last replaced after its first write; null when never replaced (or not a login registered from the Console).</param>
+/// <param name="LoginReplacedByName">SE-L01: the display name (never an e-mail address) of the person who replaced it; null with <paramref name="LoginReplacedAt"/>.</param>
+public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text, bool ServerApproved = false, DateTime? LoginReplacedAt = null, string? LoginReplacedByName = null);
 
 /// <summary>The approver's view of one submission.</summary>
 /// <param name="Submission">The submission.</param>

@@ -31,7 +31,7 @@ public sealed class DevelopmentCredentialFileStore : ICredentialSecretWriter
 
         if (string.IsNullOrWhiteSpace(credentialsFile))
         {
-            throw new SecretConfigurationException("Secrets:Development:CredentialsFile is required for the Development login store.");
+            throw new SecretConfigurationException("A credentials file path is required for the Development login store (CredentialLogins:Development:File).");
         }
 
         _path = Path.GetFullPath(credentialsFile);
