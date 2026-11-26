@@ -109,7 +109,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         var usage = await _store.ReadUsageAsync(tenantId, projectId, cancellationToken).ConfigureAwait(false);
         return links
             .OrderBy(l => l.ConnectionName, StringComparer.OrdinalIgnoreCase)
-            .Select(l => new ProjectSideLinkView(
+            .Select(l => ProjectSideLinkView.From(
                 Row(l, userId, canAdmin, canPublish, isAdmin, hideLogin: false),
                 new LinkConnectionView(l.ConnectionId, l.ConnectionName, l.ConnectionTypeKey),
                 usage.TryGetValue(l.ConnectionId, out var u) ? new LinkUsedByView(u.Workflows, u.Intakes) : new LinkUsedByView(0, 0)))

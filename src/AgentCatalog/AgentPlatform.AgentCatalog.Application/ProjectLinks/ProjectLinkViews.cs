@@ -49,11 +49,32 @@ public sealed record ProjectLinkRowView(
 /// <param name="Intakes">Intakes of the project on the connection.</param>
 public sealed record LinkUsedByView(int Workflows, int Intakes);
 
-/// <summary>One row of a project's Connections tab: the link row plus its connection and usage.</summary>
-/// <param name="Row">The link row fields.</param>
+/// <summary>One row of a project's Connections tab: the link row's members (flat on the wire) plus its connection and usage.</summary>
+/// <param name="LinkId">The link.</param>
+/// <param name="Project">The project, or null for workflows outside a project.</param>
+/// <param name="Origin">Requested or CarriedOver.</param>
+/// <param name="Status">Approved, WaitingForApproval or ChangeWaitingForApproval.</param>
+/// <param name="Login">The login in force, or null.</param>
+/// <param name="DataScope">all or selected.</param>
+/// <param name="OperationCount">How many operations a selected link lists.</param>
+/// <param name="PendingRevisionId">The open change, or null.</param>
+/// <param name="CanChange">The caller may request a change.</param>
+/// <param name="CanWithdraw">The caller may withdraw the open change.</param>
+/// <param name="CanRemove">The caller may remove the link.</param>
 /// <param name="Connection">The connection.</param>
 /// <param name="UsedBy">What uses it.</param>
-public sealed record ProjectSideLinkView(ProjectLinkRowView Row, LinkConnectionView Connection, LinkUsedByView UsedBy);
+public sealed record ProjectSideLinkView(
+    Guid LinkId, LinkProjectView? Project, string Origin, string Status, LinkLoginView? Login, string DataScope, int OperationCount, Guid? PendingRevisionId,
+    bool CanChange, bool CanWithdraw, bool CanRemove, LinkConnectionView Connection, LinkUsedByView UsedBy)
+{
+    /// <summary>Builds the project-side row from the shared row fields.</summary>
+    /// <param name="row">The row fields.</param>
+    /// <param name="connection">The connection.</param>
+    /// <param name="usedBy">What uses it.</param>
+    /// <returns>The flat row.</returns>
+    public static ProjectSideLinkView From(ProjectLinkRowView row, LinkConnectionView connection, LinkUsedByView usedBy) =>
+        new(row.LinkId, row.Project, row.Origin, row.Status, row.Login, row.DataScope, row.OperationCount, row.PendingRevisionId, row.CanChange, row.CanWithdraw, row.CanRemove, connection, usedBy);
+}
 
 /// <summary>A connection a project may still be linked to.</summary>
 /// <param name="ConnectionId">The connection.</param>

@@ -51,8 +51,19 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
         ["GET api/v1/credential-logins/capabilities"] = LoginRule,
         ["GET api/v1/credential-logins"] = LoginRule,
         ["POST api/v1/credential-logins"] = LoginRule + " POST also needs assets.manage (the Credential asset is created through the Assets service), checked in the action BEFORE any secret is stored.",
-        ["PUT api/v1/credential-logins/{}"] = LoginRule,
+        ["PUT api/v1/credential-logins/{}"] = LoginRule + " Without connectors.manage the caller must administer the project the login was added for (SE-P04); otherwise 403.",
+        ["GET api/v1/credential-logins/{}/usage"] = LoginRule + " Same rule as the PUT (connectors.manage, or the project admin of the login's project; every miss answered inside the service); build-project-connections A6.",
+        ["GET api/v1/connections/{}/project-links"] = LinkRule + " Connection side: connectors.manage or connectors.publish holders, else 404; SE-P08 redaction in the service.",
+        ["GET api/v1/projects/{}/connection-links"] = LinkRule + " Project side: IProjectAccessPolicy reach (404 for an unreachable project).",
+        ["GET api/v1/projects/{}/linkable-connections"] = LinkRule + " Project admins only (404 then 403 PROJECT_ADMIN_REQUIRED).",
+        ["GET api/v1/connection-links/choices"] = LinkRule + " Project admins only (a tenant Admin when no project is named).",
+        ["POST api/v1/connection-links"] = LinkRule + " Project admins only (a tenant Admin for workflows outside a project); the second person approves.",
+        ["PUT api/v1/connection-links/{}"] = LinkRule + " Project admins only; creates a Pending revision.",
+        ["POST api/v1/connection-links/revisions/{}/withdraw"] = LinkRule + " Its requester or a tenant Admin (403 WITHDRAW_NOT_ALLOWED).",
+        ["DELETE api/v1/connection-links/{}"] = LinkRule + " A project admin, a tenant Admin or a connectors.publish holder; no approval, it only takes access away.",
     };
+
+    private const string LinkRule = "Project connection links (build-project-connections A3). The rule is decided inside IProjectConnectionLinkService from the validated principal (tenant and user never from the request) over IProjectAccessPolicy and the database personas; a service principal is refused; tested in ProjectConnectionLinksHttpTests (NoToken_Is401_AndAServicePrincipalIsRefused, EveryRefusal_IsADeniedRow_WithItsFixedCode, Choices_AndLinkable_Shapes_AndAccess).";
 
     private const string LoginRule = "Logins by name (build-browser-connection-wizard A4). Its rule is connectors.manage, answered inside the action by CatalogCallerGuard over the database personas (tenant and user from the validated principal); a persona without it is 403, a service principal is refused; tested in CredentialLoginsHttpTests (PersonaWithoutConnectorsManage_Is403, ServicePrincipal_IsRefused, NoToken_Is401).";
 

@@ -219,9 +219,9 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal((made.LinkId, made.RevisionId, conn.Id, r.W.ProjectA, login1), (audit.LinkId, audit.RevisionId, audit.ConnectionId, audit.ProjectId, audit.AssetId));
         Assert.Equal(("HttpApi", conn.Scope, "All", 0, "Create"), (audit.TargetType, audit.ScopeName, audit.DataScope, audit.OperationCount, audit.ChangeKind));
         var row = Assert.Single(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None));
-        Assert.Equal(("WaitingForApproval", made.RevisionId, true, false, true), (row.Row.Status, row.Row.PendingRevisionId, row.Row.CanWithdraw, row.Row.CanChange, row.Row.CanRemove));
+        Assert.Equal(("WaitingForApproval", made.RevisionId, true, false, true), (row.Status, row.PendingRevisionId, row.CanWithdraw, row.CanChange, row.CanRemove));
         Assert.Equal(conn.Id, row.Connection.Id);
-        Assert.Equal("api", row.Connection.TypeKey.Length > 0 ? "api" : "");
+        Assert.Equal("rest-api", row.Connection.TypeKey);
         Assert.Equal("Pending", await StatusOfAsync(made.RevisionId));
         Assert.Null(await PointerOfAsync(made.LinkId));
 
@@ -233,13 +233,13 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(2, r.Audit.Required.Count);
         Assert.Equal((made.LinkId, made.RevisionId), (r.Audit.Required[1].LinkId, r.Audit.Required[1].RevisionId));
         row = Assert.Single(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None));
-        Assert.Equal(("Approved", true), (row.Row.Status, row.Row.CanChange));
+        Assert.Equal(("Approved", true), (row.Status, row.CanChange));
 
         // Change login: a new Pending revision, the approved one stays in force.
         var change = await r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(login2, "all", null), CancellationToken.None);
         Assert.Equal("ChangeLogin", r.Audit.Required[^1].ChangeKind);
         row = Assert.Single(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None));
-        Assert.Equal(("ChangeWaitingForApproval", login1, change.RevisionId), (row.Row.Status, row.Row.Login!.AssetId, row.Row.PendingRevisionId));
+        Assert.Equal(("ChangeWaitingForApproval", login1, change.RevisionId), (row.Status, row.Login!.AssetId, row.PendingRevisionId));
         Assert.Equal(made.RevisionId.ToString(), (await PointerOfAsync(made.LinkId))!, ignoreCase: true);
         var second = await RefusedAsync(r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(login2, "all", null), CancellationToken.None));
         Assert.Equal(("CHANGE_PENDING", 409), Of(second));
@@ -247,7 +247,7 @@ public sealed class ProjectConnectionLinkServiceTests
         // Withdraw it: back to Approved.
         await r.Maker.WithdrawAsync(change.RevisionId, CancellationToken.None);
         Assert.Equal("Withdrawn", await StatusOfAsync(change.RevisionId));
-        Assert.Null((await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None)).Single().Row.PendingRevisionId);
+        Assert.Null((await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None)).Single().PendingRevisionId);
 
         // Change data only, then reject it with a comment.
         var data = await r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(login1, "selected", new[] { "op_a" }), CancellationToken.None);
@@ -265,7 +265,7 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(("Superseded", "Approved"), (await StatusOfAsync(made.RevisionId), await StatusOfAsync(both.RevisionId)));
         Assert.Equal(both.RevisionId.ToString(), (await PointerOfAsync(made.LinkId))!, ignoreCase: true);
         row = Assert.Single(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None));
-        Assert.Equal(("selected", 2, login2), (row.Row.DataScope, row.Row.OperationCount, row.Row.Login!.AssetId));
+        Assert.Equal(("selected", 2, login2), (row.DataScope, row.OperationCount, row.Login!.AssetId));
 
         // Nothing different from what is approved: NO_CHANGE.
         var same = await RefusedAsync(r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(login2, "selected", new[] { "op_b", "op_a" }), CancellationToken.None));
@@ -278,7 +278,7 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(("LINK_TARGET_NOT_FOUND", 404), Of(await RefusedAsync(r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(login1, "all", null), CancellationToken.None))));
         var again = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, login1, "all", null), CancellationToken.None);
         Assert.NotEqual(made.LinkId, again.LinkId);
-        Assert.Equal(r.Audit.Required.Count > 8, true);
+        Assert.True(r.Audit.Required.Count >= 9, "every mutating call writes its required audit record first");
     }
 
     /// <summary>Removing a link withdraws its Pending revision in the same transaction.</summary>
@@ -590,9 +590,9 @@ public sealed class ProjectConnectionLinkServiceTests
         await PublishVersionAsync(added, r.W.Checker);
         Assert.Contains("op_c", (await r.Maker.GetChoicesAsync(conn.Id, r.W.ProjectB, CancellationToken.None)).Operations.Select(o => o.Key));
         var row = Assert.Single(await r.Maker.ListForProjectAsync(r.W.ProjectA, CancellationToken.None));
-        Assert.Equal(("selected", 1), (row.Row.DataScope, row.Row.OperationCount));
+        Assert.Equal(("selected", 1), (row.DataScope, row.OperationCount));
         Assert.Equal(new[] { "op_a" }, (await r.Store.FindRevisionAsync(r.W.TenantId, Assert.Single(await r.Store.ListByProjectAsync(r.W.TenantId, r.W.ProjectA, CancellationToken.None)).ApprovedRevisionId!.Value, CancellationToken.None))!.Operations.ToArray());
-        Assert.Equal(made.LinkId, row.Row.LinkId);
+        Assert.Equal(made.LinkId, row.LinkId);
     }
 
     // ------------------------------------------------------------------ SE-P01 provenance
