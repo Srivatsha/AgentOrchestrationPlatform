@@ -6,6 +6,9 @@
 // delivered, Error with a ReasonCode when it was not; attributes connectorId and placement. NO value, no URL, no header text. The caller is the Runner's
 // registered service client ("agent-runner" by ServiceAuth:ClientId) acting for the run's tenant, built explicitly with AuditCallerContextBuilder because
 // the Runner is a worker with no HTTP request; the machine name rides as the REPORTED host (it is the Runner's own claim, not verified by anyone).
+// build-project-connections (SE-P12, D8): a delivery for a lease a project link decided carries the ISSUED pair's scope name in the typed column plus the linkId and linkRevisionId attributes; and the
+// event runner.connection.link-refused (category "credentials") records, best effort, a call the Runner's link gate refused before any lease (tenant, project, run, node, connection, operation key,
+// tool version; ReasonCode = the stable refusal code). No username, password, vault path, pair or key id appears in either.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 
@@ -28,6 +31,9 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A connector credential was delivered to (or refused for) a connector call.</summary>
     public const string SecretDelivered = "runner.connector.secret-delivered";
 
+    /// <summary>build-project-connections: a call was refused by the Runner's project link gate (best effort record; reason code PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID).</summary>
+    public const string ConnectionLinkRefused = "runner.connection.link-refused";
+
     /// <inheritdoc/>
     public IEnumerable<AuditEventTypeDefinition> Definitions { get; } = new[]
     {
@@ -38,7 +44,17 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Text("placement", 20, loggable: true),
             AuditAttributeSpec.Identifier("connectionTestId", loggable: true),
             AuditAttributeSpec.Text("hostPolicy", 30, loggable: true),
-            AuditAttributeSpec.Text("host", 260, loggable: true)),
+            AuditAttributeSpec.Text("host", 260, loggable: true),
+            AuditAttributeSpec.Identifier("linkId", loggable: true),
+            AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
+        // build-project-connections D8: a call was refused before any lease because the run's project has no approved link, the link does not allow the operation, or the link's login was replaced.
+        AuditEventTypeDefinition.Of(
+            ConnectionLinkRefused,
+            Category,
+            AuditAttributeSpec.Identifier("projectId", loggable: true),
+            AuditAttributeSpec.Identifier("connectionId", loggable: true),
+            AuditAttributeSpec.Text("operationKey", 200),
+            AuditAttributeSpec.Identifier("toolVersionId", loggable: true)),
         // build-connection-wizard (5.4, 7): a sample request or an import by URL finished in the Runner.
         AuditEventTypeDefinition.Of(
             ConnectorFetchAudit.EventType,
@@ -52,7 +68,7 @@ public sealed class RunnerAuditEventTypes : IAuditEventTypeProvider
 }
 
 /// <summary>Writes secret-delivery events through the shared audit writer.</summary>
-public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
+public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit, IProjectLinkRefusalAudit
 {
     private readonly IAuditWriter _writer;
     private readonly AuditCallerContextBuilder _contexts;
@@ -78,6 +94,50 @@ public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
+    /// 1. Build the explicit caller context (the Runner's service client for the run's tenant, correlated by run id) and the event runner.connection.link-refused, Outcome Denied, ReasonCode = the stable code.
+    /// 2. Attributes: projectId (when the run has one), connectionId, operationKey (screened by the secret guard) and toolVersionId.
+    /// 3. Append best effort: a failed write is logged by type and never changes the refusal.
+    /// </remarks>
+    public async Task RecordAsync(ProjectLinkRefusal refusal, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var attributes = new Dictionary<string, object?> { ["connectionId"] = refusal.ConnectionId, ["toolVersionId"] = refusal.ToolVersionId };
+            if (refusal.ProjectId is { } projectId)
+            {
+                attributes["projectId"] = projectId;
+            }
+
+            if (refusal.OperationKey is { } operationKey)
+            {
+                var clipped = operationKey.Length <= 200 ? operationKey : operationKey[..200];
+                attributes["operationKey"] = _catalog.Guard.FindMatch(clipped) is not null ? "[withheld: secret-shaped]" : clipped;
+            }
+
+            var auditEvent = new AuditEvent
+            {
+                Category = RunnerAuditEventTypes.Category,
+                EventType = RunnerAuditEventTypes.ConnectionLinkRefused,
+                Outcome = AuditOutcome.Denied,
+                ReasonCode = refusal.ReasonCode,
+                TenantId = refusal.TenantId,
+                ProjectId = refusal.ProjectId,
+                RunId = refusal.RunId,
+                NodeId = refusal.NodeId,
+                Caller = _contexts.ForService(_clientId, refusal.TenantId, refusal.RunId.ToString("D")),
+                Attributes = attributes,
+            };
+            await _writer.AppendAsync(auditEvent, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("The link refusal audit event could not be written ({FailureType}); the refusal stands.", ex.GetType().Name);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
     /// 1. Build the explicit caller context: the Runner's service client for the run's tenant, correlated by run id.
     /// 2. Map the delivery to the event (Granted when delivered, Error with the reason otherwise) with typed columns and the two attributes.
     /// 3. Append. A failure throws when required, otherwise it is logged and swallowed.
@@ -93,6 +153,16 @@ public sealed class ConnectorSecretDeliveryAudit : IConnectorSecretDeliveryAudit
         if (delivery.HostPolicy is { } hostPolicy)
         {
             attributes["hostPolicy"] = hostPolicy;
+        }
+
+        if (delivery.LinkId is { } linkId)
+        {
+            attributes["linkId"] = linkId;
+        }
+
+        if (delivery.LinkRevisionId is { } linkRevisionId)
+        {
+            attributes["linkRevisionId"] = linkRevisionId;
         }
 
         if (delivery.Host is { } host)

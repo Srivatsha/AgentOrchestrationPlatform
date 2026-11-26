@@ -226,6 +226,7 @@ public sealed class ToolRunNodeTests
     {
         await using var rig = await CreateAsync((c, _) => Json(c, Items(2)));
         await InsertActiveRevisionAsync(rig.World, rig.ConnectionId, Guid.NewGuid(), 2, $"{rig.Server.Origin}/v1", "HttpApi", "another-scope", 1000, rig.RevisionId);
+        await RelinkAsync(rig, "another-scope"); // the project's link follows the new login (a replaced login would stop it first, LINK_LOGIN_INVALID, see ProjectLinkRunnerTests)
 
         var result = await ExecutorOf(rig).ExecuteAsync(Ctx(rig), default);
 
@@ -489,6 +490,8 @@ public sealed class ToolRunNodeTests
     public async Task Dtf_BoundArgumentsReachTheTool_AndTheEnvelopeIsTheNodesOutput()
     {
         await using var rig = await CreateAsync((c, _) => Json(c, Items(4)));
+        // build-project-connections D4: this workflow is seeded outside any project, so it is served only by the NULL-project link (the rig seeds the link of its own project).
+        await SeedLinkAsync(rig.World, rig.ConnectionId, null, "HttpApi", "invoke");
         var recording = new RecordingExecutor(ExecutorOf(rig));
         var node = N("run1", "tool.run", ("ToolId", rig.ToolId.ToString()), ("ToolVersionId", rig.ToolVersionId.ToString()), ("Arguments", "q = {{input.q}}"));
         var (runId, versionId) = await SeedToolRunWorkflowAsync(rig.World.TenantId, node);

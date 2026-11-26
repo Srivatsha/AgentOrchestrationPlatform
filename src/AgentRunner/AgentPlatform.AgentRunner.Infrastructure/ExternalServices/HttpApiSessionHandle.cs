@@ -46,6 +46,15 @@ public sealed class HttpApiSessionHandle : ISessionHandle, IConnectionPayloadCar
     public LeasedSecret? LeasedSecret => Lease.Secret;
 
     /// <inheritdoc/>
+    public Guid? LinkId => Lease.LinkId;
+
+    /// <inheritdoc/>
+    public Guid? LinkRevisionId => Lease.LinkRevisionId;
+
+    /// <inheritdoc/>
+    public string? IssuedScopeName => Lease.Scope.ScopeName;
+
+    /// <inheritdoc/>
     public SessionId Id => _session.Id;
 
     /// <inheritdoc/>

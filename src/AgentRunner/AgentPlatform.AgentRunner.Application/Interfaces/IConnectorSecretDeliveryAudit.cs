@@ -24,6 +24,8 @@ namespace AgentPlatform.AgentRunner.Application.Interfaces;
 /// <param name="HostPolicy">build-connection-wizard: Bound (the credential goes to the connection's own destination), Unbound (a scope no connection references), or the refusal code such as DestinationMismatch</param>
 /// <param name="Host">build-connection-wizard: the normalised destination (host and port) the decision was made for, never a URL, path or query; null when none.</param>
 /// <param name="ConnectionTestId">The claimed connection test whose probe the credential was delivered to (build-connector-credentials part 3); null for a run's call. Recorded as an attribute.</param>
+/// <param name="LinkId">build-project-connections SE-P12: the project link whose login was issued (then <paramref name="ScopeName"/> is the ISSUED pair's scope name); null when no link decided the lease. Recorded as the linkId attribute.</param>
+/// <param name="LinkRevisionId">The Approved link revision the issued pair came from; recorded as the linkRevisionId attribute.</param>
 public sealed record ConnectorSecretDelivery(
     Guid TenantId,
     Guid? RunId,
@@ -37,7 +39,9 @@ public sealed record ConnectorSecretDelivery(
     string? Placement = null,
     Guid? ConnectionTestId = null,
     string? HostPolicy = null,
-    string? Host = null);
+    string? Host = null,
+    Guid? LinkId = null,
+    Guid? LinkRevisionId = null);
 
 /// <summary>Records secret deliveries in the platform audit.</summary>
 public interface IConnectorSecretDeliveryAudit

@@ -315,6 +315,11 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                     $"The agent's prompt does not fit its context limit of {version.MaxContextTokens} tokens.", output);
             case HarnessOutcome.LlmBudgetExceeded:
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Transient, "The run's LLM token budget was exceeded during this agent run.", output);
+            case HarnessOutcome.ToolPlatformFault when DefinitionToolRuntime.IsLinkRefusalCode(PlatformFaultCode(result.ErrorMessage)):
+                // build-project-connections D4: the run's project has no usable link to the tool's connection (or the link does not allow the operation, or its login was replaced). Neither the model nor a
+                // retry can fix it, so the node fails Validation (never retried, like an exhausted loop) with the plain message; the call is in the step output's tool records and the model was not told.
+                _logger.LogWarning("Node {NodeId}: agent {AgentName} v{VersionNumber} stopped by a project link refusal ({Code}); the node is not retried.", context.NodeId, version.AgentName, version.VersionNumber, PlatformFaultCode(result.ErrorMessage));
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Validation, LinkRefusalMessage(result.ErrorMessage), output);
             case HarnessOutcome.ToolPlatformFault:
                 // Revision cycle 2: a tool could not get a browser for platform reasons. A node failure the retry policy may retry (Transient: the same category the Runner uses for other
                 // momentary platform trouble; each retry runs the whole agent again and so opens a fresh browser). The model was not told, so it could not submit needs_review around it.
@@ -328,6 +333,28 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                     context.NodeId, version.AgentName, version.VersionNumber, result.IterationsUsed, result.ToolCalls?.Count ?? 0);
                 return NodeResult.Succeeded(context.NodeId, output, Cap(result.FinalAnswerText ?? string.Empty));
         }
+    }
+
+    /// <summary>Reads the plain step error from a tool's link refusal error JSON.</summary>
+    /// <param name="errorJson">The tool's error JSON (<c>{ error, category, message }</c>).</param>
+    /// <returns>The tool's fixed plain message (the runtime wrote it: it names the connection, never a pair, a login or a project), capped like every node error; a generic text when it cannot be read.</returns>
+    /// <remarks>Steps: parse the JSON, take the text "message"; any failure or an empty text gives a generic sentence naming the code.</remarks>
+    internal static string LinkRefusalMessage(string? errorJson)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(errorJson ?? string.Empty);
+            if (document.RootElement.TryGetProperty("message", out var message) && message.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(message.GetString()))
+            {
+                return Cap(message.GetString()!);
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // fall through to the generic text
+        }
+
+        return $"This project cannot use the connection this tool needs ({PlatformFaultCode(errorJson)}). A project admin can link it on the connection's Projects tab.";
     }
 
     /// <summary>Reads the stable code from a tool's platform-fault error JSON.</summary>

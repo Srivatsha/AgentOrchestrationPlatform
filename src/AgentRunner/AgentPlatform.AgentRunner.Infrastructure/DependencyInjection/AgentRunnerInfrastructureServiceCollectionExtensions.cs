@@ -209,6 +209,9 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         services.AddAgentHarness();
         services.AddSingleton<IRunAttributionReader>(sp => new SqlRunAttributionReader(connectionString, sp.GetRequiredService<TimeProvider>()));
+        // build-project-connections D4: the early project link gate, over the same platform connection string; the link read is fresh on every call (no cache).
+        services.AddSingleton<IProjectConnectionLinkGate>(sp => new SqlProjectConnectionLinkGate(
+            connectionString, sp.GetRequiredService<IRunAttributionReader>(), sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlProjectConnectionLinkGate>>()));
         services.AddSingleton<ILlmClient, LlmGatewayClientAdapter>();
         services.AddSingleton<IToolInvoker, ToolkitInvokerAdapter>();
 

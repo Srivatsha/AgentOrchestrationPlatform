@@ -3,7 +3,8 @@
 //   * BrokerSecureValueLeaser (ISecureValueLeaser): leases the secure value of a Credential asset's scope from the Credential Broker EXACTLY the way DefinitionToolRuntime does for a
 //     connector credential: the Broker token is minted for the run's tenant only (ServiceCallScope.ForTenant), the request carries the run id, the asset's target type and scope,
 //     the browser CONNECTION id (the Broker binds the lease to that connection's Active revision and destination) and a short time to live, and the lease is revoked when the
-//     handle is disposed (the engine disposes it in finally on every path). The revealed copy of the secret is handed out as a fresh SecretText per call and the dictionary
+//     handle is disposed (the engine disposes it in finally on every path). build-project-connections: the Broker issues the project link's login, so the leased pair can differ from the asset's pointer;
+//     nothing here compares the pair, and the handle exposes the ISSUED scope name and the link for the grant audit. The revealed copy of the secret is handed out as a fresh SecretText per call and the dictionary
 //     Reveal() returns is cleared at once (BE-C22). Nothing is logged.
 //   * SqlCredentialAssetResolver (ICredentialAssetResolver): one parameterized read of assets.Assets for the run's tenant: the run's project row wins over the shared (tenant) row,
 //     only a Credential row with both pointer columns counts (anything else, and another project's asset, is the same null). It reads no value column.
@@ -62,6 +63,15 @@ public sealed class BrokerSecureValueLeaser : ISecureValueLeaser
             _lease = lease;
             _tenantId = tenantId;
         }
+
+        /// <inheritdoc/>
+        public string? IssuedScopeName => _lease.Scope.ScopeName;
+
+        /// <inheritdoc/>
+        public Guid? LinkId => _lease.LinkId;
+
+        /// <inheritdoc/>
+        public Guid? LinkRevisionId => _lease.LinkRevisionId;
 
         /// <inheritdoc/>
         public SecretText? Reveal(string field)

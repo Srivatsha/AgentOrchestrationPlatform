@@ -473,7 +473,9 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         {
             try
             {
-                await _audit.SecureTextLeaseGrantedAsync(audit, asset, cancellationToken).ConfigureAwait(false);
+                // build-project-connections SE-P12: the grant is audited with the ISSUED scope name and the project link (the Broker issues the link's login, which can differ from the asset's pointer).
+                var granted = lease.IssuedScopeName is { } issuedScope ? asset with { ScopeName = issuedScope, LinkId = lease.LinkId, LinkRevisionId = lease.LinkRevisionId } : asset;
+                await _audit.SecureTextLeaseGrantedAsync(audit, granted, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

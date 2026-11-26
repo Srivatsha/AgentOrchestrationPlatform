@@ -10,6 +10,7 @@ using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentHarness.Application.Models;
 using AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
+using AgentPlatform.AgentRunner.Tests.TestSupport;
 using AgentPlatform.BrowserEngine.Application.Execution;
 using AgentPlatform.BrowserEngine.Domain;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -59,7 +60,7 @@ public sealed class BrowserDispatchTests
     /// <returns>The binding.</returns>
     private static PinnedToolBinding Build(FakeBrowserRuntime fake)
     {
-        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<DefinitionToolRuntime>.Instance, browser: fake);
+        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, AllowAllLinkGate.Instance, NullLogger<DefinitionToolRuntime>.Instance, browser: fake);
         return new PinnedToolBinding(new[] { new PinnedTool(BrowserTool()) }, "node-7", new RecordingConnectorRegistry(), new RecordingSessionProvider(), NullLogger.Instance, new DefinitionRunContext(TenantId, runtime, null));
     }
 
@@ -232,7 +233,7 @@ public sealed class BrowserDispatchTests
     [Fact]
     public async Task NoEngineRuntime_RefusesEngineNotAvailable()
     {
-        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<DefinitionToolRuntime>.Instance);
+        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, AllowAllLinkGate.Instance, NullLogger<DefinitionToolRuntime>.Instance);
         var binding = new PinnedToolBinding(new[] { new PinnedTool(BrowserTool()) }, "node-7", new RecordingConnectorRegistry(), new RecordingSessionProvider(), NullLogger.Instance, new DefinitionRunContext(TenantId, runtime, null));
 
         var result = await InvokeAsync(binding, Guid.NewGuid());

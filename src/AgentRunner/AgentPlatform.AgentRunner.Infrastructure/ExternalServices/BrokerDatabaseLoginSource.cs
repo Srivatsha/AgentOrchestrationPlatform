@@ -2,6 +2,9 @@
 // The vault-delivered SQL login of the Relational engine (build-connection-wizard part B; connection-wizard.md 5.6.1 and 5.6.2; controls W29 to W33; relational model section 9). It is the
 // ONE IDatabaseLoginSource the Runner composes in every environment except Development with the integrated-security opt-in (W34), and a failure here NEVER falls through to another source (R35).
 // It lives in AgentRunner.Infrastructure because it uses the Runtime Broker client and ServiceCallScope; the RelationalEngine projects stay Broker-free.
+// build-project-connections (D4, SE-P12): a run lease carries the pinned OperationKey; the Broker issues the PROJECT LINK's login, so the leased pair can differ from the requested one. Only the destination
+// (approved server and port) and the material shape are compared, unchanged, so a lease for another pair of the same shape is accepted; the delivery audit records the ISSUED scope name plus linkId and
+// linkRevisionId. A Broker denial that carries PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID keeps that code (the Runner turns it into the plain link refusal); every other denial is LOGIN_REFUSED.
 //   * RunCall: ONE lease per call (one connection per call, R37) through POST /credentials with the run id, target type Relational, the pinned tool's scope (C19, request.ScopeName),
 //     the ConnectionId and a TTL of the call deadline (at most 30 s) plus 60 s, which the Broker clamps; never longer than 90 s here. The host decision (the binding rule: the Active revision's own details
 //     server and port) is made BEFORE the lease: no lease is requested for a destination other than the revision's own. The login is revoked when it is disposed.
@@ -178,6 +181,9 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
         Dictionary<string, string>? fields;
         string? approvedServer;
         int? approvedPort;
+        string? issuedScopeName = null;
+        Guid? linkId = null;
+        Guid? linkRevisionId = null;
         bool probeLease = runId is null;
         try
         {
@@ -193,17 +199,24 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             else
             {
                 var lease = await _leases.RequestAsync(
-                    new CredentialLeaseRequest(new RunId(runId!.Value), new CredentialScope(CredentialHostNormalizer.RelationalTargetType, scopeName), MaxLeaseTtl, request.ConnectionId), cancellationToken).ConfigureAwait(false);
+                    new CredentialLeaseRequest(new RunId(runId!.Value), new CredentialScope(CredentialHostNormalizer.RelationalTargetType, scopeName), MaxLeaseTtl, request.ConnectionId, (request.Purpose as DatabaseLoginPurpose.RunCall)?.OperationKey), cancellationToken).ConfigureAwait(false);
                 leaseId = lease.LeaseId;
                 fields = lease.Secret?.Reveal();
                 approvedServer = lease.ApprovedServer;
                 approvedPort = lease.ApprovedPort;
+
+                // build-project-connections D4, SE-P12: the Broker issues the project link's login, so the lease's pair can differ from the requested one. Nothing below compares the pair (only the
+                // destination and the material shape are checked, unchanged); the audit records the ISSUED scope name and the link.
+                issuedScopeName = lease.Scope.ScopeName;
+                linkId = lease.LinkId;
+                linkRevisionId = lease.LinkRevisionId;
             }
         }
-        catch (CredentialCheckoutDeniedException)
+        catch (CredentialCheckoutDeniedException denied)
         {
-            await RecordQuietlyAsync(request, runId, jobId, scopeName, null, purpose, false, "LeaseDenied", hostPolicy, cancellationToken).ConfigureAwait(false);
-            return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginRefused);
+            // D4: a project link denial keeps its stable code so the Runner can give the plain refusal; any other denial stays LOGIN_REFUSED.
+            await RecordQuietlyAsync(request, runId, jobId, scopeName, null, purpose, false, denied.Code ?? "LeaseDenied", hostPolicy, cancellationToken).ConfigureAwait(false);
+            return DatabaseLoginResult.Refused(denied.Code is RelationalErrorCodes.ProjectNotLinked or RelationalErrorCodes.OperationNotAllowed or RelationalErrorCodes.LinkLoginInvalid ? denied.Code : RelationalErrorCodes.LoginRefused);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -218,7 +231,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             fields?.Clear();
             _logger.LogWarning("Relational login for connection {ConnectionId}: the Broker approved a different server than the one to be dialled; lease revoked, refused with {Code}.", request.ConnectionId, RelationalErrorCodes.LoginHostMismatch);
             await RevokeAsync(request.TenantId, leaseId, probeLease).ConfigureAwait(false);
-            await RecordQuietlyAsync(request, runId, jobId, scopeName, leaseId, purpose, false, "ApprovedServerMismatch", hostPolicy, cancellationToken).ConfigureAwait(false);
+            await RecordQuietlyAsync(request, runId, jobId, issuedScopeName ?? scopeName, leaseId, purpose, false, "ApprovedServerMismatch", hostPolicy, cancellationToken, linkId, linkRevisionId).ConfigureAwait(false);
             return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginHostMismatch);
         }
 
@@ -227,7 +240,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
         {
             fields?.Clear();
             await RevokeAsync(request.TenantId, leaseId, probeLease).ConfigureAwait(false);
-            await RecordQuietlyAsync(request, runId, jobId, scopeName, leaseId, purpose, false, "SecretShapeInvalid", hostPolicy, cancellationToken).ConfigureAwait(false);
+            await RecordQuietlyAsync(request, runId, jobId, issuedScopeName ?? scopeName, leaseId, purpose, false, "SecretShapeInvalid", hostPolicy, cancellationToken, linkId, linkRevisionId).ConfigureAwait(false);
             // A distinct outcome code so the Console can say what is wrong; the audit reason above is unchanged.
             return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginNotSqlPassword);
         }
@@ -240,7 +253,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
         try
         {
             await _audit.RecordAsync(
-                new DatabaseLoginDelivery(request.TenantId, runId, jobId, request.ConnectionId, scopeName, leaseId, purpose, true, null, hostPolicy, policyState.ToString(), approvedDestinationSubmitted), required: true, cancellationToken).ConfigureAwait(false);
+                new DatabaseLoginDelivery(request.TenantId, runId, jobId, request.ConnectionId, issuedScopeName ?? scopeName, leaseId, purpose, true, null, hostPolicy, policyState.ToString(), approvedDestinationSubmitted, linkId, linkRevisionId), required: true, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -293,11 +306,11 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
     }
 
     /// <summary>Writes a refusal audit record best effort (the refusal is returned whether or not the write works).</summary>
-    private async Task RecordQuietlyAsync(DatabaseLoginRequest request, Guid? runId, Guid? jobId, string scopeName, Guid? leaseId, string purpose, bool delivered, string reason, string? hostPolicy, CancellationToken cancellationToken)
+    private async Task RecordQuietlyAsync(DatabaseLoginRequest request, Guid? runId, Guid? jobId, string scopeName, Guid? leaseId, string purpose, bool delivered, string reason, string? hostPolicy, CancellationToken cancellationToken, Guid? linkId = null, Guid? linkRevisionId = null)
     {
         try
         {
-            await _audit.RecordAsync(new DatabaseLoginDelivery(request.TenantId, runId, jobId, request.ConnectionId, scopeName, leaseId, purpose, delivered, reason, hostPolicy), required: false, cancellationToken).ConfigureAwait(false);
+            await _audit.RecordAsync(new DatabaseLoginDelivery(request.TenantId, runId, jobId, request.ConnectionId, scopeName, leaseId, purpose, delivered, reason, hostPolicy, LinkId: linkId, LinkRevisionId: linkRevisionId), required: false, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -16,4 +16,13 @@ public interface ICredentialSessionHandle
 
     /// <summary>Gets the credential the Broker delivered with the lease, or null when none was delivered. Redacted in every text and JSON form.</summary>
     LeasedSecret? LeasedSecret { get; }
+
+    /// <summary>build-project-connections SE-P12: the project link whose login this lease issued, or null when no link decided it. Default null (a handle that carries no link).</summary>
+    Guid? LinkId => null;
+
+    /// <summary>build-project-connections SE-P12: the Approved link revision the issued pair came from, or null.</summary>
+    Guid? LinkRevisionId => null;
+
+    /// <summary>build-project-connections SE-P12: the scope name the Broker ISSUED (the link's frozen pair, which can differ from the requested one), or null when the handle does not know it.</summary>
+    string? IssuedScopeName => null;
 }

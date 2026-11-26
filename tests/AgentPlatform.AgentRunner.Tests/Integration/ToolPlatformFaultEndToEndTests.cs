@@ -28,6 +28,7 @@ using AgentPlatform.BrowserEngine.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using ISessionProvider = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider;
+using AgentPlatform.AgentRunner.Tests.TestSupport;
 using static AgentPlatform.AgentRunner.Tests.TestSupport.AgentInvokeTestSupport;
 
 /// <summary>A browser platform fault, end to end through the real harness, executor and pinned browser binding.</summary>
@@ -155,6 +156,8 @@ public sealed class ToolPlatformFaultEndToEndTests
                 services.AddSingleton<ISessionProvider>(new RecordingSessionProvider());
                 services.AddSingleton<ILlmClient>(model);
                 services.AddSingleton<IBrowserToolRuntime>(runtime);
+                // build-project-connections D4: this test is about a browser platform fault, and its pins name no real connection; the link gate (tested in ProjectLinkRunnerTests) lets every call through here.
+                services.AddSingleton<IProjectConnectionLinkGate>(AllowAllLinkGate.Instance);
                 services.AddScoped<IToolCatalogReader>(sp => new BrowserPinReader(ActivatorUtilities.CreateInstance<ToolCatalogReader>(sp)));
             });
         var executor = provider.GetServices<INodeExecutor>().OfType<AgentInvokeNodeExecutor>().Single();

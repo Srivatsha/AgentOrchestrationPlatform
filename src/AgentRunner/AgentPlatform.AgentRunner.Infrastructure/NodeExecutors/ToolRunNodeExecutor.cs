@@ -227,6 +227,12 @@ public sealed class ToolRunNodeExecutor : INodeExecutor
             // Keep the generic code and text.
         }
 
+        if (result.ErrorKind == ToolInvocationErrorKind.LinkRefused)
+        {
+            // build-project-connections D4: the project has no usable link to the tool's connection. Validation (never retried), the plain message as the node error, the stable code in the output.
+            return NodeResult.Failed(nodeId, NodeErrorCategory.Validation, message, JsonSerializer.Serialize(new { errorCode = code }));
+        }
+
         var category = result.ErrorKind == ToolInvocationErrorKind.Refused
             ? NodeErrorCategory.Validation
             : code == "credential_unavailable"

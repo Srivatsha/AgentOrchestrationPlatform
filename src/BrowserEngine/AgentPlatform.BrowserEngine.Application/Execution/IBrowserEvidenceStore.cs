@@ -66,13 +66,24 @@ public interface ISecureValueLease : IAsyncDisposable
     /// <param name="field">username or password.</param>
     /// <returns>The holder, or null when the secret has no such field.</returns>
     Commands.SecretText? Reveal(string field);
+
+    /// <summary>build-project-connections SE-P12: the scope name the Broker ISSUED (the project link's frozen pair, which can differ from the asset's pointer); null when the lease does not know it. Default null.</summary>
+    string? IssuedScopeName => null;
+
+    /// <summary>build-project-connections SE-P12: the project link whose login was issued, or null. Default null.</summary>
+    Guid? LinkId => null;
+
+    /// <summary>build-project-connections SE-P12: the Approved link revision the issued pair came from, or null. Default null.</summary>
+    Guid? LinkRevisionId => null;
 }
 
 /// <summary>What a Credential asset points at (build-destination-simplification deliverable 4): a vault scope, never a secret.</summary>
 /// <param name="AssetId">The asset's id (audited; never a value).</param>
 /// <param name="TargetType">The Broker target type the asset points at.</param>
-/// <param name="ScopeName">The Broker scope name the asset points at.</param>
-public sealed record CredentialAssetPointer(Guid AssetId, string TargetType, string ScopeName);
+/// <param name="ScopeName">The Broker scope name the asset points at (in a lease-granted audit record: the ISSUED scope name when a project link chose the login).</param>
+/// <param name="LinkId">build-project-connections SE-P12: the project link whose login was issued (audit of a granted lease only); null otherwise.</param>
+/// <param name="LinkRevisionId">The Approved link revision the issued pair came from (audit of a granted lease only); null otherwise.</param>
+public sealed record CredentialAssetPointer(Guid AssetId, string TargetType, string ScopeName, Guid? LinkId = null, Guid? LinkRevisionId = null);
 
 /// <summary>Resolves the Credential asset a secure text step names, for the run's tenant and project.</summary>
 public interface ICredentialAssetResolver

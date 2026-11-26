@@ -195,7 +195,7 @@ public sealed class MarkerSweepTests
         h.Catalog.Parameters = "{\"outboundHosts\":[\"allowed.test\",\"other.test\"],\"screenshotOnFailure\":true,\"screenshotPerStep\":true,\"trace\":true}";
         h.Assets.Add(h.Catalog.TenantId, Guid.Empty, "Portal login", "Browser", Scope); // the Credential asset the secure step names (deliverable 4)
 
-        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<DefinitionToolRuntime>.Instance, browser: h.Runtime);
+        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, new AllowAllLinkGate(), NullLogger<DefinitionToolRuntime>.Instance, browser: h.Runtime);
         var definitions = new[]
         {
             Tool(h.Catalog, "open_browser"),

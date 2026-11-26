@@ -15,4 +15,5 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// default." The Broker clamps this to its own hard maximum regardless of what is requested here.
 /// </param>
 /// <param name="ConnectionId">build-connection-wizard: the connection whose Active revision the credential is for; the Broker derives the destination host from it. Null when none applies.</param>
-public sealed record CredentialLeaseRequest(RunId RunId, CredentialScope Scope, TimeSpan? RequestedTtl, Guid? ConnectionId = null);
+/// <param name="OperationKey">build-project-connections D4: the connection operation the call is for (1 to 200 characters), asserted from the tool's pin; the Broker checks it against a Selected project link. Null for calls that name no operation.</param>
+public sealed record CredentialLeaseRequest(RunId RunId, CredentialScope Scope, TimeSpan? RequestedTtl, Guid? ConnectionId = null, string? OperationKey = null);

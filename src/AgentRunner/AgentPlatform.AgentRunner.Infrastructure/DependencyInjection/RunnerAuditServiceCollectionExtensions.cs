@@ -20,7 +20,9 @@ public static class RunnerAuditServiceCollectionExtensions
     public static IServiceCollection AddRunnerAuditing(this IServiceCollection services)
     {
         services.AddSingleton<IAuditEventTypeProvider, RunnerAuditEventTypes>();
-        services.AddSingleton<IConnectorSecretDeliveryAudit, ConnectorSecretDeliveryAudit>();
+        services.AddSingleton<ConnectorSecretDeliveryAudit>();
+        services.AddSingleton<IConnectorSecretDeliveryAudit>(sp => sp.GetRequiredService<ConnectorSecretDeliveryAudit>());
+        services.AddSingleton<IProjectLinkRefusalAudit>(sp => sp.GetRequiredService<ConnectorSecretDeliveryAudit>()); // build-project-connections D8: runner.connection.link-refused
         services.AddSingleton<IConnectorFetchAudit, ConnectorFetchAudit>();
 
         // build-platform-audit PA-F04: the required record of a secret asset bound into a run (SqlAssetValueSource writes it before handing the value over).
