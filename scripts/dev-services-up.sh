@@ -187,7 +187,13 @@ fi
 
 step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint.
-(cd "$REPO_ROOT" && ASPNETCORE_ENVIRONMENT=Development nohup dotnet run \
+# build-browser-connection-wizard A5: a login added in the Console is written (write only) to the SAME git-ignored dev-logins file the Broker reads, so the next test or run
+# uses it without restarting the Broker. Development only; not with VAULT=true (production vault writers are a follow-up: the Console then says "your platform team stores the login").
+API_LOGIN_ENV=()
+if [ "$VAULT" != "true" ]; then
+    API_LOGIN_ENV=("CredentialLogins__Store=Development" "Secrets__Development__CredentialsFile=$LOG_DIR/dev-logins.json")
+fi
+(cd "$REPO_ROOT" && env ASPNETCORE_ENVIRONMENT=Development ${API_LOGIN_ENV[@]+"${API_LOGIN_ENV[@]}"} nohup dotnet run \
     --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj \
     --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$API_PORT" > "$LOG_DIR/platform-api.log" 2>&1 &)
 
@@ -212,9 +218,10 @@ else
     [ "${DEV_LOGINS_STATUS:-}" = "empty" ] && echo "    Created an empty $LOG_DIR/dev-logins.json (no demo lab env file); add rows by hand, see docs/local-development.md."
     echo "    ${#BROKER_ENV[@]} dev login(s) loaded for the Broker."
     if [ "${#BROKER_ENV[@]}" -eq 0 ]; then
-        printf '\033[31m    WARNING: the Broker will start with ZERO dev logins, so it runs on the in-memory store. SQL connection tests and runs will fail with "not a SQL username and password". Fix: start the demo lab, delete %s/dev-logins.json and rerun this script, or add a row to that file by hand.\033[0m\n' "$LOG_DIR"
+        printf '\033[33m    NOTE: the Broker starts with ZERO dev logins, so every credential request fails closed until one is stored. Add a login in the Console (Connections, Sign-in step), or start the demo lab, delete %s/dev-logins.json and rerun this script, or add a row to that file by hand. The Broker picks up a new row without a restart.\033[0m\n' "$LOG_DIR"
     fi
-    [ "${#BROKER_ENV[@]}" -gt 0 ] && BROKER_ENV+=("Secrets__Provider=Development")
+    # build-browser-connection-wizard A5: always the Development store, re-reading the file by name when it changes, so a login added in the Console needs no Broker restart.
+    BROKER_ENV+=("Secrets__Provider=Development" "Secrets__Development__CredentialsFile=$LOG_DIR/dev-logins.json")
 fi
 (cd "$REPO_ROOT" && env ASPNETCORE_ENVIRONMENT=Development ${BROKER_ENV_PUBLIC_KEY[@]+"${BROKER_ENV_PUBLIC_KEY[@]}"} ${BROKER_ENV[@]+"${BROKER_ENV[@]}"} nohup dotnet run --project src/CredentialBroker/AgentPlatform.CredentialBroker.Api/AgentPlatform.CredentialBroker.Api.csproj --no-build -- --Kestrel:Endpoints:Http:Url="http://localhost:$CREDENTIAL_BROKER_PORT" > "$LOG_DIR/credential-broker.log" 2>&1 &)
 

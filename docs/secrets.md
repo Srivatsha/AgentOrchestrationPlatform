@@ -64,7 +64,7 @@ CyberArk is Conjur REST. The Central Credential Provider (CCP) is deferred (it r
 
 ### Development, section `Secrets:Development`
 
-Values under `Secrets:Development:<logical name>` (user secrets), for example `dotnet user-secrets set "Secrets:Development:artifacts/kek-ring" "<json>"`. Refuses to run outside Development.
+Values under `Secrets:Development:<logical name>` (user secrets), for example `dotnet user-secrets set "Secrets:Development:artifacts/kek-ring" "<json>"`. Refuses to run outside Development. When `Secrets:Development:CredentialsFile` names a file, a `credentials/...` name is looked up in that file first (build-browser-connection-wizard; see "Logins by name"), then here.
 
 ### The Credential Broker
 
@@ -137,7 +137,9 @@ The engine follows no redirects, uses no proxy, and scrubs every exact leased va
 
 ### Scope name rule
 
-One rule everywhere (connection revisions, tool versions, workflow promotion and the Broker): a scope name is ASCII letters, digits and inner hyphens, 1 to 40 characters, no `_`, `.`, `/` or leading and trailing hyphen. It is lower-cased after the check. The same rule applies to the target type. A scope must also be in `registry.AllowedCredentialScopes` (`HttpApi/invoke` ships in migration 0029) and declared by the workflow version the run executes.
+One rule everywhere (connection revisions, tool versions, workflow promotion and the Broker): a scope name is ASCII letters, digits and inner hyphens, 1 to 40 characters, no `_`, `.`, `/` or leading and trailing hyphen. It is lower-cased after the check. The same rule applies to the target type. A scope must also be **allowed** and declared by the workflow version the run executes.
+
+**Owner decision, 2026-11-25 (supersedes C23, "operator curated, no API adds one"): "scope allowed" is the platform list OR the caller's own tenant row.** The platform list is `registry.AllowedCredentialScopes` (operator curated; `HttpApi/invoke` ships in migration 0029). A tenant row is `security.TenantCredentialScopes` (migration 0065), written only when a user with `connectors.manage` adds a login from the Console (see "Logins by name" below). It is decided in one place per path, always with the tenant from the validated token: `IConnectionStore.IsScopeAllowedAsync(tenantId, ...)` for connection save, activation and approval; `SqlCredentialScopeCatalog` for the picker (it lists both, the caller's tenant rows only); `PromotionReadiness` for promotion (the platform list plus the rows of the workflow's tenant). **Another tenant's row never counts.** The table accepts only the target types Browser, Relational and Mailbox, the Broker's segment rule is a database CHECK, rows cannot be deleted or re-keyed by the application role, and the Runner and Broker role cannot write it. A login can never squat a platform-list scope: a name already on the platform list is skipped when a scope is derived.
 
 ### TLS guards, and mutual TLS
 
@@ -157,7 +159,26 @@ For Azure Key Vault and Conjur the "lease" is a standing secret: the Broker's ex
 
 ### Dev helper
 
-In Development the Broker's dev credentials come from the git-ignored `scripts/.logs/dev-logins.json`, which `scripts/dev-services-up.ps1` loads into the Broker's own process environment as `Secrets__Development__credentials/<tenant>/<kind>/<scope>` (format in `docs/local-development.md`). Nothing is committed and nothing stays in your shell. A credential left at the old name `credentials/<target>/<scope>` is not found.
+In Development the Broker's dev credentials come from the git-ignored `scripts/.logs/dev-logins.json`, which `scripts/dev-services-up.ps1` loads into the Broker's own process environment as `Secrets__Development__credentials/<tenant>/<kind>/<scope>` (format in `docs/local-development.md`). Nothing is committed and nothing stays in your shell. A credential left at the old name `credentials/<target>/<scope>` is not found. Since build-browser-connection-wizard the same file is also **written** by the Platform API when a user adds a login in the Console (next section); the Broker re-reads it when it changes.
+
+### Logins by name (not yet merged: branch feat/connections-plumbing), 2026-11-25
+
+The Console's Sign-in step ("Add a login") sends a username and password **once** to `POST /api/v1/credential-logins`; `PUT /api/v1/credential-logins/{assetId}` replaces one. The platform derives the target type from the connection type (`browser` to Browser, `sql-server` to Relational, `mailbox` to Mailbox) and the scope from the connection name (lower-case, runs of anything outside `a-z0-9` become one hyphen, at most 40 characters, `-2` to `-99` on a collision); the client never sends either. The secret is exactly `{ "username": ..., "password": ... }` (the relational login source, the browser secure text and the IMAP login source all read those two names), stored under `credentials/<tenant id>/<target>/<scope>`; the name rule is **one pure function**, `CredentialSecretNaming` in `Secrets.Domain`, used by the Broker's `StoreBackedSecretBackend` and by the writer. The platform database never holds the value (only the scope row and a Credential asset pointing at the pair). Who may add or replace: `connectors.manage` (and `assets.manage` for an add, because the asset is created through the Assets service), user principals only, tenant-wide. See `docs/architecture/threat-models/credential-logins.md`.
+
+**The write port** is `ICredentialSecretWriter` (`Secrets.Application`): `StoreAsync(tenantId, targetType, scopeName, SecretFields, ct)`, **no read method**. Selection is `CredentialLogins:Store`:
+- `None` (the default, and always with `-Vault`): `GET /api/v1/credential-logins/capabilities` answers `canAdd: false` with `LOGIN_STORE_NOT_CONFIGURED`, and POST and PUT answer 501 with "This platform's vault does not take logins from the Console yet. Ask your platform team to store the login for `<scope>`." Platform teams then store the login by hand under the name above.
+- `Development`: the Development file store. `Secrets:Development:CredentialsFile` names the file (the `scripts/.logs/dev-logins.json` format). The Platform API writes it (replace or append the row, a temporary file swapped in atomically, a cross-process lock file, never overwriting a file it cannot parse); the Broker's Development secret store looks a `credentials/...` name up in that file first (re-read when the file's write time or length changes) and then in configuration as before. A login added in the Console is therefore used by the next Test or run **without restarting the Broker**. `scripts/dev-services-up.ps1` and `.sh` pass the file to both hosts and set the store for the Platform API. Development outside the Development environment stops the host, and both file classes refuse to be constructed outside Development.
+- **Production vault writers (HashiCorp KV, Azure Key Vault, CyberArk Conjur) are a named follow-up, not built.** They go in `src/Secrets/*Adapters*` only (no vault SDK or HTTP code anywhere else).
+
+**The write-only vault policy production writers will need.** The writer's identity must be able to create and replace `credentials/<tenant>/<target>/<scope>` and nothing else, and must **not** be able to read, list or delete any secret, so a compromised Platform API cannot read back customer logins (the Broker, which has the read right, is a separate identity, see "Vault identities and policies"):
+
+| Vault | Writer identity grants | Writer identity must not have |
+|---|---|---|
+| HashiCorp KV v2 | `create` and `update` on `<Broker prefix>/data/credentials/*` | `read`, `list`, `delete`, `destroy` and any `metadata` or `undelete` capability |
+| Azure Key Vault | a custom data-plane role with only `Microsoft.KeyVault/vaults/secrets/setSecret/action` on the Broker vault (access-policy model: the `Set` secret permission only) | `Get`, `List`, `Delete`, `Purge`, `Recover`, `Backup`, `Restore` |
+| CyberArk Conjur | `update` on the `credentials/*` variables | `read`, `execute` |
+
+The writer must write to the **Broker's** prefix (the same `Secrets:Broker:<provider>:PathPrefix` the Broker reads), because that is where `credentials/*` lives. Until a production writer ships, the platform team stores a login with its own tooling under the same name and the Console shows the plain 501 message.
 
 Known limits and the deferred findings are listed in the threat model (section 5) and in `docs/platform-status.md`.
 

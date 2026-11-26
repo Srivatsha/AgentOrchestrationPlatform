@@ -446,7 +446,11 @@ $publicKeyEnv = if ($Vault) { "" } else { "`$env:ServiceAuth__PublicKeyPath = '$
 Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint, and --urls
 # has no effect against that.
-$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; ${publicKeyEnv}dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
+# build-browser-connection-wizard A5: a login added in the Console is written (write only) to the SAME git-ignored dev-logins file the Credential Broker reads, so the next test or run
+# uses it without restarting the Broker. Development only (the host refuses CredentialLogins:Store=Development anywhere else); not with -Vault, where production vault writers are a follow-up
+# and the Console says "your platform team stores the login". The values are in this window's environment only, never on a command line.
+$apiLoginEnv = if ($Vault) { "" } else { "`$env:CredentialLogins__Store = 'Development'; `$env:Secrets__Development__CredentialsFile = '$devLoginsFile'; " }
+$apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; ${publicKeyEnv}${apiLoginEnv}dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"
 # Runs Vite directly rather than `npm run dev`: npm overwrites the window title with its own command
@@ -469,9 +473,11 @@ if (-not $Vault) {
     $loginCount = @(Get-DevLoginRows -Path $devLoginsFile).Count
     Write-Host "    $loginCount dev login(s) loaded for the Broker." -ForegroundColor Green
     if ($loginCount -eq 0) {
-        Write-Host "    WARNING: the Broker will start with ZERO dev logins, so it runs on the in-memory store. SQL connection tests and runs will fail with 'not a SQL username and password'. Fix: start the demo lab (scripts\demo-lab-up.ps1), delete $devLoginsFile and rerun this script, or add a row to that file by hand." -ForegroundColor Red
+        Write-Host "    NOTE: the Broker starts with ZERO dev logins, so every credential request fails closed until one is stored. Add a login in the Console (Connections, Sign-in step), or start the demo lab (scripts\demo-lab-up.ps1), delete $devLoginsFile and rerun this script, or add a row to that file by hand. The Broker picks up a new row without a restart." -ForegroundColor Yellow
     }
-    $devLoginsEnv = ". '$PSScriptRoot\dev-logins.ps1'; `$null = Import-DevLogins -Path '$devLoginsFile'; "
+    # build-browser-connection-wizard A5: the Broker always uses the Development secret store here and re-reads the file by name when it changes (Secrets__Development__CredentialsFile), so a login
+    # added in the Console is used by the next test or run with no restart. Import-DevLogins still sets the per-row variables (the file wins when both name a login).
+    $devLoginsEnv = "`$env:Secrets__Provider = 'Development'; `$env:Secrets__Development__CredentialsFile = '$devLoginsFile'; . '$PSScriptRoot\dev-logins.ps1'; `$null = Import-DevLogins -Path '$devLoginsFile'; "
 } else {
     Write-Host "    -Vault: no dev logins injected; SQL logins come from the vault's database roles (t<tenant>_relational_<scope>)." -ForegroundColor Yellow
 }
