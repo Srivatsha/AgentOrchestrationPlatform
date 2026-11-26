@@ -138,8 +138,8 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-26T04:20:49.890Z",
-    "rosterLastUpdated": "2026-11-25T23:55:13.452Z",
+    "snapshotAt": "2026-11-26T14:33:13.339Z",
+    "rosterLastUpdated": "2026-11-26T07:32:48.920Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -2677,28 +2677,47 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-26T02:45:48.281Z"
+    },
+    {
+      "name": "Frontend Architect (connections)",
+      "type": "architect",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-26T04:52:31.000Z"
+    },
+    {
+      "name": "Backend Dev (connections)",
+      "type": "middleware-api-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-26T04:52:31.000Z"
+    },
+    {
+      "name": "UI Dev (connections)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-26T06:13:56.000Z"
+    },
+    {
+      "name": "Security Engineer (connections)",
+      "type": "security-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline"
+    },
+    {
+      "name": "QA Engineer (connections)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-browser-connection-wizard",
+      "status": "Completed",
+      "presence": "Offline"
     }
   ],
   "chunks": [
-    {
-      "id": "build-test-stability",
-      "tier": "10",
-      "description": "Tier 10 (speed) — fix the tests that fail only under machine load (SQL timeouts, deadlocks, lease and chain-lock waits) at the source, so full suites pass in one run and chunks stop re-running them.",
-      "dependsOn": "",
-      "blocks": "",
-      "precondition": null,
-      "preStart": "Approved (2026-11-20, Backend Architect (stability))",
-      "postCompletion": "Approved, merged",
-      "revisionCycles": 2,
-      "notes": "**Merged to master (054f77a7).** Branch feat/test-stability head 74442cdc (C:/wt/stab), test-only, no production code. QA Engineer approved. Proof runs on OwnerTest after merging master: AgentRunner 970/970, AgentCatalog 782/782, WebApiGateway 1250/1271: 13 failures from destination 0060 on OwnerTest (CredentialScopesHttpTests 12, PlatformAuditHttpTests.EveryAuditedUserRoute 1) plus ConnectionWizardHttpTests.CredentialLine_FollowsTheAllowedHosts (same cause), and 8 PrincipalKindHttpTests (401 instead of 403 in the full run; 13/13 alone and 143/143 in a combined run with the vault classes; cause not found after revision 2).||build-destination-simplification|10|Approved|In progress (paused)|0|**In progress, paused 2026-11-20 (owner: one chunk at a time).** Branch feat/destination-simplification (C:/wt/dest, head 46e98800): credentials bound to the approved connection's destination, host lists removed, fixed protections, tests rewritten; remaining: engines, browser Credential asset, docs, reviews. Migration 0060 already applied to OwnerTest.||build-queue-consumer|10|Approved|Approved (awaiting merge, paused)|2|**Post-Completion: Approved after 2 revision cycles, Backend Architect (queues), 2026-11-20, branch feat/queue-consumer head 07b2d6c8 (C:/wt/queue), migration 0060 (renumber to 0061 if destination merges first).** Queue trigger, one run per item, outcomes, retries, concurrency, crash recovery, email attachment grant. PAUSED: merges after test stability, when the owner says (one chunk at a time).",
-      "assignedAgent": null,
-      "deliverables": [],
-      "definitionOfDone": [],
-      "doNot": [
-        "Do not delete or skip a test to make a suite pass; do not weaken an assertion's intent.",
-        "Do not create, recreate or drop any database."
-      ]
-    },
     {
       "id": "build-walking-skeleton",
       "tier": "0",
@@ -5014,7 +5033,7 @@
       "blocks": "",
       "precondition": null,
       "preStart": "Approved",
-      "postCompletion": "Approved (phase 1)",
+      "postCompletion": "In progress (phase 1 merged; reference workflow and metrics still to come)",
       "revisionCycles": 2,
       "notes": "**Phase 2a Post-Completion: Approved, Backend Architect (aplab2), 2026-11-18, branch feat/ap-demo-lab-2a (C:/wt/aplab2) head 68f40ee5, not merged, no migration.** 81 lab tests pass (was 44); diff touches only demo-lab/, docker-compose.demo-lab.yml, scripts/demo-lab-*, test guide; compose config passes; e2e on side ports against DemoLabErpTest_P2 (up, smoke, 30 mixed, 500 paced 12s and unpaced 5.5s, portal drop, score, down with DB and logins dropped); owner lab untouched. Security: clear, 6 Low follow-ups (control chars in password, regex $ vs z, schema-wide grant, page overflow, login-name collisions for test labs, scorer catch list). QA reviewer not separately spawned (lean). Not verified: real writer login perms via scripts, paced run at low rates, platform read_document on scanned PDF. Owner step: re-run demo-lab-up.ps1 to re-seed the running lab. Chunk stays open for phase 2b.|**Phase 2a Pre-Start: Approved, Backend Architect (aplab2), 2026-11-18, master 65cc2d9c.** Lab-side only (cases, volume, payments sink, scoring); no unbuilt platform dependency; touches demo-lab/, docker-compose.demo-lab.yml, scripts/demo-lab-*, test guide only, so no collision with build-connector-credentials or build-agent-contracts. Branch feat/ap-demo-lab-2a, worktree C:/wt/aplab2. Chunk stays open for phase 2b.|**Revision cycle 2 (owner: invoice text order), Backend Architect (aplab), 2026-11-18: head c6cbe53f, Approved.** PDF content stream now emits text in reading order, cells fitted to columns, 12 new layout tests (order, per-row fields, row grouping, no overlapping words); 43 lab tests pass; up, smoke, send 20, reset, down repeated clean. No visual render possible (headless Edge blank); pdftotext default mode still reorders tables, PdfPig and pdftotext -raw are correct. **Phase 1 Post-Completion: Approved, Backend Architect (aplab), 2026-11-18, branch feat/ap-demo-lab (C:/wt/aplab) head 5997fe52, not merged, no migration.** Verified: diff vs master is 44 new files only, none in src/, tests/, main sln, docker-compose.yml, dev-up or dev-services-up; 31 lab tests pass (SQL-backed, throwaway DBs dropped); end-to-end up, smoke, send 20 (20 in inbox via mail API and IMAP), portal login and PDF download, portal-drop, reset, down all passed, smoke repeated 3 times after one revision cycle (flaky smoke fixed); compose config passes, no services without profile; cleanup left no containers, ports, DemoLab databases or logins. Threat note demo-lab/THREAT-NOTE.md: no blockers; Security fixed the seeder DB guard, portal stack traces and admin connection on the command line. Open Low follow-ups: non-loopback URL override not refused, mail UI unauthenticated, no cap_drop or read_only on containers, lab uses default console logging (outside src). Not verified: PDF visual layout, optional mssql container, bash wrappers. Not done by design: docs/platform-status.md and docs/implementation-log.md entries (shared files, left for merge time or phase 2); phase 2 (deliverables 2 to 4) not started, so the chunk stays open. **Phase 1 (lab) Pre-Start: Approved, Backend Architect (aplab), 2026-11-18, master 7140f778.** Phase 1 needs no unbuilt platform chunk. Scope: deliverable 1 only (demo-lab/ apps outside the main sln, docker-compose.demo-lab.yml, scripts/demo-lab-*.ps1, README, test-guide entry); no edits to src/, tests/, main sln, docker-compose.yml, dev-up or dev-services-up, so no collision with build-vault-secrets or build-pdf-document-reading. Branch feat/ap-demo-lab, worktree C:/wt/aplab, ports 66xx, ERP DB DemoLabErp on the local SRI instance. Phase 2 (deliverables 2 to 4) not started. Added 2026-11-18 (owner): the AP milestone finish line. Demo lab (ERP database, mock ERP REST, test mail server, supplier portal, generated invoices), the AP invoice exceptions reference workflow end to end, and a metrics view (touchless rate, exception reasons, approval turnaround, cost per invoice, override rate).",
       "assignedAgent": "Backend Architect (aplab)",
@@ -5574,6 +5593,45 @@
       ]
     },
     {
+      "id": "build-test-stability",
+      "tier": "10",
+      "description": "Tier 10 (speed) — fix the tests that fail only under machine load (SQL timeouts, deadlocks, lease and chain-lock waits) at the source, so full suites pass in one run and chunks stop re-running them.",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Approved (2026-11-20, Backend Architect (stability))",
+      "postCompletion": "Approved, merged",
+      "revisionCycles": 2,
+      "notes": "**Merged to master (054f77a7).** Branch feat/test-stability head 74442cdc (C:/wt/stab), test-only, no production code. QA Engineer approved. Proof runs on OwnerTest after merging master: AgentRunner 970/970, AgentCatalog 782/782, WebApiGateway 1250/1271: 13 failures from destination 0060 on OwnerTest (CredentialScopesHttpTests 12, PlatformAuditHttpTests.EveryAuditedUserRoute 1) plus ConnectionWizardHttpTests.CredentialLine_FollowsTheAllowedHosts (same cause), and 8 PrincipalKindHttpTests (401 instead of 403 in the full run; 13/13 alone and 143/143 in a combined run with the vault classes; cause not found after revision 2).",
+      "assignedAgent": null,
+      "deliverables": [],
+      "definitionOfDone": [],
+      "doNot": [
+        "Do not delete or skip a test to make a suite pass; do not weaken an assertion's intent.",
+        "Do not create, recreate or drop any database."
+      ]
+    },
+    {
+      "id": "build-browser-connection-wizard",
+      "tier": "10",
+      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
+      "dependsOn": "See ledger notes",
+      "blocks": "See ledger notes",
+      "precondition": null,
+      "preStart": "Approved (2026-11-25, Frontend Architect (connections))",
+      "postCompletion": "Approved (2026-11-26, not merged)",
+      "revisionCycles": 1,
+      "notes": "**Post-Completion: Approved after revision cycle 1, Frontend Architect (connections), 2026-11-26. Branch feat/connections-plumbing (C:/wt/conn), head 6b8f81bb, NOT MERGED; migrations 0065_Security_TenantCredentialScopes, 0066_Connectors_BrowserOpenTest, 0067_Security_TenantCredentialScopeReplaced applied to OwnerTest only (renumber at merge if master moves).** Security Engineer (connections): Needs Revision on 118a5b9c (SE-L01 blocking: one person could replace the login of an Active connection; SE-L02..L07), all closed in 664e9f3c/6b8f81bb, re-review Approved; accepted non-blocking follow-ups: malformed bodies outside the refusal budget, Active-count race on replace, HoldsAsync doc comment, marker wording and active-revision display. QA Engineer (connections): Approved; non-blocking QA-C01 cross-process lock test, QA-C02 run StartPageProbeLiveTests where Chromium launches, QA-C03 Console test for Mailbox Microsoft 365 saved logins only. Owner follow-ups: pending second-person login replace (threat note R5); production vault writers (HashiCorp KV, Azure Key Vault, Conjur) with tenant-segment assertion. Architect checks: every changed non-test .cs file has a header, no Console.Write/AddConsole, no csproj changes, docs and threat note present. Builders ran touched suites only; coordinator to run full suites at merge (full AgentRunner mandatory). Known: PlatformApi BackgroundServiceLeaseHostTests timing test flaky (unrelated); WebApiGateway PlatformAuditApprovalsHttpTests flaked once under load. Earlier: pre-start Approved 2026-11-25 (brief 454b37c4); revision cycle 1 opened 2026-11-26 after the security review.",
+      "assignedAgent": null,
+      "deliverables": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "definitionOfDone": [
+        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+      ],
+      "doNot": []
+    },
+    {
       "id": "build-notifications",
       "tier": "11",
       "description": "Tier 11 — an in-app notification center for tasks assigned to you, escalations, and run outcomes you follow.",
@@ -5773,14 +5831,14 @@
     if (verdicts.indexOf('Escalated') !== -1) return 'Escalated';
     if (verdicts.indexOf('Needs Revision') !== -1) return 'Needs revision';
     if (verdicts.indexOf('Blocked') !== -1) return 'Blocked';
-    if (chunk.postCompletion === 'Approved') return 'Approved';
+    if (/^Approved/i.test(String(chunk.postCompletion || ''))) return 'Approved';
 
     var agents = activeAgents(chunk);
     if (agents.length > 0) {
-      var building = agents.some(function (a) { return /orchestrator|team-member/.test(a.type) || (chunk.preStart === 'Approved' && a.type !== 'architect'); });
+      var building = agents.some(function (a) { return /orchestrator|team-member/.test(a.type) || (/^Approved/i.test(String(chunk.preStart || '')) && a.type !== 'architect'); });
       return building ? 'In progress' : 'In review';
     }
-    if (chunk.preStart === 'Approved') return 'In progress';
+    if (/^Approved/i.test(String(chunk.preStart || ''))) return 'In progress';
 
     var unmet = unmetDependencies(chunk);
     if (unmet.length > 0) {
@@ -5887,7 +5945,7 @@
     tiers.sort(function (a, b) { return tierKey(a) - tierKey(b); });
     return '<section><h2 class="heading">TIERS</h2><div class="panel tiers">' + tiers.map(function (tier) {
       var list = data.chunks.filter(function (c) { return c.tier === tier; });
-      var done = list.filter(function (c) { return c.postCompletion === 'Approved'; }).length;
+      var done = list.filter(function (c) { return /^Approved/i.test(String(c.postCompletion || '')); }).length;
       var label = isNaN(parseFloat(tier)) ? tier : 'Tier ' + tier;
       return '<div class="tier"><span>' + esc(label) + '</span>' + barHtml(done, list.length, label + ': ' + done + ' of ' + list.length + ' approved') +
         '<span class="count">' + done + '/' + list.length + '</span></div>';
