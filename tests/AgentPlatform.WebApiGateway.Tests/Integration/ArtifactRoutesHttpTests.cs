@@ -499,12 +499,21 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
                 async r => Assert.DoesNotContain("REQUIRED-SWEEP-MARKER", await r.Content.ReadAsStringAsync(), StringComparison.Ordinal)),
         };
 
+        // Required routes whose fail-closed proof needs a host this factory does not build (here: a login store, which is None in this factory, so the
+        // routes answer 501 before any audit write). Each is proven by the named test instead; a route not in either list still fails this test.
+        var provenElsewhere = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["POST api/v1/credential-logins"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsStored",
+            ["PUT api/v1/credential-logins/{}"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsStored",
+        };
+
         Assert.True(required.Count >= 6, "Expected the Required endpoints, found " + required.Count);
-        var missing = required.Select(r => r.Key).Where(k => !scenarios.ContainsKey(k)).ToList();
+        var missing = required.Select(r => r.Key).Where(k => !scenarios.ContainsKey(k) && !provenElsewhere.ContainsKey(k)).ToList();
         Assert.True(missing.Count == 0, "Required endpoints without a fail-closed scenario: " + string.Join(", ", missing));
         Assert.Contains(required, r => r.EventType == "llm.project-key.set");
 
         // Only GRANTED appends of the Required types fail: the pre-effect write fails (503), and the deferred Error row AUDIT_WRITE_FAILED can still be stored.
+        required = required.Where(r => !provenElsewhere.ContainsKey(r.Key)).ToList();
         var failingTypes = required.Select(r => r.EventType).Distinct().ToArray();
         using var failing = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.Replace(ServiceDescriptor.Singleton<AgentPlatform.Audit.Application.IAuditStore>(sp =>
             new SelectivelyFailingAuditStore(ActivatorUtilities.CreateInstance<AgentPlatform.Audit.Infrastructure.SqlAuditStore>(sp), failingTypes, grantedOnly: true)))));

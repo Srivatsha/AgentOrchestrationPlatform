@@ -115,14 +115,17 @@ public sealed class PinnedToolBindingOperationTests
         AssertNothingExecuted(registry, sessions);
     }
 
-    /// <summary>A browser tool dispatched by a host that composes no browser runtime is refused ENGINE_NOT_AVAILABLE and executes nothing, even when the catalog says Available.</summary>
+    /// <summary>
+    /// A browser tool dispatched by a host that composes no browser runtime fails ENGINE_NOT_AVAILABLE as a platform fault (revision 2 of
+    /// build-browser-connection-wizard: the step fails instead of the model improvising) and executes nothing, even when the catalog says Available.
+    /// </summary>
     [Fact]
-    public async Task BrowserTool_WithoutABrowserRuntime_IsRefused_NothingExecutes()
+    public async Task BrowserTool_WithoutABrowserRuntime_IsAPlatformFault_NothingExecutes()
     {
         var (result, registry, sessions) = await InvokeAsync(Definition("BrowserAutomation", "click", "Available"));
 
         Assert.False(result.Succeeded);
-        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Equal(ToolInvocationErrorKind.PlatformFault, result.ErrorKind);
         Assert.Contains("ENGINE_NOT_AVAILABLE", result.ResultJson);
         AssertNothingExecuted(registry, sessions);
     }
