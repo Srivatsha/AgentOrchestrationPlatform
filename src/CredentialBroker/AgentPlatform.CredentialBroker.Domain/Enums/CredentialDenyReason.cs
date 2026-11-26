@@ -69,4 +69,16 @@ public enum CredentialDenyReason
 
     /// <summary>build-email-intake EI-R06: the tenant reached its per-hour cap of email intake CYCLE leases (separate from the probe cap, so intakes and wizard tests cannot starve each other).</summary>
     IntakeCapExceeded,
+
+    /// <summary>build-project-connections D4: the run's project (or "outside a project") has no live link with an Approved revision to the connection the lease names.</summary>
+    ProjectNotLinked,
+
+    /// <summary>build-project-connections D4: the link grants only picked operations and the lease request's operation key is missing or not among them.</summary>
+    OperationNotAllowed,
+
+    /// <summary>
+    /// build-project-connections D4, D9: the link's login cannot be issued: no login on a connection that has one, a login of another target type, a frozen pair whose provenance no longer holds (SE-P01),
+    /// or a pair the connection replaced (SE-P07).
+    /// </summary>
+    LinkLoginInvalid,
 }

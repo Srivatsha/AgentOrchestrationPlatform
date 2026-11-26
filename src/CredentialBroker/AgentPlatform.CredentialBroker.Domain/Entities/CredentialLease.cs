@@ -61,6 +61,21 @@ public sealed class CredentialLease
     /// <summary>WB-F01(b): the port the Broker's host decision approved; null when no destination applied.</summary>
     public int? ApprovedPort { get; private set; }
 
+    /// <summary>build-project-connections SE-P12: the project link whose login this lease issued (the lease's <see cref="Scope"/> is then the link's frozen pair, not the requested pair); not persisted, returned once so the Runner's delivery audit can name it. Null for a lease no link decided.</summary>
+    public Guid? LinkId { get; private set; }
+
+    /// <summary>build-project-connections SE-P12: the Approved link revision the issued pair came from; null for a lease no link decided.</summary>
+    public Guid? LinkRevisionId { get; private set; }
+
+    /// <summary>Records the project link and revision that chose the issued pair (SE-P12). Not persisted.</summary>
+    /// <param name="linkId">The link.</param>
+    /// <param name="revisionId">The Approved revision of that link.</param>
+    public void AssociateLink(Guid linkId, Guid revisionId)
+    {
+        LinkId = linkId;
+        LinkRevisionId = revisionId;
+    }
+
     /// <summary>When this lease was explicitly revoked, or <see langword="null"/> if it hasn't been (yet).</summary>
     public DateTimeOffset? RevokedAt { get; private set; }
 

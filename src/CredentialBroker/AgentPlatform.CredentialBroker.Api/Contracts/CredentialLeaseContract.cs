@@ -20,6 +20,8 @@ using System.Text;
 /// <param name="Secret">The credential: named string fields, delivered once and never stored.</param>
 /// <param name="ApprovedServer">WB-F01(b): the normalised host the Broker's host decision approved (a relational connection's server); null when no destination applied.</param>
 /// <param name="ApprovedPort">WB-F01(b): the port the Broker's host decision approved; null when no destination applied.</param>
+/// <param name="LinkId">build-project-connections SE-P12: the project link whose login was issued (then <paramref name="TargetType"/> and <paramref name="ScopeName"/> are the link's frozen pair, not the requested one); null when no link decided the lease.</param>
+/// <param name="LinkRevisionId">The Approved link revision the issued pair came from; null when no link decided the lease.</param>
 public sealed record CredentialLeaseContract(
     Guid LeaseId,
     Guid RunId,
@@ -29,7 +31,9 @@ public sealed record CredentialLeaseContract(
     DateTimeOffset ExpiresAt,
     IReadOnlyDictionary<string, string> Secret,
     string? ApprovedServer = null,
-    int? ApprovedPort = null)
+    int? ApprovedPort = null,
+    Guid? LinkId = null,
+    Guid? LinkRevisionId = null)
 {
     /// <summary>Prints the lease id and the field count only; the record's default would print every member including the secret dictionary.</summary>
     /// <param name="builder">The builder the generated ToString supplies.</param>

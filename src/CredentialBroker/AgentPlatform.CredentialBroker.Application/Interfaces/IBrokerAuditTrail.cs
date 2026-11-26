@@ -90,6 +90,18 @@ public sealed record BrokerAuditEntry
     /// <summary>Gets, for a probe grant by the ApprovedDestination rule only, whether the Draft revision had an open submission. Recorded as the <c>submitted</c> attribute (a boolean); null for every other event.</summary>
     public bool? Submitted { get; init; }
 
+    /// <summary>
+    /// build-project-connections SE-P12: the pair the caller REQUESTED when a project link chose a different pair to issue (then <see cref="Scope"/> holds the ISSUED pair). Recorded as the
+    /// <c>requestedTargetType</c> and <c>requestedScopeName</c> attributes; null when no link decided the lease.
+    /// </summary>
+    public CredentialScope? RequestedScope { get; init; }
+
+    /// <summary>The project link a lease request was decided by (granted or denied after the link was found); recorded as the <c>linkId</c> attribute.</summary>
+    public Guid? LinkId { get; init; }
+
+    /// <summary>The link's Approved revision; recorded as the <c>linkRevisionId</c> attribute.</summary>
+    public Guid? LinkRevisionId { get; init; }
+
     /// <summary>Gets the TTL the caller asked for.</summary>
     public TimeSpan? RequestedTtl { get; init; }
 

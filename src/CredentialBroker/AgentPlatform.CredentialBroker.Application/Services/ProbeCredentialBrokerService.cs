@@ -24,6 +24,10 @@
 //   - security.CredentialAuditLog is NOT written for a probe: its RunId is a NOT NULL foreign key and a probe has no run. The platform audit (audit.AuditEvents, no foreign key) is the record:
 //     broker.probe.granted / denied / failed with the connectionTestId or relationalJobId attribute and RunId NULL.
 //   - The secret value never leaves this class except inside the returned lease; nothing here logs or audits a value.
+//   - Project links (build-project-connections D4): an email intake CYCLE lease is decided by the link of (the intake's project, its connection) after every check above, exactly like a run lease
+//     (ProjectLinkPolicy; the project and connection come from the intake row, never from the request). ProjectNotLinked, LinkLoginInvalid or OperationNotAllowed deny with a fixed text; an Allow issues the
+//     link revision's frozen pair, and the lease record, the grant audit (issued pair, requested pair, linkId, linkRevisionId) and the response (LinkId, LinkRevisionId) say so. Connection tests, relational
+//     jobs and mailbox jobs are connection-administration actions and keep the connection's own login unchanged. A host without the link policy refuses every cycle lease (fail closed).
 
 namespace AgentPlatform.CredentialBroker.Application.Services;
 
@@ -60,6 +64,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     private readonly ILogger<ProbeCredentialBrokerService> _logger;
     private readonly IProbeRelationalJobReader? _relationalJobs;
     private readonly IProbeIntakeReader? _intakes;
+    private readonly ProjectLinkPolicy? _links;
 
     /// <summary>Creates the service.</summary>
     /// <param name="tests">Reads the claimed test row and its revision's credential pointer and base URL.</param>
@@ -72,6 +77,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="timeProvider">The clock (tests control it).</param>
     /// <param name="logger">Logs refusals and failures (ids and exception types only).</param>
     /// <param name="relationalJobs">Reads a claimed relational job and its revision's details (W31); null on a host that serves no relational jobs (every relational request is then denied as not available).</param>
+    /// <param name="links">Decides the project link login for an intake cycle lease (build-project-connections D4); null on a host that serves no cycles (every cycle lease is then denied as not linked).</param>
     public ProbeCredentialBrokerService(
         IProbeTestReader tests,
         ICredentialHostPolicy hostPolicy,
@@ -83,8 +89,10 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         TimeProvider timeProvider,
         ILogger<ProbeCredentialBrokerService> logger,
         IProbeRelationalJobReader? relationalJobs = null,
-        IProbeIntakeReader? intakes = null)
+        IProbeIntakeReader? intakes = null,
+        ProjectLinkPolicy? links = null)
     {
+        _links = links;
         _tests = tests;
         _hostPolicy = hostPolicy;
         _secretBackend = secretBackend;
@@ -172,6 +180,26 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             }
         }
 
+        // 2b. Project link (D4), for an intake cycle only and after every existing check: the intake's project and connection choose whose login is issued.
+        ProjectLinkIssue? link = null;
+        if (subject.IntakeCycleId is not null)
+        {
+            var linkDecision = _links is null || subject.ConnectionId is not { } cycleConnectionId
+                ? null
+                : await _links.DecideAsync(tenant.Value, cycleConnectionId, subject.ProjectId, subject.Scope, null).ConfigureAwait(false);
+            if (linkDecision is null)
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.ProjectNotLinked, subject.Scope, subject.RevisionState, decision.HostPolicy).ConfigureAwait(false);
+            }
+
+            if (!linkDecision.Allowed)
+            {
+                throw await DenyAsync(request, started, linkDecision.Reason, subject.Scope, subject.RevisionState, decision.HostPolicy, linkDecision.Link).ConfigureAwait(false);
+            }
+
+            link = linkDecision.Link;
+        }
+
         // 3. Issue with the fixed probe TTL (never above the Broker maximum, never caller-chosen).
         // EI-C05: an intake cycle lease lives for the cycle budget (IntakeCycleTtl, clamped to 10 minutes and the Broker maximum); every other probe uses the probe TTL.
         var wanted = subject.IntakeCycleId is not null ? (_options.IntakeCycleTtl > IntakeCycleTtlCeiling ? IntakeCycleTtlCeiling : _options.IntakeCycleTtl) : _options.ProbeMaxTtl;
@@ -181,7 +209,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             ttl = TimeSpan.FromSeconds(1);
         }
 
-        var scope = subject.Scope;
+        var requestedScope = subject.Scope;
+        var scope = link?.IssuedScope ?? subject.Scope; // D4: the link's frozen pair is what is issued and recorded.
         CredentialLease lease;
         CredentialLease? obtained = null;
         try
@@ -194,6 +223,11 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             obtained.AssociateTenant(tenant);
             obtained.ClampExpiry(obtained.IssuedAt + ttl);
+            if (link is { LinkId: { } issuedLinkId, RevisionId: { } issuedRevisionId })
+            {
+                obtained.AssociateLink(issuedLinkId, issuedRevisionId); // SE-P12
+            }
+
             if (subject.Host is not null)
             {
                 // WB-F01(b), EI-R01, QA-D04: the destination the decision was made on (every probe kind); the Runner compares it with the server it is about to dial.
@@ -210,7 +244,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
                 await RevokeBackendQuietlyAsync(obtained).ConfigureAwait(false);
             }
 
-            await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "BackendFailed", scope)).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "BackendFailed", scope, link: link)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
@@ -247,14 +281,14 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
                 throw await DenyAsync(request, started, CredentialDenyReason.ProbeLeaseOutstanding).ConfigureAwait(false);
             }
 
-            await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "RecordWriteFailed", scope, lease)).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "RecordWriteFailed", scope, lease, link: link)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
         try
         {
             // Option 2 (owner, 2026-11-25): an ApprovedDestination grant also records whether the Draft was submitted (revisionState and hostPolicy are always recorded).
-            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl, subject.RevisionState, decision.HostPolicy) with { Submitted = decision.ViaApprovedDestination ? decision.RevisionSubmitted : null }, required: true).ConfigureAwait(false);
+            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.ProbeGranted, request, started, null, scope, lease, ttl, subject.RevisionState, decision.HostPolicy, link) with { Submitted = decision.ViaApprovedDestination ? decision.RevisionSubmitted : null, RequestedScope = link?.IssuedScope is not null ? requestedScope : null }, required: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -264,7 +298,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
                 await MarkRevokedQuietlyAsync(lease.LeaseId).ConfigureAwait(false);
             }
 
-            await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "AuditWriteFailed", scope, lease)).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.ProbeFailed, request, started, "AuditWriteFailed", scope, lease, link: link)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
@@ -274,7 +308,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <summary>What step 1 resolves for either owner: the scope, the revision state, the destination, the purpose and which id owns the lease.</summary>
     private sealed record ProbeSubject(
         CredentialScope Scope, CredentialRevisionState RevisionState, CredentialHost? Host, CredentialHostPurpose Purpose, Guid? ConnectionTestId, Guid? RelationalJobId,
-        Guid? IntakeCycleId = null, Guid? MailboxJobId = null, Guid? RevisionId = null)
+        Guid? IntakeCycleId = null, Guid? MailboxJobId = null, Guid? RevisionId = null, Guid? ConnectionId = null, Guid? ProjectId = null)
     {
         /// <summary>The owning id (for log lines).</summary>
         public Guid OwnerId => IntakeCycleId ?? MailboxJobId ?? RelationalJobId ?? ConnectionTestId ?? Guid.Empty;
@@ -400,7 +434,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             "graph" => CredentialHostNormalizer.FromServer("graph.microsoft.com", 443).Value,
             _ => null,
         };
-        return new ProbeSubject(scope, revisionState, host, CredentialHostPurpose.MailboxIntake, null, null, isJob ? null : ownerId, isJob ? ownerId : null, row.RevisionId);
+        return new ProbeSubject(scope, revisionState, host, CredentialHostPurpose.MailboxIntake, null, null, isJob ? null : ownerId, isJob ? ownerId : null, row.RevisionId, isJob ? null : row.ConnectionId, isJob ? null : row.ProjectId);
     }
 
     /// <summary>Audits a denial (best effort) and builds the exception to throw.</summary>
@@ -411,10 +445,10 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="revisionState">The revision state, for a host refusal.</param>
     /// <param name="hostPolicy">The host decision's reason code, for a host refusal.</param>
     /// <returns>The exception (fixed text: it never names the test, the tenant, the scope or the host).</returns>
-    private async Task<CredentialDeniedException> DenyAsync(ProbeRequest request, long started, CredentialDenyReason reason, CredentialScope? scope = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null)
+    private async Task<CredentialDeniedException> DenyAsync(ProbeRequest request, long started, CredentialDenyReason reason, CredentialScope? scope = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null, ProjectLinkIssue? link = null)
     {
         _logger.LogWarning("Probe lease denied for {OwnerId} ({Reason}).", request.IntakeCycleId ?? request.MailboxJobId ?? request.RelationalJobId ?? request.ConnectionTestId, reason);
-        await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, reason.ToString(), scope, null, null, revisionState, hostPolicy)).ConfigureAwait(false);
+        await TryTrailAsync(Entry(BrokerAuditKind.ProbeDenied, request, started, reason.ToString(), scope, null, null, revisionState, hostPolicy, link)).ConfigureAwait(false);
         return new CredentialDeniedException(reason, "The probe credential request was denied.");
     }
 
@@ -428,9 +462,12 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <param name="requestedTtl">The TTL applied.</param>
     /// <param name="revisionState">Draft or Active (host decisions only).</param>
     /// <param name="hostPolicy">Bound or the refusal code (host decisions only).</param>
+    /// <param name="link">The project link that decided an intake cycle lease (its ids are recorded; the issued pair is <paramref name="scope"/>), or null.</param>
     /// <returns>The entry.</returns>
-    private static BrokerAuditEntry Entry(BrokerAuditKind kind, ProbeRequest request, long started, string? reason, CredentialScope? scope, CredentialLease? lease = null, TimeSpan? requestedTtl = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null) => new()
+    private static BrokerAuditEntry Entry(BrokerAuditKind kind, ProbeRequest request, long started, string? reason, CredentialScope? scope, CredentialLease? lease = null, TimeSpan? requestedTtl = null, CredentialRevisionState? revisionState = null, string? hostPolicy = null, ProjectLinkIssue? link = null) => new()
     {
+        LinkId = link?.LinkId,
+        LinkRevisionId = link?.RevisionId,
         Kind = kind,
         TenantId = request.Caller.TenantId,
         ConnectionTestId = request.ConnectionTestId,

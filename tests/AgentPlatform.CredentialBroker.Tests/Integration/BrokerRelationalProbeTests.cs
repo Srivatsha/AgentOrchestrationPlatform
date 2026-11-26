@@ -101,7 +101,11 @@ public static class RelationalProbeData
         command.CommandText = @"UPDATE c SET ActiveRevisionId = j.RevisionId FROM connectors.Connections c JOIN connectors.RelationalIntrospectionJobs j ON j.ConnectionId = c.ConnectionId WHERE j.JobId = @I;
 SELECT ConnectionId FROM connectors.RelationalIntrospectionJobs WHERE JobId = @I;";
         command.Parameters.AddWithValue("@I", jobId);
-        return (Guid)(await command.ExecuteScalarAsync())!;
+        var connectionId = (Guid)(await command.ExecuteScalarAsync())!;
+
+        // build-project-connections D4: a run lease for a connection needs an approved link; these runs are outside a project, so the NULL-project link carries the connection's own Active pair.
+        await LinkTestData.LinkActiveConnectionAsync(connectionId, null);
+        return connectionId;
     }
 
     /// <summary>Reads the lease rows of a job (newest last).</summary>

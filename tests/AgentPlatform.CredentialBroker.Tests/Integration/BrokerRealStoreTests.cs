@@ -44,7 +44,7 @@ public sealed class BrokerRealStoreTests
         var hosts = new AgentPlatform.CredentialHosts.Application.CredentialHostPolicy(
             new AgentPlatform.CredentialHosts.Infrastructure.SqlRevisionBindingReader(() => TestDatabase.ConnectionString(), NullLogger<AgentPlatform.CredentialHosts.Infrastructure.SqlRevisionBindingReader>.Instance),
             NullLogger<AgentPlatform.CredentialHosts.Application.CredentialHostPolicy>.Instance);
-        return new(new EfRunHistoryReader(db), new EfCredentialScopeAuthorizationReader(db), new EfTenantCredentialQuotaReader(db), hosts, hosts, new EfRunLeaseConnectionReader(db), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
+        return new(new EfRunHistoryReader(db), new EfCredentialScopeAuthorizationReader(db), new EfTenantCredentialQuotaReader(db), hosts, hosts, new EfRunLeaseConnectionReader(db), new ProjectLinkPolicy(new EfProjectConnectionLinkReader(db), NullLogger<ProjectLinkPolicy>.Instance), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
     }
 
     /// <summary>An audit logger that really writes, except that it fails for the rows a predicate selects.</summary>

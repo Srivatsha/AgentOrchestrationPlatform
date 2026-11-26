@@ -17,4 +17,8 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// since this component doesn't own the <c>execution</c> schema and shouldn't re-declare its
 /// reference data.
 /// </param>
-public sealed record RunSnapshot(RunId RunId, TenantId TenantId, WorkflowVersionId WorkflowVersionId, string Status);
+/// <param name="ProjectId">
+/// build-project-connections D4: the run's project, read through the run's workflow version and definition with the tenant join (the definition's tenant must be the run's tenant); null for a workflow
+/// outside a project. Null matches only a link with no project, never "any link".
+/// </param>
+public sealed record RunSnapshot(RunId RunId, TenantId TenantId, WorkflowVersionId WorkflowVersionId, string Status, Guid? ProjectId = null);

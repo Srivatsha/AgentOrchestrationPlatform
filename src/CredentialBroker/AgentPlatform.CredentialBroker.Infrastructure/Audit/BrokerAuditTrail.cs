@@ -14,6 +14,10 @@
 //   broker.probe.failed          probe issuance failed after policy   Outcome Error   BackendFailed, RecordWriteFailed or AuditWriteFailed
 //   broker.auth.failed           a request failed authentication or authorization   Outcome Denied   ReasonCode = BrokerAuthFailureReason name
 //
+// Project connection links (build-project-connections D4, D9 SE-P12): a run lease or intake cycle lease for a connection is decided by the project's link. The lease and probe events then carry the
+// linkId and linkRevisionId attributes (also on a denial or failure once a link was found); a GRANT's Scope columns hold the ISSUED pair (the link's frozen pair) and the attributes
+// requestedTargetType and requestedScopeName hold the pair the caller asked for. ReasonCode adds ProjectNotLinked, OperationNotAllowed and LinkLoginInvalid. Never a username, password, vault path or key id.
+//
 // Write modes. A grant is written REQUIRED: a failure propagates so the Broker revokes the backend lease and issues nothing. Everything else is best effort:
 // a failed write is logged at Error (event type and exception type only; the audit writer has already counted it) and swallowed, so a denial is always
 // returned. Authentication failures go through the coalescing writer (one row per source group (IPv6 by /64) and reason per window, plus a summary row with the
@@ -69,15 +73,15 @@ public sealed class BrokerAuditEventTypes : IAuditEventTypeProvider
     /// <inheritdoc/>
     public IEnumerable<AuditEventTypeDefinition> Definitions { get; } = new[]
     {
-        AuditEventTypeDefinition.Of(LeaseGranted, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
-        AuditEventTypeDefinition.Of(LeaseDenied, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
-        AuditEventTypeDefinition.Of(LeaseFailed, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true)),
+        AuditEventTypeDefinition.Of(LeaseGranted, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true), AuditAttributeSpec.Text("requestedTargetType", 50), AuditAttributeSpec.Text("requestedScopeName", 100)),
+        AuditEventTypeDefinition.Of(LeaseDenied, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
+        AuditEventTypeDefinition.Of(LeaseFailed, Category, AuditAttributeSpec.Identifier("connectionId", loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
         AuditEventTypeDefinition.Of(LeaseRevoked, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId"), AuditAttributeSpec.Identifier("intakeCycleId"), AuditAttributeSpec.Identifier("mailboxJobId")),
         AuditEventTypeDefinition.Of(RevokeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId"), AuditAttributeSpec.Identifier("intakeCycleId"), AuditAttributeSpec.Identifier("mailboxJobId")),
         AuditEventTypeDefinition.Of(LeaseReaped, Category, AuditAttributeSpec.Identifier("connectionTestId"), AuditAttributeSpec.Identifier("relationalJobId"), AuditAttributeSpec.Identifier("intakeCycleId"), AuditAttributeSpec.Identifier("mailboxJobId")),
-        AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Flag("submitted", loggable: true)),
-        AuditEventTypeDefinition.Of(ProbeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true)),
-        AuditEventTypeDefinition.Of(ProbeFailed, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true)),
+        AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Flag("submitted", loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true), AuditAttributeSpec.Text("requestedTargetType", 50), AuditAttributeSpec.Text("requestedScopeName", 100)),
+        AuditEventTypeDefinition.Of(ProbeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
+        AuditEventTypeDefinition.Of(ProbeFailed, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
         AuditEventTypeDefinition.Of(
             AuthFailed,
             Category,
@@ -200,9 +204,26 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
     /// Steps: connectionTestId for the probe and revoke events that carry one; connectionId and hostPolicy for run-lease grants and denials (build-connection-wizard W9);
     /// revisionState and hostPolicy for probe grants and denials (W8). Values are ids and fixed codes, never a host, URL or secret.
     /// </remarks>
-    private static Dictionary<string, object?> Attributes(BrokerAuditEntry entry, string type)
+    private Dictionary<string, object?> Attributes(BrokerAuditEntry entry, string type)
     {
         var attributes = new Dictionary<string, object?>();
+        if (entry.LinkId is { } linkId)
+        {
+            attributes["linkId"] = linkId;
+        }
+
+        if (entry.LinkRevisionId is { } linkRevisionId)
+        {
+            attributes["linkRevisionId"] = linkRevisionId;
+        }
+
+        // SE-P12: when a project link chose the pair, the entry's Scope is the ISSUED pair and the pair the caller asked for is its own attribute pair (granted run and intake leases only).
+        if (type is BrokerAuditEventTypes.LeaseGranted or BrokerAuditEventTypes.ProbeGranted && entry.RequestedScope is { } requested)
+        {
+            attributes["requestedTargetType"] = Screen(requested.TargetType);
+            attributes["requestedScopeName"] = Screen(requested.ScopeName);
+        }
+
         if (entry.ConnectionTestId is { } testId)
         {
             attributes["connectionTestId"] = testId;

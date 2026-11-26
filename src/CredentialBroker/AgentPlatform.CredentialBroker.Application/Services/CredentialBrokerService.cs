@@ -24,6 +24,9 @@
 //     returned, the failure is logged and counted). A RunNotFound denial, which the legacy table cannot hold, IS recorded in the new table (no foreign key).
 //   - The secret value never leaves this class except inside the returned CredentialLease. It is not logged, audited or persisted here;
 //     log lines carry ids, scope names, exception TYPE names and outcomes only.
+//   - Project links (build-project-connections D4, D9 SE-P12): when the policy decision carries a project link, the pair ISSUED is the link revision's frozen pair, not the requested one. The lease
+//     record, the legacy security.CredentialAuditLog issuance row and the platform trail then hold the ISSUED pair; the issuance reason text and the trail also carry the link id, the link revision id and
+//     (trail) the requested pair, so an investigator can tell whose login a run used. A lease no link decided is issued and audited exactly as before.
 //   - Revoke is by LeaseId only: the scope, backend lease id and times come from the Broker's own persisted record, never from the caller.
 
 namespace AgentPlatform.CredentialBroker.Application.Services;
@@ -89,7 +92,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
     /// because this is where each one is actually enforced):
     /// 1. Evaluate policy via IPolicyEvaluator; on Deny, write an audit entry and throw
     ///    CredentialDeniedException - never issue on a Deny regardless of caller retries.
-    /// 2. On Allow, issue via ISecretBackend for (tenant, scope) with the shortest TTL that covers the expected session duration (the
+    /// 2. On Allow, issue via ISecretBackend for (tenant, the pair to issue: the project link's frozen pair when the decision carries a link, else the requested scope) with the shortest TTL that covers the expected session duration (the
     ///    caller's requested TTL, clamped to the configured hard maximum). A backend failure is audited best effort and surfaces as the
     ///    generic CredentialIssuanceFailedException.
     /// 3. Clamp the lease's expiry to the requested effective TTL (the backend already takes the shortest of vault grant and request; this
@@ -127,7 +130,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
             }
 
             // The platform audit record has no foreign key, so it holds EVERY deny reason, RunNotFound included.
-            await TryTrailAsync(Entry(BrokerAuditKind.LeaseDenied, request, started, decision.DenyReason.ToString(), hostPolicy: decision.HostPolicy)).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseDenied, request, started, decision.DenyReason.ToString(), hostPolicy: decision.HostPolicy, link: decision.Link)).ConfigureAwait(false);
             throw new CredentialDeniedException(decision.DenyReason, decision.ReasonText);
         }
 
@@ -135,9 +138,12 @@ public sealed class CredentialBrokerService : ICredentialBroker
 
         CredentialLease lease;
         CredentialLease? obtained = null;
+
+        // D4: the pair issued is the project link's frozen pair when a link decided the lease; the requested pair stays what the declaration, the binding rule and the approvers saw.
+        var issueScope = decision.Link?.IssuedScope ?? request.Scope;
         try
         {
-            obtained = await _secretBackend.IssueAsync(request.Caller.TenantId, request.Scope, effectiveTtl).ConfigureAwait(false);
+            obtained = await _secretBackend.IssueAsync(request.Caller.TenantId, issueScope, effectiveTtl).ConfigureAwait(false);
             if (obtained.Secret is null)
             {
                 // No credential value, no credential: a lease the caller could not use is revoked, not recorded.
@@ -157,8 +163,8 @@ public sealed class CredentialBrokerService : ICredentialBroker
                 await RevokeBackendQuietlyAsync(obtained).ConfigureAwait(false);
             }
 
-            await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, request.Scope, "Issuance failed: the secret backend did not issue a credential.")).ConfigureAwait(false);
-            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "BackendFailed")).ConfigureAwait(false);
+            await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, issueScope, "Issuance failed: the secret backend did not issue a credential.")).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "BackendFailed", link: decision.Link)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
@@ -166,6 +172,11 @@ public sealed class CredentialBrokerService : ICredentialBroker
         // broker associates the lease with its requesting run exactly once, before either the
         // record write or the audit write below can observe it.
         lease.AssociateRun(request.RunId);
+        if (decision.Link is { LinkId: { } issuedLinkId, RevisionId: { } issuedRevisionId })
+        {
+            lease.AssociateLink(issuedLinkId, issuedRevisionId); // SE-P12: returned once so the Runner's delivery audits can name the link.
+        }
+
         if (decision.ApprovedHost is not null && decision.ApprovedPort is { } approvedPort)
         {
             lease.AssociateApprovedDestination(decision.ApprovedHost, approvedPort); // WB-F01(b): returned in the response so the Runner compares it with its own read.
@@ -182,18 +193,22 @@ public sealed class CredentialBrokerService : ICredentialBroker
             // Fail closed: no record means the credential could not be revoked later by id or reaped, so it must not leave this process.
             _logger.LogError(ex, "The lease record for {LeaseId} (run {RunId}) could not be written ({FailureType}); revoking the backend lease and issuing nothing.", lease.LeaseId, request.RunId, ex.GetType().Name);
             await RevokeBackendQuietlyAsync(lease).ConfigureAwait(false);
-            await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, request.Scope, "Issuance failed: the lease record could not be written.")).ConfigureAwait(false);
-            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "RecordWriteFailed", lease)).ConfigureAwait(false);
+            await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, lease.Scope, "Issuance failed: the lease record could not be written.")).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "RecordWriteFailed", lease, link: decision.Link)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
         // Audit-before-response: this write completes before RequestAsync returns the lease to its own caller.
         try
         {
-            await _auditLogger.RecordAsync(CredentialAuditEntry.ForIssuance(request.RunId, request.Scope, decision.ReasonText, lease.IssuedAt, lease.ExpiresAt)).ConfigureAwait(false);
+            // SE-P12: the legacy row holds the ISSUED pair (lease.Scope); with a link, its reason text names the link, its revision and the requested pair (truncated to the column by the logger).
+            var issuanceReason = decision.Link is { LinkId: { } auditLinkId, RevisionId: { } auditRevisionId }
+                ? $"Link {auditLinkId:N} rev {auditRevisionId:N}; requested {request.Scope}"
+                : decision.ReasonText;
+            await _auditLogger.RecordAsync(CredentialAuditEntry.ForIssuance(request.RunId, lease.Scope, issuanceReason, lease.IssuedAt, lease.ExpiresAt)).ConfigureAwait(false);
 
             // The platform audit record joins the fail-closed contract: required, so a failed write falls into the catch below and issues nothing.
-            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.LeaseGranted, request, started, null, lease, decision.HostPolicy), required: true).ConfigureAwait(false);
+            await _auditTrail.RecordAsync(Entry(BrokerAuditKind.LeaseGranted, request, started, null, lease, decision.HostPolicy, decision.Link), required: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -205,7 +220,7 @@ public sealed class CredentialBrokerService : ICredentialBroker
                 await MarkRevokedQuietlyAsync(lease.LeaseId).ConfigureAwait(false);
             }
 
-            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "AuditWriteFailed", lease)).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseFailed, request, started, "AuditWriteFailed", lease, link: decision.Link)).ConfigureAwait(false);
             throw new CredentialIssuanceFailedException(ex);
         }
 
@@ -361,13 +376,17 @@ public sealed class CredentialBrokerService : ICredentialBroker
     /// <param name="reason">The reason code, or null.</param>
     /// <param name="lease">The issued lease when there is one (lease id and granted TTL).</param>
     /// <param name="hostPolicy">The host policy outcome of the decision (Bound, Unbound or a refusal code), or null.</param>
+    /// <param name="link">The project link that decided the request (SE-P12), or null. With a pair to issue, the entry's Scope is the ISSUED pair and RequestedScope the requested one.</param>
     /// <returns>The entry.</returns>
-    private static BrokerAuditEntry Entry(BrokerAuditKind kind, CredentialRequest request, long started, string? reason, CredentialLease? lease = null, string? hostPolicy = null) => new()
+    private static BrokerAuditEntry Entry(BrokerAuditKind kind, CredentialRequest request, long started, string? reason, CredentialLease? lease = null, string? hostPolicy = null, ProjectLinkIssue? link = null) => new()
     {
         Kind = kind,
         TenantId = request.Caller.TenantId,
         RunId = request.RunId,
-        Scope = request.Scope,
+        Scope = lease?.Scope ?? link?.IssuedScope ?? request.Scope,
+        RequestedScope = link?.IssuedScope is not null ? request.Scope : null,
+        LinkId = link?.LinkId,
+        LinkRevisionId = link?.RevisionId,
         LeaseId = lease?.LeaseId,
         ConnectionId = request.ConnectionId,
         HostPolicy = hostPolicy,
