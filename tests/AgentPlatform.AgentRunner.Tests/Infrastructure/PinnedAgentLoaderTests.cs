@@ -273,7 +273,7 @@ public sealed class PinnedAgentLoaderTests
         public Task<AgentToolCallSettings> GetAsync(Guid tenantId, CancellationToken cancellationToken) =>
             Task.FromResult(new AgentToolCallSettings(8, 32, true, 8, 32, null, null));
 
-        public Task<AgentToolCallSettings> SetAsync(Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken) =>
+        public Task<AgentToolCallSettings> SetAsync(Guid tenantId, int maxToolCallsPerResponse, int maxToolCallsPerNode, Guid actorUserId, CancellationToken cancellationToken, int? toolResultWindow = null) =>
             throw new NotSupportedException();
     }
 }

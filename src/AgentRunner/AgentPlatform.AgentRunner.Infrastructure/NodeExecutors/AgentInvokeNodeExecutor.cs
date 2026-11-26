@@ -328,7 +328,7 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
     /// <summary>Builds the schema document the model is offered for one pinned tool version.</summary>
     /// <param name="tool">The pinned tool.</param>
     /// <returns>JSON <c>{ name, description, input_schema }</c> built from the version's captured name, description and input schema (browser tools: narrowed target kinds and a steering hint, send time only).</returns>
-    private static string BuildSchema(PinnedTool tool)
+    internal static string BuildSchema(PinnedTool tool)
     {
         // build-agent-execution-performance: a browser-engine tool is offered only the target kind the engine supports, with a steering sentence on get_text and
         // extract_table. This is send-time only: the stored schema, the catalog version and the argument binder (which still refuses the other kinds) are unchanged.

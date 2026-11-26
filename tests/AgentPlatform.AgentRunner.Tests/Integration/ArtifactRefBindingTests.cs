@@ -82,12 +82,19 @@ public sealed class ArtifactRefBindingTests
         Assert.True(System.Text.Encoding.UTF8.GetByteCount(result.OutputPayloadJson!) < 8 * 1024);
 
         // Q4: parse what the model received: exactly 50 sample records (ids 0 to 49), rowCount 800, and the artifact id; the marker record (id 50) is not among them.
-        var summaryText = System.Text.RegularExpressions.Regex.Match(System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("messages")[0].GetProperty("content").ToString(), "\\{\"columns\".*\\}", System.Text.RegularExpressions.RegexOptions.Singleline).Value;
+        var summaryText = System.Text.RegularExpressions.Regex.Match(UserMessageText(body), "\\{\"columns\".*\\}", System.Text.RegularExpressions.RegexOptions.Singleline).Value;
         var summary = JsonDocument.Parse(summaryText).RootElement;
         Assert.Equal(800, summary.GetProperty("rowCount").GetInt32());
         Assert.Equal(50, summary.GetProperty("sample").GetArrayLength());
         Assert.Equal(49, summary.GetProperty("sample")[49].GetProperty("id").GetInt32());
         Assert.Equal(artifactId, summary.GetProperty("artifactId").GetGuid());
+    }
+
+    /// <summary>The text of the first message of an Anthropic request body: a string, or (the last message is sent as a cached text block) the first block's text.</summary>
+    private static string UserMessageText(string body)
+    {
+        var content = System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("messages")[0].GetProperty("content");
+        return content.ValueKind == System.Text.Json.JsonValueKind.Array ? content[0].GetProperty("text").GetString()! : content.ToString();
     }
 
     /// <summary>C42, C44: another run's artifact in the same project, another project's in the same tenant, another tenant's, an expired one, a Pending one and a random id each fail the node with the same fixed message, and the model is never called; the run's own artifact still works (positive control).</summary>

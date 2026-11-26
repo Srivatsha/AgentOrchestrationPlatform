@@ -130,6 +130,7 @@ public sealed class AgentRunPathArtifactTests
     public async Task LoopingModel_StaysWithinTheReadBudgetOfOneExecution()
     {
         var toolName = string.Empty;
+        var knownArtifactId = string.Empty; // remembered while the first result is still in full: older results are summarised in later prompts
         await using var stub = await StubProviderServer.StartAsync((_, request) =>
         {
             var results = ToolResultsOf(request.Body);
@@ -143,7 +144,13 @@ public sealed class AgentRunPathArtifactTests
                 return (200, "{\"content\":[{\"type\":\"text\",\"text\":\"Enough.\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":70,\"output_tokens\":9}}");
             }
 
-            var artifactId = Regex.Match(results[0], "\"artifactId\":\"([0-9a-f-]{36})\"").Groups[1].Value;
+            var match = Regex.Match(results[0], "\"artifactId\":\"([0-9a-f-]{36})\"");
+            if (match.Success)
+            {
+                knownArtifactId = match.Groups[1].Value;
+            }
+
+            var artifactId = knownArtifactId;
             return ToolUse("toolu_loop" + results.Count, "read_artifact", "{\"artifactId\":\"" + artifactId + "\",\"offset\":" + ((results.Count - 1) * 50) + ",\"limit\":50}");
         });
         await using var rig = await CreateAsync(
@@ -169,7 +176,8 @@ public sealed class AgentRunPathArtifactTests
         var result = await executor.ExecuteAsync(Context(rig.RunId, rig.World.TenantId, agentId, versionId, "Read everything."), CancellationToken.None);
 
         Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
-        var finalResults = ToolResultsOf(stub.Requests[^1].Body);
+        // Older tool results are summarised in later prompts (tool-result windowing), so what the model was DELIVERED is the full text seen when each result first appeared.
+        var finalResults = FullToolResultsOf(stub.Requests.Select(r => r.Body));
         var pages = finalResults.Skip(1).ToList();
         var delivered = pages.Where(p => p.Contains("\"records\"", StringComparison.Ordinal)).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("returned").GetInt32()).ToList();
         Assert.Equal(200, delivered.Sum());
@@ -180,9 +188,39 @@ public sealed class AgentRunPathArtifactTests
         var requestsBefore = stub.Requests.Count;
         var again = await executor.ExecuteAsync(Context(rig.RunId, rig.World.TenantId, agentId, versionId, "Read everything."), CancellationToken.None);
         Assert.Equal(NodeExecutionStatus.Succeeded, again.Status);
-        var secondPages = ToolResultsOf(stub.Requests[^1].Body).Skip(1).Where(p => p.Contains("\"records\"", StringComparison.Ordinal)).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("returned").GetInt32()).ToList();
+        var secondPages = FullToolResultsOf(stub.Requests.Skip(requestsBefore).Select(r => r.Body)).Skip(1).Where(p => p.Contains("\"records\"", StringComparison.Ordinal)).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("returned").GetInt32()).ToList();
         Assert.Equal(200, secondPages.Sum());
         Assert.True(stub.Requests.Count > requestsBefore);
+    }
+
+    /// <summary>Every tool result across the given request bodies in order of first appearance, each as its FULL text (the longest copy seen, since windowing replaces older results in later prompts).</summary>
+    private static List<string> FullToolResultsOf(IEnumerable<string> bodies)
+    {
+        var order = new List<string>();
+        var full = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var body in bodies)
+        {
+            using var document = JsonDocument.Parse(body);
+            foreach (var block in document.RootElement.GetProperty("messages").EnumerateArray()
+                .Where(m => m.GetProperty("content").ValueKind == JsonValueKind.Array)
+                .SelectMany(m => m.GetProperty("content").EnumerateArray())
+                .Where(b => b.GetProperty("type").GetString() == "tool_result"))
+            {
+                var id = block.GetProperty("tool_use_id").GetString()!;
+                var content = block.GetProperty("content").GetString() ?? string.Empty;
+                if (!full.TryGetValue(id, out var seen))
+                {
+                    order.Add(id);
+                    full[id] = content;
+                }
+                else if (content.Length > seen.Length)
+                {
+                    full[id] = content;
+                }
+            }
+        }
+
+        return order.Select(id => full[id]).ToList();
     }
 
     private static List<string> ToolResultsOf(string body)
