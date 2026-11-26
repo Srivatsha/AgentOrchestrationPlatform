@@ -111,6 +111,30 @@
     },
     {
       "step": 12,
+      "label": "Read CSV and Excel files",
+      "chunks": [
+        "(new) build-tabular-file-reading"
+      ],
+      "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. Read-only: a CSV or Excel file (an uploaded or run artifact, or an email attachment) becomes rows as a list for For Each, with sheet, header row and column types; row and size caps. Only this part is taken out of the frozen build-data-engine-documents-files."
+    },
+    {
+      "step": 13,
+      "label": "'Add to queue' workflow step",
+      "chunks": [
+        "(new) build-queue-add-step"
+      ],
+      "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. A Studio step that adds one item to a named queue of the run's project, with fields from bindings and a status, typically inside a loop so each processed record is kept as it is made (a reporting queue, visible under Runs > Queues, can feed another workflow). In-memory collection already exists (For Each output items plus Map Data)."
+    },
+    {
+      "step": 14,
+      "label": "'Send email' workflow step",
+      "chunks": [
+        "(new) build-send-email-step"
+      ],
+      "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. Sends through an approved Mailbox connection (SMTP or Microsoft 365) with the running project's login (after project connections); to, subject and body from bindings, optional attachment from a run artifact; recipients can be limited; audited. Needs a send capability on Mailbox connections (today read-only)."
+    },
+    {
+      "step": 15,
       "label": "A failed step stops the run, and the run is Failed",
       "chunks": [
         "(new) build-run-failure-status"
@@ -118,7 +142,7 @@
       "note": "Owner 2026-11-26: if a step fails, the workflow stops (no later steps run) and the run is recorded Failed, with the failed step and its reason. Exceptions are the author's explicit choice: a step with an on-error path continues along it, and a per-step 'Continue if this step fails' option (off by default) lets non-critical steps not stop the run. Today a failed final node with no retry and no on-error path records Completed with Succeeded=false (pinned by RunStatusRecordingDtfTests); change that. Orchestration change: versioned, replay-safe; update run list filters, dashboard counts and queue-item outcomes; full AgentRunner suite at merge."
     },
     {
-      "step": 13,
+      "step": 16,
       "label": "Standard test users, browser crash retry, and a cleanup that gets past the guard triggers",
       "chunks": [
         "(new) build-standard-test-users"
@@ -126,7 +150,7 @@
       "note": "Owner 2026-11-26: next after the connections merge. (1) One fixed set of users in the seed tenant, one per persona combination (Admin, Maker, Checker/publisher, Approver, Operator, Viewer, No access), used by side-port runs and by tests that only read permissions; tests that change personas, membership or tenant settings keep a throwaway tenant that is deleted at the end of the run. (2) Browser crash: the engine reports a lost or crashed browser as a retryable error, closes what is left and does nothing else; the workflow node's retry policy decides, each retry opens a fresh browser at the start page and signs in again; retry stays off for steps that submit something unless the author turns it on. (3) scripts/dev-cleanup-test-data.ps1 -Apply must get past the immutability guard triggers (published agent versions, approved connection revisions and others), each paused only inside one transaction for doomed tenants; then clear OwnerTest's leftovers (about 143,600 users and 38,700 tenants on 2026-11-26; memberships already removed). The owner-guard fix for connector definitions is uncommitted on master and belongs to this chunk."
     },
     {
-      "step": 14,
+      "step": 17,
       "label": "Capabilities (decision B)",
       "chunks": [
         "build-capability-catalog-and-assistant (part 1: capabilities)"
@@ -134,7 +158,7 @@
       "note": "Owner 2026-11-25: split the capability catalog; this part BEFORE the AP milestone. Engine-standard actions (browser open/click/type/read/extract, SQL describe/read table) become platform capabilities used per approved connection (agent version declares 'may use <capability> on <connection>'; the builder picks the connection, never the model); tools remain for per-system operations. Governance unchanged. Short owner design review before the build. Follow-up (owner 2026-11-25): extract_table as a capability also reads ARIA/div grids (role=grid, ag-Grid, Kendo), merged cells (colspan/rowspan mapped to the right columns), virtualized grids (scroll and collect until no new rows) and open shadow DOM; canvas-drawn grids stay out of scope."
     },
     {
-      "step": 15,
+      "step": 18,
       "label": "AP demo lab, reference workflow and metrics (MILESTONE)",
       "chunks": [
         "build-ap-demo-lab"
@@ -142,7 +166,7 @@
       "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
     },
     {
-      "step": 16,
+      "step": 19,
       "label": "Capability catalog assistant (after the milestone)",
       "chunks": [
         "build-capability-catalog-and-assistant (part 2: catalog and assistant)"
@@ -150,7 +174,7 @@
       "note": "Owner 2026-11-25: after the AP milestone. One catalog of what a project can use feeding the Studio palette and pickers, and the assistant that explains it and drafts workflow steps from it; never publishes."
     },
     {
-      "step": 17,
+      "step": 20,
       "label": "Browser: use installed Edge or Chrome",
       "chunks": [
         "(new) browser-channel setting"
@@ -158,7 +182,7 @@
       "note": "Proposed 2026-11-25, awaiting owner go-ahead: BrowserEngine:Browser = edge | chrome | bundled; Windows defaults to installed Edge, containers keep the pinned build; live tests prove the protections on Edge."
     },
     {
-      "step": 18,
+      "step": 21,
       "label": "Sign-in and deployment",
       "chunks": [
         "build-identity-provider",
@@ -168,7 +192,7 @@
       "note": "Keycloak sign-in and one container deployment target, so someone other than the owner can run it."
     },
     {
-      "step": 19,
+      "step": 22,
       "label": "Network boundaries (last)",
       "chunks": [
         "build-network-boundaries"
