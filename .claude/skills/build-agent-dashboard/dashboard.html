@@ -1942,13 +1942,13 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-26T03:52:12.519Z",
+    "snapshotAt": "2026-11-26T04:20:49.890Z",
     "rosterLastUpdated": "2026-11-25T23:55:13.452Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 101 chunk .claude/skills/build-*/SKILL.md files"
+      "all 102 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -4457,6 +4457,30 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-25T23:55:13.452Z"
+    },
+    {
+      "name": "Backend Architect (performance)",
+      "type": "architect",
+      "chunk": "build-agent-execution-performance",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-26T01:42:48.864Z"
+    },
+    {
+      "name": "Backend Dev (perf)",
+      "type": "middleware-api-agent",
+      "chunk": "build-agent-execution-performance",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-26T01:42:48.864Z"
+    },
+    {
+      "name": "QA Engineer (perf)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-agent-execution-performance",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-26T02:45:48.281Z"
     }
   ],
   "chunks": [
@@ -6976,6 +7000,36 @@
       "doNot": [
         "No new run permissions, no change to masking rules, no migration unless a recorded metric truly needs one (then the next free number).",
         "No change to how runs execute."
+      ]
+    },
+    {
+      "id": "build-agent-execution-performance",
+      "tier": "10",
+      "description": "Tier 10 (owner, 2026-11-25). Cut agent run time and cost before the AP milestone. Prompt caching in the LLM Gateway (Anthropic cache_control, cached tokens recorded and priced), tool-result windowing in the Agent Harness (older tool results replaced by a one-line summary), and fewer wasted browser turns (only supported target kinds offered, one-call pagination, steering away from get_text on body).",
+      "dependsOn": "",
+      "blocks": "",
+      "precondition": null,
+      "preStart": "Approved",
+      "postCompletion": "Approved (merged 2026-11-25)",
+      "revisionCycles": 0,
+      "notes": "**MERGED 2026-11-25 (owner approval after a side-port run: 41 s, 62,325 input tokens with 49,217 cache reads, $0.21 shown). At merge: scratch-database tests made opt-in ([ScratchDatabaseFact], AGENTPLATFORM_ALLOW_SCRATCH_DATABASES=1); full AgentRunner, LlmGateway, AgentHarness, AgentCatalog and WebApiGateway suites run by the coordinator.** **Post-Completion: Approved, no revision cycle, Backend Architect (performance), 2026-11-25, code head e776b36c on feat/agent-execution-performance (C:/wt/perf, NOT MERGED), migration 0064 (renumber at merge if taken).** Built by Backend Dev (perf): Anthropic cache_control on system block, last tool and last message block (3 breakpoints); cache_creation/cache_read tokens parsed, PromptTokens = total input, cost 1.25x write and 0.10x read; OpenAI cached_tokens read; observability.CostLedger CacheReadTokens/CacheWriteTokens; counts carried to Runner adapter, TokenUsage and run steps API (additive cacheReadTokens/cacheWriteTokens). ToolResultWindow.Apply (pure) in agent mode before prompt assembly: newest 3 outcomes full, older over 600 chars summarised in place, refusals/rejections/task/assistant/repair turns untouched; AgentVersions.ToolResultWindow and TenantAgentSettings.ToolResultWindow (0-50, NULL inherits; version frozen when Published); API toolResultWindow on draft PUT and settings PUT. BrowserToolRules.NarrowTargetKinds/WithModelHint in DeriveSchema and at send time in AgentInvokeNodeExecutor (browser tools only; stored versions and binder unchanged); TemplateConnectionToolService descriptions. Benchmark (AgentContextBenchmarkTests, real AgentHarnessService, 12 iterations, 15 calls): 649,781 chars / ~162,445 tokens before, 257,566 / ~64,391 after (39.6%). Verified by me on OwnerTest: AgentHarness 82 passed; LlmGateway Anthropic/caching/real ledger 36 passed; AgentCatalog window and browser narrowing 24 passed; AgentRunner BrowserToolSend/PinnedAgent 17 passed; headers and doc comments present, no Console.Write/AddConsole, trigger altered from latest (0048) definition, status docs and log entry present. QA Engineer (perf): Pass with non-blocking (explicit harness.turn-unchanged test, element-wise prefix equality across iterations, floor boundary 600/601, multi-outcome turn at window edge, executor passes window into HarnessAgentOptions, LlmGatewayService passes cache counts to the guard, max-4 breakpoint guard). Open: existing LlmGateway Migration/CompositeForeignKey test classes create temporary AgentPlatformMig* databases (none left; conflicts with the two-database rule; exclude or fix at merge); tenant price tables price cached tokens at full input rate (over-states); /usage aggregate has no cache columns; platform-status migrations line still says master last 0059 (stale, fix at merge); no Console field for the window. Full AgentRunner suite at merge (coordinator). **Pre-Start: Approved, Backend Architect (performance), 2026-11-25, master da2ea66c, branch feat/agent-execution-performance (worktree C:/wt/perf, DB AgentPlatformOwnerTest).** New chunk (owner, 2026-11-25, evidence: Web Navigator run 12 iterations, 161,653 input tokens, $0.53, 2 min 42 s). Brief written by me: prompt caching in the LLM Gateway (Anthropic cache_control on system, last tool and last message; cache read/write tokens recorded in observability.CostLedger and priced), tool-result windowing in the Harness (newest 3 tool results in full, older ones over 600 chars replaced in place by a one-line summary; per agent version with tenant default; deterministic), fewer wasted browser turns (strictSelector-only target schema at derive and send time, extract_table pagination hint, get_text steering). Dependency build-run-readability phase A merged; no other chunk in flight (one chunk at a time). No drift: Harness agent mode never stores context; DeriveSchema copies $defs unchanged today; extract_table pagination already exists (binder and Playwright). One migration (next free at finish, 0064 at start). No Console change, no permission change, no Security Engineer (only caching markers and smaller prompts reach providers). Builder Backend Dev (perf); QA Engineer (perf) at acceptance.",
+      "assignedAgent": "Backend Architect (performance)",
+      "deliverables": [],
+      "definitionOfDone": [
+        "Deliverables 1 to 3 as written; migration applied to AgentPlatformOwnerTest only.",
+        "Benchmark test passes with after <= 50% of before; numbers in the report.",
+        "Windowing determinism tests: identical output on repeated application; summarised text stable across iterations; tool_use/tool_result pairing intact; task, assistant turns, repair turns, refusals untouched; window 0 = unchanged; HarnessToolCallRecords keep full results.",
+        "Real implementations exercised: Anthropic adapter request/usage parsing through a stub handler; the real cost ledger write persists the new columns (integration test on OwnerTest); the real settings stores read and write the window columns; the Runner send-time narrowing on a real browser tool schema.",
+        "Touched LlmGateway, AgentHarness, AgentCatalog, BrowserEngine and Gateway tests green; the full AgentRunner suite runs at merge (coordinator).",
+        "File headers and doc comments (Steps: walkthroughs) on every touched file; NLog only; no prompt or result text in logs or span attributes.",
+        "`docs/platform-status.md` (LLM Gateway, Agent Harness, Browser Engine sections; last migration) and `docs/implementation-log.md` (not-yet-merged entry)."
+      ],
+      "doNot": [
+        "No model routing change, no deterministic playbooks, no Runner recording-limit change (run readability phase B).",
+        "Do not change the stored schema, catalog version or binder behaviour of existing published tools; no change to `connectors.ConnectorOperations` rows.",
+        "Do not drop or reorder conversation turns; do not summarise with an LLM call; no clock or randomness in windowing.",
+        "No prompt, tool result, key id or run id in logs, span attributes or metric labels.",
+        "No Console change; no new permission; no new third-party library (no Anthropic SDK; keep the HTTP adapter)."
       ]
     },
     {
