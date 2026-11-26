@@ -46,6 +46,7 @@ export function describeTestOutcome(t: ConnectionTest, revisionStatus?: string):
     BROWSER_BLOCKED: 'The platform does not let a browser open this address. Use the public address of the site.',
     BROWSER_BUSY: "All of the platform's browsers are busy. Wait a moment and try again.",
     BROWSER_UNAVAILABLE: 'Browsers are not turned on, or are not installed, where agents run. Ask your platform team.',
+    BROWSER_LOW_MEMORY: 'The machine that opens browsers is low on memory right now. Try again in a few minutes, or ask your platform team to free memory on the Runner.',
   };
   if (t.resultCode === 'HTTP_STATUS' && (t.httpStatus === 401 || t.httpStatus === 403)) {
     const message =

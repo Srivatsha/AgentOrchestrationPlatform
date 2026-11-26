@@ -97,11 +97,42 @@ public sealed class BrowserDispatchTests
         Assert.Contains(BrowserErrorCodes.Busy, result.ResultJson, StringComparison.Ordinal);
     }
 
-    /// <summary>The codes of every public constant of BrowserErrorCodes except BROWSER_BUSY.</summary>
+    /// <summary>The codes of every public constant of BrowserErrorCodes except BROWSER_BUSY and the platform faults (which have their own mapping).</summary>
     /// <returns>One row per code.</returns>
     public static IEnumerable<object[]> NonBusyCodes() =>
         typeof(BrowserErrorCodes).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!)
-            .Where(c => c != BrowserErrorCodes.Busy).Select(c => new object[] { c });
+            .Where(c => c != BrowserErrorCodes.Busy && !BrowserErrorCodes.IsPlatformFault(c)).Select(c => new object[] { c });
+
+    /// <summary>The platform-fault codes (no browser could be provided).</summary>
+    /// <returns>One row per code.</returns>
+    public static IEnumerable<object[]> PlatformFaultCodes() =>
+        typeof(BrowserErrorCodes).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!)
+            .Where(BrowserErrorCodes.IsPlatformFault).Select(c => new object[] { c });
+
+    /// <summary>A platform fault (refused or failed) maps to ErrorKind.PlatformFault so the Harness ends the agent step; the call is still failed and carries its code. The engine-not-available refusal of this host is a fault too.</summary>
+    /// <param name="code">The code.</param>
+    [Theory]
+    [MemberData(nameof(PlatformFaultCodes))]
+    public async Task PlatformFaultCode_IsMappedToPlatformFault(string code)
+    {
+        foreach (var outcome in new[] { BrowserToolOutcome.Fail(code), BrowserToolOutcome.Refuse(code) })
+        {
+            var result = await InvokeAsync(Build(new FakeBrowserRuntime(outcome)), Guid.NewGuid());
+
+            Assert.False(result.Succeeded);
+            Assert.Equal(ToolInvocationErrorKind.PlatformFault, result.ErrorKind);
+            Assert.Contains(code, result.ResultJson, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A real capacity limit (BROWSER_BUSY) stays Transient and goes back to the model; the memory floor is a platform fault, not BROWSER_BUSY.</summary>
+    [Fact]
+    public async Task BusyStaysWithTheModel_LowMemoryIsAFault()
+    {
+        Assert.Equal(ToolInvocationErrorKind.Transient, (await InvokeAsync(Build(new FakeBrowserRuntime(BrowserToolOutcome.Refuse(BrowserErrorCodes.Busy))), Guid.NewGuid())).ErrorKind);
+        Assert.NotEqual(BrowserErrorCodes.Busy, BrowserErrorCodes.LowMemory);
+        Assert.Equal(ToolInvocationErrorKind.PlatformFault, (await InvokeAsync(Build(new FakeBrowserRuntime(BrowserToolOutcome.Refuse(BrowserErrorCodes.LowMemory))), Guid.NewGuid())).ErrorKind);
+    }
 
     /// <summary>Any other code (a failure) is not Transient: it is TargetRejected, so it is never retried.</summary>
     /// <param name="code">The code.</param>
@@ -184,7 +215,7 @@ public sealed class BrowserDispatchTests
         Assert.Equal("{\"target\":{\"strictSelector\":\"#pay\"}}", call.ArgumentsJson);
     }
 
-    /// <summary>A host that composes no engine runtime refuses ENGINE_NOT_AVAILABLE and runs nothing.</summary>
+    /// <summary>A host that composes no engine runtime answers ENGINE_NOT_AVAILABLE and runs nothing; that is a platform fault (revision cycle 2), so the agent step fails.</summary>
     [Fact]
     public async Task NoEngineRuntime_RefusesEngineNotAvailable()
     {
@@ -193,7 +224,7 @@ public sealed class BrowserDispatchTests
 
         var result = await InvokeAsync(binding, Guid.NewGuid());
 
-        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        Assert.Equal(ToolInvocationErrorKind.PlatformFault, result.ErrorKind);
         Assert.Contains(DefinitionToolRuntime.EngineNotAvailable, result.ResultJson, StringComparison.Ordinal);
     }
 }

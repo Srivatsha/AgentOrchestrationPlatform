@@ -376,6 +376,27 @@ public sealed class ArgumentAndSessionUnitTests
         Assert.False(BrowserToolOutcome.Fail(BrowserErrorCodes.SessionLost).Retryable);
     }
 
+    /// <summary>Revision cycle 2: the platform-fault set is exactly the codes where no browser could be provided; page-level errors, outbound refusals and capacity never are; the memory floor is BROWSER_LOW_MEMORY with a plain text.</summary>
+    [Fact]
+    public void BrowserPlatformFaultClassifier()
+    {
+        var faults = new[] { BrowserErrorCodes.LowMemory, BrowserErrorCodes.LaunchFailed, BrowserErrorCodes.EngineNotAvailable, BrowserErrorCodes.SessionLost, BrowserErrorCodes.AuditFailed };
+        var codes = typeof(BrowserErrorCodes).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
+        foreach (var code in codes)
+        {
+            Assert.Equal(faults.Contains(code), BrowserErrorCodes.IsPlatformFault(code));
+        }
+
+        Assert.False(BrowserErrorCodes.IsPlatformFault(BrowserErrorCodes.Busy));
+        Assert.False(BrowserErrorCodes.IsPlatformFault(BrowserErrorCodes.ElementNotFound));
+        Assert.False(BrowserErrorCodes.IsPlatformFault(BrowserErrorCodes.OutboundBlocked));
+        Assert.False(BrowserErrorCodes.IsPlatformFault(null));
+        Assert.Equal("BROWSER_LOW_MEMORY", BrowserErrorCodes.LowMemory);
+        Assert.Contains("free memory", BrowserErrorCodes.MessageFor(BrowserErrorCodes.LowMemory), StringComparison.Ordinal);
+        Assert.True(BrowserToolOutcome.Fail(BrowserErrorCodes.LowMemory).PlatformFault);
+        Assert.False(BrowserToolOutcome.Refuse(BrowserErrorCodes.Busy).PlatformFault);
+    }
+
     /// <summary>Builds a launch request for the unit tests of the launch profile.</summary>
     private static BrowserLaunchRequest Request(bool headed = false) =>
         new("bs_12345", Path.Combine(Path.GetTempPath(), "p"), "127.0.0.1", 5555, "user", "pass", BrowserKind.Chromium, headed, false, TestSupport.TestPolicy.Create(), new EgressObserver(), 10);

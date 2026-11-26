@@ -116,6 +116,26 @@ public sealed class AgentTemplateDefinitionTests
         Assert.Contains("cannot change anything", Template("data-fetcher").Instructions, StringComparison.Ordinal);
     }
 
+    /// <summary>All six starter templates tell the agent to submit failed when it could not do the task at all, and to use needs_review only when the work was done (revision cycle 2).</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. For each of the six template ids read the instructions.
+    /// 2. Assert the exact guidance sentence is present and the text still fits the instruction length limit.
+    /// </remarks>
+    [Theory]
+    [InlineData("document-extractor")]
+    [InlineData("validator")]
+    [InlineData("classifier-router")]
+    [InlineData("summarizer-reporter")]
+    [InlineData("data-fetcher")]
+    [InlineData("web-navigator")]
+    public void Instructions_SayFailedWhenTheTaskCouldNotBeDoneAtAll(string id)
+    {
+        var instructions = Template(id).Instructions;
+        Assert.Contains("If you could not do the task at all, submit status failed. Use needs_review only when the work was done but a person should check it.", instructions, StringComparison.Ordinal);
+        Assert.True(instructions.Length <= new Application.Services.AgentCatalogLimits().MaxInstructionsLength);
+    }
+
     /// <summary>Every usable template has instructions that end through submit_result and, where the template can be unsure, describe needs_review.</summary>
     [Theory]
     [InlineData("document-extractor", true)]

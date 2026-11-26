@@ -75,7 +75,7 @@ public sealed class BrowserStartPageProbe : IBrowserStartPageProbe
     /// <remarks>
     /// Steps:
     /// 1. An engine that is not registered, or a start URL the fixed protections refuse before any browser starts, answers at once (BROWSER_UNAVAILABLE, BROWSER_BLOCKED).
-    /// 2. Open a session through the session service (no evidence, no artifact store, no downloads, per-node lifetime); no capacity or memory is BROWSER_BUSY; a launch failure is BROWSER_UNAVAILABLE.
+    /// 2. Open a session through the session service (no evidence, no artifact store, no downloads, per-node lifetime); no capacity is BROWSER_BUSY; free memory under the floor is BROWSER_LOW_MEMORY; any other launch failure is BROWSER_UNAVAILABLE.
     /// 3. Navigate once with the 20 second limit and the probe operation (the adapter returns only the final URL and the main document's HTTP status).
     /// 4. In a finally, close the session on every path (success, failure, cancellation, exception): browser, proxy and profile folder.
     /// 5. Map the command result to a fixed code; reduce the final URL to a same-origin flag; a status of 400 or more is HTTP_STATUS. Nothing else is kept.
@@ -106,7 +106,7 @@ public sealed class BrowserStartPageProbe : IBrowserStartPageProbe
         catch (BrowserEngineException ex)
         {
             _logger.LogWarning("Start-page probe {ProbeId}: the browser could not start ({Code}).", probeId, ex.Code);
-            return Done("BROWSER_UNAVAILABLE");
+            return Done(ex.Code == BrowserErrorCodes.LowMemory ? "BROWSER_LOW_MEMORY" : "BROWSER_UNAVAILABLE");
         }
 
         if (opened is null)

@@ -275,6 +275,7 @@ describe('Browser save and Test', () => {
     ['BROWSER_BLOCKED', null, /does not let a browser open this address/],
     ['BROWSER_BUSY', null, /browsers are busy/],
     ['BROWSER_UNAVAILABLE', null, /not turned on, or are not installed/],
+    ['BROWSER_LOW_MEMORY', null, /low on memory/],
   ])('words the %s result with the fix', async (code, httpStatus, text) => {
     const getTest = vi.fn().mockResolvedValue(connectionTest({ revisionId: REV_2, status: 'Completed', resultCode: code as 'OK', httpStatus: httpStatus as number | null, elapsedMs: 10, sameOrigin: null }));
     mount({ wizard: { getTest } });

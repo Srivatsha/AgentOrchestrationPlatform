@@ -127,6 +127,8 @@ public sealed class AgentHarnessService : IAgentHarness
     ///       and returns FinalAnswer. Tool calls append one Assistant turn (carrying the
     ///       requested calls) plus one ToolResult turn (carrying every outcome), then the loop
     ///       continues at 3a.
+    ///    f. Agent runs only: a tool result whose ErrorKind is PlatformFault (no browser could be started) is recorded in the tool-call records, then the loop stops at once and returns
+    ///       ToolPlatformFault: no further call of the response runs, the model is not called again and the error is never appended to the transcript.
     /// 4. Persist the final context via IContextStore before returning, whichever outcome was reached
     ///    (skipped entirely in agent mode, which never reads the store back).
     /// Structured result (agent mode with HarnessAgentOptions.ResultSubmission, agent contracts, ADR 0002): the turn ends ONLY when the model calls
@@ -383,6 +385,14 @@ public sealed class AgentHarnessService : IAgentHarness
                 toolRecords?.Add(new HarnessToolCallRecord(
                     iterations, toolCall.ToolCallId, toolCall.ToolName, toolCall.ArgumentsJson,
                     invocationResult.Succeeded, refused, invocationResult.ResultJson));
+                if (agent is not null && invocationResult.ErrorKind == ToolInvocationErrorKind.PlatformFault)
+                {
+                    // A platform fault (no browser could be started): stop here. The model is not called again, the remaining calls of this response are not run, and the error is
+                    // not appended to the transcript, so the model cannot work around it. The caller turns this into a node failure.
+                    _logger.LogWarning("Agent run {RunId} node {NodeId}: tool {ToolName} reported a platform fault; the agent loop was stopped.", request.RunId, request.NodeId, toolCall.ToolName);
+                    return new HarnessResult(HarnessOutcome.ToolPlatformFault, null, context, iterations, toolRecords, invocationResult.ResultJson);
+                }
+
                 outcomes.Add(new ToolCallOutcome(invocationResult.ToolCallId, invocationResult.Succeeded, invocationResult.ResultJson));
             }
 

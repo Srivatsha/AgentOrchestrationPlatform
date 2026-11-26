@@ -36,7 +36,10 @@ public enum HarnessOutcome
     ResultSubmitted,
 
     /// <summary>Agent runs with a result submission contract only: the model's submission was missing or invalid and its one repair attempt did not fix it. See <see cref="HarnessResult.ResultErrors"/>.</summary>
-    ResultInvalid
+    ResultInvalid,
+
+    /// <summary>Agent runs only: a tool reported a platform fault (for example no browser could be started). The loop stopped at once, the model was not called again and the error was not handed to it. See <see cref="HarnessResult.ErrorMessage"/> (the tool's own error JSON) and the last entry of <see cref="HarnessResult.ToolCalls"/>.</summary>
+    ToolPlatformFault
 }
 
 /// <summary>The result of one <see cref="Interfaces.IAgentHarness.RunTurnAsync"/> call.</summary>

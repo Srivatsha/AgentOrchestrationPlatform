@@ -35,6 +35,9 @@ public static class BrowserErrorCodes
     /// <summary>A capacity limit was reached before any browser was launched (retryable).</summary>
     public const string Busy = "BROWSER_BUSY";
 
+    /// <summary>The Runner's free memory is under the configured floor, so no browser was launched (a platform fault, not a capacity limit; revision cycle 2).</summary>
+    public const string LowMemory = "BROWSER_LOW_MEMORY";
+
     /// <summary>A limit was hit during a session; the session was closed.</summary>
     public const string ResourceLimit = "BROWSER_RESOURCE_LIMIT";
 
@@ -124,6 +127,7 @@ public static class BrowserErrorCodes
         OutboundBlocked => "The browser was not allowed to reach that address.",
         SessionLost => "The browser session is not available. Open a new browser session; the earlier one is lost.",
         Busy => "The browser capacity is in use right now. Try again later.",
+        LowMemory => "The Runner does not have enough free memory to start a browser. Free memory on the Runner or retry later.",
         ResourceLimit => "The browser session hit a resource limit and was closed.",
         BrowserNotSupported => "That browser kind is not supported.",
         AttachNotSupported => "Attaching to a browser that is already running is not supported.",
@@ -156,4 +160,13 @@ public static class BrowserErrorCodes
     /// <param name="code">The code.</param>
     /// <returns>True only for BROWSER_BUSY.</returns>
     public static bool IsRetryable(string code) => string.Equals(code, Busy, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Tells whether a code means the platform could not provide a browser (as opposed to a page-level or capacity problem the model can react to). A platform fault ends the
+    /// agent step as a node failure and is never handed back to the model. Page errors (element not found, navigation, timeouts), OUTBOUND_BLOCKED and BROWSER_BUSY are not faults.
+    /// </summary>
+    /// <param name="code">The code.</param>
+    /// <returns>True for BROWSER_LOW_MEMORY, BROWSER_LAUNCH_FAILED, ENGINE_NOT_AVAILABLE, BROWSER_SESSION_LOST (a closed or crashed browser) and BROWSER_AUDIT_FAILED.</returns>
+    public static bool IsPlatformFault(string? code) =>
+        code is LowMemory or LaunchFailed or EngineNotAvailable or SessionLost or AuditFailed;
 }

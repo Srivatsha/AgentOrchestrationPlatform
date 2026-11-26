@@ -2,7 +2,7 @@
 // Proofs of the Browser connection wizard's start-page probe (build-browser-connection-wizard A2) over a FAKE engine (no real browser), composing the REAL BrowserSessionService,
 // registry, limiter and registration of the runtime harness:
 //   * OK, HTTP_STATUS (status 400 or more), BROWSER_NAVIGATION_FAILED, BROWSER_BLOCKED (a fixed protection before launch, and an OUTBOUND_BLOCKED answer from the page),
-//     BROWSER_BUSY (the memory floor) and BROWSER_UNAVAILABLE (engine not registered, launch failure) are each produced;
+//     BROWSER_LOW_MEMORY (the memory floor) and BROWSER_UNAVAILABLE (engine not registered, launch failure) are each produced;
 //   * exactly ONE navigation, with the 20 second limit and the probe operation, and nothing else is sent to the browser (no credential command, no screenshot);
 //   * the session is closed on every path (success, failure, exception) and the profile folder and registry entry are gone;
 //   * no evidence is stored and the result holds no page text, title, path or query (only a code, a status, the elapsed time and sameOrigin).
@@ -104,15 +104,15 @@ public sealed class StartPageProbeTests
         Assert.True(Assert.Single(h.Fake.Sessions).Closed);
     }
 
-    /// <summary>With the memory floor not met no browser starts: BROWSER_BUSY.</summary>
+    /// <summary>With the memory floor not met no browser starts: BROWSER_LOW_MEMORY (not BROWSER_BUSY, which is only a real capacity limit).</summary>
     [Fact]
-    public async Task Busy_WhenTheMemoryFloorIsNotMet()
+    public async Task LowMemory_WhenTheMemoryFloorIsNotMet()
     {
         var h = new RuntimeHarness(freeMemoryMegabytes: 10);
 
         var result = await RunAsync(h);
 
-        Assert.Equal("BROWSER_BUSY", result.Code);
+        Assert.Equal("BROWSER_LOW_MEMORY", result.Code);
         Assert.Equal(0, h.Fake.Launches);
     }
 

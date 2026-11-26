@@ -77,10 +77,10 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
     /// <param name="auditContext">Who and where the engine audit events belong (the outbound refusals of this session use it).</param>
     /// <param name="cancellationToken">Cancels the launch.</param>
     /// <returns>The registered session; null when a capacity limit was reached (BROWSER_BUSY, nothing was started).</returns>
-    /// <exception cref="BrowserEngineException">The launch failed; only a stable code.</exception>
+    /// <exception cref="BrowserEngineException">The launch failed or the memory floor refused it (BROWSER_LOW_MEMORY); only a stable code.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Refuse (null, BROWSER_BUSY, nothing started) when the free memory is under the floor; reserve a launch slot under the per-Runner, per-tenant and per-run limits; none means null too.
+    /// 1. Refuse with BROWSER_LOW_MEMORY (a BrowserEngineException, nothing started) when the free memory is under the floor; reserve a launch slot under the per-Runner, per-tenant and per-run limits; none means null (BROWSER_BUSY).
     /// 2. Create a fresh random profile folder under the work root, start the session's proxy (own credential), and launch the engine.
     /// 3. On any failure stop the proxy, delete the folder and release the slot, then rethrow.
     /// 4. Register the session under a new 128-bit handle, release the slot, and record the open.
@@ -91,7 +91,7 @@ public sealed class BrowserSessionService : IBrowserRunLifecycle
         if (_options.MinFreeMemoryMegabytes > 0 && _memory.FreeMegabytes() < _options.MinFreeMemoryMegabytes)
         {
             _logger.LogWarning("Browser launch refused for run {RunId}: free memory is under the floor.", binding.RunId);
-            return null;
+            throw new BrowserEngineException(BrowserErrorCodes.LowMemory);
         }
 
         using var reservation = _limiter.TryReserve(binding.TenantId, binding.RunId);

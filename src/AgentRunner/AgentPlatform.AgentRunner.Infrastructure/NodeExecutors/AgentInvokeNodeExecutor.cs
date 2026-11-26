@@ -315,6 +315,11 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                     $"The agent's prompt does not fit its context limit of {version.MaxContextTokens} tokens.", output);
             case HarnessOutcome.LlmBudgetExceeded:
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Transient, "The run's LLM token budget was exceeded during this agent run.", output);
+            case HarnessOutcome.ToolPlatformFault:
+                // Revision cycle 2: a tool could not get a browser for platform reasons. A node failure the retry policy may retry (Transient: the same category the Runner uses for other
+                // momentary platform trouble; each retry runs the whole agent again and so opens a fresh browser). The model was not told, so it could not submit needs_review around it.
+                _logger.LogWarning("Node {NodeId}: agent {AgentName} v{VersionNumber} stopped by a tool platform fault ({Code}).", context.NodeId, version.AgentName, version.VersionNumber, PlatformFaultCode(result.ErrorMessage));
+                return NodeResult.Failed(context.NodeId, NodeErrorCategory.Transient, PlatformFaultMessage(result.ErrorMessage), output);
             case HarnessOutcome.LlmCallFailed:
                 return NodeResult.Failed(context.NodeId, NodeErrorCategory.Unknown, "The agent's model call failed: " + Cap(result.ErrorMessage ?? "unknown error"), output);
             default:
@@ -323,6 +328,66 @@ public sealed class AgentInvokeNodeExecutor : INodeExecutor
                     context.NodeId, version.AgentName, version.VersionNumber, result.IterationsUsed, result.ToolCalls?.Count ?? 0);
                 return NodeResult.Succeeded(context.NodeId, output, Cap(result.FinalAnswerText ?? string.Empty));
         }
+    }
+
+    /// <summary>Reads the stable code from a tool's platform-fault error JSON.</summary>
+    /// <param name="errorJson">The tool's error JSON (<c>{ error, category, message }</c>), or null.</param>
+    /// <returns>The code, or UNKNOWN when it cannot be read.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse the JSON; any parse failure or a missing or non-text "error" property gives UNKNOWN.
+    /// 2. Otherwise return the code text as the tool wrote it (a fixed code, never exception or page text).
+    /// </remarks>
+    internal static string PlatformFaultCode(string? errorJson)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(errorJson ?? string.Empty);
+            return document.RootElement.TryGetProperty("error", out var code) && code.ValueKind == System.Text.Json.JsonValueKind.String ? code.GetString() ?? "UNKNOWN" : "UNKNOWN";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return "UNKNOWN";
+        }
+    }
+
+    /// <summary>Builds the plain step error shown on the Run page for a tool platform fault.</summary>
+    /// <param name="errorJson">The tool's error JSON.</param>
+    /// <returns>For BROWSER_LOW_MEMORY a sentence naming low memory; for any other code "The browser could not be used: " plus the code's fixed text and the code.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the code with <see cref="PlatformFaultCode"/>.
+    /// 2. BROWSER_LOW_MEMORY and BROWSER_LAUNCH_FAILED get a dedicated plain sentence; every other code uses the tool's fixed message text (no URL, selector or page text can be in it).
+    /// 3. The message is capped like every node error.
+    /// </remarks>
+    internal static string PlatformFaultMessage(string? errorJson)
+    {
+        var code = PlatformFaultCode(errorJson);
+        if (code == "BROWSER_LOW_MEMORY")
+        {
+            return "The browser could not be started: the Runner is low on memory (BROWSER_LOW_MEMORY). The step failed; retry it later or free memory on the Runner.";
+        }
+
+        if (code == "BROWSER_LAUNCH_FAILED")
+        {
+            return "The browser could not be started (BROWSER_LAUNCH_FAILED). The step failed; retry it, and ask your platform team if it keeps happening.";
+        }
+
+        var detail = "the platform could not provide a browser";
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(errorJson ?? string.Empty);
+            if (document.RootElement.TryGetProperty("message", out var message) && message.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(message.GetString()))
+            {
+                detail = message.GetString()!.TrimEnd('.');
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // keep the generic detail
+        }
+
+        return Cap($"The browser could not be used: {detail} ({code}). The step failed.");
     }
 
     /// <summary>Builds the schema document the model is offered for one pinned tool version.</summary>

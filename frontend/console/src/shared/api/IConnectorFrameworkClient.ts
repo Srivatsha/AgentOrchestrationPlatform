@@ -246,7 +246,8 @@ export type ConnectionTestResultCode =
   | 'BROWSER_NAVIGATION_FAILED'
   | 'BROWSER_BLOCKED'
   | 'BROWSER_BUSY'
-  | 'BROWSER_UNAVAILABLE';
+  | 'BROWSER_UNAVAILABLE'
+  | 'BROWSER_LOW_MEMORY';
 
 /** Tenant connections access. */
 export interface IConnectionsClient {

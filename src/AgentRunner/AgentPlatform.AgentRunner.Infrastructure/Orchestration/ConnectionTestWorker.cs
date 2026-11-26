@@ -19,7 +19,7 @@
 // Browser start page (build-browser-connection-wizard A2): a row of Kind BrowserOpen is handed, after the same reload from ids and the claimed tenant, to IBrowserStartPageProbe
 // (BrowserEngine.Infrastructure), which opens the revision's start URL ONCE in a fresh browser through the tool sessions' launch path, with NO credential (no lease, no Broker call), no
 // evidence and no downloads, and closes it on every path. The row gets only the fixed result code (OK, HTTP_STATUS, BROWSER_NAVIGATION_FAILED, BROWSER_BLOCKED, BROWSER_BUSY,
-// BROWSER_UNAVAILABLE), the main document's HTTP status, the elapsed time, CredentialMode NotNeeded and PreviewJson {"sameOrigin":true|false} (nothing else: no page text, title, path or
+// BROWSER_UNAVAILABLE, BROWSER_LOW_MEMORY), the main document's HTTP status, the elapsed time, CredentialMode NotNeeded and PreviewJson {"sameOrigin":true|false} (nothing else: no page text, title, path or
 // query). With no probe composed (the browser engine is off in this Runner) the row completes BROWSER_UNAVAILABLE. runner.connector.fetch-completed records it (host only).
 //
 // Credentialed test. When the connector manifest's auth type is not "none" and the revision names a credential scope, the worker FIRST asks the binding policy about the

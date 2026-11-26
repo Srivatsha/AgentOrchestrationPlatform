@@ -34,6 +34,9 @@ public sealed record BrowserToolOutcome(string? ResultJson, string? ErrorCode, s
     /// <summary>True when the call produced a result.</summary>
     public bool IsOk => ResultJson is not null;
 
+    /// <summary>True when the platform could not provide a browser (low memory, launch failure, engine not available, lost or crashed session, audit failure): the Runner ends the agent step instead of handing the error to the model.</summary>
+    public bool PlatformFault => ErrorCode is not null && Domain.BrowserErrorCodes.IsPlatformFault(ErrorCode);
+
     /// <summary>Builds a refusal with the code's fixed text.</summary>
     /// <param name="code">The code.</param>
     /// <returns>The outcome.</returns>

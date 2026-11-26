@@ -1,5 +1,5 @@
 // File: SystemFreeMemoryProbe.cs
-// The free-memory floor before a launch (build-browser-engine part 2; BE-C44): a Runner short of physical memory answers BROWSER_BUSY (retryable, nothing launched) instead of
+// The free-memory floor before a launch (build-browser-engine part 2; BE-C44): a Runner short of physical memory answers BROWSER_LOW_MEMORY (a platform fault: nothing launched, the agent step fails) instead of
 // starting a browser that would push the machine into paging. The probe is a seam so tests can lower the floor or pretend memory is short; the real probe reads the operating
 // system (Windows: GlobalMemoryStatusEx; Linux: MemAvailable in /proc/meminfo). When the amount cannot be read the probe says "plenty" (the per-renderer heap cap and the
 // session limits still apply); it never throws.

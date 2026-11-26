@@ -137,13 +137,20 @@ public sealed class PinnedToolBinding : IToolBinding
             // launched) is retryable (BE-C17); a refusal or any other failure is final.
             if (_definition is null)
             {
-                return Refused(request, DefinitionToolRuntime.EngineNotAvailable, "This tool's connector engine is not available on this runner, so nothing was run.");
+                return Failed(request, DefinitionToolRuntime.EngineNotAvailable, "PlatformFault", "This tool's connector engine is not available on this runner, so nothing was run.", ToolInvocationErrorKind.PlatformFault);
             }
 
             var browserOutcome = await _definition.Runtime.RunAsync(new DefinitionToolCall(_definition.TenantId, request.RunId, _nodeId, definition, request.ArgumentsJson), ct).ConfigureAwait(false);
             if (browserOutcome.IsOk)
             {
                 return new ToolInvocationResult(request.ToolCallId, true, browserOutcome.ResultJson!, ToolInvocationErrorKind.None);
+            }
+
+            if (browserOutcome.PlatformFault)
+            {
+                // Revision cycle 2: the platform could not provide a browser (low memory, launch failure, engine off, lost session). The harness ends the agent step with a node failure;
+                // the model never sees this error, so it cannot guess URLs or report needs_review around it. The tool call is still recorded (failed, with the code).
+                return Failed(request, browserOutcome.ErrorCode!, "PlatformFault", browserOutcome.ErrorMessage!, ToolInvocationErrorKind.PlatformFault);
             }
 
             if (browserOutcome.Retryable)

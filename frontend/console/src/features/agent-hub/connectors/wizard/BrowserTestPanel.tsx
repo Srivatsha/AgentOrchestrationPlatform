@@ -33,6 +33,8 @@ export function describeBrowserTest(test: ConnectionTest): { tone: 'success' | '
       return { tone: 'warning', text: "All of the platform's browsers are busy. Wait a moment and open the start page again." };
     case 'BROWSER_UNAVAILABLE':
       return { tone: 'error', text: 'Browsers are not turned on, or are not installed, where agents run. Ask your platform team to turn them on, then try again.' };
+    case 'BROWSER_LOW_MEMORY':
+      return { tone: 'warning', text: 'The machine that opens browsers is low on memory right now, so no browser was started. Try again in a few minutes, or ask your platform team to free memory on the Runner.' };
     default:
       return { tone: 'error', text: 'The test did not finish as expected. Try again, or ask your platform team.' };
   }

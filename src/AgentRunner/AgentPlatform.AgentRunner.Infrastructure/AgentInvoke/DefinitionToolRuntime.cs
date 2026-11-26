@@ -51,7 +51,8 @@ public sealed record DefinitionRunContext(Guid TenantId, DefinitionToolRuntime R
 /// <param name="ErrorMessage">Fixed model-safe text on failure, else null.</param>
 /// <param name="Refused">True when nothing was sent anywhere (no session, no socket).</param>
 /// <param name="Retryable">True only when the engine says a retry of the same call can help (the browser engine's BROWSER_BUSY); false for every other outcome.</param>
-public sealed record DefinitionToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused, bool Retryable = false)
+/// <param name="PlatformFault">True when the engine says the platform could not provide a browser (BROWSER_LOW_MEMORY, launch failure, lost session ...): the agent step fails instead of the model seeing the error.</param>
+public sealed record DefinitionToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused, bool Retryable = false, bool PlatformFault = false)
 {
     /// <summary>True when the call produced a result.</summary>
     public bool IsOk => ResultJson is not null;

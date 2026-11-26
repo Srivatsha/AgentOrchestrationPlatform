@@ -25,7 +25,10 @@ public enum ToolInvocationErrorKind
     Timeout,
 
     /// <summary>Refused before dispatch (not allowed, or malformed arguments); nothing was sent to any connector.</summary>
-    Refused
+    Refused,
+
+    /// <summary>The platform could not provide what the tool needs (for example no browser could be started): the agent run ends with <see cref="Dtos.HarnessOutcome.ToolPlatformFault"/> and the model never sees the error.</summary>
+    PlatformFault
 }
 
 /// <summary>

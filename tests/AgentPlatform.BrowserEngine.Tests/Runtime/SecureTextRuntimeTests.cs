@@ -460,16 +460,17 @@ public sealed class SecureTextRuntimeTests
         Assert.DoesNotContain("invoice", h.Audit.Text, StringComparison.Ordinal);
     }
 
-    /// <summary>BE-C44: a Runner short of memory answers BROWSER_BUSY (retryable) before anything is launched.</summary>
+    /// <summary>BE-C44 (revision cycle 2): a Runner short of memory answers BROWSER_LOW_MEMORY (a platform fault, not retryable by the model) before anything is launched.</summary>
     [Fact]
-    public async Task MemoryFloorIsBusyBeforeLaunch()
+    public async Task MemoryFloorIsLowMemoryBeforeLaunch()
     {
         var h = Harness(freeMemory: 10);
 
         var outcome = await RunAsync(h, h.Call("open_browser", "{\"url\":\"http://allowed.test:7801/\"}"));
 
-        Assert.Equal(BrowserErrorCodes.Busy, outcome.ErrorCode);
-        Assert.True(outcome.Retryable);
+        Assert.Equal(BrowserErrorCodes.LowMemory, outcome.ErrorCode);
+        Assert.False(outcome.Retryable);
+        Assert.True(outcome.PlatformFault);
         Assert.Equal(0, h.Fake.Launches);
     }
 

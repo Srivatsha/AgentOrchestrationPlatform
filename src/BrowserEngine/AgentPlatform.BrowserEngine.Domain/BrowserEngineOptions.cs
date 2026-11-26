@@ -58,7 +58,7 @@ public sealed class BrowserEngineOptions
     /// <summary>How often the reaper looks for expired sessions, in seconds.</summary>
     public int ReaperIntervalSeconds { get; init; } = 15;
 
-    /// <summary>The free physical memory, in megabytes, below which no browser is launched (BROWSER_BUSY, retryable; BE-C44). Default 512; 0 turns the check off.</summary>
+    /// <summary>The free physical memory, in megabytes, below which no browser is launched (BROWSER_LOW_MEMORY, a platform fault; BE-C44). Default 512; 0 turns the check off.</summary>
     public int MinFreeMemoryMegabytes { get; init; } = 512;
 
     /// <summary>The byte budget of one session through its proxy, in megabytes (BE-C44). Default 256; it can only be lowered.</summary>
