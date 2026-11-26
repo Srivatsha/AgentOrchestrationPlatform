@@ -247,6 +247,20 @@ WHERE r.TenantId = @T";
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: one tenant-filtered count of the connection's live links whose ApprovedRevisionId names an Approved revision with exactly this frozen pair.</remarks>
+    public async Task<int> CountLinksUsingPairAsync(Guid tenantId, Guid connectionId, string targetType, string scopeName, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT COUNT(*) FROM connectors.ProjectConnectionLinks l
+              INNER JOIN connectors.ProjectConnectionLinkRevisions r ON r.RevisionId = l.ApprovedRevisionId AND r.LinkId = l.LinkId AND r.Status = N'Approved'
+              WHERE l.TenantId = @T AND l.ConnectionId = @C AND l.RemovedAt IS NULL AND r.CredentialTargetType = @Ty AND r.CredentialScopeName = @S;",
+            ("@T", tenantId), ("@C", connectionId), ("@Ty", targetType), ("@S", scopeName));
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// Steps: intake counts per connection for the project; then workflow counts per connection: every version (drafts and promoted) of the project's non-deleted workflows is read with OPENJSON
     /// (the stored graph is the registry's canonical JSON: Nodes[].NodeType and Properties.AgentVersionId / ToolVersionId); an agent.invoke node's pinned agent version leads to its pinned tool

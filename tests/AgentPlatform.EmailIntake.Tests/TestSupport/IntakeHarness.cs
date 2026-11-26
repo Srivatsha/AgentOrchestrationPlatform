@@ -71,9 +71,10 @@ public sealed class IntakeHarness
     /// <returns>The harness.</returns>
     /// <remarks>
     /// Steps: tenant; author and approver users; project; connector definition; connection; Draft revision by the author with the Mailbox scope; mailbox
-    /// details; activation by the approver (two-person rule); the connection's ActiveRevisionId; the intake (Running, target a queue of the project).
+    /// details; activation by the approver (two-person rule); the connection's ActiveRevisionId; (build-project-connections) the project's link to the connection, requested by the author and
+    /// approved by the approver unless <paramref name="linked"/> is false; the intake (Running, target a queue of the project).
     /// </remarks>
-    public static async Task<IntakeHarness> SeedAsync(string processedAction = IntakeProcessedActions.Keyword, string server = "127.0.0.1", Action<SqlCommand>? settings = null)
+    public static async Task<IntakeHarness> SeedAsync(string processedAction = IntakeProcessedActions.Keyword, string server = "127.0.0.1", Action<SqlCommand>? settings = null, bool linked = true)
     {
         var tenant = Guid.NewGuid();
         var author = Guid.NewGuid();
@@ -96,6 +97,13 @@ VALUES (@R, @C, @T, 1, N'Draft', CONCAT(N'imaps://', @Server, N':6894'), N'Mailb
 INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode) VALUES (@T, @C, @R, N'imap', @Server, 6894, N'implicitTls');
 UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @B, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R;
 UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;
+IF @Link = 1
+BEGIN
+    INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @A);
+    INSERT INTO connectors.ProjectConnectionLinkRevisions (RevisionId, LinkId, TenantId, RevisionNumber, ChangeKind, Status, DataScope, RequestedBy) VALUES (@LR, @L, @T, 1, N'Create', N'Pending', N'All', @A);
+    UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Approved', DecidedBy = @B, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @LR;
+    UPDATE connectors.ProjectConnectionLinks SET ApprovedRevisionId = @LR WHERE LinkId = @L;
+END
 INSERT INTO queues.WorkQueues (QueueId, TenantId, ProjectId, Name) VALUES (@Q, @T, @P, CONCAT(N'Invoices ', LEFT(CONVERT(NVARCHAR(36), @Q), 8)));
 INSERT INTO intake.Intakes (IntakeId, TenantId, ProjectId, ConnectionId, Name, Status, Folder, ProcessedAction, MoveFolder, PollIntervalSeconds, MaxMessagesPerCycle, TargetKind, TargetQueueId, CreatedBy)
 VALUES (@I, @T, @P, @C, N'AP intake', N'Running', N'INBOX', @Action, CASE WHEN @Action = N'Move' THEN N'Processed' END, 60, 50, N'Queue', @Q, @A);",
@@ -110,6 +118,9 @@ VALUES (@I, @T, @P, @C, N'AP intake', N'Running', N'INBOX', @Action, CASE WHEN @
                 command.Parameters.Add("@R", SqlDbType.UniqueIdentifier).Value = revision;
                 command.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = intake;
                 command.Parameters.Add("@Q", SqlDbType.UniqueIdentifier).Value = queue;
+                command.Parameters.Add("@L", SqlDbType.UniqueIdentifier).Value = Guid.NewGuid();
+                command.Parameters.Add("@LR", SqlDbType.UniqueIdentifier).Value = Guid.NewGuid();
+                command.Parameters.Add("@Link", SqlDbType.Bit).Value = linked;
                 command.Parameters.Add("@Server", SqlDbType.NVarChar, 253).Value = server;
                 command.Parameters.Add("@Action", SqlDbType.NVarChar, 20).Value = processedAction;
             }).ConfigureAwait(false);

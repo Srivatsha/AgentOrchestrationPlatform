@@ -28,6 +28,7 @@ public sealed class CredentialLoginServiceTests
         public readonly FakeVault Vault = new();
         public readonly FakeAudit Audit = new();
         public readonly FakeAccess Access = new();
+        public readonly FakeUsage Usage = new();
         public readonly CapturingLogger Log = new();
         public readonly List<string> Order = new();
         public ICredentialLoginRateLimiter Limiter = new AlwaysAllow();
@@ -42,7 +43,7 @@ public sealed class CredentialLoginServiceTests
             Build();
         }
 
-        public void Build() => Service = new CredentialLoginService(Scopes, Assets, Assets, Access, Vault, Audit, Limiter, Log);
+        public void Build() => Service = new CredentialLoginService(Scopes, Assets, Assets, Access, Vault, Audit, Limiter, Log, Usage);
     }
 
     private static LoginCredentials Creds() => new(Username, Password);
@@ -549,6 +550,220 @@ public sealed class CredentialLoginServiceTests
         }
     }
 
+    // ------------------------------------------------------------------ build-project-connections: project logins, replace rules, usage
+
+    private static readonly Guid Project = Guid.NewGuid();
+
+    private static Rig ProjectRig(bool access = true, bool administer = true)
+    {
+        var rig = new Rig();
+        rig.Assets.ProjectNames[Project] = "Finance";
+        if (access)
+        {
+            rig.Access.Allowed.Add(Project);
+        }
+
+        if (administer)
+        {
+            rig.Access.Administered.Add(Project);
+        }
+
+        return rig;
+    }
+
+    /// <summary>D7: a login for a project derives its scope from "project name + connection name", registers the PROJECT on the scope row, creates the asset IN the project, and the audit rows carry the project id; no value anywhere.</summary>
+    [Fact]
+    public async Task Add_ForAProject_DerivesFromProjectAndConnection_RegistersTheProject_AndCreatesTheAssetInTheProject()
+    {
+        var rig = ProjectRig();
+
+        var stored = await rig.Service.AddAsync(Tenant, User, "sql-server", "Erp DB", "Finance Erp login", Creds(), Project, CancellationToken.None);
+
+        Assert.Equal(("Relational", "finance-erp-db"), (stored.TargetType, stored.ScopeName));
+        Assert.Equal(new Guid?[] { Project }, rig.Scopes.ReservedProjects);
+        Assert.Equal(Project, rig.Scopes.LastStateProject);
+        Assert.Equal(new Guid?[] { Project }, rig.Assets.CreatedProjects);
+        var granted = Assert.Single(rig.Audit.Events, e => e.Outcome == LoginAuditOutcome.Granted);
+        Assert.Equal(Project, granted.ProjectId);
+        Assert.True(rig.Audit.RequiredFlags.First());
+        AssertNoSecretAnywhere(rig, stored.ToString()!);
+    }
+
+    /// <summary>D7: a project the caller cannot reach and a missing project are the same 404 (audited Denied with the project id); nothing is stored.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Add_ForAProject_UnreachableOrMissing_Is404(bool missing)
+    {
+        var rig = ProjectRig(access: missing);
+        if (missing)
+        {
+            rig.Assets.ProjectNames.Clear();
+        }
+
+        var error = await RefusedAsync(rig.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), Project, CancellationToken.None));
+
+        Assert.Equal(("NOT_FOUND", 404), (error.Code, error.Status));
+        Assert.Empty(rig.Vault.Calls);
+        Assert.Empty(rig.Scopes.Reserved);
+        var denied = Assert.Single(rig.Audit.Events);
+        Assert.Equal((LoginAuditOutcome.Denied, Project), (denied.Outcome, denied.ProjectId));
+    }
+
+    /// <summary>D7: a member who reaches the project but does not administer it is 403 PROJECT_ADMIN_REQUIRED, audited Denied, nothing stored.</summary>
+    [Fact]
+    public async Task Add_ForAProject_ByAMemberWhoIsNotAdmin_Is403()
+    {
+        var rig = ProjectRig(administer: false);
+
+        var error = await RefusedAsync(rig.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), Project, CancellationToken.None));
+
+        Assert.Equal(("PROJECT_ADMIN_REQUIRED", 403), (error.Code, error.Status));
+        Assert.Empty(rig.Vault.Calls);
+        Assert.Equal("PROJECT_ADMIN_REQUIRED", Assert.Single(rig.Audit.Events).ReasonCode);
+    }
+
+    /// <summary>D7: the login name must be free in the project AND at tenant level (a project asset of the same name would shadow a shared one).</summary>
+    [Fact]
+    public async Task Add_ForAProject_NameTakenInTheProject_Is409()
+    {
+        var rig = ProjectRig();
+        rig.Assets.ProjectExistingNames.Add((Project, "Finance login"));
+
+        var error = await RefusedAsync(rig.Service.AddAsync(Tenant, User, "browser", "Portal", "Finance login", Creds(), Project, CancellationToken.None));
+
+        Assert.Equal(("LOGIN_NAME_TAKEN", 409), (error.Code, error.Status));
+        Assert.Empty(rig.Vault.Calls);
+    }
+
+    /// <summary>SE-P03: the state read carries the caller and the project, so an add can reuse only ITS OWN unwritten reservation for the SAME project.</summary>
+    [Fact]
+    public async Task Add_PassesTheCallerAndProjectToTheStateRead()
+    {
+        var rig = ProjectRig();
+        await rig.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login", Creds(), null, CancellationToken.None);
+        Assert.Null(rig.Scopes.LastStateProject);
+        await rig.Service.AddAsync(Tenant, User, "browser", "Portal", "Portal login 2", Creds(), Project, CancellationToken.None);
+        Assert.Equal(Project, rig.Scopes.LastStateProject);
+    }
+
+    private static Rig RigWithProjectLogin(out Guid assetId, Guid? registeredFor = null, bool tenantLevel = false, int active = 0)
+    {
+        var rig = ProjectRig();
+        assetId = Guid.NewGuid();
+        rig.Assets.Rows.Add(new CredentialAssetRow(assetId, "Finance login", tenantLevel ? null : Project, "Relational", "finance-erp", 1, active));
+        rig.Scopes.Registered.Add(("Relational", "finance-erp"));
+        rig.Scopes.Registrations[("Relational", "finance-erp")] = registeredFor ?? (tenantLevel ? null : Project);
+        return rig;
+    }
+
+    /// <summary>SE-P04: a project admin without connectors.manage may replace a login that was added for that same project; the secret is written once.</summary>
+    [Fact]
+    public async Task Replace_ByAProjectAdminWithoutManage_WorksForTheirOwnProjectLogin()
+    {
+        var rig = RigWithProjectLogin(out var assetId);
+
+        await rig.Service.ReplaceAsync(Tenant, User, assetId, Creds(), canPublish: false, canManage: false, CancellationToken.None);
+
+        Assert.Single(rig.Vault.Calls);
+        Assert.Equal(Project, rig.Audit.Events.Single(e => e.Outcome == LoginAuditOutcome.Granted).ProjectId);
+    }
+
+    /// <summary>SE-P04: without connectors.manage every other case is the SAME 403 FORBIDDEN: not an admin, a pair registered for another project, a tenant login, a missing asset. Nothing is written.</summary>
+    [Theory]
+    [InlineData("notAdmin")]
+    [InlineData("registeredElsewhere")]
+    [InlineData("tenantLogin")]
+    [InlineData("missing")]
+    public async Task Replace_WithoutManage_IsForbidden_Otherwise(string scenario)
+    {
+        var otherProject = Guid.NewGuid();
+        var rig = scenario switch
+        {
+            "registeredElsewhere" => RigWithProjectLogin(out _, registeredFor: otherProject),
+            "tenantLogin" => RigWithProjectLogin(out _, tenantLevel: true),
+            _ => RigWithProjectLogin(out _),
+        };
+        if (scenario == "notAdmin")
+        {
+            rig.Access.Administered.Clear();
+        }
+
+        var assetId = scenario == "missing" ? Guid.NewGuid() : rig.Assets.Rows.Single().AssetId;
+        var error = await RefusedAsync(rig.Service.ReplaceAsync(Tenant, User, assetId, Creds(), canPublish: true, canManage: false, CancellationToken.None));
+
+        Assert.Equal(("FORBIDDEN", 403), (error.Code, error.Status));
+        Assert.Empty(rig.Vault.Calls);
+    }
+
+    /// <summary>D7: a login a link uses (the reader's active count now includes approved links) needs connectors.publish to replace, for a manage holder and for a project admin alike; with publish it works.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Replace_OfALoginAnApprovedLinkUses_NeedsPublish(bool canManage)
+    {
+        var rig = RigWithProjectLogin(out var assetId, active: 1);
+
+        var error = await RefusedAsync(rig.Service.ReplaceAsync(Tenant, User, assetId, Creds(), canPublish: false, canManage: canManage, CancellationToken.None));
+        Assert.Equal(("PUBLISH_REQUIRED", 403), (error.Code, error.Status));
+        Assert.Empty(rig.Vault.Calls);
+        var denied = rig.Audit.Events.Single(e => e.Outcome == LoginAuditOutcome.Denied);
+        Assert.Equal((1, Project), (denied.ActiveConnectionCount, denied.ProjectId));
+
+        await rig.Service.ReplaceAsync(Tenant, User, assetId, Creds(), canPublish: true, canManage: canManage, CancellationToken.None);
+        Assert.Single(rig.Vault.Calls);
+        AssertNoSecretAnywhere(rig, error.Message);
+    }
+
+    /// <summary>A6 usage: name, kind label, scope, who changed it last and every connection and link; never a value.</summary>
+    [Fact]
+    public async Task Usage_ReturnsTheLoginsPlaces_ByPair()
+    {
+        var rig = RigWithProjectLogin(out var assetId);
+        var connection = Guid.NewGuid();
+        rig.Usage.Result = new LoginUsage(
+            new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc), "Pat Example",
+            new[] { new LoginUsageRow(connection, "Erp DB", "sql-server", "Finance", "Approved", "link"), new LoginUsageRow(connection, "Erp DB", "sql-server", null, "WaitingForApproval", "connection") });
+
+        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: true, CancellationToken.None);
+
+        Assert.Equal(("Finance login", "Credential", "project"), (view.Name, view.KindLabel, view.Scope));
+        Assert.Equal("Pat Example", view.LastChangedByName);
+        Assert.Equal(2, view.Connections.Count);
+        Assert.Equal(("Relational", "finance-erp"), rig.Usage.LastPair);
+        AssertNoSecretAnywhere(rig, view.ToString()!);
+    }
+
+    /// <summary>A6 usage: the same 404 for every miss (a manage holder), and the same 403 for a caller who is neither a manager nor the project admin.</summary>
+    [Fact]
+    public async Task Usage_FollowsTheReplaceRoutesMissRules()
+    {
+        var rig = RigWithProjectLogin(out var assetId);
+        var missing = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, Guid.NewGuid(), canManage: true, CancellationToken.None));
+        Assert.Equal(("NOT_FOUND", 404), (missing.Code, missing.Status));
+
+        rig.Scopes.Registered.Clear();
+        var unregistered = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: true, CancellationToken.None));
+        Assert.Equal(404, unregistered.Status);
+
+        rig.Scopes.Registered.Add(("Relational", "finance-erp"));
+        rig.Access.Administered.Clear();
+        var forbidden = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: false, CancellationToken.None));
+        Assert.Equal(("FORBIDDEN", 403), (forbidden.Code, forbidden.Status));
+    }
+
+    private sealed class FakeUsage : ICredentialLoginUsageReader
+    {
+        public LoginUsage Result = new(null, null, Array.Empty<LoginUsageRow>());
+        public (string Target, string Scope)? LastPair;
+
+        public Task<LoginUsage> ReadAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
+        {
+            LastPair = (targetType, scopeName);
+            return Task.FromResult(Result);
+        }
+    }
+
     private sealed class FakeScopes : ICredentialLoginScopes
     {
         public List<string> Order = new();
@@ -564,8 +779,16 @@ public sealed class CredentialLoginServiceTests
         public int LocksTaken;
         public readonly HashSet<(string Target, string Scope)> Locked = new();
 
-        public Task<LoginScopeState> GetStateAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
+        public readonly List<Guid?> ReservedProjects = new();
+        public readonly Dictionary<(string Target, string Scope), Guid?> Registrations = new();
+        public Guid? LastStateProject;
+
+        public Task<LoginScopeRegistration> FindRegistrationAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken) =>
+            Task.FromResult(Registrations.TryGetValue((targetType, scopeName), out var project) ? new LoginScopeRegistration(true, project) : new LoginScopeRegistration(false, null));
+
+        public Task<LoginScopeState> GetStateAsync(Guid tenantId, string targetType, string scopeName, Guid userId, Guid? projectId, CancellationToken cancellationToken)
         {
+            LastStateProject = projectId;
             if (AllTaken || Platform.Contains((targetType, scopeName)))
             {
                 return Task.FromResult(LoginScopeState.Taken);
@@ -574,7 +797,7 @@ public sealed class CredentialLoginServiceTests
             return Task.FromResult(State.TryGetValue((targetType, scopeName), out var state) ? state : LoginScopeState.Free);
         }
 
-        public Task<bool> TryReserveAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
+        public Task<bool> TryReserveAsync(Guid tenantId, Guid userId, string targetType, string scopeName, Guid? projectId, CancellationToken cancellationToken)
         {
             if (ReserveReturnsFalse)
             {
@@ -582,6 +805,7 @@ public sealed class CredentialLoginServiceTests
             }
 
             Order.Add("reserve");
+            ReservedProjects.Add(projectId);
             Reserved.Add((targetType, scopeName));
             State[(targetType, scopeName)] = LoginScopeState.ReservedUnwritten;
             return Task.FromResult(true);
@@ -650,6 +874,9 @@ public sealed class CredentialLoginServiceTests
         public readonly List<CredentialAssetRow> Rows = new();
         public readonly HashSet<string> ExistingNames = new();
         public readonly List<(string Name, string Target, string Scope)> Created = new();
+        public readonly List<Guid?> CreatedProjects = new();
+        public readonly Dictionary<Guid, string> ProjectNames = new();
+        public readonly HashSet<(Guid Project, string Name)> ProjectExistingNames = new();
         public bool Fail;
         public bool FailWithNameTaken;
 
@@ -662,7 +889,13 @@ public sealed class CredentialLoginServiceTests
         public Task<Guid?> FindTenantAssetIdByNameAsync(Guid tenantId, string name, CancellationToken cancellationToken) =>
             Task.FromResult<Guid?>(ExistingNames.Contains(name) ? Guid.NewGuid() : null);
 
-        public Task<Guid> CreateAsync(Guid tenantId, string name, string targetType, string scopeName, CancellationToken cancellationToken)
+        public Task<Guid?> FindAssetIdAsync(Guid tenantId, Guid? projectId, string name, CancellationToken cancellationToken) =>
+            Task.FromResult<Guid?>(projectId is { } p ? (ProjectExistingNames.Contains((p, name)) ? Guid.NewGuid() : null) : (ExistingNames.Contains(name) ? Guid.NewGuid() : null));
+
+        public Task<string?> FindProjectNameAsync(Guid tenantId, Guid projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(ProjectNames.TryGetValue(projectId, out var projectName) ? projectName : null);
+
+        public Task<Guid> CreateAsync(Guid tenantId, string name, string targetType, string scopeName, Guid? projectId, CancellationToken cancellationToken)
         {
             Order.Add("asset");
             if (FailWithNameTaken)
@@ -676,6 +909,7 @@ public sealed class CredentialLoginServiceTests
             }
 
             Created.Add((name, targetType, scopeName));
+            CreatedProjects.Add(projectId);
             return Task.FromResult(Guid.NewGuid());
         }
     }
@@ -736,8 +970,11 @@ public sealed class CredentialLoginServiceTests
     private sealed class FakeAccess : ICredentialLoginProjectAccess
     {
         public readonly HashSet<Guid> Allowed = new();
+        public readonly HashSet<Guid> Administered = new();
 
         public Task<bool> CanAccessAsync(Guid tenantId, Guid userId, Guid projectId, CancellationToken cancellationToken) => Task.FromResult(Allowed.Contains(projectId));
+
+        public Task<bool> CanAdministerAsync(Guid tenantId, Guid userId, Guid projectId, CancellationToken cancellationToken) => Task.FromResult(Administered.Contains(projectId));
     }
 
     private sealed class CapturingLogger : ILogger<CredentialLoginService>

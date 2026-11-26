@@ -150,7 +150,9 @@ public sealed class IntakesController : ControllerBase
         }
         catch (IntakeConflictException ex)
         {
-            return Conflict(new ProblemDetails { Status = 409, Title = "Conflict.", Detail = ex.Code });
+            var conflict = new ProblemDetails { Status = 409, Title = "Conflict.", Detail = ex.Code };
+            conflict.Extensions["code"] = ex.Code; // build-project-connections: PROJECT_NOT_LINKED (and every conflict) also carries the stable code member
+            return Conflict(conflict);
         }
         catch (IntakeForbiddenException ex)
         {

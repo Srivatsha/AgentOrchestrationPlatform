@@ -17,6 +17,7 @@
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.AgentCatalog.Application.ProjectLinks;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using AgentPlatform.CredentialHosts.Domain;
 using Microsoft.Extensions.Logging;
@@ -56,6 +57,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     private readonly IConnectionWizardAudit? _audit;
     private readonly ICredentialHostPolicy? _hostPolicy;
     private readonly ICredentialLoginMarkerReader? _markers;
+    private readonly IProjectConnectionLinkStore? _links;
     private readonly ILogger<ConnectionApprovalService> _logger;
 
     /// <summary>Creates the service.</summary>
@@ -70,11 +72,13 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// <param name="hostPolicy">The destination binding rule for the credential line; null shows "unknown".</param>
     /// <param name="relationalChecker">The relational details rules (SQL Server connections); null refuses to submit or approve a relational connection (fail closed).</param>
     /// <param name="markers">Reads the "login replaced" marker of the credential pair for the credential line (SE-L01). Null leaves it empty.</param>
+    /// <param name="links">build-project-connections: reads how many project links use the current login (SE-P07) and whether a submitted pair is a project's login (SE-P16) for the credential line. Null leaves both empty.</param>
     public ConnectionApprovalService(
         IConnectionApprovalStore store, IConnectionStore connections, IRegisteredEngineSource engines, EngineManifestValidator validator, BaseUrlPolicy baseUrlPolicy,
         CatalogCallerGuard guard, ILogger<ConnectionApprovalService> logger, IConnectionWizardAudit? audit = null, ICredentialHostPolicy? hostPolicy = null,
-        RelationalDetailsChecker? relationalChecker = null, ICredentialLoginMarkerReader? markers = null)
+        RelationalDetailsChecker? relationalChecker = null, ICredentialLoginMarkerReader? markers = null, IProjectConnectionLinkStore? links = null)
     {
+        _links = links;
         _markers = markers;
         _relationalChecker = relationalChecker;
         _store = store;
@@ -460,7 +464,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         return new SubmissionView(
             submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails,
                 string.Equals((bundle.DraftVersion ?? bundle.PublishedVersion)?.Engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal)),
-            await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken, bundle.MailboxDetails).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
+            await LinkNotesAsync(tenantId, bundle, await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken, bundle.MailboxDetails).ConfigureAwait(false), cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
             NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList(),
             AwaitingDiscovery: awaitingDiscovery, ReadyForApproval: pending && !changed && !awaitingDiscovery,
             Approval: await GuidanceAsync(tenantId, callerId, bundle, pending, changed, awaitingDiscovery, cancellationToken).ConfigureAwait(false));
@@ -535,6 +539,53 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         }
 
         return line;
+    }
+
+    /// <summary>Adds the project link notes to the credential line (build-project-connections SE-P16 and SE-P07).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="bundle">The submission bundle.</param>
+    /// <param name="line">The credential line so far.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The line with LoginOrigin and the affected-links count and sentence.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Without the link store the line is unchanged.
+    /// 2. SE-P16: when the submitted pair is a registry row added for a project, say "Project login of &lt;project&gt;".
+    /// 3. SE-P07: when the Active revision has a pair and the submitted revision changes it, count the connection's live links that froze the Active pair; they stop until re-linked, and the approver is told how many.
+    /// </remarks>
+    private async Task<CredentialLine> LinkNotesAsync(Guid tenantId, SubmissionBundle bundle, CredentialLine line, CancellationToken cancellationToken)
+    {
+        if (_links is null)
+        {
+            return line;
+        }
+
+        string? origin = null;
+        if (bundle.Revision.CredentialTargetType is { } type && bundle.Revision.CredentialScopeName is { } scope)
+        {
+            var registration = await _links.FindScopeRegistrationAsync(tenantId, type, scope, cancellationToken).ConfigureAwait(false);
+            if (registration is { Registered: true, ProjectId: { } projectId })
+            {
+                origin = "Project login of " + (await _links.FindProjectNameAsync(tenantId, projectId, cancellationToken).ConfigureAwait(false) ?? "a project");
+            }
+        }
+
+        var affected = 0;
+        string? text = null;
+        var active = bundle.ActiveRevision;
+        if (active is { CredentialTargetType: { } activeType, CredentialScopeName: { } activeScope }
+            && !(string.Equals(activeType, bundle.Revision.CredentialTargetType, StringComparison.OrdinalIgnoreCase) && string.Equals(activeScope, bundle.Revision.CredentialScopeName, StringComparison.OrdinalIgnoreCase)))
+        {
+            affected = await _links.CountLinksUsingPairAsync(tenantId, bundle.Connection.ConnectionId, activeType, activeScope, cancellationToken).ConfigureAwait(false);
+            text = affected switch
+            {
+                0 => null,
+                1 => "1 project link uses the current login and will stop until re-linked.",
+                _ => affected + " project links use the current login and will stop until re-linked.",
+            };
+        }
+
+        return line with { LoginOrigin = origin, ProjectLinksAffected = affected, ProjectLinksText = text };
     }
 
     /// <summary>The destination part of the credential line (see <see cref="CredentialLineAsync"/>, which adds the SE-L01 "login replaced" marker).</summary>

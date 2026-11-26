@@ -6,6 +6,7 @@
 //   * intake.manage is the route policy (Admin only, Q3); the creator must ALSO hold queues.manage (queue target) or runs.start (workflow target); re-checked at start.
 //   * The target queue or workflow must be in the SAME tenant and the intake's project; a tenant-shared queue (no project) is refused (EI-C38).
 //   * Start requires the connection's ACTIVE (second-person approved) Mailbox revision (EI-C04).
+//   * Create and start require the intake's project to have an APPROVED link to the mailbox connection (build-project-connections): 409 PROJECT_NOT_LINKED, audited Denied.
 //   * Every action writes its audit record (Granted) BEFORE the change; a refusal writes Denied with the code. A failed required write changes nothing.
 //   * The Platform API never connects to a mail server: Test and Discover are job rows with ids only (EI-C03).
 
@@ -161,6 +162,9 @@ public interface IIntakeApiStore
 
     /// <summary>True when the connection has an ACTIVE Mailbox revision with details (EI-C04).</summary>
     Task<bool> HasActiveMailboxRevisionAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>True when the project has a LIVE link to the connection with an Approved revision (build-project-connections: a project reaches a connection only through its approved link).</summary>
+    Task<bool> HasApprovedProjectLinkAsync(Guid tenantId, Guid projectId, Guid connectionId, CancellationToken cancellationToken);
 
     /// <summary>The project of a queue of the tenant (null project for a shared queue), or false when the queue does not exist.</summary>
     Task<(bool Exists, Guid? ProjectId)> FindQueueProjectAsync(Guid tenantId, Guid queueId, CancellationToken cancellationToken);
@@ -330,7 +334,7 @@ public sealed class IntakeService
     /// <remarks>
     /// Steps:
     /// 1. Project reachable (else 404). Validate the request (settings rules, name, kinds) into a row.
-    /// 2. The connection must be a mailbox connection of the tenant (else 400 CONNECTION_INVALID); the target must be in the intake's project (EI-C38).
+    /// 2. The connection must be a mailbox connection of the tenant (else 400 CONNECTION_INVALID); on create the project must have an approved link to it (else 409 PROJECT_NOT_LINKED); the target must be in the intake's project (EI-C38).
     /// 3. The caller must hold the target's permission (EI-C39; else 403, audited Denied).
     /// 4. Audit intake.created (Granted, required) then insert.
     /// </remarks>
@@ -400,6 +404,7 @@ public sealed class IntakeService
     /// Steps:
     /// 1. Reachable intake (else 404). The caller must still hold the target's permission (else 403, audited Denied).
     /// 2. The connection needs an ACTIVE Mailbox revision (else 409 CONNECTION_NOT_ACTIVE, audited Denied).
+    /// 2b. The intake's project needs an approved link to the connection (else 409 PROJECT_NOT_LINKED, audited Denied).
     /// 3. Audit intake.started (Granted, required), then set Running.
     /// </remarks>
     public async Task<IntakeView> StartAsync(Guid projectId, Guid intakeId, CancellationToken cancellationToken)
@@ -417,6 +422,12 @@ public sealed class IntakeService
         {
             await WriteUserAuditAsync(new IntakeAuditRecord(IntakeAuditEvents.Started, _caller.TenantId, projectId, IntakeAuditEvents.Denied, IntakeReasonCodes.ConnectionNotActive, attributes), required: false, cancellationToken).ConfigureAwait(false);
             throw new IntakeConflictException(IntakeReasonCodes.ConnectionNotActive);
+        }
+
+        if (!await _store.HasApprovedProjectLinkAsync(_caller.TenantId, projectId, key.ConnectionId, cancellationToken).ConfigureAwait(false))
+        {
+            await WriteUserAuditAsync(new IntakeAuditRecord(IntakeAuditEvents.Started, _caller.TenantId, projectId, IntakeAuditEvents.Denied, IntakeReasonCodes.ProjectNotLinked, attributes), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeConflictException(IntakeReasonCodes.ProjectNotLinked);
         }
 
         await WriteUserAuditAsync(new IntakeAuditRecord(IntakeAuditEvents.Started, _caller.TenantId, projectId, IntakeAuditEvents.Granted, null, attributes), required: true, cancellationToken).ConfigureAwait(false);
@@ -614,6 +625,13 @@ public sealed class IntakeService
         if (!await _store.IsMailboxConnectionAsync(row.TenantId, row.ConnectionId, cancellationToken).ConfigureAwait(false))
         {
             throw new IntakeValidationException(new[] { new IntakeRuleProblem("CONNECTION_INVALID", "connectionId") });
+        }
+
+        // build-project-connections: a project reaches a mailbox only through its approved link (409 PROJECT_NOT_LINKED, audited Denied). Checked on create; start checks it again.
+        if (eventType == IntakeAuditEvents.Created && !await _store.HasApprovedProjectLinkAsync(row.TenantId, row.ProjectId, row.ConnectionId, cancellationToken).ConfigureAwait(false))
+        {
+            await WriteUserAuditAsync(Lifecycle(eventType, row, IntakeAuditEvents.Denied, IntakeReasonCodes.ProjectNotLinked), required: false, cancellationToken).ConfigureAwait(false);
+            throw new IntakeConflictException(IntakeReasonCodes.ProjectNotLinked);
         }
 
         var (exists, targetProject) = row.TargetKind == IntakeTargetKinds.Queue

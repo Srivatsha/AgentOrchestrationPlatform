@@ -71,6 +71,9 @@ public static class IntakeReasonCodes
     /// <summary>The intake's connection is no longer Active.</summary>
     public const string ConnectionNotActive = "CONNECTION_NOT_ACTIVE";
 
+    /// <summary>The intake's project has no approved link to the mailbox connection (build-project-connections): create and start are refused 409, and a cycle pauses with this reason.</summary>
+    public const string ProjectNotLinked = "PROJECT_NOT_LINKED";
+
     /// <summary>The intake is not running.</summary>
     public const string IntakeNotRunning = "INTAKE_NOT_RUNNING";
 

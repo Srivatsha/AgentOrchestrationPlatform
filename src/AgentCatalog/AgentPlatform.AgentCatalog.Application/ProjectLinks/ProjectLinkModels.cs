@@ -184,6 +184,9 @@ public interface IProjectConnectionLinkStore
     /// <summary>Lists what a pair reaches elsewhere, BY PAIR (SE-P01): every connection whose revision (Active or Draft) names it and every live link whose Pending or Approved revision froze it.</summary>
     Task<IReadOnlyList<AlsoReachesRow>> ListAlsoReachesAsync(Guid tenantId, string targetType, string scopeName, Guid? excludeLinkId, CancellationToken cancellationToken);
 
+    /// <summary>Counts the live links of a connection whose Approved revision froze exactly this pair (SE-P07: they stop when the connection's own login changes).</summary>
+    Task<int> CountLinksUsingPairAsync(Guid tenantId, Guid connectionId, string targetType, string scopeName, CancellationToken cancellationToken);
+
     /// <summary>Counts, per connection, the workflows and intakes of a project that use it.</summary>
     Task<IReadOnlyDictionary<Guid, LinkUsage>> ReadUsageAsync(Guid tenantId, Guid projectId, CancellationToken cancellationToken);
 
