@@ -503,7 +503,7 @@ export function RunDetailPage() {
         {tab === 'steps' && <StepsGrid runId={run.runId} view={stepsView} expanded={expandedRows} onToggle={toggleRow} focus={stepFocus} names={stepNames} />}
       <div hidden={tab !== 'run'}>
       <div className="flex min-h-[28rem] flex-col gap-3 lg:h-[calc(100vh-21rem)] lg:flex-row lg:gap-0" data-testid="run-split">
-        <section aria-label="Workflow graph" className="relative flex min-h-[24rem] min-w-0 flex-1 overflow-hidden rounded-md border border-border bg-bg" data-testid="run-graph-section">
+        <section aria-label="Workflow graph" className="relative flex min-h-[24rem] min-w-0 flex-1 overflow-hidden rounded-md border border-border bg-surface" data-testid="run-graph-section">
           <RunGraphPane
             state={graphState}
             versionNumber={run.workflowVersionNumber}

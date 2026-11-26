@@ -260,7 +260,7 @@ export function GraphCanvas({
       defs={NODE_SHADOW_DEFS}
       ariaLabel={readOnly ? 'Run graph canvas (read-only)' : 'Workflow graph canvas'}
       testId="graph-canvas"
-      className="bg-bg"
+      className={readOnly ? "bg-surface" : "bg-bg"}
       nodeClassName="studio-node-enter"
       edgeClassName="studio-edge-enter"
     >
