@@ -29,6 +29,8 @@ public static class GatewayApiServiceCollectionExtensions
     {
         services.AddHttpContextAccessor();
         services.AddScoped<CallerProjectAccess>();
+        services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialLoginProjectAccess, PolicyBackedProjectAccess>(); // build-browser-connection-wizard A4
+        services.AddScoped<AgentPlatform.CredentialHosts.Application.ICredentialLoginAssetCreator, AssetsBackedCredentialAssetCreator>();
 
         services.AddScoped<IValidator<StartRunHttpRequest>, StartRunHttpRequestValidator>();
         services.AddScoped<IValidator<ResolveApprovalHttpRequest>, ResolveApprovalHttpRequestValidator>();

@@ -48,6 +48,23 @@ public static class CredentialHostServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Registers the "logins by name" service and its SQL stores (build-browser-connection-wizard A3/A4). The Platform API host adds the four adapters this service needs
+    /// (the write-only vault, the audit, the project reach and the Credential asset creator) in its own composition.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="connectionString">Resolves the host's platform connection string when first needed (after any vault overlay).</param>
+    /// <returns><paramref name="services"/>.</returns>
+    /// <remarks>Steps: register the tenant scope registry and the Credential asset reader (singletons, stateless), the in-memory rate limiter (one per process) and the scoped service.</remarks>
+    public static IServiceCollection AddCredentialLogins(this IServiceCollection services, Func<IServiceProvider, string> connectionString)
+    {
+        services.TryAddSingleton<ICredentialLoginScopes>(sp => new SqlCredentialLoginScopes(() => connectionString(sp)));
+        services.TryAddSingleton<ICredentialLoginAssetReader>(sp => new SqlCredentialLoginAssetReader(() => connectionString(sp)));
+        services.TryAddSingleton<ICredentialLoginRateLimiter>(sp => new SlidingWindowLoginRateLimiter(sp.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddScoped<CredentialLoginService>();
+        return services;
+    }
+
     /// <summary>Registers the destination decision service with a fixed connection string.</summary>
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">The platform connection string.</param>
