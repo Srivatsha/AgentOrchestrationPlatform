@@ -713,10 +713,10 @@
     {
       "id": "run-readability",
       "area": "Runs",
-      "status": "branch feat/run-readability",
+      "status": "master",
       "since": "2026-11-25",
       "title": "Run page: header totals, Issues list, Steps tab, formatted JSON, Show full",
-      "where": "Side ports: Console http://localhost:5191 (OwnerTest), started by the coordinator",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 and open the Console",
       "as": "Dev Tenant Admin",
       "steps": [
         "1. Open a finished agent run: totals (steps, agent steps, model calls, cost, duration); a run with no agents shows 0 model calls and $0.00.",

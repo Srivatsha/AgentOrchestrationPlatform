@@ -83,7 +83,7 @@
       "chunks": [
         "build-run-readability"
       ],
-      "note": "Owner 2026-11-25: mockup approved (claude.ai artifact Run Readability). STARTED after starter agents phase 2 merged. One run page for every run: Issues list, Steps grid with expandable rows and per-kind metrics, nested agent tool calls and sub-agents, formatted JSON everywhere, steps served without the 8,000-character cut."
+      "note": "Phase A MERGED 2026-11-25. Phase B (per-kind panels, remaining JSON screens, Runner recording limits) follows later."
     },
     {
       "step": 9,
@@ -91,7 +91,7 @@
       "chunks": [
         "(new) build-agent-execution-performance"
       ],
-      "note": "Owner 2026-11-25: after Run readability. A Web Navigator run took 2 min 42 s and $0.53 (161k tokens in, 2.7k out, 12 iterations). (1) prompt caching of instructions and tool lists in the LLM Gateway; (2) trim older tool results in the conversation (latest in full, older summarised); (3) fewer wasted turns: tool schemas offer only supported selector kinds, extract_table follows pagination itself, discourage get_text on body; (4) per-agent model choice guidance for browser steps; (5) later: deterministic playbooks for known routines. Target: roughly half to a quarter of time and cost."
+      "note": "STARTED 2026-11-25 after Run readability merged. Owner 2026-11-25: after Run readability. A Web Navigator run took 2 min 42 s and $0.53 (161k tokens in, 2.7k out, 12 iterations). (1) prompt caching of instructions and tool lists in the LLM Gateway; (2) trim older tool results in the conversation (latest in full, older summarised); (3) fewer wasted turns: tool schemas offer only supported selector kinds, extract_table follows pagination itself, discourage get_text on body; (4) per-agent model choice guidance for browser steps; (5) later: deterministic playbooks for known routines. Target: roughly half to a quarter of time and cost."
     },
     {
       "step": 10,

@@ -51,6 +51,8 @@ public static class PlatformRoutes
             .Replace("{WF}", "{}", StringComparison.Ordinal)
             .Replace("{SESSION}", "{}", StringComparison.Ordinal)
             .Replace("{RANDOM}", "{}", StringComparison.Ordinal);
+        // A purely numeric segment (e.g. a tool-call index sent as 0) is a route parameter too.
+        path = Regex.Replace(path, @"(?<=/)\d+(?=/|$)", "{}");
         return $"{method} {Regex.Replace(path, @"\{[^}]+\}", "{}")}";
     }
 
