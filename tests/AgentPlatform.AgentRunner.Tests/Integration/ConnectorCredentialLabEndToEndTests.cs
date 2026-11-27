@@ -175,7 +175,11 @@ public sealed class ConnectorCredentialLabEndToEndTests
         Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(LabKey, StringComparison.Ordinal));
     }
 
-    /// <summary>Another tenant with the SAME scope name gets no credential:the secret is bound to the first tenant, so the second tenant's step sends nothing.</summary>
+    /// <summary>
+    /// Another tenant with the SAME scope name gets no credential: the secret is bound to the first tenant, so the second tenant's step sends nothing.
+    /// Since revision 3 of build-project-connections the Broker answers LOGIN_NOT_IN_VAULT here: every policy check passes for the second tenant, and
+    /// the entry under ITS OWN tenant-bound name (credentials/&lt;second tenant&gt;/...) does not exist. The first tenant's entry is never read for it.
+    /// </summary>
     [Fact]
     public async Task AnotherTenant_WithTheSameScopeName_GetsNoCredential()
     {
@@ -189,7 +193,7 @@ public sealed class ConnectorCredentialLabEndToEndTests
         var refused = await otherRig.CallAsync();
 
         Assert.False(refused.IsOk);
-        Assert.Equal("credential_unavailable", refused.ErrorCode);
+        Assert.Equal("LOGIN_NOT_IN_VAULT", refused.ErrorCode);
         Assert.Empty(otherRig.Server.Requests);
         Assert.DoesNotContain(otherRig.Logs.Lines, line => line.Contains(LabKey, StringComparison.Ordinal));
     }

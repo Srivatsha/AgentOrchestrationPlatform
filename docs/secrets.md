@@ -161,10 +161,10 @@ For Azure Key Vault and Conjur the "lease" is a standing secret: the Broker's ex
 
 In Development the Broker's dev credentials come from the git-ignored `scripts/.logs/dev-logins.json`, which `scripts/dev-services-up.ps1` loads into the Broker's own process environment as `Secrets__Development__credentials/<tenant>/<kind>/<scope>` (format in `docs/local-development.md`). Nothing is committed and nothing stays in your shell. A credential left at the old name `credentials/<target>/<scope>` is not found. Since revision 3 of project connections the Platform API no longer writes it: a developer adds a login with `scripts/dev-add-vault-login.ps1` (next section); the Broker re-reads the file when it changes.
 
-### Which vault entry a run reads, with project links (not yet merged: branch feat/project-connections)
+### Which vault entry a run reads, with project links (merged 2026-11-27, f2cbe111)
 A run that calls a connection reads **the link's login**, not the connection's own: the Credential Broker selects the live link of (tenant, connection, the run's project), takes its Approved revision's frozen pair (target type and scope name of the link's Credential asset), and reads `credentials/<tenant>/<target>/<scope>` (or the HashiCorp role) for THAT pair. The pair the run requested (the declaration, the connection's Active pair) still decides the permission and the destination; it only no longer decides whose vault entry fills the login. A carried-over link names the connection's own pair, so today's calls read exactly today's entry. Two projects linked to one connection with two logins read two different entries. The Broker re-checks the pair's provenance at issue time (SE-P01), refuses a pair the connection replaced (SE-P07), and the Platform API still never reads a vault value back (no username on any view). The pair is a pointer in the database, never a secret; the audit records the issued scope name and the link, never a vault path.
 
-### Logins by name: vault only (revision 3 of branch feat/project-connections, not yet merged), owner 2026-11-26
+### Logins by name: vault only (revision 3 of project connections, merged 2026-11-27, f2cbe111), owner 2026-11-26
 
 **The platform never takes, stores or writes a login.** The Console and the Platform API have no username or password field and no vault writer. A person with vault access (the vault team) stores the login in the vault; the platform creates only a pointer and checks, through the Credential Broker, that the pointer's entry exists.
 

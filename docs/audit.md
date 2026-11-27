@@ -211,7 +211,7 @@ and `SELECT` on `audit.AuditPurgeAnchors`. `UPDATE`, `DELETE` and `ALTER` (the `
 | `broker.probe.failed` | probe issuance failed after policy | Error; BackendFailed, RecordWriteFailed, AuditWriteFailed. |
 | `broker.auth.failed` | authentication or authorization failure | Denied; TokenMissing, TokenInvalid, TokenExpired, WrongAudience, UserToken, PermissionMissing, AccountInactive, AccountUnknown. |
 
-**Project connections (`build-project-connections`, not yet merged: branch `feat/project-connections`).**
+**Project connections (`build-project-connections`, merged 2026-11-27, `f2cbe111`).**
 
 | Event type (category) | When | Attributes and outcome |
 |---|---|---|
