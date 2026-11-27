@@ -201,7 +201,7 @@ and `SELECT` on `audit.AuditPurgeAnchors`. `UPDATE`, `DELETE` and `ALTER` (the `
 | Event type | When | Outcome and reason |
 |---|---|---|
 | `broker.lease.granted` | a lease was issued | Granted; lease id, requested and granted TTL, vault **provider name**. **Required** write. |
-| `broker.lease.denied` | policy denied | Denied; reason = every `CredentialDenyReason` (RunNotFound included). |
+| `broker.lease.denied` | policy denied | Denied; reason = every `CredentialDenyReason` (RunNotFound included; project links add `ProjectNotLinked`, `OperationNotAllowed`, `LinkLoginInvalid`, with the `linkId` and `linkRevisionId` attributes once a link was found). |
 | `broker.lease.failed` | issuance failed after policy | Error; BackendFailed, RecordWriteFailed, AuditWriteFailed. |
 | `broker.lease.revoked` | revoke | Granted (`Revoked`, `AlreadyRevoked`) or Error (`BackendRevokeFailed`). |
 | `broker.lease.revoke-denied` | unknown or foreign lease | Denied; LeaseNotFound or LeaseNotOwned (the HTTP answer is one 404). |
@@ -210,6 +210,19 @@ and `SELECT` on `audit.AuditPurgeAnchors`. `UPDATE`, `DELETE` and `ALTER` (the `
 | `broker.probe.denied` | policy denied a probe lease | Denied; reason `ProbeNotAvailable` (unknown, foreign, unclaimed, finished, scope-less or discarded-revision test: one reason, one HTTP answer), `HostNotAllowed` (the revision's host is not on a bound scope's allowed-hosts list, or a Draft on a scope with no list; attributes `revisionState` and `hostPolicy` carry the refusal code), `ProbeLeaseOutstanding`, `ProbeCapExceeded`, `QuotaExceeded`. Carries the token's tenant and the requested test id; no scope (the request supplies none). |
 | `broker.probe.failed` | probe issuance failed after policy | Error; BackendFailed, RecordWriteFailed, AuditWriteFailed. |
 | `broker.auth.failed` | authentication or authorization failure | Denied; TokenMissing, TokenInvalid, TokenExpired, WrongAudience, UserToken, PermissionMissing, AccountInactive, AccountUnknown. |
+
+**Project connections (`build-project-connections`, not yet merged: branch `feat/project-connections`).**
+
+| Event type (category) | When | Attributes and outcome |
+|---|---|---|
+| `connectors.link.requested`, `.change-requested`, `.approved`, `.rejected`, `.withdrawn`, `.removed` (`connectors`) | a link action on the Platform API; required (Granted before the change, no row means no change and 503), Denied rows for PROJECT_ADMIN_REQUIRED, MAKER_CHECKER, LINK_EXISTS, CHANGE_PENDING, LOGIN_KIND_NOT_ACCEPTED, LINK_CHANGED, ALREADY_DECIDED | `linkId`, `revisionId`, `connectionId`, `assetId`, `targetType`, `scopeName` (a pointer, never a vault path), `dataScope`, `operationCount`, `changeKind`; the project is the typed `ProjectId` column. |
+| `credentials.login.stored`, `credentials.login.replaced` | a login added or replaced | gained the `projectId` attribute (the project a login was added for). |
+| `broker.lease.granted` and `broker.probe.granted` (intake cycles) | a lease a project link decided | The typed `ScopeName` and `TargetType` columns hold the **ISSUED** pair (the link's frozen pair); attributes `linkId`, `linkRevisionId`, and the pair the caller asked for as `requestedTargetType` and `requestedScopeName`. The legacy `security.CredentialAuditLog` issuance row also holds the issued pair, its reason text names the link, the revision and the requested pair. |
+| `broker.lease.denied`, `.failed`, `broker.probe.denied`, `.failed` | a link denial or a failure after a link was found | `linkId` and `linkRevisionId` when a link was found; reason `ProjectNotLinked`, `OperationNotAllowed` or `LinkLoginInvalid` (Denied). The HTTP 403 never names the pair, the link or the project. |
+| `runner.connector.secret-delivered` (`credentials`), `runner.database.login-delivered`, `browser.secure-text.lease-granted`, `runner.mailbox.credential-delivered` | a delivery for a lease a link decided | the scope column (mailbox: the `scopeName` attribute) is the **ISSUED** scope name; attributes `linkId` and `linkRevisionId`. |
+| `runner.connection.link-refused` (`credentials`) | the Runner's link gate (or the Broker's matching 403) refused a connection-backed call; **best effort** (a failed write never changes the refusal) | Denied; reason `PROJECT_NOT_LINKED`, `OPERATION_NOT_ALLOWED` or `LINK_LOGIN_INVALID`; typed `TenantId`, `ProjectId`, `RunId`, `NodeId`; attributes `connectionId`, `toolVersionId`, `operationKey` (screened by the secret guard), `projectId`. |
+
+Never recorded in any of them: a username, a password, a vault path, a key id, a secret name other than the pair's scope-name pointer. The migration `0070` writes no audit rows; `Origin = CarriedOver` is the record.
 
 *Authentication failures are coalesced*: the first failure of a (source group, reason) pair in a window
 (`Audit:CoalesceWindowSeconds`, 10 s) is written at once; further ones in the window only count; when the window closes one

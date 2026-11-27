@@ -1,5 +1,10 @@
 // File: DefinitionToolRuntime.cs
 // The Runner's definition path for a definition-backed tool call (build-connector-framework D6, D7; controls C7, C19, C20, C25, C26, C30-C32, C34-C36).
+// build-project-connections D4, D9 SE-P13: RunAsync asks the project link gate FIRST (before the Relational and Browser dispatch and before anything is loaded) for every tool with a pinned connection;
+// a refusal (PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID) sends nothing, requests no lease, is audited best effort (runner.connection.link-refused) and comes back flagged LinkRefused,
+// so the step fails with the plain message (Validation, never retried, the model is not told). The pinned OperationKey rides in the run lease, and the Broker's matching 403 codes map to the same refusals.
+// REPLAY SAFETY: this whole path runs inside the node-execution activity (agent.invoke and tool.run executors), never in orchestration code; the orchestrator was read for this change and NO orchestration
+// step changed (a Validation failure is already never retried, NodeExecutionActivity), so no orchestration version bump is needed.
 // It runs inside the agent.invoke activity, never in orchestration code, and loads EVERYTHING from ids and the run's tenant at call time:
 //   1. the pinned definition version (Published or Deprecated only; a Draft, an Archived version or an archived definition is refused),
 //   2. the connection and its ACTIVE revision (archived, or no active revision, is refused),

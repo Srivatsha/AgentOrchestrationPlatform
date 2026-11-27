@@ -1,4 +1,6 @@
 // File: ToolRunNodeExecutor.cs
+// build-project-connections D4: a tool the run's project may not use (a link refusal from the Runner's gate or the Broker) fails the step as Validation (never retried) with the plain message and the stable code
+// in the output. This runs inside the activity; no orchestration step changed.
 // The "tool.run" node type: runs one pinned, Published tool version directly, with no model (build-run-tool-step). It is NOT a second
 // tool path. The tool is loaded by id for the run's tenant (PinnedToolLoader, same catalog reader as an agent's pinned tools) and then run
 // through the SAME PinnedToolBinding an agent.invoke node uses, so every governance rule is the agent path's own and is not repeated here:

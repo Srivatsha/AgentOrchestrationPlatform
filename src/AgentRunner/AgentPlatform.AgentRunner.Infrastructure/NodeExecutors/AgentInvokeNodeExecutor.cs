@@ -1,4 +1,6 @@
 // File: AgentInvokeNodeExecutor.cs
+// build-project-connections D4: a tool refused by the project link gate (HarnessOutcome.ToolPlatformFault whose tool error carries PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID) fails the node
+// as Validation (never retried) with the tool's plain message, unlike a browser platform fault (Transient). This runs inside the activity; no orchestration step changed.
 // The "agent.invoke" node type: runs one pinned, published agent version inside a workflow.
 //
 // It runs as a DTF activity (like every executor), so reading the agent definition here is replay-safe:
