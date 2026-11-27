@@ -4,7 +4,8 @@
  *  - from a connection's Projects tab ("+ Link a project": pick a project, then how it signs in, then the data it may read);
  *  - from a project's Connections tab ("+ Use a connection": the project is fixed, pick a connection from the linkable ones);
  *  - Change login and Change data on an existing link (the same two steps with the current values; Change login stops after step 1
- *    and Change data starts at step 2).
+ *    and Change data starts at step 2). A change starts from the link's approved picks (`operations` on the row), so Change login keeps
+ *    them without a second visit to step 2; "Also change the data" goes there by choice.
  * Step 1 is "How this project signs in": "Use a Credential asset" (a select of the logins the server's kind rule offers, with the
  * kind line under it) or "Add a new login" (Login name, Username, Password; posts once with the project id, then clears every typed
  * field and selects the new login). Step 2 is "Data it can read": everything the connection offers, or only the ticked items; it is
@@ -126,9 +127,8 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
 
   const hasOps = (choices?.operations.length ?? 0) > 0;
   const needsLogin = choices?.needsLogin ?? true;
-  const opsUnknownForSelected = mode === 'change' && existing?.dataScope === 'selected' && (existing.operations ?? []).length === 0;
-  /** Whether Next goes to step 2 (a new link with operations, or a change whose picked items are not known). */
-  const goesToData = hasOps && (mode === 'create' || (focus !== 'data' && opsUnknownForSelected && dataScope === 'selected'));
+  /** Whether Next goes to step 2: only a new link with operations (a change already holds the current picks and can go there by choice). */
+  const goesToData = hasOps && mode === 'create';
   const loginChosen = !needsLogin || loginId !== '';
   const canAdd = !!choices?.canAddLogin && !!choices && LOGIN_TYPES.includes(choices.connectionTypeKey);
   const logins = choices?.logins ?? [];
@@ -147,14 +147,12 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
     const user = username;
     const pass = password;
     try {
-      const result = await credentialLoginsClient.add({
-        connectionType: choices.connectionTypeKey as LoginConnectionType,
-        connectionName: choices.connectionName,
-        loginName: loginName.trim(),
-        username: user,
-        password: pass,
-        ...(projectId ? { projectId } : {}),
-      });
+      // On the project path the server takes the connection by id and ignores its name and type, so only the id is sent.
+      const result = await credentialLoginsClient.add(
+        projectId && target
+          ? { connectionId: target.connectionId, loginName: loginName.trim(), username: user, password: pass, projectId }
+          : { connectionType: choices.connectionTypeKey as LoginConnectionType, connectionName: choices.connectionName, loginName: loginName.trim(), username: user, password: pass },
+      );
       setUsername('');
       setLoginName('');
       setJustAdded({ assetId: result.assetId, name: result.loginName });
@@ -347,7 +345,11 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
                     {NO_SEPARATE_DATA_LINE}
                   </p>
                 )}
-                {goesToData && mode === 'change' && <p className="text-sm text-ink-soft">The items this link allows are chosen again on the next step.</p>}
+                {mode === 'change' && focus !== 'data' && hasOps && (
+                  <p className="text-sm text-ink-soft" data-testid="keeps-data-note">
+                    {existing?.dataScope === 'selected' ? 'The items this link allows stay as they are.' : 'The data this link can read stays as it is.'}
+                  </p>
+                )}
 
                 <div className="rounded-md bg-section-head p-3 text-sm text-ink-soft" data-testid="what-next">
                   <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">What happens next</p>
@@ -432,6 +434,7 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
 
         <div className="flex justify-end gap-2 pt-1">
           <Button onClick={onClose}>Cancel</Button>
+          {step === 'login' && mode === 'change' && focus !== 'data' && hasOps && <Button onClick={() => setStep('data')}>Also change the data</Button>}
           {step === 'data' && mode === 'create' && <Button onClick={() => setStep('login')}>Back</Button>}
           {step === 'data' && mode === 'change' && focus !== 'data' && <Button onClick={() => setStep('login')}>Back</Button>}
           {step === 'login' ? (

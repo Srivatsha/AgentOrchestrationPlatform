@@ -34,6 +34,8 @@ export function linkRow(over: Partial<ProjectLinkRow> = {}): ProjectLinkRow {
     login: { assetId: LINK_ASSET_AP, name: 'AP service account', scope: 'project', kindLabel: 'SQL login' },
     dataScope: 'all',
     operationCount: 0,
+    operations: [],
+    approvedRevisionId: 'e1111111-0000-0000-0000-0000000000a1',
     pendingRevisionId: null,
     canChange: true,
     canWithdraw: false,

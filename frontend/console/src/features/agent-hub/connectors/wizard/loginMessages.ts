@@ -63,6 +63,7 @@ export function describeLoginFailure(e: unknown): string {
       if (e.field === 'password') return 'Enter the password (1 to 1,024 characters).';
       if (e.field === 'connectionName') return 'Give the connection a name in Details first.';
       if (e.field === 'loginName') return 'Give the login a name.';
+      if (e.field === 'connectionId') return e.detail && e.detail.trim() !== '' ? e.detail : 'The connection for this login was not found. Close this window and try again.';
       return 'The login details are not valid. Check the name, user name and password.';
     case 'LOGIN_TYPE_NOT_SUPPORTED':
       return 'A login cannot be added here for this kind of connection. Ask your platform team to store it.';

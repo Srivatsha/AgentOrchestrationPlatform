@@ -18,6 +18,7 @@ import { AssetsPage } from './AssetsPage';
 import { replaceConfirmText } from './CredentialAssetView';
 
 const ROW: AssetSummary = {
+  assetId: 'asset-1',
   name: 'AP service account',
   projectId: 'p-1',
   assetTypeName: 'Credential',
@@ -29,7 +30,7 @@ const ROW: AssetSummary = {
 };
 
 /** Renders the Assets page over fake clients and returns them. */
-function renderPage(logins = fakeLoginsForLinks({ list: vi.fn(async (t: string) => (t === 'sql-server' ? [{ assetId: 'asset-1', name: 'AP service account', projectId: 'p-1', targetType: 'Relational', scopeName: 'ap-service', connectionCount: 3 }] : [])) }), rows: AssetSummary[] = [ROW]) {
+function renderPage(logins = fakeLoginsForLinks(), rows: AssetSummary[] = [ROW]) {
   const assets = {
     listAssets: vi.fn(async () => rows),
     listAssetsPage: vi.fn(async () => ({ items: rows, totalCount: rows.length })),
@@ -114,7 +115,6 @@ describe('Credential asset view', () => {
 
   it('words a refused replace and clears the password', async () => {
     const logins = fakeLoginsForLinks({
-      list: vi.fn(async (t: string) => (t === 'sql-server' ? [{ assetId: 'asset-1', name: 'AP service account', projectId: 'p-1', targetType: 'Relational', scopeName: 'ap-service', connectionCount: 3 }] : [])),
       replace: vi.fn().mockRejectedValue(new ApiError('Forbidden', 403, 'forbidden', 'PUBLISH_REQUIRED')),
     });
     renderPage(logins);
@@ -128,12 +128,36 @@ describe('Credential asset view', () => {
     expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
   });
 
-  it('says where-used is for connector managers when the logins cannot be read', async () => {
-    const logins = fakeLoginsForLinks({ list: vi.fn().mockRejectedValue(new ApiError('Forbidden', 403, 'forbidden')) });
-    renderPage(logins);
+  it('reads the usage by the id the asset list carries, never through the saved logins list', async () => {
+    const { logins } = renderPage();
     const view = await openView();
-    expect(await within(view).findByTestId('usage-note')).toHaveTextContent('shown to people who can manage connectors');
+    await within(view).findByRole('table', { name: 'Connections this login signs in to' });
+    expect(logins.getUsage).toHaveBeenCalledTimes(1);
+    expect(logins.getUsage).toHaveBeenCalledWith('asset-1');
+    expect(logins.list).not.toHaveBeenCalled();
+    expect(view.textContent).not.toContain('needs connectors.manage');
+  });
+
+  it('shows a project the caller cannot reach as "Another project"', async () => {
+    const usage = loginUsage();
+    usage.connections[0] = { ...usage.connections[0], projectName: 'Another project' };
+    renderPage(fakeLoginsForLinks({ getUsage: vi.fn(async () => usage) }));
+    const view = await openView();
+    const table = await within(view).findByRole('table', { name: 'Connections this login signs in to' });
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('for Another project');
+  });
+
+  it('says plainly that where-used could not be read when the usage read fails (404)', async () => {
+    renderPage(fakeLoginsForLinks({ getUsage: vi.fn().mockRejectedValue(new ApiError('Not Found', 404, 'not-found')) }));
+    const view = await openView();
+    expect(await within(view).findByTestId('usage-note')).toHaveTextContent('could not be read');
     expect(within(view).queryByRole('button', { name: 'Replace password' })).toBeNull();
+  });
+
+  it('says where-used could not be found for a row without an id', async () => {
+    renderPage(fakeLoginsForLinks(), [{ ...ROW, assetId: undefined }]);
+    const view = await openView();
+    expect(await within(view).findByTestId('usage-note')).toHaveTextContent('could not be found');
   });
 });
 

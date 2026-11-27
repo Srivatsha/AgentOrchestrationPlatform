@@ -58,14 +58,17 @@ describe('Link a project: step 1 (how this project signs in)', () => {
     fireEvent.change(password, { target: { value: 'S3cret-value' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
     await screen.findByTestId('login-saved');
+    // The project path sends the connection id and projectId only: no connection name or type.
     expect(logins.add).toHaveBeenCalledWith({
-      connectionType: 'sql-server',
-      connectionName: 'ERP database',
+      connectionId: LINK_CONN.id,
       loginName: 'Close team reader',
       username: 'svc-close',
       password: 'S3cret-value',
       projectId: LINK_PROJECT_ME.id,
     });
+    const sent = logins.add.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent).not.toHaveProperty('connectionName');
+    expect(sent).not.toHaveProperty('connectionType');
     expect(screen.getByTestId('login-saved')).toHaveTextContent('Login Close team reader saved to the vault. It is never shown again.');
     // The form is back on "Use a Credential asset" with the new login selected; no typed value remains anywhere in the document.
     const select = screen.getByLabelText('Credential asset') as HTMLSelectElement;
@@ -87,6 +90,33 @@ describe('Link a project: step 1 (how this project signs in)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
     expect(await screen.findByTestId('login-failure')).toHaveTextContent('A login with this name already exists');
     expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+  });
+
+  it('shows the server detail for a LOGIN_INVALID on connectionId', async () => {
+    const err = Object.assign(new ApiError('Bad Request', 400, 'unknown', 'LOGIN_INVALID'), { field: 'connectionId', detail: 'That connection was not found for this login.' });
+    mount({}, fakeLinksClient(), fakeLoginsForLinks({ add: vi.fn().mockRejectedValue(err) }));
+    await pickProject();
+    fireEvent.click(screen.getByLabelText('Add a new login'));
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'u' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'p' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
+    expect(await screen.findByTestId('login-failure')).toHaveTextContent('That connection was not found for this login.');
+    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+  });
+
+  it('outside a project (a shared login) still sends the connection type and name, with no connection id', async () => {
+    const { logins } = mount({ allowOutside: true });
+    fireEvent.change(await screen.findByLabelText('Project'), { target: { value: 'none' } });
+    await screen.findByTestId('kind-line');
+    fireEvent.click(screen.getByLabelText('Add a new login'));
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'svc-x' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw-x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
+    await screen.findByTestId('login-saved');
+    const sent = logins.add.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent).toMatchObject({ connectionType: 'sql-server', connectionName: 'ERP database' });
+    expect(sent).not.toHaveProperty('connectionId');
+    expect(sent).not.toHaveProperty('projectId');
   });
 
   it('greys out Add a new login with the plain reason when the server says it cannot be added', async () => {
@@ -181,6 +211,55 @@ describe('Change login and Change data', () => {
     fireEvent.click(screen.getByLabelText('Allow Read invoices'));
     fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
     await waitFor(() => expect(links.change).toHaveBeenCalledWith(existing.linkId, { credentialAssetId: LINK_ASSET_AP, dataScope: 'selected', operations: ['read.invoices'] }));
+  });
+});
+
+describe('Change keeps the current picks', () => {
+  const selected = linkRow({ project: LINK_PROJECT_ME, dataScope: 'selected', operationCount: 2, operations: ['read.invoices', 'read.vendors'] });
+
+  it('Change login on a Selected link sends the current keys without visiting step 2', async () => {
+    const links = fakeLinksClient();
+    mount({ mode: 'change', focus: 'login', project: LINK_PROJECT_ME, chooseProjects: undefined, existing: selected }, links);
+    await screen.findByTestId('kind-line');
+    expect(screen.getByTestId('keeps-data-note')).toHaveTextContent('stay as they are');
+    fireEvent.change(screen.getByLabelText('Credential asset'), { target: { value: LINK_ASSET_SHARED } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+    await waitFor(() => expect(links.change).toHaveBeenCalledWith(selected.linkId, { credentialAssetId: LINK_ASSET_SHARED, dataScope: 'selected', operations: ['read.invoices', 'read.vendors'] }));
+  });
+
+  it('Change login can still go to step 2 by choice, with the current items ticked', async () => {
+    mount({ mode: 'change', focus: 'login', project: LINK_PROJECT_ME, chooseProjects: undefined, existing: selected });
+    await screen.findByTestId('kind-line');
+    fireEvent.click(screen.getByRole('button', { name: 'Also change the data' }));
+    expect(await screen.findByLabelText('Only what I pick')).toBeChecked();
+    expect(screen.getByLabelText('Allow Read invoices')).toBeChecked();
+    expect(screen.getByLabelText('Allow Read vendors')).toBeChecked();
+    expect(screen.getByLabelText('Allow Read open purchase orders')).not.toBeChecked();
+  });
+
+  it('Change data preselects the approved keys and sends the edited set', async () => {
+    const links = fakeLinksClient();
+    mount({ mode: 'change', focus: 'data', project: LINK_PROJECT_ME, chooseProjects: undefined, existing: selected }, links);
+    await screen.findByLabelText('Only what I pick');
+    expect(screen.getByLabelText('Allow Read invoices')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('Allow Read open purchase orders'));
+    fireEvent.click(screen.getByLabelText('Allow Read vendors'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+    await waitFor(() => expect(links.change).toHaveBeenCalledWith(selected.linkId, { credentialAssetId: LINK_ASSET_AP, dataScope: 'selected', operations: ['read.invoices', 'read.open_pos'] }));
+  });
+});
+
+describe('Refusals with their own codes', () => {
+  it('shows the plain detail of LOGIN_REPLACED_ON_CONNECTION on request', async () => {
+    const detail = 'This connection no longer signs in with that login. Pick a different login.';
+    const links = fakeLinksClient({ request: vi.fn().mockRejectedValue(Object.assign(new ApiError('Bad Request', 400, 'unknown', 'LOGIN_REPLACED_ON_CONNECTION'), { detail })) });
+    const { onSubmitted } = mount({}, links);
+    await pickProject();
+    fireEvent.change(screen.getByLabelText('Credential asset'), { target: { value: LINK_ASSET_SHARED } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next: data it can read' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit for approval' }));
+    expect(await screen.findByTestId('link-failure')).toHaveTextContent(detail);
+    expect(onSubmitted).not.toHaveBeenCalled();
   });
 });
 

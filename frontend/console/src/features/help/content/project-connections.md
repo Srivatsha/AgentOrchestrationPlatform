@@ -40,6 +40,12 @@ A step fails with a plain message in these cases. The step is not retried and th
 
 An **email intake** whose project is not linked to its mailbox connection is paused with *This project is not linked to this mailbox connection (or its login was replaced). A project admin can link it on the connection's Projects tab.* Creating or starting such an intake gives the same message.
 
+## Changing a link
+
+- **Change login** keeps the data as it is. It asks for a login only, then **Submit for approval**. If you want to change the data too, choose **Also change the data** to go on to the data step.
+- **Change data** starts from what the link allows now: the items already allowed are ticked. Untick or tick what you want, then **Submit for approval**.
+- **This connection no longer signs in with that login. Pick a different login.** You chose a login that the connection stopped using (its own login was replaced). Choose another login and send the request again.
+
 ## What takes effect when
 
 - **A change waits for approval.** While a new login or new data waits for a second person, runs keep using the current approved login and data. Nothing changes until it is approved.
@@ -52,7 +58,7 @@ An **email intake** whose project is not linked to its mailbox connection is pau
 - **A connection's Projects tab** (Configure > Connections): every project linked to it, with **+ Link a project**, **Change login**, **Change data**, **Withdraw** and **Remove**.
 - **A project's Connections tab** (Configure > Projects): the connections the project uses, with **+ Use a connection**.
 - **Approvals > Project links**: requests waiting for a second person, for people who can approve connections.
-- **A Credential asset's view** (Assets > **View**): the connections and links a login signs in to, and **Replace password**, whose confirmation names every one of them.
+- **A Credential asset's view** (Assets > **View**): the connections and links a login signs in to, and **Replace password**, whose confirmation names every one of them. Anyone who can see the asset can see where it is used: members of the asset's project and tenant administrators for a project asset, any user for a shared one. A link of a project you cannot reach shows as **Another project**.
 
 ## Who can do what
 

@@ -5,23 +5,20 @@
  * and by whom, "Replace password", and "Signs in to these connections" (every connection and project link that uses this login, with its
  * approval state). The replace confirmation names every one of those connections first, because replacing changes the login for all of
  * them. A box explains that one account can serve several systems and only reaches the connections listed here.
- * The usage route takes the asset id, which the asset list does not carry; it is found by name and project among the saved logins (a
- * read that needs permission to manage connectors). Without it the view says where-used is shown to people who manage connectors.
+ * The usage route takes the asset id, which the asset list carries (`assetId`); the usage read is open to whoever can see the asset (a
+ * project the caller cannot reach shows as "Another project").
  * Secrets: the replace form holds the user name and password only while typed; both are sent once in a request body, the password is
  * cleared whatever happens, and neither goes into a URL, storage or a log. The password input uses `autocomplete="new-password"`.
  */
 import { useEffect, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { AssetSummary } from '@/shared/api/IAssetClient';
-import type { LoginUsage, SavedLogin } from '@/shared/api/ICredentialLoginsClient';
+import type { LoginUsage } from '@/shared/api/ICredentialLoginsClient';
 import { Alert, Button, StatusChip } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { describeLoginFailure } from '@/features/agent-hub/connectors/wizard/loginMessages';
 import { SecretFields } from '@/features/agent-hub/connectors/wizard/SignInStep';
 import { connectionTypeWords, linkStatusWords } from '@/features/agent-hub/connectors/links/linkWords';
-
-/** The connection types whose saved logins can be listed (the credential-logins route's types). */
-const LOGIN_LIST_TYPES = ['browser', 'sql-server', 'mailbox'] as const;
 
 /**
  * Words a Credential asset's kind.
@@ -58,13 +55,13 @@ export function replaceConfirmText(usage: LoginUsage | null): string {
  * @returns The details, the Replace password flow and the usage list.
  * @remarks
  * Steps:
- * 1. Find the asset's id among the saved logins (name and project must match); then read its usage. A failed lookup is shown as a plain note, not an error page.
+ * 1. Read the usage with the asset's own id. A missing id or a failed read is shown as a plain note, not an error page.
  * 2. Show Name, Kind, the vault line, Last changed and the connections it signs in to.
  * 3. Replace password opens a confirmation that names every connection from the usage, with the two fields; sending clears the password at once.
  */
 export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; onClose(): void }) {
   const { credentialLoginsClient } = useClients();
-  const [assetId, setAssetId] = useState<string | null>(null);
+  const assetId = asset.assetId ?? null;
   const [usage, setUsage] = useState<LoginUsage | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,27 +76,19 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    if (!assetId) {
+      setNote('Where this login is used could not be found.');
+      setLoading(false);
+      return () => {};
+    }
     (async () => {
       try {
-        let found: SavedLogin | undefined;
-        for (const t of LOGIN_LIST_TYPES) {
-          const list = await credentialLoginsClient.list(t);
-          found = list.find((l) => l.name === asset.name && l.projectId === asset.projectId && l.scopeName === asset.credentialScopeName);
-          if (found) break;
-        }
-        if (cancelled) return;
-        if (!found) {
-          setNote('Where this login is used could not be found. It may not be a login added for a connection.');
-          setLoading(false);
-          return;
-        }
-        setAssetId(found.assetId);
-        const u = await credentialLoginsClient.getUsage(found.assetId);
+        const u = await credentialLoginsClient.getUsage(assetId);
         if (cancelled) return;
         setUsage(u);
         setNote(null);
       } catch {
-        if (!cancelled) setNote('Where this login is used is shown to people who can manage connectors.');
+        if (!cancelled) setNote('Where this login is used could not be read. It may have been removed. Close this window and try again.');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -107,7 +96,7 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
     return () => {
       cancelled = true;
     };
-  }, [credentialLoginsClient, asset.name, asset.projectId, asset.credentialScopeName, reload]);
+  }, [credentialLoginsClient, assetId, reload]);
 
   /**
    * Sends the new login once, then clears the typed values.
@@ -163,7 +152,7 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
             <span role="status">{replaced}</span>
           </Alert>
         )}
-        {assetId && !replacing && (
+        {assetId && usage && !replacing && (
           <div>
             <Button size="sm" onClick={() => { setReplacing(true); setFailure(null); setReplaced(null); }}>
               Replace password

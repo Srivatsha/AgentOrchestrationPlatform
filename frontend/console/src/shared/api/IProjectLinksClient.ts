@@ -46,8 +46,10 @@ export interface ProjectLinkRow {
   /** all or selected. */
   dataScope: 'all' | 'selected' | string;
   operationCount: number;
-  /** The keys a selected link lists, when the server sends them (absent today: Change data starts with none ticked). */
-  operations?: string[];
+  /** The approved revision's Selected operation keys, sorted; empty for All, for a link with no approved revision and for a hidden row. */
+  operations: string[];
+  /** The revision runs use, or null (also null for a hidden row). */
+  approvedRevisionId: string | null;
   pendingRevisionId: string | null;
   canChange: boolean;
   canWithdraw: boolean;

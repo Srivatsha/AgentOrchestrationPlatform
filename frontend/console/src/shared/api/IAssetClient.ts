@@ -25,6 +25,8 @@ export interface AssetSummary {
   credentialScopeName: string | null;
   /** Credential only (build-project-connections): UsernamePassword, Microsoft365App, ApiCredential, or null/absent when not stated. */
   credentialKind?: string | null;
+  /** The asset id (the server sends it on every row; opens a Credential asset's usage view). */
+  assetId?: string;
   updatedAt: string;
 }
 

@@ -33,8 +33,11 @@ export interface SavedLogin {
 
 /** The body of an Add a login call. The user name and password are sent once and never kept by the Console. */
 export interface AddLoginInput {
-  connectionType: LoginConnectionType;
-  connectionName: string;
+  /** The shared-login path: the connection's type and name. Not sent on the project path. */
+  connectionType?: LoginConnectionType;
+  connectionName?: string;
+  /** The project path (with projectId): the connection's id; the server reads its name and type and ignores connectionType and connectionName there. */
+  connectionId?: string;
   loginName: string;
   username: string;
   password: string;

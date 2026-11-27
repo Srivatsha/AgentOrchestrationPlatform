@@ -100,9 +100,9 @@ describe('HttpProjectLinksClient', () => {
 describe('login and asset calls added for project links', () => {
   it('sends the project id with Add a login and reads the usage', async () => {
     let spy = stubFetch(201, { assetId: 'a', loginName: 'n', targetType: 't', scopeName: 's' });
-    await new HttpCredentialLoginsClient().add({ connectionType: 'sql-server', connectionName: 'ERP', loginName: 'L', username: 'u', password: 'p', projectId: 'p1' });
+    await new HttpCredentialLoginsClient().add({ connectionId: 'c1', loginName: 'L', username: 'u', password: 'p', projectId: 'p1' });
     expect(url(spy)).toBe('/api/v1/credential-logins');
-    expect(bodyOf(spy)).toEqual({ connectionType: 'sql-server', connectionName: 'ERP', loginName: 'L', username: 'u', password: 'p', projectId: 'p1' });
+    expect(bodyOf(spy)).toEqual({ connectionId: 'c1', loginName: 'L', username: 'u', password: 'p', projectId: 'p1' });
     spy = stubFetch(200, { name: 'n', kindLabel: 'SQL login', scope: 'project', lastChangedAt: null, lastChangedByName: null, connections: [] });
     await new HttpCredentialLoginsClient().getUsage('a/1');
     expect(url(spy)).toBe('/api/v1/credential-logins/a%2F1/usage');
