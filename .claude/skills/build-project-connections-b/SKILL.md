@@ -192,7 +192,10 @@ User principals only. Tenant and user from the caller. Every miss (foreign, miss
 - No third-party library (no SQL parser, no editor component); NLog only.
 - **SE amendment:** do not run a query test on a Draft revision or with any login other than the connection's Active one (SE-B01); do not surface a driver message (SE-B05); do not add `QueryTest` to `IsProbePurpose` (SE-B02).
 
-## Owner decisions to confirm (recorded, not blocking unless marked)
+## Owner decisions: answered 2026-11-27 ("defaults")
+The owner accepted the recommended option for all ten, with every SE amendment below: 1 up to 10 rows under SE-B03/SE-B04; 2 the connection's Active login only (SE-B01); 3 an edit makes a new query; 4 the output stays `sample`; 5 only `connectors.manage` test-runs; 6 exact conversion per SE-B15; 7 (a) R-P1 recorded open for HTTP; 8 the "I accept a login that can write" tick; 9 (a) SQL is design metadata visible to `agents.view`; 10 removing a query does not stop pinned tools. Nothing here is blocking any more.
+
+## Owner decisions (original wording, kept for reference)
 1. **Test-run rows:** the maker sees at most 10 rows (sensitive columns masked, cells cut at 200 characters, kept 15 minutes, only the maker can read them). Alternative: columns and row count only.
    - *SE amendment:* acceptable only with SE-B03 and SE-B04 (also at most 50 columns, 20 tests per user per hour, 100 per tenant per hour, a required audit row with the SQL's hash, the SQL kept as the forensic record). Masking is chosen by the maker, so it protects against shoulder-surfing, not against the maker. If the owner prefers no customer data in the platform database at all, choose the alternative.
 2. **Which login tests a query:** the connection's own login (as Test and Discover), not a project's link login.
