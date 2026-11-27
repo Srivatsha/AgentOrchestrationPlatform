@@ -7,6 +7,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using AgentPlatform.Secrets.Adapters.Development;
+using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
 using Microsoft.Extensions.Configuration;
 using Xunit;
@@ -223,8 +224,8 @@ public sealed class DevAddVaultLoginScriptTests : IDisposable
     [Fact]
     public void NoParameterCarriesAValue()
     {
-        var script = File.ReadAllText(ScriptSource());
-        var parameters = script[script.IndexOf("param(", StringComparison.Ordinal)..script.IndexOf(")\r\n\r\n$ErrorActionPreference", StringComparison.Ordinal)].Replace("\r", string.Empty);
+        var script = File.ReadAllText(ScriptSource()).Replace("\r", string.Empty);
+        var parameters = script[script.IndexOf("param(", StringComparison.Ordinal)..script.IndexOf(")\n\n$ErrorActionPreference", StringComparison.Ordinal)];
         foreach (var name in new[] { "Username", "Password", "Secret", "ApiKey", "Token", "Credential" })
         {
             Assert.DoesNotContain("$" + name, parameters, StringComparison.OrdinalIgnoreCase);

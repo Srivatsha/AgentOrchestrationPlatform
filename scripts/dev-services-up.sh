@@ -163,7 +163,10 @@ fi
 step "Starting the Agent Runner Worker (no HTTP port)"
 # The Runner generates its service-token key pair into $KEY_DIR on first start (Development only, git-ignored); started FIRST so the
 # pair exists before the Platform API needs the public half.
-(cd "$REPO_ROOT" && DOTNET_ENVIRONMENT=Development ASPNETCORE_ENVIRONMENT=Development nohup dotnet run \
+# build-project-connections revision 3: the Runner shows the vault entry name in the plain "login is not in the vault yet" message, in the same form the Broker backend reads (DynamicRole with VAULT=true).
+RUNNER_LOGIN_ENV=()
+if [ "$VAULT" = "true" ]; then RUNNER_LOGIN_ENV=("CredentialLogins__VaultEntryForm=DynamicRole"); fi
+(cd "$REPO_ROOT" && env DOTNET_ENVIRONMENT=Development ASPNETCORE_ENVIRONMENT=Development ${RUNNER_LOGIN_ENV[@]+"${RUNNER_LOGIN_ENV[@]}"} nohup dotnet run \
     --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj \
     --no-build -- --PlatformApi:BaseAddress="http://localhost:$API_PORT" --ServiceAuth:DevKeyDirectory="$KEY_DIR" > "$LOG_DIR/runner.log" 2>&1 & echo $! > "$LOG_DIR/runner.pid")
 
@@ -187,12 +190,12 @@ fi
 
 step "Starting the Platform API (http://localhost:$API_PORT): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint.
-# build-browser-connection-wizard A5: a login added in the Console is written (write only) to the SAME git-ignored dev-logins file the Broker reads, so the next test or run
-# uses it without restarting the Broker. Development only; not with VAULT=true (production vault writers are a follow-up: the Console then says "your platform team stores the login").
+# build-project-connections revision 3 (owner, 2026-11-26): logins come only from the vault. The Platform API no longer writes a login (CredentialLogins:Store is obsolete and is not set here); a person adds a
+# Development login with scripts/dev-add-vault-login.sh, which writes the SAME git-ignored dev-logins file the Broker reads. The Platform API only needs the form of the entry name it shows people
+# (CredentialLogins__VaultEntryForm), which must match the Broker backend: DynamicRole with VAULT=true (HashiCorp database roles), Static otherwise (the Development file store).
 API_LOGIN_ENV=()
-if [ "$VAULT" != "true" ]; then
-    API_LOGIN_ENV=("CredentialLogins__Store=Development" "CredentialLogins__Development__File=$LOG_DIR/dev-logins.json")
-    # SE-L04: the writer's own key, never Secrets__Development__CredentialsFile (Broker only: it would let the Platform API's own secret provider read the file).
+if [ "$VAULT" = "true" ]; then
+    API_LOGIN_ENV=("CredentialLogins__VaultEntryForm=DynamicRole")
 fi
 (cd "$REPO_ROOT" && env ASPNETCORE_ENVIRONMENT=Development ${API_LOGIN_ENV[@]+"${API_LOGIN_ENV[@]}"} nohup dotnet run \
     --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj \

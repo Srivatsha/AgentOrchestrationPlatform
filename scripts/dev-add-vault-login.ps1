@@ -149,7 +149,7 @@ try {
     $rows += [pscustomobject]@{ tenantId = $tenant; kind = $kind; scope = $scopeName; username = $username; password = $password }
     $json = ConvertTo-Json -InputObject ([ordered]@{ logins = @($rows) }) -Depth 6
     [IO.File]::WriteAllText($temp, $json, (New-Object Text.UTF8Encoding $false))
-    if (Test-Path -LiteralPath $path) { [IO.File]::Replace($temp, $path, $null) } else { [IO.File]::Move($temp, $path) }
+    if (Test-Path -LiteralPath $path) { [IO.File]::Replace($temp, $path, [NullString]::Value) } else { [IO.File]::Move($temp, $path) }
 }
 finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }

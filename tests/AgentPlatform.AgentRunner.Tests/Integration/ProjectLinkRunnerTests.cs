@@ -30,6 +30,7 @@ using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 using AgentPlatform.Audit.Infrastructure;
 using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 using AgentPlatform.AgentRunner.Tests.TestSupport;
+using AgentPlatform.AgentRuntime.Application.Models;
 using AgentPlatform.AgentToolkit.Application.Interfaces;
 using AgentPlatform.BrowserEngine.Application.Execution;
 using AgentPlatform.RelationalEngine.Application.Execution;
@@ -39,6 +40,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using static AgentPlatform.AgentRunner.Tests.TestSupport.AgentInvokeTestSupport;
 using static AgentPlatform.AgentRunner.Tests.TestSupport.DefinitionRig;
+using IRuntimeSessionHandle = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionHandle;
 using ISessionProvider = AgentPlatform.AgentRuntime.Application.Interfaces.ISessionProvider;
 
 /// <summary>The Runner's project link gate and its failure semantics.</summary>

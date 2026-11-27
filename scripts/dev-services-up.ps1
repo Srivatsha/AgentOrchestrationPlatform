@@ -422,7 +422,9 @@ Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP 
 # The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
 # reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --CredentialBrokerBaseAddress=http://localhost:$CredentialBrokerPort --ServiceAuth:DevKeyDirectory='$keyDir'"
+# build-project-connections revision 3: the Runner shows the vault entry name in the plain "login is not in the vault yet" message, in the same form the Broker's backend reads (DynamicRole with -Vault).
+$runnerLoginEnv = if ($Vault) { "`$env:CredentialLogins__VaultEntryForm = 'DynamicRole'; " } else { "" }
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv${runnerLoginEnv}`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --CredentialBrokerBaseAddress=http://localhost:$CredentialBrokerPort --ServiceAuth:DevKeyDirectory='$keyDir'"
 
 Write-Step "Waiting for the Runner to provide its service public key ($publicKeyPath)"
 # The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start

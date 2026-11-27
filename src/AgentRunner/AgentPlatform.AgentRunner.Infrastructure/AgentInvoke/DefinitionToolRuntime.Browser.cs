@@ -44,7 +44,7 @@ public sealed partial class DefinitionToolRuntime
         if (outcome.ErrorCode == LoginNotInVaultCode && tool.Pin is { } pin)
         {
             // build-project-connections R3-B5: the Broker denied the secure-text lease with LOGIN_NOT_IN_VAULT; the step fails with the plain message (not retried, not shown to the model).
-            var detail = await _connections.FindAsync(call.TenantId, pin.ConnectionId, cancellationToken).ConfigureAwait(false);
+            var detail = _connections is null ? null : await _connections.FindAsync(call.TenantId, pin.ConnectionId, cancellationToken).ConfigureAwait(false);
             return await RefuseLinkAsync(call, pin, LoginNotInVaultCode, detail?.Connection.Name, null, cancellationToken).ConfigureAwait(false);
         }
 

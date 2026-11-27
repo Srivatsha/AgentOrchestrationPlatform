@@ -503,8 +503,8 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
         // routes answer 501 before any audit write). Each is proven by the named test instead; a route not in either list still fails this test.
         var provenElsewhere = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["POST api/v1/credential-logins"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsStored",
-            ["PUT api/v1/credential-logins/{}"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsStored",
+            ["POST api/v1/credential-logins"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsCreatedOrQueued",
+            ["POST api/v1/credential-logins/{}/vault-check"] = "CredentialLoginsHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingIsCreatedOrQueued",
             ["POST api/v1/connection-links"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
             ["PUT api/v1/connection-links/{}"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
             ["POST api/v1/connection-links/revisions/{}/approve"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
