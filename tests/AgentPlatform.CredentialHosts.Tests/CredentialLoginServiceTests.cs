@@ -725,7 +725,7 @@ public sealed class CredentialLoginServiceTests
             new DateTime(2026, 11, 1, 10, 0, 0, DateTimeKind.Utc), "Pat Example",
             new[] { new LoginUsageRow(connection, "Erp DB", "sql-server", "Finance", "Approved", "link"), new LoginUsageRow(connection, "Erp DB", "sql-server", null, "WaitingForApproval", "connection") });
 
-        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: true, CancellationToken.None);
+        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canViewAgents: true, canSeeSharedUsage: true, CancellationToken.None);
 
         Assert.Equal(("Finance login", "Credential", "project"), (view.Name, view.KindLabel, view.Scope));
         Assert.Equal("Pat Example", view.LastChangedByName);
@@ -734,29 +734,39 @@ public sealed class CredentialLoginServiceTests
         AssertNoSecretAnywhere(rig, view.ToString()!);
     }
 
-    /// <summary>Revision cycle 1 (contract gap 2): the usage is open to whoever can SEE the asset (a project member without connectors.manage, a shared asset's reader); every miss is the same 404 (missing, a project the caller cannot reach).</summary>
+    /// <summary>SE-A07 / SE-A08: the asset is resolved first (every miss, including a non-login type, is the same 404 whatever the caller holds); then agents.view is required; a shared asset also needs a managing permission.</summary>
     [Fact]
-    public async Task Usage_IsOpenToWhoeverCanSeeTheAsset_AndMissesAreTheSame404()
+    public async Task Usage_ResolvesTheAssetFirst_ThenRequiresAgentsView_AndForSharedAManagingPermission()
     {
         var rig = RigWithProjectLogin(out var assetId);
-        var missing = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, Guid.NewGuid(), canManage: true, CancellationToken.None));
+        var missing = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, Guid.NewGuid(), canViewAgents: false, canSeeSharedUsage: false, CancellationToken.None));
         Assert.Equal(("NOT_FOUND", 404), (missing.Code, missing.Status));
 
-        // A project member who is neither a manager nor a project admin sees the usage.
+        // A project member with agents.view (no managing permission) sees a project asset; without agents.view the answer is 403.
         rig.Access.Administered.Clear();
-        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: false, CancellationToken.None);
+        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canViewAgents: true, canSeeSharedUsage: false, CancellationToken.None);
         Assert.Equal("Finance login", view.Name);
+        var noView = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canViewAgents: false, canSeeSharedUsage: true, CancellationToken.None));
+        Assert.Equal(("FORBIDDEN", 403), (noView.Code, noView.Status));
 
-        // A project the caller cannot reach: the same 404 as a missing asset, even for a manage holder.
+        // A project the caller cannot reach: the same 404 as a missing asset, whatever they hold.
         rig.Access.Allowed.Clear();
-        var hidden = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: true, CancellationToken.None));
+        var hidden = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canViewAgents: true, canSeeSharedUsage: true, CancellationToken.None));
         Assert.Equal(("NOT_FOUND", 404), (hidden.Code, hidden.Status));
 
-        // A shared asset (even one whose pair this tenant has not registered) is visible to any reader.
+        // A shared asset: agents.view alone is 403; with a managing permission it is visible.
         var shared = Guid.NewGuid();
         rig.Assets.Rows.Add(new CredentialAssetRow(shared, "Shared login", null, "Relational", "shared-erp", 0, 0));
-        var sharedView = await rig.Service.GetUsageAsync(Tenant, User, shared, canManage: false, CancellationToken.None);
+        var sharedDenied = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, shared, canViewAgents: true, canSeeSharedUsage: false, CancellationToken.None));
+        Assert.Equal(("FORBIDDEN", 403), (sharedDenied.Code, sharedDenied.Status));
+        var sharedView = await rig.Service.GetUsageAsync(Tenant, User, shared, canViewAgents: true, canSeeSharedUsage: true, CancellationToken.None);
         Assert.Equal("shared", sharedView.Scope);
+
+        // SE-A08: a Credential asset whose target type takes no login is the same 404, before any permission check.
+        var odd = Guid.NewGuid();
+        rig.Assets.Rows.Add(new CredentialAssetRow(odd, "Odd credential", null, "HttpApi", "odd-scope", 0, 0));
+        var nonLogin = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, odd, canViewAgents: false, canSeeSharedUsage: false, CancellationToken.None));
+        Assert.Equal(("NOT_FOUND", 404), (nonLogin.Code, nonLogin.Status));
     }
 
     /// <summary>Revision cycle 1 (SE-P08): a link of a project the caller cannot reach shows the project name "Another project" (one row per connection once masked); a reachable project and a connection's own row keep theirs; no project id leaves the service.</summary>
@@ -778,7 +788,7 @@ public sealed class CredentialLoginServiceTests
                 new LoginUsageRow(connection, "Erp DB", "sql-server", null, "Approved", "connection"),
             });
 
-        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: false, CancellationToken.None);
+        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canViewAgents: true, canSeeSharedUsage: true, CancellationToken.None);
 
         Assert.Equal(new[] { "Finance", CredentialLoginService.AnotherProject, null }, view.Connections.Select(c => c.ProjectName).ToArray());
         Assert.All(view.Connections, c => Assert.Null(c.ProjectId));

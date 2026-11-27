@@ -701,10 +701,58 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.Equal((sqlName, s.ProjectName, "Approved", "link"), (connection.GetProperty("connectionName").GetString(), connection.GetProperty("projectName").GetString(), connection.GetProperty("status").GetString(), connection.GetProperty("via").GetString()));
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"{Logins}/{loginAsset}/usage")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await author.GetAsync($"{Logins}/{loginAsset}/usage")).StatusCode); // revision cycle 1: a project member sees it (no connectors.manage needed)
-        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"{Logins}/{s.Asset}/usage")).StatusCode); // a shared asset is visible to any reader
+        var (shared, _) = await SharedLoginAsync(s);
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"{Logins}/{shared}/usage")).StatusCode); // a shared login: a managing holder sees it
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{Logins}/{Guid.NewGuid()}/usage")).StatusCode);
         using var outsider = await As(s, "Approver"); // not a member of the project
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"{Logins}/{loginAsset}/usage")).StatusCode); // a project asset of a project the caller cannot reach: the same 404 as a missing one
+    }
+
+    /// <summary>Creates a shared (no project) Credential asset of a login type, with its Relational connection, for the usage route.</summary>
+    private static async Task<(Guid Asset, (Guid Id, string Name) Connection)> SharedLoginAsync(Seed s)
+    {
+        var (connection, name, scope) = await NewConnectionAsync(s.Tenant, "Relational", "SqlServer", "Relational");
+        var asset = await NewAssetAsync(s.Tenant.TenantId, "Relational", scope, name: "Shared sql login " + Guid.NewGuid().ToString("N")[..6]);
+        return (asset, (connection, name));
+    }
+
+    /// <summary>SE-A07 / SE-A08 (revision cycle 2): the asset is resolved first (a missing asset, an unreachable project's asset and a non-login type are the same 404 for every caller, even one with no persona); then agents.view is required (403); a shared asset also needs assets.manage, connectors.manage, connectors.publish or tenant Admin (403); a project member with agents.view reads a project asset.</summary>
+    [Fact]
+    public async Task UsageRoute_ResolvesTheAssetFirst_ThenRequiresAgentsView_AndForSharedAManagingPermission()
+    {
+        var s = await SeedAsync();
+        using var owner = await As(s, "Project Owner");
+        using var admin = await As(s, "Admin");
+        using var author = await As(s, "Author");
+        using var approver = await As(s, "Approver");
+        using var viewer = await As(s, "Viewer");
+        using var nobody = await As(s, PersonaTenant.None);
+        var (shared, _) = await SharedLoginAsync(s);
+        var projectLogin = (await JsonOf(await owner.PostAsJsonAsync(Logins, Add(s.Project, await ErpConnectionAsync(s.Tenant))))).GetProperty("assetId").GetGuid();
+
+        // No agents.view (no persona): 403 on a shared asset it could resolve.
+        Assert.Equal(HttpStatusCode.Forbidden, (await nobody.GetAsync($"{Logins}/{shared}/usage")).StatusCode);
+        // agents.view alone (Viewer) on a shared asset: 403.
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync($"{Logins}/{shared}/usage")).StatusCode);
+        // assets.manage (Author, Project Owner), connectors.publish (Approver) and tenant Admin: 200.
+        foreach (var client in new[] { author, owner, approver, admin })
+        {
+            using var ok = await client.GetAsync($"{Logins}/{shared}/usage");
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            AssertNoSecret(await ok.Content.ReadAsStringAsync());
+        }
+
+        // A project member with agents.view reads a project asset; a non-member (even Viewer or no persona) gets the same 404 as a missing asset, never a 403.
+        Assert.Equal(HttpStatusCode.OK, (await author.GetAsync($"{Logins}/{projectLogin}/usage")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await viewer.GetAsync($"{Logins}/{projectLogin}/usage")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await nobody.GetAsync($"{Logins}/{projectLogin}/usage")).StatusCode);
+
+        // A missing asset is 404 for every caller; a Credential asset of a type that takes no login (HttpApi) is the same 404.
+        foreach (var client in new[] { nobody, viewer, owner, author, approver, admin })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{Logins}/{Guid.NewGuid()}/usage")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{Logins}/{s.Asset}/usage")).StatusCode);
+        }
     }
 
     /// <summary>SE-A05: on the project path the connection's name and type are read server-side from connectionId (tenant-scoped): the wrong connectionName and connectionType the client sent are ignored, the scope derives from the real name, a missing connectionId is 400, an unknown or another tenant's connection is the same 404, and nothing is stored on a refusal.</summary>
@@ -745,13 +793,15 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         using var owner = await As(s, "Project Owner");
         using var admin = await As(s, "Admin");
         using var approver = await As(s, "Approver");
+        using var member = await As(s, "Author"); // a member of the project, holds assets.manage (may read a shared login's usage)
+        var (shared, (sharedConnection, _)) = await SharedLoginAsync(s);
         foreach (var (client, project) in new[] { (owner, s.Project), (admin, hidden) })
         {
-            var made = await JsonOf(await client.PostAsJsonAsync(Links, CreateBody(s, project: project)));
+            var made = await JsonOf(await client.PostAsJsonAsync(Links, new { connectionId = sharedConnection, projectId = project, credentialAssetId = shared, dataScope = "all", operations = Array.Empty<string>() }));
             (await approver.PostAsJsonAsync($"{Links}/revisions/{made.GetProperty("revisionId").GetGuid()}/approve", new { })).EnsureSuccessStatusCode();
         }
 
-        using var response = await owner.GetAsync($"{Logins}/{s.Asset}/usage");
+        using var response = await member.GetAsync($"{Logins}/{shared}/usage");
 
         var text = await response.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -759,7 +809,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var projects = JsonDocument.Parse(text).RootElement.GetProperty("connections").EnumerateArray().Select(c => c.GetProperty("projectName").GetString()).OrderBy(n => n, StringComparer.Ordinal).ToList();
         Assert.Contains("Another project", projects);
         Assert.Contains(s.ProjectName, projects);
-        using var adminResponse = await admin.GetAsync($"{Logins}/{s.Asset}/usage"); // a tenant Admin reaches every project: real names
+        using var adminResponse = await admin.GetAsync($"{Logins}/{shared}/usage"); // a tenant Admin reaches every project: real names
         Assert.Contains(hiddenName, await adminResponse.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 }

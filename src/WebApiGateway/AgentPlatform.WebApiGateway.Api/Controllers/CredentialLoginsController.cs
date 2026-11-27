@@ -10,8 +10,9 @@
 //                                                        and any connectionName/connectionType sent is ignored.
 //   PUT  /api/v1/credential-logins/{assetId}             { username, password } -> 204: replaces the stored login of a Credential asset whose pair is a scope THIS tenant registered.
 //   GET  /api/v1/credential-logins/{assetId}/usage       { name, kindLabel, scope, lastChangedAt, lastChangedByName, connections: [{ connectionId, connectionName, typeKey, projectName, status, via }] }: where the
-//                                                        login's PAIR is used (never a value); open to whoever can SEE the asset (project members for a project asset, any user for a shared one; any miss is the same 404); a link of a project the
-//                                                        caller cannot reach shows projectName "Another project" (revision cycle 1; build-project-connections A6).
+//                                                        login's PAIR is used (never a value). The asset is resolved first (missing, another tenant's, an unreachable project's and a non-login type are the same 404);
+//                                                        then agents.view is required (403), and for a SHARED asset also assets.manage, connectors.manage, connectors.publish or tenant Admin (403); a project asset is
+//                                                        for project members and tenant Admins holding agents.view. A link of a project the caller cannot reach shows projectName "Another project" (SE-A07, SE-A08; build-project-connections A6).
 // build-project-connections D7: POST also takes an optional projectId (a login for a project: the caller must reach it (404) and administer it (403 PROJECT_ADMIN_REQUIRED); connectors.manage is not
 // required, assets.manage still is), PUT needs connectors.manage OR project admin of the project the login was added for, and a login a live link uses needs connectors.publish to replace.
 // No business logic here: every action calls CredentialLoginService. Tenant and user come from the validated principal through CatalogCallerGuard (connectors.manage, database
@@ -177,13 +178,17 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     /// <param name="assetId">The Credential asset.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>200 { name, kindLabel, scope, lastChangedAt, lastChangedByName, connections }; 403 FORBIDDEN or 404 (the same body for every miss, as the PUT).</returns>
-    /// <remarks>Steps: no-store; read whether the caller holds connectors.manage (passed through, visibility does not depend on it); the service finds the asset (a project asset needs reach; any miss is the same 404), reads the usage by pair and masks the project name of a link the caller cannot reach.</remarks>
+    /// <remarks>Steps: no-store; read which permissions the caller holds (agents.view; assets.manage, connectors.manage, connectors.publish or tenant Admin), from database personas, never the request; the service finds the asset FIRST (a project asset needs reach, a non-login type is refused; any miss is the same 404), then requires agents.view (and, for a shared asset, a managing permission) or answers 403, reads the usage by pair and masks the project name of a link the caller cannot reach.</remarks>
     [HttpGet("{assetId:guid}/usage")]
     public Task<IActionResult> Usage(Guid assetId, CancellationToken cancellationToken) => LoginRunAsync(async () =>
     {
         var (tenantId, userId) = _guard.Current();
-        var canManage = await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
-        var usage = await _service.GetUsageAsync(tenantId, userId, assetId, canManage, cancellationToken).ConfigureAwait(false);
+        var canViewAgents = await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.AgentsView).ConfigureAwait(false);
+        var canSeeSharedUsage = await _guard.HoldsAsync(tenantId, userId, AssetsManage).ConfigureAwait(false)
+            || await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false)
+            || await _guard.HoldsAsync(tenantId, userId, CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false)
+            || await _guard.IsTenantAdministratorAsync(tenantId, userId).ConfigureAwait(false);
+        var usage = await _service.GetUsageAsync(tenantId, userId, assetId, canViewAgents, canSeeSharedUsage, cancellationToken).ConfigureAwait(false);
         return Ok(new
         {
             name = usage.Name,

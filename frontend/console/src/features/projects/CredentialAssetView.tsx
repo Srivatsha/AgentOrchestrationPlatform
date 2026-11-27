@@ -5,13 +5,16 @@
  * and by whom, "Replace password", and "Signs in to these connections" (every connection and project link that uses this login, with its
  * approval state). The replace confirmation names every one of those connections first, because replacing changes the login for all of
  * them. A box explains that one account can serve several systems and only reaches the connections listed here.
- * The usage route takes the asset id, which the asset list carries (`assetId`); the usage read is open to whoever can see the asset (a
- * project the caller cannot reach shows as "Another project").
+ * The usage route takes the asset id, which the asset list carries (`assetId`); the server answers it for members of a project login and, for a
+ * shared login, holders of assets.manage, connectors.manage or connectors.publish and tenant Admins (a project the caller cannot reach shows as
+ * "Another project"). On 403 (revision cycle 2, SE-A07) the view shows only the plain note "You do not have access to where this login is used."
+ * with no usage list and no Replace password.
  * Secrets: the replace form holds the user name and password only while typed; both are sent once in a request body, the password is
  * cleared whatever happens, and neither goes into a URL, storage or a log. The password input uses `autocomplete="new-password"`.
  */
 import { useEffect, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
 import type { AssetSummary } from '@/shared/api/IAssetClient';
 import type { LoginUsage } from '@/shared/api/ICredentialLoginsClient';
 import { Alert, Button, StatusChip } from '@/shared/ui';
@@ -72,6 +75,7 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
   const [failure, setFailure] = useState<string | null>(null);
   const [replaced, setReplaced] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [denied, setDenied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,9 +90,17 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
         const u = await credentialLoginsClient.getUsage(assetId);
         if (cancelled) return;
         setUsage(u);
+        setDenied(false);
         setNote(null);
-      } catch {
-        if (!cancelled) setNote('Where this login is used could not be read. It may have been removed. Close this window and try again.');
+      } catch (e) {
+        if (cancelled) return;
+        if (e instanceof ApiError && e.status === 403) {
+          setUsage(null);
+          setDenied(true);
+          setNote('You do not have access to where this login is used.');
+        } else {
+          setNote('Where this login is used could not be read. It may have been removed. Close this window and try again.');
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -152,7 +164,7 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
             <span role="status">{replaced}</span>
           </Alert>
         )}
-        {assetId && usage && !replacing && (
+        {assetId && usage && !denied && !replacing && (
           <div>
             <Button size="sm" onClick={() => { setReplacing(true); setFailure(null); setReplaced(null); }}>
               Replace password

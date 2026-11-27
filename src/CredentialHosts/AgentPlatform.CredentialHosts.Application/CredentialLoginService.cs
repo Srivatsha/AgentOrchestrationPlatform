@@ -398,25 +398,33 @@ public sealed class CredentialLoginService
     /// <param name="tenantId">The caller's tenant (validated claims).</param>
     /// <param name="userId">The caller (validated claims).</param>
     /// <param name="assetId">The Credential asset.</param>
-    /// <param name="canManage">Whether the caller holds connectors.manage (kept for the route's signature; visibility no longer depends on it).</param>
+    /// <param name="canViewAgents">Whether the caller holds agents.view (resolved by the controller from the caller's database personas, never from the request). Always required (SE-A07).</param>
+    /// <param name="canSeeSharedUsage">Whether the caller holds assets.manage, connectors.manage or connectors.publish, or is a tenant Admin (resolved the same way). Additionally required for a shared asset (SE-A07).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The name, kind label, scope, when and by whom it was last changed, and the connections and links that use it.</returns>
-    /// <exception cref="CredentialLoginException">404 NOT_FOUND (a missing asset, another tenant's, a project asset of a project the caller cannot reach: all the same).</exception>
+    /// <exception cref="CredentialLoginException">404 NOT_FOUND (a missing asset, another tenant's, a project asset of a project the caller cannot reach, a Credential asset of a type that takes no login: all the same, before any permission check); 403 FORBIDDEN (no agents.view, or a shared asset without a managing permission).</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Find the asset: a Credential asset of the tenant; a project asset needs project reach (project members and tenant Admins), a shared asset is visible to every user who can read assets (reads are open, as the list). Any miss is the same 404.
-    /// 2. Read the usage by pair (connections with an Active or Draft revision; live links with an Approved or Pending revision) and the last write marker; map the asset to its kind label and scope.
-    /// 3. SE-P08: a link of a project the caller cannot reach shows the project name "Another project" (one row per connection after the masking); a reachable project and a link with no project keep their name.
+    /// 1. Find the asset FIRST: a Credential asset of the tenant whose target type is Browser, Relational or Mailbox (SE-A08); a project asset needs project reach (project members and tenant Admins). Any miss is the same 404, so a 403 never tells a missing asset from a present one.
+    /// 2. SE-A07: require agents.view; a shared asset (no project) additionally requires assets.manage, connectors.manage, connectors.publish or tenant Admin. Otherwise 403 FORBIDDEN (audited by the pipeline).
+    /// 3. Read the usage by pair (connections with an Active or Draft revision; live links with an Approved or Pending revision) and the last write marker; map the asset to its kind label and scope.
+    /// 4. SE-P08: a link of a project the caller cannot reach shows the project name "Another project" (one row per connection after the masking); a reachable project and a link with no project keep their name.
     /// </remarks>
-    public async Task<LoginUsageView> GetUsageAsync(Guid tenantId, Guid userId, Guid assetId, bool canManage, CancellationToken cancellationToken)
+    public async Task<LoginUsageView> GetUsageAsync(Guid tenantId, Guid userId, Guid assetId, bool canViewAgents, bool canSeeSharedUsage, CancellationToken cancellationToken)
     {
         var usageReader = _usage ?? throw new InvalidOperationException("The usage reader is not registered.");
         var asset = await _assets.FindAsync(tenantId, assetId, cancellationToken).ConfigureAwait(false);
         var found = asset is not null
+            && CredentialLoginRules.IsLoginTargetType(asset.TargetType)
             && (asset.ProjectId is not { } project || await _access.CanAccessAsync(tenantId, userId, project, cancellationToken).ConfigureAwait(false));
         if (!found)
         {
             throw NotFound();
+        }
+
+        if (!canViewAgents || (asset!.ProjectId is null && !canSeeSharedUsage))
+        {
+            throw new CredentialLoginException("FORBIDDEN", 403, "You do not have permission to see where this login is used.");
         }
 
         var usage = await usageReader.ReadAsync(tenantId, asset!.TargetType, asset.ScopeName, cancellationToken).ConfigureAwait(false);

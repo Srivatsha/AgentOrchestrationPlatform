@@ -55,7 +55,7 @@ Under **Advanced**, a Credential asset has a **Kind**: **Not stated**, **Usernam
 - **Replace password.** The confirmation first **names every connection that uses this login**, because replacing it changes the account for all of them. You enter the user name and the new password; both go straight to the vault and are never shown again. If approved connections or approved project links use the login, replacing it needs permission to publish connections.
 - **Signs in to these connections**: each connection or project link that uses the login, with its status (**Approved** or **Waiting for approval**). One service account can sign in to a server, a database and a mailbox; it reaches only the connections listed here, each approved by a second person, and it can never be pointed at another host.
 
-The usage list is shown to people who can manage connections; others see a short note instead.
+Who sees where a login is used: for a project login, the members of that project and tenant administrators; for a shared login, people who hold the permission to manage assets, to manage connections or to publish connections, and tenant administrators. Anyone else sees the note **You do not have access to where this login is used.** and no **Replace password** button.
 
 **Project logins.** When you add a new login while linking a project (see [Project connections](/help/project-connections)), it is created as a Credential asset in that project, with the kind **Username and password**, and listed in the picker for that project. A project administrator may replace such a login; any other login needs permission to manage connections.
 

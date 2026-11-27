@@ -58,7 +58,7 @@ An **email intake** whose project is not linked to its mailbox connection is pau
 - **A connection's Projects tab** (Configure > Connections): every project linked to it, with **+ Link a project**, **Change login**, **Change data**, **Withdraw** and **Remove**.
 - **A project's Connections tab** (Configure > Projects): the connections the project uses, with **+ Use a connection**.
 - **Approvals > Project links**: requests waiting for a second person, for people who can approve connections.
-- **A Credential asset's view** (Assets > **View**): the connections and links a login signs in to, and **Replace password**, whose confirmation names every one of them. Anyone who can see the asset can see where it is used: members of the asset's project and tenant administrators for a project asset, any user for a shared one. A link of a project you cannot reach shows as **Another project**.
+- **A Credential asset's view** (Assets > **View**): the connections and links a login signs in to, and **Replace password**, whose confirmation names every one of them. Where it is used is shown to members of the asset's project and tenant administrators for a project login, and, for a shared login, to people who hold assets.manage, connectors.manage or connectors.publish and to tenant administrators; everyone else sees **You do not have access to where this login is used.** A link of a project you cannot reach shows as **Another project**.
 
 ## Who can do what
 

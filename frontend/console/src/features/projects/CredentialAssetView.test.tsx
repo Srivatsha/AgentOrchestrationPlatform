@@ -154,6 +154,15 @@ describe('Credential asset view', () => {
     expect(within(view).queryByRole('button', { name: 'Replace password' })).toBeNull();
   });
 
+  it('shows only a plain access note, no usage list and no Replace password, when the usage read is refused (403)', async () => {
+    renderPage(fakeLoginsForLinks({ getUsage: vi.fn().mockRejectedValue(new ApiError('Forbidden', 403, 'forbidden')) }));
+    const view = await openView();
+    expect(await within(view).findByTestId('usage-note')).toHaveTextContent('You do not have access to where this login is used.');
+    expect(within(view).queryByRole('table')).toBeNull();
+    expect(within(view).queryByRole('button', { name: 'Replace password' })).toBeNull();
+    expect(view.textContent).not.toContain('could not be read');
+  });
+
   it('says where-used could not be found for a row without an id', async () => {
     renderPage(fakeLoginsForLinks(), [{ ...ROW, assetId: undefined }]);
     const view = await openView();
