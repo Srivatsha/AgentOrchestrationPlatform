@@ -228,7 +228,7 @@ public sealed class StoreBackedBackendTenantTests
         Assert.Equal("key-a", a.Secret!.Reveal()["apiKey"]);
         Assert.Equal("plain-b", b.Secret!.Reveal()["value"]);
         Assert.StartsWith("static:", a.BackendLeaseId);
-        await Assert.ThrowsAsync<SecretNotFoundException>(() => backend.IssueAsync(new TenantId(Guid.NewGuid()), Scope, TimeSpan.FromMinutes(5)));
+        await Assert.ThrowsAsync<AgentPlatform.CredentialBroker.Domain.Exceptions.LoginNotInVaultException>(() => backend.IssueAsync(new TenantId(Guid.NewGuid()), Scope, TimeSpan.FromMinutes(5)));
     }
 
     /// <summary>A static value becomes named fields (a flat JSON object) or {"value": text}; an empty or nested object fails closed; text that only starts with a brace stays text.</summary>

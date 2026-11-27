@@ -359,17 +359,21 @@ public sealed class BrokerHostSecurityTests : IClassFixture<BrokerHostFixture>
         Assert.Equal(Normalize(await JsonAsync(foreign)), Normalize(await JsonAsync(missing)));
     }
 
-    /// <summary>A tenant whose secret is not in the vault gets a generic 503, never a lease, never a record.</summary>
+    /// <summary>
+    /// A tenant whose secret is not in the vault gets 403 LOGIN_NOT_IN_VAULT with a fixed detail (revision 3, SE-R05: decided only from the backend's not-found result, after every policy check), never a lease,
+    /// never a record; the denial is audited before the 403. Any OTHER backend failure stays the generic 503 (the vault-down tests above).
+    /// </summary>
     [Fact]
-    public async Task MissingVaultSecret_FailsClosed_WithAGenericFailure_AndNoRecord()
+    public async Task MissingVaultSecret_IsLoginNotInVault_WithNoRecord()
     {
         var response = await LeaseAsync(Token(_f.TenantC.TenantId), _f.TenantC.RunId);
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         var text = await response.Content.ReadAsStringAsync();
+        Assert.Contains("LOGIN_NOT_IN_VAULT", text, StringComparison.Ordinal);
         Assert.DoesNotContain("credentials/", text, StringComparison.Ordinal);
         Assert.Equal(0, await BrokerTestData.CountLeasesAsync(_f.TenantC.RunId));
-        Assert.Contains(await BrokerTestData.ReadAuditAsync(_f.TenantC.RunId), r => r.StartsWith("Deny|", StringComparison.Ordinal) && r.Contains("Issuance failed", StringComparison.Ordinal));
+        Assert.Contains(await BrokerTestData.ReadAuditAsync(_f.TenantC.RunId), r => r.StartsWith("Deny|", StringComparison.Ordinal) && r.Contains("not in the vault", StringComparison.Ordinal));
     }
 
     // ---- revoke by lease id ----

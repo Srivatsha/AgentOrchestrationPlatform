@@ -69,6 +69,59 @@ public sealed class CredentialBrokerServiceTests
     }
 
     /// <summary>
+    /// build-project-connections R3-B5, SE-R05: the backend's own not-found (LoginNotInVaultException) after an Allow decision is the LoginNotInVault DENIAL: no lease, no record, nothing revoked, the legacy
+    /// audit row and the platform trail written BEFORE the exception leaves.
+    /// </summary>
+    [Fact]
+    public async Task RequestAsync_WhenTheBackendSaysNotInVault_IsADenial_AuditedBeforeTheException()
+    {
+        var backend = new FakeSecretBackend { IssueFailure = new LoginNotInVaultException() };
+        var audit = new FakeAuditLogger();
+        var leases = new FakeLeaseStore();
+        var trail = new FakeBrokerAuditTrail();
+        var broker = Build(new AllowPolicyEvaluator(), backend, audit, leases, trail: trail);
+
+        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(Request()));
+
+        Assert.Equal(CredentialDenyReason.LoginNotInVault, ex.Reason);
+        Assert.Empty(leases.Records);
+        Assert.Empty(backend.Revoked);
+        var legacy = Assert.Single(audit.Entries);
+        Assert.Equal("Deny", legacy.Decision);
+        var denied = Assert.Single(trail.Entries, e => e.Entry.Kind == Application.Interfaces.BrokerAuditKind.LeaseDenied);
+        Assert.Equal("LoginNotInVault", denied.Entry.ReasonCode);
+        Assert.DoesNotContain(trail.Entries, e => e.Entry.Kind == Application.Interfaces.BrokerAuditKind.LeaseFailed);
+    }
+
+    /// <summary>Any OTHER backend failure (a timeout, a refusal, an unreadable answer) stays the generic issuance failure, audited as LeaseFailed, never LoginNotInVault.</summary>
+    [Fact]
+    public async Task RequestAsync_WhenTheBackendFailsForAnyOtherReason_IsTheGenericFailure()
+    {
+        var backend = new FakeSecretBackend { IssueFailure = new InvalidOperationException("vault says: access denied to secret/path") };
+        var trail = new FakeBrokerAuditTrail();
+        var broker = Build(new AllowPolicyEvaluator(), backend, new FakeAuditLogger(), trail: trail);
+
+        var ex = await Assert.ThrowsAsync<CredentialIssuanceFailedException>(() => broker.RequestAsync(Request()));
+
+        Assert.Equal(CredentialIssuanceFailedException.SafeMessage, ex.Message);
+        Assert.Single(trail.Entries, e => e.Entry.Kind == Application.Interfaces.BrokerAuditKind.LeaseFailed && e.Entry.ReasonCode == "BackendFailed");
+        Assert.DoesNotContain(trail.Entries, e => e.Entry.ReasonCode == "LoginNotInVault");
+    }
+
+    /// <summary>A request that FAILS policy never reaches the backend, so it can never learn whether the entry exists (SE-R05 ordering).</summary>
+    [Fact]
+    public async Task RequestAsync_WhenPolicyDenies_TheBackendIsNeverAsked_SoNothingIsLearnedAboutTheEntry()
+    {
+        var backend = new FakeSecretBackend { IssueFailure = new LoginNotInVaultException() };
+        var broker = Build(new AlwaysDenyPolicyEvaluator(), backend, new FakeAuditLogger());
+
+        var ex = await Assert.ThrowsAsync<CredentialDeniedException>(() => broker.RequestAsync(Request()));
+
+        Assert.NotEqual(CredentialDenyReason.LoginNotInVault, ex.Reason);
+        Assert.Equal(0, backend.IssueCallCount);
+    }
+
+    /// <summary>
     /// The retry-storm scenario: many concurrent RequestAsync calls against a policy evaluator
     /// that always denies must all be refused, and the backend must never be asked to issue -
     /// not once, regardless of how many times the caller "retries."

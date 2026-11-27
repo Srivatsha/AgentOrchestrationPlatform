@@ -409,14 +409,18 @@ public sealed class BrokerAuditTests : IClassFixture<BrokerAuditFixture>
         Assert.Null(row["LeaseId"]);
     }
 
-    /// <summary>A backend that cannot issue (no secret in the vault) writes broker.lease.failed with outcome Error and no granted row.</summary>
+    /// <summary>
+    /// A login that is not in the vault (the backend's own not-found, after every policy check; revision 3, SE-R05) writes broker.lease.denied with outcome Denied and reason LoginNotInVault, before the 403,
+    /// and no granted row. (Every other backend failure still writes broker.lease.failed, BackendFailed; see CredentialBrokerServiceTests.)
+    /// </summary>
     [Fact]
-    public async Task BackendFailure_IsAuditedAsFailed()
+    public async Task MissingLogin_IsAuditedAsDenied_LoginNotInVault()
     {
         var response = await LeaseAsync(Token(_f.TenantC.TenantId), _f.TenantC.RunId);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        var row = Assert.Single(await ByRunAsync(_f.TenantC.RunId, "broker.lease.failed"));
-        Assert.Equal(("Error", "BackendFailed"), ((string?)row["Outcome"], (string?)row["ReasonCode"]));
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var row = Assert.Single(await ByRunAsync(_f.TenantC.RunId, "broker.lease.denied"));
+        Assert.Equal(("Denied", "LoginNotInVault"), ((string?)row["Outcome"], (string?)row["ReasonCode"]));
+        Assert.Empty(await ByRunAsync(_f.TenantC.RunId, "broker.lease.failed"));
         Assert.Empty(await ByRunAsync(_f.TenantC.RunId, "broker.lease.granted"));
     }
 

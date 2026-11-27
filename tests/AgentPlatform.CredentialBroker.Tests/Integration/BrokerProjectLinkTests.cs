@@ -168,6 +168,16 @@ public sealed class BrokerProjectLinkTests : IClassFixture<ProjectLinkFixture>
         return (root.GetProperty("scopeName").GetString()!, value, Link("linkId"), Link("linkRevisionId"), root.GetProperty("leaseId").GetGuid());
     }
 
+    /// <summary>Asserts the request passed every policy check: it is not a denial, or the only denial is LOGIN_NOT_IN_VAULT (the vault holds no value for the pair; revision 3, SE-R05).</summary>
+    private static async Task PassedPolicyAsync(HttpResponseMessage response)
+    {
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("LOGIN_NOT_IN_VAULT", body.RootElement.GetProperty("code").GetString());
+        }
+    }
+
     /// <summary>Asserts a 403 with the given code and returns the raw body text.</summary>
     private static async Task<string> DeniedAsync(HttpResponseMessage response, string code)
     {
@@ -405,11 +415,10 @@ public sealed class BrokerProjectLinkTests : IClassFixture<ProjectLinkFixture>
         var text = await DeniedAsync(await LeaseAsync(run, connection, own.ScopeName, targetType: "Relational"), "LINK_LOGIN_INVALID");
         Assert.DoesNotContain(scopeOfB, text);
 
-        // The project's own registered login (case b) passes the decision: the lease then fails only because the vault holds no value for it (a 5xx, never a policy 403).
+        // The project's own registered login (case b) passes the decision: the lease then fails only because the vault holds no value for it (LOGIN_NOT_IN_VAULT, never a policy 403).
         var other = await HostBindingData.ActivateConnectionWithoutLinkAsync(await ProbeTestData.SeedTestAsync(_f.Base.TenantId, revisionStatus: "Active", baseUrl: Destination, scope: own));
         await LinkTestData.SeedLinkAsync(_f.Base.TenantId, other, _f.ProjectA, "Relational", scopeOfA, assetProjectId: _f.ProjectA);
-        var passed = await LeaseAsync(run, other, own.ScopeName, targetType: "Relational");
-        Assert.NotEqual(HttpStatusCode.Forbidden, passed.StatusCode);
+        await PassedPolicyAsync(await LeaseAsync(run, other, own.ScopeName, targetType: "Relational"));
     }
 
     /// <summary>SE-P01 (c) and (d): an unregistered pair or a tenant login through a SHARED asset is issued; through a PROJECT asset (when the link has no registry row for it) it is refused.</summary>
@@ -434,8 +443,7 @@ public sealed class BrokerProjectLinkTests : IClassFixture<ProjectLinkFixture>
         var connection = await NewConnectionAsync();
 
         // Before any link names the pair it is Unbound: not denied for binding (it fails later only because the vault has no value for it).
-        var before = await LeaseAsync(declaring, null, pair);
-        Assert.NotEqual(HttpStatusCode.Forbidden, before.StatusCode);
+        await PassedPolicyAsync(await LeaseAsync(declaring, null, pair));
 
         await LinkTestData.SeedLinkAsync(_f.Base.TenantId, connection, _f.ProjectA, "HttpApi", pair);
         var after = await LeaseAsync(declaring, null, pair);

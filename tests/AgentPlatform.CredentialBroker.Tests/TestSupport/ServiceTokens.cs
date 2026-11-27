@@ -66,6 +66,9 @@ public static class ServiceTokens
     {
         builder.UseSetting("ConnectionStrings:CredentialBrokerDatabase", TestDatabase.ConnectionString());
         builder.UseSetting("ServiceAuth:PublicKeyPem", PublicPem);
+        // build-project-connections R3-B3: the presence worker claims rows from ONE shared queue table, so a test host that polls would answer another test's check rows. Every test host turns the poll off;
+        // the tests that exercise the worker drive it by hand (CredentialPresenceServiceTests).
+        builder.UseSetting("CredentialBrokerPolicy:PresencePollInterval", "00:00:00");
     }
 
     /// <summary>Mints a token as described.</summary>
