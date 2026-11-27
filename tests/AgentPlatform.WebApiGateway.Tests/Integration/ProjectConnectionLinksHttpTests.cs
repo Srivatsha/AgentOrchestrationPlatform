@@ -674,7 +674,9 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         }
 
         Assert.False(File.Exists(FilePath));
-        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'credentials.login.replaced';", ("@T", s.Tenant.TenantId)));
+        // SE-R3-01: the retired route audits each refused call (Denied, LOGIN_REPLACE_RETIRED); nothing is ever recorded as Granted.
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'credentials.login.replaced' AND Outcome <> N'Denied';", ("@T", s.Tenant.TenantId)));
+        Assert.Equal(2, await CountAsync("SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'credentials.login.replaced' AND Outcome = N'Denied' AND ReasonCode = N'LOGIN_REPLACE_RETIRED';", ("@T", s.Tenant.TenantId)));
     }
 
     /// <summary>A6: the usage route lists, by pair, every connection and link a login reaches; the project admin reads it for their own project login, a plain member is 403, and no value is in it.</summary>
