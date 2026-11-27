@@ -88,8 +88,42 @@ function countFiles(dir, ext) {
   return n;
 }
 
+/** A one or two sentence description of what each src/<Component> folder is for, shown on the Components tab. */
+const COMPONENT_PURPOSE = {
+  AgentCatalog: 'Reusable, versioned agents, tools, prompts and connector definitions, with maker-checker publish. Workflows pin agents by version (spec §21).',
+  AgentContracts: 'Typed agent contracts (ADR 0002): input and output JSON Schemas, the one result envelope every agent returns, and the BCL-only schema validator.',
+  AgentHarness: 'The per-step reasoning loop of an agent: assemble the prompt, call the model, parse the reply, call tools, and manage the context window.',
+  AgentRunner: 'The execution engine: runs a workflow graph as a Durable Task Framework orchestration on SQL Server, calling the Harness, Toolkit and Runtime, and pausing for approvals.',
+  AgentRuntime: 'Opens sessions on target systems with credentials leased from the Credential Broker (through ICredentialBrokerClient, never a vault SDK) and closes them at step end.',
+  AgentToolkit: 'The connector abstraction behind agent tools: the HTTP API engine, auth placement of leased secrets, and the per-destination credential check.',
+  ApprovalsHitl: 'Human approval tasks: create, assign, reassign, decide and escalate on SLA, then resume the waiting run.',
+  Artifacts: 'Encrypted artifact store for run files (screenshots, documents, extracts), Local or S3, with per-artifact data keys bound to tenant, project and run.',
+  AssetsService: 'Typed, named configuration values per project or tenant. Credential assets are pointers into the vault, never a second secrets store.',
+  Audit: 'The append-only, hash-chained audit trail (IAuditWriter): who did what, from where, granted or denied, for every security-sensitive action.',
+  BrowserEngine: 'Browser automation on Playwright for .NET (ADR 0001): isolated sessions per run, browser operations such as click, type and extract table, logins from the Broker.',
+  Coordination: 'Named, exclusive, cross-process SQL leases, so exactly one instance runs each singleton background job (trigger scheduler, SLA sweep).',
+  CredentialBroker: 'The policy layer in front of the vault: issues short-lived, run-scoped credential leases, revokes them, and checks whether a login exists without reading it.',
+  CredentialHosts: 'Binds a credential to the destination of the connection a second person approved, and manages logins by name (vault pointers, never values).',
+  DataModel: 'The DbUp migration scripts for every schema, applied in number order, plus the migration tool.',
+  EmailIntake: 'Reads a mailbox and turns each message and its attachments into a queue item or a run (AP invoices arrive by e-mail).',
+  IdentityAccess: 'Personas and permissions: the database is the only authorization authority. Answers "can this user do this, in this tenant".',
+  LlmGateway: 'The single choke point for model calls: provider routing, per-project keys, rate limits, redaction, prompt caching, cost and usage accounting, telemetry.',
+  MultiTenancy: 'Shared tenant resolution and data isolation used by every service.',
+  Observability: 'OpenTelemetry traces and metrics behind one seam (ILlmSpanEmitter and friends), with GenAI conventions and no secrets in attributes.',
+  PlatformApi: 'The one API host (port 5000): composes the Gateway, Workflow Registry and Approvals, plus the trigger scheduler and SLA escalations under SQL leases.',
+  ProjectsService: 'Projects (the grouping context for workflows, queues and assets), membership, and IProjectAccessPolicy, the one membership check.',
+  QueueConsumer: 'Makes queue items run: a Queue trigger claims items, starts one run per item and completes or fails the item from the run outcome.',
+  QueuesService: 'Transactional work-item queues: add, claim, complete, fail and re-queue, with reasons and history.',
+  RelationalEngine: 'Read-only database access (SQL Server, PostgreSQL, Oracle): parameterised approved queries, schema discovery, limits and audit.',
+  Secrets: 'IPlatformSecretProvider: every platform secret from the one configured vault (HashiCorp, Azure Key Vault, Conjur; Development only in dev).',
+  ServiceAuth: 'Service principals: RS256/ES256 service tokens that the Runner signs and the Platform API and Broker verify, with svc.* permission sets.',
+  Skeleton: 'The Tier 0 walking skeleton: the first thin slice through every seam. Kept as a reference, not used in production.',
+  WebApiGateway: 'The authenticated HTTP surface for the Console: authentication, permission and tenant checks, then delegation to each component.',
+  WorkflowRegistry: 'Versioned workflow graphs, promotion between environments with review, triggers and schedules.',
+};
+
 /**
- * Describes every src/<Component> folder: its projects (layers), source size, test project and the hosts that run it.
+ * Describes every src/<Component> folder: its purpose, projects (layers), source size, test project and the hosts that run it.
  * @param {Array<object>} hosts Hosts with their component lists.
  * @returns {Array<object>} One entry per component.
  */
@@ -101,6 +135,7 @@ function components(hosts) {
     const testDir = path.join(ROOT, 'tests', `AgentPlatform.${d.name}.Tests`);
     return {
       name: d.name,
+      purpose: COMPONENT_PURPOSE[d.name] || '',
       projects,
       sourceFiles: projects.reduce((a, p) => a + p.files, 0),
       tests: fs.existsSync(testDir) ? { path: `tests/AgentPlatform.${d.name}.Tests`, files: countFiles(testDir, '.cs') } : null,

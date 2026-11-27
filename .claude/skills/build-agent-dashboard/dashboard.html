@@ -1942,8 +1942,8 @@
 <script type="application/json" id="dashboard-data">
 {
   "meta": {
-    "snapshotAt": "2026-11-27T07:13:43.399Z",
-    "rosterLastUpdated": "2026-11-26T20:09:16.561Z",
+    "snapshotAt": "2026-11-27T17:59:05.165Z",
+    "rosterLastUpdated": "2026-11-27T17:58:58.994Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
@@ -4567,6 +4567,46 @@
       "status": "Completed",
       "presence": "Offline",
       "startedAt": "2026-11-26T21:10:38.075Z"
+    },
+    {
+      "name": "Backend Architect (project connections b)",
+      "type": "architect",
+      "chunk": "build-project-connections",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-27T12:00:00.000Z"
+    },
+    {
+      "name": "Data Dev (project connections b)",
+      "type": "data-engineer-agent",
+      "chunk": "build-project-connections",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-27T12:00:00.000Z"
+    },
+    {
+      "name": "Backend Dev (project connections b)",
+      "type": "middleware-api-agent",
+      "chunk": "build-project-connections",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-27T12:00:00.000Z"
+    },
+    {
+      "name": "UI Dev (project connections b)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-project-connections",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-27T12:00:00.000Z"
+    },
+    {
+      "name": "Security Engineer (project connections b)",
+      "type": "security-agent",
+      "chunk": "build-project-connections",
+      "status": "Completed",
+      "presence": "Offline",
+      "startedAt": "2026-11-27T12:00:00.000Z"
     }
   ],
   "chunks": [
@@ -7501,9 +7541,9 @@
       "blocks": "",
       "precondition": null,
       "preStart": "Approved (2026-11-26, Backend Architect (project connections), part a; brief .claude/skills/build-project-connections/SKILL.md on feat/project-connections; Security Engineer design review SE-P01..P17 closed in the brief)",
-      "postCompletion": "Approved (merged 2026-11-27, f2cbe111; part a after owner-requested revision 3; migrations 0069-0071; part b Pre-Start Approved by Backend Architect (project connections b), conditional on owner decisions 1, 2 and 8, branch feat/project-connections-b at C:/wt/pconnb, not built)",
+      "postCompletion": "Approved (merged 2026-11-27, f2cbe111; part a after owner-requested revision 3; migrations 0069-0071; part b Post-Completion Approved 2026-11-27 after revision cycle 2 by Backend Architect (project connections b), branch feat/project-connections-b at C:/wt/pconnb head 88a5be2d, NOT MERGED, migrations 0072-0073 on OwnerTest only)",
       "revisionCycles": 3,
-      "notes": "**MERGED to master f2cbe111 2026-11-27 (owner approval).** **Part a Post-Completion: Approved after revision cycle 2 (2026-11-26), Backend Architect (project connections). Branch feat/project-connections (C:/wt/pconn), head 8f25314d, NOT MERGED; migrations 0069_Connectors_ProjectConnectionLinks and 0070_Connectors_CarryOverProjectConnectionLinks applied to OwnerTest only (renumber at merge if master moves past 0068).** Security Engineer (project connections): design review Needs Revision (SE-P01..P07 blocking, SE-P16/P17 on re-review), all folded into brief D9 before code; acceptance Approved with non-blocking SE-A01..A06; revision 1 closed SE-A01..A05 (SE-A06 residual R-P5); revision 2 closed SE-A07 (usage route least privilege, introduced in revision 1) and SE-A08; Approved. QA Engineer (project connections): Approved, non-blocking QA-P01..P05 closed in revision 1, QA-P06 (replay test with link refusal) open as follow-up. Architect also fixed in revision 1: Change data preselection, asset view by assetId, Console in status docs. Builders ran focused suites only; coordinator must run full suites at merge, full AgentRunner mandatory. Console full vitest: 249/250 files, one worker crash (exit 3221226505, low memory) in ModelsPage.test.tsx which passes alone 12/12. Owner decisions open: Test this link; carried-over links (0070 creates links and login assets on Dev at merge); workflows outside a project; username not shown; connection approvers see every project's links. Owner 2026-11-26: mockup approved (https://claude.ai/artifact/JHDyUsTXa2a3TdrwSv8jVT). Part a: screens 1-6 and 9. Branch feat/project-connections (C:/wt/pconn), from master 2a1546aa.",
+      "notes": "**Part b (2026-11-27): Approved after revision cycle 2, NOT MERGED, head 88a5be2d; migrations 0072_Connectors_RelationalQueryTests, 0073_Connectors_RelationalTestTargetHash. Owner decisions: defaults for all ten, except decision 8 changed by the owner: read-only only, no DML/DDL, approval refused (WRITABLE_LOGIN_NOT_ALLOWED) for a login that can write or is unchecked, no tick. Security Engineer (project connections b): acceptance 1 blocking, cycle 1 re-review 1 more, both fixed (cycle 2 reviewed by the Architect). QA skipped. Residuals: link logins not write-checked (owner question), write-rights evidence has no age limit, lease does not return the issued login, R-P1 open for HTTP, R-P12 unchanged. Coordinator runs full suites at merge; full AgentRunner mandatory.** **MERGED to master f2cbe111 2026-11-27 (owner approval).** **Part a Post-Completion: Approved after revision cycle 2 (2026-11-26), Backend Architect (project connections). Branch feat/project-connections (C:/wt/pconn), head 8f25314d, NOT MERGED; migrations 0069_Connectors_ProjectConnectionLinks and 0070_Connectors_CarryOverProjectConnectionLinks applied to OwnerTest only (renumber at merge if master moves past 0068).** Security Engineer (project connections): design review Needs Revision (SE-P01..P07 blocking, SE-P16/P17 on re-review), all folded into brief D9 before code; acceptance Approved with non-blocking SE-A01..A06; revision 1 closed SE-A01..A05 (SE-A06 residual R-P5); revision 2 closed SE-A07 (usage route least privilege, introduced in revision 1) and SE-A08; Approved. QA Engineer (project connections): Approved, non-blocking QA-P01..P05 closed in revision 1, QA-P06 (replay test with link refusal) open as follow-up. Architect also fixed in revision 1: Change data preselection, asset view by assetId, Console in status docs. Builders ran focused suites only; coordinator must run full suites at merge, full AgentRunner mandatory. Console full vitest: 249/250 files, one worker crash (exit 3221226505, low memory) in ModelsPage.test.tsx which passes alone 12/12. Owner decisions open: Test this link; carried-over links (0070 creates links and login assets on Dev at merge); workflows outside a project; username not shown; connection approvers see every project's links. Owner 2026-11-26: mockup approved (https://claude.ai/artifact/JHDyUsTXa2a3TdrwSv8jVT). Part a: screens 1-6 and 9. Branch feat/project-connections (C:/wt/pconn), from master 2a1546aa.",
       "assignedAgent": null,
       "deliverables": [],
       "definitionOfDone": [
