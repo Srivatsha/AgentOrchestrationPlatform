@@ -9,6 +9,8 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-27: Link login checks hardening (branch `feat/project-connections-b`, not merged): the link approval takes the connection lock first (R2), the Runner writes no evidence hash unless the delivered lease names the same link revision and scope (R3), residuals R1 and R4 to R7 recorded in the threat notes; the link tests share the schema-mutating test collection.
+
 ## 2026-11-27: Project connections part B, owner-requested revision: project link logins meet the read-only rule (not yet merged: branch `feat/project-connections-b`; migration `0074`)
 - **Owner request.** A project link's login must be read-only, like the connection's own login (this answers the owner question left open in revision cycle 2).
 - **Slice L1 (migration 0074).** Job kind `LinkLoginCheck` on the relational job table with a tenant-matched `LinkRevisionId`, insert guards (link of the same connection, a revision with a pair), one open job per connection, evidence index.

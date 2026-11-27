@@ -23,6 +23,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ConnectorFrameworkSupp
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Approval of queries: the read-only login rule, the key rule at approval, the audit counts and the approver's diff.</summary>
+[Collection(SchemaMutatingCollection.Name)]
 public sealed class ConnectionApprovalQueryTests
 {
     private const string Code = "WRITABLE_LOGIN_NOT_ALLOWED";

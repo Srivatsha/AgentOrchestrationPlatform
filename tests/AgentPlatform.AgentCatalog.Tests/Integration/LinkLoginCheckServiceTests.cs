@@ -26,6 +26,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ProjectConnectionLinkS
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Link login check request, read, evidence view and approval rule over real SQL.</summary>
+[Collection(SchemaMutatingCollection.Name)]
 public sealed class LinkLoginCheckServiceTests
 {
     private const string BlockedMessage = "This project's login can change data. Ask your DBA for a read-only login, then check the login again.";

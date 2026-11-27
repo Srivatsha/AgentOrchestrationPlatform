@@ -408,9 +408,11 @@ WHERE r.TenantId = @T";
         InTransactionAsync<int>(
             async (connection, transaction) =>
             {
+                // R2: the connection row first (the order connection approval and InsertLoginCheckAsync use), then the revision and the link.
+                await LockConnectionOfRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
                 var linkId = await LockRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
                 var link = await ReadLockedLinkAsync(connection, transaction, tenantId, linkId, cancellationToken).ConfigureAwait(false) ?? throw LinkChanged();
-                var detail = await ReadDetailAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
+                var detail =await ReadDetailAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
                 if (detail.Revision.Status != ProjectLinkRules.StatusPending)
                 {
                     throw AlreadyDecided();
@@ -825,6 +827,36 @@ WHERE r.TenantId = @T";
                     "INSERT INTO connectors.ProjectConnectionLinkOperations (RevisionId, TenantId, OperationKey) VALUES (@R, @T, @K);",
                     cancellationToken, ("@R", revisionId), ("@T", tenantId), ("@K", key)).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>Locks the connection row of a link revision (UPDLOCK, HOLDLOCK) so the approval reads the destination and evidence under the same lock order as the login check insert.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The transaction.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="revisionId">The link revision.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <remarks>Steps: 1. Find the connection id of the revision's link with a plain read (none: nothing to lock, the later steps give the 404). 2. Lock that Connections row. Every other path locks the connection before any link row, so no inversion.</remarks>
+    private static async Task LockConnectionOfRevisionAsync(SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
+    {
+        object? connectionId;
+        await using (var find = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT l.ConnectionId FROM connectors.ProjectConnectionLinkRevisions r
+              INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = r.LinkId AND l.TenantId = r.TenantId
+              WHERE r.RevisionId = @R AND r.TenantId = @T;",
+            ("@R", revisionId), ("@T", tenantId)))
+        {
+            connectionId = await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (connectionId is Guid id)
+        {
+            await using var lockCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT ConnectionId FROM connectors.Connections WITH (UPDLOCK, HOLDLOCK) WHERE ConnectionId = @C AND TenantId = @T;",
+                ("@C", id), ("@T", tenantId));
+            await lockCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

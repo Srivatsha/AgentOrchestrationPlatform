@@ -5,6 +5,7 @@
 //   * The login pair is the link revision's, read by the Runner from the platform database (ILinkLoginCheckTargetReader); the destination is the Active revision's own details. The Broker leases
 //     the same pair for the same destination only (purpose LinkLoginCheck); the Runner decides the destination binding again itself (BrokerDatabaseLoginSource) and opens through the platform-identity
 //     guard, the DB_NAME check and the bound-server check (SqlServerCallSession).
+//   * R3: a SQL login must also report (BrokerDatabaseLoginSource) the same link revision id and scope as the pinned link, or no hash is written.
 //   * Evidence: the stored TestedTargetSha256 is WriteRightsTarget.Hash(link pair, Active server, port, database it connected to), written ONLY when the link target and the login target read
 //     before the resolve are identical to the ones read after the check, agree with the details the connection used, and the connection was opened (SE-B11 pinning, as for a Connection Test).
 //   * A probe that did not answer after the connection opened is LOGIN_RIGHTS_UNKNOWN (the login never looks read-only by default). A connection that did not open is a failure code and no hash.
@@ -129,6 +130,12 @@ public sealed class RelationalLinkLoginCheckService : IRelationalLinkLoginCheckS
             var secondLink = await _links.FindAsync(target.TenantId, target.ConnectionId, target.RevisionId, target.JobId, cancellationToken).ConfigureAwait(false);
             var secondLogin = await _targets.FindAsync(target.TenantId, target.ConnectionId, target.RevisionId, cancellationToken).ConfigureAwait(false);
             testedTarget = PinTarget(firstLink, firstLogin, secondLink, secondLogin, resolved.Details!);
+
+            // R3: the login the source delivered must be the one the Broker issued for THIS link revision and pair; a SQL login that reports another scope or revision (or none) is never evidence.
+            if (testedTarget is not null && !DeliveredLeaseMatches(login, target, firstLink))
+            {
+                testedTarget = null;
+            }
         }
 
         return await FinishAsync(target, firstLink, code, realCode, warnings, testedTarget, watch, cancellationToken).ConfigureAwait(false);
@@ -139,6 +146,17 @@ public sealed class RelationalLinkLoginCheckService : IRelationalLinkLoginCheckS
     /// <returns>True for a failure of the permission query itself (query failed, permission denied, object not found, conversion failed).</returns>
     private static bool SessionOpenedBeforeFailure(string? code) =>
         code is RelationalErrorCodes.DbQueryFailed or RelationalErrorCodes.DbPermissionDenied or RelationalErrorCodes.DbObjectNotFound or RelationalErrorCodes.DbConversionFailed;
+
+    /// <summary>Gets whether the login the source delivered is the one issued for this link revision and pair.</summary>
+    /// <param name="login">The delivered login.</param>
+    /// <param name="target">The job's ids (its link revision id).</param>
+    /// <param name="link">The pinned link target (revision id and scope name).</param>
+    /// <returns>True for an integrated-security login (Development only; no lease exists to bind) or a SQL login whose reported scope and link revision equal the pinned ones.</returns>
+    /// <remarks>Steps: integrated security has no lease and is accepted; a SQL login must report the same link revision id as the job and the pinned link, and the same scope name (ordinal) as the pinned pair; a missing report is a mismatch.</remarks>
+    private static bool DeliveredLeaseMatches(DatabaseLogin login, RelationalJobTarget target, LinkLoginCheckTarget link) =>
+        login.Kind == DatabaseLoginKind.IntegratedSecurity
+        || (login.DeliveredLinkRevisionId is { } delivered && delivered == target.LinkRevisionId && delivered == link.LinkRevisionId
+            && login.DeliveredScopeIs(link.ScopeName));
 
     /// <summary>Computes the evidence hash when both pins agree with each other and with the details the connection used.</summary>
     /// <param name="firstLink">The link target read before the resolve.</param>

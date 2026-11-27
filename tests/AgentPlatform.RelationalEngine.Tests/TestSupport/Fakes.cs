@@ -109,11 +109,14 @@ public sealed class RecordingLoginSource : IDatabaseLoginSource
     /// <summary>The refusal code to return, or null to return an integrated login.</summary>
     public string? RefuseWith { get; set; }
 
+    /// <summary>When set, builds the login to deliver instead of the integrated one (a test of the delivered lease binding).</summary>
+    public Func<DatabaseLogin>? LoginFactory { get; set; }
+
     /// <inheritdoc/>
     public Task<DatabaseLoginResult> ResolveAsync(DatabaseLoginRequest request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
-        return Task.FromResult(RefuseWith is null ? DatabaseLoginResult.Ok(DatabaseLogin.IntegratedSecurity()) : DatabaseLoginResult.Refused(RefuseWith));
+        return Task.FromResult(RefuseWith is null ? DatabaseLoginResult.Ok(LoginFactory?.Invoke() ?? DatabaseLogin.IntegratedSecurity()) : DatabaseLoginResult.Refused(RefuseWith));
     }
 }
 

@@ -24,6 +24,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ProjectLinkTestSupport
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Service and store tests of project connection links over real SQL.</summary>
+[Collection(SchemaMutatingCollection.Name)]
 public sealed class ProjectConnectionLinkServiceTests
 {
     private const string Publish = "connectors.publish";

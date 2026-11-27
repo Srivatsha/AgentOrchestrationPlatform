@@ -158,6 +158,28 @@ public sealed class LinkLoginCheckServiceTests
         }
     }
 
+    /// <summary>R3: a SQL login whose delivered lease names the pinned link revision and scope gives a hash; another scope, another link revision or no report gives NULL (the check result is unchanged).</summary>
+    [Fact]
+    public async Task Check_HashIsNull_UnlessTheDeliveredLeaseNamesTheSameLinkRevisionAndScope()
+    {
+        var matching = Build();
+        matching.Rig.Logins.LoginFactory = () => DatabaseLogin.SqlPassword("u", "p", "v1", null, null, LinkScope, matching.LinkRevisionId);
+        var otherScope = Build();
+        otherScope.Rig.Logins.LoginFactory = () => DatabaseLogin.SqlPassword("u", "p", "v1", null, null, "db-read", otherScope.LinkRevisionId);
+        var otherRevision = Build();
+        otherRevision.Rig.Logins.LoginFactory = () => DatabaseLogin.SqlPassword("u", "p", "v1", null, null, LinkScope, Guid.NewGuid());
+        var noReport = Build();
+        noReport.Rig.Logins.LoginFactory = () => DatabaseLogin.SqlPassword("u", "p", "v1");
+
+        Assert.NotNull((await matching.Service.CheckAsync(matching.Job, default)).TestedTargetSha256);
+        foreach (var scenario in new[] { otherScope, otherRevision, noReport })
+        {
+            var result = await scenario.Service.CheckAsync(scenario.Job, default);
+            Assert.True(result.IsOk);
+            Assert.Null(result.TestedTargetSha256);
+        }
+    }
+
     /// <summary>A probe that did not answer after the connection opened is LOGIN_RIGHTS_UNKNOWN (never "no warnings"); the hash is still set (the connection is good), and the audit does not claim cannot-write.</summary>
     [Fact]
     public async Task Check_ProbeFailure_IsLoginRightsUnknown()

@@ -265,7 +265,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
 
         var version = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(leaseId.ToString("D"))))[..16].ToLowerInvariant();
         var tenantForRevoke = request.TenantId;
-        var login = DatabaseLogin.SqlPassword(user, password.AsSpan(), version, DatabaseServerKey.For(approvedServer, approvedPort.Value), () => RevokeOnDispose(tenantForRevoke, leaseId, probeLease));
+        var login = DatabaseLogin.SqlPassword(user, password.AsSpan(), version, DatabaseServerKey.For(approvedServer, approvedPort.Value), () => RevokeOnDispose(tenantForRevoke, leaseId, probeLease), issuedScopeName, linkRevisionId);
         fields.Clear();
 
         try
