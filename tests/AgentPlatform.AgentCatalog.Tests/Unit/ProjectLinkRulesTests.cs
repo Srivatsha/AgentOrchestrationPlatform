@@ -6,6 +6,7 @@
 
 using AgentPlatform.AgentCatalog.Application.ProjectLinks;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.CredentialHosts.Domain;
 using Xunit;
 
 namespace AgentPlatform.AgentCatalog.Tests.Unit;
@@ -87,7 +88,7 @@ public sealed class ProjectLinkRulesTests
     {
         Guid? Project(int code) => code switch { 1 => P1, 2 => P2, _ => null };
         // linkProject 0 means "no project"; registeredProject/assetProject 0 mean "none".
-        Assert.Equal(expected, ProjectLinkRules.IsPairAllowed(own, registered, Project(registeredProject), Project(linkProject), Project(assetProject)));
+        Assert.Equal(expected, LinkPairProvenanceRule.IsAllowed(own, registered, Project(registeredProject), Project(linkProject), Project(assetProject)));
     }
 
     /// <summary>The operation reader: keys and display names from a manifest, the kind label of each operation, and tolerance of anything that is not an operations manifest.</summary>

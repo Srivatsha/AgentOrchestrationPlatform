@@ -1013,6 +1013,105 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(404, (await RefusedAsync(r.Maker.RequestAsync(empty, CancellationToken.None))).Status);
     }
 
+    // ------------------------------------------------------------------ revision cycle 1
+
+    /// <summary>Replaces a connection's login on its own revisions: the Active revision becomes Superseded and a new revision with the new pair becomes Active; optionally a third revision with another pair is Discarded.</summary>
+    private static async Task ReplaceConnectionLoginAsync(Rig r, Conn conn, string newScope, string? discardedScope = null)
+    {
+        await ExecAsync("UPDATE connectors.ConnectionRevisions SET Status = N'Superseded' WHERE ConnectionId = @C AND Status = N'Active';", ("@C", conn.Id));
+        var next = Guid.NewGuid();
+        await ExecAsync(
+            "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 2, N'Draft', N'https://api.example.test/v1', N'HttpApi', @CS, @A);",
+            ("@R", next), ("@C", conn.Id), ("@T", r.W.TenantId), ("@CS", newScope), ("@A", r.W.Maker));
+        await ActivateRevisionAsync(next, r.W.Checker);
+        await SetActivePointerAsync(conn.Id);
+        if (discardedScope is not null)
+        {
+            var draft = Guid.NewGuid();
+            await ExecAsync(
+                "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 3, N'Draft', N'https://api.example.test/v1', N'HttpApi', @CS, @A);",
+                ("@R", draft), ("@C", conn.Id), ("@T", r.W.TenantId), ("@CS", discardedScope), ("@A", r.W.Maker));
+            await ExecAsync("UPDATE connectors.ConnectionRevisions SET Status = N'Discarded' WHERE RevisionId = @R;", ("@R", draft));
+        }
+    }
+
+    /// <summary>SE-A03: a pair equal to a Superseded or Discarded revision pair of the connection (a login it replaced) that differs from the Active pair is refused at request (400 LOGIN_REPLACED_ON_CONNECTION), at change, at approval (a forged Pending row is LINK_CHANGED) and is not offered in the choices; the Active pair still works.</summary>
+    [Fact]
+    public async Task ReplacedConnectionLogin_IsRefusedAtRequestChangeAndApproval_AndNotOffered()
+    {
+        var r = await Rig.NewAsync();
+        var conn = await r.ConnectionAsync();
+        var oldScope = conn.Scope;
+        var activeScope = "new" + Guid.NewGuid().ToString("N")[..8];
+        var discardedScope = "disc" + Guid.NewGuid().ToString("N")[..8];
+        await ReplaceConnectionLoginAsync(r, conn, activeScope, discardedScope);
+        var oldAsset = await r.AssetAsync("HttpApi", oldScope);
+        var discardedAsset = await r.AssetAsync("HttpApi", discardedScope);
+        var activeAsset = await r.AssetAsync("HttpApi", activeScope);
+        var replaced = ("LOGIN_REPLACED_ON_CONNECTION", 400);
+
+        Assert.Equal(replaced, Of(await RefusedAsync(r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, oldAsset, "all", null), CancellationToken.None))));
+        Assert.Equal(replaced, Of(await RefusedAsync(r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, discardedAsset, "all", null), CancellationToken.None))));
+        var offered = (await r.Maker.GetChoicesAsync(conn.Id, r.W.ProjectA, CancellationToken.None)).Logins.Select(l => l.AssetId).ToList();
+        Assert.DoesNotContain(oldAsset, offered);
+        Assert.DoesNotContain(discardedAsset, offered);
+        Assert.Contains(activeAsset, offered);
+
+        var link = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, activeAsset);
+        var change = await RefusedAsync(r.Maker.ChangeAsync(link.LinkId, new ChangeLinkCommand(oldAsset, "all", null), CancellationToken.None));
+        Assert.Equal(replaced, Of(change));
+
+        // A Pending revision forged straight into SQL with the replaced pair is refused by the approval re-check.
+        var forgedLink = await NewLinkAsync(r.W, conn.Id, r.W.ProjectB);
+        var forged = await NewPendingRevisionAsync(r.W, forgedLink, 1, oldAsset, "HttpApi", oldScope);
+        Assert.Equal(("LINK_CHANGED", 409), Of(await RefusedAsync(r.Checker.ApproveAsync(forged, null, CancellationToken.None))));
+        Assert.Equal("Pending", await StatusOfAsync(forged));
+
+        // The text of the refusal names no pair, asset or login.
+        Assert.DoesNotContain(oldScope, change.Message);
+    }
+
+    /// <summary>SE-A04 and contract gap 1: link rows (connection side and project side) carry operations and approvedRevisionId; a hidden row (a project the caller cannot reach) carries NO pending revision id, no operations and no approved revision id.</summary>
+    [Fact]
+    public async Task Rows_CarryOperationsAndApprovedRevisionId_AndAHiddenRowRevealsNone()
+    {
+        var r = await Rig.NewAsync();
+        var conn = await r.ConnectionAsync();
+        var asset = await r.AssetAsync("HttpApi", conn.Scope);
+        var assetB = await r.AssetAsync("HttpApi", "b" + conn.Scope);
+        var a = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset, "selected", "op_b", "op_a");
+        var b = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectB, assetB, "selected", "op_a");
+        var pendingB = await r.Maker.ChangeAsync(b.LinkId, new ChangeLinkCommand(assetB, "selected", new[] { "op_b" }), CancellationToken.None);
+        r.Access.Member(r.Stranger, r.W.ProjectA);
+
+        var publish = await r.As(r.W.Checker, Publish).ListForConnectionAsync(conn.Id, CancellationToken.None);
+        var rowA = publish.Single(x => x.LinkId == a.LinkId);
+        var rowB = publish.Single(x => x.LinkId == b.LinkId);
+        Assert.Equal(new[] { "op_a", "op_b" }, rowA.Operations.ToArray());
+        Assert.Equal(a.RevisionId, rowA.ApprovedRevisionId);
+        Assert.Equal(new[] { "op_a" }, rowB.Operations.ToArray());
+        Assert.Equal((b.RevisionId, pendingB.RevisionId), (rowB.ApprovedRevisionId, rowB.PendingRevisionId));
+
+        var hiddenRows = await r.As(r.Stranger, Manage).ListForConnectionAsync(conn.Id, CancellationToken.None);
+        var hidden = hiddenRows.Single(x => x.LinkId == b.LinkId);
+        Assert.Null(hidden.PendingRevisionId);
+        Assert.Empty(hidden.Operations);
+        Assert.Null(hidden.ApprovedRevisionId);
+        Assert.Equal(new[] { "op_a", "op_b" }, hiddenRows.Single(x => x.LinkId == a.LinkId).Operations.ToArray());
+
+        var side = await r.Maker.ListForProjectAsync(r.W.ProjectB, CancellationToken.None);
+        var sideRow = side.Single();
+        Assert.Equal(new[] { "op_a" }, sideRow.Operations.ToArray());
+        Assert.Equal((b.RevisionId, pendingB.RevisionId), (sideRow.ApprovedRevisionId, sideRow.PendingRevisionId));
+
+        // An All link has no keys.
+        var conn2 = await r.ConnectionAsync();
+        var allLink = await r.ApprovedLinkAsync(conn2.Id, r.W.ProjectA, await r.AssetAsync("HttpApi", conn2.Scope));
+        var allRow = (await r.Maker.ListForConnectionAsync(conn2.Id, CancellationToken.None)).Single();
+        Assert.Empty(allRow.Operations);
+        Assert.Equal(allLink.RevisionId, allRow.ApprovedRevisionId);
+    }
+
     private sealed class FakeClock : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UtcNow;

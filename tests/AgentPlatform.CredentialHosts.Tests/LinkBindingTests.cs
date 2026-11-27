@@ -1,8 +1,8 @@
 // File: LinkBindingTests.cs
 // [DB] build-project-connections D9 SE-P02 and SE-P05 through the REAL SqlRevisionBindingReader and CredentialHostPolicy on the test database named by AGENTPLATFORM_TEST_DATABASE (migrations 0069
 // and 0070 applied), with rows written by raw SQL through the real constraints and triggers:
-//   * SE-P02: IsScopeReferencedAsync is true for a pair named only by a Pending or Approved revision of a LIVE link (so a connection-less lease for it is HostBindingRequired); false for a removed
-//     link's pair, a Rejected or Superseded revision's pair, another tenant's link and a pair nothing names;
+//   * SE-P02: IsScopeReferencedAsync is true for a pair named only by a Pending, Approved or Superseded revision of any link, removed included (SE-A02; so a connection-less lease for it is HostBindingRequired); false for a Rejected
+//     revision's pair, another tenant's link and a pair nothing names;
 //   * SE-P05: an Approved link revision makes its pair "ever approved" and adds the Active-revision destination of the link's connection to the Approved set, so a submitted Draft with the
 //     link-only pair at ANOTHER host is ScopeBoundElsewhere for Test, Discover and run, while the link connection's own destination is still delivered; a Pending link binds nothing.
 // CredentialHostRules.Decide is unchanged: only the reader that feeds it is proved here.
@@ -69,7 +69,7 @@ public sealed class LinkBindingTests
         return link;
     }
 
-    /// <summary>SE-P02: a Pending or Approved revision of a live link makes its pair referenced; nothing else does.</summary>
+    /// <summary>SE-P02, SE-A02: a Pending, Approved or Superseded revision of any link (removed included) makes its pair referenced; a Rejected one or an unnamed pair does not.</summary>
     [Fact]
     public async Task IsScopeReferenced_CountsPendingAndApprovedLinkRevisionsOfLiveLinks()
     {
@@ -91,9 +91,9 @@ public sealed class LinkBindingTests
         Assert.True(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", pending, CancellationToken.None));
         Assert.True(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", approved, CancellationToken.None));
         Assert.True(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", approved.ToUpperInvariant(), CancellationToken.None));
-        Assert.False(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", removed, CancellationToken.None));
+        Assert.True(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", removed, CancellationToken.None)); // SE-A02: a removed link's pair stays referenced
         Assert.False(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", rejected, CancellationToken.None));
-        Assert.False(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", superseded, CancellationToken.None));
+        Assert.True(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", superseded, CancellationToken.None)); // SE-A02
         Assert.False(await reader.IsScopeReferencedAsync(t.TenantId, "HttpApi", unnamed, CancellationToken.None));
 
         var other = await NewTenantAsync2();
@@ -139,19 +139,40 @@ public sealed class LinkBindingTests
         Assert.NotEqual(Guid.Empty, own);
     }
 
-    /// <summary>SE-P05: a removed link no longer binds; another tenant's link never binds.</summary>
-    [Fact]
-    public async Task RemovedOrForeignLink_BindsNothing()
+    /// <summary>SE-A02: the pair of a REMOVED link, and of a SUPERSEDED link revision, stays bound: a manage holder's submitted Draft at another host is refused for Test, Discover and run (never delivered).</summary>
+    [Theory]
+    [InlineData(true, "Approved")]
+    [InlineData(false, "Superseded")]
+    public async Task RemovedOrSupersededLinkPair_StaysBound_DraftElsewhereIsRefused(bool removed, string status)
     {
         var t = await NewTenantAsync2();
         var (connection, _, _) = await ActiveHttpAsync(t, "https://own.example.test/");
         var pair = await NewScopeAsync();
-        await LinkAsync(t, connection, pair, removed: true);
+        await LinkAsync(t, connection, pair, status, removed);
         var other = await NewConnectionAsync(t);
         var draft = await NewDraftAsync(t, other, 1, "https://elsewhere.example.test/", "HttpApi", pair);
         await SubmitAsync(t, other, draft);
 
-        Assert.True((await AskAsync(t, draft, pair, Host("elsewhere.example.test"), CredentialHostPurpose.RunCall, CredentialRevisionState.Draft)).MayDeliver);
+        foreach (var purpose in new[] { CredentialHostPurpose.ConnectionTest, CredentialHostPurpose.Introspection, CredentialHostPurpose.RunCall })
+        {
+            var refused = await AskAsync(t, draft, pair, Host("elsewhere.example.test"), purpose, CredentialRevisionState.Draft);
+            Assert.False(refused.MayDeliver);
+            Assert.Equal(CredentialHostRefusal.ScopeBoundElsewhere, refused.Refusal);
+        }
+
+        // A connection-less lease for the pair is HostBindingRequired (it is referenced).
+        Assert.True(await Reader().IsScopeReferencedAsync(t.TenantId, "HttpApi", pair, CancellationToken.None));
+    }
+
+    /// <summary>SE-P05: another tenant's link never binds.</summary>
+    [Fact]
+    public async Task ForeignLink_BindsNothing()
+    {
+        var t = await NewTenantAsync2();
+        var pair = await NewScopeAsync();
+        var other = await NewConnectionAsync(t);
+        var draft = await NewDraftAsync(t, other, 1, "https://elsewhere.example.test/", "HttpApi", pair);
+        await SubmitAsync(t, other, draft);
 
         var foreign = await NewTenantAsync2();
         var (foreignConnection, _, _) = await ActiveHttpAsync(foreign, "https://foreign.example.test/");

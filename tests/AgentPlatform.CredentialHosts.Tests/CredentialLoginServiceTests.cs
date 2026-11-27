@@ -734,22 +734,55 @@ public sealed class CredentialLoginServiceTests
         AssertNoSecretAnywhere(rig, view.ToString()!);
     }
 
-    /// <summary>A6 usage: the same 404 for every miss (a manage holder), and the same 403 for a caller who is neither a manager nor the project admin.</summary>
+    /// <summary>Revision cycle 1 (contract gap 2): the usage is open to whoever can SEE the asset (a project member without connectors.manage, a shared asset's reader); every miss is the same 404 (missing, a project the caller cannot reach).</summary>
     [Fact]
-    public async Task Usage_FollowsTheReplaceRoutesMissRules()
+    public async Task Usage_IsOpenToWhoeverCanSeeTheAsset_AndMissesAreTheSame404()
     {
         var rig = RigWithProjectLogin(out var assetId);
         var missing = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, Guid.NewGuid(), canManage: true, CancellationToken.None));
         Assert.Equal(("NOT_FOUND", 404), (missing.Code, missing.Status));
 
-        rig.Scopes.Registered.Clear();
-        var unregistered = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: true, CancellationToken.None));
-        Assert.Equal(404, unregistered.Status);
-
-        rig.Scopes.Registered.Add(("Relational", "finance-erp"));
+        // A project member who is neither a manager nor a project admin sees the usage.
         rig.Access.Administered.Clear();
-        var forbidden = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: false, CancellationToken.None));
-        Assert.Equal(("FORBIDDEN", 403), (forbidden.Code, forbidden.Status));
+        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: false, CancellationToken.None);
+        Assert.Equal("Finance login", view.Name);
+
+        // A project the caller cannot reach: the same 404 as a missing asset, even for a manage holder.
+        rig.Access.Allowed.Clear();
+        var hidden = await RefusedAsync(rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: true, CancellationToken.None));
+        Assert.Equal(("NOT_FOUND", 404), (hidden.Code, hidden.Status));
+
+        // A shared asset (even one whose pair this tenant has not registered) is visible to any reader.
+        var shared = Guid.NewGuid();
+        rig.Assets.Rows.Add(new CredentialAssetRow(shared, "Shared login", null, "Relational", "shared-erp", 0, 0));
+        var sharedView = await rig.Service.GetUsageAsync(Tenant, User, shared, canManage: false, CancellationToken.None);
+        Assert.Equal("shared", sharedView.Scope);
+    }
+
+    /// <summary>Revision cycle 1 (SE-P08): a link of a project the caller cannot reach shows the project name "Another project" (one row per connection once masked); a reachable project and a connection's own row keep theirs; no project id leaves the service.</summary>
+    [Fact]
+    public async Task Usage_MasksTheProjectNameOfALinkTheCallerCannotReach()
+    {
+        var rig = RigWithProjectLogin(out var assetId, tenantLevel: true);
+        var connection = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var another = Guid.NewGuid();
+        rig.Access.Allowed.Add(Project);
+        rig.Usage.Result = new LoginUsage(
+            null, null,
+            new[]
+            {
+                new LoginUsageRow(connection, "Erp DB", "sql-server", "Finance", "Approved", "link", Project),
+                new LoginUsageRow(connection, "Erp DB", "sql-server", "Secret Project A", "Approved", "link", other),
+                new LoginUsageRow(connection, "Erp DB", "sql-server", "Secret Project B", "Approved", "link", another),
+                new LoginUsageRow(connection, "Erp DB", "sql-server", null, "Approved", "connection"),
+            });
+
+        var view = await rig.Service.GetUsageAsync(Tenant, User, assetId, canManage: false, CancellationToken.None);
+
+        Assert.Equal(new[] { "Finance", CredentialLoginService.AnotherProject, null }, view.Connections.Select(c => c.ProjectName).ToArray());
+        Assert.All(view.Connections, c => Assert.Null(c.ProjectId));
+        Assert.DoesNotContain("Secret Project", string.Join(" ", view.Connections.Select(c => c.ProjectName)));
     }
 
     private sealed class FakeUsage : ICredentialLoginUsageReader

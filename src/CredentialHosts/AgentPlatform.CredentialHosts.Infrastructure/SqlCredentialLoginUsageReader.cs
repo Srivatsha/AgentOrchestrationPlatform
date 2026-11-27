@@ -70,7 +70,7 @@ public sealed class SqlCredentialLoginUsageReader : ICredentialLoginUsageReader
 
         await using (var command = Command(
             connection,
-            @"SELECT DISTINCT c.ConnectionId, c.Name, d.EngineType, d.Provider, p.Name, CASE WHEN lr.Status = N'Approved' THEN N'Approved' ELSE N'WaitingForApproval' END
+            @"SELECT DISTINCT c.ConnectionId, c.Name, d.EngineType, d.Provider, p.Name, CASE WHEN lr.Status = N'Approved' THEN N'Approved' ELSE N'WaitingForApproval' END, l.ProjectId
               FROM connectors.ProjectConnectionLinkRevisions lr
               INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = lr.LinkId AND l.RemovedAt IS NULL
               INNER JOIN connectors.Connections c ON c.ConnectionId = l.ConnectionId AND c.TenantId = l.TenantId
@@ -83,7 +83,7 @@ public sealed class SqlCredentialLoginUsageReader : ICredentialLoginUsageReader
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                rows.Add(new LoginUsageRow(reader.GetGuid(0), reader.GetString(1), TypeKey(reader.GetString(2), reader.GetString(3)), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetString(5), "link"));
+                rows.Add(new LoginUsageRow(reader.GetGuid(0), reader.GetString(1), TypeKey(reader.GetString(2), reader.GetString(3)), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetString(5), "link", reader.IsDBNull(6) ? null : reader.GetGuid(6)));
             }
         }
 

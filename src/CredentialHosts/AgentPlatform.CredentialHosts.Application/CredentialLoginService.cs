@@ -33,6 +33,9 @@ namespace AgentPlatform.CredentialHosts.Application;
 /// <summary>Adds, replaces and lists saved logins.</summary>
 public sealed class CredentialLoginService
 {
+    /// <summary>The project name shown for a link of a project the caller cannot reach (SE-P08).</summary>
+    public const string AnotherProject = "Another project";
+
     private const string StoreMessage = "This platform's vault does not take logins from the Console yet. Ask your platform team to store the login for ";
 
     private readonly ICredentialLoginScopes _scopes;
@@ -391,41 +394,59 @@ public sealed class CredentialLoginService
         }
     }
 
-    /// <summary>Reads where a login is used, for the Credential asset view: by PAIR, never a value, with the same 404 and permission rules as the replace route.</summary>
+    /// <summary>Reads where a login is used, for the Credential asset view: by PAIR, never a value, for whoever can SEE the asset (revision cycle 1; see the remarks).</summary>
     /// <param name="tenantId">The caller's tenant (validated claims).</param>
     /// <param name="userId">The caller (validated claims).</param>
     /// <param name="assetId">The Credential asset.</param>
-    /// <param name="canManage">Whether the caller holds connectors.manage.</param>
+    /// <param name="canManage">Whether the caller holds connectors.manage (kept for the route's signature; visibility no longer depends on it).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The name, kind label, scope, when and by whom it was last changed, and the connections and links that use it.</returns>
-    /// <exception cref="CredentialLoginException">403 FORBIDDEN (no connectors.manage and not the project admin of the login's project) or 404 NOT_FOUND (every miss).</exception>
+    /// <exception cref="CredentialLoginException">404 NOT_FOUND (a missing asset, another tenant's, a project asset of a project the caller cannot reach: all the same).</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Find the asset: a Credential asset of the tenant of a login target type, project reachable, pair registered by THIS tenant (the replace route's rules); a miss is the same 404 for a manage holder.
-    /// 2. Without connectors.manage the caller must administer the project the login was added for; every other case is the same 403.
-    /// 3. Read the usage by pair (connections with an Active or Draft revision; live links with an Approved or Pending revision) and the last write marker; map the asset to its kind label and scope.
+    /// 1. Find the asset: a Credential asset of the tenant; a project asset needs project reach (project members and tenant Admins), a shared asset is visible to every user who can read assets (reads are open, as the list). Any miss is the same 404.
+    /// 2. Read the usage by pair (connections with an Active or Draft revision; live links with an Approved or Pending revision) and the last write marker; map the asset to its kind label and scope.
+    /// 3. SE-P08: a link of a project the caller cannot reach shows the project name "Another project" (one row per connection after the masking); a reachable project and a link with no project keep their name.
     /// </remarks>
     public async Task<LoginUsageView> GetUsageAsync(Guid tenantId, Guid userId, Guid assetId, bool canManage, CancellationToken cancellationToken)
     {
         var usageReader = _usage ?? throw new InvalidOperationException("The usage reader is not registered.");
         var asset = await _assets.FindAsync(tenantId, assetId, cancellationToken).ConfigureAwait(false);
         var found = asset is not null
-            && CredentialLoginRules.IsLoginTargetType(asset.TargetType)
-            && (asset.ProjectId is not { } project || await _access.CanAccessAsync(tenantId, userId, project, cancellationToken).ConfigureAwait(false))
-            && await _scopes.IsTenantRegisteredAsync(tenantId, asset.TargetType, asset.ScopeName, cancellationToken).ConfigureAwait(false);
-        if (!canManage && !await IsProjectLoginAdminAsync(tenantId, userId, found ? asset : null, cancellationToken).ConfigureAwait(false))
-        {
-            throw new CredentialLoginException("FORBIDDEN", 403, "You do not have permission to view this login.");
-        }
-
+            && (asset.ProjectId is not { } project || await _access.CanAccessAsync(tenantId, userId, project, cancellationToken).ConfigureAwait(false));
         if (!found)
         {
             throw NotFound();
         }
 
         var usage = await usageReader.ReadAsync(tenantId, asset!.TargetType, asset.ScopeName, cancellationToken).ConfigureAwait(false);
+        var reach = new Dictionary<Guid, bool>();
+        var rows = new List<LoginUsageRow>();
+        foreach (var row in usage.Rows)
+        {
+            var visible = row with { ProjectId = null };
+            if (row.Via == "link" && row.ProjectId is { } linkProject)
+            {
+                if (!reach.TryGetValue(linkProject, out var allowed))
+                {
+                    allowed = await _access.CanAccessAsync(tenantId, userId, linkProject, cancellationToken).ConfigureAwait(false);
+                    reach[linkProject] = allowed;
+                }
+
+                if (!allowed)
+                {
+                    visible = visible with { ProjectName = AnotherProject };
+                }
+            }
+
+            if (!rows.Contains(visible))
+            {
+                rows.Add(visible);
+            }
+        }
+
         return new LoginUsageView(
-            asset.Name, CredentialKindRule.KindLabel(asset.TargetType, asset.Kind), asset.ProjectId is null ? "shared" : "project", usage.LastChangedAt, usage.LastChangedByName, usage.Rows);
+            asset.Name, CredentialKindRule.KindLabel(asset.TargetType, asset.Kind), asset.ProjectId is null ? "shared" : "project", usage.LastChangedAt, usage.LastChangedByName, rows);
     }
 
     /// <summary>SE-P04: whether a caller without connectors.manage may replace or inspect this login: it was added for the asset's own project and the caller administers that project.</summary>

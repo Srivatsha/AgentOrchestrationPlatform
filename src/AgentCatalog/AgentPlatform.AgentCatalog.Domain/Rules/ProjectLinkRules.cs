@@ -2,7 +2,7 @@
 // The pure rules of project connection links (build-project-connections A3; brief D1, D2, D6, D9 SE-P01 and SE-P10). No I/O, no clock, no secret:
 //   * the closed vocabularies (data scope, status, change kind, origin) shared with the SQL CHECK constraints of migration 0069;
 //   * the change kind of a change request (login, data or both);
-//   * pair PROVENANCE (SE-P01): which pairs a project's link may deliver, so a project can never borrow the login another project registered;
+//   * pair PROVENANCE (SE-P01) lives in ONE place, CredentialHosts.Domain LinkPairProvenanceRule (shared with the Credential Broker; SE-A01), not here;
 //   * the decision comment check (0 to 1,000 characters, no NUL);
 //   * operation key checks (a Selected link needs 1 to MaxOperations distinct keys of at most 200 characters, each an operation of the connection).
 // The same rules run at request, at change, at approval (re-checked inside the approval transaction) and, for provenance, in the Credential Broker with a fresh read.
@@ -118,36 +118,5 @@ public static class ProjectLinkRules
         }
 
         return list.Count > MaxOperations ? null : list;
-    }
-
-    /// <summary>
-    /// SE-P01 pair provenance: may a link of this project deliver this (target type, scope name) pair through this asset?
-    /// </summary>
-    /// <param name="isConnectionActivePair">True when the pair equals the connection's own Active revision pair (case a: always allowed; it takes precedence over the cross-project refusal, SE-P16).</param>
-    /// <param name="pairRegistered">True when a <c>security.TenantCredentialScopes</c> row of the tenant names the pair.</param>
-    /// <param name="registeredProjectId">That row's ProjectId (null for a tenant login); ignored when <paramref name="pairRegistered"/> is false.</param>
-    /// <param name="linkProjectId">The link's project (null = workflows outside a project).</param>
-    /// <param name="assetProjectId">The Credential asset's project (null = a shared, tenant-level asset).</param>
-    /// <returns>True when the pair may be delivered; false means 404 LINK_TARGET_NOT_FOUND.</returns>
-    /// <remarks>
-    /// Steps:
-    /// 1. (a) the connection's own Active pair is always allowed.
-    /// 2. (b) a registered pair whose row names the link's own project is allowed (a login added for this project), through any asset.
-    /// 3. (c) a registered pair with no project (a tenant login) and (d) a pair in no registry row are allowed only through a shared (tenant-level) asset.
-    /// 4. A pair registered to ANOTHER project, or to a project when the link has none, is refused whichever asset names it.
-    /// </remarks>
-    public static bool IsPairAllowed(bool isConnectionActivePair, bool pairRegistered, Guid? registeredProjectId, Guid? linkProjectId, Guid? assetProjectId)
-    {
-        if (isConnectionActivePair)
-        {
-            return true;
-        }
-
-        if (!pairRegistered || registeredProjectId is null)
-        {
-            return assetProjectId is null;
-        }
-
-        return linkProjectId is { } project && registeredProjectId == project;
     }
 }

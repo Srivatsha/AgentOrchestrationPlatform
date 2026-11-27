@@ -117,6 +117,15 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: the tenant comes from the validated principal; read the connection of that tenant only (another tenant's id is the same null); an archived one is null.</remarks>
+    public async Task<LinkConnectionView?> FindConnectionIdentityAsync(Guid connectionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, _) = _guard.Current();
+        var connection = await _store.FindConnectionAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+        return connection is null || connection.IsArchived ? null : new LinkConnectionView(connection.ConnectionId, connection.Name, connection.TypeKey);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>Steps: reachable project (404) and project admin (403); the Active, not archived connections of the tenant that this project has no live link to.</remarks>
     public async Task<IReadOnlyList<LinkableConnectionView>> ListLinkableConnectionsAsync(Guid projectId, CancellationToken cancellationToken)
     {
@@ -146,6 +155,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             foreach (var asset in assets)
             {
                 if (!CredentialKindRule.Accepts(connection.PairTargetType, connection.MailboxProtocol, asset.TargetType, asset.Kind)
+                    || IsReplacedConnectionPair(connection, asset.TargetType, asset.ScopeName)
                     || !await ProvenanceAsync(tenantId, connection, asset, projectId, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
@@ -461,7 +471,12 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
                 return "login kind not accepted";
             }
 
-            if (!ProjectLinkRules.IsPairAllowed(IsConnectionPair(connection, asset.TargetType, asset.ScopeName), snapshot.Scope.Registered, snapshot.Scope.ProjectId, link.ProjectId, asset.ProjectId))
+            if (IsReplacedConnectionPair(connection, asset.TargetType, asset.ScopeName))
+            {
+                return "login replaced on the connection";
+            }
+
+            if (!LinkPairProvenanceRule.IsAllowed(IsConnectionPair(connection, asset.TargetType, asset.ScopeName), snapshot.Scope.Registered, snapshot.Scope.ProjectId, link.ProjectId, asset.ProjectId))
             {
                 return "login not allowed for this project";
             }
@@ -519,6 +534,11 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
                 throw ProjectConnectionLinkException.TargetNotFound();
             }
 
+            if (IsReplacedConnectionPair(connection, asset.TargetType, asset.ScopeName))
+            {
+                throw LoginReplaced();
+            }
+
             if (!CredentialKindRule.Accepts(connection.PairTargetType, connection.MailboxProtocol, asset.TargetType, asset.Kind))
             {
                 throw new ProjectConnectionLinkException(
@@ -574,7 +594,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         }
 
         var registration = await _store.FindScopeRegistrationAsync(tenantId, asset.TargetType, asset.ScopeName, cancellationToken).ConfigureAwait(false);
-        return ProjectLinkRules.IsPairAllowed(false, registration.Registered, registration.ProjectId, projectId, asset.ProjectId);
+        return LinkPairProvenanceRule.IsAllowed(false, registration.Registered, registration.ProjectId, projectId, asset.ProjectId);
     }
 
     /// <summary>Tells whether a pair equals the connection's own Active pair (case-insensitive, as scope pairs compare everywhere).</summary>
@@ -585,6 +605,22 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     private static bool IsConnectionPair(LinkConnectionFacts connection, string targetType, string scopeName) =>
         connection.PairTargetType is not null && connection.PairScopeName is not null
         && string.Equals(connection.PairTargetType, targetType, StringComparison.OrdinalIgnoreCase) && string.Equals(connection.PairScopeName, scopeName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>SE-A03: tells whether a pair equals a Superseded or Discarded revision pair of the connection that differs from its Active pair (a login the connection replaced).</summary>
+    /// <param name="connection">The connection.</param>
+    /// <param name="targetType">The target type.</param>
+    /// <param name="scopeName">The scope name.</param>
+    /// <returns>True when the pair was replaced on the connection and is not its Active pair.</returns>
+    /// <remarks>Steps: the Active pair always wins (never "replaced"); otherwise compare with every prior pair, case-insensitive.</remarks>
+    private static bool IsReplacedConnectionPair(LinkConnectionFacts connection, string targetType, string scopeName) =>
+        !IsConnectionPair(connection, targetType, scopeName)
+        && connection.PriorPairs is { Count: > 0 } prior
+        && prior.Any(p => string.Equals(p.TargetType, targetType, StringComparison.OrdinalIgnoreCase) && string.Equals(p.ScopeName, scopeName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The refusal for a login whose pair the connection replaced (plain words, no pair or asset detail).</summary>
+    /// <returns>The exception (400 LOGIN_REPLACED_ON_CONNECTION).</returns>
+    private static ProjectConnectionLinkException LoginReplaced() =>
+        new("LOGIN_REPLACED_ON_CONNECTION", 400, "This connection no longer signs in with that login. Pick a different login.");
 
     /// <summary>Whether "Add a new login" is possible for the connection, and the fixed reason when it is not.</summary>
     /// <param name="connection">The connection.</param>
@@ -706,7 +742,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     /// <param name="canAdmin">The caller administers the link's project.</param>
     /// <param name="canPublish">The caller holds connectors.publish.</param>
     /// <param name="isAdmin">The caller is a tenant Admin.</param>
-    /// <param name="hideLogin">True to hide the login (SE-P08).</param>
+    /// <param name="hideLogin">True to hide the login (SE-P08); the pending revision id, the operation keys and the approved revision id are hidden too (SE-A04).</param>
     /// <returns>The row.</returns>
     private static ProjectLinkRowView Row(LinkRecord link, Guid userId, bool canAdmin, bool canPublish, bool isAdmin, bool hideLogin)
     {
@@ -716,8 +752,9 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         var scope = (link.Approved ?? link.Pending)?.DataScope ?? ProjectLinkRules.DataScopeAll;
         return new ProjectLinkRowView(
             link.LinkId, ProjectOf(link), link.Origin, status, shown is null ? null : Login(shown, link, hideLogin), scope == ProjectLinkRules.DataScopeSelected ? "selected" : "all",
-            shown?.OperationCount ?? 0, pending?.RevisionId, canAdmin && pending is null && link.Approved is not null,
-            pending is not null && !hideLogin && (pending.RequestedBy == userId || isAdmin), !hideLogin && (canAdmin || isAdmin || canPublish));
+            shown?.OperationCount ?? 0, hideLogin ? null : pending?.RevisionId, canAdmin && pending is null && link.Approved is not null,
+            pending is not null && !hideLogin && (pending.RequestedBy == userId || isAdmin), !hideLogin && (canAdmin || isAdmin || canPublish),
+            hideLogin ? Array.Empty<string>() : link.Approved?.OperationKeys ?? Array.Empty<string>(), hideLogin ? null : link.Approved?.RevisionId);
     }
 
     /// <summary>The project of a link as a view, or null for workflows outside a project.</summary>

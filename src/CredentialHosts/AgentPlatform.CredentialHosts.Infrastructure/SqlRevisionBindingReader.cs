@@ -12,8 +12,8 @@
 //       - Claims: the destination and submission time of every OTHER Draft revision with a Pending submission;
 //   * whether any revision of the tenant references a credential pair at all (decision D2, a run lease that names no connection).
 // A stored destination that no longer normalises is returned as null (fail closed: it never equals a real destination, so it never lets a Draft through).
-// Project connection links (D9 SE-P02, SE-P05): a pair named by a Pending or Approved revision of a LIVE link counts as referenced (IsScopeReferencedAsync), so a connection-less lease for a link-only
-// pair is HostBindingRequired; an Approved link revision counts as "ever approved", and the Approved destinations also include the current Active-revision destination of every connection whose live
+// Project connection links (D9 SE-P02, SE-P05): a pair named by a Pending, Approved or Superseded revision of any link (removed ones included, SE-A02) counts as referenced (IsScopeReferencedAsync), so a connection-less lease for a link-only
+// pair is HostBindingRequired; an Approved or Superseded link revision counts as "ever approved" even when its link was later removed (SE-A02: a removed link's pair stays bound to the host it was approved for), and the Approved destinations also include the current Active-revision destination of every connection whose live
 // link has an Approved revision naming the pair, so a Draft with a link-only pair at another host is ScopeBoundElsewhere. CredentialHostRules.Decide is unchanged.
 // Any SQL failure propagates: the policy turns it into an Unavailable refusal.
 
@@ -103,7 +103,7 @@ SELECT CASE WHEN EXISTS (
       AND r.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND r.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName)
   OR EXISTS (
     SELECT 1 FROM connectors.ProjectConnectionLinks l JOIN connectors.ProjectConnectionLinkRevisions lr ON lr.TenantId = l.TenantId AND lr.LinkId = l.LinkId
-    WHERE l.TenantId = @TenantId AND l.RemovedAt IS NULL AND lr.Status = N'Approved'
+    WHERE l.TenantId = @TenantId AND lr.Status IN (N'Approved', N'Superseded')
       AND lr.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND lr.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName) THEN 1 ELSE 0 END;
 
 SELECT" + DestinationColumns + @"
@@ -159,7 +159,7 @@ WHERE r.TenantId = @TenantId AND r.RevisionId <> @RevisionId AND r.Status = N'Dr
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: one existence query over every revision of the tenant (any status, any connection, archived included) comparing the pair with an explicit case-insensitive collation, OR a Pending or Approved revision of a live project link naming the pair (SE-P02).</remarks>
+    /// <remarks>Steps: one existence query over every revision of the tenant (any status, any connection, archived included) comparing the pair with an explicit case-insensitive collation, OR a Pending, Approved or Superseded revision of any project link, removed included, naming the pair (SE-P02, SE-A02).</remarks>
     public async Task<bool> IsScopeReferencedAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(_connectionString());
@@ -171,7 +171,7 @@ SELECT CASE WHEN EXISTS (
     WHERE TenantId = @TenantId AND CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName)
   OR EXISTS (
     SELECT 1 FROM connectors.ProjectConnectionLinks l JOIN connectors.ProjectConnectionLinkRevisions lr ON lr.TenantId = l.TenantId AND lr.LinkId = l.LinkId
-    WHERE l.TenantId = @TenantId AND l.RemovedAt IS NULL AND lr.Status IN (N'Pending', N'Approved')
+    WHERE l.TenantId = @TenantId AND lr.Status IN (N'Pending', N'Approved', N'Superseded')
       AND lr.CredentialTargetType COLLATE Latin1_General_CI_AS = @TargetType AND lr.CredentialScopeName COLLATE Latin1_General_CI_AS = @ScopeName) THEN 1 ELSE 0 END;";
         command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
         command.Parameters.Add(new SqlParameter("@TargetType", SqlDbType.NVarChar, 50) { Value = targetType });

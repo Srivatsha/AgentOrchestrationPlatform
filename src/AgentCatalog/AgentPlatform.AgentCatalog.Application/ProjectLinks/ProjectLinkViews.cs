@@ -3,7 +3,7 @@
 // policy; a link's data scope is "all" or "selected" on the wire (the same words the request takes). No view holds a username, password, vault path, secret name, key id, e-mail address or
 // request text: logins are shown by their asset name and kind label only, people by display name only ("Unknown user" for someone no longer in the tenant).
 // Shapes (brief A3):
-//   row               { linkId, project: {id,name}|null, origin, status, login: {assetId,name,scope,kindLabel}|null, dataScope, operationCount, pendingRevisionId, canChange, canWithdraw, canRemove }
+//   row               { linkId, project: {id,name}|null, origin, status, login: {assetId,name,scope,kindLabel}|null, dataScope, operationCount, pendingRevisionId, canChange, canWithdraw, canRemove, operations: string[], approvedRevisionId }
 //   project-side row  the row plus connection {id,name,typeKey} and usedBy {workflows,intakes}
 //   choices           { logins:[{assetId,name,scope,kindLabel,isConnectionLogin}], operations:[{key,displayName,kind}], needsLogin, canAddLogin, addLoginReason, ... }
 //   approval view     { linkId, revisionId, status, changeKind, project, connection, destination, login, previousLogin, dataScope, previousDataScope, alsoReaches, requestedBy, requestedAt, canApprove, cannotApproveReason, ... }
@@ -40,9 +40,11 @@ public sealed record LinkLoginView(Guid? AssetId, string Name, string Scope, str
 /// <param name="CanChange">The caller may request a change of login or data.</param>
 /// <param name="CanWithdraw">The caller may withdraw the open change.</param>
 /// <param name="CanRemove">The caller may remove the link.</param>
+/// <param name="Operations">The approved revision's Selected operation keys (empty for all, for a link with no approved revision, and for a hidden row, SE-A04).</param>
+/// <param name="ApprovedRevisionId">The revision runs use, or null (also null for a hidden row).</param>
 public sealed record ProjectLinkRowView(
     Guid LinkId, LinkProjectView? Project, string Origin, string Status, LinkLoginView? Login, string DataScope, int OperationCount, Guid? PendingRevisionId,
-    bool CanChange, bool CanWithdraw, bool CanRemove);
+    bool CanChange, bool CanWithdraw, bool CanRemove, IReadOnlyList<string> Operations, Guid? ApprovedRevisionId);
 
 /// <summary>What a project uses a connection for.</summary>
 /// <param name="Workflows">Workflows of the project that use the connection.</param>
@@ -63,9 +65,11 @@ public sealed record LinkUsedByView(int Workflows, int Intakes);
 /// <param name="CanRemove">The caller may remove the link.</param>
 /// <param name="Connection">The connection.</param>
 /// <param name="UsedBy">What uses it.</param>
+/// <param name="Operations">The approved revision's Selected operation keys (empty for all).</param>
+/// <param name="ApprovedRevisionId">The revision runs use, or null.</param>
 public sealed record ProjectSideLinkView(
     Guid LinkId, LinkProjectView? Project, string Origin, string Status, LinkLoginView? Login, string DataScope, int OperationCount, Guid? PendingRevisionId,
-    bool CanChange, bool CanWithdraw, bool CanRemove, LinkConnectionView Connection, LinkUsedByView UsedBy)
+    bool CanChange, bool CanWithdraw, bool CanRemove, LinkConnectionView Connection, LinkUsedByView UsedBy, IReadOnlyList<string> Operations, Guid? ApprovedRevisionId)
 {
     /// <summary>Builds the project-side row from the shared row fields.</summary>
     /// <param name="row">The row fields.</param>
@@ -73,7 +77,7 @@ public sealed record ProjectSideLinkView(
     /// <param name="usedBy">What uses it.</param>
     /// <returns>The flat row.</returns>
     public static ProjectSideLinkView From(ProjectLinkRowView row, LinkConnectionView connection, LinkUsedByView usedBy) =>
-        new(row.LinkId, row.Project, row.Origin, row.Status, row.Login, row.DataScope, row.OperationCount, row.PendingRevisionId, row.CanChange, row.CanWithdraw, row.CanRemove, connection, usedBy);
+        new(row.LinkId, row.Project, row.Origin, row.Status, row.Login, row.DataScope, row.OperationCount, row.PendingRevisionId, row.CanChange, row.CanWithdraw, row.CanRemove, connection, usedBy, row.Operations, row.ApprovedRevisionId);
 }
 
 /// <summary>A connection a project may still be linked to.</summary>
@@ -191,6 +195,9 @@ public interface IProjectConnectionLinkService
 
     /// <summary>The project side: the project's links with connection and usage (404 for an unreachable project).</summary>
     Task<IReadOnlyList<ProjectSideLinkView>> ListForProjectAsync(Guid projectId, CancellationToken cancellationToken);
+
+    /// <summary>SE-A05: the name and type key of a connection of the caller's tenant, read server-side (the login routes derive a project login's scope from them); null when unknown or archived.</summary>
+    Task<LinkConnectionView?> FindConnectionIdentityAsync(Guid connectionId, CancellationToken cancellationToken);
 
     /// <summary>The connections a project may still link to (project admins only).</summary>
     Task<IReadOnlyList<LinkableConnectionView>> ListLinkableConnectionsAsync(Guid projectId, CancellationToken cancellationToken);

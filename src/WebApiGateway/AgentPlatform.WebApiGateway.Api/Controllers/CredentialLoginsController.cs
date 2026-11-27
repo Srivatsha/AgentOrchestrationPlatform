@@ -5,10 +5,13 @@
 //   GET  /api/v1/credential-logins?connectionType=       the saved logins (Credential assets) of browser, sql-server or mailbox the caller can reach: [{ assetId, name, projectId,
 //                                                        targetType, scopeName, connectionCount, activeConnectionCount }]. Never a value. activeConnectionCount (SE-L01) counts the
 //                                                        tenant's connections, archived ones too, with an Active revision on the login: replacing it then needs connectors.publish.
-//   POST /api/v1/credential-logins                       { connectionType, connectionName, loginName, username, password } -> 201 { assetId, loginName, targetType, scopeName }.
+//   POST /api/v1/credential-logins                       { connectionType, connectionName, loginName, username, password } -> 201 { assetId, loginName, targetType, scopeName }. With projectId the
+//                                                        body carries connectionId INSTEAD (SE-A05): the connection's name and type are read server-side (tenant-scoped; unknown = the same 404)
+//                                                        and any connectionName/connectionType sent is ignored.
 //   PUT  /api/v1/credential-logins/{assetId}             { username, password } -> 204: replaces the stored login of a Credential asset whose pair is a scope THIS tenant registered.
 //   GET  /api/v1/credential-logins/{assetId}/usage       { name, kindLabel, scope, lastChangedAt, lastChangedByName, connections: [{ connectionId, connectionName, typeKey, projectName, status, via }] }: where the
-//                                                        login's PAIR is used (never a value); the same 404 and permission rules as the PUT (build-project-connections A6).
+//                                                        login's PAIR is used (never a value); open to whoever can SEE the asset (project members for a project asset, any user for a shared one; any miss is the same 404); a link of a project the
+//                                                        caller cannot reach shows projectName "Another project" (revision cycle 1; build-project-connections A6).
 // build-project-connections D7: POST also takes an optional projectId (a login for a project: the caller must reach it (404) and administer it (403 PROJECT_ADMIN_REQUIRED); connectors.manage is not
 // required, assets.manage still is), PUT needs connectors.manage OR project admin of the project the login was added for, and a login a live link uses needs connectors.publish to replace.
 // No business logic here: every action calls CredentialLoginService. Tenant and user come from the validated principal through CatalogCallerGuard (connectors.manage, database
@@ -20,6 +23,7 @@
 // never contains a username or password. The audited pipeline never reads a request body, and the event type declares no username or password attribute.
 
 using System.Text.Json;
+using AgentPlatform.AgentCatalog.Application.ProjectLinks;
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.CredentialHosts.Application;
@@ -41,14 +45,17 @@ public sealed class CredentialLoginsController : CatalogControllerBase
 
     private readonly CredentialLoginService _service;
     private readonly CatalogCallerGuard _guard;
+    private readonly IProjectConnectionLinkService _links;
 
     /// <summary>Creates the controller.</summary>
     /// <param name="service">The login service.</param>
     /// <param name="guard">Resolves the caller (tenant and user from validated claims) and re-checks a permission server-side.</param>
-    public CredentialLoginsController(CredentialLoginService service, CatalogCallerGuard guard)
+    /// <param name="links">Reads a connection's name and type for a project login (SE-A05).</param>
+    public CredentialLoginsController(CredentialLoginService service, CatalogCallerGuard guard, IProjectConnectionLinkService links)
     {
         _service = service;
         _guard = guard;
+        _links = links;
     }
 
     /// <summary>Tells the Console whether a login can be added on this platform.</summary>
@@ -81,6 +88,7 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     /// <remarks>
     /// Steps:
     /// 1. no-store; read the body by hand (8 KiB cap, JSON object, string members) so the optional projectId can choose the gate; anything else is a fixed 400 or 413 that echoes nothing.
+    ///    With a projectId the connection comes from connectionId (name and type read server-side, SE-A05; 400 LOGIN_INVALID without it, the same 404 when unknown).
     /// 2. Without a projectId: require connectors.manage and assets.manage (the Credential asset is created through the Assets service, so a caller who may not create assets is refused BEFORE a secret is stored).
     ///    With a projectId: require assets.manage; the service checks that the caller reaches (404) and administers (403 PROJECT_ADMIN_REQUIRED) the project, and connectors.manage is not required.
     /// 3. Call the service (it validates, derives, checks the store, rate-limits, writes the REQUIRED Granted audit record, stores the secret and creates the asset) and answer 201 with ids and names only.
@@ -109,9 +117,26 @@ public sealed class CredentialLoginsController : CatalogControllerBase
             }
         }
 
+        // SE-A05: on the project path the connection is named by id and its name and type are read server-side; connectionName and connectionType from the client are ignored. Unknown = the same 404.
+        var connectionType = body.Text("connectionType");
+        var connectionName = body.Text("connectionName");
+        if (hasProject)
+        {
+            var connectionId = body.GuidOrNull("connectionId");
+            if (connectionId is null)
+            {
+                throw new CredentialLoginException("LOGIN_INVALID", 400, "The connectionId is missing or not acceptable.", "connectionId");
+            }
+
+            var identity = await _links.FindConnectionIdentityAsync(connectionId.Value, cancellationToken).ConfigureAwait(false)
+                ?? throw new CredentialLoginException("NOT_FOUND", 404, "The requested item was not found.");
+            connectionType = identity.TypeKey;
+            connectionName = identity.Name;
+        }
+
         var credentials = new LoginCredentials(body.Text("username"), body.Text("password"));
         var stored = await _service.AddAsync(
-            tenantId, userId, body.Text("connectionType"), body.Text("connectionName"), body.Text("loginName"), credentials, projectId, cancellationToken).ConfigureAwait(false);
+            tenantId, userId, connectionType, connectionName, body.Text("loginName"), credentials, projectId, cancellationToken).ConfigureAwait(false);
         return StatusCode(StatusCodes.Status201Created, new StoredLoginHttpResponse(stored.AssetId, stored.LoginName, stored.TargetType, stored.ScopeName));
     });
 
@@ -152,7 +177,7 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     /// <param name="assetId">The Credential asset.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>200 { name, kindLabel, scope, lastChangedAt, lastChangedByName, connections }; 403 FORBIDDEN or 404 (the same body for every miss, as the PUT).</returns>
-    /// <remarks>Steps: no-store; read whether the caller holds connectors.manage; the service applies the replace route's rules (a project asset needs reach, the pair must be a scope this tenant registered; without connectors.manage the caller must administer the login's project) and reads the usage by pair.</remarks>
+    /// <remarks>Steps: no-store; read whether the caller holds connectors.manage (passed through, visibility does not depend on it); the service finds the asset (a project asset needs reach; any miss is the same 404), reads the usage by pair and masks the project name of a link the caller cannot reach.</remarks>
     [HttpGet("{assetId:guid}/usage")]
     public Task<IActionResult> Usage(Guid assetId, CancellationToken cancellationToken) => LoginRunAsync(async () =>
     {

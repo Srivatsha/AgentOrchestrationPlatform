@@ -578,8 +578,30 @@ WHERE r.TenantId = @T";
 
         var type = ConnectionTypeKeys.For(reader.GetString(2), reader.GetString(3));
         var destination = Destination(Text(reader, 9), Text(reader, 10), reader.IsDBNull(11) ? null : reader.GetInt32(11), Text(reader, 12), Text(reader, 13), Text(reader, 14));
-        return new LinkConnectionFacts(
+        var facts = new LinkConnectionFacts(
             reader.GetGuid(0), reader.GetString(1), type, !reader.IsDBNull(4), !reader.IsDBNull(5), Text(reader, 6), Text(reader, 7), Text(reader, 8), destination);
+        await reader.DisposeAsync().ConfigureAwait(false);
+
+        // SE-A03: pairs of Superseded and Discarded revisions that are not the Active pair (a login the connection replaced).
+        var prior = new List<(string TargetType, string ScopeName)>();
+        await using (var priorCommand = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT DISTINCT r.CredentialTargetType, r.CredentialScopeName FROM connectors.ConnectionRevisions r
+              WHERE r.TenantId = @T AND r.ConnectionId = @C AND r.Status IN (N'Superseded', N'Discarded') AND r.CredentialTargetType IS NOT NULL AND r.CredentialScopeName IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM connectors.Connections c JOIN connectors.ConnectionRevisions a ON a.RevisionId = c.ActiveRevisionId AND a.TenantId = c.TenantId
+                                WHERE c.TenantId = @T AND c.ConnectionId = @C
+                                  AND a.CredentialTargetType COLLATE Latin1_General_CI_AS = r.CredentialTargetType COLLATE Latin1_General_CI_AS
+                                  AND a.CredentialScopeName COLLATE Latin1_General_CI_AS = r.CredentialScopeName COLLATE Latin1_General_CI_AS);",
+            ("@T", tenantId), ("@C", connectionId)))
+        await using (var priorReader = await priorCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await priorReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                prior.Add((priorReader.GetString(0), priorReader.GetString(1)));
+            }
+        }
+
+        return prior.Count == 0 ? facts : facts with { PriorPairs = prior };
     }
 
     /// <summary>Reads a Credential asset's facts.</summary>
@@ -672,6 +694,42 @@ WHERE r.TenantId = @T";
                 }
 
                 bucket.Add(row);
+            }
+        }
+
+        // Approved revisions carry their operation keys (the link rows list them).
+        var approvedIds = revisions.Values.SelectMany(v => v).Where(r => r.DataScope == ProjectLinkRules.DataScopeSelected && heads.Any(h => h.Approved == r.RevisionId)).Select(r => r.RevisionId).ToList();
+        if (approvedIds.Count > 0)
+        {
+            var idList = ParameterList("o", approvedIds.Cast<object?>().ToList(), out var idParameters);
+            var byRevision = new Dictionary<Guid, List<string>>();
+            await using (var keyCommand = SqlCatalogSupport.Command(
+                connection, transaction, "SELECT RevisionId, OperationKey FROM connectors.ProjectConnectionLinkOperations WHERE TenantId = @T AND RevisionId IN (" + idList + ") ORDER BY OperationKey;",
+                idParameters.Append(("@T", (object?)tenantId)).ToArray()))
+            await using (var keyReader = await keyCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                while (await keyReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    var id = keyReader.GetGuid(0);
+                    if (!byRevision.TryGetValue(id, out var bucket))
+                    {
+                        bucket = new List<string>();
+                        byRevision[id] = bucket;
+                    }
+
+                    bucket.Add(keyReader.GetString(1));
+                }
+            }
+
+            foreach (var linkRevisions in revisions.Values)
+            {
+                for (var i = 0; i < linkRevisions.Count; i++)
+                {
+                    if (byRevision.TryGetValue(linkRevisions[i].RevisionId, out var keys) && heads.Any(h => h.Approved == linkRevisions[i].RevisionId))
+                    {
+                        linkRevisions[i] = linkRevisions[i] with { OperationKeys = keys };
+                    }
+                }
             }
         }
 

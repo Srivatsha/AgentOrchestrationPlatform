@@ -18,8 +18,10 @@ namespace AgentPlatform.AgentCatalog.Application.ProjectLinks;
 /// <param name="PairScopeName">The Active revision's credential scope name, or null.</param>
 /// <param name="MailboxProtocol">imap or graph for a mailbox connection (Active revision), else null.</param>
 /// <param name="Destination">The destination in plain words ("erp-sql.corp.local, database ErpMain" or the host), or null.</param>
+/// <param name="PriorPairs">SE-A03: the credential pairs of the connection's Superseded and Discarded revisions that differ from the Active pair (a login the connection replaced); never offered or accepted for a link. Null or empty when none.</param>
 public sealed record LinkConnectionFacts(
-    Guid ConnectionId, string Name, string TypeKey, bool IsArchived, bool HasActiveRevision, string? PairTargetType, string? PairScopeName, string? MailboxProtocol, string? Destination);
+    Guid ConnectionId, string Name, string TypeKey, bool IsArchived, bool HasActiveRevision, string? PairTargetType, string? PairScopeName, string? MailboxProtocol, string? Destination,
+    IReadOnlyList<(string TargetType, string ScopeName)>? PriorPairs = null);
 
 /// <summary>A Credential asset as the link rules see it: ids, names and the pair; never a value.</summary>
 /// <param name="AssetId">The asset.</param>
@@ -59,9 +61,10 @@ public sealed record ConnectionOperation(string Key, string DisplayName, string 
 /// <param name="RequestedAt">When it was requested.</param>
 /// <param name="DecidedBy">The decider, or null.</param>
 /// <param name="DecidedAt">When it was decided, or null.</param>
+/// <param name="OperationKeys">The operation keys of a Selected revision when the store loaded them (link lists load them for the Approved revision only); null when not loaded.</param>
 public sealed record LinkRevisionRecord(
     Guid RevisionId, Guid LinkId, int RevisionNumber, string ChangeKind, string Status, Guid? AssetId, string? AssetName, Guid? AssetProjectId, string? AssetKind,
-    string? TargetType, string? ScopeName, string DataScope, int OperationCount, Guid? RequestedBy, DateTime RequestedAt, Guid? DecidedBy, DateTime? DecidedAt);
+    string? TargetType, string? ScopeName, string DataScope, int OperationCount, Guid? RequestedBy, DateTime RequestedAt, Guid? DecidedBy, DateTime? DecidedAt, IReadOnlyList<string>? OperationKeys = null);
 
 /// <summary>A link with its connection and project names and its Approved and Pending revisions.</summary>
 /// <param name="LinkId">The link.</param>

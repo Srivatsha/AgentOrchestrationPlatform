@@ -1,6 +1,6 @@
 // File: LinkPairProvenanceRule.cs
-// The pure rule of build-project-connections D9 SE-P01 (pair provenance), used by the Credential Broker at issue time (the Platform API's link service holds the same rule in AgentCatalog's
-// ProjectLinkRules, which cannot be referenced from the Broker). The link's frozen (target type, scope name) pair may be issued only when it is one of:
+// The pure rule of build-project-connections D9 SE-P01 (pair provenance), the SINGLE implementation, used by the Credential Broker at issue time and by the Platform API's link service (AgentCatalog.Application
+// references this project; SE-A01: no second copy exists). The link's frozen (target type, scope name) pair may be issued only when it is one of:
 //   (a) the connection's own Active pair (this case wins over every other, SE-P16: a connection whose own pair is a login added for another project keeps its links valid);
 //   (b) a security.TenantCredentialScopes row whose ProjectId is the link's project;
 //   (c) a TenantCredentialScopes row with ProjectId NULL (a tenant login), only through a shared (tenant-level) asset;

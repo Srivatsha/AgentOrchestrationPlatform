@@ -102,7 +102,8 @@ public sealed record LoginScopeRegistration(bool Registered, Guid? ProjectId);
 /// <param name="ProjectName">The project of a link (null for a connection's own login or an outside-project link).</param>
 /// <param name="Status">Approved or WaitingForApproval.</param>
 /// <param name="Via">link or connection.</param>
-public sealed record LoginUsageRow(Guid ConnectionId, string ConnectionName, string TypeKey, string? ProjectName, string Status, string Via);
+/// <param name="ProjectId">The project of a link, or null (a connection's own login, an outside-project link). Used by the service to decide whether the caller may see the project's name; never returned to the client.</param>
+public sealed record LoginUsageRow(Guid ConnectionId, string ConnectionName, string TypeKey, string? ProjectName, string Status, string Via, Guid? ProjectId = null);
 
 /// <summary>The usage of a pair: when and by whom the vault value was last written, and every connection and link that uses it.</summary>
 /// <param name="LastChangedAt">When the login was last written or replaced (UTC), or null.</param>

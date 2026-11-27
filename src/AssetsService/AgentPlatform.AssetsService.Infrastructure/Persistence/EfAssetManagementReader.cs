@@ -42,7 +42,8 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
         string? CredentialTargetType,
         string? CredentialScopeName,
         DateTime UpdatedAt,
-        string? CredentialKind);
+        string? CredentialKind,
+        Guid AssetId);
 
     /// <inheritdoc />
     /// <remarks>
@@ -119,7 +120,8 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
             a.CredentialTargetType,
             a.CredentialScopeName,
             a.UpdatedAt,
-            a.CredentialKind));
+            a.CredentialKind,
+            a.AssetId));
 
     /// <summary>Maps one projected row to an <see cref="AssetSummary"/>: Text/Integer/Bool/Json get a string preview, a
     /// secret Text gets a null preview with IsSecret and ValueWithheld set, and a Credential gets no preview but its
@@ -149,6 +151,7 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
             new DateTimeOffset(DateTime.SpecifyKind(a.UpdatedAt, DateTimeKind.Utc)),
             withheld,
             withheld,
-            type == AssetType.Credential ? a.CredentialKind : null);
+            type == AssetType.Credential ? a.CredentialKind : null,
+            a.AssetId);
     }
 }
