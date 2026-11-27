@@ -281,6 +281,44 @@ public sealed class BrokerProjectLinkTests : IClassFixture<ProjectLinkFixture>
         Assert.Equal(ProjectLinkFixture.Marker("probe-key"), granted.Value);
     }
 
+    /// <summary>QA-P04, the "no republish" proof: a project that only USED a connection before the feature (an email intake on it, no link row) is refused until migration 0070 runs; after the script runs (the real script file, as the migration tool runs it) the very next lease through the real Broker is issued exactly the connection's own pair, from the carried-over link, and the vault value read is the connection's own login. Running the script again changes nothing.</summary>
+    [Fact]
+    public async Task AfterMigration0070_ACarriedOverProject_IsIssuedTheConnectionsOwnPair_WithoutRepublishing()
+    {
+        var connection = await NewConnectionAsync();
+        var project = await LinkTestData.SeedProjectAsync(_f.Base.TenantId);
+        var run = await FreshRunAsync(project);
+        await LinkTestData.SeedIntakeAsync(_f.Base.TenantId, project, connection);
+        await DeniedAsync(await LeaseAsync(run, connection), "PROJECT_NOT_LINKED"); // before: no link, the new rule refuses
+
+        await LinkTestData.RunMigrationScriptAsync("0070_");
+
+        var (_, ownTarget, ownScope) = await LinkTestData.ReadActivePairAsync(connection);
+        var granted = await GrantedAsync(await LeaseAsync(run, connection, ownScope!, targetType: ownTarget!));
+        Assert.Equal(ownScope, granted.Scope); // the issued pair IS the connection's own pair
+        Assert.Equal(ProjectLinkFixture.Marker(ownScope!), granted.Value);
+        Assert.NotNull(granted.LinkId);
+        Assert.Equal("CarriedOver", await ScalarAsync("SELECT Origin FROM connectors.ProjectConnectionLinks WHERE LinkId = @L;", ("@L", granted.LinkId!.Value)));
+        Assert.Equal(ownScope, await ScalarAsync("SELECT CredentialScopeName FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", granted.RevisionId!.Value)));
+
+        await LinkTestData.RunMigrationScriptAsync("0070_");
+        var again = await GrantedAsync(await LeaseAsync(run, connection, ownScope!, targetType: ownTarget!));
+        Assert.Equal(granted.LinkId, again.LinkId); // idempotent: the same link, no second one
+    }
+
+    private static async Task<string?> ScalarAsync(string sql, params (string Name, object? Value)[] parameters)
+    {
+        await using var connection = await BrokerTestData.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        return await command.ExecuteScalarAsync() is { } scalar && scalar is not DBNull ? Convert.ToString(scalar) : null;
+    }
+
     /// <summary>A removed link refuses the very next lease.</summary>
     [Fact]
     public async Task RemovedLink_RefusesTheNextLease()

@@ -200,6 +200,42 @@ UPDATE connectors.Connections SET ActiveRevisionId = @N WHERE ConnectionId = @C;
             ("@T", tenantId), ("@Ty", targetType), ("@S", scopeName), ("@U", user), ("@P", projectId));
     }
 
+    /// <summary>Inserts an email intake of a project on a connection: usage the carry-over (migration 0070) turns into a project link.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="projectId">The intake's project.</param>
+    /// <param name="connectionId">The connection the intake reads.</param>
+    public static async Task SeedIntakeAsync(Guid tenantId, Guid projectId, Guid connectionId)
+    {
+        var user = await NewUserAsync();
+        await ExecAsync(
+            "INSERT INTO intake.Intakes (TenantId, ProjectId, ConnectionId, Name, Folder, ProcessedAction, TargetKind, TargetWorkflowId, CreatedBy) VALUES (@T, @P, @C, @N, N'INBOX', N'Keyword', N'Workflow', NEWID(), @U);",
+            ("@T", tenantId), ("@P", projectId), ("@C", connectionId), ("@N", "intake-" + Guid.NewGuid().ToString("N")), ("@U", user));
+    }
+
+    /// <summary>Runs a migration script the way the migration tool does (batches split on GO lines, one connection). The script is global and idempotent.</summary>
+    /// <param name="prefix">The file prefix, for example "0070_".</param>
+    /// <remarks>Steps: (1) walk up from the test output folder to the folder holding the Migrations project; (2) read the one script with the prefix; (3) split on lines holding only GO and run each batch in order (300 s timeout).</remarks>
+    public static async Task RunMigrationScriptAsync(string prefix)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema")))
+        {
+            dir = dir.Parent;
+        }
+
+        var folder = Path.Combine(dir?.FullName ?? throw new DirectoryNotFoundException("The migrations folder was not found above the test output folder."), "src", "DataModel", "AgentPlatform.DataModel.Migrations", "Scripts", "Schema");
+        var text = await File.ReadAllTextAsync(Directory.GetFiles(folder, prefix + "*.sql").Single());
+        var batches = System.Text.RegularExpressions.Regex.Split(text, @"^\s*GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        await using var connection = await BrokerTestData.OpenAsync();
+        foreach (var batch in batches.Where(b => !string.IsNullOrWhiteSpace(b)))
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = batch;
+            command.CommandTimeout = 300;
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
     /// <summary>Runs one statement on the test database.</summary>
     /// <param name="sql">The statement.</param>
     /// <param name="parameters">The parameters (a null value is sent as DBNull).</param>
