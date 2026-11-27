@@ -24,6 +24,10 @@
 //     revoked first). The value is never logged, stored, or put in an exception.
 //   * The granted life is min(vault grant, requested TTL), and the Broker has already clamped the request to its maximum: both paths honour the
 //     shortest. A grant of zero life is refused (and revoked), because a lease that is already expired would be an orphan.
+//   * build-project-connections R3-B4/R3-B5 (SE-R01, SE-R04, SE-R05): the SAME member (UsesDynamicLeases) decides which branch IssueAsync takes AND which existence check the presence worker makes, so
+//     "is it in the vault?" always follows the real branch. A dynamic backend checks the ROLE (ISecretRoleExistenceStore, status only); a static one checks the named secret's existence through
+//     ISecretExistenceStore (metadata, versions listing or resource endpoint, never the value). The vault's own "not found" answer during issuance (SecretNotFoundException) becomes
+//     LoginNotInVaultException, which the Broker turns into the LoginNotInVault denial AFTER every policy check; every other failure still propagates as before. No value is read for a check.
 // No credential value, vault path or token is logged here.
 
 namespace AgentPlatform.CredentialBroker.Infrastructure.ExternalServices;
@@ -32,6 +36,7 @@ using System.Text.Json;
 
 using AgentPlatform.CredentialBroker.Application.Interfaces;
 using AgentPlatform.CredentialBroker.Domain.Entities;
+using AgentPlatform.CredentialBroker.Domain.Exceptions;
 using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
@@ -39,7 +44,7 @@ using AgentPlatform.Secrets.Domain;
 using Microsoft.Extensions.Logging;
 
 /// <summary>Issues and revokes Broker leases through the shared secret store adapters, bound to (tenant, target type, scope name).</summary>
-public sealed class StoreBackedSecretBackend : ISecretBackend
+public sealed class StoreBackedSecretBackend : ISecretBackend, ISecretPresenceChecker
 {
     private readonly ISecretStore _store;
     private readonly ISecretLeaseStore? _leases;
@@ -57,7 +62,15 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
         _time = time;
         _leases = leases ?? store as ISecretLeaseStore;
         _logger = logger;
+        if (_leases is not null)
+        {
+            // SE-R01: names the Platform API and the Runner show people follow CredentialLogins:VaultEntryForm, which must match this backend. No name or path is logged.
+            _logger?.LogWarning("The Credential Broker backend issues dynamic roles; CredentialLogins:VaultEntryForm must be DynamicRole on the Platform API and the Runner so the names shown to people match.");
+        }
     }
+
+    /// <summary>Gets a value indicating whether the backend issues dynamic role credentials (true) or reads static secrets (false). The ONE decision both issuance and the presence check follow (SE-R01).</summary>
+    public bool UsesDynamicLeases => _leases is not null;
 
     /// <summary>Builds the vault role name of a (tenant, target, scope) triple; see this file's header for why it is injective.</summary>
     /// <param name="tenantId">The tenant.</param>
@@ -66,7 +79,7 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
     /// <returns>"t" + 32 hex digits + "_" + target + "_" + scope.</returns>
     /// <exception cref="ArgumentException">The target or scope is not one valid name segment (the message never echoes it).</exception>
     public static string RoleName(TenantId tenantId, string targetType, string scopeName) =>
-        $"t{tenantId.Value:N}_{Segment(targetType)}_{Segment(scopeName)}";
+        CredentialSecretNaming.RoleName(tenantId.Value, targetType, scopeName);
 
     /// <summary>Builds the logical name of a static credential: credentials/&lt;tenant GUID&gt;/&lt;target&gt;/&lt;scope&gt;.</summary>
     /// <param name="tenantId">The tenant.</param>
@@ -94,10 +107,19 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
         var issuedAt = _time.GetUtcNow();
         CredentialLease lease;
 
-        if (_leases is not null)
+        if (UsesDynamicLeases)
         {
             var role = RoleName(tenantId, target, name);
-            var grant = await _leases.IssueLeaseAsync(target, role, CancellationToken.None).ConfigureAwait(false);
+            SecretLeaseGrant grant;
+            try
+            {
+                grant = await _leases!.IssueLeaseAsync(target, role, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (SecretNotFoundException ex)
+            {
+                throw new LoginNotInVaultException(ex); // the role does not exist: the vault team has not created it
+            }
+
             var effective = grant.Lifetime < ttl ? grant.Lifetime : ttl;
             if (grant.Fields is null || grant.Fields.Count == 0 || effective <= TimeSpan.Zero)
             {
@@ -110,12 +132,64 @@ public sealed class StoreBackedSecretBackend : ISecretBackend
         else
         {
             var secretName = StaticSecretName(tenantId, target, name);
-            var value = await _store.GetAsync(secretName, CancellationToken.None).ConfigureAwait(false);
+            SecretValue value;
+            try
+            {
+                value = await _store.GetAsync(secretName, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (SecretNotFoundException ex)
+            {
+                throw new LoginNotInVaultException(ex); // the static secret does not exist yet
+            }
+
             lease = new CredentialLease(Guid.NewGuid(), scope, $"static:{value.Version}", issuedAt, issuedAt + ttl, new LeaseSecret(ToFields(value.Reveal())));
         }
 
         lease.AssociateTenant(tenantId);
         return lease;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// build-project-connections R3-B4, SE-R01, SE-R04. Existence only, never a value; never throws for a vault failure.
+    /// Steps:
+    /// 1. Validate target and scope as single name segments; a bad one is Unknown with no vault call.
+    /// 2. Dynamic branch (UsesDynamicLeases): ask the role's existence by status only. Static branch: ask the named secret's existence (metadata, versions listing or resource endpoint).
+    /// 3. A store without the matching capability, or any exception, is Unknown (never Absent).
+    /// </remarks>
+    public async Task<PresenceResult> CheckAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var target = Segment(targetType);
+            var name = Segment(scopeName);
+            SecretExistence existence;
+            if (UsesDynamicLeases)
+            {
+                var roles = _leases as ISecretRoleExistenceStore ?? _store as ISecretRoleExistenceStore;
+                existence = roles is null
+                    ? SecretExistence.Unknown
+                    : await roles.RoleExistsAsync(CredentialSecretNaming.RoleName(tenantId, target, name), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                existence = _store is ISecretExistenceStore statics
+                    ? await statics.ExistsAsync(CredentialSecretNaming.StaticName(tenantId, target, name), cancellationToken).ConfigureAwait(false)
+                    : SecretExistence.Unknown;
+            }
+
+            return existence switch
+            {
+                SecretExistence.Present => PresenceResult.Present,
+                SecretExistence.Absent => PresenceResult.Absent,
+                _ => PresenceResult.Unknown,
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger?.LogWarning("A vault existence check failed ({FailureType}); the answer is unknown.", ex.GetType().Name);
+            return PresenceResult.Unknown;
+        }
     }
 
     /// <inheritdoc/>

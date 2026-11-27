@@ -1,7 +1,8 @@
 // File: ProjectLinkAdapters.cs
 // The Api-layer adapters of project connection links (build-project-connections A3) over components the Gateway Api already references:
 //   * PolicyBackedProjectLinkAccess   IProjectLinkProjectAccess over the ONE IProjectAccessPolicy (a second membership check is never written here).
-//   * LoginVaultBackedLinkLoginStore  IProjectLinkLoginStore: whether the host has a write-only login store (the host registers ICredentialLoginVault; a host without one answers false).
+//   * LoginVaultBackedLinkLoginStore  IProjectLinkLoginStore: whether a login can be added here. Revision 3 (logins come only from the vault): adding a login writes nothing to the vault, so it is always true;
+//                                     the caller's permissions decide.
 //   * ProjectLinkAuditAdapter         IProjectLinkAudit over the audited-endpoint pipeline: Describe puts the closed attribute facts on the request's audit record (so the Granted row and
 //                                     every Denied row carry them) and RequireAsync writes the REQUIRED Granted record before the change (a failure propagates and the host answers 503).
 // None of them reads or returns a username, password, vault path or secret name.
@@ -37,17 +38,17 @@ public sealed class PolicyBackedProjectLinkAccess : IProjectLinkProjectAccess
         _policy.IsTenantAdministratorAsync(tenantId, userId, cancellationToken);
 }
 
-/// <summary>Tells the link service whether this host can store a login.</summary>
+/// <summary>Tells the link service that a login can be added (revision 3: adding one creates a pointer and writes nothing to the vault, so no login store is needed).</summary>
 public sealed class LoginVaultBackedLinkLoginStore : IProjectLinkLoginStore
 {
-    private readonly IServiceProvider _services;
-
     /// <summary>Creates the adapter.</summary>
-    /// <param name="services">The service provider (the login vault is optional in a host that has none).</param>
-    public LoginVaultBackedLinkLoginStore(IServiceProvider services) => _services = services;
+    /// <param name="services">The service provider (unused; kept so the registration is unchanged).</param>
+    public LoginVaultBackedLinkLoginStore(IServiceProvider services)
+    {
+    }
 
     /// <inheritdoc/>
-    public bool CanStore => _services.GetService<ICredentialLoginVault>()?.CanStore ?? false;
+    public bool CanStore => true;
 }
 
 /// <summary>Writes the link audit facts and the REQUIRED Granted record through the audited-endpoint pipeline.</summary>

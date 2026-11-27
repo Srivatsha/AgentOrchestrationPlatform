@@ -15,7 +15,7 @@ using Microsoft.Extensions.Configuration;
 namespace AgentPlatform.Secrets.Adapters.Development;
 
 /// <summary>Reads secrets from the Development credentials file and configuration in Development only.</summary>
-public sealed class DevelopmentSecretStore : ISecretStore
+public sealed class DevelopmentSecretStore : ISecretStore, ISecretExistenceStore
 {
     /// <summary>The configuration section the secrets live under.</summary>
     public const string SectionPath = "Secrets:Development";
@@ -69,6 +69,62 @@ public sealed class DevelopmentSecretStore : ISecretStore
         Task.FromResult<IReadOnlyList<SecretVersionInfo>>(string.IsNullOrEmpty(Lookup(name))
             ? Array.Empty<SecretVersionInfo>()
             : new[] { new SecretVersionInfo("dev", null, false) });
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// build-project-connections R3-B4. Existence from the Development credentials file plus configuration, WITHOUT keeping or returning the value.
+    /// Steps: look the name up as <see cref="GetAsync"/> does; a missing or empty entry is Absent; a JSON object entry is Present only when every one of its members is a non-empty
+    /// string, number or boolean (so a row with a blank password is Absent, not half there); any other text is Present when non-empty. The text is dropped at once; a read problem is Unknown.
+    /// </remarks>
+    public Task<SecretExistence> ExistsAsync(SecretName name, CancellationToken ct)
+    {
+        try
+        {
+            var text = Lookup(name);
+            if (string.IsNullOrEmpty(text))
+            {
+                return Task.FromResult(SecretExistence.Absent);
+            }
+
+            if (text.TrimStart().StartsWith('{'))
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(text);
+                    if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        var members = 0;
+                        foreach (var member in doc.RootElement.EnumerateObject())
+                        {
+                            members++;
+                            var complete = member.Value.ValueKind switch
+                            {
+                                System.Text.Json.JsonValueKind.String => !string.IsNullOrEmpty(member.Value.GetString()),
+                                System.Text.Json.JsonValueKind.Number or System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => true,
+                                _ => false,
+                            };
+                            if (!complete)
+                            {
+                                return Task.FromResult(SecretExistence.Absent);
+                            }
+                        }
+
+                        return Task.FromResult(members > 0 ? SecretExistence.Present : SecretExistence.Absent);
+                    }
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Not JSON after all: a plain secret that starts with a brace.
+                }
+            }
+
+            return Task.FromResult(SecretExistence.Present);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(SecretExistence.Unknown);
+        }
+    }
 
     /// <summary>Finds a secret's text: the credentials file first (names under credentials/ only), then configuration.</summary>
     /// <param name="name">The logical name.</param>

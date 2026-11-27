@@ -96,15 +96,23 @@ public static class CredentialBrokerServiceCollectionExtensions
         services.AddScoped<ILeaseReaper, LeaseReaperService>();
         services.AddHostedService<LeaseReaperHostedService>();
 
+        // build-project-connections R3-B3: the "is this login in the vault?" worker, beside the reaper. The Platform API only queues rows; this is the one component that asks the vault.
+        services.AddScoped<IPresenceCheckStore, EfPresenceCheckStore>();
+        services.AddScoped<CredentialPresenceService>();
+        services.AddHostedService<PresenceCheckHostedService>();
+
         if (services.Any(d => d.ServiceType == typeof(ISecretStore)))
         {
-            services.AddSingleton<ISecretBackend>(sp => new StoreBackedSecretBackend(
+            services.AddSingleton(sp => new StoreBackedSecretBackend(
                 sp.GetRequiredService<ISecretStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetService<ISecretLeaseStore>(),
                 sp.GetService<ILoggerFactory>()?.CreateLogger<StoreBackedSecretBackend>()));
+            services.AddSingleton<ISecretBackend>(sp => sp.GetRequiredService<StoreBackedSecretBackend>());
+            services.AddSingleton<ISecretPresenceChecker>(sp => sp.GetRequiredService<StoreBackedSecretBackend>()); // SE-R01: the same object decides issuance and existence
         }
         else if (environment is null || environment.IsDevelopment())
         {
             services.AddSingleton<ISecretBackend, InMemorySecretBackend>();
+            services.AddSingleton<ISecretPresenceChecker, UnknownSecretPresenceChecker>(); // no vault: every check is Unknown, never Absent
         }
         else
         {

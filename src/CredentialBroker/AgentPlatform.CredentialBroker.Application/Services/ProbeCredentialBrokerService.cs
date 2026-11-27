@@ -236,6 +236,11 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             lease = obtained;
         }
+        catch (LoginNotInVaultException) when (subject.IntakeCycleId is not null)
+        {
+            // R3-B5, SE-R05: an intake CYCLE lease follows its project link like a run lease; after every check above passed, the backend's own not-found answer is the LoginNotInVault denial (audited before the 403).
+            throw await DenyAsync(request, started, CredentialDenyReason.LoginNotInVault, scope, subject.RevisionState, decision.HostPolicy, link).ConfigureAwait(false);
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "The secret backend did not issue a probe credential for {OwnerKind} {OwnerId} ({FailureType}).", subject.OwnerKind, subject.OwnerId, ex.GetType().Name);

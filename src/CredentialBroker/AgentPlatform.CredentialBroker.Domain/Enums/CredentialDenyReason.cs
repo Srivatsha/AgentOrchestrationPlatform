@@ -81,4 +81,11 @@ public enum CredentialDenyReason
     /// or a pair the connection replaced (SE-P07).
     /// </summary>
     LinkLoginInvalid,
+
+    /// <summary>
+    /// build-project-connections R3-B5, SE-R05: every policy check passed (run, link, provenance, scope, hosts, quota) and the secret backend answered "not found" for the login's entry (a static secret missing, or a
+    /// dynamic role nobody created). Decided ONLY from the backend's not-found result, after all policy checks, so a caller that fails policy never learns whether an entry exists. Any other backend failure is the
+    /// generic issuance failure (503).
+    /// </summary>
+    LoginNotInVault,
 }

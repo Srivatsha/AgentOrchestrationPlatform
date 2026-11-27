@@ -23,7 +23,7 @@ public sealed class SqlCredentialLoginUsageReader : ICredentialLoginUsageReader
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Read the last-write marker of the tenant's registry row: LoginWrittenAt and the writer's display name ("Unknown user" when no longer a member).
+    /// 1. Read the marker of the tenant's registry row: when the login pointer was created (CreatedAsLoginAt; revision 3) or, for a row written before revision 3, when its login was last written (LoginWrittenAt), and that person's display name ("Unknown user" when no longer a member).
     /// 2. Read the connections whose Active or Draft revision names the pair (via "connection").
     /// 3. Read the live links whose Approved or Pending revision froze the pair (via "link") with the project name (null outside a project).
     /// </remarks>
@@ -35,11 +35,11 @@ public sealed class SqlCredentialLoginUsageReader : ICredentialLoginUsageReader
         string? by = null;
         await using (var command = Command(
             connection,
-            @"SELECT s.LoginWrittenAt, u.DisplayName
+            @"SELECT COALESCE(s.LoginWrittenAt, s.CreatedAsLoginAt), u.DisplayName
               FROM security.TenantCredentialScopes s
-              LEFT JOIN tenancy.TenantUsers tu ON tu.TenantId = s.TenantId AND tu.UserId = s.LoginWrittenBy
+              LEFT JOIN tenancy.TenantUsers tu ON tu.TenantId = s.TenantId AND tu.UserId = COALESCE(s.LoginWrittenBy, s.CreatedBy)
               LEFT JOIN tenancy.Users u ON u.UserId = tu.UserId
-              WHERE s.TenantId = @Tenant AND s.TargetType = @Target AND s.ScopeName = @Scope AND s.LoginWrittenAt IS NOT NULL;",
+              WHERE s.TenantId = @Tenant AND s.TargetType = @Target AND s.ScopeName = @Scope AND COALESCE(s.LoginWrittenAt, s.CreatedAsLoginAt) IS NOT NULL;",
             tenantId, targetType, scopeName))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {

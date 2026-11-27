@@ -126,6 +126,15 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: the tenant comes from the validated principal; read the connection of that tenant only (another tenant's id is the same null); an archived one is null; the mailbox protocol is the Active revision's.</remarks>
+    public async Task<LinkConnectionLoginInfo?> FindConnectionLoginInfoAsync(Guid connectionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, _) = _guard.Current();
+        var connection = await _store.FindConnectionAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+        return connection is null || connection.IsArchived ? null : new LinkConnectionLoginInfo(connection.ConnectionId, connection.Name, connection.TypeKey, connection.MailboxProtocol);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>Steps: reachable project (404) and project admin (403); the Active, not archived connections of the tenant that this project has no live link to.</remarks>
     public async Task<IReadOnlyList<LinkableConnectionView>> ListLinkableConnectionsAsync(Guid projectId, CancellationToken cancellationToken)
     {

@@ -10,6 +10,7 @@
 // infra/terraform/network-policy.tf) - a defense-in-depth perimeter around this service, never
 // a substitute for the authentication and the authorization decision made on every single call.
 //
+// build-project-connections R3-B5: LoginNotInVault (the backend says the entry does not exist, decided only after every policy check) answers 403 with the fixed detail and code LOGIN_NOT_IN_VAULT.
 // build-project-connections: a run lease may carry an optional OperationKey (1 to 200 characters) and the three link denials (ProjectNotLinked, OperationNotAllowed, LinkLoginInvalid) answer 403 with a
 // fixed detail and the stable "code" extension PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID; the response of a granted lease carries LinkId and LinkRevisionId when a link decided it.
 //
@@ -203,6 +204,8 @@ public static class CredentialEndpoints
             CredentialDenyReason.ProjectNotLinked => ("PROJECT_NOT_LINKED", "This project has no approved link to the connection."),
             CredentialDenyReason.OperationNotAllowed => ("OPERATION_NOT_ALLOWED", "This project's link to the connection does not allow that operation."),
             CredentialDenyReason.LinkLoginInvalid => ("LINK_LOGIN_INVALID", "This project's login for the connection cannot be used."),
+            // R3-B5, SE-R05: fixed detail; it never names the login, the pair or the vault entry.
+            CredentialDenyReason.LoginNotInVault => ("LOGIN_NOT_IN_VAULT", "The login for this connection is not in the vault yet."),
             _ => (null, null),
         };
         return code is null

@@ -19,7 +19,7 @@ using AgentPlatform.Secrets.Domain;
 namespace AgentPlatform.Secrets.Adapters.HashiCorpVault;
 
 /// <summary>HashiCorp Vault KV v2 secret store with optional dynamic lease support.</summary>
-public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore
+public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore, ISecretExistenceStore, ISecretRoleExistenceStore
 {
     private readonly HttpClient _http;
     private readonly HashiCorpVaultOptions _options;
@@ -149,6 +149,12 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore
     {
         using var response = await SendAuthorizedAsync(
             () => new HttpRequestMessage(HttpMethod.Post, $"v1/{_options.LeaseMount}/creds/{Uri.EscapeDataString(role)}"), ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.BadRequest && await IsUnknownRoleAsync(response, ct).ConfigureAwait(false))
+        {
+            // SE-R01: the database engine answers 400 "unknown role" (and a missing mount path 404) for a role nobody created: the same not-found result, so the Broker can say LoginNotInVault.
+            throw new SecretNotFoundException();
+        }
+
         SecretHttp.ThrowForStatus(response.StatusCode);
         using var doc = await ParseAsync(response, ct).ConfigureAwait(false);
         var root = doc.RootElement;
@@ -187,6 +193,81 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore
         }
 
         return new SecretLeaseGrant(id.GetString()!, TimeSpan.FromSeconds(seconds), fields);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// build-project-connections R3-B4, SE-R01 (dynamic branch). Existence of a login's dynamic ROLE by status only.
+    /// Steps:
+    /// 1. GET v1/&lt;LeaseMount&gt;/roles/&lt;role&gt; (the role is URL-escaped); the response body is never read.
+    /// 2. 200 is Present, 404 is Absent; every other status, a timeout, a refusal or a transport failure is Unknown (never Absent).
+    /// </remarks>
+    public async Task<SecretExistence> RoleExistsAsync(string role, CancellationToken ct)
+    {
+        try
+        {
+            using var response = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, $"v1/{_options.LeaseMount}/roles/{Uri.EscapeDataString(role)}"), ct).ConfigureAwait(false);
+            return response.StatusCode switch
+            {
+                HttpStatusCode.OK => SecretExistence.Present,
+                HttpStatusCode.NotFound => SecretExistence.Absent,
+                _ => SecretExistence.Unknown,
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return SecretExistence.Unknown;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// build-project-connections R3-B4, SE-R04 (static KV v2 store). Existence by the METADATA endpoint only (GET v1/&lt;mount&gt;/metadata/&lt;prefix&gt;/&lt;name&gt;), never /data/.
+    /// Steps:
+    /// 1. GET the metadata path. 404 is Absent.
+    /// 2. 200: the entry is Present only when its current version exists and is neither destroyed nor deleted (a deletion_time in the past); a deleted or destroyed current version is Absent;
+    ///    a body that cannot be read is Unknown.
+    /// 3. Every other status, a timeout, a refusal or a transport failure is Unknown (never Absent). Nothing from the response is returned or logged.
+    /// </remarks>
+    public async Task<SecretExistence> ExistsAsync(SecretName name, CancellationToken ct)
+    {
+        try
+        {
+            var metaPath = _basePath.Replace("/data/", "/metadata/", StringComparison.Ordinal) + "/" + name.Value;
+            using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, "v1/" + metaPath), ct).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return SecretExistence.Absent;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return SecretExistence.Unknown;
+            }
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object
+                || !data.TryGetProperty("current_version", out var current) || !current.TryGetInt32(out var currentVersion)
+                || !data.TryGetProperty("versions", out var versions) || versions.ValueKind != JsonValueKind.Object)
+            {
+                return SecretExistence.Unknown;
+            }
+
+            if (currentVersion < 1 || !versions.TryGetProperty(currentVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), out var version) || version.ValueKind != JsonValueKind.Object)
+            {
+                return SecretExistence.Absent;
+            }
+
+            var destroyed = version.TryGetProperty("destroyed", out var d) && d.ValueKind == JsonValueKind.True;
+            var deleted = version.TryGetProperty("deletion_time", out var del) && del.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(del.GetString())
+                && DateTimeOffset.TryParse(del.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var deletedAt) && deletedAt <= _time.GetUtcNow();
+            return destroyed || deleted ? SecretExistence.Absent : SecretExistence.Present;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return SecretExistence.Unknown;
+        }
     }
 
     /// <inheritdoc/>
@@ -377,6 +458,38 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore
         _token = token.GetString()!;
         _tokenValidUntil = _time.GetUtcNow() + TimeSpan.FromSeconds(lease * 0.8);
         return _token;
+    }
+
+    /// <summary>Tells whether a 400 answer says the dynamic role is unknown (the errors array holds "unknown role" or "role ... not found"). The text is only compared, never returned or logged.</summary>
+    /// <param name="response">The 400 response (its body is already buffered).</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>True for an unknown-role answer; false for any other 400 or an unreadable body.</returns>
+    private static async Task<bool> IsUnknownRoleAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("errors", out var errors) || errors.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (var error in errors.EnumerateArray())
+            {
+                var text = error.ValueKind == JsonValueKind.String ? error.GetString() : null;
+                if (text is not null && (text.Contains("unknown role", StringComparison.OrdinalIgnoreCase)
+                    || (text.Contains("role", StringComparison.OrdinalIgnoreCase) && text.Contains("not found", StringComparison.OrdinalIgnoreCase))))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Parses a JSON response body, mapping malformed bodies to the typed failure.</summary>

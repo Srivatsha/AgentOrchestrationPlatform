@@ -57,4 +57,10 @@ public sealed class CredentialBrokerPolicyOptions
     /// relational jobs and mailbox Test/Discover jobs) and from the tenant's lease quota, so polling intakes cannot exhaust wizard tests or run grants and vice versa.
     /// </summary>
     public int IntakeCycleMaxPerTenantPerHour { get; set; } = 360;
+
+    /// <summary>build-project-connections R3-B3: how often the presence-check worker looks for queued "is this login in the vault?" rows. Defaults to 3 seconds; zero or less disables the worker.</summary>
+    public TimeSpan PresencePollInterval { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>The most presence checks one pass claims. Defaults to 10 (a pass repeats on its own interval, so a backlog drains over several passes).</summary>
+    public int PresenceBatchSize { get; set; } = 10;
 }

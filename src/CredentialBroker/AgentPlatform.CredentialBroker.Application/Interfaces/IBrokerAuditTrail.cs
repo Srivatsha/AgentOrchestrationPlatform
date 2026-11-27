@@ -43,6 +43,9 @@ public enum BrokerAuditKind
 
     /// <summary>A probe lease could not be issued (backend, record or audit failure).</summary>
     ProbeFailed,
+
+    /// <summary>A queued "is this login in the vault?" check was closed (build-project-connections R3-B3): Present, Absent or Unknown, never a value.</summary>
+    VaultChecked,
 }
 
 /// <summary>One thing the Broker did, with the facts the audit record needs. No credential value, ever.</summary>
@@ -101,6 +104,12 @@ public sealed record BrokerAuditEntry
 
     /// <summary>The link's Approved revision; recorded as the <c>linkRevisionId</c> attribute.</summary>
     public Guid? LinkRevisionId { get; init; }
+
+    /// <summary>The presence check a <see cref="BrokerAuditKind.VaultChecked"/> event concerns; recorded as the <c>checkId</c> attribute.</summary>
+    public Guid? PresenceCheckId { get; init; }
+
+    /// <summary>The answer of a presence check (Present, Absent or Unknown); recorded as the <c>result</c> attribute. Never an entry name or path.</summary>
+    public string? PresenceResult { get; init; }
 
     /// <summary>Gets the TTL the caller asked for.</summary>
     public TimeSpan? RequestedTtl { get; init; }

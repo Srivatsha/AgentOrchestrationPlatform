@@ -216,7 +216,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
         {
             // D4: a project link denial keeps its stable code so the Runner can give the plain refusal; any other denial stays LOGIN_REFUSED.
             await RecordQuietlyAsync(request, runId, jobId, scopeName, null, purpose, false, denied.Code ?? "LeaseDenied", hostPolicy, cancellationToken).ConfigureAwait(false);
-            return DatabaseLoginResult.Refused(denied.Code is RelationalErrorCodes.ProjectNotLinked or RelationalErrorCodes.OperationNotAllowed or RelationalErrorCodes.LinkLoginInvalid ? denied.Code : RelationalErrorCodes.LoginRefused);
+            return DatabaseLoginResult.Refused(denied.Code is RelationalErrorCodes.ProjectNotLinked or RelationalErrorCodes.OperationNotAllowed or RelationalErrorCodes.LinkLoginInvalid or RelationalErrorCodes.LoginNotInVault ? denied.Code : RelationalErrorCodes.LoginRefused);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

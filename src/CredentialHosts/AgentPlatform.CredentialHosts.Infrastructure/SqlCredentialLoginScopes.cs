@@ -41,7 +41,7 @@ public sealed class SqlCredentialLoginScopes : ICredentialLoginScopes
                                 INNER JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = d.WorkflowVersionId
                                 INNER JOIN registry.WorkflowDefinitions w ON w.WorkflowId = v.WorkflowId
                                 WHERE w.TenantId = @Tenant AND d.TargetType = @Target AND d.ScopeName = @Scope) THEN 2
-                   WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope AND LoginWrittenAt IS NOT NULL) THEN 2
+                   WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope AND (LoginWrittenAt IS NOT NULL OR CreatedAsLoginAt IS NOT NULL)) THEN 2
                    WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope
                                 AND CreatedBy = @User AND ((ProjectId IS NULL AND @Project IS NULL) OR ProjectId = @Project)) THEN 1
                    WHEN EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope) THEN 2
@@ -58,13 +58,13 @@ public sealed class SqlCredentialLoginScopes : ICredentialLoginScopes
     }
 
     /// <inheritdoc/>
-    /// <remarks>Steps: INSERT the row (CreatedBy the caller, ProjectId the project the login is added for; set once, never updated); a primary-key violation (2627 or 2601) means a concurrent add took it and answers false.</remarks>
+    /// <remarks>Steps: INSERT the row (CreatedBy the caller, ProjectId the project the login is added for; set once, never updated) with CreatedAsLoginAt now (SE-R07: the pair is Taken from this moment, even if the asset is later deleted, so a vault entry name is never silently reused); a primary-key violation (2627 or 2601) means a concurrent add took it and answers false.</remarks>
     public async Task<bool> TryReserveAsync(Guid tenantId, Guid userId, string targetType, string scopeName, Guid? projectId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = Command(
             connection,
-            "INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@Tenant, @Target, @Scope, @User, @Project);",
+            "INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId, CreatedAsLoginAt) VALUES (@Tenant, @Target, @Scope, @User, @Project, SYSUTCDATETIME());",
             tenantId, targetType, scopeName);
         command.Parameters.Add(new SqlParameter("@User", SqlDbType.UniqueIdentifier) { Value = userId });
         command.Parameters.Add(new SqlParameter("@Project", SqlDbType.UniqueIdentifier) { Value = (object?)projectId ?? DBNull.Value });

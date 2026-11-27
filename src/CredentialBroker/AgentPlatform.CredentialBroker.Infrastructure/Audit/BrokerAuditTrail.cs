@@ -13,6 +13,7 @@
 //   broker.probe.denied          a probe lease request was denied   Outcome Denied   ReasonCode = ProbeNotAvailable (unknown, foreign, unclaimed or finished test: one reason), ProbeLeaseOutstanding, ProbeCapExceeded, IntakeCapExceeded (email intake cycles, EI-R06), QuotaExceeded
 //   broker.probe.failed          probe issuance failed after policy   Outcome Error   BackendFailed, RecordWriteFailed or AuditWriteFailed
 //   broker.auth.failed           a request failed authentication or authorization   Outcome Denied   ReasonCode = BrokerAuthFailureReason name
+//   credentials.login.vault-checked   a queued presence check was closed (build-project-connections R3-B3)   Outcome Granted (Present, Absent or Unknown) or Error (the row failed re-validation, ReasonCode Invalid)   attributes checkId and result; the pair is in the TargetType and ScopeName columns; NEVER the vault entry name, path or any value. Best effort.
 //
 // Project connection links (build-project-connections D4, D9 SE-P12): a run lease or intake cycle lease for a connection is decided by the project's link. The lease and probe events then carry the
 // linkId and linkRevisionId attributes (also on a denial or failure once a link was found); a GRANT's Scope columns hold the ISSUED pair (the link's frozen pair) and the attributes
@@ -61,6 +62,9 @@ public sealed class BrokerAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A request failed authentication or authorization.</summary>
     public const string AuthFailed = "broker.auth.failed";
 
+    /// <summary>A queued presence check was closed (build-project-connections R3-B3): attributes checkId and result; the pair is in the typed columns; never the entry name or path.</summary>
+    public const string VaultChecked = "credentials.login.vault-checked";
+
     /// <summary>A probe lease was issued for a connection test.</summary>
     public const string ProbeGranted = "broker.probe.granted";
 
@@ -82,6 +86,7 @@ public sealed class BrokerAuditEventTypes : IAuditEventTypeProvider
         AuditEventTypeDefinition.Of(ProbeGranted, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Flag("submitted", loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true), AuditAttributeSpec.Text("requestedTargetType", 50), AuditAttributeSpec.Text("requestedScopeName", 100)),
         AuditEventTypeDefinition.Of(ProbeDenied, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("intakeCycleId", loggable: true), AuditAttributeSpec.Identifier("mailboxJobId", loggable: true), AuditAttributeSpec.Text("revisionState", 10, loggable: true), AuditAttributeSpec.Text("hostPolicy", 30, loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
         AuditEventTypeDefinition.Of(ProbeFailed, Category, AuditAttributeSpec.Identifier("connectionTestId", loggable: true), AuditAttributeSpec.Identifier("relationalJobId", loggable: true), AuditAttributeSpec.Identifier("linkId", loggable: true), AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
+        AuditEventTypeDefinition.Of(VaultChecked, Category, AuditAttributeSpec.Identifier("checkId", loggable: true), AuditAttributeSpec.Text("result", 10, loggable: true)),
         AuditEventTypeDefinition.Of(
             AuthFailed,
             Category,
@@ -259,6 +264,19 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
             attributes["revisionState"] = revisionState;
         }
 
+        if (type is BrokerAuditEventTypes.VaultChecked)
+        {
+            if (entry.PresenceCheckId is { } checkId)
+            {
+                attributes["checkId"] = checkId;
+            }
+
+            if (entry.PresenceResult is { } presenceResult)
+            {
+                attributes["result"] = presenceResult;
+            }
+        }
+
         if (type is BrokerAuditEventTypes.ProbeGranted && entry.Submitted is { } submitted)
         {
             attributes["submitted"] = submitted;
@@ -278,6 +296,7 @@ public sealed class BrokerAuditTrail : IBrokerAuditTrail
         BrokerAuditKind.ProbeGranted => (BrokerAuditEventTypes.ProbeGranted, AuditOutcome.Granted),
         BrokerAuditKind.ProbeDenied => (BrokerAuditEventTypes.ProbeDenied, AuditOutcome.Denied),
         BrokerAuditKind.ProbeFailed => (BrokerAuditEventTypes.ProbeFailed, AuditOutcome.Error),
+        BrokerAuditKind.VaultChecked => (BrokerAuditEventTypes.VaultChecked, entry.ReasonCode is null ? AuditOutcome.Granted : AuditOutcome.Error),
         _ => (BrokerAuditEventTypes.LeaseReaped, AuditOutcome.Granted),
     };
 

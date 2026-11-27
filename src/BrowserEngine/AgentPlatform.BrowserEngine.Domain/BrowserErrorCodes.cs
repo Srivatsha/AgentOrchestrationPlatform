@@ -107,6 +107,9 @@ public static class BrowserErrorCodes
     /// <summary>The credential for a secure text step could not be checked out; nothing was typed.</summary>
     public const string CredentialUnavailable = "CREDENTIAL_UNAVAILABLE";
 
+    /// <summary>The Credential Broker passed every policy check and says the project's login is not in the vault yet (build-project-connections R3-B5); nothing was typed. The Runner turns it into the plain step failure that names the login and the vault entry.</summary>
+    public const string LoginNotInVault = "LOGIN_NOT_IN_VAULT";
+
     /// <summary>A file reference is not an artifact of this run (or does not exist): one answer for every case (BE-C43).</summary>
     public const string UploadNotFound = "UPLOAD_NOT_FOUND";
 
@@ -150,6 +153,7 @@ public static class BrowserErrorCodes
         SecureTextAssetRequired => "This tool's secure text names a credential scope instead of a Credential asset. Pick a Credential asset in the tool and publish a new version; nothing was typed.",
         SecureTextAssetNotFound => "The Credential asset this tool types was not found for this run's project, so nothing was typed.",
         CredentialUnavailable => "The credential for this tool could not be checked out, so nothing was typed.",
+        LoginNotInVault => "The login for this connection is not in the vault yet, so nothing was typed.",
         UploadNotFound => "A file to upload was not found among this run's stored files, so nothing was sent.",
         DownloadTooLarge => "A download was larger than the limit and was discarded.",
         ActionFailed => "The browser action failed.",

@@ -27,6 +27,8 @@
 //   - Project links (build-project-connections D4, D9 SE-P12): when the policy decision carries a project link, the pair ISSUED is the link revision's frozen pair, not the requested one. The lease
 //     record, the legacy security.CredentialAuditLog issuance row and the platform trail then hold the ISSUED pair; the issuance reason text and the trail also carry the link id, the link revision id and
 //     (trail) the requested pair, so an investigator can tell whose login a run used. A lease no link decided is issued and audited exactly as before.
+//   - Login not in the vault (build-project-connections R3-B5, SE-R05): when the backend raises LoginNotInVaultException (its own not-found answer, after every policy check above passed) the request is denied with
+//     CredentialDenyReason.LoginNotInVault, audited before the 403; any other backend failure stays the generic issuance failure.
 //   - Revoke is by LeaseId only: the scope, backend lease id and times come from the Broker's own persisted record, never from the caller.
 
 namespace AgentPlatform.CredentialBroker.Application.Services;
@@ -153,6 +155,15 @@ public sealed class CredentialBrokerService : ICredentialBroker
             obtained.AssociateTenant(request.Caller.TenantId);
             obtained.ClampExpiry(obtained.IssuedAt + effectiveTtl);
             lease = obtained;
+        }
+        catch (LoginNotInVaultException)
+        {
+            // build-project-connections R3-B5, SE-R05: every policy check has passed, and the backend answered "not found" for the login's entry. Only THIS result (never a timeout, a refusal or an
+            // unreadable answer) becomes the LoginNotInVault denial; the denial is audited BEFORE the 403 leaves, like every other denial, and nothing names the entry, the pair or the vault.
+            _logger.LogWarning("The login for run {RunId} is not in the vault; the request is denied.", request.RunId);
+            await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, issueScope, "Denied: the login is not in the vault.")).ConfigureAwait(false);
+            await TryTrailAsync(Entry(BrokerAuditKind.LeaseDenied, request, started, CredentialDenyReason.LoginNotInVault.ToString(), hostPolicy: decision.HostPolicy, link: decision.Link)).ConfigureAwait(false);
+            throw new CredentialDeniedException(CredentialDenyReason.LoginNotInVault, "The login is not in the vault yet.");
         }
         catch (Exception ex)
         {

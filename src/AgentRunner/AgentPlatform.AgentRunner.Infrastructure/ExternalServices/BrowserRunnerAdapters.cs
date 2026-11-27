@@ -17,6 +17,7 @@ namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRuntime.Application.Interfaces;
 using AgentPlatform.AgentRuntime.Application.Models;
+using AgentPlatform.AgentRuntime.Domain.Exceptions;
 using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 using AgentPlatform.Artifacts.Application.Interfaces;
 using AgentPlatform.Artifacts.Domain;
@@ -44,7 +45,17 @@ public sealed class BrokerSecureValueLeaser : ISecureValueLeaser
     public async Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, Guid connectionId, CredentialAssetPointer asset, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         using var tenantScope = ServiceCallScope.ForTenant(tenantId);
-        var lease = await _broker.RequestAsync(new CredentialLeaseRequest(new RunId(runId), new CredentialScope(asset.TargetType, asset.ScopeName), timeToLive, connectionId), cancellationToken).ConfigureAwait(false);
+        CredentialLease lease;
+        try
+        {
+            lease = await _broker.RequestAsync(new CredentialLeaseRequest(new RunId(runId), new CredentialScope(asset.TargetType, asset.ScopeName), timeToLive, connectionId), cancellationToken).ConfigureAwait(false);
+        }
+        catch (CredentialCheckoutDeniedException denied) when (denied.Code == "LOGIN_NOT_IN_VAULT")
+        {
+            // build-project-connections R3-B5: the Broker passed every policy check and the vault says the login is not there yet; the browser runtime reports the fixed code and types nothing.
+            throw new SecureValueNotInVaultException();
+        }
+
         return new Handle(_broker, lease, tenantId);
     }
 

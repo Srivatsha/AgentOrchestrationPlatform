@@ -1,17 +1,17 @@
 // File: DevelopmentCredentialFileStore.cs
-// The Development implementation of the WRITE-ONLY login writer (ICredentialSecretWriter, build-browser-connection-wizard A5). It stores a login a user typed in the Console as one
-// row of the Development credentials file (Secrets:Development:CredentialsFile, the scripts/.logs/dev-logins.json format), which the Credential Broker's DevelopmentSecretStore reads
-// by name, so the next connection test or run uses the login WITHOUT restarting the Broker. It has no read method. It refuses to be constructed outside Development (a plain text
-// file is never a production store); production writers (HashiCorp, Azure Key Vault, Conjur) are a named follow-up. The name rule is the one shared function in the Secrets domain.
-// Nothing here logs, returns or throws a username, a password or the file path.
+// Development tooling and test seeding ONLY (build-project-connections R3-B2, owner 2026-11-26: the platform never takes or writes a login). It writes one row of the Development
+// credentials file (Secrets:Development:CredentialsFile, the scripts/.logs/dev-logins.json format) that the Credential Broker's DevelopmentSecretStore reads by name. NO host composes it:
+// the Platform API no longer registers a login writer (the ICredentialSecretWriter port is gone), and a person adds a Development login with scripts/dev-add-vault-login.ps1. It has no
+// read method and refuses to be constructed outside Development. Its CredentialsFileKey constant is the one name of the setting that names the file. Nothing here logs, returns or throws
+// a username, a password or the file path.
 
 using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
 
 namespace AgentPlatform.Secrets.Adapters.Development;
 
-/// <summary>Writes logins to the Development credentials file; write only, Development only.</summary>
-public sealed class DevelopmentCredentialFileStore : ICredentialSecretWriter
+/// <summary>Writes logins to the Development credentials file; Development tooling and tests only, composed by no host.</summary>
+public sealed class DevelopmentCredentialFileStore
 {
     /// <summary>The configuration key (under Secrets:Development) that names the credentials file.</summary>
     public const string CredentialsFileKey = "Secrets:Development:CredentialsFile";
@@ -37,7 +37,13 @@ public sealed class DevelopmentCredentialFileStore : ICredentialSecretWriter
         _path = Path.GetFullPath(credentialsFile);
     }
 
-    /// <inheritdoc/>
+    /// <summary>Stores the login row (creating or replacing it).</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="targetType">The target type (validated and lower-cased).</param>
+    /// <param name="scopeName">The scope name (validated and lower-cased).</param>
+    /// <param name="fields">Exactly username and password.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>A completed task.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Validate the target type and scope name with the shared rule (a bad one throws ArgumentException before any file is touched).

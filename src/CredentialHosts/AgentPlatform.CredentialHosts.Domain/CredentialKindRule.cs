@@ -69,6 +69,40 @@ public static class CredentialKindRule
         return assetKind is null or UsernamePassword;
     }
 
+    /// <summary>Tells whether a login of the given kind can exist for a target type at all (the check when no connection exists yet, as in the wizard's Sign-in step): Relational and Browser take UsernamePassword; Mailbox takes UsernamePassword or Microsoft365App; HttpApi takes UsernamePassword or ApiCredential.</summary>
+    /// <param name="targetType">The credential target type.</param>
+    /// <param name="kind">The kind text.</param>
+    /// <returns>True when the pair of target type and kind is one the platform knows.</returns>
+    public static bool IsKindPossibleFor(string? targetType, string? kind)
+    {
+        if (!IsKnownKind(kind))
+        {
+            return false;
+        }
+
+        if (string.Equals(targetType, "Mailbox", StringComparison.OrdinalIgnoreCase))
+        {
+            return kind is UsernamePassword or Microsoft365App;
+        }
+
+        if (string.Equals(targetType, CredentialHostNormalizer.HttpApiTargetType, StringComparison.OrdinalIgnoreCase))
+        {
+            return kind is UsernamePassword or ApiCredential;
+        }
+
+        return kind == UsernamePassword && (string.Equals(targetType, "Relational", StringComparison.OrdinalIgnoreCase) || string.Equals(targetType, "Browser", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The names of the secret fields the platform's reader for a kind expects in the vault entry (build-project-connections R3-B1): what the vault team must store. Read from the real readers: IMAP, SQL and website logins read username and password (the Runner's database login source, mailbox credential source and secure-text source); a Microsoft 365 app reads tenantId, clientId and clientSecret (the Graph mailbox client); an API credential is read as apiKey (an HTTP connection's bearer placement reads token and basic placement username and password instead; the connection's authentication placement decides).</summary>
+    /// <param name="kind">The kind (null reads as UsernamePassword).</param>
+    /// <returns>The field names, in the order to show them.</returns>
+    public static IReadOnlyList<string> SecretFields(string? kind) => kind switch
+    {
+        Microsoft365App => new[] { "tenantId", "clientId", "clientSecret" },
+        ApiCredential => new[] { "apiKey" },
+        _ => new[] { "username", "password" },
+    };
+
     /// <summary>The credential target type a connection type implies when its Active revision has no pair.</summary>
     /// <param name="typeKey">rest-api, sql-server, browser or mailbox (or another engine name).</param>
     /// <returns>HttpApi, Relational, Browser or Mailbox; null for a type that takes no credential.</returns>

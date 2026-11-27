@@ -48,7 +48,7 @@ public sealed class ConjurOptions
 }
 
 /// <summary>Conjur secret store.</summary>
-public sealed class ConjurSecretStore : ISecretStore
+public sealed class ConjurSecretStore : ISecretStore, ISecretExistenceStore
 {
     private readonly HttpClient _http;
     private readonly ConjurOptions _options;
@@ -190,6 +190,41 @@ public sealed class ConjurSecretStore : ISecretStore
     /// <inheritdoc/>
     public async Task<IReadOnlyList<SecretVersionInfo>> ListVersionsAsync(SecretName name, CancellationToken ct) =>
         (await FetchVersionsAsync(name, ct).ConfigureAwait(false)).Select(v => new SecretVersionInfo(v.Version, null, false)).ToList();
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// build-project-connections R3-B4, SE-R04. Existence by the RESOURCE endpoint only (GET resources/&lt;account&gt;/variable/&lt;id&gt;), never /secrets/.
+    /// Steps:
+    /// 1. GET the resource. 404 is Absent (residual risk, documented: Conjur also answers 404 for a variable the identity may not see).
+    /// 2. 200 is Present only when the JSON has a non-empty "secrets" array (a variable that exists but holds no version is Absent); an unreadable body is Unknown.
+    /// 3. Every other status, a timeout, a refusal or a transport failure is Unknown (never Absent). Nothing from the response is returned or logged.
+    /// </remarks>
+    public async Task<SecretExistence> ExistsAsync(SecretName name, CancellationToken ct)
+    {
+        try
+        {
+            using var response = await SendAuthorizedAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, $"resources/{_options.Account}/variable/{VariableId(name)}"), ct).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return SecretExistence.Absent;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return SecretExistence.Unknown;
+            }
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("secrets", out var secrets) && secrets.ValueKind == JsonValueKind.Array
+                ? (secrets.GetArrayLength() > 0 ? SecretExistence.Present : SecretExistence.Absent)
+                : SecretExistence.Unknown;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return SecretExistence.Unknown;
+        }
+    }
 
     private async Task<string> ReadValueAsync(SecretName name, int? version, CancellationToken ct)
     {

@@ -21,6 +21,13 @@ public sealed record LinkProjectView(Guid Id, string Name);
 /// <param name="TypeKey">The type key (rest-api, sql-server, browser, mailbox).</param>
 public sealed record LinkConnectionView(Guid Id, string Name, string TypeKey);
 
+/// <summary>The facts the login routes need about a connection (revision 3): never a login value.</summary>
+/// <param name="Id">The connection id.</param>
+/// <param name="Name">The connection name.</param>
+/// <param name="TypeKey">The type key (rest-api, sql-server, browser, mailbox).</param>
+/// <param name="MailboxProtocol">imap or graph for a mailbox connection (Active revision), else null.</param>
+public sealed record LinkConnectionLoginInfo(Guid Id, string Name, string TypeKey, string? MailboxProtocol);
+
 /// <summary>A login (Credential asset) as shown to people: name, where it lives and its kind label. The asset id is null where the caller may not know which asset it is.</summary>
 /// <param name="AssetId">The Credential asset id, or null (hidden from a caller without reach to the project).</param>
 /// <param name="Name">The asset name, or "Project login" where hidden.</param>
@@ -198,6 +205,9 @@ public interface IProjectConnectionLinkService
 
     /// <summary>SE-A05: the name and type key of a connection of the caller's tenant, read server-side (the login routes derive a project login's scope from them); null when unknown or archived.</summary>
     Task<LinkConnectionView?> FindConnectionIdentityAsync(Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>Revision 3: the name, type key and (for a mailbox) protocol of a connection of the caller's tenant, read server-side (the login routes derive the scope and check the kind from them); null when unknown or archived.</summary>
+    Task<LinkConnectionLoginInfo?> FindConnectionLoginInfoAsync(Guid connectionId, CancellationToken cancellationToken);
 
     /// <summary>The connections a project may still link to (project admins only).</summary>
     Task<IReadOnlyList<LinkableConnectionView>> ListLinkableConnectionsAsync(Guid projectId, CancellationToken cancellationToken);

@@ -97,6 +97,16 @@ public interface ICredentialAssetResolver
     Task<CredentialAssetPointer?> ResolveAsync(Guid tenantId, Guid projectId, string assetName, CancellationToken cancellationToken);
 }
 
+/// <summary>Raised by an <see cref="ISecureValueLeaser"/> when the Credential Broker says the login's vault entry does not exist (build-project-connections R3-B5). It carries no name, path or vault text.</summary>
+public sealed class SecureValueNotInVaultException : Exception
+{
+    /// <summary>Creates the exception with a fixed message.</summary>
+    public SecureValueNotInVaultException()
+        : base("The login is not in the vault yet.")
+    {
+    }
+}
+
 /// <summary>Leases a Credential asset's secret from the Credential Broker for one step, bound to the browser connection.</summary>
 public interface ISecureValueLeaser
 {
@@ -109,6 +119,7 @@ public interface ISecureValueLeaser
     /// <param name="timeToLive">The step timeout plus a margin (the Broker clamps it).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The lease; disposing it revokes the lease.</returns>
+    /// <exception cref="SecureValueNotInVaultException">The Broker passed every policy check and the vault says the login is not there yet (build-project-connections R3-B5); the caller reports LOGIN_NOT_IN_VAULT and types nothing.</exception>
     /// <exception cref="Exception">The lease was denied or failed; the caller reports a fixed code and types nothing.</exception>
     Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, Guid connectionId, CredentialAssetPointer asset, TimeSpan timeToLive, CancellationToken cancellationToken);
 }

@@ -124,6 +124,13 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
         }
         catch (CredentialCheckoutDeniedException denied)
         {
+            if (denied.Code == "LOGIN_NOT_IN_VAULT")
+            {
+                // build-project-connections R3-B5: every check passed and the vault says the intake's login is not there yet: the cycle pauses the intake with LOGIN_NOT_IN_VAULT (a vault team stores it and a person restarts the intake).
+                await RecordAsync(request, purpose, false, denied.Code, hostPolicy, hostText, cancellationToken).ConfigureAwait(false);
+                return new IntakeCredentialResult(null, IntakeReasonCodes.LoginNotInVault);
+            }
+
             if (denied.Code is "PROJECT_NOT_LINKED" or "LINK_LOGIN_INVALID" or "OPERATION_NOT_ALLOWED")
             {
                 // D4: the intake's project has no usable link to this mailbox connection. The cycle pauses the intake with the reason PROJECT_NOT_LINKED (a project admin links the connection and restarts it).

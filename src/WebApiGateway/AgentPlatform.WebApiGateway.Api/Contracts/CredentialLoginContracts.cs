@@ -1,13 +1,13 @@
 // File: CredentialLoginContracts.cs
-// Response bodies of the "logins by name" routes (build-browser-connection-wizard A4): api/v1/credential-logins. There is no request type: the write routes read their body by hand
-// (CredentialLoginsController), so no username or password ever sits in a bound model. No response type has a username, password, vault path or secret name: ids, names, the target type
-// and the derived scope name only.
+// Response bodies of the "logins by name" routes (build-browser-connection-wizard A4; revision 3 of build-project-connections): api/v1/credential-logins. There is no request type: the create route reads
+// its body by hand (CredentialLoginsController), and since revision 3 it refuses any value (the platform never takes a username or password). No response type has a username, password, vault path or
+// physical secret name: ids, names, the target type, the derived scope name, the kind, the LOGICAL vault entry name and the secret field NAMES only.
 
 namespace AgentPlatform.WebApiGateway.Api.Contracts;
 
 /// <summary>GET /api/v1/credential-logins/capabilities.</summary>
-/// <param name="CanAdd">True when this platform has a login store.</param>
-/// <param name="Reason">LOGIN_STORE_NOT_CONFIGURED when <paramref name="CanAdd"/> is false, else null.</param>
+/// <param name="CanAdd">True when the caller may add a login (decided by permissions only; no store is needed).</param>
+/// <param name="Reason">A fixed code when <paramref name="CanAdd"/> is false, else null.</param>
 public sealed record CredentialLoginCapabilitiesHttpResponse(bool CanAdd, string? Reason);
 
 /// <summary>One saved login (a Credential asset) in the list.</summary>
@@ -25,4 +25,18 @@ public sealed record SavedLoginHttpResponse(Guid AssetId, string Name, Guid? Pro
 /// <param name="LoginName">The asset name.</param>
 /// <param name="TargetType">The derived target type.</param>
 /// <param name="ScopeName">The derived scope name.</param>
-public sealed record StoredLoginHttpResponse(Guid AssetId, string LoginName, string TargetType, string ScopeName);
+/// <param name="Kind">The kind of the login.</param>
+/// <param name="VaultEntryName">The logical name the vault team stores the login under (credentials/&lt;tenant&gt;/&lt;target&gt;/&lt;scope&gt;, or the role name when CredentialLogins:VaultEntryForm is DynamicRole).</param>
+/// <param name="Fields">The secret field names the platform reads for this kind (UsernamePassword: username, password; Microsoft365App: tenantId, clientId, clientSecret; ApiCredential: apiKey).</param>
+public sealed record CreatedLoginHttpResponse(Guid AssetId, string LoginName, string TargetType, string ScopeName, string Kind, string VaultEntryName, IReadOnlyList<string> Fields);
+
+/// <summary>202 of POST /api/v1/credential-logins/{assetId}/vault-check.</summary>
+/// <param name="CheckId">The new check, or the one already Pending for the login's pair.</param>
+public sealed record VaultCheckRequestedHttpResponse(Guid CheckId);
+
+/// <summary>200 of GET /api/v1/credential-logins/{assetId}/vault-check.</summary>
+/// <param name="Status">notChecked, Pending, Done or Failed.</param>
+/// <param name="Result">Present, Absent or Unknown (Done or Failed), else null.</param>
+/// <param name="CheckedAt">When the Broker answered (UTC), or null.</param>
+/// <param name="CheckId">The latest check id, or null for notChecked.</param>
+public sealed record VaultCheckHttpResponse(string Status, string? Result, DateTime? CheckedAt, Guid? CheckId);

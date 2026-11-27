@@ -460,6 +460,14 @@ public sealed class BrowserToolRuntime : IBrowserToolRuntime
         {
             lease = await _leaser.LeaseAsync(call.TenantId, call.RunId, call.NodeId, audit.ConnectionId, asset, TimeSpan.FromMilliseconds(request.TimeoutMs) + LeaseMargin, cancellationToken).ConfigureAwait(false);
         }
+        catch (SecureValueNotInVaultException)
+        {
+            // build-project-connections R3-B5: the vault does not hold the login yet; the Runner turns this fixed code into the plain step failure. Nothing is typed and nothing about the entry is logged.
+            _logger.LogWarning("Node {NodeId}: the secure text login is not in the vault yet.", call.NodeId);
+            await RecordDeliveryAsync(call, scope, null, false, "LoginNotInVault", false, cancellationToken).ConfigureAwait(false);
+            await _audit.SecureTextRefusedAsync(audit, scope, "none", BrowserErrorCodes.LoginNotInVault).ConfigureAwait(false);
+            return Refused(call, BrowserErrorCodes.LoginNotInVault);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning("Node {NodeId}: the secure text credential could not be leased ({FailureType}).", call.NodeId, ex.GetType().Name);

@@ -40,7 +40,7 @@ public sealed class AzureKeyVaultOptions
 }
 
 /// <summary>Azure Key Vault secret store (workload identity or managed identity).</summary>
-public sealed class AzureKeyVaultSecretStore : ISecretStore
+public sealed class AzureKeyVaultSecretStore : ISecretStore, ISecretExistenceStore
 {
     private const string ApiVersion = "7.4";
     private const string ImdsTokenUrl = "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01";
@@ -166,6 +166,70 @@ public sealed class AzureKeyVaultSecretStore : ISecretStore
         }
 
         return list.OrderByDescending(v => v.CreatedAt).ToList();
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// build-project-connections R3-B4, SE-R04. Existence by the versions LISTING only (never GET secrets/&lt;name&gt;, which returns the value).
+    /// Steps:
+    /// 1. GET .../secrets/&lt;name&gt;/versions, following nextLink only on the vault host (at most 20 pages); the items carry ids and attributes, never values.
+    /// 2. 404, or a listing with no item, is Absent. The NEWEST version (by created) must be enabled and not past its exp attribute to be Present; a disabled or expired newest version is Absent.
+    /// 3. Every other status, a timeout, a permission refusal or an unreadable body is Unknown (never Absent). No exception text is surfaced.
+    /// </remarks>
+    public async Task<SecretExistence> ExistsAsync(SecretName name, CancellationToken ct)
+    {
+        try
+        {
+            var newestCreated = long.MinValue;
+            var newestUsable = false;
+            var any = false;
+            Uri? next = new Uri(_vault, $"secrets/{_prefix}{name.Flattened}/versions?api-version={ApiVersion}");
+            for (var page = 0; next is not null && page < 20; page++)
+            {
+                var url = next;
+                using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, url), ct).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    return SecretExistence.Absent;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    return SecretExistence.Unknown;
+                }
+
+                using var doc = await ParseAsync(response, ct).ConfigureAwait(false);
+                if (!doc.RootElement.TryGetProperty("value", out var items) || items.ValueKind != JsonValueKind.Array)
+                {
+                    return SecretExistence.Unknown;
+                }
+
+                foreach (var item in items.EnumerateArray())
+                {
+                    any = true;
+                    var attrs = item.TryGetProperty("attributes", out var a) ? a : default;
+                    var created = Epoch(attrs, "created")?.ToUnixTimeSeconds() ?? 0;
+                    var enabled = !(attrs.ValueKind == JsonValueKind.Object && attrs.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.False);
+                    var expired = Epoch(attrs, "exp") is { } exp && exp <= _time.GetUtcNow();
+                    if (created >= newestCreated)
+                    {
+                        newestCreated = created;
+                        newestUsable = enabled && !expired;
+                    }
+                }
+
+                next = doc.RootElement.TryGetProperty("nextLink", out var nl) && nl.ValueKind == JsonValueKind.String
+                       && Uri.TryCreate(nl.GetString(), UriKind.Absolute, out var nextUri) && nextUri.Host == _vault.Host
+                    ? nextUri
+                    : null;
+            }
+
+            return !any ? SecretExistence.Absent : newestUsable ? SecretExistence.Present : SecretExistence.Absent;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return SecretExistence.Unknown;
+        }
     }
 
     /// <summary>Reads one secret version from the data plane.</summary>

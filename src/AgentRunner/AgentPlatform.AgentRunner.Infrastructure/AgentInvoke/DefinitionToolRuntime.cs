@@ -103,10 +103,13 @@ public sealed partial class DefinitionToolRuntime
     /// <summary>Code: the project's login for the connection was replaced on the connection (SE-P07) or cannot be used.</summary>
     public const string LinkLoginInvalidCode = "LINK_LOGIN_INVALID";
 
-    /// <summary>Tells whether a code is one of the three project link refusal codes.</summary>
+    /// <summary>Code: every policy check passed and the Credential Broker says the project's login is not in the vault yet (build-project-connections R3-B5).</summary>
+    public const string LoginNotInVaultCode = "LOGIN_NOT_IN_VAULT";
+
+    /// <summary>Tells whether a code is one of the project link refusal codes (the three link codes and LOGIN_NOT_IN_VAULT).</summary>
     /// <param name="code">The code.</param>
-    /// <returns>True for PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED and LINK_LOGIN_INVALID.</returns>
-    public static bool IsLinkRefusalCode(string? code) => code is ProjectNotLinkedCode or OperationNotAllowedCode or LinkLoginInvalidCode;
+    /// <returns>True for PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID and LOGIN_NOT_IN_VAULT.</returns>
+    public static bool IsLinkRefusalCode(string? code) => code is ProjectNotLinkedCode or OperationNotAllowedCode or LinkLoginInvalidCode or LoginNotInVaultCode;
 
     private readonly IConnectorDefinitionStore _definitions;
     private readonly IConnectionStore _connections;
@@ -123,6 +126,8 @@ public sealed partial class DefinitionToolRuntime
     private readonly AgentPlatform.BrowserEngine.Application.Execution.IBrowserToolRuntime? _browser;
     private readonly IProjectConnectionLinkGate _linkGate;
     private readonly IProjectLinkRefusalAudit? _refusalAudit;
+    private readonly ILinkLoginReader? _linkLogins;
+    private readonly IVaultEntryNamer? _entryNamer;
 
     /// <summary>The extra life, beyond the step's own time budget, a credential lease is requested for (the Broker clamps the request to its own maximum).</summary>
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
@@ -152,6 +157,8 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="hostPolicy">The destination binding rule (owner decision 2026-11-20; supersedes build-connection-wizard W10). When absent, a call that needs a credential is refused (CREDENTIAL_HOST_NOT_ALLOWED): a credential is never sent without a host decision.</param>
     /// <param name="browser">The Browser engine runtime (build-browser-engine); null when this host does not compose it.</param>
     /// <param name="refusalAudit">Records a link refusal in the platform audit (runner.connection.link-refused), best effort; null when this host composes no audit.</param>
+    /// <param name="linkLogins">Reads the login name and frozen pair of the run's link for the LOGIN_NOT_IN_VAULT message (R3-B5); null leaves the message without login detail.</param>
+    /// <param name="entryNamer">Builds the logical vault entry name for that message (never logged, never in a span); null leaves the message without it.</param>
     public DefinitionToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, ConnectorManifestValidator validator, IConnectorRegistry registry,
         IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, IProjectConnectionLinkGate linkGate, ILogger<DefinitionToolRuntime> logger,
@@ -159,10 +166,14 @@ public sealed partial class DefinitionToolRuntime
         AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null,
         ICredentialHostPolicy? hostPolicy = null,
         AgentPlatform.BrowserEngine.Application.Execution.IBrowserToolRuntime? browser = null,
-        IProjectLinkRefusalAudit? refusalAudit = null)
+        IProjectLinkRefusalAudit? refusalAudit = null,
+        ILinkLoginReader? linkLogins = null,
+        IVaultEntryNamer? entryNamer = null)
     {
         _linkGate = linkGate;
         _refusalAudit = refusalAudit;
+        _linkLogins = linkLogins;
+        _entryNamer = entryNamer;
         _browser = browser;
         _audit = audit;
         _hostPolicy = hostPolicy;
@@ -454,7 +465,7 @@ public sealed partial class DefinitionToolRuntime
     /// <summary>Builds the refusal outcome of a project link refusal, with the plain message, and audits it best effort. Nothing was sent and no lease was requested (or the lease was denied).</summary>
     /// <param name="call">The call.</param>
     /// <param name="pin">The tool's pin (connection and operation).</param>
-    /// <param name="code">PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID.</param>
+    /// <param name="code">PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID or LOGIN_NOT_IN_VAULT.</param>
     /// <param name="connectionName">The connection's name for the message, or null (then "this connection").</param>
     /// <param name="projectId">The run's project, when known (for the audit).</param>
     /// <param name="cancellationToken">Cancellation.</param>
@@ -469,7 +480,11 @@ public sealed partial class DefinitionToolRuntime
     {
         var name = string.IsNullOrWhiteSpace(connectionName) ? "this connection" : connectionName;
         string message;
-        if (code == OperationNotAllowedCode)
+        if (code == LoginNotInVaultCode)
+        {
+            message = await LoginNotInVaultMessageAsync(call, pin, name, cancellationToken).ConfigureAwait(false);
+        }
+        else if (code == OperationNotAllowedCode)
         {
             var operation = await OperationDisplayNameAsync(call.TenantId, pin, cancellationToken).ConfigureAwait(false);
             message = $"This project's link to {name} does not allow {operation}.";
@@ -491,6 +506,22 @@ public sealed partial class DefinitionToolRuntime
         }
 
         return new DefinitionToolOutcome(null, code, message, true, LinkRefused: true);
+    }
+
+    /// <summary>Builds the plain LOGIN_NOT_IN_VAULT message: "The login &lt;login name&gt; is not in the vault yet. Ask your vault team to store it at &lt;vault entry name&gt;." (R3-B5, SE-R06).</summary>
+    /// <param name="call">The call (the run and its tenant).</param>
+    /// <param name="pin">The tool's pin (the connection).</param>
+    /// <param name="connectionName">The connection's name, used when the login cannot be read.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The message. The entry name is the LOGICAL name (own tenant id, frozen target type and scope, in the form the Broker's backend reads); it goes only into this message, never a log line, span or audit record.</returns>
+    /// <remarks>Steps: read the run's link login (fresh; the project comes from the run); with a login and a valid pair build the full message; otherwise a message that names the connection and asks the vault team to store the login.</remarks>
+    private async Task<string> LoginNotInVaultMessageAsync(DefinitionToolCall call, DefinitionPin pin, string connectionName, CancellationToken cancellationToken)
+    {
+        var facts = _linkLogins is null ? null : await _linkLogins.FindAsync(call.TenantId, call.RunId, pin.ConnectionId, cancellationToken).ConfigureAwait(false);
+        var entry = facts is null || _entryNamer is null ? null : _entryNamer.EntryName(call.TenantId, facts.TargetType, facts.ScopeName);
+        return facts is not null && entry is not null
+            ? $"The login {facts.LoginName} is not in the vault yet. Ask your vault team to store it at {entry}."
+            : $"The login for {connectionName} is not in the vault yet. Ask your vault team to store it.";
     }
 
     /// <summary>Reads the display name of the pinned operation from the pinned definition version's manifest; falls back to the key (or "this operation").</summary>
