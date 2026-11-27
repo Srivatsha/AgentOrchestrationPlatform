@@ -6,13 +6,18 @@
 //     same name and deleting it are all refused with CredentialAssetLinkedException naming the connection (and change nothing); rewriting the same pair and kind is fine;
 //   * once the link is removed (or its revision is no longer Pending or Approved) the same writes work, except that a delete is still refused while a historical revision refers to the
 //     asset through the foreign key (the exception then names no connection);
-//   * the check runs inside the write's transaction: two concurrent attempts to change a linked asset all fail, none slips through.
+//   * the check runs inside the write's transaction: two concurrent attempts to change a linked asset all fail, none slips through;
+//   * (revision cycle 1, QA-P01) REAL BARRIER RACES between the real link store (request, approve) and the asset writer changing the asset's pair: each iteration releases both threads at once, exactly one
+//     side loses (CREDENTIAL_ASSET_LINKED for the asset write, or a coded link refusal for the request), and after every iteration no Pending or Approved link revision names a pair that differs from its asset's.
 
 namespace AgentPlatform.AssetsService.Tests.Integration;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
 
+using AgentPlatform.AgentCatalog.Application.ProjectLinks;
+using AgentPlatform.AgentCatalog.Domain.Exceptions;
+using AgentPlatform.AgentCatalog.Infrastructure.Persistence;
 using AgentPlatform.AssetsService.Application.Services;
 using AgentPlatform.AssetsService.Domain.Exceptions;
 using AgentPlatform.AssetsService.Infrastructure.Persistence;
@@ -280,6 +285,129 @@ public sealed class AssetCredentialLinkLockTests
 
         Assert.All(await Task.WhenAll(attempts), r => Assert.Equal("refused", r));
         Assert.Equal("busy-scope", await ScalarAsync<string>("SELECT CredentialScopeName FROM assets.Assets WHERE AssetId = @A;", ("@A", id)));
+    }
+
+    private const int RaceIterations = 12;
+
+    private static SqlProjectConnectionLinkStore LinkStore() => new(TestSupport.ConnectionString);
+
+    private static async Task<(World W, Guid AssetId, LinkAssetFacts Facts)> RaceWorldAsync(string name)
+    {
+        var w = await SeedAsync();
+        await BuildWriter(w.TenantId).CreateCredentialPointerAsync(name, w.ProjectId, "Relational", "race-scope", "UsernamePassword");
+        var id = await AssetIdAsync(w, name, w.ProjectId);
+        return (w, id, new LinkAssetFacts(id, name, w.ProjectId, "Relational", "race-scope", "UsernamePassword"));
+    }
+
+    /// <summary>The number of Pending or Approved link revisions of the tenant whose frozen pair differs from their Credential asset's current pair (must always be 0).</summary>
+    private static async Task<int> MismatchedRevisionsAsync(Guid tenantId) =>
+        await ScalarAsync<int>(
+            @"SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions r INNER JOIN assets.Assets a ON a.AssetId = r.CredentialAssetId
+              WHERE r.TenantId = @T AND r.Status IN (N'Pending', N'Approved') AND (r.CredentialTargetType <> a.CredentialTargetType OR r.CredentialScopeName <> a.CredentialScopeName);",
+            ("@T", tenantId));
+
+    /// <summary>Runs two actions released by one barrier and returns their labels; a deadlock victim is labelled DEADLOCK (a loser, never a winner).</summary>
+    private static async Task<string[]> RaceAsync(Func<Task<string>> first, Func<Task<string>> second)
+    {
+        using var barrier = new Barrier(2);
+        async Task<string> Run(Func<Task<string>> action)
+        {
+            barrier.SignalAndWait();
+            try
+            {
+                return await action();
+            }
+            catch (ProjectConnectionLinkException ex)
+            {
+                return ex.Code;
+            }
+            catch (CredentialAssetLinkedException)
+            {
+                return "CREDENTIAL_ASSET_LINKED";
+            }
+            catch (Exception ex) when (ex is SqlException { Number: 1205 } || ex.InnerException is SqlException { Number: 1205 })
+            {
+                return "DEADLOCK";
+            }
+        }
+
+        return await Task.WhenAll(Task.Run(() => Run(first)), Task.Run(() => Run(second)));
+    }
+
+    /// <summary>QA-P01 (request): a link REQUEST naming the asset races a change of the asset's pair. Exactly one wins: either the Pending revision is recorded and the pair change is refused (CREDENTIAL_ASSET_LINKED), or the pair changed first and the request is refused by the insert guard; never both, and no revision ever disagrees with its asset. Both orders must be seen only as outcomes, never as a mismatch.</summary>
+    [Fact]
+    public async Task Race_RequestAgainstPairChange_ExactlyOneWins_AndNoRevisionDisagreesWithItsAsset()
+    {
+        var outcomes = new Dictionary<string, int>();
+        for (var i = 0; i < RaceIterations; i++)
+        {
+            var (w, _, facts) = await RaceWorldAsync("Race login");
+            var request = new NewLinkRequest(w.TenantId, Guid.NewGuid(), Guid.NewGuid(), w.ConnectionId, w.ProjectId, w.UserId, facts, "All", Array.Empty<string>());
+
+            var results = await RaceAsync(
+                async () =>
+                {
+                    await LinkStore().CreateLinkAsync(request, CancellationToken.None);
+                    return "REQUEST_RECORDED";
+                },
+                async () =>
+                {
+                    await BuildWriter(w.TenantId).UpsertCredentialPointerAsync("Race login", w.ProjectId, "Relational", "race-scope-changed", "UsernamePassword");
+                    return "PAIR_CHANGED";
+                });
+
+            var requestWon = results[0] == "REQUEST_RECORDED";
+            var changeWon = results[1] == "PAIR_CHANGED";
+            Assert.True(requestWon ^ changeWon, "exactly one side must win: " + string.Join(" / ", results));
+            Assert.Equal(0, await MismatchedRevisionsAsync(w.TenantId));
+            var pending = await ScalarAsync<int>("SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions WHERE TenantId = @T AND Status = N'Pending';", ("@T", w.TenantId));
+            Assert.Equal(requestWon ? 1 : 0, pending);
+            var scope = await ScalarAsync<string>("SELECT CredentialScopeName FROM assets.Assets WHERE TenantId = @T AND Name = N'Race login';", ("@T", w.TenantId));
+            Assert.Equal(changeWon ? "race-scope-changed" : "race-scope", scope);
+            if (requestWon)
+            {
+                Assert.Equal("CREDENTIAL_ASSET_LINKED", results[1]);
+            }
+            else
+            {
+                Assert.Contains(results[0], new[] { "LINK_CHANGED", "LINK_TARGET_NOT_FOUND", "DEADLOCK" });
+            }
+
+            var key = requestWon ? "request first" : "change first";
+            outcomes[key] = outcomes.GetValueOrDefault(key) + 1;
+        }
+
+        Assert.Equal(RaceIterations, outcomes.Values.Sum());
+    }
+
+    /// <summary>QA-P01 (approve): the approval of a Pending revision races a change of the asset's pair. The Pending revision already locks the asset, so the pair change loses every time (CREDENTIAL_ASSET_LINKED), the approval succeeds, the link points at an Approved revision and that revision's pair equals the asset's.</summary>
+    [Fact]
+    public async Task Race_ApproveAgainstPairChange_TheChangeAlwaysLoses_AndTheApprovedPairMatchesTheAsset()
+    {
+        for (var i = 0; i < RaceIterations; i++)
+        {
+            var (w, assetId, facts) = await RaceWorldAsync("Race login");
+            var linkId = Guid.NewGuid();
+            var revisionId = Guid.NewGuid();
+            await LinkStore().CreateLinkAsync(new NewLinkRequest(w.TenantId, linkId, revisionId, w.ConnectionId, w.ProjectId, w.UserId, facts, "All", Array.Empty<string>()), CancellationToken.None);
+
+            var results = await RaceAsync(
+                async () =>
+                {
+                    await LinkStore().ApproveAsync(w.TenantId, revisionId, w.CheckerId, null, null, _ => null, CancellationToken.None);
+                    return "APPROVED";
+                },
+                async () =>
+                {
+                    await BuildWriter(w.TenantId).UpsertCredentialPointerAsync("Race login", w.ProjectId, "Relational", "race-scope-changed", "UsernamePassword");
+                    return "PAIR_CHANGED";
+                });
+
+            Assert.Equal(new[] { "APPROVED", "CREDENTIAL_ASSET_LINKED" }, results);
+            Assert.Equal(0, await MismatchedRevisionsAsync(w.TenantId));
+            Assert.Equal(revisionId, await ScalarAsync<Guid>("SELECT ApprovedRevisionId FROM connectors.ProjectConnectionLinks WHERE LinkId = @L;", ("@L", linkId)));
+            Assert.Equal("race-scope", await ScalarAsync<string>("SELECT CredentialScopeName FROM assets.Assets WHERE AssetId = @A;", ("@A", assetId)));
+        }
     }
 
     /// <summary>The management reader returns the kind of a Credential asset (never a value) and nothing for other types.</summary>
