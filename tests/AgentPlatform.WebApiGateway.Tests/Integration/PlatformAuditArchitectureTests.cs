@@ -30,6 +30,7 @@ public static class AuditCoverage
         "GET api/v1/admin/secret-health",
         "GET api/v1/artifacts/{}/content",
         "GET api/v1/audit/events/export",
+        "GET api/v1/connections/{}/query-tests/{}",
         "GET api/v1/llm/provider-keys",
         "GET api/v1/projects/{}/llm/provider-keys",
     };
@@ -111,6 +112,7 @@ public sealed class PlatformAuditArchitectureTests : IClassFixture<AuthAndHealth
         // build-email-intake: the intake service writes its own intake.* and connectors.* audit records for these, granted and denied.
         "DELETE api/v1/projects/{}/intakes/{}",
         "POST api/v1/connections/{}/mailbox-jobs",
+        "POST api/v1/connections/{}/queries/check", // build-project-connections-b D3: the pure statement check (no database, nothing stored); rate limited per user instead of audited
         "POST api/v1/projects/{}/intakes",
         "POST api/v1/projects/{}/intakes/{}/start",
         "POST api/v1/projects/{}/intakes/{}/stop",

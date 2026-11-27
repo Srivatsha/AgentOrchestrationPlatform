@@ -95,6 +95,7 @@ public static class RelationalEngineServiceCollectionExtensions
             services.TryAddSingleton<IRelationalConnectionDetailsReader>(_ => new SqlRelationalConnectionDetailsReader(platformConnectionString));
             services.TryAddSingleton<IRelationalLoginTargetReader>(_ => new SqlRelationalLoginTargetReader(platformConnectionString)); // WB-F01(a): the login source own read for its host decision.
             services.TryAddSingleton<IRelationalJobResultStore>(_ => new SqlRelationalJobResultStore(platformConnectionString));
+            services.TryAddSingleton<ILinkLoginCheckTargetReader>(_ => new SqlLinkLoginCheckTargetReader(platformConnectionString)); // build-project-connections-b L2: the link revision's frozen pair for a claimed link login check.
         }
 
         services.TryAddSingleton<IDatabaseLoginSource, IntegratedSecurityLoginSource>();
@@ -108,6 +109,8 @@ public static class RelationalEngineServiceCollectionExtensions
         });
         services.AddSingleton<IRelationalConnectionTestService, RelationalConnectionTestService>();
         services.AddSingleton<IRelationalDiscoveryService, RelationalDiscoveryService>();
+        services.AddSingleton<IRelationalQueryTestService, RelationalQueryTestService>();
+        services.AddSingleton<IRelationalLinkLoginCheckService, RelationalLinkLoginCheckService>();
         services.AddSingleton<IConnectionEngineDescriptor, SqlServerConnectionEngineDescriptor>();
         services.AddSingleton<IConnectionEngineDescriptorRegistry, ConnectionEngineDescriptorRegistry>();
         services.AddSingleton<IRelationalToolRuntime, RelationalToolRuntime>();

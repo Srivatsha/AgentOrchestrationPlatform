@@ -13,11 +13,16 @@
 // SQL errors are translated to the brief's codes (never a 500): 2601/2627 on the live-link indexes LINK_EXISTS, on the one-Pending index CHANGE_PENDING; 547 on the decision CHECK
 // MAKER_CHECKER; the trigger errors 50500 to 50531 LINK_CHANGED, ALREADY_DECIDED, LINK_TARGET_NOT_FOUND or DATA_SCOPE_INVALID. A deadlock victim is retried up to three times.
 // Replay safety: this store is called only from Platform API request handling, never from orchestration code.
+// Slice L3 (migration 0074): the store also holds the LINK LOGIN CHECK job rows and evidence. A LinkLoginCheck job is inserted on the connection's ACTIVE revision under the connection lock (limits
+// counted from the job table: per minute and 20 per user / 100 per tenant per rolling hour); the Platform API never writes a result column (the Runner completes the job). Evidence is the newest
+// Completed check of ANY revision of the link whose TestedTargetSha256 equals WriteRightsTarget.Hash(the revision's pair, the connection's ACTIVE server/port/database), judged by the shared
+// LoginWriteRights.Judge; the approval transaction reads it again under its locks and refuses WRITABLE_LOGIN_NOT_ALLOWED through the service's re-check.
 
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Application.ProjectLinks;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
+using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Data.SqlClient;
 
 namespace AgentPlatform.AgentCatalog.Infrastructure.Persistence;
@@ -103,6 +108,31 @@ WHERE r.TenantId = @T";
     {
         await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         return await ReadOperationsAsync(connection, null, tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: read the Draft version's manifest and the latest Published one of the connection's definition in the tenant; the waiting operations are the Draft's keys the Published one lacks (no Draft: none).</remarks>
+    public async Task<IReadOnlyList<ConnectionOperation>> ListWaitingOperationsAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        string? draft = null;
+        await using (var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT TOP (1) v.ManifestJson FROM connectors.Connections c
+              INNER JOIN connectors.ConnectorDefinitionVersions v ON v.DefinitionId = c.DefinitionId AND v.TenantId = c.TenantId
+              WHERE c.TenantId = @T AND c.ConnectionId = @C AND v.Status = N'Draft';",
+            ("@T", tenantId), ("@C", connectionId)))
+        {
+            draft = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        }
+
+        if (draft is null)
+        {
+            return new List<ConnectionOperation>();
+        }
+
+        var published = (await ReadOperationsAsync(connection, null, tenantId, connectionId, cancellationToken).ConfigureAwait(false)).Select(o => o.Key).ToHashSet(StringComparer.Ordinal);
+        return LinkOperationReader.Read(draft).Where(o => !published.Contains(o.Key)).ToList();
     }
 
     /// <inheritdoc/>
@@ -378,9 +408,11 @@ WHERE r.TenantId = @T";
         InTransactionAsync<int>(
             async (connection, transaction) =>
             {
+                // R2: the connection row first (the order connection approval and InsertLoginCheckAsync use), then the revision and the link.
+                await LockConnectionOfRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
                 var linkId = await LockRevisionAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false);
                 var link = await ReadLockedLinkAsync(connection, transaction, tenantId, linkId, cancellationToken).ConfigureAwait(false) ?? throw LinkChanged();
-                var detail = await ReadDetailAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
+                var detail =await ReadDetailAsync(connection, transaction, tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
                 if (detail.Revision.Status != ProjectLinkRules.StatusPending)
                 {
                     throw AlreadyDecided();
@@ -397,9 +429,15 @@ WHERE r.TenantId = @T";
                     ? await ReadScopeAsync(connection, transaction, tenantId, type, name, cancellationToken).ConfigureAwait(false)
                     : new ScopeRegistrationFacts(false, null);
                 var operations = await ReadOperationsAsync(connection, transaction, tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false);
-                if (validate(new ApprovalSnapshot(detail, facts, asset, scope, operations.Select(o => o.Key).ToList())) is not null)
+                var verdict = facts is not null && IsRelational(facts.TypeKey) && detail.Revision.ScopeName is not null
+                    ? (await ReadEvidenceAsync(connection, transaction, tenantId, detail.Link.LinkId, detail.Link.ConnectionId, detail.Revision.TargetType, detail.Revision.ScopeName, cancellationToken).ConfigureAwait(false)).Verdict
+                    : LoginRightsVerdict.NoEvidence;
+                var reason = validate(new ApprovalSnapshot(detail, facts, asset, scope, operations.Select(o => o.Key).ToList(), operations, verdict));
+                if (reason is not null)
                 {
-                    throw LinkChanged();
+                    throw reason == LinkLoginRule.RecheckReason
+                        ? new ProjectConnectionLinkException(LinkLoginRule.RefusalCode, 409, LinkLoginRule.RefusalMessage)
+                        : LinkChanged();
                 }
 
                 if (link.Approved is { } previous)
@@ -457,6 +495,267 @@ WHERE r.TenantId = @T";
                 return true;
             },
             cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: one plain connection (no transaction): read the evidence the way the approval transaction does.</remarks>
+    public async Task<LinkLoginEvidence> ReadLoginEvidenceAsync(Guid tenantId, Guid linkId, Guid connectionId, string? targetType, string? scopeName, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        return await ReadEvidenceAsync(connection, null, tenantId, linkId, connectionId, targetType, scopeName, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: on one plain connection (no lock) the same counts the insert makes: per minute per user and per tenant (TEST_RATE_LIMITED, all job kinds), then LinkLoginCheck jobs per rolling hour per user and per tenant (LINK_LOGIN_CHECK_RATE_LIMITED). ADVISORY: the insert repeats them under the connection lock.</remarks>
+    public async Task<string?> CheckLoginCheckLimitsAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        return await LimitCodeAsync(connection, null, tenantId, userId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps (one transaction, lock order connection, then the job row; the link tables are only read):
+    /// 1. Find the link revision of the tenant and the connection of its link (none: the one 404).
+    /// 2. Lock the connection row: archived, not Relational, no Active revision, no details row and a connection with no login of its own are 409 CONNECTION_ARCHIVED, NOT_RELATIONAL, CONNECTION_NOT_ACTIVE, NO_DETAILS, LINK_LOGIN_NOT_AVAILABLE.
+    /// 3. Under the lock read the link revision again: a removed link, a revision that is not Pending or Approved or one with no pair is LINK_LOGIN_NOT_AVAILABLE.
+    /// 4. The limits (TEST_RATE_LIMITED, LINK_LOGIN_CHECK_RATE_LIMITED, 429).
+    /// 5. Insert the Pending job on the ACTIVE revision with the link revision id. The one-open-job index is JOB_OPEN; the trigger errors 50554 and 50555 are LINK_LOGIN_NOT_AVAILABLE.
+    /// </remarks>
+    public Task InsertLoginCheckAsync(Guid tenantId, Guid userId, Guid linkRevisionId, Guid jobId, CancellationToken cancellationToken) =>
+        InTransactionAsync(
+            async (connection, transaction) =>
+            {
+                Guid connectionId;
+                await using (var find = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"SELECT l.ConnectionId FROM connectors.ProjectConnectionLinkRevisions r
+                      INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = r.LinkId AND l.TenantId = r.TenantId
+                      WHERE r.RevisionId = @R AND r.TenantId = @T;",
+                    ("@R", linkRevisionId), ("@T", tenantId)))
+                {
+                    connectionId = await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid found ? found : throw ProjectConnectionLinkException.TargetNotFound();
+                }
+
+                Guid? active;
+                bool hasOwnLogin;
+                await using (var lockConnection = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"SELECT CASE WHEN c.ArchivedAt IS NULL THEN 0 ELSE 1 END, d.EngineType, c.ActiveRevisionId, a.CredentialScopeName
+                      FROM connectors.Connections c WITH (UPDLOCK, HOLDLOCK)
+                      INNER JOIN connectors.ConnectorDefinitions d ON d.DefinitionId = c.DefinitionId AND d.TenantId = c.TenantId
+                      LEFT JOIN connectors.ConnectionRevisions a ON a.RevisionId = c.ActiveRevisionId AND a.ConnectionId = c.ConnectionId AND a.TenantId = c.TenantId
+                      WHERE c.ConnectionId = @C AND c.TenantId = @T;",
+                    ("@C", connectionId), ("@T", tenantId)))
+                await using (var reader = await lockConnection.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        throw ProjectConnectionLinkException.TargetNotFound();
+                    }
+
+                    if (reader.GetInt32(0) == 1)
+                    {
+                        throw Coded("CONNECTION_ARCHIVED");
+                    }
+
+                    if (!string.Equals(reader.GetString(1), "Relational", StringComparison.Ordinal))
+                    {
+                        throw Coded("NOT_RELATIONAL");
+                    }
+
+                    active = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+                    hasOwnLogin = !reader.IsDBNull(3);
+                }
+
+                if (active is null)
+                {
+                    throw Coded("CONNECTION_NOT_ACTIVE");
+                }
+
+                await using (var details = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    "SELECT COUNT(*) FROM connectors.RelationalConnectionDetails WHERE RevisionId = @A AND ConnectionId = @C AND TenantId = @T;",
+                    ("@A", active.Value), ("@C", connectionId), ("@T", tenantId)))
+                {
+                    if ((int)(await details.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0) == 0)
+                    {
+                        throw Coded("NO_DETAILS");
+                    }
+                }
+
+                if (!hasOwnLogin)
+                {
+                    throw Coded(LinkLoginRule.NotAvailableCode);
+                }
+
+                await using (var state = SqlCatalogSupport.Command(
+                    connection, transaction,
+                    @"SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions r
+                      INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = r.LinkId AND l.TenantId = r.TenantId
+                      WHERE r.RevisionId = @R AND r.TenantId = @T AND l.ConnectionId = @C AND l.RemovedAt IS NULL AND r.[Status] IN (N'Pending', N'Approved') AND r.CredentialScopeName IS NOT NULL;",
+                    ("@R", linkRevisionId), ("@T", tenantId), ("@C", connectionId)))
+                {
+                    if ((int)(await state.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0) == 0)
+                    {
+                        throw Coded(LinkLoginRule.NotAvailableCode);
+                    }
+                }
+
+                if (await LimitCodeAsync(connection, transaction, tenantId, userId, cancellationToken).ConfigureAwait(false) is { } limit)
+                {
+                    throw new ProjectConnectionLinkException(limit, 429, LinkLoginRule.MessageFor(limit));
+                }
+
+                await ExecuteAsync(
+                    connection, transaction,
+                    @"INSERT INTO connectors.RelationalIntrospectionJobs (JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind, LinkRevisionId)
+                      VALUES (@J, @T, @C, @A, @U, N'LinkLoginCheck', @R);",
+                    cancellationToken, ("@J", jobId), ("@T", tenantId), ("@C", connectionId), ("@A", active.Value), ("@U", userId), ("@R", linkRevisionId)).ConfigureAwait(false);
+                return 0;
+            },
+            cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: one tenant-filtered SELECT of the LinkLoginCheck job by id and link revision; its own verdict is judged against the hash the Runner stored (so only a job that completed OK for a target has one); nothing else is selected.</remarks>
+    public async Task<LinkLoginCheckJobRead?> ReadLoginCheckJobAsync(Guid tenantId, Guid linkRevisionId, Guid jobId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT Status, OutcomeCode, WarningCodes, TestedTargetSha256, CompletedAt FROM connectors.RelationalIntrospectionJobs
+              WHERE JobId = @J AND TenantId = @T AND LinkRevisionId = @R AND JobKind = N'LinkLoginCheck';",
+            ("@J", jobId), ("@T", tenantId), ("@R", linkRevisionId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var status = reader.GetString(0);
+        var outcome = Text(reader, 1);
+        var tested = Text(reader, 3);
+        var verdict = tested is null ? LoginRightsVerdict.NoEvidence : LoginWriteRights.Judge(status, outcome, Text(reader, 2), tested, tested);
+        return new LinkLoginCheckJobRead(jobId, status, outcome, reader.IsDBNull(4) ? null : reader.GetDateTime(4), verdict);
+    }
+
+    /// <summary>The evidence lookup shared by the view and the approval transaction.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The transaction, or null.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="linkId">The link.</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="targetType">The revision's frozen target type, or null.</param>
+    /// <param name="scopeName">The revision's frozen scope name, or null.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The verdict, when it was checked and whether the connection has an open job.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Is a job open on the connection (Pending or Running)?
+    /// 2. Read the connection's ACTIVE destination (server, port, database): none (not Relational, no Active revision) or no pair on the revision is NoEvidence.
+    /// 3. Hash (pair + destination) with the one pure function; read the newest Completed LinkLoginCheck of any revision of this link with exactly that stored hash (a login swap or a destination change finds none).
+    /// 4. Judge it with LoginWriteRights.Judge (not OK, no hash or another hash is NoEvidence).
+    /// </remarks>
+    private static async Task<LinkLoginEvidence> ReadEvidenceAsync(
+        SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid linkId, Guid connectionId, string? targetType, string? scopeName, CancellationToken cancellationToken)
+    {
+        bool open;
+        await using (var openCommand = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM connectors.RelationalIntrospectionJobs WHERE TenantId = @T AND ConnectionId = @C AND [Status] IN (N'Pending', N'Running')) THEN 1 ELSE 0 END;",
+            ("@T", tenantId), ("@C", connectionId)))
+        {
+            open = Convert.ToInt32(await openCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
+        }
+
+        if (scopeName is null)
+        {
+            return new LinkLoginEvidence(LoginRightsVerdict.NoEvidence, null, open);
+        }
+
+        string? server = null;
+        string? database = null;
+        var port = 0;
+        await using (var destination = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT rd.ServerName, rd.Port, rd.DatabaseName FROM connectors.Connections c
+              INNER JOIN connectors.RelationalConnectionDetails rd ON rd.TenantId = c.TenantId AND rd.ConnectionId = c.ConnectionId AND rd.RevisionId = c.ActiveRevisionId
+              WHERE c.TenantId = @T AND c.ConnectionId = @C;",
+            ("@T", tenantId), ("@C", connectionId)))
+        await using (var reader = await destination.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                server = reader.GetString(0);
+                port = reader.GetInt32(1);
+                database = reader.GetString(2);
+            }
+        }
+
+        if (server is null || database is null)
+        {
+            return new LinkLoginEvidence(LoginRightsVerdict.NoEvidence, null, open);
+        }
+
+        var hash = WriteRightsTarget.Hash(targetType, scopeName, server, port, database);
+        await using var evidence = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT TOP (1) j.Status, j.OutcomeCode, j.WarningCodes, j.TestedTargetSha256, j.CompletedAt
+              FROM connectors.RelationalIntrospectionJobs j
+              INNER JOIN connectors.ProjectConnectionLinkRevisions r ON r.TenantId = j.TenantId AND r.RevisionId = j.LinkRevisionId
+              WHERE j.TenantId = @T AND j.JobKind = N'LinkLoginCheck' AND j.Status = N'Completed' AND j.TestedTargetSha256 = @H AND r.LinkId = @L
+              ORDER BY j.CompletedAt DESC, j.RequestedAt DESC;",
+            ("@T", tenantId), ("@H", hash), ("@L", linkId));
+        await using var found = await evidence.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await found.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return new LinkLoginEvidence(LoginRightsVerdict.NoEvidence, null, open);
+        }
+
+        var verdict = LoginWriteRights.Judge(found.GetString(0), Text(found, 1), Text(found, 2), Text(found, 3), hash);
+        return new LinkLoginEvidence(verdict, found.IsDBNull(4) ? null : found.GetDateTime(4), open);
+    }
+
+    /// <summary>Counts the link login check limits (the same statements before and inside the insert transaction).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The transaction, or null.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="userId">The requester.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>TEST_RATE_LIMITED, LINK_LOGIN_CHECK_RATE_LIMITED or null.</returns>
+    /// <remarks>Steps: jobs of any kind requested in the last minute per user (10) and per tenant (30), the limits every relational job request shares; then LinkLoginCheck jobs in the last hour per user (20) and per tenant (100).</remarks>
+    private static async Task<string?> LimitCodeAsync(SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid userId, CancellationToken cancellationToken)
+    {
+        async Task<int> Count(string window, bool onlyChecks, bool perUser)
+        {
+            await using var command = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT COUNT(*) FROM connectors.RelationalIntrospectionJobs WHERE TenantId = @T" + (perUser ? " AND RequestedBy = @U" : string.Empty)
+                + (onlyChecks ? " AND JobKind = N'LinkLoginCheck'" : string.Empty) + " AND RequestedAt > " + window + ";",
+                ("@T", tenantId), ("@U", userId));
+            return (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0);
+        }
+
+        const string minute = "DATEADD(MINUTE, -1, SYSUTCDATETIME())";
+        const string hour = "DATEADD(HOUR, -1, SYSUTCDATETIME())";
+        if (await Count(minute, false, true).ConfigureAwait(false) >= SqlRelationalJobStore.PerUserPerMinute || await Count(minute, false, false).ConfigureAwait(false) >= SqlRelationalJobStore.PerTenantPerMinute)
+        {
+            return LinkLoginRule.MinuteLimitCode;
+        }
+
+        return await Count(hour, true, true).ConfigureAwait(false) >= LinkLoginRule.PerUserPerHour || await Count(hour, true, false).ConfigureAwait(false) >= LinkLoginRule.PerTenantPerHour
+            ? LinkLoginRule.HourlyLimitCode
+            : null;
+    }
+
+    /// <summary>The 409 refusal of a code of slice L3 with its fixed text.</summary>
+    /// <param name="code">The code.</param>
+    /// <returns>The refusal.</returns>
+    private static ProjectConnectionLinkException Coded(string code) => new(code, 409, LinkLoginRule.MessageFor(code));
+
+    /// <summary>Tells whether a connection type key is a Relational connection.</summary>
+    /// <param name="typeKey">The type key.</param>
+    /// <returns>True for Relational.</returns>
+    private static bool IsRelational(string typeKey) => LinkLoginRule.IsRelational(typeKey);
 
     /// <summary>Rejects or withdraws a Pending revision in one transaction and, when it was the link's first revision, removes the link.</summary>
     /// <param name="tenantId">The tenant.</param>
@@ -528,6 +827,36 @@ WHERE r.TenantId = @T";
                     "INSERT INTO connectors.ProjectConnectionLinkOperations (RevisionId, TenantId, OperationKey) VALUES (@R, @T, @K);",
                     cancellationToken, ("@R", revisionId), ("@T", tenantId), ("@K", key)).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>Locks the connection row of a link revision (UPDLOCK, HOLDLOCK) so the approval reads the destination and evidence under the same lock order as the login check insert.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The transaction.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="revisionId">The link revision.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <remarks>Steps: 1. Find the connection id of the revision's link with a plain read (none: nothing to lock, the later steps give the 404). 2. Lock that Connections row. Every other path locks the connection before any link row, so no inversion.</remarks>
+    private static async Task LockConnectionOfRevisionAsync(SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid revisionId, CancellationToken cancellationToken)
+    {
+        object? connectionId;
+        await using (var find = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT l.ConnectionId FROM connectors.ProjectConnectionLinkRevisions r
+              INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = r.LinkId AND l.TenantId = r.TenantId
+              WHERE r.RevisionId = @R AND r.TenantId = @T;",
+            ("@R", revisionId), ("@T", tenantId)))
+        {
+            connectionId = await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (connectionId is Guid id)
+        {
+            await using var lockCommand = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT ConnectionId FROM connectors.Connections WITH (UPDLOCK, HOLDLOCK) WHERE ConnectionId = @C AND TenantId = @T;",
+                ("@C", id), ("@T", tenantId));
+            await lockCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -890,6 +1219,8 @@ WHERE r.TenantId = @T";
             new("MAKER_CHECKER", 403, "You cannot approve or reject your own request. A different person with connectors.publish must decide it."),
         547 when ex.Message.Contains("FK_ProjectConnectionLinkRevisions_Asset", StringComparison.Ordinal) || ex.Message.Contains("FK_ProjectConnectionLinks_Project", StringComparison.Ordinal)
             || ex.Message.Contains("FK_ProjectConnectionLinks_Connection", StringComparison.Ordinal) => ProjectConnectionLinkException.TargetNotFound(),
+        2601 or 2627 when ex.Message.Contains("UX_RelationalIntrospectionJobs_OneOpen", StringComparison.Ordinal) => Coded(LinkLoginRule.JobOpenCode),
+        50554 or 50555 => Coded(LinkLoginRule.NotAvailableCode),
         50512 => ProjectConnectionLinkException.TargetNotFound(),
         50510 => new("LINK_INVALID", 400, "The request could not be recorded as a pending link request."),
         50522 => AlreadyDecided(),

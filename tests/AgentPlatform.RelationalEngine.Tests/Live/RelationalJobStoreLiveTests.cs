@@ -85,6 +85,38 @@ public sealed class RelationalJobStoreLiveTests
         Assert.Equal("Failed|DB_LOGIN_FAILED|-|7", await StatusAsync(failed.JobId));
     }
 
+    /// <summary>SE-B11 (revision cycle 1): completing a Test stores the tested-target digest the Runner computed (read back from the job row); a result without one (the target could not be pinned) stores NULL, which is never evidence.</summary>
+    [Fact]
+    public async Task CompleteTest_StoresTheTestedTargetDigest()
+    {
+        var store = new SqlRelationalJobResultStore(PlatformSeed.ConnectionString);
+        var (seed, revision) = await ConnectionWithDraftAsync();
+        var digest = WriteRightsTarget.Hash("Relational", "db-read", Lab.Server, Lab.Port, Lab.Database);
+        var pinned = await InsertJobAsync(seed, revision, RelationalJobKinds.Test);
+        Assert.True(await store.TryClaimAsync(pinned, "runner-a", default));
+        Assert.True(await store.CompleteTestAsync(pinned, new ConnectionTestResult("OK", Array.Empty<string>(), 5, digest), default));
+        var (seed2, revision2) = await ConnectionWithDraftAsync();
+        var unpinned = await InsertJobAsync(seed2, revision2, RelationalJobKinds.Test);
+        Assert.True(await store.TryClaimAsync(unpinned, "runner-a", default));
+        Assert.True(await store.CompleteTestAsync(unpinned, new ConnectionTestResult("OK", Array.Empty<string>(), 5), default));
+
+        Assert.Equal(digest, await DigestAsync(pinned.JobId));
+        Assert.Null(await DigestAsync(unpinned.JobId));
+    }
+
+    /// <summary>Reads the stored tested-target digest of a job, or null.</summary>
+    /// <param name="job">The job id.</param>
+    /// <returns>The digest text, or null when none is stored.</returns>
+    private static async Task<string?> DigestAsync(Guid job)
+    {
+        await using var connection = new SqlConnection(PlatformSeed.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT TestedTargetSha256 FROM connectors.RelationalIntrospectionJobs WHERE JobId = @J;";
+        command.Parameters.Add(LiveSql.Guid("@J", job));
+        return await command.ExecuteScalarAsync() as string;
+    }
+
     /// <summary>W40: stale open jobs (Pending or Running past the cut-off) are Expired and no longer block a new job on the connection.</summary>
     [Fact]
     public async Task ExpireStale_FreesTheConnection()

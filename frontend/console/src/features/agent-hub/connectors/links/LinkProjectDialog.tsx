@@ -13,6 +13,8 @@
  * nothing changes for runs until they do.
  * Revision 3 (owner 2026-11-26): the Console takes no username or password. New login sends a name and a kind only; after it the dialog shows
  * "Store this login in your vault at <entry name>" with Copy and the fields. A link may be requested for a login that is not in the vault yet.
+ * Updated 2026-11-27 (build-project-connections-b, B4; screen 9): step 2 shows each item's kind label (Table, View, Indexed view, Query...), lists items that wait for the connection's approval
+ * disabled with "(waiting for approval)", adds an "In a workflow" card (how a picked query appears as a Run tool step with its @inputs bound), and says items added later are not given until the link is changed.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -366,7 +368,16 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
                           />
                         </td>
                         <td>{o.displayName}</td>
-                        <td className="text-ink-soft">{o.kind}</td>
+                        <td className="text-ink-soft">{o.kindLabel ?? o.kind}</td>
+                      </tr>
+                    ))}
+                    {(choices.waitingOperations ?? []).map((w) => (
+                      <tr key={`waiting-${w.key}`} data-testid={`waiting-${w.key}`} className="text-ink-muted">
+                        <td>
+                          <input type="checkbox" disabled checked={false} aria-label={`Allow ${w.displayName} (waiting for approval)`} />
+                        </td>
+                        <td>{`${w.displayName} (waiting for approval)`}</td>
+                        <td>{w.kindLabel}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -374,8 +385,14 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
               </div>
             )}
             {dataScope === 'selected' && dataInvalid && <p className="text-xs text-ink-muted">Tick at least one item, or choose everything.</p>}
+            {choices.operations.some((o) => o.kindLabel === 'Query' || /query/i.test(o.kind)) && (
+              <div className="rounded-md bg-section-head p-3 text-sm text-ink-soft" data-testid="in-a-workflow">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">In a workflow</p>
+                <p className="mt-1">A query you pick appears as a tool for a Run tool step. Its inputs are written @name; the step fills each one from a binding, for example {'{{item.VendorId}}'} inside a For Each.</p>
+              </div>
+            )}
             <p className="text-xs text-ink-muted" data-testid="later-note">
-              Something added to the connection later is not given to this project automatically when "Only what I pick" is chosen.
+              Items added later are not given to this project until its link is changed.
             </p>
           </>
         )}

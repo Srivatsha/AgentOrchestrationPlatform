@@ -20,6 +20,9 @@ WHERE o.object_id = OBJECT_ID(@twoPartName) AND s.name = @schema AND o.name = @o
   AND o.object_id > 0 AND o.is_ms_shipped = 0 AND s.name NOT IN (N'sys', N'INFORMATION_SCHEMA')
 ORDER BY c.column_id;";
 
+    /// <summary>SE-B12: the type of the object a bound name resolves to (U table, V view, SN synonym, ...); no row when the name resolves to nothing the login can see. Engine-authored; the name is a bound parameter.</summary>
+    public const string ObjectTypeByName = "SELECT o.type FROM sys.objects o WHERE o.object_id = OBJECT_ID(@name) AND o.object_id > 0;";
+
     /// <summary>Introspection: tables and views the login can see, with their readable-or-not columns and a primary-key flag, bounded by a bound TOP and ordered for stable output. Metadata views only; system schemas excluded.</summary>
     public const string Introspection = @"
 WITH objs AS (
@@ -30,7 +33,8 @@ WITH objs AS (
     ORDER BY s.name, o.name
 )
 SELECT objs.schema_name, objs.object_name, objs.object_type, c.name AS column_name, ty.name AS type_name, c.is_nullable,
-       CASE WHEN pk.column_id IS NULL THEN 0 ELSE 1 END AS is_key
+       CASE WHEN pk.column_id IS NULL THEN 0 ELSE 1 END AS is_key,
+       CASE WHEN objs.object_type = 'V' AND EXISTS (SELECT 1 FROM sys.indexes xi WHERE xi.object_id = objs.object_id AND xi.index_id = 1) THEN 1 ELSE 0 END AS is_indexed_view
 FROM objs
 JOIN sys.columns c ON c.object_id = objs.object_id
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id

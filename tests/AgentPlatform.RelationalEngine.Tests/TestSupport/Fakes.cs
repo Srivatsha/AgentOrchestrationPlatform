@@ -36,6 +36,9 @@ public sealed class FakeProvider : IRelationalProvider
     /// <summary>The scripted write-right warnings.</summary>
     public IReadOnlyList<string> Warnings { get; set; } = Array.Empty<string>();
 
+    /// <summary>When set, the write-rights probe fails with this code (the connection answered but the probe did not).</summary>
+    public string? WriteProbeError { get; set; }
+
     /// <summary>The scripted introspection result.</summary>
     public IntrospectionResult Introspection { get; set; } = new(Array.Empty<IntrospectedObject>(), false, null, null);
 
@@ -51,6 +54,20 @@ public sealed class FakeProvider : IRelationalProvider
         Calls++;
         Reads.Add(request);
         return Task.FromResult(OnRead(request));
+    }
+
+    /// <summary>Query test statements received by TestQueryAsync.</summary>
+    public List<(RelationalCallContext Context, QueryTestStatement Statement)> QueryTests { get; } = new();
+
+    /// <summary>The scripted query test result.</summary>
+    public QueryTestReadResult QueryTestResult { get; set; } = new(new[] { new QueryTestColumn("Id", "int", true) }, false, new IReadOnlyList<string?>[] { new string?[] { "1" } }, false, false, null);
+
+    /// <inheritdoc/>
+    public Task<QueryTestReadResult> TestQueryAsync(RelationalCallContext context, QueryTestStatement statement, CancellationToken cancellationToken)
+    {
+        Calls++;
+        QueryTests.Add((context, statement));
+        return Task.FromResult(QueryTestResult);
     }
 
     /// <inheritdoc/>
@@ -72,7 +89,7 @@ public sealed class FakeProvider : IRelationalProvider
     public Task<WriteRightsResult> ProbeWriteRightsAsync(RelationalCallContext context, CancellationToken cancellationToken)
     {
         Calls++;
-        return Task.FromResult(new WriteRightsResult(Warnings, null));
+        return Task.FromResult(new WriteRightsResult(WriteProbeError is null ? Warnings : Array.Empty<string>(), WriteProbeError));
     }
 
     /// <inheritdoc/>
@@ -92,11 +109,14 @@ public sealed class RecordingLoginSource : IDatabaseLoginSource
     /// <summary>The refusal code to return, or null to return an integrated login.</summary>
     public string? RefuseWith { get; set; }
 
+    /// <summary>When set, builds the login to deliver instead of the integrated one (a test of the delivered lease binding).</summary>
+    public Func<DatabaseLogin>? LoginFactory { get; set; }
+
     /// <inheritdoc/>
     public Task<DatabaseLoginResult> ResolveAsync(DatabaseLoginRequest request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
-        return Task.FromResult(RefuseWith is null ? DatabaseLoginResult.Ok(DatabaseLogin.IntegratedSecurity()) : DatabaseLoginResult.Refused(RefuseWith));
+        return Task.FromResult(RefuseWith is null ? DatabaseLoginResult.Ok(LoginFactory?.Invoke() ?? DatabaseLogin.IntegratedSecurity()) : DatabaseLoginResult.Refused(RefuseWith));
     }
 }
 
@@ -149,13 +169,16 @@ public sealed class FakeValidator : IReadOnlyStatementValidator
     /// <summary>Templates validated.</summary>
     public List<string> Seen { get; } = new();
 
+    /// <summary>The reads-from names an accepted template reports (SE-B12).</summary>
+    public IReadOnlyList<string> ReadsFrom { get; set; } = Array.Empty<string>();
+
     /// <inheritdoc/>
     public StatementValidationResult Validate(string template, IReadOnlyList<RelationalParameterDeclaration> declaredParameters, IReadOnlyList<RelationalColumnDeclaration> declaredColumns)
     {
         Seen.Add(template);
         return new[] { "DELETE", "INSERT", "UPDATE", ";" }.Any(w => template.Contains(w, StringComparison.OrdinalIgnoreCase))
             ? StatementValidationResult.Refused(RelationalErrorCodes.QueryNotReadOnly, 0)
-            : StatementValidationResult.Accepted;
+            : StatementValidationResult.AcceptedReading(ReadsFrom);
     }
 }
 

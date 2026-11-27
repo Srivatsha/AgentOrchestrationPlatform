@@ -4,6 +4,9 @@
 // compares the revision's row version, hands the LOCKED rows to the service's validation callback (hashes, maker-checker, validators), and only then publishes the version, supersedes
 // the old Active revision, activates the new one, moves the pointer and marks the submission Approved. The SQL triggers repeat the author and contributor rules, so a path that skips the
 // service still cannot let a contributor approve. Every statement filters by the caller's tenant (same not-found for a foreign id, C2). Parameterized SQL only.
+// build-project-connections-b (slice B3b): the approval also locks the definition row (UPDLOCK, HOLDLOCK) after the connection, so the bundle it hands to the validation callback carries the manifests of
+// every ever-published version (SE-B10: PublishedAt IS NOT NULL) read under that lock; the bundle carries the newest write-rights result for the revision being activated (SE-B11); and
+// ReadViewFactsAsync reads the approver's extra facts (finished query tests, link counts, tools pinned to a removed key). Nothing here reads a query result, a value or a secret.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -129,7 +132,7 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Find the submission (tenant filtered) to learn its connection; lock the connection, then the definition version it names, then re-read the submission and the revision.
+    /// 1. Find the submission (tenant filtered) to learn its connection; lock the connection, then the definition row (SE-B10: the bundle then reads every ever-published manifest under that lock), then the definition version it names, then re-read the submission and the revision.
     /// 2. The revision must be the submitted Draft and its row version must equal the If-Match token (stale conflict).
     /// 3. Run the service's validation over the locked bundle (status, maker-checker, recomputed hashes versus the echo, validators). It throws on any refusal and nothing has changed.
     /// 4. Publish the version (publisher = approver, the manifest hash computed here), supersede the old Active revision, activate the revision, move ActiveRevisionId and mark the
@@ -140,6 +143,7 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
         {
             var first = await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
             var activeRevisionId = await LockConnectionAsync(connection, transaction, tenantId, first.ConnectionId, cancellationToken).ConfigureAwait(false);
+            await LockDefinitionAsync(connection, transaction, tenantId, first.ConnectionId, cancellationToken).ConfigureAwait(false);
             var submission = await ReadSubmissionAsync(connection, transaction, tenantId, submissionId, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
             var bundle = await LoadSubmissionBundleAsync(connection, transaction, tenantId, submission, @lock: true, cancellationToken).ConfigureAwait(false) ?? throw new AgentCatalogNotFoundException();
 
@@ -229,6 +233,32 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
 
             return true;
         }, cancellationToken);
+
+    /// <summary>Locks the row of the connection's definition (UPDLOCK, HOLDLOCK) in the tenant, after the connection lock (the order every wizard writer uses); a missing definition is a not-found.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The open transaction.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="connectionId">The connection whose definition is locked.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    private static async Task LockDefinitionAsync(SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        Guid definitionId;
+        await using (var find = SqlCatalogSupport.Command(
+            connection, transaction, "SELECT DefinitionId FROM connectors.Connections WHERE ConnectionId = @C AND TenantId = @T;", ("@C", connectionId), ("@T", tenantId)))
+        {
+            definitionId = await find.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is Guid found ? found : throw new AgentCatalogNotFoundException();
+        }
+
+        // A primary-key lookup, exactly as the wizard save locks it, so both take the same single-row lock in the same order (connection, then definition).
+        await using var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT DefinitionId FROM connectors.ConnectorDefinitions WITH (UPDLOCK, HOLDLOCK) WHERE DefinitionId = @D AND TenantId = @T;", ("@D", definitionId), ("@T", tenantId));
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not Guid)
+        {
+            throw new AgentCatalogNotFoundException();
+        }
+    }
 
     /// <summary>Locks the connection row in the tenant and returns its ActiveRevisionId; not-found when absent, conflict when archived.</summary>
     private static async Task<Guid?> LockConnectionAsync(SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
@@ -374,7 +404,178 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
         // Mailbox (build-email-intake): the same for the mailbox details (null for other engines).
         var mailbox = await SqlMailboxDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, revisionId, cancellationToken).ConfigureAwait(false);
         var activeMailbox = active is null ? null : await SqlMailboxDetailsStore.ReadInAsync(connection, transaction, tenantId, connectionId, active.RevisionId, cancellationToken).ConfigureAwait(false);
-        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names, details, activeDetails, mailbox, activeMailbox);
+        // SE-B10: when an owned Draft is in play, every ever-published manifest (read under the definition lock at approval, so the key re-check cannot race a publish).
+        IReadOnlyList<string>? everPublished = null;
+        if (summary.DefinitionOwned && draftVersion is { Status: "Draft" })
+        {
+            var manifests = new List<string>();
+            await using var read = SqlCatalogSupport.Command(
+                connection, transaction,
+                "SELECT ManifestJson FROM connectors.ConnectorDefinitionVersions WHERE DefinitionId = @D AND TenantId = @T AND PublishedAt IS NOT NULL ORDER BY VersionNumber;",
+                ("@D", summary.DefinitionId), ("@T", tenantId));
+            await using var manifestReader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await manifestReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                manifests.Add(manifestReader.GetString(0));
+            }
+
+            everPublished = manifests;
+        }
+
+        var rights = details is null ? null : await ReadWriteRightsAsync(connection, transaction, tenantId, connectionId, revision, active, details, activeDetails, cancellationToken).ConfigureAwait(false);
+        return new SubmissionBundle(submission, summary, revision, active, draftVersion, published, contributors, summary.DefinitionOwned, names, details, activeDetails, mailbox, activeMailbox, everPublished, rights);
+    }
+
+    /// <summary>Reads the newest known write-rights result for the revision being activated (SE-B11).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The open transaction, or null.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="revision">The revision being activated.</param>
+    /// <param name="active">The Active revision, or null.</param>
+    /// <param name="details">The revision's relational details.</param>
+    /// <param name="activeDetails">The Active revision's relational details, or null.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The newest fact, or null when none exists.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The newest Completed Connection Test job (outcome OK) of the revision itself THAT TESTED THE REVISION'S CURRENT TARGET: its TestedTargetSha256 must equal the digest of the revision's
+    ///    credential pair and server/port/database as read now (under the approval lock at approval; a Draft is edited in place, so an older Test of another pair or destination is no evidence). A job with
+    ///    no digest (before migration 0073, or one the Runner could not pin) is no evidence. Its warning codes are the fact (the Runner marks an unanswered probe LOGIN_RIGHTS_UNKNOWN).
+    /// 2. When the Active revision has the SAME login (credential pair) and the SAME server, port and database, the newest query test job on the Active revision whose result document still exists (not purged:
+    ///    a query test runs only on the Active revision, SE-B01, and its result is kept 15 minutes) with its writeRights object checked=true or not.
+    /// 3. "Latest" is the job that finished last (CompletedAt, UTC); a test before it does not count once a newer one exists.
+    /// </remarks>
+    private static async Task<WriteRightsFact?> ReadWriteRightsAsync(
+        SqlConnection connection, SqlTransaction? transaction, Guid tenantId, Guid connectionId, ConnectionRevisionRecord revision, ConnectionRevisionRecord? active,
+        RelationalDetailsRecord details, RelationalDetailsRecord? activeDetails, CancellationToken cancellationToken)
+    {
+        var facts = new List<WriteRightsFact?>();
+        await using (var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            @"SELECT TOP (1) CompletedAt, WarningCodes FROM connectors.RelationalIntrospectionJobs
+              WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND JobKind = N'Test' AND Status = N'Completed' AND OutcomeCode = N'OK' AND CompletedAt IS NOT NULL
+                AND TestedTargetSha256 = @H
+              ORDER BY CompletedAt DESC;",
+            ("@T", tenantId), ("@C", connectionId), ("@R", revision.RevisionId), ("@H", WriteRightsRule.TargetHash(revision, details))))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                facts.Add(WriteRightsRule.FromTestJob(reader.GetDateTime(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+            }
+        }
+
+        var sameLogin = active is not null && activeDetails is not null
+            && string.Equals(active.CredentialTargetType, revision.CredentialTargetType, StringComparison.Ordinal)
+            && string.Equals(active.CredentialScopeName, revision.CredentialScopeName, StringComparison.Ordinal)
+            && string.Equals(activeDetails.Server, details.Server, StringComparison.OrdinalIgnoreCase) && activeDetails.Port == details.Port
+            && string.Equals(activeDetails.Database, details.Database, StringComparison.OrdinalIgnoreCase);
+        if (sameLogin)
+        {
+            await using var command = SqlCatalogSupport.Command(
+                connection, transaction,
+                @"SELECT TOP (1) j.CompletedAt, p.ResultJson FROM connectors.RelationalIntrospectionJobs j
+                  INNER JOIN connectors.RelationalQueryTestPayloads p ON p.JobId = j.JobId AND p.TenantId = j.TenantId
+                  WHERE j.TenantId = @T AND j.ConnectionId = @C AND j.RevisionId = @A AND j.JobKind = N'QueryTest' AND j.Status IN (N'Completed', N'Failed') AND j.CompletedAt IS NOT NULL
+                    AND p.ResultJson IS NOT NULL AND p.ResultPurgeAfter > SYSUTCDATETIME()
+                  ORDER BY j.CompletedAt DESC;",
+                ("@T", tenantId), ("@C", connectionId), ("@A", active!.RevisionId));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                facts.Add(WriteRightsRule.FromQueryTestResult(reader.GetDateTime(0), reader.GetString(1)));
+            }
+        }
+
+        return WriteRightsRule.Newest(facts);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. The connection's finished query tests (Completed, outcome OK, with a payload), newest first, at most 500: the hash of the text that ran and the hash of the declarations it was run with (computed from the
+    ///    retained payload; never the text or any value is returned).
+    /// 2. For each asked key: how many distinct live links (not removed) have a Pending revision, or their Approved revision, that lists the key.
+    /// 3. For each removed key: the published, non-archived tools pinned to it on this connection (name and version number).
+    /// All statements filter by tenant and connection and use parameters only (keys go through OPENJSON of a JSON array parameter, never concatenated).
+    /// </remarks>
+    public async Task<ApprovalViewFacts> ReadViewFactsAsync(
+        Guid tenantId, Guid connectionId, IReadOnlyCollection<string> linkKeys, IReadOnlyCollection<string> removedKeys, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        var tests = new List<QueryTestEvidence>();
+        await using (var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT TOP (500) p.QueryTextSha256, p.ParametersJson, j.CompletedAt FROM connectors.RelationalIntrospectionJobs j
+              INNER JOIN connectors.RelationalQueryTestPayloads p ON p.JobId = j.JobId AND p.TenantId = j.TenantId
+              WHERE j.TenantId = @T AND j.ConnectionId = @C AND j.JobKind = N'QueryTest' AND j.Status = N'Completed' AND j.OutcomeCode = N'OK' AND j.CompletedAt IS NOT NULL
+              ORDER BY j.CompletedAt DESC;",
+            ("@T", tenantId), ("@C", connectionId)))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                tests.Add(new QueryTestEvidence(reader.GetString(0).Trim(), QueryDeclarations.HashPayload(reader.GetString(1)), reader.GetDateTime(2)));
+            }
+        }
+
+        var links = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (linkKeys.Count > 0)
+        {
+            await using var command = SqlCatalogSupport.Command(
+                connection, null,
+                @"SELECT o.OperationKey, COUNT(DISTINCT l.LinkId)
+                  FROM connectors.ProjectConnectionLinks l
+                  INNER JOIN connectors.ProjectConnectionLinkRevisions r ON r.LinkId = l.LinkId AND r.TenantId = l.TenantId
+                       AND (r.[Status] = N'Pending' OR r.RevisionId = l.ApprovedRevisionId) AND r.DataScope = N'Selected'
+                  INNER JOIN connectors.ProjectConnectionLinkOperations o ON o.RevisionId = r.RevisionId AND o.TenantId = r.TenantId
+                  WHERE l.TenantId = @T AND l.ConnectionId = @C AND l.RemovedAt IS NULL AND o.OperationKey IN (SELECT [value] FROM OPENJSON(@Keys))
+                  GROUP BY o.OperationKey;",
+                ("@T", tenantId), ("@C", connectionId), ("@Keys", System.Text.Json.JsonSerializer.Serialize(linkKeys)));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                links[reader.GetString(0)] = reader.GetInt32(1);
+            }
+        }
+
+        var pinned = new Dictionary<string, IReadOnlyList<PinnedToolRef>>(StringComparer.Ordinal);
+        if (removedKeys.Count > 0)
+        {
+            await using var command = SqlCatalogSupport.Command(
+                connection, null,
+                @"SELECT tv.DefinitionOperationKey, t.Name, tv.VersionNumber
+                  FROM agents.ToolVersions tv
+                  INNER JOIN agents.Tools t ON t.ToolId = tv.ToolId
+                  WHERE t.TenantId = @T AND t.ArchivedAt IS NULL AND tv.ConnectionId = @C AND tv.Status = N'Published'
+                    AND tv.DefinitionOperationKey IN (SELECT [value] FROM OPENJSON(@Keys))
+                  ORDER BY t.Name, tv.VersionNumber;",
+                ("@T", tenantId), ("@C", connectionId), ("@Keys", System.Text.Json.JsonSerializer.Serialize(removedKeys)));
+            var lists = new Dictionary<string, List<PinnedToolRef>>(StringComparer.Ordinal);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var key = reader.GetString(0);
+                if (!lists.TryGetValue(key, out var list))
+                {
+                    list = new List<PinnedToolRef>();
+                    lists[key] = list;
+                }
+
+                if (list.Count < 50)
+                {
+                    list.Add(new PinnedToolRef(reader.GetString(1), reader.GetInt32(2)));
+                }
+            }
+
+            foreach (var (key, list) in lists)
+            {
+                pinned[key] = list;
+            }
+        }
+
+        return new ApprovalViewFacts(tests, links, pinned);
     }
 
     /// <inheritdoc/>

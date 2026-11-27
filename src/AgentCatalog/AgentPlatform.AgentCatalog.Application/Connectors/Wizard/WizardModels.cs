@@ -100,11 +100,14 @@ public sealed record SubmissionRecord(
 /// <param name="ActiveRelationalDetails">The relational details of <paramref name="ActiveRevision"/>, for the approver's diff, or null.</param>
 /// <param name="MailboxDetails">The mailbox details of <paramref name="Revision"/> (part of the revision content and of its hash), or null for a non-mailbox connection.</param>
 /// <param name="ActiveMailboxDetails">The mailbox details of <paramref name="ActiveRevision"/>, for the approver's diff, or null.</param>
+/// <param name="EverPublishedManifests">SE-B10: the manifests of every version of the owned definition with PublishedAt set, oldest first, read in the same transaction as the bundle (under the definition lock at approval); null when there is no Draft version to check.</param>
+/// <param name="WriteRights">SE-B11: the newest known write-rights result for the revision being activated (a Connection Test of the revision, or a query test on the Active revision when it has the same login and server); null when there is none.</param>
 public sealed record SubmissionBundle(
     SubmissionRecord? Submission, ConnectionSummary Connection, ConnectionRevisionRecord Revision, ConnectionRevisionRecord? ActiveRevision,
     DefinitionVersionRecord? DraftVersion, DefinitionVersionRecord? PublishedVersion, IReadOnlyList<Guid> Contributors, bool DefinitionOwned,
     IReadOnlyDictionary<Guid, string>? PersonNames = null, RelationalDetailsRecord? RelationalDetails = null, RelationalDetailsRecord? ActiveRelationalDetails = null,
-    MailboxDetailsRecord? MailboxDetails = null, MailboxDetailsRecord? ActiveMailboxDetails = null);
+    MailboxDetailsRecord? MailboxDetails = null, MailboxDetailsRecord? ActiveMailboxDetails = null,
+    IReadOnlyList<string>? EverPublishedManifests = null, WriteRightsFact? WriteRights = null);
 
 /// <summary>A person in the approver's view: the user id and the display name.</summary>
 /// <param name="UserId">The user id.</param>
@@ -150,6 +153,12 @@ public interface IConnectionApprovalStore
 
     /// <summary>Marks a Pending submission Withdrawn by <paramref name="userId"/>. Not found when missing or foreign; conflict when it is not Pending.</summary>
     Task WithdrawAsync(Guid tenantId, Guid userId, Guid submissionId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the extra facts of the approver's view (build-project-connections-b D7): the connection's finished query tests, how many live links list each of <paramref name="linkKeys"/>, and the
+    /// published tools pinned to each of <paramref name="removedKeys"/>. Tenant filtered; names and numbers only.
+    /// </summary>
+    Task<ApprovalViewFacts> ReadViewFactsAsync(Guid tenantId, Guid connectionId, IReadOnlyCollection<string> linkKeys, IReadOnlyCollection<string> removedKeys, CancellationToken cancellationToken);
 }
 
 /// <summary>One operation of a generated definition, for the diff.</summary>
@@ -157,7 +166,34 @@ public interface IConnectionApprovalStore
 /// <param name="Method">GET or HEAD.</param>
 /// <param name="Path">The path template.</param>
 /// <param name="Change">added, removed, changed or unchanged.</param>
-public sealed record OperationDiff(string Key, string Method, string Path, string Change);
+/// <param name="Kind">Relational only (null for HTTP): readTable, approvedQuery or describeSchema.</param>
+/// <param name="ObjectKind">Relational readTable only: table, view, indexedView or materializedView; null for a legacy table or view.</param>
+/// <param name="SchemaObject">readTable only: schema.name.</param>
+/// <param name="Sql">approvedQuery only: the full SQL text; null for callers without connectors.manage or connectors.publish (SE-B14).</param>
+/// <param name="Parameters">approvedQuery only: the declared inputs.</param>
+/// <param name="Columns">Relational: the declared result columns (name, type, sensitive).</param>
+/// <param name="ReadsFrom">approvedQuery only: names the query reads; null for callers without connectors.manage or connectors.publish (SE-B14).</param>
+/// <param name="TestedAt">approvedQuery only: when this exact SQL text with these exact declarations last ran OK as a query test on this connection (by anyone); null = never. Display only.</param>
+/// <param name="ColumnsAdded">readTable only: the columns this version adds under an unchanged key and how many project links picked the key (SE-B10).</param>
+/// <param name="PinnedTools">Removed Relational operations only (SE-B18): the published tools pinned to the key; they keep running after approval.</param>
+/// <param name="DisplayName">Relational: the name agents and steps see.</param>
+/// <param name="Description">Relational: what it returns.</param>
+/// <param name="KindLabel">Relational: Table, View, Indexed view, Materialized view, Table or view (legacy) or Query.</param>
+public sealed record OperationDiff(
+    string Key, string Method, string Path, string Change, string? Kind = null, string? ObjectKind = null, string? SchemaObject = null, string? Sql = null,
+    IReadOnlyList<Data.DataItemInput>? Parameters = null, IReadOnlyList<Data.DataItemColumn>? Columns = null, IReadOnlyList<string>? ReadsFrom = null, DateTime? TestedAt = null,
+    ColumnsAddedDiff? ColumnsAdded = null, IReadOnlyList<PinnedToolRef>? PinnedTools = null, string? DisplayName = null, string? Description = null, string? KindLabel = null);
+
+/// <summary>The columns a readTable gains under an unchanged key (SE-B10) and how many project links picked that key.</summary>
+/// <param name="Columns">The added column names.</param>
+/// <param name="LinkCount">Live Selected link revisions (Pending or Approved) that list the key.</param>
+public sealed record ColumnsAddedDiff(IReadOnlyList<string> Columns, int LinkCount);
+
+/// <summary>SE-B11: the write-rights fact the approver sees next to queries.</summary>
+/// <param name="Checked">True when the probe ran and answered.</param>
+/// <param name="LoginCanWrite">True when the login can change data (write, alter, execute or sysadmin).</param>
+/// <param name="CheckedAt">When the check finished (UTC).</param>
+public sealed record SubmissionWriteRights(bool Checked, bool LoginCanWrite, DateTime CheckedAt);
 
 /// <summary>The generated definition as the approver sees it: the whole manifest when new, otherwise the difference against the current Published version.</summary>
 /// <param name="Kind">new (no Published version yet), changed, unchanged (the Draft equals the Published one) or none (the definition did not change).</param>
@@ -205,11 +241,19 @@ public sealed record CredentialLine(string? Scope, string? Host, string HostStat
 /// </param>
 /// <param name="ReadyForApproval">True only when a second person can approve now: the submission is Pending, unchanged since submitted, and not <paramref name="AwaitingDiscovery"/>.</param>
 /// <param name="Approval">What the CALLER can do about approving this submission and why (computed on the server; the Console only shows it). Null only for a view built without a caller.</param>
+/// <param name="WriteRights">SE-B11: the newest write-rights result for the revision being activated, or null when none exists (the login was never checked).</param>
+/// <param name="QueryApprovalBlocked">SE-B11 (owner change 2026-11-27): true on a Pending submission that adds or changes a query while the login can write or was never checked: approval is refused 409 WRITABLE_LOGIN_NOT_ALLOWED.</param>
+/// <param name="QueryApprovalBlockedCode">WRITABLE_LOGIN_NOT_ALLOWED while blocked, else null.</param>
+/// <param name="QueryApprovalBlockedMessage">The fixed sentence to show while blocked, else null.</param>
+/// <param name="QueriesAdded">Keys of the queries this submission adds (empty for none).</param>
+/// <param name="QueriesRemoved">Keys of the queries this submission removes (empty for none).</param>
+/// <param name="ItemsAdded">How many tables or views this submission adds.</param>
 public sealed record SubmissionView(
     SubmissionRecord Submission, bool ChangedSinceSubmitted, DefinitionDiff Definition, IReadOnlyList<RevisionChange> Revision, CredentialLine Credential,
     IReadOnlyList<Guid> Contributors, string ManifestSha256, string RevisionSha256, string RevisionRowVersion,
     string SubmitterName = "", IReadOnlyList<PersonRef>? ContributorNames = null, bool AwaitingDiscovery = false, bool ReadyForApproval = false,
-    ApprovalGuidance? Approval = null);
+    ApprovalGuidance? Approval = null, SubmissionWriteRights? WriteRights = null, bool QueryApprovalBlocked = false, string? QueryApprovalBlockedCode = null,
+    string? QueryApprovalBlockedMessage = null, IReadOnlyList<string>? QueriesAdded = null, IReadOnlyList<string>? QueriesRemoved = null, int ItemsAdded = 0);
 
 /// <summary>Whether the calling user can approve a submission now, and if not, why, and who in the tenant could.</summary>
 /// <param name="CanApprove">True when this caller may press Approve (permission held, not a contributor, submission Pending, unchanged and not awaiting Discover).</param>
@@ -258,9 +302,15 @@ public enum WizardAuditAction
 /// <param name="Kind">For discovery: SampleRequest or ImportByUrl.</param>
 /// <param name="Host">For discovery: the host (and port) only.</param>
 /// <param name="Count">For tools generated: how many.</param>
+/// <param name="QueriesAdded">For a Granted approval (SE-B09): how many queries the approval adds.</param>
+/// <param name="QueriesRemoved">For a Granted approval: how many queries it removes.</param>
+/// <param name="ItemsAdded">For a Granted approval: how many tables or views it adds.</param>
+/// <param name="QueryKeysAdded">For a Granted approval: the added query keys, comma separated (keys are not secrets; never SQL).</param>
+/// <param name="QueryKeysRemoved">For a Granted approval: the removed query keys, comma separated.</param>
 public sealed record WizardAuditEvent(
     WizardAuditAction Action, WizardAuditOutcome Outcome, string? ReasonCode, Guid TenantId, Guid? ConnectionId = null, Guid? RevisionId = null, Guid? DefinitionVersionId = null,
-    Guid? SubmissionId = null, Guid? JobId = null, string? ManifestSha256 = null, string? RevisionSha256 = null, string? Kind = null, string? Host = null, int? Count = null);
+    Guid? SubmissionId = null, Guid? JobId = null, string? ManifestSha256 = null, string? RevisionSha256 = null, string? Kind = null, string? Host = null, int? Count = null,
+    int? QueriesAdded = null, int? QueriesRemoved = null, int? ItemsAdded = null, string? QueryKeysAdded = null, string? QueryKeysRemoved = null);
 
 /// <summary>The outcome of an audited wizard action.</summary>
 public enum WizardAuditOutcome

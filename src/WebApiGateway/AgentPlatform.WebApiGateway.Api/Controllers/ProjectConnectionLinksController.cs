@@ -10,7 +10,9 @@
 //   PUT    /api/v1/connection-links/{linkId}                       { credentialAssetId, dataScope, operations } -> 200 { linkId, revisionId, status } (a new Pending revision)
 //   GET    /api/v1/connection-links/revisions/{revisionId}         the approval view (connectors.publish)
 //   GET    /api/v1/connection-links/pending                        the approvals queue (connectors.publish)
-//   POST   /api/v1/connection-links/revisions/{revisionId}/approve | reject   { comment? } -> 204 (connectors.publish, never the requester)
+//   POST   /api/v1/connection-links/revisions/{revisionId}/login-checks             -> 202 { jobId } (connectors.publish; slice L3: a write-rights check of the revision's own login; Cache-Control: no-store)
+//   GET    /api/v1/connection-links/revisions/{revisionId}/login-checks/{jobId}     -> 200 { status, outcomeCode, message, checkedAt, verdict } (connectors.publish; any miss is the one 404)
+//   POST   /api/v1/connection-links/revisions/{revisionId}/approve | reject   { comment? } -> 204 (connectors.publish, never the requester; approve: 409 WRITABLE_LOGIN_NOT_ALLOWED, slice L3)
 //   POST   /api/v1/connection-links/revisions/{revisionId}/withdraw           -> 204 (the requester or a tenant Admin)
 //   DELETE /api/v1/connection-links/{linkId}                       -> 204 (a project admin, a tenant Admin or a connectors.publish holder; no approval)
 // Refusals are ProblemDetails with a plain "detail" and a stable "code" extension (LINK_TARGET_NOT_FOUND, PROJECT_ADMIN_REQUIRED, LINK_EXISTS, CHANGE_PENDING, MAKER_CHECKER, LINK_CHANGED,
@@ -104,6 +106,33 @@ public sealed class ProjectConnectionLinksController : CatalogControllerBase
     [Authorize(Policy = AuthorizationPolicyNames.CanPublishConnectors)]
     public Task<IActionResult> GetRevision(Guid revisionId, CancellationToken cancellationToken) => LinkRunAsync(async () =>
         Ok(await _service.GetRevisionAsync(revisionId, cancellationToken).ConfigureAwait(false)));
+
+    /// <summary>Slice L3: asks the Runner to read the WRITE RIGHTS of a link revision's own login against the connection's approved destination (no data is read).</summary>
+    /// <param name="revisionId">The link revision.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>202 { jobId }; 404 for a foreign or missing revision; 409 CONNECTION_NOT_ACTIVE, CONNECTION_ARCHIVED, NOT_RELATIONAL, LINK_LOGIN_NOT_AVAILABLE or JOB_OPEN; 429 TEST_RATE_LIMITED or LINK_LOGIN_CHECK_RATE_LIMITED; 503 when the audit record cannot be written (no job then).</returns>
+    [Audited(ProjectLinkAuditEventTypes.LoginCheckRequested, Required = true)]
+    [HttpPost("api/v1/connection-links/revisions/{revisionId:guid}/login-checks")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanPublishConnectors)]
+    public Task<IActionResult> RequestLoginCheck(Guid revisionId, CancellationToken cancellationToken) => LinkRunAsync(async () =>
+    {
+        Response.Headers.CacheControl = "no-store";
+        var accepted = await _service.RequestLoginCheckAsync(revisionId, cancellationToken).ConfigureAwait(false);
+        return Accepted($"/api/v1/connection-links/revisions/{revisionId}/login-checks/{accepted.JobId}", accepted);
+    });
+
+    /// <summary>Slice L3: reads a login check job of a link revision: status, fixed outcome message and the job's own verdict. Never cached.</summary>
+    /// <param name="revisionId">The link revision.</param>
+    /// <param name="jobId">The job.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>200 { status, outcomeCode, message, checkedAt, verdict }; 404 for anything else (foreign, missing, another revision's job, another kind).</returns>
+    [HttpGet("api/v1/connection-links/revisions/{revisionId:guid}/login-checks/{jobId:guid}")]
+    [Authorize(Policy = AuthorizationPolicyNames.CanPublishConnectors)]
+    public Task<IActionResult> GetLoginCheck(Guid revisionId, Guid jobId, CancellationToken cancellationToken) => LinkRunAsync(async () =>
+    {
+        Response.Headers.CacheControl = "no-store";
+        return Ok(await _service.GetLoginCheckAsync(revisionId, jobId, cancellationToken).ConfigureAwait(false));
+    });
 
     /// <summary>The approvals queue: Pending revisions of the tenant, newest first.</summary>
     /// <param name="cancellationToken">Request cancellation.</param>

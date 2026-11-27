@@ -65,11 +65,11 @@ describe('Draft connection: continue setup and discovery', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('Orders DB');
   });
 
-  it('offers Discover tables and views on the Readable items tab of a draft', async () => {
+  it('offers Add tables or views on the Data tab of a draft', async () => {
     mount({ manifest: REAL });
-    fireEvent.click(await screen.findByRole('tab', { name: 'Readable items' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Discover tables and views' }));
-    expect(await screen.findByTestId('tables-panel')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('tab', { name: /^Data/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add tables or views' }));
+    expect(await screen.findByTestId('add-tables')).toBeInTheDocument();
   });
 
   it('offers neither without permission or without a draft', async () => {

@@ -5,6 +5,7 @@
  * interface (every method a `vi.fn`, overridable) and a `renderFramework` helper that mounts a component under a router,
  * a permission set and the injected clients. Component tests mock these client INTERFACES, never the network. No secret
  * appears in any fixture: credentials are scope NAMES only.
+ * Updated 2026-11-27 (build-project-connections-b): `renderFramework` also supplies a fake data client (the Data tab).
  */
 import type { ReactElement } from 'react';
 import { vi, type Mock } from 'vitest';
@@ -24,6 +25,7 @@ import type {
 } from '@/shared/api/IConnectorFrameworkClient';
 import type { Clients } from '@/shared/api/ClientProvider';
 import { renderHub } from './agentHubFixtures';
+import { fakeDataClient } from './connectionDataFixtures';
 import type { IConnectionWizardClient, ICredentialScopesClient } from '@/shared/api/IConnectionWizardClient';
 import type { ICredentialLoginsClient } from '@/shared/api/ICredentialLoginsClient';
 
@@ -233,6 +235,6 @@ export function renderFramework(ui: ReactElement, options: { codes?: readonly st
   return renderHub(ui, {
     codes: options.codes,
     url: options.url,
-    clients: { connectorDefinitionsClient: fakeDefinitionsClient(), connectionsClient: fakeConnectionsClient(), artifactClient: fakeArtifactClient(), connectionWizardClient: wizardFake(), credentialScopesClient: scopesFake(), credentialLoginsClient: loginsFake(), ...options.clients },
+    clients: { connectorDefinitionsClient: fakeDefinitionsClient(), connectionsClient: fakeConnectionsClient(), artifactClient: fakeArtifactClient(), connectionWizardClient: wizardFake(), connectionDataClient: fakeDataClient(), credentialScopesClient: scopesFake(), credentialLoginsClient: loginsFake(), ...options.clients },
   });
 }

@@ -12,8 +12,9 @@
  * Everything shown is plain text. Part B: a SQL Server connection's items are tables and views, so the table lists schema.object and what
  * the item does instead of a method and path. Revision 2: the Tools tab works for SQL Server too:
  * it lists the tables and views of the definition and sends their operation keys, and each tick shows schema.object instead of a method and path.
+ * Updated 2026-11-27 (build-project-connections-b): a query row shows "Query" in the Tools tab, and `focusKey` (Make a tool on the Data tab) ticks only that item. A relational connection's Readable items tab is replaced by the Data tab (data/DataTab.tsx).
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useClients } from '@/shared/api/ClientProvider';
 import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
@@ -108,9 +109,10 @@ export function ReadableItemsTab({ connection, onDiscover }: { connection: Conne
  * Steps:
  * 1. A connection with no Active revision is not approved: say so, offer nothing.
  * 2. Otherwise list the items with tick boxes (all ticked) and, for `tools.manage`, Generate draft tools sends the ticked keys.
- * 3. The result lists the draft tools made; a failure is worded (409 not approved, 404, 403).
+ * 3. A `focusKey` (Make a tool on the Data tab) ticks only that item once the items are loaded.
+ * 4. The result lists the draft tools made; a failure is worded (409 not approved, 404, 403).
  */
-export function ConnectionToolsTab({ connection }: { connection: ConnectionSummary }) {
+export function ConnectionToolsTab({ connection, focusKey }: { connection: ConnectionSummary; focusKey?: string | null }) {
   const { connectionWizardClient } = useClients();
   const canManage = useConnectorAccess().canManage;
   const canTools = useHasPermission(PERMISSIONS.toolsManage) && canManage;
@@ -121,6 +123,10 @@ export function ConnectionToolsTab({ connection }: { connection: ConnectionSumma
   const [failure, setFailure] = useState<FrameworkFailure | null>(null);
   const [made, setMade] = useState<DraftToolResult[] | null>(null);
   const approved = connection.activeRevisionId !== null && !connection.isArchived;
+  const itemRows = items.state.status === 'ready' ? items.state.data.rows : null;
+  useEffect(() => {
+    if (focusKey && itemRows) setUnticked(new Set(itemRows.map((r) => r.key).filter((k) => k !== focusKey)));
+  }, [focusKey, itemRows]);
 
   /** Opens Agent Hub's Tools tab. */
   function openTools() {
@@ -171,7 +177,7 @@ export function ConnectionToolsTab({ connection }: { connection: ConnectionSumma
                       setUnticked(next);
                     }}
                   />
-                  <span className="font-mono text-xs">{r.object !== '' ? r.object : `${r.method} ${r.path}`}</span>
+                  <span className="font-mono text-xs">{r.object !== '' ? r.object : r.kind === 'approvedQuery' ? 'Query' : `${r.method} ${r.path}`}</span>
                   <span>{r.displayName}</span>
                 </label>
               </li>

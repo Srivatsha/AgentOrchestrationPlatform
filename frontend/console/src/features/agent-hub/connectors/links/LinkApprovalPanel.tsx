@@ -7,14 +7,21 @@
  * The requester cannot decide their own request: the buttons are off and the panel says "You cannot approve your own request.".
  * Rejecting asks for confirmation. A refusal (already decided, changed since, not allowed) shows the server's plain sentence.
  * Nothing here holds a user name, password or vault path: a login is its asset name, scope and kind.
+ * Updated 2026-11-27 (build-project-connections-b, B4; SE-B19): each picked item shows its kind, description and, for a query, what it reads, so the approver knows what a granted key reads.
+ * Updated 2026-11-27 (build-project-connections-b, link login read-only rule): a login status line and "Check this login" button (LinkLoginCheck), the blocked-approval sentence with Approve off, and a 409 WRITABLE_LOGIN_NOT_ALLOWED from Approve worded the same way.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
 import type { LinkRevisionView } from '@/shared/api/IProjectLinksClient';
 import { Alert, Button } from '@/shared/ui';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { Dialog } from '@/shared/ui/Dialog';
+import { LinkLoginCheckLine } from './LinkLoginCheck';
 import { OUTSIDE_PROJECT_LABEL, alsoReachesWords, approvalScopeWords, changeKindWords, describeLinkFailure, loginWords } from './linkWords';
+
+/** The sentence shown when the read-only rule stops Approve and the server sent none. */
+const BLOCKED_WORDS = "This project's login can change data. Ask your DBA for a read-only login, then check the login again.";
 
 /**
  * One labelled row of the summary.
@@ -31,6 +38,27 @@ function Row({ label, children, testId }: { label: string; children: ReactNode; 
 }
 
 /**
+ * The picked items of a selected data scope, with what each is and reads.
+ * @param props The data scope.
+ * @returns Nothing for "everything"; for a selection, one line per item: name, kind label, description and the tables it reads (all text).
+ */
+function ScopeDetails({ scope }: { scope: LinkRevisionView['dataScope'] }) {
+  if (scope.mode !== 'selected' || scope.operations.length === 0) return null;
+  return (
+    <ul className="mt-1 flex flex-col gap-1 text-xs text-ink-soft" data-testid="scope-details">
+      {scope.operations.map((o) => (
+        <li key={o.key} data-testid={`scope-item-${o.key}`}>
+          <span className="font-medium text-ink">{o.displayName}</span>
+          {o.kindLabel && <span className="ml-1">{`(${o.kindLabel})`}</span>}
+          {o.description && <span className="block">{o.description}</span>}
+          {o.readsFrom && o.readsFrom.length > 0 && <span className="block font-mono">{`Reads: ${o.readsFrom.join(', ')}`}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
  * The approval panel, inside its dialog.
  * @param props The revision to show and the callbacks.
  * @returns A dialog with the summary and the decision controls.
@@ -40,8 +68,9 @@ function Row({ label, children, testId }: { label: string; children: ReactNode; 
  * 2. Show the summary rows; a change shows what it replaces; "That login also reaches" lists every other connection or link on the same login.
  * 3. Approve sends the comment and closes; Reject asks for confirmation first. Both are off when the view says the caller cannot approve.
  * 4. After a decision the caller is told in words and `onDecided` reloads the list behind the dialog.
+ * 5. The login status line and Check button re-fetch the view when a check finishes; when the view says approval is blocked (the login can change data or was not checked) its sentence shows and Approve is off.
  */
-export function LinkApprovalDialog({ revisionId, onClose, onDecided }: { revisionId: string; onClose(): void; onDecided(message: string): void }) {
+export function LinkApprovalDialog({ revisionId, onClose, onDecided, pollMs }: { revisionId: string; onClose(): void; onDecided(message: string): void; pollMs?: number }) {
   const { projectLinksClient } = useClients();
   const [view, setView] = useState<LinkRevisionView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -49,6 +78,9 @@ export function LinkApprovalDialog({ revisionId, onClose, onDecided }: { revisio
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [confirmReject, setConfirmReject] = useState(false);
+
+  const [reloads, setReloads] = useState(0);
+  const reload = useCallback(() => setReloads((n) => n + 1), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +95,7 @@ export function LinkApprovalDialog({ revisionId, onClose, onDecided }: { revisio
     return () => {
       cancelled = true;
     };
-  }, [projectLinksClient, revisionId]);
+  }, [projectLinksClient, revisionId, reloads]);
 
   /**
    * Sends the decision.
@@ -79,7 +111,10 @@ export function LinkApprovalDialog({ revisionId, onClose, onDecided }: { revisio
       else await projectLinksClient.reject(view.revisionId, comment.trim() || undefined);
       onDecided(kind === 'approve' ? 'Approved. Runs can use it now.' : 'Rejected. Nothing changed for runs.');
     } catch (e) {
-      setFailure(describeLinkFailure(e, kind === 'approve' ? 'approve this request' : 'reject this request'));
+      if (kind === 'approve' && e instanceof ApiError && e.code === 'WRITABLE_LOGIN_NOT_ALLOWED') {
+        setFailure(e.detail && e.detail.trim() !== '' ? e.detail : BLOCKED_WORDS);
+        reload();
+      } else setFailure(describeLinkFailure(e, kind === 'approve' ? 'approve this request' : 'reject this request'));
       setConfirmReject(false);
     } finally {
       setBusy(false);
@@ -134,9 +169,22 @@ export function LinkApprovalDialog({ revisionId, onClose, onDecided }: { revisio
               </Row>
               <Row label="What runs may do" testId="row-scope">
                 {approvalScopeWords(view.dataScope)}
+                <ScopeDetails scope={view.dataScope} />
               </Row>
-              {view.previousDataScope && <Row label="Was allowed">{approvalScopeWords(view.previousDataScope)}</Row>}
+              {view.previousDataScope && (
+                <Row label="Was allowed">
+                  {approvalScopeWords(view.previousDataScope)}
+                  <ScopeDetails scope={view.previousDataScope} />
+                </Row>
+              )}
             </dl>
+
+            <LinkLoginCheckLine revisionId={view.revisionId} check={view.loginCheck} pollMs={pollMs} onFinished={reload} />
+            {view.approvalBlocked && (
+              <Alert tone="danger">
+                <span data-testid="approval-blocked">{view.approvalBlockedMessage ?? BLOCKED_WORDS}</span>
+              </Alert>
+            )}
 
             <div>
               <label className="field-label" htmlFor="link-approval-comment">
@@ -161,7 +209,7 @@ export function LinkApprovalDialog({ revisionId, onClose, onDecided }: { revisio
               <Button variant="danger-text" disabled={busy || !view.canApprove} onClick={() => setConfirmReject(true)}>
                 Reject
               </Button>
-              <Button variant="primary" disabled={busy || !view.canApprove} onClick={() => void decide('approve')}>
+              <Button variant="primary" disabled={busy || !view.canApprove || view.approvalBlocked === true} onClick={() => void decide('approve')}>
                 Approve
               </Button>
             </div>

@@ -151,10 +151,38 @@ public sealed class BindingRuleTests
         Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.ConnectionTest), supersededOnly).Refusal);
         // An unnormalisable approved destination never matches.
         Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.ConnectionTest), Binding("Draft", approved, false, (CredentialHost?)null)).Refusal);
-        foreach (var purpose in new[] { CredentialHostPurpose.RunCall, CredentialHostPurpose.BrowserSecureText, CredentialHostPurpose.MailboxIntake })
+        foreach (var purpose in new[] { CredentialHostPurpose.RunCall, CredentialHostPurpose.BrowserSecureText, CredentialHostPurpose.MailboxIntake, CredentialHostPurpose.QueryTest })
         {
             Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, purpose), Binding("Draft", approved, false, approved)).Refusal);
         }
+    }
+
+    /// <summary>SE-B02: QueryTest is NOT a probe purpose. On an unsubmitted Draft at an approved destination it is refused NotSubmitted (unlike Introspection, which is allowed), and an Active revision still delivers for its own destination.</summary>
+    [Fact]
+    public void QueryTest_IsNotAProbePurpose_RefusedOnUnsubmittedDraft_AtApprovedDestination()
+    {
+        var approved = Host("erp.example.com", 1433);
+
+        Assert.False(CredentialHostRules.IsProbePurpose(CredentialHostPurpose.QueryTest));
+        Assert.True(CredentialHostRules.IsProbePurpose(CredentialHostPurpose.Introspection));
+        Assert.True(CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.Introspection), Binding("Draft", approved, false, approved)).MayDeliver);
+        var refused = CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.QueryTest), Binding("Draft", approved, false, approved));
+        Assert.False(refused.MayDeliver);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, refused.Refusal);
+        Assert.True(CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.QueryTest), Binding("Active", approved, true, approved)).MayDeliver);
+    }
+
+    /// <summary>build-project-connections-b L2: LinkLoginCheck is NOT a probe purpose either. The binding rule only ever delivers it for an ACTIVE revision's own destination (a Draft is refused, a different destination is a mismatch), so the rule neither wrongly refuses nor widens: the link-revision authorization is the Broker's own explicit check.</summary>
+    [Fact]
+    public void LinkLoginCheck_IsNotAProbePurpose_DeliversOnlyForTheActiveRevisionsOwnDestination()
+    {
+        var approved = Host("erp.example.com", 1433);
+        var other = Host("other.example.com", 1433);
+
+        Assert.False(CredentialHostRules.IsProbePurpose(CredentialHostPurpose.LinkLoginCheck));
+        Assert.True(CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.LinkLoginCheck), Binding("Active", approved, true)).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.LinkLoginCheck), Binding("Draft", approved, false, approved)).Refusal);
+        Assert.Equal(CredentialHostRefusal.DestinationMismatch, CredentialHostRules.Decide(ProbeQuery(other, CredentialHostPurpose.LinkLoginCheck), Binding("Active", approved, true)).Refusal);
     }
 
     /// <summary>The archived-connection binding (SE-D01) is unchanged: whatever the reader reports as Approved (archived Active revisions included) is what Option 2 matches, through the policy.</summary>

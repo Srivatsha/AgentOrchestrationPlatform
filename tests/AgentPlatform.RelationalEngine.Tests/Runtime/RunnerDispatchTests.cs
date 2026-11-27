@@ -171,4 +171,70 @@ public sealed class RunnerDispatchTests
         Assert.False(result.Succeeded);
         Assert.Contains("DEFINITION_INVALID", result.ResultJson, StringComparison.Ordinal);
     }
+
+    /// <summary>A published approved query with a whole-number input, as a tool pinned to it sees it (project connections part b, D8).</summary>
+    private const string VendorManifest = """
+        {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0",
+         "display":{"name":"Lab ERP","description":"Vendors","iconKey":"database"},
+         "auth":{"type":"databaseLogin"},
+         "operations":[
+          {"key":"get_vendor","displayName":"Get vendor","description":"Look up one vendor","kind":"approvedQuery",
+           "sql":"SELECT VendorId, Name FROM dbo.Vendors WHERE VendorId = @vendorId",
+           "parameters":[{"name":"vendorId","type":"integer","required":true}],
+           "columns":[{"name":"VendorId","type":"int"},{"name":"Name","type":"nvarchar"}]}
+         ]}
+        """;
+
+    /// <summary>D8 run time: a tool over an approved query, run through the pinned tool binding (the path tool.run uses) with the text "1042" (what a For Each row from a file gives), binds an integer parameter as the typed value 1042 and returns rows.</summary>
+    [Fact]
+    public async Task TextWholeNumberInput_BindsAnIntegerParameter_AndReturnsRows()
+    {
+        var rig = new EngineRig(manifest: VendorManifest);
+        rig.Provider.OnRead = _ => EngineRig.Rows(2);
+        var binding = Binding(rig, Tool(rig, "Relational", "query", "get_vendor"));
+
+        var result = await binding.InvokeAsync(new ToolInvocationRequest(rig.RunId, "call-1", "lookup_po", "{\"vendorId\":\"1042\"}"), default);
+
+        Assert.True(result.Succeeded, result.ResultJson);
+        var bound = Assert.IsType<AgentPlatform.RelationalEngine.Application.Provider.ApprovedQueryOperation>(rig.Provider.Reads.Single().Operation);
+        var parameter = Assert.Single(bound.Parameters);
+        Assert.Equal((AgentPlatform.RelationalEngine.Application.Provider.RelationalValueType.Int64, 1042L), (parameter.Type, (long)parameter.Value!));
+        using var json = JsonDocument.Parse(result.ResultJson);
+        Assert.Equal(2, json.RootElement.GetProperty("rowCount").GetInt32());
+    }
+
+    /// <summary>SE-B12 at run time: the names the validator found travel with the approved query to the provider, which resolves and refuses a non-table, non-view before running.</summary>
+    [Fact]
+    public async Task ApprovedQueryRun_PassesTheReadsFromNamesToTheProvider()
+    {
+        var rig = new EngineRig(manifest: VendorManifest);
+        rig.Validator.ReadsFrom = new[] { "dbo.Vendors" };
+        rig.Provider.OnRead = _ => EngineRig.Rows(1);
+        var binding = Binding(rig, Tool(rig, "Relational", "query", "get_vendor"));
+
+        var result = await binding.InvokeAsync(new ToolInvocationRequest(rig.RunId, "call-1", "lookup_po", "{\"vendorId\":1042}"), default);
+
+        Assert.True(result.Succeeded, result.ResultJson);
+        var bound = Assert.IsType<AgentPlatform.RelationalEngine.Application.Provider.ApprovedQueryOperation>(rig.Provider.Reads.Single().Operation);
+        Assert.Equal(new[] { "dbo.Vendors" }, bound.ReadsFrom!.ToArray());
+    }
+
+    /// <summary>D8 run time: "abc" for the whole-number input fails with the plain message naming the input and never the value, as a Refused result (nothing was sent): ToolRunNodeExecutor maps a Refused result to the Validation category, which is never retried (its MapFailure; proven for refusals by ToolRunNodeTests).</summary>
+    [Fact]
+    public async Task NonNumericTextInput_FailsWithThePlainMessage_AsARefusal_NotSentAndNotRetried()
+    {
+        var rig = new EngineRig(manifest: VendorManifest);
+        var binding = Binding(rig, Tool(rig, "Relational", "query", "get_vendor"));
+
+        var result = await binding.InvokeAsync(new ToolInvocationRequest(rig.RunId, "call-1", "lookup_po", "{\"vendorId\":\"abc\"}"), default);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ToolInvocationErrorKind.Refused, result.ErrorKind);
+        using var json = JsonDocument.Parse(result.ResultJson);
+        Assert.Equal("invalid_arguments", json.RootElement.GetProperty("error").GetString());
+        Assert.Equal("Input vendorId must be a whole number.", json.RootElement.GetProperty("message").GetString());
+        Assert.DoesNotContain("abc", result.ResultJson, StringComparison.Ordinal);
+        Assert.Equal(0, rig.Provider.Calls);
+        Assert.Empty(rig.Logins.Requests);
+    }
 }

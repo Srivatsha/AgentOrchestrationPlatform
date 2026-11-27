@@ -163,10 +163,11 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
         var bound = RelationalArgumentBinder.Bind(spec, call.ArgumentsJson);
         if (!bound.IsOk)
         {
-            return await RefuseAsync(call, kind, version.DefinitionVersionId, revision.RevisionId, bound.ErrorCode!, watch, cancellationToken, operationKey: spec.Key).ConfigureAwait(false);
+            return await RefuseAsync(call, kind, version.DefinitionVersionId, revision.RevisionId, bound.ErrorCode!, watch, cancellationToken, message: bound.Message, operationKey: spec.Key).ConfigureAwait(false);
         }
 
-        if (bound.Operation is ApprovedQueryOperation query)
+        var operation = bound.Operation;
+        if (operation is ApprovedQueryOperation query)
         {
             var verdict = _validator.Validate(query.Template, spec.Parameters.Select(p => new RelationalParameterDeclaration(p.Name, p.Type, p.Sensitive)).ToList(), spec.Columns);
             if (!verdict.IsAccepted)
@@ -175,6 +176,9 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
                 _logger.LogWarning("Definition version {DefinitionVersionId} operation failed the read-only validator ({Code}); nothing was sent.", version.DefinitionVersionId, verdict.Code);
                 return await RefuseAsync(call, kind, version.DefinitionVersionId, revision.RevisionId, code, watch, cancellationToken, operationKey: spec.Key).ConfigureAwait(false);
             }
+
+            // SE-B12: the names the statement reads travel with it, so the adapter refuses a synonym or any other non-table, non-view object before the statement runs.
+            operation = query with { ReadsFrom = verdict.ReadsFrom };
         }
 
         var cap = ResultLimits.EffectiveCap(revision.MaxRecordsPerCall, call.ToolMaxRecordsPerCall, spec.Limit);
@@ -213,7 +217,7 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
         var cellsTruncated = false;
         try
         {
-            switch (bound.Operation)
+            switch (operation)
             {
                 case null:
                     var described = await provider.DescribeSchemaAsync(new DescribeSchemaRequest(context, spec.Objects), cancellationToken).ConfigureAwait(false);
@@ -225,7 +229,7 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
                     records = DescribeRecords(described);
                     break;
                 default:
-                    var read = await provider.ExecuteReadAsync(new RelationalReadRequest(context, bound.Operation), cancellationToken).ConfigureAwait(false);
+                    var read = await provider.ExecuteReadAsync(new RelationalReadRequest(context, operation), cancellationToken).ConfigureAwait(false);
                     if (!read.IsOk)
                     {
                         return await FailAsync(call, kind, version.DefinitionVersionId, revision.RevisionId, read.ErrorCode!, watch, spec.Key, read.Records.Count, read.BytesRead, cancellationToken).ConfigureAwait(false);

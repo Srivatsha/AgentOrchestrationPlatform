@@ -60,6 +60,15 @@ public sealed class ConnectionWizardRoutePermissionTests : IClassFixture<AuthAnd
         yield return new object[] { "PUT", "/api/v1/connections/{RANDOM}/draft/relational-details", AdminOnly, NotAdmin };
         yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/relational-jobs", AdminOnly, NotAdmin };
         yield return new object[] { "GET", "/api/v1/connections/{RANDOM}/relational-jobs/{RANDOM}", Everyone, NoneOnly };
+
+        // build-project-connections-b B3a (D3, D4): the Data tab routes and the query tests. Reads of data items need agents.view; every write, the pure check and the query tests need connectors.manage (Admin only).
+        yield return new object[] { "GET", "/api/v1/connections/{RANDOM}/data-items", Everyone, NoneOnly };
+        yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/queries/check", AdminOnly, NotAdmin };
+        yield return new object[] { "PUT", "/api/v1/connections/{RANDOM}/data-items/queries", AdminOnly, NotAdmin };
+        yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/data-items/tables", AdminOnly, NotAdmin };
+        yield return new object[] { "DELETE", "/api/v1/connections/{RANDOM}/data-items/{RANDOM}", AdminOnly, NotAdmin };
+        yield return new object[] { "POST", "/api/v1/connections/{RANDOM}/query-tests", AdminOnly, NotAdmin };
+        yield return new object[] { "GET", "/api/v1/connections/{RANDOM}/query-tests/{RANDOM}", AdminOnly, NotAdmin };
     }
 
     /// <summary>Replaces every {RANDOM} token of a path with a new GUID.</summary>

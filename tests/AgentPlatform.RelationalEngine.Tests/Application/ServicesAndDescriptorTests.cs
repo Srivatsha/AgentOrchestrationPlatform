@@ -3,6 +3,7 @@
 // services over the scripted provider (threat model R18, R23, R27, R32, R41, R42, R43, R44).
 
 using System.Text.Json;
+using AgentPlatform.RelationalEngine.Application.Details;
 using AgentPlatform.RelationalEngine.Application.Discovery;
 using AgentPlatform.RelationalEngine.Application.Execution;
 using AgentPlatform.RelationalEngine.Application.Manifests;
@@ -42,6 +43,123 @@ public sealed class ServicesAndDescriptorTests
         Assert.Equal((RelationalAuditActions.ConnectionTested, "OK", target.RequestedBy), (record.Action, record.Outcome, record.UserId));
         var purpose = Assert.IsType<AgentPlatform.RelationalEngine.Application.Login.DatabaseLoginPurpose.ConnectionTest>(Assert.Single(rig.Logins.Requests).Purpose);
         Assert.Equal(target.JobId, purpose.TestId);
+    }
+
+    /// <summary>
+    /// build-project-connections-b SE-B11 (owner, 2026-11-27): a connection that answered but whose write-rights probe did NOT answer must not look read-only: the result carries LOGIN_RIGHTS_UNKNOWN (never
+    /// "no warnings"), so the approval of a query treats the login as unchecked. A probe that answered with nothing stays an empty list.
+    /// </summary>
+    [Fact]
+    public async Task TestConnection_AFailedWriteProbeIsMarkedUnknown_NotClean()
+    {
+        var (failed, _, _, failedTarget) = Build(r => r.Provider.WriteProbeError = RelationalErrorCodes.DbQueryFailed);
+        var (clean, _, _, cleanTarget) = Build();
+
+        var unknown = await failed.TestAsync(failedTarget, default);
+        var none = await clean.TestAsync(cleanTarget, default);
+
+        Assert.True(unknown.IsOk);
+        Assert.Equal(new[] { WriteRightWarnings.LoginRightsUnknown }, unknown.WarningCodes);
+        Assert.Equal("LOGIN_RIGHTS_UNKNOWN", WriteRightWarnings.LoginRightsUnknown);
+        Assert.Empty(none.WarningCodes);
+    }
+
+    /// <summary>A login target reader that answers each call with the next scripted target (the last one repeats); null entries are "not found".</summary>
+    private sealed class ScriptedTargets : IRelationalLoginTargetReader
+    {
+        private readonly Queue<RelationalLoginTarget?> _answers;
+        private RelationalLoginTarget? _last;
+
+        /// <summary>Creates the reader.</summary>
+        /// <param name="answers">The answers, one per call.</param>
+        public ScriptedTargets(params RelationalLoginTarget?[] answers) => _answers = new Queue<RelationalLoginTarget?>(answers);
+
+        /// <summary>Calls received.</summary>
+        public int Calls { get; private set; }
+
+        /// <inheritdoc/>
+        public Task<RelationalLoginTarget?> FindAsync(Guid tenantId, Guid connectionId, Guid revisionId, CancellationToken cancellationToken)
+        {
+            Calls++;
+            if (_answers.Count > 0)
+            {
+                _last = _answers.Dequeue();
+            }
+
+            return Task.FromResult(_last);
+        }
+    }
+
+    /// <summary>Builds the test service over a rig with the given login target reader.</summary>
+    /// <param name="rig">The rig.</param>
+    /// <param name="targets">The reader, or null.</param>
+    /// <returns>The service and the job target.</returns>
+    private static (RelationalConnectionTestService Test, RelationalJobTarget Target) WithTargets(EngineRig rig, IRelationalLoginTargetReader? targets)
+    {
+        var resolver = new RelationalConnectionResolver(rig.Details, rig.Logins, rig.Policy);
+        var providers = new RelationalProviderRegistry(new[] { rig.Provider });
+        return (new RelationalConnectionTestService(resolver, providers, rig.Recorder, targets), new RelationalJobTarget(rig.TenantA, rig.ConnectionId, rig.RevisionId, Guid.NewGuid(), Guid.NewGuid()));
+    }
+
+    /// <summary>SE-B11 (revision cycle 1): a passing test returns the digest of the credential pair and the destination the Runner read and connected to, computed by the shared WriteRightsTarget.Hash.</summary>
+    [Fact]
+    public async Task TestConnection_RecordsTheHashOfTheTargetItTested()
+    {
+        var rig = new EngineRig();
+        var details = rig.Details.Rows[(rig.TenantA, rig.ConnectionId, rig.RevisionId)];
+        var target = new RelationalLoginTarget("Draft", "Relational", "db-read", details.Server, details.Port);
+        var (test, job) = WithTargets(rig, new ScriptedTargets(target));
+
+        var result = await test.TestAsync(job, default);
+
+        Assert.True(result.IsOk);
+        Assert.Equal(WriteRightsTarget.Hash("Relational", "db-read", details.Server, details.Port, details.Database), result.TestedTargetSha256);
+    }
+
+    /// <summary>SE-B11: no hash (so the test is never evidence) when the target could not be pinned: no reader, the pair changed between the two reads, the destination changed, the revision vanished, or the test did not pass.</summary>
+    [Fact]
+    public async Task TestConnection_RecordsNoHash_WhenTheTargetCouldNotBePinned()
+    {
+        var rig = new EngineRig();
+        var details = rig.Details.Rows[(rig.TenantA, rig.ConnectionId, rig.RevisionId)];
+        RelationalLoginTarget Target(string scope = "db-read", string? server = null, int? port = null) => new("Draft", "Relational", scope, server ?? details.Server, port ?? details.Port);
+
+        var (noReader, noReaderJob) = WithTargets(rig, null);
+        var (swapped, swappedJob) = WithTargets(rig, new ScriptedTargets(Target(), Target("db-write")));
+        var (moved, movedJob) = WithTargets(rig, new ScriptedTargets(Target(server: "other.example.test")));
+        var (gone, goneJob) = WithTargets(rig, new ScriptedTargets(Target(), null));
+        var (portMoved, portMovedJob) = WithTargets(rig, new ScriptedTargets(Target(port: details.Port + 1)));
+
+        Assert.Null((await noReader.TestAsync(noReaderJob, default)).TestedTargetSha256);
+        Assert.Null((await swapped.TestAsync(swappedJob, default)).TestedTargetSha256);
+        Assert.Null((await moved.TestAsync(movedJob, default)).TestedTargetSha256);
+        Assert.Null((await gone.TestAsync(goneJob, default)).TestedTargetSha256);
+        Assert.Null((await portMoved.TestAsync(portMovedJob, default)).TestedTargetSha256);
+
+        var failing = new EngineRig();
+        failing.Provider.TestOutcome = new ProviderTestOutcome(RelationalErrorCodes.DbLoginFailed, 3);
+        var failingDetails = failing.Details.Rows[(failing.TenantA, failing.ConnectionId, failing.RevisionId)];
+        var (failedTest, failedJob) = WithTargets(failing, new ScriptedTargets(new RelationalLoginTarget("Draft", "Relational", "db-read", failingDetails.Server, failingDetails.Port)));
+        Assert.Null((await failedTest.TestAsync(failedJob, default)).TestedTargetSha256);
+    }
+
+    /// <summary>The shared digest: fixed test vector (the AgentCatalog suite asserts the same value, so the Runner and the Platform API agree), server and database case-insensitive, the pair as stored, any field changes it, fields cannot bleed into each other.</summary>
+    [Fact]
+    public void WriteRightsTarget_Hash_IsCanonical()
+    {
+        var baseline = WriteRightsTarget.Hash("Relational", "db-read", "db1.example.test", 1433, "DemoLab");
+
+        Assert.Equal("9c7d4a5147d6acfc5cff89216cc6df1031f9df9b2fc1bae87e4a887687f13c98", baseline); // the same literal is asserted in the AgentCatalog suite (WriteRightsTargetVectorTests)
+        Assert.Equal(baseline, WriteRightsTarget.Hash("Relational", "db-read", "DB1.Example.Test", 1433, "DEMOLAB"));
+        Assert.NotEqual(baseline, WriteRightsTarget.Hash("Relational", "DB-READ", "db1.example.test", 1433, "DemoLab"));
+        Assert.NotEqual(baseline, WriteRightsTarget.Hash("Relational", "db-write", "db1.example.test", 1433, "DemoLab"));
+        Assert.NotEqual(baseline, WriteRightsTarget.Hash("Mailbox", "db-read", "db1.example.test", 1433, "DemoLab"));
+        Assert.NotEqual(baseline, WriteRightsTarget.Hash("Relational", "db-read", "db2.example.test", 1433, "DemoLab"));
+        Assert.NotEqual(baseline, WriteRightsTarget.Hash("Relational", "db-read", "db1.example.test", 1434, "DemoLab"));
+        Assert.NotEqual(baseline, WriteRightsTarget.Hash("Relational", "db-read", "db1.example.test", 1433, "Other"));
+        Assert.NotEqual(WriteRightsTarget.Hash("a", "bc", "s", 1, "d"), WriteRightsTarget.Hash("ab", "c", "s", 1, "d")); // fields cannot bleed into each other
+        Assert.NotEqual(WriteRightsTarget.Hash(null, null, "s", 1, "d"), WriteRightsTarget.Hash(string.Empty, string.Empty, "s", 1, "d")); // a missing pair is not an empty one
+        Assert.Matches("^[0-9a-f]{64}$", baseline);
     }
 
     /// <summary>A failing provider test returns its code and no warnings; the write probe is not run (R32).</summary>

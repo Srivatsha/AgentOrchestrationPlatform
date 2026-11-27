@@ -115,6 +115,10 @@ export function revisionView(over: Partial<LinkRevisionView> = {}): LinkRevision
     requestedAt: '2026-11-26T14:12:00Z',
     canApprove: true,
     cannotApproveReason: null,
+    loginCheck: { verdict: 'readOnly', checkedAt: '2026-11-27T09:00:00Z', jobOpen: false, canCheck: true, cannotCheckCode: null },
+    approvalBlocked: false,
+    approvalBlockedCode: null,
+    approvalBlockedMessage: null,
     ...over,
   };
 }
@@ -162,6 +166,8 @@ export function fakeLinksClient(over: Partial<IProjectLinksClient> = {}): { [K i
     request: vi.fn(async () => ({ linkId: 'new', revisionId: 'rev', status: 'WaitingForApproval' })),
     change: vi.fn(async () => ({ linkId: 'new', revisionId: 'rev', status: 'WaitingForApproval' })),
     getRevision: vi.fn(async () => revisionView()),
+    requestLoginCheck: vi.fn(async () => ({ jobId: 'job-1' })),
+    getLoginCheck: vi.fn(async () => ({ status: 'Completed' as const, outcomeCode: null, message: null, checkedAt: '2026-11-27T10:00:00Z', verdict: 'readOnly' as const })),
     listPending: vi.fn(async () => [pendingLink()]),
     approve: vi.fn(async () => undefined),
     reject: vi.fn(async () => undefined),

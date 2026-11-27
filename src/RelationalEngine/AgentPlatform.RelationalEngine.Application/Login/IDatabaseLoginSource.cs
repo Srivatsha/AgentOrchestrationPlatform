@@ -24,6 +24,14 @@ public abstract record DatabaseLoginPurpose
     /// <summary>An introspection job.</summary>
     /// <param name="JobId">The job.</param>
     public sealed record Introspection(Guid JobId) : DatabaseLoginPurpose;
+
+    /// <summary>SE-B02: a query test job (maker-written SELECT, rows returned). Leased for the connection's Active revision only; its own Broker purpose and cap.</summary>
+    /// <param name="JobId">The job.</param>
+    public sealed record QueryTest(Guid JobId) : DatabaseLoginPurpose;
+
+    /// <summary>build-project-connections-b L2: a write-rights check of a project link revision's own login against the connection's Active destination (no data read). The Broker leases the LINK REVISION's frozen pair; the Runner's host decision is made on the connection's own pair and destination.</summary>
+    /// <param name="JobId">The LinkLoginCheck job.</param>
+    public sealed record LinkLoginCheck(Guid JobId) : DatabaseLoginPurpose;
 }
 
 /// <summary>A request for a login. Ids only; no value from the model.</summary>

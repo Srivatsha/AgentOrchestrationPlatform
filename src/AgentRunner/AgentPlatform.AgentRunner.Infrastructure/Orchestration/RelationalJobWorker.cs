@@ -1,10 +1,11 @@
 // File: RelationalJobWorker.cs
-// The Runner's worker for the relational Test and Discover jobs of the connection wizard (build-connection-wizard part B; connection-wizard.md 5.6.2; control W40; relational model R40, R42-R44).
+// The Runner's worker for the relational Test, Discover and QueryTest jobs of the connection wizard (build-connection-wizard part B; connection-wizard.md 5.6.2; control W40; relational model R40, R42-R44).
 // The Platform API NEVER connects to a customer database: it inserts a row into connectors.RelationalIntrospectionJobs (ids only, JobKind Test or Introspection) and this worker, in the
 // execution zone, claims it (a short transaction with UPDLOCK, READPAST: two Runners never take the same job) and runs it through the engine's registered IConnectionEngineDescriptor,
 // which resolves the connection by id and tenant, takes the run-less probe lease through BrokerDatabaseLoginSource, connects, and returns a code (a Test also warnings and the elapsed
 // time; an introspection a metadata-only proposal). The worker stores the result on the same row with a conditional update (Running to Completed or Failed) and expires jobs no Runner
-// finished (so the one-open-job index frees the connection). No external call is made inside a database transaction; the job row carries ids, codes, counts and a metadata proposal
+// finished (so the one-open-job index frees the connection). A QueryTest job (project connections part b) is claimed the same way; the engine takes its payload (clearing the sample values in the
+// same statement), runs the query under the SE-B04 bounds and the worker stores ResultJson on the payload row with ResultPurgeAfter = now + 15 minutes. No external call is made inside a database transaction; the job row carries ids, codes, counts and a metadata proposal
 // only, never a value, address, login or driver message.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
@@ -12,6 +13,7 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 using AgentPlatform.AgentRunner.Infrastructure.DependencyInjection;
 using AgentPlatform.Coordination.Infrastructure;
 using AgentPlatform.RelationalEngine.Application.Discovery;
+using AgentPlatform.RelationalEngine.Application.Provider;
 using AgentPlatform.RelationalEngine.Application.Wizard;
 using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Configuration;
@@ -47,7 +49,7 @@ public sealed class RelationalJobWorker
     /// Steps:
     /// 1. Expire jobs older than five minutes (a claim that never finished, or a request no Runner took).
     /// 2. Claim the oldest Pending job (ids and kind only).
-    /// 3. Run it through the SqlServer descriptor: Test stores the code, warnings and elapsed time; Introspection stores the outcome and proposal. A crash inside the engine is a generic failure code.
+    /// 3. Run it through the SqlServer descriptor: a LinkLoginCheck stores its code, write-right warnings, elapsed time and evidence hash with one update; a QueryTest stores its code and result document (a crash is a generic failure with no result); Test stores the code, warnings and elapsed time; Introspection stores the outcome and proposal. A crash inside the engine is a generic failure code.
     /// </remarks>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
     {
@@ -65,7 +67,42 @@ public sealed class RelationalJobWorker
 
         var descriptor = _descriptors.Find(RelationalConstants.EngineType, RelationalConstants.SqlServerProvider);
         _logger.LogInformation("Relational job {JobId} ({Kind}) claimed for connection {ConnectionId}.", job.JobId, job.Kind, job.ConnectionId);
-        if (string.Equals(job.Kind, RelationalJobKinds.Test, StringComparison.Ordinal))
+        if (string.Equals(job.Kind, RelationalJobKinds.QueryTest, StringComparison.Ordinal))
+        {
+            QueryTestOutcome outcome;
+            try
+            {
+                outcome = descriptor is null
+                    ? new QueryTestOutcome(RelationalErrorCodes.EngineNotAvailable, null, 0)
+                    : await descriptor.QueryTestAsync(job, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError("Relational query test job {JobId} raised {FailureType}.", job.JobId, ex.GetType().Name);
+                outcome = new QueryTestOutcome(RelationalErrorCodes.DbQueryFailed, null, 0);
+            }
+
+            await _store.CompleteQueryTestAsync(job, outcome, DateTime.UtcNow + QueryTestLimits.ResultLifetime, cancellationToken).ConfigureAwait(false);
+        }
+        else if (string.Equals(job.Kind, RelationalJobKinds.LinkLoginCheck, StringComparison.Ordinal))
+        {
+            // build-project-connections-b L2: a write-rights check of a link revision's own login; no data is read. The result carries the evidence hash only when the Runner pinned the target.
+            ConnectionTestResult result;
+            try
+            {
+                result = descriptor is null
+                    ? new ConnectionTestResult(RelationalErrorCodes.EngineNotAvailable, Array.Empty<string>(), 0)
+                    : await descriptor.LinkLoginCheckAsync(job, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError("Relational link login check job {JobId} raised {FailureType}.", job.JobId, ex.GetType().Name);
+                result = new ConnectionTestResult(RelationalErrorCodes.DbQueryFailed, Array.Empty<string>(), 0);
+            }
+
+            await _store.CompleteLinkLoginCheckAsync(job, result, cancellationToken).ConfigureAwait(false);
+        }
+        else if (string.Equals(job.Kind, RelationalJobKinds.Test, StringComparison.Ordinal))
         {
             ConnectionTestResult result;
             try

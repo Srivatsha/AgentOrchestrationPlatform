@@ -53,6 +53,18 @@ public interface IConnectionEngineDescriptor
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>A proposal or a failure code.</returns>
     Task<DiscoveryOutcome> DiscoverAsync(RelationalJobTarget target, CancellationToken cancellationToken);
+
+    /// <summary>Runs the query test for a claimed QueryTest job (a Runner-side job; project connections part b).</summary>
+    /// <param name="target">The ids of the job.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The outcome code and the result document to store, if any.</returns>
+    Task<QueryTestOutcome> QueryTestAsync(RelationalJobTarget target, CancellationToken cancellationToken);
+
+    /// <summary>Runs the write-rights check of a project link revision's own login for a claimed LinkLoginCheck job (a Runner-side job; project connections part b, owner revision 2026-11-27).</summary>
+    /// <param name="target">The ids of the job.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A code, the write-right warning codes, the elapsed time and the evidence hash (null unless pinned).</returns>
+    Task<ConnectionTestResult> LinkLoginCheckAsync(RelationalJobTarget target, CancellationToken cancellationToken);
 }
 
 /// <summary>Finds descriptors by engine and provider.</summary>
@@ -90,14 +102,20 @@ public sealed class SqlServerConnectionEngineDescriptor : IConnectionEngineDescr
 {
     private readonly IRelationalConnectionTestService _test;
     private readonly IRelationalDiscoveryService _discovery;
+    private readonly IRelationalQueryTestService? _queryTest;
+    private readonly IRelationalLinkLoginCheckService? _linkLoginCheck;
 
     /// <summary>Creates the descriptor.</summary>
     /// <param name="test">The Test behaviour.</param>
     /// <param name="discovery">The Discover provider.</param>
-    public SqlServerConnectionEngineDescriptor(IRelationalConnectionTestService test, IRelationalDiscoveryService discovery)
+    /// <param name="queryTest">The query test behaviour; null answers every query test with ENGINE_NOT_AVAILABLE.</param>
+    /// <param name="linkLoginCheck">The link login check behaviour; null answers every link login check with ENGINE_NOT_AVAILABLE.</param>
+    public SqlServerConnectionEngineDescriptor(IRelationalConnectionTestService test, IRelationalDiscoveryService discovery, IRelationalQueryTestService? queryTest = null, IRelationalLinkLoginCheckService? linkLoginCheck = null)
     {
         _test = test;
         _discovery = discovery;
+        _queryTest = queryTest;
+        _linkLoginCheck = linkLoginCheck;
     }
 
     /// <inheritdoc/>
@@ -137,4 +155,12 @@ public sealed class SqlServerConnectionEngineDescriptor : IConnectionEngineDescr
 
     /// <inheritdoc/>
     public Task<DiscoveryOutcome> DiscoverAsync(RelationalJobTarget target, CancellationToken cancellationToken) => _discovery.DiscoverAsync(target, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<QueryTestOutcome> QueryTestAsync(RelationalJobTarget target, CancellationToken cancellationToken) =>
+        _queryTest is null ? Task.FromResult(new QueryTestOutcome(RelationalErrorCodes.EngineNotAvailable, null, 0)) : _queryTest.TestAsync(target, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<ConnectionTestResult> LinkLoginCheckAsync(RelationalJobTarget target, CancellationToken cancellationToken) =>
+        _linkLoginCheck is null ? Task.FromResult(new ConnectionTestResult(RelationalErrorCodes.EngineNotAvailable, Array.Empty<string>(), 0)) : _linkLoginCheck.CheckAsync(target, cancellationToken);
 }

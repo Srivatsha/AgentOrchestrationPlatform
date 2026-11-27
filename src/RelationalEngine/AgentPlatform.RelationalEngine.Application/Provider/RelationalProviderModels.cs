@@ -116,7 +116,63 @@ public abstract record RelationalOperation;
 /// <param name="Template">The author-written template, already re-validated by the read-only validator (R13).</param>
 /// <param name="Parameters">The typed parameter values.</param>
 /// <param name="Columns">The declared result columns; the adapter compares the reader's columns with these before reading a row (R15).</param>
-public sealed record ApprovedQueryOperation(string Template, IReadOnlyList<RelationalParameter> Parameters, IReadOnlyList<RelationalColumnDeclaration> Columns) : RelationalOperation;
+/// <param name="ReadsFrom">SE-B12: the table and view names the validator found in the template (a display and pre-check aid, never an authority); when not empty the adapter resolves each with a parameterised OBJECT_ID lookup and refuses anything that is not a table or a view (OBJECT_TYPE_NOT_ALLOWED) before running. Null or empty skips the check (older callers).</param>
+public sealed record ApprovedQueryOperation(string Template, IReadOnlyList<RelationalParameter> Parameters, IReadOnlyList<RelationalColumnDeclaration> Columns, IReadOnlyList<string>? ReadsFrom = null) : RelationalOperation;
+
+/// <summary>SE-B04: one statement of a query test run: the validated template, its typed parameters and the limits of what may be shown.</summary>
+/// <param name="Template">The template, already re-validated by the read-only validator (R13).</param>
+/// <param name="Parameters">The typed parameter values.</param>
+/// <param name="ReadsFrom">The names the validator found (SE-B12 pre-check).</param>
+/// <param name="SensitiveColumns">Result column names the maker marked sensitive: never read, shown as the fixed text "[redacted]" (R24). Convenience, not a control (SE-B04).</param>
+/// <param name="RowCap">At most this many rows are returned (10).</param>
+/// <param name="MaxColumns">At most this many columns are shown (50); values of later columns are never read.</param>
+/// <param name="MaxCellCharacters">Characters kept of one cell (200).</param>
+public sealed record QueryTestStatement(
+    string Template, IReadOnlyList<RelationalParameter> Parameters, IReadOnlyList<string> ReadsFrom, IReadOnlyCollection<string> SensitiveColumns,
+    int RowCap = QueryTestLimits.MaxRows, int MaxColumns = QueryTestLimits.MaxColumns, int MaxCellCharacters = QueryTestLimits.MaxCellCharacters);
+
+/// <summary>The fixed bounds of a query test result (SE-B04).</summary>
+public static class QueryTestLimits
+{
+    /// <summary>Most rows a test run returns.</summary>
+    public const int MaxRows = 10;
+
+    /// <summary>Most columns a test run shows.</summary>
+    public const int MaxColumns = 50;
+
+    /// <summary>Characters kept of one cell.</summary>
+    public const int MaxCellCharacters = 200;
+
+    /// <summary>Largest ResultJson in characters (256 K); trailing rows are dropped to fit.</summary>
+    public const int MaxResultJsonCharacters = 262_144;
+
+    /// <summary>How long a result is kept after it is stored.</summary>
+    public static readonly TimeSpan ResultLifetime = TimeSpan.FromMinutes(15);
+}
+
+/// <summary>One column of a query test result: the schema comes from the reader, not from a declaration.</summary>
+/// <param name="Name">The column name as the database reports it (untrusted text; cut by the caller).</param>
+/// <param name="SqlType">The SQL type name in lower case.</param>
+/// <param name="Readable">False for binary, xml, sql_variant, CLR and other types the engine never reads; no value of such a column is read.</param>
+public sealed record QueryTestColumn(string Name, string SqlType, bool Readable);
+
+/// <summary>The result of a query test read.</summary>
+/// <param name="Columns">At most MaxColumns columns, in order.</param>
+/// <param name="ColumnsTruncated">True when the result had more columns than are shown.</param>
+/// <param name="Rows">At most RowCap rows; each aligned to <paramref name="Columns"/>: text, null for SQL NULL or an unreadable column, "[redacted]" for a sensitive column.</param>
+/// <param name="Truncated">True when more rows existed than were returned.</param>
+/// <param name="CellsTruncated">True when any cell was cut at the cell cap.</param>
+/// <param name="ErrorCode">A code on failure, else null. Never a driver message.</param>
+public sealed record QueryTestReadResult(IReadOnlyList<QueryTestColumn> Columns, bool ColumnsTruncated, IReadOnlyList<IReadOnlyList<string?>> Rows, bool Truncated, bool CellsTruncated, string? ErrorCode)
+{
+    /// <summary>True when no error occurred.</summary>
+    public bool IsOk => ErrorCode is null;
+
+    /// <summary>Builds a failure.</summary>
+    /// <param name="code">The code.</param>
+    /// <returns>A failed result.</returns>
+    public static QueryTestReadResult Fail(string code) => new(Array.Empty<QueryTestColumn>(), false, Array.Empty<IReadOnlyList<string?>>(), false, false, code);
+}
 
 /// <summary>A read of a declared table or view with typed filters, order and paging (R8, R9).</summary>
 /// <param name="Schema">The declared schema.</param>
@@ -233,7 +289,31 @@ public sealed record IntrospectedColumn(string Name, string SqlType, bool Nullab
 /// <param name="Name">Name (untrusted text).</param>
 /// <param name="IsView">True for a view.</param>
 /// <param name="Columns">Readable columns.</param>
-public sealed record IntrospectedObject(string Schema, string Name, bool IsView, IReadOnlyList<IntrospectedColumn> Columns);
+/// <param name="ObjectKind">Display kind (table, view, indexedView); null means derive it from IsView. Display metadata only.</param>
+public sealed record IntrospectedObject(string Schema, string Name, bool IsView, IReadOnlyList<IntrospectedColumn> Columns, string? ObjectKind = null)
+{
+    /// <summary>The kind to show: the reported one, else view or table from IsView.</summary>
+    public string EffectiveKind => ObjectKind ?? (IsView ? IntrospectedObjectKinds.View : IntrospectedObjectKinds.Table);
+}
+
+/// <summary>The display kinds of a readTable object (D2). Display only; the runtime reads by OBJECT_ID over types U and V.</summary>
+public static class IntrospectedObjectKinds
+{
+    /// <summary>A base table.</summary>
+    public const string Table = "table";
+
+    /// <summary>A plain view.</summary>
+    public const string View = "view";
+
+    /// <summary>A view with a clustered index.</summary>
+    public const string IndexedView = "indexedView";
+
+    /// <summary>Reserved for PostgreSQL and Oracle providers; no SQL Server path emits it.</summary>
+    public const string MaterializedView = "materializedView";
+
+    /// <summary>The kinds the manifest parser accepts.</summary>
+    public static readonly IReadOnlySet<string> Allowed = new HashSet<string>(StringComparer.Ordinal) { Table, View, IndexedView, MaterializedView };
+}
 
 /// <summary>The result of an introspection.</summary>
 /// <param name="Objects">Objects found, within the bounds.</param>
@@ -268,6 +348,12 @@ public static class WriteRightWarnings
 
     /// <summary>The login can reach other user databases.</summary>
     public const string LoginCanReachOtherDatabases = "LOGIN_CAN_REACH_OTHER_DATABASES";
+
+    /// <summary>
+    /// build-project-connections-b SE-B11 (owner, 2026-11-27): the connection answered but the write-rights probe did not, so the login's rights are UNKNOWN. A Test that carries it never counts as
+    /// "checked read-only" when a query is approved (fail closed); it is not a can-write code.
+    /// </summary>
+    public const string LoginRightsUnknown = "LOGIN_RIGHTS_UNKNOWN";
 }
 
 /// <summary>The result of write-right detection.</summary>

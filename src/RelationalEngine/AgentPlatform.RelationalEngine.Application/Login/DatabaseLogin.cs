@@ -87,13 +87,25 @@ public sealed class DatabaseLogin : IDisposable
     /// <param name="boundServer">The normalised server the login was leased for (W32), or null for a login that is not server-bound.</param>
     /// <param name="release">Runs once when the login is disposed, after the buffer is zeroed (the Broker source revokes its lease here, W30); it must not throw. Null for none.</param>
     /// <returns>The login; dispose it to zero the buffer and run the release.</returns>
-    public static DatabaseLogin SqlPassword(string userName, ReadOnlySpan<char> password, string credentialVersion, string? boundServer = null, Action? release = null)
+    /// <param name="deliveredScopeName">The credential scope name the Broker lease reports it issued (a link check binding, R3), or null when the source did not report one.</param>
+    /// <param name="deliveredLinkRevisionId">The link revision the Broker lease reports it issued for, or null.</param>
+    public static DatabaseLogin SqlPassword(string userName, ReadOnlySpan<char> password, string credentialVersion, string? boundServer = null, Action? release = null, string? deliveredScopeName = null, Guid? deliveredLinkRevisionId = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(userName);
         var buffer = GC.AllocateArray<char>(password.Length, pinned: true);
         password.CopyTo(buffer);
-        return new DatabaseLogin(DatabaseLoginKind.SqlPassword, userName, buffer, credentialVersion, boundServer) { _release = release };
+        return new DatabaseLogin(DatabaseLoginKind.SqlPassword, userName, buffer, credentialVersion, boundServer) { _release = release, DeliveredScopeName = deliveredScopeName, DeliveredLinkRevisionId = deliveredLinkRevisionId };
     }
+
+    private string? DeliveredScopeName { get; init; }
+
+    /// <summary>Gets whether the lease said it delivered exactly this scope name (R3 binding). The name itself is not exposed, so no member returns a string a log could print.</summary>
+    /// <param name="scopeName">The scope name to compare.</param>
+    /// <returns>True when a scope was reported and it equals <paramref name="scopeName"/> (ordinal).</returns>
+    public bool DeliveredScopeIs(string scopeName) => DeliveredScopeName is not null && string.Equals(DeliveredScopeName, scopeName, StringComparison.Ordinal);
+
+    /// <summary>The link revision id the lease said it delivered for, or null when none was reported.</summary>
+    public Guid? DeliveredLinkRevisionId { get; init; }
 
     /// <summary>Hands the password to a consumer as a span for the length of the call.</summary>
     /// <typeparam name="TResult">The consumer's result type.</typeparam>

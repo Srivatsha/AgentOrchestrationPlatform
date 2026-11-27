@@ -7,6 +7,9 @@
 //   * a Selected revision must list the pinned operation key (compared ordinally in code, the table's collation is not trusted): otherwise OperationNotAllowed, also when the tool pins no key;
 //   * SE-P07: a link whose frozen pair equals the pair of a Superseded or Discarded revision of the same connection and differs from the Active pair, or a link with no login on a connection whose
 //     Active revision has a credential pair, is LoginInvalid;
+//   * build-project-connections-b L2 (owner revision 2026-11-27, defence in depth): for a RELATIONAL connection only (its Active revision has relational details), the newest Completed LinkLoginCheck job of this link whose stored
+//     TestedTargetSha256 equals WriteRightsTarget.Hash(the approved revision's pair, the connection's Active server, port and database) decides: a can-write verdict (LoginWriteRights.Judge) is WritableLogin
+//     (WRITABLE_LOGIN_NOT_ALLOWED). No evidence (including carried-over links), a read-only or unknown result, or evidence for another pair or destination keeps the call going exactly as before;
 //   * any failure to read (run unknown for the tenant, SQL error) is NotLinked: fail closed, never Allowed. Nothing here logs a pair, a username or a vault path.
 // The check runs inside a node-execution activity (DefinitionToolRuntime.RunAsync), never in orchestration code, so it is replay-safe and changes no orchestration step.
 
@@ -83,6 +86,7 @@ WHERE c.TenantId = @TenantId AND c.ConnectionId = @ConnectionId;";
                 }
             }
 
+            Guid? linkId = null;
             Guid? revisionId = null;
             string? dataScope = null;
             string? linkType = null;
@@ -96,7 +100,7 @@ SELECT lr.RevisionId, lr.DataScope, lr.CredentialTargetType, lr.CredentialScopeN
        CAST(CASE WHEN EXISTS (
            SELECT 1 FROM connectors.ConnectionRevisions o
            WHERE o.TenantId = l.TenantId AND o.ConnectionId = l.ConnectionId AND o.Status IN (N'Superseded', N'Discarded')
-             AND o.CredentialTargetType COLLATE Latin1_General_CI_AS = lr.CredentialTargetType AND o.CredentialScopeName COLLATE Latin1_General_CI_AS = lr.CredentialScopeName) THEN 1 ELSE 0 END AS BIT)
+             AND o.CredentialTargetType COLLATE Latin1_General_CI_AS = lr.CredentialTargetType AND o.CredentialScopeName COLLATE Latin1_General_CI_AS = lr.CredentialScopeName) THEN 1 ELSE 0 END AS BIT), l.LinkId
 FROM connectors.ProjectConnectionLinks l
 JOIN connectors.ProjectConnectionLinkRevisions lr ON lr.TenantId = l.TenantId AND lr.LinkId = l.LinkId AND lr.RevisionId = l.ApprovedRevisionId AND lr.Status = N'Approved'
 WHERE l.TenantId = @TenantId AND l.ConnectionId = @ConnectionId AND l.RemovedAt IS NULL AND " + (projectId is null ? "l.ProjectId IS NULL;" : "l.ProjectId = @ProjectId;");
@@ -115,6 +119,7 @@ WHERE l.TenantId = @TenantId AND l.ConnectionId = @ConnectionId AND l.RemovedAt 
                     linkType = reader.IsDBNull(2) ? null : reader.GetString(2);
                     linkScope = reader.IsDBNull(3) ? null : reader.GetString(3);
                     replaced = !reader.IsDBNull(4) && reader.GetBoolean(4);
+                    linkId = reader.GetGuid(5);
                 }
             }
 
@@ -158,6 +163,13 @@ WHERE l.TenantId = @TenantId AND l.ConnectionId = @ConnectionId AND l.RemovedAt 
                 }
             }
 
+            // build-project-connections-b L2 (defence in depth, Relational connections only): the newest completed write-rights check of THIS link's login against the connection's Active destination
+            // decides. No evidence keeps running exactly as before (carried-over links have none).
+            if (linkHasLogin && linkId is { } checkedLinkId && await IsWritableLoginAsync(connection, tenantId, connectionId, checkedLinkId, linkType!, linkScope!, cancellationToken).ConfigureAwait(false))
+            {
+                return new ProjectLinkGateDecision(ProjectLinkGateResult.WritableLogin, connectionName, projectId);
+            }
+
             return new ProjectLinkGateDecision(ProjectLinkGateResult.Allowed, connectionName, projectId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -165,5 +177,71 @@ WHERE l.TenantId = @TenantId AND l.ConnectionId = @ConnectionId AND l.RemovedAt 
             _logger.LogWarning("Project link gate for run {RunId}: the link could not be read ({FailureType}); refused.", runId, ex.GetType().Name);
             return new ProjectLinkGateDecision(ProjectLinkGateResult.NotLinked, null, projectId);
         }
+    }
+
+    /// <summary>Tells whether the newest matching write-rights check of a link's login says it can change data (Relational connections only).</summary>
+    /// <param name="connection">The open platform database connection.</param>
+    /// <param name="tenantId">The run's tenant.</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="linkId">The link.</param>
+    /// <param name="linkType">The approved link revision's frozen target type.</param>
+    /// <param name="linkScope">The approved link revision's frozen scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True only when a completed OK check of exactly (the approved pair, the connection's current Active destination) reported a can-write code. Anything else, including no Relational details and no evidence, is false.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the Active revision's relational details (server, port, database). None means this is not a Relational connection: false, nothing else is read (HTTP and Browser are untouched).
+    /// 2. Compute the expected hash with <see cref="AgentPlatform.RelationalEngine.Domain.WriteRightsTarget.Hash"/> over the approved revision's pair and that destination.
+    /// 3. Read the newest Completed LinkLoginCheck job of ANY revision of this link whose stored hash equals the expected one (evidence for another pair or destination never matches).
+    /// 4. Decide with the shared pure function <see cref="AgentPlatform.RelationalEngine.Domain.LoginWriteRights.Judge"/>; CanWrite is true, everything else false.
+    /// </remarks>
+    private static async Task<bool> IsWritableLoginAsync(SqlConnection connection, Guid tenantId, Guid connectionId, Guid linkId, string linkType, string linkScope, CancellationToken cancellationToken)
+    {
+        string? server = null;
+        int port = 0;
+        string? database = null;
+        await using (var details = connection.CreateCommand())
+        {
+            details.CommandText = @"
+SELECT d.ServerName, d.Port, d.DatabaseName
+FROM connectors.Connections c
+JOIN connectors.RelationalConnectionDetails d ON d.TenantId = c.TenantId AND d.ConnectionId = c.ConnectionId AND d.RevisionId = c.ActiveRevisionId
+WHERE c.TenantId = @TenantId AND c.ConnectionId = @ConnectionId;";
+            details.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
+            details.Parameters.Add(new SqlParameter("@ConnectionId", SqlDbType.UniqueIdentifier) { Value = connectionId });
+            await using var reader = await details.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                server = reader.GetString(0);
+                port = reader.GetInt32(1);
+                database = reader.GetString(2);
+            }
+        }
+
+        if (server is null || database is null)
+        {
+            return false;
+        }
+
+        var expected = AgentPlatform.RelationalEngine.Domain.WriteRightsTarget.Hash(linkType, linkScope, server, port, database);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT TOP (1) j.[Status], j.OutcomeCode, j.WarningCodes, j.TestedTargetSha256
+FROM connectors.RelationalIntrospectionJobs j
+JOIN connectors.ProjectConnectionLinkRevisions r ON r.TenantId = j.TenantId AND r.RevisionId = j.LinkRevisionId
+WHERE j.TenantId = @TenantId AND j.JobKind = N'LinkLoginCheck' AND j.[Status] = N'Completed' AND j.TestedTargetSha256 = @Hash AND r.LinkId = @LinkId
+ORDER BY j.CompletedAt DESC, j.RequestedAt DESC;";
+        command.Parameters.Add(new SqlParameter("@TenantId", SqlDbType.UniqueIdentifier) { Value = tenantId });
+        command.Parameters.Add(new SqlParameter("@LinkId", SqlDbType.UniqueIdentifier) { Value = linkId });
+        command.Parameters.Add(new SqlParameter("@Hash", SqlDbType.Char, 64) { Value = expected });
+        await using var evidence = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await evidence.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        var verdict = AgentPlatform.RelationalEngine.Domain.LoginWriteRights.Judge(
+            evidence.GetString(0), evidence.IsDBNull(1) ? null : evidence.GetString(1), evidence.IsDBNull(2) ? null : evidence.GetString(2), evidence.IsDBNull(3) ? null : evidence.GetString(3), expected);
+        return verdict == AgentPlatform.RelationalEngine.Domain.LoginRightsVerdict.CanWrite;
     }
 }

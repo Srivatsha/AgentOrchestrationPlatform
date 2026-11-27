@@ -19,6 +19,14 @@ public sealed record StatementValidationResult(bool IsAccepted, string? Code, in
     /// <summary>An acceptance.</summary>
     public static StatementValidationResult Accepted { get; } = new(true, null, null);
 
+    /// <summary>SE-B13: the table and view names an ACCEPTED statement reads from, as written (one or two parts), CTE names left out, deduplicated, at most 100. Always empty for a refusal. A display aid, never an authority: nothing decides access from it.</summary>
+    public IReadOnlyList<string> ReadsFrom { get; init; } = Array.Empty<string>();
+
+    /// <summary>Builds an acceptance that carries the reads-from names.</summary>
+    /// <param name="readsFrom">The names.</param>
+    /// <returns>The acceptance.</returns>
+    public static StatementValidationResult AcceptedReading(IReadOnlyList<string> readsFrom) => new(true, null, null) { ReadsFrom = readsFrom };
+
     /// <summary>Builds a refusal.</summary>
     /// <param name="code">The stable code.</param>
     /// <param name="position">The position of the offending token, or null.</param>

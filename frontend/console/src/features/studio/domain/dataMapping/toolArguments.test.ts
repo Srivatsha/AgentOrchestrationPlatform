@@ -3,7 +3,7 @@
 // unsupported), fixed parameters left out, and reading and rewriting single `name = value` lines without disturbing the others.
 
 import { describe, expect, it } from 'vitest';
-import { fixedNamesOf, getArgumentValue, setArgumentValue, toolArgumentFieldsOf } from './toolArguments';
+import { argumentTypeWords, fixedNamesOf, getArgumentValue, literalFitsField, operationColumnNames, setArgumentValue, toolArgumentFieldsOf } from './toolArguments';
 
 const SCHEMA = JSON.stringify({
   type: 'object',
@@ -74,5 +74,35 @@ describe('getArgumentValue and setArgumentValue', () => {
 
   it('keeps a value on one line', () => {
     expect(setArgumentValue('', 'a', 'x\ny')).toBe('a = x y');
+  });
+});
+
+describe('type words, literal rules and output columns (build-project-connections-b)', () => {
+  it('words each type', () => {
+    const f = (schemaType: string, format: string | null = null) => argumentTypeWords({ schemaType, format });
+    expect([f('integer'), f('number'), f('boolean'), f('string', 'date'), f('string', 'date-time'), f('string', 'uuid'), f('string')]).toEqual(['whole number', 'number', 'true or false', 'date', 'date and time', 'ID', 'text']);
+  });
+
+  it('applies the server text rules to a literal and never to a binding', () => {
+    const int = { schemaType: 'integer', kind: 'number' as const };
+    expect(['1042', '-7', '0'].every((v) => literalFitsField(int, v))).toBe(true);
+    expect(['abc', ' 1042', '1,042', '1e3', '+5', '0x10', '1234567890123456789', '١٢'].some((v) => literalFitsField(int, v))).toBe(false);
+    expect(literalFitsField(int, '{{item.x}}')).toBe(true);
+    expect(literalFitsField(int, '')).toBe(true);
+    const num = { schemaType: 'number', kind: 'number' as const };
+    expect(literalFitsField(num, '12.5')).toBe(true);
+    expect(literalFitsField(num, '12.')).toBe(false);
+    expect(literalFitsField(num, '1'.repeat(30))).toBe(false);
+    const bool = { schemaType: 'boolean', kind: 'boolean' as const };
+    expect([literalFitsField(bool, 'TRUE'), literalFitsField(bool, 'false'), literalFitsField(bool, '1'), literalFitsField(bool, 'yes')]).toEqual([true, true, false, false]);
+    expect(literalFitsField({ schemaType: 'string', kind: 'string' }, 'anything')).toBe(true);
+  });
+
+  it('reads the declared columns of one operation', () => {
+    const m = JSON.stringify({ operations: [{ key: 'q', columns: [{ name: 'a' }, { name: 'b' }] }, { key: 'empty', columns: [] }] });
+    expect(operationColumnNames(m, 'q')).toEqual(['a', 'b']);
+    expect(operationColumnNames(m, 'empty')).toBeNull();
+    expect(operationColumnNames(m, 'missing')).toBeNull();
+    expect(operationColumnNames('nope', 'q')).toBeNull();
   });
 });

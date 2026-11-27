@@ -99,6 +99,9 @@ public sealed record BrokerAuditEntry
     /// </summary>
     public CredentialScope? RequestedScope { get; init; }
 
+    /// <summary>SE-B02: the host-decision purpose of a probe event when it is QueryTest; recorded as the <c>purpose</c> attribute (null for every other probe event).</summary>
+    public string? Purpose { get; init; }
+
     /// <summary>The project link a lease request was decided by (granted or denied after the link was found); recorded as the <c>linkId</c> attribute.</summary>
     public Guid? LinkId { get; init; }
 

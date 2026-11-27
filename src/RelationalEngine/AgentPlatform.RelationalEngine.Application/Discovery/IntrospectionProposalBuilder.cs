@@ -101,7 +101,7 @@ public static class IntrospectionProposalBuilder
             var schema = SanitizeIdentifier(obj.Schema);
             var name = SanitizeIdentifier(obj.Name);
             var key = DeriveKey(name, taken);
-            var operation = OperationJson(key, schema, name, readable);
+            var operation = OperationJson(key, schema, name, readable, obj.EffectiveKind);
             var bytes = Encoding.UTF8.GetByteCount(operation) + 1;
             if (size + bytes > maxBytes)
             {
@@ -122,7 +122,7 @@ public static class IntrospectionProposalBuilder
     }
 
     /// <summary>Serialises one readTable operation.</summary>
-    private static string OperationJson(string key, string schema, string name, IReadOnlyList<IntrospectedColumn> columns)
+    private static string OperationJson(string key, string schema, string name, IReadOnlyList<IntrospectedColumn> columns, string objectKind)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -133,6 +133,7 @@ public static class IntrospectionProposalBuilder
             writer.WriteString("description", $"Read rows from [{schema}].[{name}]");
             writer.WriteString("sideEffect", "Read");
             writer.WriteString("kind", RelationalConstants.ReadTableKind);
+            writer.WriteString("objectKind", objectKind);
             writer.WritePropertyName("object");
             writer.WriteStartObject();
             writer.WriteString("schema", schema);

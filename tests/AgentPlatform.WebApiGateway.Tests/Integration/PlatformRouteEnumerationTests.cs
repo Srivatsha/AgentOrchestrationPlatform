@@ -67,7 +67,7 @@ public sealed class PlatformRouteEnumerationTests : IClassFixture<AuthAndHealthI
 
     private const string LinkRule = "Project connection links (build-project-connections A3). The rule is decided inside IProjectConnectionLinkService from the validated principal (tenant and user never from the request) over IProjectAccessPolicy and the database personas; a service principal is refused; tested in ProjectConnectionLinksHttpTests (NoToken_Is401_AndAServicePrincipalIsRefused, EveryRefusal_IsADeniedRow_WithItsFixedCode, Choices_AndLinkable_Shapes_AndAccess).";
 
-    private const string LoginRule = "Logins by name (build-browser-connection-wizard A4). Its rule is connectors.manage, answered inside the action by CatalogCallerGuard over the database personas (tenant and user from the validated principal); a persona without it is 403, a service principal is refused; tested in CredentialLoginsHttpTests (PersonaWithoutConnectorsManage_Is403, ServicePrincipal_IsRefused, NoToken_Is401).";
+    private const string LoginRule ="Logins by name (build-browser-connection-wizard A4). Its rule is connectors.manage, answered inside the action by CatalogCallerGuard over the database personas (tenant and user from the validated principal); a persona without it is 403, a service principal is refused; tested in CredentialLoginsHttpTests (PersonaWithoutConnectorsManage_Is403, ServicePrincipal_IsRefused, NoToken_Is401).";
 
     private readonly AuthAndHealthIntegrationTests.GatewayFactory _factory;
 

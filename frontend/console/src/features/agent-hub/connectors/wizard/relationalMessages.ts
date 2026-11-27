@@ -107,6 +107,7 @@ const WARNING_TEXT: Record<string, string> = {
   LOGIN_CAN_EXECUTE: 'This login can run stored procedures, which may change data. Use a read-only login.',
   LOGIN_IS_SYSADMIN: 'This login is a server administrator (sysadmin). Use a login that can only read.',
   LOGIN_CAN_REACH_OTHER_DATABASES: 'This login can reach other databases on the server. Limit it to this database.',
+  LOGIN_RIGHTS_UNKNOWN: 'We could not check what this login can change. Check the login again.',
 };
 
 /**

@@ -30,6 +30,11 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
     /// <summary>Most tokens of one template (threat model 6.2).</summary>
     public const int MaxTokens = 500;
 
+    /// <summary>Revision cycle 1 (SE-B12 follow-up): the most distinct table and view names one statement may read. The provider resolves at most this many names before running, so a statement with more would
+    /// run with names unchecked; it is therefore REFUSED (fail closed) here, in the accepted path every caller shares (check, save, test run, Runner load and run time), with the existing code QUERY_NOT_READ_ONLY
+    /// (no new code, so the existing deny-corpus codes and positions are untouched).</summary>
+    public const int MaxReadsFrom = 100;
+
     /// <summary>Deepest nesting of parentheses, subqueries and operators (threat model 6.2).</summary>
     public const int MaxDepth = 32;
 
@@ -77,9 +82,15 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
 
             var parser = new Parser(lexed.Tokens, declared);
             parser.ParseStatement();
-            return parser.UnusedParameter()
-                ? StatementValidationResult.Refused(ParameterUnused)
-                : StatementValidationResult.Accepted;
+            if (parser.UnusedParameter())
+            {
+                return StatementValidationResult.Refused(ParameterUnused);
+            }
+
+            var reads = parser.ReadsFrom();
+            return reads.Count > MaxReadsFrom
+                ? StatementValidationResult.Refused(SqlLexer.NotReadOnly)
+                : StatementValidationResult.AcceptedReading(reads);
         }
         catch (Refusal refusal)
         {
@@ -90,6 +101,41 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
             // Fail closed: nothing about a hostile template is allowed to surface as an exception.
             return StatementValidationResult.Refused(SqlLexer.NotReadOnly);
         }
+    }
+
+    /// <summary>SE-B13: finds the @names a template uses, from the lexer's Parameter tokens only (an @x inside a string literal is a StringLiteral token and is not an input). Pure; no grammar check.</summary>
+    /// <param name="template">The template text.</param>
+    /// <returns>Distinct names without the @, in order of first use; empty when the text cannot be lexed.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse empty or over-long text with an empty list.
+    /// 2. Lex; a lexer refusal gives an empty list.
+    /// 3. Collect Parameter token texts, distinct, ordinal.
+    /// </remarks>
+    public static IReadOnlyList<string> FindInputNames(string template)
+    {
+        if (string.IsNullOrWhiteSpace(template) || template.Length > RelationalLimits.MaxTemplateCharacters)
+        {
+            return Array.Empty<string>();
+        }
+
+        var lexed = SqlLexer.Lex(template);
+        if (!lexed.IsOk)
+        {
+            return Array.Empty<string>();
+        }
+
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var token in lexed.Tokens)
+        {
+            if (token.Kind == SqlTokenKind.Parameter && seen.Add(token.Text))
+            {
+                names.Add(token.Text);
+            }
+        }
+
+        return names;
     }
 
     /// <summary>Checks a declared parameter name against ^[A-Za-z][A-Za-z0-9_]{0,63}$.</summary>
@@ -127,6 +173,9 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
         private readonly HashSet<string> _used = new(StringComparer.Ordinal);
         private int _index;
         private int _depth;
+        private readonly List<string> _reads = new();
+        private readonly HashSet<string> _readsSeen = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _cteNames = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Creates the parser.</summary>
         /// <param name="tokens">The lexed tokens.</param>
@@ -140,6 +189,10 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
         /// <summary>Gets whether a declared parameter never occurred.</summary>
         /// <returns>True when at least one declared parameter is unused.</returns>
         public bool UnusedParameter() => _declared.Any(d => !_used.Contains(d));
+
+        /// <summary>SE-B13: the table and view names read, as written, without CTE names, deduplicated. NOT capped here: the caller refuses a statement with more than <see cref="MaxReadsFrom"/> names.</summary>
+        /// <returns>The names in order of first appearance.</returns>
+        public IReadOnlyList<string> ReadsFrom() => _reads.Where(n => n.Contains('.') || !_cteNames.Contains(n)).ToList();
 
         /// <summary>Parses the whole statement: optional CTE list, one query expression, optional final semicolon, end.</summary>
         public void ParseStatement()
@@ -165,6 +218,7 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
         /// <summary>Parses "name [(columns)] AS (SELECT ...)".</summary>
         private void ParseCte()
         {
+            _cteNames.Add(_tokens[_index].Text);
             ParseSimpleIdentifier();
             if (TryPunct("("))
             {
@@ -408,7 +462,12 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
                 return;
             }
 
-            ParseName(isTable: true);
+            var readName = ParseName(isTable: true);
+            if (_readsSeen.Add(readName))
+            {
+                _reads.Add(readName);
+            }
+
             if (IsPunct(Peek(), "("))
             {
                 // A table-valued function (or table hint syntax): never allowed.
@@ -891,7 +950,8 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
 
         /// <summary>Parses a one- or two-part name (R4); star after a dot is refused (R6), a third part is refused.</summary>
         /// <param name="isTable">True for a table or view reference (adds the sys, INFORMATION_SCHEMA, sys* and spt_* object refusals).</param>
-        private void ParseName(bool isTable)
+        /// <returns>The name as written: the part texts joined by a dot.</returns>
+        private string ParseName(bool isTable)
         {
             var parts = new List<SqlToken>();
             parts.Add(ParseNamePart());
@@ -925,6 +985,8 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
                     throw Fail(parts[^1]);
                 }
             }
+
+            return string.Join('.', parts.Select(p => p.Text));
         }
 
         /// <summary>Parses one name part: a delimited identifier, or a bare word that is not reserved, a keyword or dangerous.</summary>

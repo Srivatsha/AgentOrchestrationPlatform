@@ -11,6 +11,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AgentPlatform.RelationalEngine.Application.Manifests;
 using AgentPlatform.RelationalEngine.Application.Provider;
 using AgentPlatform.RelationalEngine.Domain;
@@ -23,6 +24,9 @@ namespace AgentPlatform.RelationalEngine.Application.Execution;
 /// <param name="ErrorCode">invalid_arguments or COLUMN_NOT_DECLARED, else null.</param>
 public sealed record BindResult(RelationalOperation? Operation, int? RequestedLimit, string? ErrorCode)
 {
+    /// <summary>SE-B15: a fixed sentence naming the input and the type in words ("Input amount must be a whole number."), never the value; null when the code's own fixed text applies.</summary>
+    public string? Message { get; init; }
+
     /// <summary>True when binding succeeded.</summary>
     public bool IsOk => ErrorCode is null;
 
@@ -35,6 +39,12 @@ public sealed record BindResult(RelationalOperation? Operation, int? RequestedLi
 /// <summary>Binds model arguments onto a declared operation.</summary>
 public static class RelationalArgumentBinder
 {
+    /// <summary>SE-B15: an integer given as text. [0-9] and not \d, which matches non-ASCII digits in .NET; \z and not $, which allows a trailing newline.</summary>
+    private static readonly Regex IntegerText = new(@"^-?[0-9]{1,18}\z", RegexOptions.CultureInvariant);
+
+    /// <summary>SE-B15: a number given as text: no plus sign, exponent, separator or hex.</summary>
+    private static readonly Regex NumberText = new(@"^-?[0-9]{1,29}(\.[0-9]{1,28})?\z", RegexOptions.CultureInvariant);
+
     private static readonly Dictionary<string, FilterOperator> Operators = new(StringComparer.Ordinal)
     {
         ["eq"] = FilterOperator.Eq, ["ne"] = FilterOperator.Ne, ["lt"] = FilterOperator.Lt, ["le"] = FilterOperator.Le, ["gt"] = FilterOperator.Gt, ["ge"] = FilterOperator.Ge,
@@ -110,7 +120,7 @@ public static class RelationalArgumentBinder
 
             if (!TryConvert(value, type, parameter.MaxLength ?? RelationalLimits.MaxStringParameterLength, parameter.Precision, parameter.Scale, out var converted))
             {
-                return BindResult.Fail(RelationalErrorCodes.InvalidArguments);
+                return new BindResult(null, null, RelationalErrorCodes.InvalidArguments) { Message = "Input " + parameter.Name + " must be " + TypeInWords(parameter.Type) + "." };
             }
 
             bound.Add(new RelationalParameter(parameter.Name, type, converted, parameter.MaxLength ?? RelationalLimits.MaxStringParameterLength, parameter.Precision, parameter.Scale));
@@ -299,6 +309,20 @@ public static class RelationalArgumentBinder
         return new ReadTableFilter(name, op, values);
     }
 
+    /// <summary>SE-B15: the declared parameter type in plain words for an error sentence.</summary>
+    /// <param name="declaredType">The manifest type.</param>
+    /// <returns>Words such as "a whole number".</returns>
+    private static string TypeInWords(string declaredType) => declaredType switch
+    {
+        "string" => "text",
+        "integer" => "a whole number",
+        "number" => "a number",
+        "boolean" => "true or false",
+        "date" => "a date (yyyy-MM-dd)",
+        "date-time" => "a date and time",
+        _ => "an ID",
+    };
+
     /// <summary>Maps a declared manifest parameter to its database value type.</summary>
     private static RelationalValueType ParameterType(RelationalParameterSpec parameter) => parameter.Type switch
     {
@@ -328,7 +352,12 @@ public static class RelationalArgumentBinder
         _ => null,
     };
 
-    /// <summary>Converts one JSON value to the CLR type of a database value type, checking range and length.</summary>
+    /// <summary>SE-B15: checks a number given as text: at most 38 characters and the exact pattern.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>True when the text is a plain signed decimal number.</returns>
+    private static bool IsNumberText(string text) => text.Length <= 38 && NumberText.IsMatch(text);
+
+    /// <summary>Converts one JSON value to the CLR type of a database value type, checking range and length. SE-B15: a JSON string is also accepted, only for integer, number and boolean, by exact rules (no trimming, plus sign, exponent, separators, hex or 1/0/yes).</summary>
     /// <param name="value">The JSON value.</param>
     /// <param name="type">The target type.</param>
     /// <param name="maxLength">The maximum string length.</param>
@@ -356,7 +385,16 @@ public static class RelationalArgumentBinder
                 converted = text;
                 return true;
             case RelationalValueType.Int64:
-                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var l))
+                long l;
+                if (value.ValueKind == JsonValueKind.String)
+                {
+                    var asText = value.GetString()!;
+                    if (!IntegerText.IsMatch(asText) || !long.TryParse(asText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out l))
+                    {
+                        return false;
+                    }
+                }
+                else if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out l))
                 {
                     return false;
                 }
@@ -364,7 +402,16 @@ public static class RelationalArgumentBinder
                 converted = l;
                 return true;
             case RelationalValueType.Decimal:
-                if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out var m))
+                decimal m;
+                if (value.ValueKind == JsonValueKind.String)
+                {
+                    var decimalText = value.GetString()!;
+                    if (!IsNumberText(decimalText) || !decimal.TryParse(decimalText, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out m))
+                    {
+                        return false;
+                    }
+                }
+                else if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out m))
                 {
                     return false;
                 }
@@ -381,7 +428,21 @@ public static class RelationalArgumentBinder
                 converted = m;
                 return true;
             case RelationalValueType.Double:
-                if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var d) || double.IsNaN(d) || double.IsInfinity(d))
+                double d;
+                if (value.ValueKind == JsonValueKind.String)
+                {
+                    var doubleText = value.GetString()!;
+                    if (!IsNumberText(doubleText) || !double.TryParse(doubleText, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out d))
+                    {
+                        return false;
+                    }
+                }
+                else if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out d))
+                {
+                    return false;
+                }
+
+                if (double.IsNaN(d) || double.IsInfinity(d))
                 {
                     return false;
                 }
@@ -389,6 +450,24 @@ public static class RelationalArgumentBinder
                 converted = d;
                 return true;
             case RelationalValueType.Boolean:
+                if (value.ValueKind == JsonValueKind.String)
+                {
+                    var flag = value.GetString();
+                    if (string.Equals(flag, "true", StringComparison.OrdinalIgnoreCase))
+                    {
+                        converted = true;
+                        return true;
+                    }
+
+                    if (string.Equals(flag, "false", StringComparison.OrdinalIgnoreCase))
+                    {
+                        converted = false;
+                        return true;
+                    }
+
+                    return false;
+                }
+
                 if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 {
                     return false;

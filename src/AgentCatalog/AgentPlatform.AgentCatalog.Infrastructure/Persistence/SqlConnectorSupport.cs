@@ -42,6 +42,46 @@ internal static class SqlConnectorSupport
         }
     }
 
+    /// <summary>Reads the manifests of every version of a definition that was ever published (PublishedAt set: Published, Deprecated and Archived-after-publish), oldest first (SE-B10).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The open transaction (the caller holds the definition row lock).</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="definitionId">The definition.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The manifest texts in version order.</returns>
+    public static async Task<IReadOnlyList<string>> ReadPublishedManifestsAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid definitionId, CancellationToken cancellationToken)
+    {
+        var list = new List<string>();
+        await using var command = SqlCatalogSupport.Command(
+            connection, transaction,
+            "SELECT ManifestJson FROM connectors.ConnectorDefinitionVersions WHERE DefinitionId = @D AND TenantId = @T AND PublishedAt IS NOT NULL ORDER BY VersionNumber;",
+            ("@D", definitionId), ("@T", tenantId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            list.Add(reader.GetString(0));
+        }
+
+        return list;
+    }
+
+    /// <summary>Applies the SE-B10 key rule inside a transaction that already holds the definition row lock (UPDLOCK, HOLDLOCK).</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The open transaction.</param>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="definitionId">The definition.</param>
+    /// <param name="candidateManifestJson">The manifest about to be saved or published.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <exception cref="AgentCatalogValidationException">400 OPERATION_KEY_REUSED when a published key would change meaning.</exception>
+    /// <remarks>Steps: read every ever-published manifest of the definition (oldest first); hand them with the candidate to <see cref="AgentPlatform.AgentCatalog.Application.Connectors.OperationKeyGuard"/>, which skips non-Relational manifests.</remarks>
+    public static async Task EnforceOperationKeyRuleAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid tenantId, Guid definitionId, string candidateManifestJson, CancellationToken cancellationToken)
+    {
+        var published = await ReadPublishedManifestsAsync(connection, transaction, tenantId, definitionId, cancellationToken).ConfigureAwait(false);
+        AgentPlatform.AgentCatalog.Application.Connectors.OperationKeyGuard.ThrowIfReused(published, candidateManifestJson);
+    }
+
     /// <summary>Maps a trigger error or constraint violation to a Domain exception, or null for anything else.</summary>
     /// <param name="ex">The SQL error.</param>
     /// <returns>The Domain exception, or null.</returns>

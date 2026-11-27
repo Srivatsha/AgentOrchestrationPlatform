@@ -13,6 +13,9 @@ export const MAX_TOOL_ARGUMENTS = MAX_TRANSFORM_FIELDS;
 /** One input of a tool, as a form field. */
 export interface ToolArgumentField {
   readonly name: string;
+  /** The schema's type (string, integer, number, boolean) with its format (date, date-time, uuid) when it has one: the type in words is derived from these. */
+  readonly schemaType: string;
+  readonly format: string | null;
   readonly kind: 'string' | 'number' | 'boolean' | 'enum';
   readonly required: boolean;
   readonly description: string;
@@ -55,8 +58,8 @@ export function toolArgumentFieldsOf(inputSchemaJson: string, fixedParametersJso
   for (const [name, raw] of Object.entries(props as Record<string, unknown>)) {
     if (fixed.has(name)) continue;
     declared.push(name);
-    const p = (typeof raw === 'object' && raw !== null ? raw : {}) as { type?: unknown; enum?: unknown; description?: unknown };
-    const base = { name, required: required.includes(name), description: typeof p.description === 'string' ? p.description : '' };
+    const p = (typeof raw === 'object' && raw !== null ? raw : {}) as { type?: unknown; format?: unknown; enum?: unknown; description?: unknown };
+    const base = { name, schemaType: typeof p.type === 'string' ? p.type : '', format: typeof p.format === 'string' ? p.format : null, required: required.includes(name), description: typeof p.description === 'string' ? p.description : '' };
     if (Array.isArray(p.enum) && p.enum.length > 0 && p.enum.every((v) => typeof v === 'string')) fields.push({ ...base, kind: 'enum', enumValues: p.enum as string[] });
     else if (p.type === 'string') fields.push({ ...base, kind: 'string', enumValues: [] });
     else if (p.type === 'number' || p.type === 'integer') fields.push({ ...base, kind: 'number', enumValues: [] });
@@ -64,6 +67,56 @@ export function toolArgumentFieldsOf(inputSchemaJson: string, fixedParametersJso
     else unsupported.push(name);
   }
   return { fields, unsupported, declared };
+}
+
+/**
+ * Words a field's type for a person (whole number, number, text, true or false, date, date and time, ID).
+ * @param field The generated field.
+ * @returns The words; a choice field is "text".
+ */
+export function argumentTypeWords(field: Pick<ToolArgumentField, 'schemaType' | 'format'>): string {
+  if (field.schemaType === 'integer') return 'whole number';
+  if (field.schemaType === 'number') return 'number';
+  if (field.schemaType === 'boolean') return 'true or false';
+  if (field.format === 'date') return 'date';
+  if (field.format === 'date-time') return 'date and time';
+  if (field.format === 'uuid') return 'ID';
+  return 'text';
+}
+
+/**
+ * Says whether a literal fits the field's type, with exactly the server's text-to-type rules (SE-B15).
+ * @param field The generated field.
+ * @param value The text typed for it.
+ * @returns True when it fits or needs no check. A value holding a {{binding}}, an empty value, and types with no text rule (text, date, ID, choice) are never a problem. Whole number: ^-?[0-9]{1,18}$; number: ^-?[0-9]{1,29}(\.[0-9]{1,28})?$ and at most 38 characters; true or false in any case.
+ */
+export function literalFitsField(field: Pick<ToolArgumentField, 'schemaType' | 'kind'>, value: string): boolean {
+  if (value.trim() === '' || /\{\{.*\}\}/.test(value)) return true;
+  if (field.kind === 'enum') return true;
+  if (field.schemaType === 'integer') return /^-?[0-9]{1,18}$/.test(value);
+  if (field.schemaType === 'number') return /^-?[0-9]{1,29}(\.[0-9]{1,28})?$/.test(value) && value.length <= 38;
+  if (field.schemaType === 'boolean') return /^(true|false)$/i.test(value);
+  return true;
+}
+
+/**
+ * Reads the declared output columns of one operation from a connector definition manifest.
+ * @param manifestJson The manifest text.
+ * @param operationKey The operation key.
+ * @returns The column names, or null when the manifest or operation cannot be read or declares none.
+ */
+export function operationColumnNames(manifestJson: string, operationKey: string): string[] | null {
+  try {
+    const manifest: unknown = JSON.parse(manifestJson);
+    const ops = typeof manifest === 'object' && manifest !== null ? (manifest as { operations?: unknown }).operations : null;
+    if (!Array.isArray(ops)) return null;
+    const op = ops.find((o) => typeof o === 'object' && o !== null && (o as { key?: unknown }).key === operationKey) as { columns?: unknown } | undefined;
+    if (!op || !Array.isArray(op.columns)) return null;
+    const names = op.columns.map((c) => (typeof c === 'object' && c !== null ? (c as { name?: unknown }).name : null)).filter((n): n is string => typeof n === 'string');
+    return names.length > 0 ? names : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

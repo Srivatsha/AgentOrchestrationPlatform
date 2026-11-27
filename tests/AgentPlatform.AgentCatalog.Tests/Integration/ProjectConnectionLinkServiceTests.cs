@@ -24,13 +24,14 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ProjectLinkTestSupport
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Service and store tests of project connection links over real SQL.</summary>
+[Collection(SchemaMutatingCollection.Name)]
 public sealed class ProjectConnectionLinkServiceTests
 {
     private const string Publish = "connectors.publish";
     private const string Manage = "connectors.manage";
     private const string TwoOperations = "{\"operations\":[{\"key\":\"op_a\",\"displayName\":\"Read invoices\",\"http\":{\"method\":\"GET\",\"path\":\"/a\"}},{\"key\":\"op_b\",\"displayName\":\"Read vendors\",\"http\":{\"method\":\"GET\",\"path\":\"/b\"}}]}";
 
-    private sealed class FakeAccess : IProjectLinkProjectAccess
+    internal sealed class FakeAccess : IProjectLinkProjectAccess
     {
         private readonly HashSet<(Guid User, Guid Project)> _members = new();
         private readonly HashSet<(Guid User, Guid Project)> _owners = new();
@@ -55,7 +56,7 @@ public sealed class ProjectConnectionLinkServiceTests
         public Task<bool> IsTenantAdministratorAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken) => Task.FromResult(_admins.Contains(userId));
     }
 
-    private sealed class RecordingAudit : IProjectLinkAudit
+    internal sealed class RecordingAudit : IProjectLinkAudit
     {
         private readonly object _gate = new();
         private ProjectLinkAuditFacts _facts = new();
@@ -73,7 +74,7 @@ public sealed class ProjectConnectionLinkServiceTests
         private void Merge(ProjectLinkAuditFacts facts) =>
             _facts = new ProjectLinkAuditFacts(
                 facts.LinkId ?? _facts.LinkId, facts.RevisionId ?? _facts.RevisionId, facts.ConnectionId ?? _facts.ConnectionId, facts.ProjectId ?? _facts.ProjectId, facts.AssetId ?? _facts.AssetId,
-                facts.TargetType ?? _facts.TargetType, facts.ScopeName ?? _facts.ScopeName, facts.DataScope ?? _facts.DataScope, facts.OperationCount ?? _facts.OperationCount, facts.ChangeKind ?? _facts.ChangeKind);
+                facts.TargetType ?? _facts.TargetType, facts.ScopeName ?? _facts.ScopeName, facts.DataScope ?? _facts.DataScope, facts.OperationCount ?? _facts.OperationCount, facts.ChangeKind ?? _facts.ChangeKind, facts.JobId ?? _facts.JobId);
 
         public Task RequireAsync(CancellationToken cancellationToken)
         {
@@ -92,19 +93,19 @@ public sealed class ProjectConnectionLinkServiceTests
         }
     }
 
-    private sealed class FakeLogins : IProjectLinkLoginStore
+    internal sealed class FakeLogins : IProjectLinkLoginStore
     {
         public bool CanStore { get; set; } = true;
     }
 
-    private sealed class Limit : IProjectLinkRateLimiter
+    internal sealed class Limit : IProjectLinkRateLimiter
     {
         public bool TryAcquire(Guid userId) => true;
     }
 
-    private sealed record Conn(Guid Id, Guid DefinitionId, string Scope, string Name);
+    internal sealed record Conn(Guid Id, Guid DefinitionId, string Scope, string Name);
 
-    private sealed class Rig
+    internal sealed class Rig
     {
         public LinkWorld W = null!;
         public readonly FakeAccess Access = new();
@@ -144,6 +145,13 @@ public sealed class ProjectConnectionLinkServiceTests
             await ExecAsync(
                 "INSERT INTO connectors.ConnectionRevisions (RevisionId, ConnectionId, TenantId, RevisionNumber, Status, BaseUrl, CredentialTargetType, CredentialScopeName, AuthoredBy) VALUES (@R, @C, @T, 1, N'Draft', N'https://api.example.test/v1', @CT, @CS, @A);",
                 ("@R", revision), ("@C", c), ("@T", W.TenantId), ("@CT", target), ("@CS", scope), ("@A", W.Maker));
+            if (engine == "Relational")
+            {
+                await ExecAsync(
+                    "INSERT INTO connectors.RelationalConnectionDetails (TenantId, ConnectionId, RevisionId, ServerName, Port, DatabaseName, EncryptMode) VALUES (@T, @C, @R, N'sql-lab.example.test', 1433, N'Lab', N'Mandatory');",
+                    ("@T", W.TenantId), ("@C", c), ("@R", revision));
+            }
+
             if (mailbox == "graph")
             {
                 await ExecAsync("INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, Port, MailboxAddress) VALUES (@T, @C, @R, N'graph', 443, N'ap@example.test');", ("@T", W.TenantId), ("@C", c), ("@R", revision));
@@ -181,6 +189,7 @@ public sealed class ProjectConnectionLinkServiceTests
         public async Task<LinkRequestedView> ApprovedLinkAsync(Guid connection, Guid? project, Guid? asset, string dataScope = "all", params string[] operations)
         {
             var made = await Maker.RequestAsync(new CreateLinkCommand(connection, project, asset, dataScope, operations), CancellationToken.None);
+            await LinkLoginEvidenceSupport.RecordReadOnlyIfRelationalAsync(W.TenantId, W.Maker, made.RevisionId); // slice L3: a SQL connection's link needs read-only evidence to be approved
             await Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None);
             return made;
         }
@@ -689,6 +698,7 @@ public sealed class ProjectConnectionLinkServiceTests
 
         var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, shared, "all", null), CancellationToken.None);
         var view = await r.Checker.GetRevisionAsync(made.RevisionId, CancellationToken.None);
+        await LinkLoginEvidenceSupport.RecordReadOnlyIfRelationalAsync(r.W.TenantId, r.W.Maker, made.RevisionId);
         await r.Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None);
 
         Assert.Equal("This connection's own login", view.LoginOrigin);
@@ -706,6 +716,7 @@ public sealed class ProjectConnectionLinkServiceTests
         var forgedAsset = await r.AssetAsync("Relational", pair, r.W.ProjectA);
         var link = await NewLinkAsync(r.W, conn.Id, r.W.ProjectA);
         var revision = await NewPendingRevisionAsync(r.W, link, 1, forgedAsset, "Relational", pair);
+        await LinkLoginEvidenceSupport.RecordReadOnlyIfRelationalAsync(r.W.TenantId, r.W.Maker, revision); // read-only evidence exists, so the refusal below is the provenance re-check, not the login rule
 
         var refused = await RefusedAsync(r.Checker.ApproveAsync(revision, null, CancellationToken.None));
 
@@ -952,6 +963,7 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(("proj-" + r.W.ProjectA.ToString("N"), "all"), (view.Project!.Name, view.DataScope.Mode));
 
         // A change: the previous login and data come from the approved revision; a project login says so.
+        await LinkLoginEvidenceSupport.RecordReadOnlyIfRelationalAsync(r.W.TenantId, r.W.Maker, made.RevisionId);
         await r.Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None);
         var change = await r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(projectLogin, "selected", new[] { "op_b" }), CancellationToken.None);
         var changeView = await r.Checker.GetRevisionAsync(change.RevisionId, CancellationToken.None);
@@ -1171,6 +1183,34 @@ public sealed class ProjectConnectionLinkServiceTests
         var allRow = (await r.Maker.ListForConnectionAsync(conn2.Id, CancellationToken.None)).Single();
         Assert.Empty(allRow.Operations);
         Assert.Equal(allLink.RevisionId, allRow.ApprovedRevisionId);
+    }
+
+    internal const string DataManifest = """
+        {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},"operations":[
+         {"key":"read_orders","displayName":"Read Orders","description":"Reads rows of dbo.Orders (read-only).","kind":"readTable","objectKind":"table","object":{"schema":"dbo","name":"Orders"},"columns":[{"name":"OrderId","type":"int"}],"keyColumns":["OrderId"]},
+         {"key":"vendor_by_id","displayName":"Vendor by id","description":"Finds one vendor with its open orders.","kind":"approvedQuery","sql":"SELECT v.VendorId FROM dbo.Vendors v INNER JOIN dbo.Orders o ON o.VendorId = v.VendorId WHERE v.VendorId = @id",
+          "parameters":[{"name":"id","type":"integer","required":true}],"columns":[{"name":"VendorId","type":"int"}]}]}
+        """;
+
+    /// <summary>SE-B19: in the link APPROVAL view each Selected key shows its description and what it reads (a table's own object, a query's parsed sources); the choices keep their own shape without them.</summary>
+    [Fact]
+    public async Task ApprovalView_ShowsDescriptionAndReadsFromOfSelectedKeys()
+    {
+        var r = await Rig.NewAsync();
+        var conn = await r.ConnectionAsync("Relational", "SqlServer", "Relational", DataManifest);
+        var asset = await r.AssetAsync("Relational", conn.Scope, null, "UsernamePassword");
+        var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "selected", new[] { "vendor_by_id", "read_orders" }), CancellationToken.None);
+
+        var view = await r.Checker.GetRevisionAsync(made.RevisionId, CancellationToken.None);
+
+        var query = view.DataScope.Operations.Single(o => o.Key == "vendor_by_id");
+        Assert.Equal(("Query", "Finds one vendor with its open orders."), (query.KindLabel, query.Description));
+        Assert.Equal(new[] { "dbo.Vendors", "dbo.Orders" }, query.ReadsFrom!.OrderByDescending(x => x == "dbo.Vendors").ToArray());
+        var table = view.DataScope.Operations.Single(o => o.Key == "read_orders");
+        Assert.Equal(("Table", "Reads rows of dbo.Orders (read-only)."), (table.KindLabel, table.Description));
+        Assert.Equal(new[] { "dbo.Orders" }, table.ReadsFrom);
+        var choices = await r.Maker.GetChoicesAsync(conn.Id, r.W.ProjectB, CancellationToken.None);
+        Assert.Equal(new[] { "read_orders", "vendor_by_id" }, choices.Operations.Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray()); // the choices keep their shape: no description, no reads-from
     }
 
     private sealed class FakeClock : TimeProvider

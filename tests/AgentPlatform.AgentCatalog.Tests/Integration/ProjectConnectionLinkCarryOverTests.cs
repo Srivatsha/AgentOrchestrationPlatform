@@ -12,6 +12,7 @@ using static AgentPlatform.AgentCatalog.Tests.Integration.ProjectLinkTestSupport
 namespace AgentPlatform.AgentCatalog.Tests.Integration;
 
 /// <summary>Integration tests for migration 0070 (idempotent carry-over, SE-P09 declaration rules, CredentialKind backfill).</summary>
+[Collection(SchemaMutatingCollection.Name)]
 public sealed class ProjectConnectionLinkCarryOverTests
 {
     /// <summary>One live link with its approved revision.</summary>

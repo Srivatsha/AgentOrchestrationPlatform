@@ -53,6 +53,8 @@ export interface NodePropertyEditorProps {
   readonly agentCatalog?: IAgentCatalogClient;
   /** Read-only tool catalog for tool.run's pickers and generated argument fields; without it those render as plain text boxes. */
   readonly toolCatalog?: IToolCatalogClient;
+  /** Reads a pinned connector definition version's manifest text (for a Run tool step's Output line). */
+  readonly readDefinitionManifest?: (definitionVersionId: string) => Promise<string>;
   /** The selected project, so the tool picker lists that project's tools plus tenant-wide ones. */
   readonly projectId?: string | null;
   /** The pinned agent versions' input and output schemas: typed binding paths, the typed input rows and type checks. Absent means schemas are not known. */
@@ -66,6 +68,7 @@ interface DataFlowContext {
   readonly assets?: readonly AssetSummary[];
   readonly agentCatalog?: IAgentCatalogClient;
   readonly toolCatalog?: IToolCatalogClient;
+  readonly readDefinitionManifest?: (definitionVersionId: string) => Promise<string>;
   readonly projectId?: string | null;
   readonly agentContracts?: AgentContracts;
 }
@@ -107,7 +110,7 @@ function EditableField({
     return field.picker === 'tool' ? <ToolPinPicker node={node} toolCatalog={dataFlow.toolCatalog} projectId={dataFlow.projectId} onPropertyChange={onPropertyChange} /> : null;
   }
   if (field.picker === 'toolArguments' && dataFlow.toolCatalog) {
-    return <ToolArgumentsEditor node={node} toolCatalog={dataFlow.toolCatalog} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} />;
+    return <ToolArgumentsEditor node={node} toolCatalog={dataFlow.toolCatalog} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} readDefinitionManifest={dataFlow.readDefinitionManifest} />;
   }
   // The typed agent input rows, when the pinned version declares an input schema; otherwise this property is shown as plain JSON text.
   if (field.picker === 'agentInput') {
@@ -279,8 +282,8 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts }: NodePropertyEditorProps) {
-  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts };
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest }: NodePropertyEditorProps) {
+  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);

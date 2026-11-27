@@ -29,6 +29,8 @@
  * Test, History, Advanced; mailbox: Settings, Email intake, Projects, Approval, Test, History, Advanced. Settings holds the name and description (Save name) and "Where it connects"; Approval (only
  * when the definition is owned) holds the approval panel; History is the version table as a plain tab; the old `?ctab=details` value opens Settings. The Details card gains "Used by" tools and projects
  * and its "Version history" link opens the History tab. Visibility rules, handlers and confirmations are unchanged.
+ * Updated 2026-11-27 (build-project-connections-b, B4): a relational connection's "Readable items" tab becomes "Data (N)" (tables, views and queries, the query editor, Add tables, Make a tool);
+ * Make a tool opens the Tools tab with that one item ticked. HTTP and Browser keep Readable items; the old `?ctab=items` value opens Data on a relational connection.
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -39,6 +41,7 @@ import { connectionChip, connectionStatus } from './connectionStatus';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice } from '../HubParts';
 import { useHubLoad } from '../useHubLoad';
+import { DataTab, useDataItems } from './data/DataTab';
 import { ConnectionAdvancedTab, ConnectionToolsTab, ReadableItemsTab, useDefinitionItems } from './ConnectionTabs';
 import { CHOOSE_ITEM_MESSAGE, hasRealReadableItem } from './wizard/wizardModel';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
@@ -169,6 +172,10 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   const fields = schema.state.status === 'ready' ? schema.state.data.parameters : [];
   const connectionType = schema.state.status === 'ready' ? schema.state.data.type : null;
   const items = useDefinitionItems(connection.definitionId);
+  /** The Data tab's items (relational only), loaded here so the tab label can show the count. */
+  const dataItems = useDataItems(connection.connectionId, relational);
+  /** The item Make a tool was chosen on; the Tools tab opens with only that one ticked. */
+  const [toolKey, setToolKey] = useState<string | null>(null);
   /** A relational draft whose only readable item is the pending_discovery placeholder cannot be submitted. */
   const needsItem = relational && owned && draft !== undefined && items.state.status === 'ready' && !hasRealReadableItem(items.state.data.rows.map((r) => r.key));
   /** Reopens this draft in the wizard at the Discover step (the wizard resumes from the saved draft). */
@@ -184,6 +191,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   /** The Projects tab is for people who manage or publish connectors (the server answers 404 to anyone else), once the connection has been approved (or archived). */
   const showProjects = (access.canManage || access.canPublish) && (active !== undefined || connection.isArchived);
   const links = useConnectionLinks(connection.connectionId, showProjects);
+  const dataLabel = dataItems.state.status === 'ready' && dataItems.state.data ? `Data (${dataItems.state.data.items.length})` : 'Data';
   const projectsLabel = links.state.status === 'ready' ? `Projects (${links.state.data.length})` : 'Projects';
   const dirty = JSON.stringify(values) !== JSON.stringify(initial);
   const problems = validateRevision(values, fields);
@@ -254,10 +262,16 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   const tail: TabDef[] = [...approvalTab, { id: 'test', label: 'Test' }, { id: 'history', label: 'History' }, { id: 'advanced', label: 'Advanced' }];
   const tabs: TabDef[] = mailbox
     ? [{ id: 'settings', label: 'Settings' }, { id: 'intake', label: 'Email intake' }, ...projectsTab, ...tail]
-    : [{ id: 'settings', label: 'Settings' }, { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, ...projectsTab, ...tail];
+    : [{ id: 'settings', label: 'Settings' }, relational ? { id: 'data', label: dataLabel } : { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, ...projectsTab, ...tail];
   /** The selected section lives in the URL (`?ctab=`) so a refresh or a shared link reopens it; the old `details` value and an unknown value mean Settings. */
-  const raw = params.get('ctab');
+  const rawParam = params.get('ctab');
+  const raw = relational && rawParam === 'items' ? 'data' : rawParam;
   const tab = tabs.some((t) => t.id === raw) ? (raw as string) : 'settings';
+  /** Opens the Tools tab with only the given item ticked (Make a tool on the Data tab). */
+  function makeTool(key: string) {
+    setToolKey(key);
+    selectTab('tools');
+  }
   /** Selects a section, replacing the history entry and keeping every other parameter. */
   function selectTab(id: string) {
     const next = new URLSearchParams(params);
@@ -394,7 +408,8 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
     >
           <div className="flex flex-col gap-6">
             {tab === 'items' && <ReadableItemsTab connection={connection} onDiscover={relational && canContinue ? openWizard : undefined} />}
-            {tab === 'tools' && <ConnectionToolsTab connection={connection} />}
+            {tab === 'data' && relational && <DataTab connection={connection} load={dataItems} approved={active !== undefined && !connection.isArchived} onMakeTool={makeTool} onChanged={onChanged} pollMs={pollMs} />}
+            {tab === 'tools' && <ConnectionToolsTab connection={connection} focusKey={toolKey} />}
             {tab === 'intake' && <EmailIntakeTab connection={connection} isActive={active !== undefined} />}
             {tab === 'projects' && (
               <ProjectLinksTab

@@ -79,7 +79,8 @@ public interface IRelationalDetailsStore
 /// <param name="Object">The table or view name.</param>
 /// <param name="ColumnCount">How many readable columns the operation declares.</param>
 /// <param name="Description">A fixed engine-written sentence (never database text).</param>
-public sealed record RelationalProposedItem(string Key, string DisplayName, string Schema, string Object, int ColumnCount, string Description);
+/// <param name="ObjectKind">table, view, indexedView or materializedView from the proposal operation (so the Add tables dialog can label each row); null when the proposal carries none or any other text (allow-listed, never free text).</param>
+public sealed record RelationalProposedItem(string Key, string DisplayName, string Schema, string Object, int ColumnCount, string Description, string? ObjectKind = null);
 
 /// <summary>A relational job as the wizard shows it.</summary>
 /// <param name="JobId">The job.</param>
@@ -209,7 +210,7 @@ public static class RelationalProposal
                 }
 
                 var columns = operation.TryGetProperty("columns", out var c) && c.ValueKind == JsonValueKind.Array ? c.GetArrayLength() : 0;
-                items.Add(new RelationalProposedItem(Text(operation, "key") ?? string.Empty, Text(operation, "displayName") ?? string.Empty, Text(obj, "schema") ?? string.Empty, Text(obj, "name") ?? string.Empty, columns, Text(operation, "description") ?? string.Empty));
+                items.Add(new RelationalProposedItem(Text(operation, "key") ?? string.Empty, Text(operation, "displayName") ?? string.Empty, Text(obj, "schema") ?? string.Empty, Text(obj, "name") ?? string.Empty, columns, Text(operation, "description") ?? string.Empty, KindOf(Text(operation, "objectKind"))));
             }
         }
         catch (JsonException)
@@ -219,6 +220,11 @@ public static class RelationalProposal
 
         return items;
     }
+
+    /// <summary>Allow-lists an objectKind text.</summary>
+    /// <param name="kind">The proposal operation's objectKind, or null.</param>
+    /// <returns>table, view, indexedView or materializedView; null for anything else.</returns>
+    private static string? KindOf(string? kind) => kind is "table" or "view" or "indexedView" or "materializedView" ? kind : null;
 
     /// <summary>Reads a string property, or null.</summary>
     private static string? Text(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

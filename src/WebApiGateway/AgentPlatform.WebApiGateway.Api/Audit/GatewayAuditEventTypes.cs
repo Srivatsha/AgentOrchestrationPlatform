@@ -168,7 +168,7 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A connection was updated (variant legacy or wizard).</summary>
     public const string ConnectionUpdated = "catalog.connection.updated";
 
-    /// <summary>A connection draft revision was saved (variant legacy or relational).</summary>
+    /// <summary>A connection draft revision was saved (variant legacy, relational or data; the data variant adds definitionVersionId, action, key, keys and counts, never SQL or values).</summary>
     public const string ConnectionDraftSaved = "catalog.connection.draft-saved";
 
     /// <summary>A connection revision was activated (maker-checker).</summary>
@@ -252,7 +252,7 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(DefinitionImportAccepted, "catalog", Id("jobId"), Id("definitionId")),
         Def(ConnectionCreated, "catalog", Code("variant", 20), Id("connectionId")),
         Def(ConnectionUpdated, "catalog", Code("variant", 20), Id("connectionId")),
-        Def(ConnectionDraftSaved, "catalog", Code("variant", 20), Id("connectionId"), Id("revisionId")),
+        Def(ConnectionDraftSaved, "catalog", Code("variant", 20), Id("connectionId"), Id("revisionId"), Id("definitionVersionId"), Code("action", 20), Code("key", 64), Code("keys", 2000), AuditAttributeSpec.Integer("keyCount", loggable: true), AuditAttributeSpec.Integer("itemCount", loggable: true)),
         Def(ConnectionRevisionActivated, "catalog", Id("revisionId")),
         Def(ConnectionDraftDiscarded, "catalog", Id("connectionId")),
         Def(ConnectionArchived, "catalog", Id("connectionId")),

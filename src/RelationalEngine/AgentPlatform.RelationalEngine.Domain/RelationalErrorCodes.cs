@@ -131,6 +131,24 @@ public static class RelationalErrorCodes
     /// <summary>The server refused the statement because its estimated cost is above the query cost limit (S3, error 8649).</summary>
     public const string DbQueryTooExpensive = "DB_QUERY_TOO_EXPENSIVE";
 
+    /// <summary>SE-B12: a name the statement reads resolves to something that is not a table or a view (for example a synonym, which can point to another database or a linked server).</summary>
+    public const string ObjectTypeNotAllowed = "OBJECT_TYPE_NOT_ALLOWED";
+
+    /// <summary>SE-B07: a query test job has no payload row, so nothing was run.</summary>
+    public const string QueryTestPayloadMissing = "QUERY_TEST_PAYLOAD_MISSING";
+
+    /// <summary>SE-B07: a query test payload failed its integrity check (tenant or text hash) or its declarations or sample values do not parse, so nothing was run.</summary>
+    public const string QueryTestPayloadInvalid = "QUERY_TEST_PAYLOAD_INVALID";
+
+    /// <summary>SE-B09: the required audit record of a query test could not be written, so no result was stored.</summary>
+    public const string AuditUnavailable = "AUDIT_UNAVAILABLE";
+
+    /// <summary>build-project-connections-b L2 (defence in depth): the newest completed write-rights check of this project link's login, for the connection's Active destination, says the login can change data. The step is refused before any login is requested.</summary>
+    public const string WritableLoginNotAllowed = "WRITABLE_LOGIN_NOT_ALLOWED";
+
+    /// <summary>build-project-connections-b L2: a link login check job could not run because the login it names is no longer available to check (the link was removed, the revision is not Pending or Approved, it has no login, or the connection's Active revision moved). Nothing connected.</summary>
+    public const string LinkLoginNotAvailable = "LINK_LOGIN_NOT_AVAILABLE";
+
     /// <summary>Gets the fixed model-safe text of a code.</summary>
     /// <param name="code">A code from this class.</param>
     /// <returns>Fixed text; never a value.</returns>
@@ -176,6 +194,12 @@ public static class RelationalErrorCodes
         PlatformIdentityCheckFailed => "The platform could not verify the database target, so nothing was run.",
         LoginHostMismatch => "The database login is not valid for this server, so nothing was run.",
         DbQueryTooExpensive => "The database estimated this query as too expensive to run, so nothing was returned.",
+        ObjectTypeNotAllowed => "The query reads a name that is not a table or a view (for example a synonym), so nothing was run.",
+        QueryTestPayloadMissing => "The test run has no query attached, so nothing was run.",
+        QueryTestPayloadInvalid => "The test run failed its integrity check, so nothing was run.",
+        AuditUnavailable => "The audit record could not be written, so the result was withheld.",
+        WritableLoginNotAllowed => "This project's login can change data. Ask your DBA for a read-only login, then check the login again.",
+        LinkLoginNotAvailable => "The login to check is no longer available (the link changed or was removed), so nothing was checked.",
         _ => "The database call failed.",
     };
 

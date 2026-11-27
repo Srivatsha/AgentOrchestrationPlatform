@@ -96,14 +96,17 @@ describe('SQL Server connection Details tab', () => {
 });
 
 describe('SQL Server connection other tabs', () => {
-  it('lists tables and views on the Readable items tab', async () => {
+  it('lists tables and views on the Data tab (the old items value opens it)', async () => {
     mount({ url: '/agent-hub?ctab=items' });
-    const table = await screen.findByRole('table', { name: 'Readable items' });
-    expect(within(table).getByRole('columnheader', { name: 'Table or view' })).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Data items' });
+    expect(within(table).getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument();
     expect(within(table).getByText('dbo.orders')).toBeInTheDocument();
     expect(within(table).getByText('sales.v_open')).toBeInTheDocument();
-    expect(within(table).getAllByText('Read rows')).toHaveLength(2);
+    expect(within(table).getByText('Table')).toBeInTheDocument();
+    expect(within(table).getByText('View')).toBeInTheDocument();
     expect(within(table).queryByText('GET')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Data (4)' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Readable items' })).toBeNull();
   });
 
   it('runs the relational test on the Test tab', async () => {
