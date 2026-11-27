@@ -119,7 +119,7 @@ mark{background:var(--hl);color:inherit;border-radius:2px}
     <div class="meta" id="meta">Loading…</div>
   </div>
   <nav class="tabs" aria-label="Sections">
-    <a href="#overview">Architecture</a><a href="#components">Components</a><a href="#data">Data</a><a href="#security">Security</a><a href="#decisions">Decisions</a><a href="#library">Library</a>
+    <a href="#overview">Architecture</a><a href="#components">Components</a><a href="#data">Data</a><a href="#dictionary">Data dictionary</a><a href="#security">Security</a><a href="#decisions">Decisions</a><a href="#library">Library</a>
   </nav>
 </header>
 <main class="gut" id="main"><div class="empty">Loading the technical reference…</div></main>
@@ -176,7 +176,7 @@ function sectionOf(src,re){
   const lv=L[s].match(/^#+/)[0].length;let e=L.length;for(let k=s+1;k<L.length;k++){const m=L[k].match(/^(#+)\s/);if(m&&m[1].length<=lv){e=k;break;}}return L.slice(s+1,e).join('\n');
 }
 
-let D=null,docFilter='',libDoc='',migArea='All',compFilter='';
+let D=null,docFilter='',libDoc='',migArea='All',compFilter='',dictFilter='';
 const ZONE={ 'Control plane':'--z-control-ink','Execution plane':'--z-exec-ink','Credential zone':'--z-cred-ink' };
 
 /** The architecture diagram, drawn from the three trust zones and the systems they reach. */
@@ -251,7 +251,24 @@ function viewData(){
   <details class="acc" open><summary>Database and schemas <small>docs/platform-status.md</small></summary><div class="body md">${md(db,'db-')}</div></details>
   <div class="toolbar" role="group" aria-label="Filter by area">${areas.map(a=>`<button class="fbtn" data-area="${esc(a)}" aria-pressed="${a===migArea}">${esc(a)}</button>`).join('')}</div>
   <div class="tbl"><table><thead><tr><th>No.</th><th>Area</th><th>Migration</th></tr></thead><tbody>${list.map(m=>`<tr><td class="num">${esc(m.number)}</td><td><span class="chip">${esc(m.area)}</span></td><td>${esc(m.name)}<div class="src">${esc(m.file)}</div></td></tr>`).join('')}</tbody></table></div>
-  <p class="lede">The full target data model is in the Library under <a href="#library" data-doc="planning-data-model-specification-md">Target design › data model specification</a>.</p></section>`;
+  <p class="lede">Every table with its purpose and columns is in the <a href="#dictionary">Data dictionary</a>. The full target data model is in the Library under <a href="#library" data-doc="planning-data-model-specification-md">Target design › data model specification</a>.</p></section>`;
+}
+
+/**
+ * Data dictionary tab: every schema with why it exists, every table with a one-line purpose, its columns and keys.
+ * Steps: filter by the search text (schema, table, column or description); a schema list on the left jumps to its card.
+ */
+function viewDictionary(){
+  const q=dictFilter.trim().toLowerCase();
+  const match=(s,t)=>!q||(s.schema+'.'+t.table).toLowerCase().includes(q)||(t.brief||'').toLowerCase().includes(q)||t.columns.some(c=>c.name.toLowerCase().includes(q));
+  const schemas=D.dictionary.map(s=>({...s,shown:s.tables.filter(t=>match(s,t)||(q&&s.purpose.toLowerCase().includes(q)&&s.schema.includes(q)))})).filter(s=>s.shown.length);
+  const total=D.dictionary.reduce((a,s)=>a+s.tables.length,0);
+  const colRow=c=>`<tr><td><code>${esc(c.name)}</code>${c.pk?' <span class="chip" title="Primary key">PK</span>':''}</td><td class="num">${esc(c.type)}</td><td>${c.nullable&&!c.pk?'<span class="src">null</span>':'required'}</td><td>${c.ref?`<a href="#dictionary" data-table="${esc(c.ref)}">${esc(c.ref)}</a>`:(c.identity?'<span class="src">identity</span>':'')}</td><td class="num">${esc(c.added)}</td></tr>`;
+  const table=(t)=>`<details class="acc" id="tbl-${esc(t.name)}"${q&&q.length>2?' open':''}><summary><code>${esc(t.name)}</code> <span style="font-weight:400;color:var(--muted)">${esc(t.brief)}</span> <small>${t.columns.length} columns · created ${esc(t.created)}</small></summary><div class="body"><div class="tbl"><table><thead><tr><th>Column</th><th>Type</th><th>Null</th><th>References</th><th>Added in</th></tr></thead><tbody>${t.columns.map(colRow).join('')}</tbody></table></div>${t.note?`<details style="margin-top:10px"><summary class="src" style="cursor:pointer">Design note from migration ${esc(t.createdFile)}</summary><p class="lede" style="margin-top:6px">${esc(t.note)}</p></details>`:`<p class="src" style="margin-top:8px">Created in ${esc(t.createdFile)}</p>`}</div></details>`;
+  return `<section class="view"><div><h2>Data dictionary</h2><p class="lede">${D.dictionary.length} schemas and ${total} tables, read from the migrations on ${esc(D.branch||'master')} (columns added or dropped by later migrations are included). Each schema says why it exists; each table has a one-line purpose, its columns, keys and the migration that added them. The <code>dt</code> schema belongs to the Durable Task Framework engine and is not listed.</p></div>
+  <div class="toolbar"><input type="search" id="dictq" placeholder="Search tables, columns or descriptions" value="${esc(dictFilter)}" aria-label="Search the data dictionary"></div>
+  <div class="lib"><nav class="panel doclist" aria-label="Schemas">${schemas.map(s=>`<button class="doclink" data-schema="${esc(s.schema)}">${esc(s.schema)}<span class="hits" style="color:var(--muted)">${s.shown.length}</span></button>`).join('')||'<div class="empty">No match</div>'}</nav>
+  <div style="display:flex;flex-direction:column;gap:18px;min-width:0">${schemas.map(s=>`<div class="panel" id="sch-${esc(s.schema)}" style="display:flex;flex-direction:column;gap:10px"><div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><h3 style="font-family:var(--mono);font-size:17px">${esc(s.schema)}</h3><span class="src">${s.tables.length} tables</span></div><p class="lede">${esc(s.purpose)}</p>${s.shown.map(table).join('')}</div>`).join('')||'<div class="empty">No table, column or description matches.</div>'}</div></div></section>`;
 }
 
 /** Security tab. */
@@ -292,7 +309,7 @@ function viewLibrary(){
   <article class="panel"><div class="src">${esc(doc.path)} · ${Math.round(doc.md.length/1024)} KB</div>${heads.length?`<nav class="toc" aria-label="In this document">${heads.map(h=>`<a href="#library" data-jump="${slug(h,'doc-')}">${inline(h)}</a>`).join('')}</nav>`:''}<div class="md" id="docbody">${body}</div></article></div></section>`;
 }
 
-const VIEWS={overview:viewOverview,components:viewComponents,data:viewData,security:viewSecurity,decisions:viewDecisions,library:viewLibrary};
+const VIEWS={overview:viewOverview,components:viewComponents,data:viewData,dictionary:viewDictionary,security:viewSecurity,decisions:viewDecisions,library:viewLibrary};
 /** Renders the view named in the hash (Architecture when none) and marks its tab. */
 function render(keepFocus){
   const v=(location.hash||'#overview').slice(1);const key=VIEWS[v]?v:'overview';
@@ -305,12 +322,15 @@ document.addEventListener('click',e=>{
   if(a){e.preventDefault();libDoc=a.dataset.doc;if(location.hash!=='#library'){location.hash='#library';}else{render();}window.scrollTo(0,0);return;}
   const j=e.target.closest('[data-jump]');
   if(j){e.preventDefault();const t=document.getElementById(j.dataset.jump);if(t)t.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});return;}
-  const f=e.target.closest('[data-area]');if(f){migArea=f.dataset.area;render();}
+  const f=e.target.closest('[data-area]');if(f){migArea=f.dataset.area;render();return;}
+  const sc=e.target.closest('[data-schema]');if(sc){const t=document.getElementById('sch-'+sc.dataset.schema);if(t)t.scrollIntoView();return;}
+  const tb=e.target.closest('[data-table]');if(tb){e.preventDefault();const go=()=>{const t=document.getElementById('tbl-'+tb.dataset.table);if(t){t.open=true;t.scrollIntoView();}};if(document.getElementById('tbl-'+tb.dataset.table)){go();}else{dictFilter='';render();go();}}
 });
 let timer=null;
 document.addEventListener('input',e=>{
   if(e.target.id==='libq'){docFilter=e.target.value;clearTimeout(timer);timer=setTimeout(()=>render('libq'),180);}
   if(e.target.id==='compq'){compFilter=e.target.value;render('compq');}
+  if(e.target.id==='dictq'){dictFilter=e.target.value;clearTimeout(timer);timer=setTimeout(()=>render('dictq'),180);}
 });
 window.addEventListener('hashchange',()=>render());
 
