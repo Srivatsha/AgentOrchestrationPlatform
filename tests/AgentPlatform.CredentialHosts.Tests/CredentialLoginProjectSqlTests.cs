@@ -114,7 +114,7 @@ public sealed class CredentialLoginProjectSqlTests
         Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(t.TenantId, "Relational", writtenScope, user, null, CancellationToken.None));
     }
 
-    /// <summary>SE-P03: an unwritten reservation is reusable only by the caller who made it and only for the same project (null-safe); anyone else, or another project, sees it as Taken.</summary>
+    /// <summary>SE-P03: an unwritten reservation (a row from before revision 3) is reusable only by the caller who made it and only for the same project (null-safe); anyone else, or another project, sees it as Taken. A pair a login was created for (CreatedAsLoginAt, SE-R07) is Taken for everyone.</summary>
     [Fact]
     public async Task State_AnUnwrittenReservation_IsReusableOnlyByItsCreatorForTheSameProject()
     {
@@ -125,8 +125,10 @@ public sealed class CredentialLoginProjectSqlTests
         var tenantLevel = NewName();
         var forA = NewName();
 
-        Assert.True(await scopes.TryReserveAsync(t.TenantId, t.Maker, "Browser", tenantLevel, null, CancellationToken.None));
-        Assert.True(await scopes.TryReserveAsync(t.TenantId, t.Maker, "Browser", forA, projectA, CancellationToken.None));
+        // Rows from before revision 3 (no CreatedAsLoginAt, no login written): since SE-R07 a reserve through the service marks the pair created, so these are inserted directly.
+        const string legacyRow = "INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId) VALUES (@T, N'Browser', @S, @U, @P);";
+        await ExecAsync(legacyRow, ("@T", t.TenantId), ("@S", tenantLevel), ("@U", t.Maker), ("@P", null));
+        await ExecAsync(legacyRow, ("@T", t.TenantId), ("@S", forA), ("@U", t.Maker), ("@P", projectA));
 
         Assert.Equal(LoginScopeState.ReservedUnwritten, await scopes.GetStateAsync(t.TenantId, "Browser", tenantLevel, t.Maker, null, CancellationToken.None));
         Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(t.TenantId, "Browser", tenantLevel, t.Checker, null, CancellationToken.None)); // someone else's reservation

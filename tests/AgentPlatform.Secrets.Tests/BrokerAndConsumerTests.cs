@@ -55,7 +55,9 @@ public sealed class StoreBackedSecretBackendTests
         var time = new ManualTime();
         var store = new FakeSecretStore(time);
         var backend = new StoreBackedSecretBackend(store, time);
-        await Assert.ThrowsAsync<SecretNotFoundException>(() => backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(1)));
+        // R3-B5: the vault's own "not found" is the typed LoginNotInVaultException (the Broker turns it into the LoginNotInVault denial); its inner exception is the store's not-found.
+        var missing = await Assert.ThrowsAsync<AgentPlatform.CredentialBroker.Domain.Exceptions.LoginNotInVaultException>(() => backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(1)));
+        Assert.IsType<SecretNotFoundException>(missing.InnerException);
         store.Failure = new SecretProviderUnavailableException();
         await Assert.ThrowsAsync<SecretProviderUnavailableException>(() => backend.IssueAsync(Tenant, Scope, TimeSpan.FromMinutes(1)));
         await Assert.ThrowsAsync<ArgumentException>(() => backend.IssueAsync(Tenant, new CredentialScope("bad name", "x"), TimeSpan.FromMinutes(1)));
