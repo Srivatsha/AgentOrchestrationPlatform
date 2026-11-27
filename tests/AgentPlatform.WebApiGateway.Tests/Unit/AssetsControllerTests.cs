@@ -73,6 +73,8 @@ public sealed class AssetsControllerTests
         /// <summary>Records an UpsertCredential call.</summary>
         public Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) => Record("UpsertCredential");
 
+        public Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName, string? credentialKind) => Record("UpsertCredentialKind:" + credentialKind);
+
         /// <summary>Records a Delete call.</summary>
         public Task DeleteAsync(string name, Guid? projectId) => Record("Delete");
 
@@ -90,6 +92,8 @@ public sealed class AssetsControllerTests
 
         /// <summary>Records a CreateCredential call.</summary>
         public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) => Record("CreateCredential");
+
+        public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName, string? credentialKind) => Record("CreateCredentialKind:" + credentialKind);
 
         /// <summary>Returns an empty list; listing is not exercised by these tests.</summary>
         public Task<IReadOnlyList<AssetSummary>> ListAssetsAsync(Guid? projectId = null)

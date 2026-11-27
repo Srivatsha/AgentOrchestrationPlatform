@@ -135,6 +135,7 @@ public sealed class DefinitionToolRuntimeTests
     {
         await using var rig = await CreateAsync((c, _) => Json(c, Items(2)));
         await InsertActiveRevisionAsync(rig.World, rig.ConnectionId, Guid.NewGuid(), 2, $"{rig.Server.Origin}/v1", "HttpApi", "another-scope", 1000, rig.RevisionId);
+        await RelinkAsync(rig, "another-scope"); // the project's link follows the new login (a replaced login would stop it first, LINK_LOGIN_INVALID, see ProjectLinkRunnerTests)
 
         var outcome = await rig.CallAsync();
 

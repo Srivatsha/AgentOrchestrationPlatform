@@ -49,8 +49,8 @@ public static class CredentialHostServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers the "logins by name" service and its SQL stores (build-browser-connection-wizard A3/A4). The Platform API host adds the four adapters this service needs
-    /// (the write-only vault, the audit, the project reach and the Credential asset creator) in its own composition.
+    /// Registers the "logins by name" service and its SQL stores (build-browser-connection-wizard A3/A4). The Platform API host adds the adapters this service needs
+    /// (the entry namer, the audit, the project reach and the Credential asset creator) in its own composition. Revision 3: there is no vault writer any more.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">Resolves the host's platform connection string when first needed (after any vault overlay).</param>
@@ -61,7 +61,10 @@ public static class CredentialHostServiceCollectionExtensions
         services.TryAddSingleton<ICredentialLoginScopes>(sp => new SqlCredentialLoginScopes(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginAssetReader>(sp => new SqlCredentialLoginAssetReader(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginMarkerReader>(sp => new SqlCredentialLoginMarkerReader(() => connectionString(sp)));
+        services.TryAddSingleton<ICredentialLoginUsageReader>(sp => new SqlCredentialLoginUsageReader(() => connectionString(sp)));
         services.TryAddSingleton<ICredentialLoginRateLimiter>(sp => new SlidingWindowLoginRateLimiter(sp.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddSingleton<ICredentialPresenceChecks>(sp => new SqlCredentialPresenceChecks(() => connectionString(sp))); // R3-B3: the Platform API only queues and reads rows; the Broker answers them
+        services.TryAddSingleton<IVaultCheckRateLimiter>(sp => new SlidingWindowVaultCheckRateLimiter(sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddScoped<CredentialLoginService>();
         return services;
     }

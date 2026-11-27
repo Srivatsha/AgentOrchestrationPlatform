@@ -1,115 +1,64 @@
 // File: CredentialLoginHost.cs
-// The Platform API host's composition of "logins by name" (build-browser-connection-wizard A4/A5; threat note docs/architecture/threat-models/credential-logins.md):
-//   * CredentialLogins:Store selection: None (the default; capabilities say canAdd false and POST and PUT answer 501 LOGIN_STORE_NOT_CONFIGURED) or Development (the write-only
-//     Development file store shared with the Credential Broker). Development outside the Development environment STOPS THE HOST. Production vault writers (HashiCorp KV, Azure Key Vault,
-//     CyberArk Conjur) are a named follow-up and are not in this chunk. Any other value stops the host.
-//   * CredentialSecretWriterVault: ICredentialLoginVault over the write-only ICredentialSecretWriter (no read method exists anywhere on this path).
+// The Platform API host's composition of "logins by name" (build-browser-connection-wizard A4/A5; threat note docs/architecture/threat-models/credential-logins.md), REVISED by revision 3 of
+// build-project-connections (owner, 2026-11-26: logins come only from the vault; the platform never writes one):
+//   * There is NO login vault writer any more: the ICredentialSecretWriter port, the Development file writer composition and the "not configured" vault are gone. The Platform API holds no vault
+//     identity for customer logins and never touches a credentials/* entry, not even its metadata (the Credential Broker answers the "is it in the vault?" question through a queue).
+//   * CredentialLogins:Store is OBSOLETE: it is ignored (a stale value in an old appsettings file does nothing). CredentialLogins:Development:File is likewise ignored here (the Broker reads the
+//     Development file through Secrets:Development:CredentialsFile; a person adds a Development login with scripts/dev-add-vault-login.ps1).
+//   * CredentialLogins:VaultEntryForm (Static, the default, or DynamicRole) selects the form of the entry name shown to people (SharedNamingLoginEntryNamer). It is a non-secret setting that MUST match the
+//     Credential Broker's backend (a dynamic backend, HashiCorp today, reads a role named t<tenant>_<target>_<scope>; every static backend reads credentials/<tenant>/<target>/<scope>); the deployment docs say so.
+//     Any other value stops the host.
 //   * CredentialLoginAuditAdapter: ICredentialLoginAudit over the shared platform audit. The REQUIRED Granted record goes through the audited-endpoint pipeline's own RequireAuditAsync
-//     (so it carries the caller, the tenant and the closed attribute list, and a failure becomes 503 with nothing stored); a Denied or Error record is appended directly and marks the
-//     request Handled so the pipeline adds nothing more. The records hold ids, the target type and the derived scope name only: never a username, password, vault path or secret name.
+//     (so it carries the caller, the tenant and the closed attribute list, and a failure becomes 503 with nothing created); a Denied or Error record is appended directly and marks the
+//     request Handled so the pipeline adds nothing more. The records hold ids, the target type, the derived scope name and the kind only: never a username, password, vault path or secret name.
 
 using AgentPlatform.Audit.Application;
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.Audit.Domain;
 using AgentPlatform.CredentialHosts.Application;
-using AgentPlatform.Secrets.Adapters.Development;
-using AgentPlatform.Secrets.Application;
 using AgentPlatform.Secrets.Domain;
 using AgentPlatform.WebApiGateway.Api.Audit;
+using AgentPlatform.WebApiGateway.Api.Auth;
 
 namespace AgentPlatform.PlatformApi;
 
-/// <summary>Registers the login vault and the login audit adapter.</summary>
+/// <summary>Registers the login entry namer and the login audit adapter.</summary>
 public static class CredentialLoginHost
 {
-    /// <summary>The configuration key that selects the login store.</summary>
+    /// <summary>The configuration key that selected a login store before revision 3. OBSOLETE: ignored.</summary>
     public const string StoreKey = "CredentialLogins:Store";
 
-    /// <summary>
-    /// The configuration key that names the Development login file the WRITER appends to (SE-L04). It is deliberately NOT Secrets:Development:CredentialsFile: that key makes a host's own
-    /// platform secret provider able to read the file, and the Platform API must be write-only toward customer logins. The Credential Broker alone is given the other key.
-    /// </summary>
-    public const string DevelopmentFileKey = "CredentialLogins:Development:File";
+    /// <summary>The non-secret setting that selects the form of the vault entry name shown to people (Static or DynamicRole); it must match the Credential Broker's backend.</summary>
+    public const string VaultEntryFormKey = VaultEntryForms.SettingKey;
 
-    /// <summary>Registers the selected login store and the audit adapter.</summary>
+    /// <summary>Registers the entry namer and the audit adapter.</summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">Host configuration.</param>
-    /// <param name="environment">The host environment.</param>
+    /// <param name="environment">The host environment (unused; kept so the call is unchanged).</param>
     /// <returns><paramref name="services"/>.</returns>
-    /// <exception cref="InvalidOperationException">The store is Development outside the Development environment, Development without CredentialLogins:Development:File, or an unknown value (the host stops; the message never holds a path).</exception>
+    /// <exception cref="InvalidOperationException">CredentialLogins:VaultEntryForm is neither Static nor DynamicRole (the host stops; the message never echoes the value).</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Read CredentialLogins:Store: empty or None registers the "not configured" vault.
-    /// 2. Development: refuse outside the Development environment, require CredentialLogins:Development:File (the writer's own key, SE-L04: never Secrets:Development:CredentialsFile, which would let this host's platform secret provider read the file), register the write-only file store and the vault adapter over it.
-    /// 3. Anything else stops the host. Register the audit adapter.
+    /// 1. Ignore CredentialLogins:Store (obsolete since revision 3).
+    /// 2. Parse CredentialLogins:VaultEntryForm (empty is Static) and register the namer over it; anything else stops the host.
+    /// 3. Register the audit adapter.
     /// </remarks>
     public static IServiceCollection AddCredentialLoginsHost(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
-        var store = configuration[StoreKey]?.Trim();
-        if (string.IsNullOrEmpty(store) || store.Equals("None", StringComparison.OrdinalIgnoreCase))
+        VaultEntryForm form;
+        try
         {
-            services.AddSingleton<ICredentialLoginVault, NotConfiguredCredentialLoginVault>();
+            form = VaultEntryForms.Parse(configuration[VaultEntryFormKey]);
         }
-        else if (store.Equals("Development", StringComparison.OrdinalIgnoreCase))
+        catch (ArgumentException)
         {
-            if (!environment.IsDevelopment())
-            {
-                throw new InvalidOperationException("CredentialLogins:Store=Development is allowed only in the Development environment.");
-            }
-
-            var file = configuration[DevelopmentFileKey];
-            if (string.IsNullOrWhiteSpace(file))
-            {
-                throw new InvalidOperationException("CredentialLogins:Store=Development needs CredentialLogins:Development:File.");
-            }
-
-            services.AddSingleton<ICredentialSecretWriter>(new DevelopmentCredentialFileStore(file, environment.IsDevelopment()));
-            services.AddSingleton<ICredentialLoginVault, CredentialSecretWriterVault>();
-        }
-        else
-        {
-            throw new InvalidOperationException("CredentialLogins:Store must be None or Development.");
+            throw new InvalidOperationException(VaultEntryFormKey + " must be Static or DynamicRole.");
         }
 
+        services.AddSingleton<ILoginEntryNamer>(new SharedNamingLoginEntryNamer(form));
         services.AddScoped<ICredentialLoginAudit, CredentialLoginAuditAdapter>();
         return services;
     }
-}
-
-/// <summary>The vault of a platform with no login store: logins cannot be added from the Console.</summary>
-public sealed class NotConfiguredCredentialLoginVault : ICredentialLoginVault
-{
-    /// <inheritdoc/>
-    public bool CanStore => false;
-
-    /// <inheritdoc/>
-    /// <remarks>Steps: always refuse; the service checks <see cref="CanStore"/> first and answers 501, so this is a defence in depth.</remarks>
-    public Task StoreAsync(Guid tenantId, string targetType, string scopeName, LoginCredentials credentials, CancellationToken cancellationToken) =>
-        throw new InvalidOperationException("No login store is configured.");
-}
-
-/// <summary>Adapts the write-only secret writer to the login service's vault port.</summary>
-public sealed class CredentialSecretWriterVault : ICredentialLoginVault
-{
-    private readonly ICredentialSecretWriter _writer;
-
-    /// <summary>Creates the adapter.</summary>
-    /// <param name="writer">The write-only writer.</param>
-    public CredentialSecretWriterVault(ICredentialSecretWriter writer)
-    {
-        _writer = writer;
-    }
-
-    /// <inheritdoc/>
-    public bool CanStore => true;
-
-    /// <inheritdoc/>
-    /// <remarks>Steps: put the username and password into a redacted SecretFields (exactly these two fields) and hand it to the writer, which names the secret with the shared rule.</remarks>
-    public Task StoreAsync(Guid tenantId, string targetType, string scopeName, LoginCredentials credentials, CancellationToken cancellationToken) =>
-        _writer.StoreAsync(
-            tenantId, targetType, scopeName,
-            new SecretFields(new Dictionary<string, string> { ["username"] = credentials.Username ?? string.Empty, ["password"] = credentials.Password ?? string.Empty }),
-            cancellationToken);
 }
 
 /// <summary>Writes the login audit records through the shared platform audit.</summary>
@@ -146,14 +95,14 @@ public sealed class CredentialLoginAuditAdapter : ICredentialLoginAudit
     /// <inheritdoc/>
     /// <remarks>
     /// Steps:
-    /// 1. Granted (required): set the target type, scope name and asset id as facts and call RequireAuditAsync, which writes the declared event before the effect; a failure propagates.
+    /// 1. Granted (required): set the target type, scope name, asset id, project id and kind as facts and call RequireAuditAsync, which writes the declared event before the effect; a failure propagates.
     /// 2. Denied or Error: append a record with the reason code and the same closed attributes through the shared writer, then mark the request Handled so the pipeline adds no second record. A failed
     ///    write is logged by exception type and the decision stands.
     /// </remarks>
     public async Task RecordAsync(LoginAuditEvent auditEvent, bool required, CancellationToken cancellationToken)
     {
         var http = _http.HttpContext ?? throw new InvalidOperationException("The login audit needs an HTTP request.");
-        var type = auditEvent.Action == LoginAuditAction.Stored ? CredentialLoginAuditEventTypes.Stored : CredentialLoginAuditEventTypes.Replaced;
+        var type = auditEvent.Action == LoginAuditAction.VaultCheckRequested ? CredentialLoginAuditEventTypes.VaultCheckRequested : CredentialLoginAuditEventTypes.Created;
         var attributes = new Dictionary<string, object?>();
         if (auditEvent.TargetType is not null)
         {
@@ -170,9 +119,15 @@ public sealed class CredentialLoginAuditAdapter : ICredentialLoginAudit
             attributes["assetId"] = assetId;
         }
 
-        if (auditEvent.ActiveConnectionCount is { } activeConnections)
+        if (auditEvent.Kind is not null)
         {
-            attributes["activeConnectionCount"] = activeConnections;
+            attributes["kind"] = auditEvent.Kind;
+        }
+
+        // build-project-connections SE-P12: the project a login was created for (an id, never a name), as an attribute and as the typed project column.
+        if (auditEvent.ProjectId is { } projectId)
+        {
+            attributes["projectId"] = projectId;
         }
 
         if (auditEvent.Outcome == LoginAuditOutcome.Granted)
@@ -194,6 +149,7 @@ public sealed class CredentialLoginAuditAdapter : ICredentialLoginAudit
             Outcome = auditEvent.Outcome == LoginAuditOutcome.Denied ? AuditOutcome.Denied : AuditOutcome.Error,
             ReasonCode = auditEvent.ReasonCode,
             TenantId = auditEvent.TenantId,
+            ProjectId = auditEvent.ProjectId,
             Caller = _context.Current,
             Attributes = attributes,
         };

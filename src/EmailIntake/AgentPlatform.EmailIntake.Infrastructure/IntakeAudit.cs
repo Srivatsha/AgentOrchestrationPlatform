@@ -59,7 +59,9 @@ public sealed class IntakeAuditEventTypes : IAuditEventTypeProvider
             CredentialsCategory,
             AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("intakeId", true), AuditAttributeSpec.Identifier("intakeCycleId", true),
             AuditAttributeSpec.Identifier("mailboxJobId", true), AuditAttributeSpec.Text("purpose", 20, true), AuditAttributeSpec.Text("hostPolicy", 30, true),
-            AuditAttributeSpec.Text("host", 260, true)),
+            AuditAttributeSpec.Text("host", 260, true),
+            // build-project-connections SE-P12: for a cycle lease a project link decided, the ISSUED scope name and the link and its revision.
+            AuditAttributeSpec.Text("scopeName", 100, true), AuditAttributeSpec.Identifier("linkId", true), AuditAttributeSpec.Identifier("linkRevisionId", true)),
         AuditEventTypeDefinition.Of(
             IntakeAuditEvents.MailboxDetailsSaved,
             IntakeAuditEvents.ConnectorsCategory,

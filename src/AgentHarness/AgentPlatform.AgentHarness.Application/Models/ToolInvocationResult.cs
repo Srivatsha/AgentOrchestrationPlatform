@@ -28,7 +28,13 @@ public enum ToolInvocationErrorKind
     Refused,
 
     /// <summary>The platform could not provide what the tool needs (for example no browser could be started): the agent run ends with <see cref="Dtos.HarnessOutcome.ToolPlatformFault"/> and the model never sees the error.</summary>
-    PlatformFault
+    PlatformFault,
+
+    /// <summary>
+    /// build-project-connections D4: the run's project has no usable link to the tool's connection (not linked, the operation is not allowed by a Selected link, or the login was replaced): like
+    /// <see cref="PlatformFault"/> the call is recorded and the agent loop stops without telling the model, but the caller fails the node as Validation (never retried): neither the model nor a retry can fix a missing link.
+    /// </summary>
+    LinkRefused
 }
 
 /// <summary>

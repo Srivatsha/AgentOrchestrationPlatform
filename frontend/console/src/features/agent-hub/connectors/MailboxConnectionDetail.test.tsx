@@ -34,7 +34,7 @@ describe('Mailbox connection detail', () => {
     mount();
     await screen.findByTestId('mailbox-details');
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['Details', 'Email intake', 'Test', 'Advanced']);
+    expect(tabs.map((t) => (t ?? '').replace(/ [(][0-9]+[)]$/, ''))).toEqual(['Settings', 'Email intake', 'Projects', 'Approval', 'Test', 'History', 'Advanced']);
   });
 
   it('shows the Draft revision details, editable, and saves them through the mailbox details API', async () => {

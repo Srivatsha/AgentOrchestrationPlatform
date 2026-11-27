@@ -2,7 +2,7 @@
 // The shared reader and writer of the Development credentials file (default scripts/.logs/dev-logins.json, named by Secrets:Development:CredentialsFile). ONE format for both sides:
 //   { "logins": [ { "tenantId": "<guid>", "kind": "browser|relational|mailbox|httpapi|...", "scope": "<scope>", "username": "...", "password": "..." },
 //                 { "tenantId": "<guid>", "kind": "httpapi", "scope": "invoke", "apiKey": "..." } ] }
-// (the format scripts/dev-logins.ps1 and dev-logins.js already create). The Platform API WRITES it through DevelopmentCredentialFileStore (a login added in the Console); the
+// (the format scripts/dev-logins.ps1 and dev-logins.js already create). Since build-project-connections revision 3 only Development tooling and tests WRITE it (DevelopmentCredentialFileStore, scripts/dev-add-vault-login.ps1); the Platform API no longer does; the
 // Credential Broker READS it through DevelopmentSecretStore (credentials/<tenant>/<kind>/<scope>). Development only: a plain text file is never a production store, and both
 // users refuse to be constructed outside Development.
 //

@@ -26,7 +26,11 @@ using AgentPlatform.CredentialBroker.Domain.ValueObjects;
 /// revision's (target type, scope) to equal <paramref name="Scope"/> and derives the destination host from that revision row (the binding rule). Required for relational,
 /// mailbox and browser credentials and for any scope a connection revision of the tenant references (D2); optional only for a plain Credential asset scope no connection uses.
 /// </param>
-public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, BrokerCaller Caller, TimeSpan? RequestedTtl = null, Guid? ConnectionId = null);
+/// <param name="OperationKey">
+/// build-project-connections D4: the connection operation the call is for (1 to 200 characters), asserted by the Runner from the tool's pin. Needed when the project's link grants only picked
+/// operations (Selected): a missing or unlisted key is denied OperationNotAllowed. Ignored for an All link and for requests that name no connection.
+/// </param>
+public sealed record CredentialRequest(RunId RunId, CredentialScope Scope, BrokerCaller Caller, TimeSpan? RequestedTtl = null, Guid? ConnectionId = null, string? OperationKey = null);
 
 /// <summary>
 /// What the Broker reads about a connection's ACTIVE revision for a run lease (build-connection-wizard W9): the credential pair and the destination host, from the rows

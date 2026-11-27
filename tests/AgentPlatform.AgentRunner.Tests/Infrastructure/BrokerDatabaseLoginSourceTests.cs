@@ -47,6 +47,18 @@ public sealed class BrokerDatabaseLoginSourceTests
 
         public bool Deny { get; set; }
 
+        /// <summary>The stable denial code the Broker sends with a denial (a project link code), or null.</summary>
+        public string? DenyCode { get; set; }
+
+        /// <summary>The scope name the Broker says it issued (the project link's login), or null for the requested one.</summary>
+        public string? IssuedScopeName { get; set; }
+
+        /// <summary>The project link whose login was issued, or null.</summary>
+        public Guid? LinkId { get; set; }
+
+        /// <summary>The Approved link revision, or null.</summary>
+        public Guid? LinkRevisionId { get; set; }
+
         public bool Down { get; set; }
 
         public List<CredentialLeaseRequest> RunRequests { get; } = new();
@@ -62,7 +74,8 @@ public sealed class BrokerDatabaseLoginSourceTests
             TenantsSeen.Add(ServiceCallScope.TenantId);
             RunRequests.Add(request);
             Fail();
-            return Task.FromResult(new CredentialLease(Guid.NewGuid(), request.RunId, request.Scope, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret), ApprovedServer, ApprovedPort));
+            var issued = IssuedScopeName is null ? request.Scope : new CredentialScope(request.Scope.TargetType, IssuedScopeName);
+            return Task.FromResult(new CredentialLease(Guid.NewGuid(), request.RunId, issued, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret), ApprovedServer, ApprovedPort, LinkId, LinkRevisionId));
         }
 
         /// <summary>When set, a revoke does not complete until this task does (a slow Broker).</summary>
@@ -102,7 +115,7 @@ public sealed class BrokerDatabaseLoginSourceTests
 
             if (Deny)
             {
-                throw new CredentialCheckoutDeniedException("denied");
+                throw new CredentialCheckoutDeniedException("denied", DenyCode);
             }
         }
     }
@@ -175,6 +188,54 @@ public sealed class BrokerDatabaseLoginSourceTests
         new(Tenant, Guid.NewGuid(), Guid.NewGuid(), new DatabaseLoginPurpose.RunCall(Guid.NewGuid(), "node-1", Guid.NewGuid()), scope, server, 1433);
 
     private static DatabaseLoginRequest Job(DatabaseLoginPurpose purpose, string server = "db1.example.test") => new(Tenant, Guid.NewGuid(), Guid.NewGuid(), purpose, null, server, 1433);
+
+    /// <summary>
+    /// build-project-connections D4, SE-P12: the run call carries the pinned operation key; a lease that issued the PROJECT LINK's login (another scope name than the requested one) is accepted (only the
+    /// destination and the shape are compared) and the delivery audit records the ISSUED scope name, the link and its revision.
+    /// </summary>
+    [Fact]
+    public async Task RunCall_LeaseOfTheLinksLogin_IsAccepted_AndAuditedWithTheIssuedPairAndTheLink()
+    {
+        var (source, broker, _, audit, _) = Build();
+        var link = Guid.NewGuid();
+        var revision = Guid.NewGuid();
+        broker.IssuedScopeName = "project-login";
+        broker.LinkId = link;
+        broker.LinkRevisionId = revision;
+        var request = RunCall() with { Purpose = new DatabaseLoginPurpose.RunCall(Guid.NewGuid(), "node-1", Guid.NewGuid(), "approved_query_7") };
+
+        var result = await source.ResolveAsync(request, default);
+
+        Assert.True(result.IsOk);
+        Assert.Equal("approved_query_7", Assert.Single(broker.RunRequests).OperationKey);
+        var record = Assert.Single(audit.Records, r => r.Delivered);
+        Assert.Equal("project-login", record.ScopeName);
+        Assert.Equal(link, record.LinkId);
+        Assert.Equal(revision, record.LinkRevisionId);
+        result.Login!.Dispose();
+    }
+
+    /// <summary>D4: a Broker denial carrying a project link code keeps that code as the refusal (the Runner turns it into the plain link refusal); an ordinary denial is still LOGIN_REFUSED.</summary>
+    /// <param name="code">The Broker's denial code.</param>
+    [Theory]
+    [InlineData("PROJECT_NOT_LINKED")]
+    [InlineData("OPERATION_NOT_ALLOWED")]
+    [InlineData("LINK_LOGIN_INVALID")]
+    [InlineData("LOGIN_NOT_IN_VAULT")] // build-project-connections R3-B5: every policy check passed and the vault says the login is not there yet
+    public async Task RunCall_BrokerLinkDenial_KeepsItsCode(string code)
+    {
+        var (source, broker, _, audit, _) = Build();
+        broker.Deny = true;
+        broker.DenyCode = code;
+
+        var result = await source.ResolveAsync(RunCall(), default);
+
+        Assert.Equal(code, result.RefusalCode);
+        Assert.Contains(audit.Records, r => !r.Delivered && r.ReasonCode == code);
+
+        broker.DenyCode = null;
+        Assert.Equal(RelationalErrorCodes.LoginRefused, (await source.ResolveAsync(RunCall(), default)).RefusalCode);
+    }
 
     /// <summary>W29: the secret must be exactly username and password; every other shape is refused, the lease is revoked at once and the audit reason is SecretShapeInvalid.</summary>
     [Theory]

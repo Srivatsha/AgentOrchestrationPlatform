@@ -21,8 +21,13 @@ public sealed class CredentialCheckoutDeniedException : Exception
     /// denial reason text.
     /// </summary>
     /// <param name="reasonText">The Broker's human-readable denial reason, as returned in its 403 response body.</param>
-    public CredentialCheckoutDeniedException(string reasonText)
+    /// <param name="code">build-project-connections: the Broker's stable denial code when it sent one (PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID); null otherwise.</param>
+    public CredentialCheckoutDeniedException(string reasonText, string? code = null)
         : base($"Credential Broker denied this checkout: {reasonText}")
     {
+        Code = code;
     }
+
+    /// <summary>Gets the Broker's stable denial code (a project link refusal), or null for any other denial.</summary>
+    public string? Code { get; }
 }

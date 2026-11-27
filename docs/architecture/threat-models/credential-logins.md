@@ -1,5 +1,7 @@
 # Threat note: logins by name (`build-browser-connection-wizard`, part A3 to A6)
 
+> **Superseded in part (build-project-connections revision 3, not yet merged, owner 2026-11-26):** the platform no longer takes, stores or writes a login value; the write-only vault port, PUT replace and `CredentialLogins:Store` are retired, and the existence check runs through the Credential Broker. This note is kept as the record of the earlier write path (its abuse cases about the writer no longer apply); the current model and its residual risks are in `project-connections.md`, section 8.
+
 <!-- File: credential-logins.md. Threat note for the backend of "logins by name" (brief .claude/skills/build-browser-connection-wizard/SKILL.md, part A3 to A6; owner, 2026-11-25):
      a Console-to-vault WRITE path for a username and password, a tenant scope registry, the derived scope and target type, a write-only vault port with a Development file store
      shared with the Credential Broker, and the audit of every add and replace. Written for the Security Engineer to review. Controls are numbered CL1..CL30; each names the test that

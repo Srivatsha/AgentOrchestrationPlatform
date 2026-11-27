@@ -39,6 +39,20 @@ public sealed class PlatformSecretProviderTests
         Assert.Equal("v", (await provider.GetAsync(new SecretName("credentialsx/one"))).Reveal());
     }
 
+    /// <summary>SE-R3-08: WarmUp (and so Refresh) also refuse a customer credential name: "not found", and the store is never asked.</summary>
+    [Fact]
+    public async Task WarmUp_RefusesCustomerCredentialNames_WithoutAskingTheStore()
+    {
+        var (provider, store, _, _) = Create();
+        var name = CredentialSecretNaming.StaticName(Guid.NewGuid(), "browser", "portal-login");
+        store.Put(name.Value, "{\"username\":\"u\",\"password\":\"p\"}");
+
+        await Assert.ThrowsAsync<SecretNotFoundException>(() => provider.WarmUpAsync(new[] { name }));
+        await provider.RefreshAsync();
+
+        Assert.Equal(0, store.Reads);
+    }
+
     /// <summary>A value is read once and served from the cache until the refresh interval passes.</summary>
     [Fact]
     public async Task Get_IsCached_UntilTheRefreshInterval()

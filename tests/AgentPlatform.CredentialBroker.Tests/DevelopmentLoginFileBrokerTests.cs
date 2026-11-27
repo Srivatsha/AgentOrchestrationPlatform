@@ -46,7 +46,7 @@ public sealed class DevelopmentLoginFileBrokerTests : IDisposable
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [DevelopmentCredentialFileStore.CredentialsFileKey] = file }).Build();
         var backend = new StoreBackedSecretBackend(new DevelopmentSecretStore(config, isDevelopment: true, TimeProvider.System), TimeProvider.System);
         var scope = new CredentialScope("Browser", "portal-login");
-        await Assert.ThrowsAsync<SecretNotFoundException>(() => backend.IssueAsync(Tenant, scope, TimeSpan.FromMinutes(5)));
+        await Assert.ThrowsAsync<AgentPlatform.CredentialBroker.Domain.Exceptions.LoginNotInVaultException>(() => backend.IssueAsync(Tenant, scope, TimeSpan.FromMinutes(5)));
 
         var writer = new DevelopmentCredentialFileStore(file, isDevelopment: true);
         await writer.StoreAsync(Tenant.Value, "Browser", "portal-login",
@@ -59,6 +59,6 @@ public sealed class DevelopmentLoginFileBrokerTests : IDisposable
         Assert.Equal("alice", first.Secret!.Reveal()["username"]);
         Assert.Equal("one", first.Secret!.Reveal()["password"]);
         Assert.Equal("two", second.Secret!.Reveal()["password"]);
-        await Assert.ThrowsAsync<SecretNotFoundException>(() => backend.IssueAsync(new TenantId(Guid.NewGuid()), scope, TimeSpan.FromMinutes(5)));
+        await Assert.ThrowsAsync<AgentPlatform.CredentialBroker.Domain.Exceptions.LoginNotInVaultException>(() => backend.IssueAsync(new TenantId(Guid.NewGuid()), scope, TimeSpan.FromMinutes(5)));
     }
 }

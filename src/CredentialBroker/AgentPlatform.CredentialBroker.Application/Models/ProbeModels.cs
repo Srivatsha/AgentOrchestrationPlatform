@@ -28,9 +28,12 @@ public sealed record ProbeRequest(Guid? ConnectionTestId, BrokerCaller Caller, G
 /// <param name="Protocol">imap or graph (from the mailbox details).</param>
 /// <param name="ServerName">The IMAP server, or null.</param>
 /// <param name="ServerPort">The port, or null.</param>
+/// <param name="RevisionId">The revision the host policy decides on.</param>
+/// <param name="ConnectionId">build-project-connections D4: the intake's connection (cycles only); with <paramref name="ProjectId"/> it selects the link whose login a cycle lease issues.</param>
+/// <param name="ProjectId">build-project-connections D4: the intake's project (cycles only), read from the intake row, never from the request.</param>
 public sealed record ProbeIntakeSnapshot(
     Guid OwnerId, Guid TenantId, string Status, DateTimeOffset CreatedAt, string? IntakeStatus, string RevisionStatus, bool RevisionIsActivePointer, bool ConnectionArchived,
-    string? TargetType, string? ScopeName, string? Protocol, string? ServerName, int? ServerPort, Guid? RevisionId = null);
+    string? TargetType, string? ScopeName, string? Protocol, string? ServerName, int? ServerPort, Guid? RevisionId = null, Guid? ConnectionId = null, Guid? ProjectId = null);
 
 /// <summary>
 /// What the Broker reads about a relational job from <c>connectors.RelationalIntrospectionJobs</c> joined to its revision and that revision's <c>connectors.RelationalConnectionDetails</c>

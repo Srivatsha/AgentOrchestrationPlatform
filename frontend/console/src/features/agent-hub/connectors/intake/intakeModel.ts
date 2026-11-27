@@ -9,6 +9,9 @@
 import { ApiError } from '@/shared/api/errors';
 import type { IntakeMessageState, IntakeMessageView, IntakeStatus, IntakeView, IntakeWriteInput } from '@/shared/api/IIntakeClient';
 
+/** The one sentence for an intake whose project has no approved link to its mailbox connection (build-project-connections): shown on create, start and as the paused reason. */
+export const PROJECT_NOT_LINKED_MESSAGE = "This project is not linked to this mailbox connection (or its login was replaced). A project admin can link it on the connection's Projects tab.";
+
 /** The attachment kinds an intake may allow, in display order, with plain labels. */
 export const ATTACHMENT_KINDS: readonly { key: string; label: string }[] = [
   { key: 'pdf', label: 'PDF' },
@@ -150,6 +153,7 @@ export const STATUS_WORDS: Record<IntakeStatus, string> = {
 
 /** Plain words for why the platform paused an intake (a stable code on the intake). */
 const PAUSED_WORDS: Record<string, string> = {
+  PROJECT_NOT_LINKED: PROJECT_NOT_LINKED_MESSAGE,
   CONNECTION_NOT_ACTIVE: 'The mailbox connection is no longer active. Get a new revision approved, then start the intake again.',
   TARGET_GONE: 'The queue or workflow this intake feeds no longer exists. Edit the intake to choose another target, then start it again.',
   TARGET_PROJECT_MISMATCH: 'The queue or workflow is no longer in this intake\'s project. Edit the intake to choose a target in this project.',
@@ -165,6 +169,7 @@ const PAUSED_WORDS: Record<string, string> = {
   CONNECT_FAILED: 'The mail server could not be reached several times. Check the server and port, then start the intake again.',
   TLS_FAILED: 'The secure connection to the mail server failed several times. Check the certificate and the security setting, then start the intake again.',
   TIMEOUT: 'The mail server did not answer in time, several times. Start the intake again when it is reachable.',
+  LOGIN_NOT_IN_VAULT: 'The mailbox login is not in the vault yet. Ask your vault team to store it, then start the intake again.',
   LEASE_UNAVAILABLE: 'The mailbox login could not be fetched from the vault several times. An Admin can see the reason in the audit. Then start the intake again.',
   FOLDER_NOT_FOUND: 'The watched folder was not found on the server. Edit the intake to choose an existing folder, then start it again.',
   CYCLE_FAILED: 'Several checks in a row ended with an unexpected error. Open the recent messages and the connection test for the cause, then start the intake again.',
@@ -192,6 +197,7 @@ export const MESSAGE_STATE_WORDS: Record<IntakeMessageState, string> = {
 
 /** Plain words for the reason codes of a message (refusals, skips and delivery failures). */
 const REASON_WORDS: Record<string, string> = {
+  PROJECT_NOT_LINKED: PROJECT_NOT_LINKED_MESSAGE,
   MESSAGE_TOO_LARGE: 'The message is larger than the size limit.',
   MIME_TOO_DEEP: 'The message is nested too deeply to read safely.',
   MIME_TOO_MANY_PARTS: 'The message has too many parts to read safely.',
@@ -230,6 +236,7 @@ const CYCLE_WORDS: Record<string, string> = {
   TLS_FAILED: 'The secure connection failed',
   TIMEOUT: 'The server did not answer in time',
   HOST_NOT_LISTED: 'The login is not approved for this server',
+  LOGIN_NOT_IN_VAULT: 'The mailbox login is not in the vault yet',
   LEASE_UNAVAILABLE: 'The login could not be fetched from the vault',
   FOLDER_NOT_FOUND: 'The folder was not found',
   THROTTLED: 'The server asked the platform to slow down',
@@ -273,6 +280,7 @@ export function describeAttachments(m: IntakeMessageView): string {
 
 /** Words the codes the intake routes send in a 400, a 403 or a 409 (never a value the user typed). */
 const SERVER_CODE_WORDS: Record<string, string> = {
+  PROJECT_NOT_LINKED: PROJECT_NOT_LINKED_MESSAGE,
   NAME_INVALID: 'The name is not valid.',
   CONNECTION_REQUIRED: 'Choose the mailbox connection.',
   CONNECTION_INVALID: 'That connection is not a mailbox connection of this tenant.',

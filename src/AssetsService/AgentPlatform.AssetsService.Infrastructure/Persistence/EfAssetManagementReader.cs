@@ -4,6 +4,7 @@
 // no new tenant-scoping logic invented here.
 // 2026-11-11 (build-asset-secrets): secret Text values are projected out in the query and returned as
 // IsSecret + ValueWithheld with a null ValuePreview.
+// build-project-connections D5: a Credential summary also carries its kind (never a value).
 // build-console-pagination: ListAssetsPageAsync applies the caller's project-access filter, counts, and cuts one page
 // (OFFSET/FETCH) all in the database query.
 
@@ -40,7 +41,9 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
         string? JsonValue,
         string? CredentialTargetType,
         string? CredentialScopeName,
-        DateTime UpdatedAt);
+        DateTime UpdatedAt,
+        string? CredentialKind,
+        Guid AssetId);
 
     /// <inheritdoc />
     /// <remarks>
@@ -116,7 +119,9 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
             a.JsonValue,
             a.CredentialTargetType,
             a.CredentialScopeName,
-            a.UpdatedAt));
+            a.UpdatedAt,
+            a.CredentialKind,
+            a.AssetId));
 
     /// <summary>Maps one projected row to an <see cref="AssetSummary"/>: Text/Integer/Bool/Json get a string preview, a
     /// secret Text gets a null preview with IsSecret and ValueWithheld set, and a Credential gets no preview but its
@@ -145,6 +150,8 @@ public sealed class EfAssetManagementReader : IAssetManagementReader
             type == AssetType.Credential ? a.CredentialScopeName : null,
             new DateTimeOffset(DateTime.SpecifyKind(a.UpdatedAt, DateTimeKind.Utc)),
             withheld,
-            withheld);
+            withheld,
+            type == AssetType.Credential ? a.CredentialKind : null,
+            a.AssetId);
     }
 }

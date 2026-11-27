@@ -99,7 +99,11 @@ public sealed class AssetWriterService : IAssetWriter, IAssetCreator
     ///    anywhere on this interface.
     /// </remarks>
     public Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) =>
-        WriteCredentialAsync(name, projectId, targetType, scopeName, createOnly: false);
+        WriteCredentialAsync(name, projectId, targetType, scopeName, null, createOnly: false);
+
+    /// <inheritdoc />
+    public Task UpsertCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName, string? credentialKind) =>
+        WriteCredentialAsync(name, projectId, targetType, scopeName, credentialKind, createOnly: false);
 
     /// <inheritdoc />
     public Task CreateTextAsync(string name, Guid? projectId, string value) => WriteTextAsync(name, projectId, value, isSecret: false, createOnly: true);
@@ -115,7 +119,11 @@ public sealed class AssetWriterService : IAssetWriter, IAssetCreator
 
     /// <inheritdoc />
     public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName) =>
-        WriteCredentialAsync(name, projectId, targetType, scopeName, createOnly: true);
+        WriteCredentialAsync(name, projectId, targetType, scopeName, null, createOnly: true);
+
+    /// <inheritdoc />
+    public Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName, string? credentialKind) =>
+        WriteCredentialAsync(name, projectId, targetType, scopeName, credentialKind, createOnly: true);
 
     /// <summary>Shared Text write (build-asset-secrets: carries the secret flag).</summary>
     /// <remarks>
@@ -163,8 +171,15 @@ public sealed class AssetWriterService : IAssetWriter, IAssetCreator
         _logger.LogInformation("Json asset {AssetName} written (project {ProjectId}, createOnly {CreateOnly}).", name, projectId, createOnly);
     }
 
-    /// <summary>Shared Credential-pointer write. Steps: permission, name check, project check, shape check, store write, log.</summary>
-    private async Task WriteCredentialAsync(string name, Guid? projectId, string targetType, string scopeName, bool createOnly)
+    /// <summary>Shared Credential-pointer write. Steps: permission, name check, project check, shape check, kind check, store write, log.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Permission, name check and project check (PrepareAsync).
+    /// 2. The pair must be both parts non-blank (the shape check, as before).
+    /// 3. The kind (build-project-connections D5): null keeps the stored kind, empty or "NotStated" clears it, UsernamePassword / Microsoft365App / ApiCredential set it, anything else is 400.
+    /// 4. The store writes the row (inside its own transaction it refuses, with CredentialAssetLinkedException, a change an approved or pending project link would be hurt by) and the pair, never a secret, is logged.
+    /// </remarks>
+    private async Task WriteCredentialAsync(string name, Guid? projectId, string targetType, string scopeName, string? credentialKind, bool createOnly)
     {
         await PrepareAsync(name, projectId).ConfigureAwait(false);
 
@@ -178,8 +193,31 @@ public sealed class AssetWriterService : IAssetWriter, IAssetCreator
             throw new AssetInvalidInputException("A credential asset needs both a target type and a scope name.");
         }
 
-        await _store.UpsertCredentialPointerAsync(projectId, name, scope.TargetType, scope.ScopeName, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
-        _logger.LogInformation("Credential pointer asset {AssetName} written (project {ProjectId}, scope {Scope}, createOnly {CreateOnly}).", name, projectId, scope, createOnly);
+        var kind = NormalizeKind(credentialKind);
+        await _store.UpsertCredentialPointerAsync(projectId, name, scope.TargetType, scope.ScopeName, kind, _timeProvider.GetUtcNow(), createOnly).ConfigureAwait(false);
+        _logger.LogInformation("Credential pointer asset {AssetName} written (project {ProjectId}, scope {Scope}, kind {Kind}, createOnly {CreateOnly}).", name, projectId, scope, kind ?? "unchanged", createOnly);
+    }
+
+    /// <summary>Normalises a requested kind: null stays null (keep), blank or "NotStated" becomes empty (clear), a known kind stays, anything else is refused.</summary>
+    /// <param name="kind">The requested kind.</param>
+    /// <returns>Null (keep), empty (clear) or the kind.</returns>
+    /// <exception cref="AssetInvalidInputException">The kind is not one of the three the platform stores.</exception>
+    private static string? NormalizeKind(string? kind)
+    {
+        if (kind is null)
+        {
+            return null;
+        }
+
+        var trimmed = kind.Trim();
+        if (trimmed.Length == 0 || string.Equals(trimmed, "NotStated", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        return trimmed is "UsernamePassword" or "Microsoft365App" or "ApiCredential"
+            ? trimmed
+            : throw new AssetInvalidInputException("The credential kind must be Username and password, Microsoft 365 app, API credential or not stated.");
     }
 
     /// <summary>

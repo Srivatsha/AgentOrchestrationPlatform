@@ -71,6 +71,12 @@ public static class IntakeReasonCodes
     /// <summary>The intake's connection is no longer Active.</summary>
     public const string ConnectionNotActive = "CONNECTION_NOT_ACTIVE";
 
+    /// <summary>The intake's project has no approved link to the mailbox connection (build-project-connections): create and start are refused 409, and a cycle pauses with this reason.</summary>
+    public const string ProjectNotLinked = "PROJECT_NOT_LINKED";
+
+    /// <summary>The intake's login is not in the vault yet (build-project-connections R3-B5): the Broker passed every policy check and the vault says the entry does not exist. A cycle pauses with this reason; a vault team stores the login and a person restarts the intake.</summary>
+    public const string LoginNotInVault = "LOGIN_NOT_IN_VAULT";
+
     /// <summary>The intake is not running.</summary>
     public const string IntakeNotRunning = "INTAKE_NOT_RUNNING";
 

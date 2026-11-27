@@ -80,7 +80,7 @@ describe('Draft connection: continue setup and discovery', () => {
 
   it('offers no Continue setup when there is no draft', async () => {
     mount({ draft: false });
-    await screen.findByRole('tab', { name: 'Details' });
+    await screen.findByRole('tab', { name: 'Settings' });
     expect(screen.queryByRole('button', { name: 'Continue setup' })).toBeNull();
   });
 });

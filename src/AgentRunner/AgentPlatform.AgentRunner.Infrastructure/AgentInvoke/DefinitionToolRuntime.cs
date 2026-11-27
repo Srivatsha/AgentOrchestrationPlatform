@@ -1,5 +1,10 @@
 // File: DefinitionToolRuntime.cs
 // The Runner's definition path for a definition-backed tool call (build-connector-framework D6, D7; controls C7, C19, C20, C25, C26, C30-C32, C34-C36).
+// build-project-connections D4, D9 SE-P13: RunAsync asks the project link gate FIRST (before the Relational and Browser dispatch and before anything is loaded) for every tool with a pinned connection;
+// a refusal (PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID) sends nothing, requests no lease, is audited best effort (runner.connection.link-refused) and comes back flagged LinkRefused,
+// so the step fails with the plain message (Validation, never retried, the model is not told). The pinned OperationKey rides in the run lease, and the Broker's matching 403 codes map to the same refusals.
+// REPLAY SAFETY: this whole path runs inside the node-execution activity (agent.invoke and tool.run executors), never in orchestration code; the orchestrator was read for this change and NO orchestration
+// step changed (a Validation failure is already never retried, NodeExecutionActivity), so no orchestration version bump is needed.
 // It runs inside the agent.invoke activity, never in orchestration code, and loads EVERYTHING from ids and the run's tenant at call time:
 //   1. the pinned definition version (Published or Deprecated only; a Draft, an Archived version or an archived definition is refused),
 //   2. the connection and its ACTIVE revision (archived, or no active revision, is refused),
@@ -52,7 +57,8 @@ public sealed record DefinitionRunContext(Guid TenantId, DefinitionToolRuntime R
 /// <param name="Refused">True when nothing was sent anywhere (no session, no socket).</param>
 /// <param name="Retryable">True only when the engine says a retry of the same call can help (the browser engine's BROWSER_BUSY); false for every other outcome.</param>
 /// <param name="PlatformFault">True when the engine says the platform could not provide a browser (BROWSER_LOW_MEMORY, launch failure, lost session ...): the agent step fails instead of the model seeing the error.</param>
-public sealed record DefinitionToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused, bool Retryable = false, bool PlatformFault = false)
+/// <param name="LinkRefused">build-project-connections D4: the project link gate (or the Broker's matching 403) refused the call (PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID): the step FAILS with the plain message, it is not handed to the model and not retried.</param>
+public sealed record DefinitionToolOutcome(string? ResultJson, string? ErrorCode, string? ErrorMessage, bool Refused, bool Retryable = false, bool PlatformFault = false, bool LinkRefused = false)
 {
     /// <summary>True when the call produced a result.</summary>
     public bool IsOk => ResultJson is not null;
@@ -88,6 +94,23 @@ public sealed partial class DefinitionToolRuntime
     /// <summary>Code: the engine is not registered in this process.</summary>
     public const string EngineNotAvailable = "ENGINE_NOT_AVAILABLE";
 
+    /// <summary>Code: the run's project has no approved link to the connection (build-project-connections D4).</summary>
+    public const string ProjectNotLinkedCode = "PROJECT_NOT_LINKED";
+
+    /// <summary>Code: the project's link grants only picked operations and this tool's operation is not among them.</summary>
+    public const string OperationNotAllowedCode = "OPERATION_NOT_ALLOWED";
+
+    /// <summary>Code: the project's login for the connection was replaced on the connection (SE-P07) or cannot be used.</summary>
+    public const string LinkLoginInvalidCode = "LINK_LOGIN_INVALID";
+
+    /// <summary>Code: every policy check passed and the Credential Broker says the project's login is not in the vault yet (build-project-connections R3-B5).</summary>
+    public const string LoginNotInVaultCode = "LOGIN_NOT_IN_VAULT";
+
+    /// <summary>Tells whether a code is one of the project link refusal codes (the three link codes and LOGIN_NOT_IN_VAULT).</summary>
+    /// <param name="code">The code.</param>
+    /// <returns>True for PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID and LOGIN_NOT_IN_VAULT.</returns>
+    public static bool IsLinkRefusalCode(string? code) => code is ProjectNotLinkedCode or OperationNotAllowedCode or LinkLoginInvalidCode or LoginNotInVaultCode;
+
     private readonly IConnectorDefinitionStore _definitions;
     private readonly IConnectionStore _connections;
     private readonly ConnectorManifestValidator _validator;
@@ -101,6 +124,10 @@ public sealed partial class DefinitionToolRuntime
     private readonly ILogger<DefinitionToolRuntime> _logger;
     private readonly AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? _relational;
     private readonly AgentPlatform.BrowserEngine.Application.Execution.IBrowserToolRuntime? _browser;
+    private readonly IProjectConnectionLinkGate _linkGate;
+    private readonly IProjectLinkRefusalAudit? _refusalAudit;
+    private readonly ILinkLoginReader? _linkLogins;
+    private readonly IVaultEntryNamer? _entryNamer;
 
     /// <summary>The extra life, beyond the step's own time budget, a credential lease is requested for (the Broker clamps the request to its own maximum).</summary>
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
@@ -123,19 +150,30 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="sink">Stores large results as artifacts.</param>
     /// <param name="sessions">Opens the credential-backed session with the tool version's scope.</param>
     /// <param name="baseUrlPolicy">The host's base-URL policy (C21), re-applied to the revision's base URL on every call.</param>
+    /// <param name="linkGate">The project link gate (build-project-connections D4): asked FIRST, before any dispatch, for every tool with a pinned connection. Required: there is no way to build the runtime without it.</param>
     /// <param name="logger">Logger (ids, host, counts, codes).</param>
     /// <param name="audit">Records every secret delivery (and refusal) in the platform audit. When absent no credential is ever delivered: a tool whose connector needs one is refused (no secret reaches a connector without a record).</param>
     /// <param name="relational">The Relational engine runtime (build-data-engine-relational); null when this host does not compose it.</param>
     /// <param name="hostPolicy">The destination binding rule (owner decision 2026-11-20; supersedes build-connection-wizard W10). When absent, a call that needs a credential is refused (CREDENTIAL_HOST_NOT_ALLOWED): a credential is never sent without a host decision.</param>
     /// <param name="browser">The Browser engine runtime (build-browser-engine); null when this host does not compose it.</param>
+    /// <param name="refusalAudit">Records a link refusal in the platform audit (runner.connection.link-refused), best effort; null when this host composes no audit.</param>
+    /// <param name="linkLogins">Reads the login name and frozen pair of the run's link for the LOGIN_NOT_IN_VAULT message (R3-B5); null leaves the message without login detail.</param>
+    /// <param name="entryNamer">Builds the logical vault entry name for that message (never logged, never in a span); null leaves the message without it.</param>
     public DefinitionToolRuntime(
         IConnectorDefinitionStore definitions, IConnectionStore connections, ConnectorManifestValidator validator, IConnectorRegistry registry,
-        IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, ILogger<DefinitionToolRuntime> logger,
+        IHttpDefinitionEngine engine, IResultArtifactSink sink, ISessionProvider sessions, BaseUrlPolicy baseUrlPolicy, IProjectConnectionLinkGate linkGate, ILogger<DefinitionToolRuntime> logger,
         IConnectorSecretDeliveryAudit? audit = null,
         AgentPlatform.RelationalEngine.Application.Execution.IRelationalToolRuntime? relational = null,
         ICredentialHostPolicy? hostPolicy = null,
-        AgentPlatform.BrowserEngine.Application.Execution.IBrowserToolRuntime? browser = null)
+        AgentPlatform.BrowserEngine.Application.Execution.IBrowserToolRuntime? browser = null,
+        IProjectLinkRefusalAudit? refusalAudit = null,
+        ILinkLoginReader? linkLogins = null,
+        IVaultEntryNamer? entryNamer = null)
     {
+        _linkGate = linkGate;
+        _refusalAudit = refusalAudit;
+        _linkLogins = linkLogins;
+        _entryNamer = entryNamer;
         _browser = browser;
         _audit = audit;
         _hostPolicy = hostPolicy;
@@ -157,6 +195,9 @@ public sealed partial class DefinitionToolRuntime
     /// <returns>The result, or a refusal or failure with a stable code.</returns>
     /// <remarks>
     /// Steps:
+    /// 0. FIRST, before the Relational and Browser dispatch and before anything is loaded: for every tool with a pinned connection, ask the project link gate (the run's project, a FRESH read, never
+    ///    cached). No approved link, an unlisted operation of a Selected link, or a replaced login refuses with PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID and a plain message; nothing
+    ///    is sent and no lease is requested. The refusal is flagged LinkRefused (the step fails, never retried, never shown to the model) and audited best effort.
     /// 1. Load the definition version by id and tenant; refuse unless Published or Deprecated and its definition is not archived.
     /// 2. Load the connection by id and tenant; refuse when archived or without an Active revision; refuse a connection of another definition.
     /// 3. Refuse CONNECTION_CHANGED when the revision's credential pair differs from the tool version's.
@@ -168,6 +209,22 @@ public sealed partial class DefinitionToolRuntime
     public async Task<DefinitionToolOutcome> RunAsync(DefinitionToolCall call, CancellationToken cancellationToken)
     {
         var tool = call.Tool;
+        if (tool.Pin is { } linkPin)
+        {
+            // build-project-connections D4, SE-P13: the gate runs before the Relational and Browser dispatch, for every tool that pins a connection. The project comes from the run, never from the arguments.
+            var gate = await _linkGate.CheckAsync(call.TenantId, call.RunId, linkPin.ConnectionId, linkPin.OperationKey, cancellationToken).ConfigureAwait(false);
+            if (!gate.IsAllowed)
+            {
+                var code = gate.Result switch
+                {
+                    ProjectLinkGateResult.OperationNotAllowed => OperationNotAllowedCode,
+                    ProjectLinkGateResult.LoginInvalid => LinkLoginInvalidCode,
+                    _ => ProjectNotLinkedCode,
+                };
+                return await RefuseLinkAsync(call, linkPin, code, gate.ConnectionName, gate.ProjectId, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         if (IsRelationalTool(call)) { return await RunRelationalAsync(call, cancellationToken).ConfigureAwait(false); } // build-data-engine-relational
         if (IsBrowserTool(tool)) { return await RunBrowserAsync(call, cancellationToken).ConfigureAwait(false); } // build-browser-engine
         if (tool.Pin is not { } pin || tool.ConnectorType != EngineType)
@@ -321,8 +378,18 @@ public sealed partial class DefinitionToolRuntime
                     // The Broker token is minted for exactly the run's tenant (the scope below), never from anything the model or a client supplied.
                     using var tenantScope = ServiceCallScope.ForTenant(call.TenantId);
                     session = await _sessions.OpenAsync(
-                        new SessionRequest(new RunId(call.RunId), call.NodeId, tool.CredentialTargetType!, tool.CredentialScopeName!, TimeSpan.FromSeconds(timeout) + LeaseMargin, false, new Dictionary<string, string>(), pin.ConnectionId),
+                        new SessionRequest(new RunId(call.RunId), call.NodeId, tool.CredentialTargetType!, tool.CredentialScopeName!, TimeSpan.FromSeconds(timeout) + LeaseMargin, false, new Dictionary<string, string>(), pin.ConnectionId, pin.OperationKey),
                         cancellationToken).ConfigureAwait(false);
+                }
+                catch (CredentialCheckoutDeniedException denied) when (IsLinkRefusalCode(denied.Code))
+                {
+                    // D4: the Broker's own link decision (a race with the early gate, or a gate that read an older state): the same refusal, the same plain message, nothing delivered.
+                    if (needsCredential)
+                    {
+                        await RecordDeliveryAsync(call, connectorLabel, scopeLabel, null, false, denied.Code, auth.PlacementIn ?? auth.Type, false, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return await RefuseLinkAsync(call, pin, denied.Code!, detail.Connection.Name, null, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -395,6 +462,93 @@ public sealed partial class DefinitionToolRuntime
         }
     }
 
+    /// <summary>Builds the refusal outcome of a project link refusal, with the plain message, and audits it best effort. Nothing was sent and no lease was requested (or the lease was denied).</summary>
+    /// <param name="call">The call.</param>
+    /// <param name="pin">The tool's pin (connection and operation).</param>
+    /// <param name="code">PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID or LOGIN_NOT_IN_VAULT.</param>
+    /// <param name="connectionName">The connection's name for the message, or null (then "this connection").</param>
+    /// <param name="projectId">The run's project, when known (for the audit).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The refusal, flagged LinkRefused: the step fails with this message, it is not shown to the model and not retried.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the plain message for the code (the connection's name; for an unlisted operation, the operation's display name read from the pinned definition version's manifest, else its key).
+    /// 2. Audit runner.connection.link-refused best effort (a failure never changes the refusal).
+    /// 3. Return the refusal flagged LinkRefused.
+    /// </remarks>
+    private async Task<DefinitionToolOutcome> RefuseLinkAsync(DefinitionToolCall call, DefinitionPin pin, string code, string? connectionName, Guid? projectId, CancellationToken cancellationToken)
+    {
+        var name = string.IsNullOrWhiteSpace(connectionName) ? "this connection" : connectionName;
+        string message;
+        if (code == LoginNotInVaultCode)
+        {
+            message = await LoginNotInVaultMessageAsync(call, pin, name, cancellationToken).ConfigureAwait(false);
+        }
+        else if (code == OperationNotAllowedCode)
+        {
+            var operation = await OperationDisplayNameAsync(call.TenantId, pin, cancellationToken).ConfigureAwait(false);
+            message = $"This project's link to {name} does not allow {operation}.";
+        }
+        else if (code == LinkLoginInvalidCode)
+        {
+            message = $"This project's login for {name} was replaced on the connection; a project admin must choose a login again.";
+        }
+        else
+        {
+            code = ProjectNotLinkedCode;
+            message = $"This project cannot use {name}. A project admin can link it on the connection's Projects tab.";
+        }
+
+        _logger.LogWarning("Node {NodeId}: the call to connection {ConnectionId} was refused by the project link check ({Code}); nothing was sent and no lease was requested.", call.NodeId, pin.ConnectionId, code);
+        if (_refusalAudit is not null)
+        {
+            await _refusalAudit.RecordAsync(new ProjectLinkRefusal(call.TenantId, projectId, call.RunId, call.NodeId, pin.ConnectionId, pin.OperationKey, call.Tool.ToolVersionId, code), cancellationToken).ConfigureAwait(false);
+        }
+
+        return new DefinitionToolOutcome(null, code, message, true, LinkRefused: true);
+    }
+
+    /// <summary>Builds the plain LOGIN_NOT_IN_VAULT message: "The login &lt;login name&gt; is not in the vault yet. Ask your vault team to store it at &lt;vault entry name&gt;." (R3-B5, SE-R06).</summary>
+    /// <param name="call">The call (the run and its tenant).</param>
+    /// <param name="pin">The tool's pin (the connection).</param>
+    /// <param name="connectionName">The connection's name, used when the login cannot be read.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The message. The entry name is the LOGICAL name (own tenant id, frozen target type and scope, in the form the Broker's backend reads); it goes only into this message, never a log line, span or audit record.</returns>
+    /// <remarks>Steps: read the run's link login (fresh; the project comes from the run); with a login and a valid pair build the full message; otherwise a message that names the connection and asks the vault team to store the login.</remarks>
+    private async Task<string> LoginNotInVaultMessageAsync(DefinitionToolCall call, DefinitionPin pin, string connectionName, CancellationToken cancellationToken)
+    {
+        var facts = _linkLogins is null ? null : await _linkLogins.FindAsync(call.TenantId, call.RunId, pin.ConnectionId, cancellationToken).ConfigureAwait(false);
+        var entry = facts is null || _entryNamer is null ? null : _entryNamer.EntryName(call.TenantId, facts.TargetType, facts.ScopeName);
+        return facts is not null && entry is not null
+            ? $"The login {facts.LoginName} is not in the vault yet. Ask your vault team to store it at {entry}."
+            : $"The login for {connectionName} is not in the vault yet. Ask your vault team to store it.";
+    }
+
+    /// <summary>Reads the display name of the pinned operation from the pinned definition version's manifest; falls back to the key (or "this operation").</summary>
+    /// <param name="tenantId">The run's tenant.</param>
+    /// <param name="pin">The tool's pin.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The name to show in the plain message.</returns>
+    private async Task<string> OperationDisplayNameAsync(Guid tenantId, DefinitionPin pin, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(pin.OperationKey))
+        {
+            return "this operation";
+        }
+
+        try
+        {
+            var version = await _definitions.FindVersionAsync(tenantId, pin.DefinitionVersionId, cancellationToken).ConfigureAwait(false);
+            var operation = AgentPlatform.AgentCatalog.Application.ProjectLinks.LinkOperationReader.Read(version?.ManifestJson).FirstOrDefault(o => string.Equals(o.Key, pin.OperationKey, StringComparison.Ordinal));
+            return operation?.DisplayName ?? pin.OperationKey;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning("The operation name for a link refusal could not be read ({FailureType}); the key is shown instead.", ex.GetType().Name);
+            return pin.OperationKey;
+        }
+    }
+
     /// <summary>The outcome of building the credential for one call: the credential, or the outcome to return instead.</summary>
     /// <param name="Credential">The credential ready to put on the wire, or null on failure.</param>
     /// <param name="Failure">The outcome to return when delivery was refused, or null.</param>
@@ -420,10 +574,11 @@ public sealed partial class DefinitionToolRuntime
     {
         var carrier = session as ICredentialSessionHandle;
         var placementLabel = auth.PlacementIn ?? auth.Type;
+        var issuedLabel = carrier?.IssuedScopeName ?? scopeLabel; // SE-P12: the audit shows the ISSUED pair (the project link's login), with the link and its revision
         var fields = carrier?.LeasedSecret?.Reveal();
         if (fields is null || fields.Count == 0)
         {
-            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier?.LeaseId, false, "NoSecretDelivered", placementLabel, false, cancellationToken, hostPolicy, host).ConfigureAwait(false);
+            await RecordDeliveryAsync(call, connectorLabel, issuedLabel, carrier?.LeaseId, false, "NoSecretDelivered", placementLabel, false, cancellationToken, hostPolicy, host, carrier?.LinkId, carrier?.LinkRevisionId).ConfigureAwait(false);
             return new Delivery(null, new DefinitionToolOutcome(null, "credential_unavailable", "The credential for this tool could not be checked out.", false));
         }
 
@@ -439,13 +594,13 @@ public sealed partial class DefinitionToolRuntime
 
         if (!created.IsOk || created.Credential is null)
         {
-            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, false, created.FailureCode == ConnectorCredentialResult.PlacementNotSupported ? "PlacementUnsupported" : "SecretFieldMissing", placementLabel, false, cancellationToken, hostPolicy, host).ConfigureAwait(false);
+            await RecordDeliveryAsync(call, connectorLabel, issuedLabel, carrier!.LeaseId, false, created.FailureCode == ConnectorCredentialResult.PlacementNotSupported ? "PlacementUnsupported" : "SecretFieldMissing", placementLabel, false, cancellationToken, hostPolicy, host, carrier.LinkId, carrier.LinkRevisionId).ConfigureAwait(false);
             return new Delivery(null, new DefinitionToolOutcome(null, "credential_unavailable", "The credential for this tool does not fit this connector's authentication, so nothing was run.", false));
         }
 
         try
         {
-            await RecordDeliveryAsync(call, connectorLabel, scopeLabel, carrier!.LeaseId, true, null, KindLabel(created.Credential.Kind), true, cancellationToken, hostPolicy, host).ConfigureAwait(false);
+            await RecordDeliveryAsync(call, connectorLabel, issuedLabel, carrier!.LeaseId, true, null, KindLabel(created.Credential.Kind), true, cancellationToken, hostPolicy, host, carrier.LinkId, carrier.LinkRevisionId).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -468,10 +623,12 @@ public sealed partial class DefinitionToolRuntime
     /// <param name="cancellationToken">Cancellation.</param>
     /// <param name="hostPolicy">The binding outcome (Bound, or the refusal code when the destination is not the approved connection's), or null.</param>
     /// <param name="host">The normalised destination, or null.</param>
-    private Task RecordDeliveryAsync(DefinitionToolCall call, string connectorLabel, string scopeLabel, Guid? leaseId, bool delivered, string? reason, string? placement, bool required, CancellationToken cancellationToken, string? hostPolicy = null, string? host = null) =>
+    /// <param name="linkId">The project link whose login was issued (SE-P12), or null.</param>
+    /// <param name="linkRevisionId">The Approved link revision the issued pair came from, or null.</param>
+    private Task RecordDeliveryAsync(DefinitionToolCall call, string connectorLabel, string scopeLabel, Guid? leaseId, bool delivered, string? reason, string? placement, bool required, CancellationToken cancellationToken, string? hostPolicy = null, string? host = null, Guid? linkId = null, Guid? linkRevisionId = null) =>
         _audit is null
             ? Task.CompletedTask
-            : _audit.RecordAsync(new ConnectorSecretDelivery(call.TenantId, call.RunId, call.NodeId, connectorLabel, "http-api", scopeLabel, leaseId, delivered, reason, placement, HostPolicy: hostPolicy, Host: host), required, cancellationToken);
+            : _audit.RecordAsync(new ConnectorSecretDelivery(call.TenantId, call.RunId, call.NodeId, connectorLabel, "http-api", scopeLabel, leaseId, delivered, reason, placement, HostPolicy: hostPolicy, Host: host, LinkId: linkId, LinkRevisionId: linkRevisionId), required, cancellationToken);
 
     /// <summary>The audit label of a credential placement.</summary>
     /// <param name="kind">The credential kind.</param>

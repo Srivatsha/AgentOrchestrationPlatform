@@ -33,6 +33,7 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// build-connection-wizard: the connector connection whose Active revision the credential is for (HttpApi). The Credential Broker loads it in the token's tenant and derives the
 /// destination host from it (the credential goes only to that approved destination); it is required when any connection revision of the tenant references the scope. Null for every other target type.
 /// </param>
+/// <param name="OperationKey">build-project-connections D4: the connection operation the call is for (HttpApi), sent with the lease so the Broker can check it against a Selected project link. Null when none applies.</param>
 /// <param name="Properties">
 /// Target-type-specific connection details (e.g. <c>"Host"</c>/<c>"Port"</c> for a TCP-style
 /// target). Never a place for raw credential material - the actual secret is obtained
@@ -46,4 +47,5 @@ public sealed record SessionRequest(
     TimeSpan? RequestedCredentialTtl,
     bool RecordingRequired,
     IReadOnlyDictionary<string, string> Properties,
-    Guid? ConnectionId = null);
+    Guid? ConnectionId = null,
+    string? OperationKey = null);

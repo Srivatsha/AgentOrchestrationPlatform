@@ -209,6 +209,14 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         services.AddAgentHarness();
         services.AddSingleton<IRunAttributionReader>(sp => new SqlRunAttributionReader(connectionString, sp.GetRequiredService<TimeProvider>()));
+        // build-project-connections D4: the early project link gate, over the same platform connection string; the link read is fresh on every call (no cache).
+        services.AddSingleton<IProjectConnectionLinkGate>(sp => new SqlProjectConnectionLinkGate(
+            connectionString, sp.GetRequiredService<IRunAttributionReader>(), sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlProjectConnectionLinkGate>>()));
+        // build-project-connections R3-B5: the plain "login not in the vault" message needs the login name and frozen pair of the run's link (fresh read) and the logical entry name in the form the Broker's backend
+        // reads (CredentialLogins:VaultEntryForm, a non-secret setting that must match the Broker). The name is never logged or put in a span; it appears only in the node's error.
+        services.AddSingleton<ILinkLoginReader>(sp => new SqlLinkLoginReader(
+            connectionString, sp.GetRequiredService<IRunAttributionReader>(), sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqlLinkLoginReader>>()));
+        services.AddSingleton<IVaultEntryNamer>(_ => new SharedNamingVaultEntryNamer(AgentPlatform.Secrets.Domain.VaultEntryForms.Parse(configuration[AgentPlatform.Secrets.Domain.VaultEntryForms.SettingKey])));
         services.AddSingleton<ILlmClient, LlmGatewayClientAdapter>();
         services.AddSingleton<IToolInvoker, ToolkitInvokerAdapter>();
 

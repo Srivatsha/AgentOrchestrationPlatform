@@ -16,6 +16,8 @@
     <ProjectReference Include="..\..\src\AssetsService\AgentPlatform.AssetsService.Domain\AgentPlatform.AssetsService.Domain.csproj" />
     <ProjectReference Include="..\..\src\AssetsService\AgentPlatform.AssetsService.Application\AgentPlatform.AssetsService.Application.csproj" />
     <ProjectReference Include="..\..\src\AssetsService\AgentPlatform.AssetsService.Infrastructure\AgentPlatform.AssetsService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Application\AgentPlatform.AgentCatalog.Application.csproj" />
+    <ProjectReference Include="..\..\src\AgentCatalog\AgentPlatform.AgentCatalog.Infrastructure\AgentPlatform.AgentCatalog.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Domain\AgentPlatform.MultiTenancy.Domain.csproj" />
     <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Application\AgentPlatform.MultiTenancy.Application.csproj" />
     <ProjectReference Include="..\..\src\MultiTenancy\AgentPlatform.MultiTenancy.Infrastructure\AgentPlatform.MultiTenancy.Infrastructure.csproj" />

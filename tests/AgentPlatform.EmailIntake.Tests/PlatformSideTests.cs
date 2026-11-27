@@ -620,6 +620,54 @@ public sealed class IntakeHttpTests
         await Assert.ThrowsAsync<IntakeNotFoundException>(() => Service(new FakeCaller(Guid.NewGuid(), Guid.NewGuid(), h.ProjectId)).GetAsync(h.ProjectId, created.IntakeId, CancellationToken.None));
     }
 
+    /// <summary>build-project-connections A6: a project with no approved link to the mailbox connection cannot create an intake on it: 409 PROJECT_NOT_LINKED, audited Denied, nothing created.</summary>
+    [Fact]
+    public async Task Create_WithoutAnApprovedLink_Is409ProjectNotLinked()
+    {
+        var h = await IntakeHarness.SeedAsync(linked: false);
+        var queue = await IntakeHarness.ScalarAsync<Guid>("SELECT TargetQueueId FROM intake.Intakes WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId);
+        var audit = new RecordingAudit();
+
+        var ex = await Assert.ThrowsAsync<IntakeConflictException>(() => Service(new FakeCaller(h.TenantId, h.AuthorId, h.ProjectId), audit).CreateAsync(h.ProjectId, Request(h.ConnectionId, queue, "Unlinked intake"), CancellationToken.None));
+
+        Assert.Equal("PROJECT_NOT_LINKED", ex.Code);
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.Created && r.Outcome == IntakeAuditEvents.Denied && r.ReasonCode == "PROJECT_NOT_LINKED");
+        Assert.Single(await Service(new FakeCaller(h.TenantId, h.AuthorId, h.ProjectId)).ListAsync(h.ProjectId, CancellationToken.None));
+    }
+
+    /// <summary>build-project-connections A6: an intake of a project whose link was REMOVED cannot be started (409 PROJECT_NOT_LINKED, audited Denied) and stays Stopped; a project with an approved link starts it.</summary>
+    [Fact]
+    public async Task Start_WithoutAnApprovedLink_Is409ProjectNotLinked()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        await IntakeHarness.ExecAsync("UPDATE intake.Intakes SET Status = N'Stopped' WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId);
+        var audit = new RecordingAudit();
+        var service = Service(new FakeCaller(h.TenantId, h.AuthorId, h.ProjectId), audit);
+        await IntakeHarness.ExecAsync("UPDATE connectors.ProjectConnectionLinks SET RemovedBy = CreatedBy, RemovedAt = SYSUTCDATETIME() WHERE TenantId = @T AND ConnectionId = @C;", c =>
+        {
+            c.Parameters.Add("@T", SqlDbType.UniqueIdentifier).Value = h.TenantId;
+            c.Parameters.Add("@C", SqlDbType.UniqueIdentifier).Value = h.ConnectionId;
+        });
+
+        var ex = await Assert.ThrowsAsync<IntakeConflictException>(() => service.StartAsync(h.ProjectId, h.IntakeId, CancellationToken.None));
+
+        Assert.Equal("PROJECT_NOT_LINKED", ex.Code);
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.Started && r.Outcome == IntakeAuditEvents.Denied && r.ReasonCode == "PROJECT_NOT_LINKED");
+        Assert.Equal("Stopped", await IntakeHarness.ScalarAsync<string>("SELECT Status FROM intake.Intakes WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId));
+    }
+
+    /// <summary>build-project-connections A6: a project WITH an approved link creates and starts an intake as before.</summary>
+    [Fact]
+    public async Task Start_WithAnApprovedLink_Works()
+    {
+        var h = await IntakeHarness.SeedAsync();
+        await IntakeHarness.ExecAsync("UPDATE intake.Intakes SET Status = N'Stopped' WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = h.IntakeId);
+
+        var view = await Service(new FakeCaller(h.TenantId, h.AuthorId, h.ProjectId)).StartAsync(h.ProjectId, h.IntakeId, CancellationToken.None);
+
+        Assert.Equal(IntakeStatuses.Running, view.Status);
+    }
+
     /// <summary>EI-C38: a queue of another project is refused.</summary>
     [Fact]
     public async Task QueueOtherProject_Refused()

@@ -102,6 +102,13 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionApprovalService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionApprovalService>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ISpecImportService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SpecImportService>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionDraftToolService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionDraftToolService>();
+
+        // build-project-connections A3: project links (store, service, per-process rate limiter). The host adds IProjectLinkProjectAccess (over IProjectAccessPolicy), IProjectLinkAudit
+        // (over the audited-endpoint pipeline) and IProjectLinkLoginStore (over the write-only login vault); a host that forgets one fails at first resolution.
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectConnectionLinkStore>(_ => new SqlProjectConnectionLinkStore(connectionString));
+        services.TryAddSingleton<AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectLinkRateLimiter>(sp =>
+            new AgentPlatform.AgentCatalog.Application.ProjectLinks.SlidingWindowProjectLinkRateLimiter(sp.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectConnectionLinkService, AgentPlatform.AgentCatalog.Application.ProjectLinks.ProjectConnectionLinkService>();
         return services;
     }
 

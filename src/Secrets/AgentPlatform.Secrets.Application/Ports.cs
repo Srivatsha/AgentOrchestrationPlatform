@@ -44,6 +44,46 @@ public interface ISecretStore
     Task<IReadOnlyList<SecretVersionInfo>> ListVersionsAsync(SecretName name, CancellationToken ct);
 }
 
+/// <summary>The answer of an existence-only check (build-project-connections R3-B4, SE-R04): never a value, never an exception text.</summary>
+public enum SecretExistence
+{
+    /// <summary>The entry exists and is usable (the vault says so by status or metadata only).</summary>
+    Present,
+
+    /// <summary>The vault answered "not found" for the entry (or its current version is deleted, destroyed, disabled or expired).</summary>
+    Absent,
+
+    /// <summary>The check could not be made: an error, a timeout, a permission problem or an answer that cannot be interpreted. NEVER reported as Absent.</summary>
+    Unknown,
+}
+
+/// <summary>
+/// Optional capability of a vault adapter: tells whether a named STATIC entry exists WITHOUT reading its value (HashiCorp KV metadata, Azure Key Vault versions listing,
+/// Conjur resource, the Development file). Used only by the Credential Broker's presence check. Implementations never return, log or trace a value and never throw for a vault
+/// failure: every failure is <see cref="SecretExistence.Unknown"/>.
+/// </summary>
+public interface ISecretExistenceStore
+{
+    /// <summary>Checks whether the named entry exists, without reading its value.</summary>
+    /// <param name="name">The logical name.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>Present, Absent or Unknown.</returns>
+    Task<SecretExistence> ExistsAsync(SecretName name, CancellationToken ct);
+}
+
+/// <summary>
+/// Optional capability of a store that issues dynamic credentials (HashiCorp database engine): tells whether the ROLE of a login exists, by status only (the response body is discarded
+/// unread). Used by the Broker's presence check when its backend is dynamic (SE-R01).
+/// </summary>
+public interface ISecretRoleExistenceStore
+{
+    /// <summary>Checks whether a dynamic role exists.</summary>
+    /// <param name="role">The role name (the tenant-bound name built by <see cref="CredentialSecretNaming.RoleName"/>).</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>Present for a 200, Absent for a 404, Unknown for anything else.</returns>
+    Task<SecretExistence> RoleExistsAsync(string role, CancellationToken ct);
+}
+
 /// <summary>A dynamic credential issued by a backend.</summary>
 /// <param name="LeaseId">The backend's lease id (used to revoke).</param>
 /// <param name="Lifetime">The lifetime the backend granted.</param>

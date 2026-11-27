@@ -33,6 +33,17 @@ public sealed record PolicyDecision
     /// <summary>WB-F01(b): the port the host decision was made on; null when no destination applied.</summary>
     public int? ApprovedPort { get; private init; }
 
+    /// <summary>
+    /// build-project-connections D4: the project link that decided a lease for a connection. On an Allow, <see cref="ProjectLinkIssue.IssuedScope"/> is the pair to issue (the link revision's frozen pair);
+    /// on a link denial the ids (when a link was found) are kept for the audit. Null for every request the link check does not apply to.
+    /// </summary>
+    public ProjectLinkIssue? Link { get; private init; }
+
+    /// <summary>Returns this decision carrying the project link that decided it.</summary>
+    /// <param name="link">The link, revision and pair to issue.</param>
+    /// <returns>A copy with <see cref="Link"/> set.</returns>
+    public PolicyDecision WithLink(ProjectLinkIssue link) => this with { Link = link };
+
     /// <summary>Assigns every field directly - only reachable through <see cref="Allow"/>/<see cref="Deny"/> below, never called with an inconsistent Result/DenyReason pairing.</summary>
     /// <param name="result">Allow or Deny.</param>
     /// <param name="denyReason">The structured deny reason, or None for Allow.</param>

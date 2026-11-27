@@ -28,4 +28,8 @@ public interface IAssetCreator
 
     /// <summary>Creates a <c>Credential</c> pointer asset (target type and scope name only, never a secret).</summary>
     Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName);
+
+    /// <summary>Creates a <c>Credential</c> pointer asset with its kind (build-project-connections D5): <c>UsernamePassword</c>, <c>Microsoft365App</c>, <c>ApiCredential</c>,
+    /// or null / blank for "not stated". Any other text is <c>AssetInvalidInputException</c>. Never a secret.</summary>
+    Task CreateCredentialPointerAsync(string name, Guid? projectId, string targetType, string scopeName, string? credentialKind);
 }

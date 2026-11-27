@@ -262,6 +262,9 @@ public sealed class MailboxWizardEndToEndTests
             await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
             Assert.Equal("Active", Slurp("SELECT Status FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)).Trim().TrimEnd('|'));
 
+            // 3b. build-project-connections D4: the intake's project is linked to the (now approved) mailbox connection, with the connection's own login (what an approved link holds).
+            await DefinitionRig.SeedLinkAsync(world, saved.ConnectionId, projectId, "Mailbox", Scope);
+
             // 4. An intake on the connection (queue target), started; one invoice arrives in the watched folder.
             var intake = await intakeApi.CreateAsync(
                 projectId,

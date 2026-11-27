@@ -1,0 +1,83 @@
+// File: LinkOperationReader.cs
+// Reads the operations of a published connector definition manifest for project links (build-project-connections D6). The operation KEY is the unit a link grants; a manifest's "operations"
+// array carries key, displayName and either a Relational "kind" (readTable, approvedQuery) or an HTTP "http.method". Pure: no I/O. A manifest that is not valid JSON, or has no operations
+// (Browser and Mailbox definitions), yields an empty list, so their links are always "all". Part B adds tables, views and queries as operations of the same connection through the same keys.
+
+using System.Text.Json;
+
+namespace AgentPlatform.AgentCatalog.Application.ProjectLinks;
+
+/// <summary>Parses a manifest's operations into link operations.</summary>
+public static class LinkOperationReader
+{
+    /// <summary>Reads the operations of a manifest.</summary>
+    /// <param name="manifestJson">The published manifest JSON, or null.</param>
+    /// <returns>The operations in manifest order; empty when none or when the text is not a manifest.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Parse (a failure yields an empty list); take the "operations" array.
+    /// 2. Each element with a non-empty string "key" becomes an operation; the display name falls back to the key.
+    /// 3. The kind is Table (readTable), Query (approvedQuery) or Operation (HTTP, with the method in the label when present); any other relational kind text is shown as is.
+    /// </remarks>
+    public static IReadOnlyList<ConnectionOperation> Read(string? manifestJson)
+    {
+        var list = new List<ConnectionOperation>();
+        if (string.IsNullOrWhiteSpace(manifestJson))
+        {
+            return list;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            if (!document.RootElement.TryGetProperty("operations", out var operations) || operations.ValueKind != JsonValueKind.Array)
+            {
+                return list;
+            }
+
+            foreach (var operation in operations.EnumerateArray())
+            {
+                if (operation.ValueKind != JsonValueKind.Object
+                    || !operation.TryGetProperty("key", out var key) || key.ValueKind != JsonValueKind.String || key.GetString() is not { Length: > 0 } text)
+                {
+                    continue;
+                }
+
+                var display = operation.TryGetProperty("displayName", out var name) && name.ValueKind == JsonValueKind.String && name.GetString() is { Length: > 0 } shown ? shown : text;
+                list.Add(new ConnectionOperation(text, display, KindOf(operation)));
+            }
+        }
+        catch (JsonException)
+        {
+            return new List<ConnectionOperation>();
+        }
+
+        return list;
+    }
+
+    /// <summary>The kind label of one operation element.</summary>
+    /// <param name="operation">The operation object.</param>
+    /// <returns>Table, Query, Operation (GET) or the relational kind text.</returns>
+    private static string KindOf(JsonElement operation)
+    {
+        if (operation.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String)
+        {
+            return kind.GetString() switch
+            {
+                "readTable" => "Table",
+                "approvedQuery" => "Query",
+                "readView" => "View",
+                { Length: > 0 } other => other,
+                _ => "Operation",
+            };
+        }
+
+        if (operation.TryGetProperty("http", out var http) && http.ValueKind == JsonValueKind.Object
+            && http.TryGetProperty("method", out var method) && method.ValueKind == JsonValueKind.String && method.GetString() is { Length: > 0 } verb)
+        {
+            return "Operation (" + verb + ")";
+        }
+
+        return "Operation";
+    }
+}

@@ -211,6 +211,12 @@ export interface CredentialLine {
   loginReplacedAt?: string | null;
   /** Display name of who replaced it. */
   loginReplacedByName?: string | null;
+  /** build-project-connections: where the submitted login comes from ("Project login of X", "Shared login"), or null/absent. */
+  loginOrigin?: string | null;
+  /** How many project links use the current login and stop when this revision is approved (0 or absent when none). */
+  projectLinksAffected?: number;
+  /** The plain sentence for projectLinksAffected, or null/absent. */
+  projectLinksText?: string | null;
 }
 
 /** Whether the calling user can approve a submission now, and if not, why and who could (computed by the server for the caller). */

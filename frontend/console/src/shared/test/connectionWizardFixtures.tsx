@@ -218,22 +218,34 @@ export function fakeWizardClient(over: Partial<IConnectionWizardClient> = {}): I
 /** Two saved logins, as the login list returns them for any connection type (the target type follows the type asked for). */
 export function savedLogins(targetType = 'Browser'): SavedLogin[] {
   return [
-    { assetId: 'asset-1', name: 'Demo Portal login', projectId: null, targetType, scopeName: 'demo-portal', connectionCount: 2 },
-    { assetId: 'asset-2', name: 'Orders login', projectId: null, targetType, scopeName: 'orders-read', connectionCount: 1 },
+    { assetId: 'asset-1', name: 'Demo Portal login', projectId: null, targetType, scopeName: 'demo-portal', connectionCount: 2, kind: 'UsernamePassword', kindLabel: 'Website login', vault: { status: 'Done', result: 'Present', checkedAt: '2026-11-27T08:00:00Z' } },
+    { assetId: 'asset-2', name: 'Orders login', projectId: null, targetType, scopeName: 'orders-read', connectionCount: 1, kind: 'UsernamePassword', kindLabel: 'SQL login', vault: { status: 'notChecked', result: null, checkedAt: null } },
   ];
 }
 
 const TARGET_BY_TYPE: Record<string, string> = { browser: 'Browser', 'sql-server': 'Relational', mailbox: 'Mailbox' };
 
-/** A fake logins client: Add a login is available, two saved logins exist, adding returns the derived scope. */
+/** A fake logins client: New login is available, two saved logins exist, creating returns the derived scope, the vault entry name and the fields (revision 3: no value is ever sent or returned); no login has been checked in the vault. */
 export function fakeLoginsClient(over: Partial<ICredentialLoginsClient> = {}): ICredentialLoginsClient & { [K in keyof ICredentialLoginsClient]: Mock } {
   return {
     getCapabilities: vi.fn().mockResolvedValue({ canAdd: true, reason: null }),
     list: vi.fn().mockImplementation((t: string) => Promise.resolve(savedLogins(TARGET_BY_TYPE[t] ?? 'Browser'))),
-    add: vi.fn().mockImplementation((i: { connectionType: string; loginName: string; connectionName: string }) =>
-      Promise.resolve({ assetId: 'asset-new', loginName: i.loginName, targetType: TARGET_BY_TYPE[i.connectionType] ?? 'Browser', scopeName: i.connectionName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }),
-    ),
-    replace: vi.fn().mockResolvedValue(undefined),
+    add: vi.fn().mockImplementation((i: { connectionType: string; loginName: string; connectionName: string; kind: string }) => {
+      const scopeName = i.connectionName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const targetType = TARGET_BY_TYPE[i.connectionType] ?? 'Browser';
+      return Promise.resolve({
+        assetId: 'asset-new',
+        loginName: i.loginName,
+        targetType,
+        scopeName,
+        kind: i.kind,
+        vaultEntryName: `credentials/tenant-1/${targetType.toLowerCase()}/${scopeName}`,
+        fields: i.kind === 'Microsoft365App' ? ['tenantId', 'clientId', 'clientSecret'] : ['username', 'password'],
+      });
+    }),
+    getUsage: vi.fn().mockResolvedValue({ name: 'Login', kindLabel: 'Credential', scope: 'shared', lastChangedAt: null, lastChangedByName: null, connections: [] }),
+    requestVaultCheck: vi.fn().mockResolvedValue({ checkId: 'check-1' }),
+    getVaultCheck: vi.fn().mockResolvedValue({ status: 'notChecked', result: null, checkedAt: null, checkId: null }),
     ...over,
   } as ICredentialLoginsClient & { [K in keyof ICredentialLoginsClient]: Mock };
 }

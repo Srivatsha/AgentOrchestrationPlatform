@@ -106,6 +106,18 @@ public sealed class EmailIntakeCycleService
             if (credential.Lease is null)
             {
                 resultCode = credential.RefusalCode ?? "LEASE_UNAVAILABLE";
+                if (resultCode == IntakeReasonCodes.LoginNotInVault)
+                {
+                    // build-project-connections R3-B5: the intake's login is not in the vault yet: pause at once (retrying cannot help until a vault team stores it); a person restarts the intake.
+                    await PauseAsync(intake, IntakeReasonCodes.LoginNotInVault, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (resultCode == IntakeReasonCodes.ProjectNotLinked)
+                {
+                    // build-project-connections D4: the project's link to this mailbox connection is gone or unusable: pause the intake at once (a project admin links it again and restarts it); retrying cannot help.
+                    await PauseAsync(intake, IntakeReasonCodes.ProjectNotLinked, cancellationToken).ConfigureAwait(false);
+                }
+
                 return (resultCode, counts.Freeze());
             }
 

@@ -43,6 +43,7 @@
  * a white header (name, an Active chip, the description as the subtitle, the project selector, New project, Edit and Archive project top right
  * with their permission gating and confirms unchanged), the section tabs as underline tabs attached to the header, and a Details card (project
  * id, status, created). The project list ("All projects") keeps the page header and table. Presentational only.
+ * Updated 2026-11-26 (build-project-connections A8): a "Connections (N)" tab lists the connections the project may use, the login each signs in with and the approval state, and offers "+ Use a connection".
  */
 import { useState } from 'react';
 import { Pager, usePaging } from '@/shared/ui/Pager';
@@ -62,17 +63,19 @@ import { AssetsPage } from './AssetsPage';
 import { queuesTabLink, SHARED_PROJECTS_PATH } from './queueLinks';
 import { RunListPage } from '@/features/runs/RunListPage';
 import { ProjectMembersTab } from './ProjectMembersTab';
+import { ProjectConnectionsTab, useProjectLinks } from './ProjectConnectionsTab';
 import { ArchivedProjectsPanel } from './ArchivedProjectsPanel';
 import { ProjectAiKeysTab } from '@/features/models/ProjectAiKeysTab';
 import { ProjectUsageTab } from '@/features/models/ProjectUsageTab';
 import { useHasPermission, PERMISSIONS } from '@/features/auth/permissions';
 import { ProjectWorkflowsTab } from '@/features/studio/components/ProjectWorkflowsTab/ProjectWorkflowsTab';
 
-type TabKey = 'workflows' | 'assets' | 'queues' | 'runs' | 'members' | 'ai-keys' | 'usage';
+type TabKey = 'workflows' | 'assets' | 'connections' | 'queues' | 'runs' | 'members' | 'ai-keys' | 'usage';
 
 const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
   { key: 'workflows', label: 'Workflows' },
   { key: 'assets', label: 'Assets' },
+  { key: 'connections', label: 'Connections' },
   { key: 'queues', label: 'Queues' },
   { key: 'runs', label: 'Runs' },
   { key: 'members', label: 'Members' },
@@ -120,6 +123,8 @@ export function ProjectsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   // The AI keys and Usage tabs exist only for users holding their permission (UX only; the server re-checks).
+  const projectLinks = useProjectLinks(selectedProjectId);
+  const connectionsLabel = projectLinks.state.status === 'ready' ? `Connections (${projectLinks.state.data.length})` : 'Connections';
   const visibleTabs = TABS.filter((t) => (t.key === 'ai-keys' ? canSeeKeys : t.key === 'usage' ? canSeeUsage : true));
   const activeTab: TabKey = visibleTabs.some((t) => t.key === tabParam) ? (tabParam as TabKey) : 'workflows';
   /** Switches tab by rewriting the URL, dropping the previous tab's own parameters (e.g. run filters). */
@@ -365,7 +370,7 @@ export function ProjectsPage() {
             )}
           </>
         }
-        tabs={{ label: 'Project sections', tabs: visibleTabs.map((t) => ({ id: t.key, label: t.label })), value: activeTab, onChange: (id) => setActiveTab(id as TabKey) }}
+        tabs={{ label: 'Project sections', tabs: visibleTabs.map((t) => ({ id: t.key, label: t.key === 'connections' ? connectionsLabel : t.label })), value: activeTab, onChange: (id) => setActiveTab(id as TabKey) }}
         notices={
           <>
             {readOnly && <ReadOnlyNote>You can view projects, but your personas do not allow creating, editing or archiving them.</ReadOnlyNote>}
@@ -403,6 +408,7 @@ export function ProjectsPage() {
 
       {activeTab === 'workflows' && <ProjectWorkflowsTab projectId={selectedProject.projectId} />}
       {activeTab === 'assets' && <AssetsPage projectId={selectedProject.projectId} />}
+      {activeTab === 'connections' && <ProjectConnectionsTab project={{ id: selectedProject.projectId, name: selectedProject.name }} links={projectLinks.state} reload={projectLinks.reload} />}
       {activeTab === 'queues' && (
         <EmptyState
           icon={<IconQueues size={28} />}

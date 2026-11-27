@@ -46,6 +46,13 @@ public sealed partial class DefinitionToolRuntime
                 call.TenantId, call.RunId, call.NodeId, tool.ToolVersionId, IsRelationalTool(call) ? tool.EffectiveOperationKey : null, pin.DefinitionVersionId, pin.ConnectionId, pin.OperationKey,
                 tool.CredentialTargetType, tool.CredentialScopeName, tool.MaxRecordsPerCall, call.ArgumentsJson),
             cancellationToken).ConfigureAwait(false);
+        if (IsLinkRefusalCode(outcome.ErrorCode))
+        {
+            // build-project-connections D4: the Broker's own link denial (a race with the early gate) reached the engine as a login refusal with the link code: the same plain refusal.
+            var detail = await _connections.FindAsync(call.TenantId, pin.ConnectionId, cancellationToken).ConfigureAwait(false);
+            return await RefuseLinkAsync(call, pin, outcome.ErrorCode!, detail?.Connection.Name, null, cancellationToken).ConfigureAwait(false);
+        }
+
         return new DefinitionToolOutcome(outcome.ResultJson, outcome.ErrorCode, outcome.ErrorMessage, outcome.Refused);
     }
 }

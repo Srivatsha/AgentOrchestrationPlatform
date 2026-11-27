@@ -10,6 +10,10 @@
 // infra/terraform/network-policy.tf) - a defense-in-depth perimeter around this service, never
 // a substitute for the authentication and the authorization decision made on every single call.
 //
+// build-project-connections R3-B5: LoginNotInVault (the backend says the entry does not exist, decided only after every policy check) answers 403 with the fixed detail and code LOGIN_NOT_IN_VAULT.
+// build-project-connections: a run lease may carry an optional OperationKey (1 to 200 characters) and the three link denials (ProjectNotLinked, OperationNotAllowed, LinkLoginInvalid) answer 403 with a
+// fixed detail and the stable "code" extension PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED or LINK_LOGIN_INVALID; the response of a granted lease carries LinkId and LinkRevisionId when a link decided it.
+//
 // The tenant is NEVER read from a request body: it comes from the validated token (BrokerCallerResolver) and the policy evaluator confirms it is
 // the run's own tenant. Failure bodies are fixed text: a refusal never carries a token, a vault name or an inner exception message.
 
@@ -34,6 +38,9 @@ public static class CredentialEndpoints
 
     /// <summary>The longest ScopeName the audit and lease tables hold.</summary>
     private const int MaxScopeNameLength = 100;
+
+    /// <summary>The longest operation key a lease request may carry (the link operations table holds 200 characters).</summary>
+    private const int MaxOperationKeyLength = 200;
 
     /// <summary>The fixed 403 detail for a connection test that is unknown, foreign, unclaimed, finished or without a credential scope.</summary>
     private const string ProbeNotAvailableDetail = "No such connection test for the authenticated tenant.";
@@ -71,7 +78,8 @@ public static class CredentialEndpoints
                 new CredentialScope(body.TargetType, body.ScopeName),
                 BrokerCallerResolver.From(user),
                 body.RequestedTtlSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
-                body.ConnectionId is { } connectionId && connectionId != Guid.Empty ? connectionId : null);
+                body.ConnectionId is { } connectionId && connectionId != Guid.Empty ? connectionId : null,
+                body.OperationKey);
 
             try
             {
@@ -80,6 +88,12 @@ public static class CredentialEndpoints
             }
             catch (CredentialDeniedException ex)
             {
+                // build-project-connections D4, SE-P12: the three link reasons have a fixed detail and a stable "code" extension; they never name the pair, the link or the project.
+                if (LinkProblemFor(ex.Reason) is { } linkProblem)
+                {
+                    return linkProblem;
+                }
+
                 var detail = ex.Reason switch
                 {
                     CredentialDenyReason.RunNotFound or CredentialDenyReason.TenantMismatch => RunNotAvailableDetail,
@@ -103,7 +117,7 @@ public static class CredentialEndpoints
             {
                 var lease = await broker.RequestProbeAsync(new ProbeRequest(body.ConnectionTestId, BrokerCallerResolver.From(user), body.RelationalJobId, body.IntakeCycleId, body.MailboxJobId)).ConfigureAwait(false);
                 return Results.Ok(new ProbeLeaseContract(
-                    lease.LeaseId, body.ConnectionTestId, body.RelationalJobId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>(), lease.ApprovedHost, lease.ApprovedPort));
+                    lease.LeaseId, body.ConnectionTestId, body.RelationalJobId, lease.Scope.TargetType, lease.Scope.ScopeName, lease.IssuedAt, lease.ExpiresAt, lease.Secret?.Reveal() ?? new Dictionary<string, string>(), lease.ApprovedHost, lease.ApprovedPort, lease.LinkId, lease.LinkRevisionId));
             }
             catch (ArgumentException)
             {
@@ -113,6 +127,11 @@ public static class CredentialEndpoints
             catch (CredentialDeniedException ex)
             {
                 // Fixed text per reason; the unknown, foreign, unclaimed and finished cases share ONE text (no oracle for another tenant's test ids).
+                if (LinkProblemFor(ex.Reason) is { } linkProblem)
+                {
+                    return linkProblem;
+                }
+
                 var detail = ex.Reason switch
                 {
                     CredentialDenyReason.ProbeLeaseOutstanding => "A probe credential is already outstanding for this connection test.",
@@ -167,7 +186,31 @@ public static class CredentialEndpoints
             errors["requestedTtlSeconds"] = new[] { "A requested TTL must be positive." };
         }
 
+        if (body.OperationKey is { } operationKey && (operationKey.Length is < 1 or > MaxOperationKeyLength || operationKey.Any(char.IsControl)))
+        {
+            errors["operationKey"] = new[] { $"An operation key of 1 to {MaxOperationKeyLength} characters is required when given." };
+        }
+
         return errors.Count == 0 ? null : Results.ValidationProblem(errors);
+    }
+
+    /// <summary>Builds the 403 problem of a project link denial: a fixed detail and a stable <c>code</c> extension, never the pair, the link id or the project (SE-P12).</summary>
+    /// <param name="reason">The deny reason.</param>
+    /// <returns>The problem result, or null when the reason is not a link reason.</returns>
+    private static IResult? LinkProblemFor(CredentialDenyReason reason)
+    {
+        var (code, detail) = reason switch
+        {
+            CredentialDenyReason.ProjectNotLinked => ("PROJECT_NOT_LINKED", "This project has no approved link to the connection."),
+            CredentialDenyReason.OperationNotAllowed => ("OPERATION_NOT_ALLOWED", "This project's link to the connection does not allow that operation."),
+            CredentialDenyReason.LinkLoginInvalid => ("LINK_LOGIN_INVALID", "This project's login for the connection cannot be used."),
+            // R3-B5, SE-R05: fixed detail; it never names the login, the pair or the vault entry.
+            CredentialDenyReason.LoginNotInVault => ("LOGIN_NOT_IN_VAULT", "The login for this connection is not in the vault yet."),
+            _ => (null, null),
+        };
+        return code is null
+            ? null
+            : Results.Problem(title: "Credential request denied", detail: detail, statusCode: StatusCodes.Status403Forbidden, extensions: new Dictionary<string, object?> { ["code"] = code });
     }
 
     /// <summary>Maps a <see cref="CredentialLease"/> to its wire contract, including the one-time secret.</summary>
@@ -182,5 +225,7 @@ public static class CredentialEndpoints
             lease.ExpiresAt,
             lease.Secret?.Reveal() ?? new Dictionary<string, string>(),
             lease.ApprovedHost,
-            lease.ApprovedPort);
+            lease.ApprovedPort,
+            lease.LinkId,
+            lease.LinkRevisionId);
 }

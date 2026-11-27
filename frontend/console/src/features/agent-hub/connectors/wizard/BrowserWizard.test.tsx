@@ -3,8 +3,8 @@
  * Added 2026-11-26 (build-browser-connection-wizard, part B). Component tests of the Browser type and the Sign-in step of the connection
  * wizard, with the wizard, scope, logins and connections clients faked: the Browser card and Details form (plain labels, no login
  * field), the steps (Sign-in present, Discover absent), the three Sign-in choices, the saved-login list with "used by N connections",
- * Add a login (success clears the password and selects the login; refusals are worded; the password is cleared on failure too),
- * Add a login greyed out when the platform cannot take logins, Replace login, the start-URL check, the Browser save body, the Browser
+ * New login (a name and a kind, never a value; success shows the vault entry name and fields and selects the login; refusals are worded),
+ * New login greyed out without permission, the vault status of a saved login (revision 3: Replace login is gone), the start-URL check, the Browser save body, the Browser
  * test result (loaded, other-site warning, a failure code), Review (no tools, the Web Navigator line), resuming a Browser Draft,
  * and the pure helpers (`stepsFor`, `signInProblem`, `browserAdapter`, `describeLoginFailure`).
  */
@@ -115,15 +115,23 @@ describe('Browser steps', () => {
 });
 
 describe('Sign-in step', () => {
-  it('offers Use a saved login, Add a login and No sign-in for Browser, and shows what each saved login is used by', async () => {
+  it('offers Use a saved login, New login and No sign-in for Browser, and shows what each saved login is used by', async () => {
     mount();
     await toSignIn();
     expect(screen.getByRole('radio', { name: 'Use a saved login' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Add a login' })).toBeEnabled();
+    expect(screen.getByRole('radio', { name: 'New login' })).toBeEnabled();
     expect(screen.getByRole('radio', { name: 'No sign-in' })).toBeInTheDocument();
     const options = Array.from(screen.getByLabelText('Saved login').querySelectorAll('option')).map((o) => o.textContent);
-    expect(options).toContain('Demo Portal login (used by 2 connections)');
-    expect(options).toContain('Orders login (used by 1 connection)');
+    expect(options).toContain('Demo Portal login (used by 2 connections) · In the vault');
+    expect(options).toContain('Orders login (used by 1 connection) · Not checked yet');
+  });
+
+  it('reads each option vault chip from the list itself: no vault check is fetched until a login is chosen, and the list asks for no mailbox protocol', async () => {
+    const { logins } = mount();
+    await toSignIn();
+    await screen.findByRole('option', { name: /Orders login/ });
+    expect(logins.list).toHaveBeenCalledWith('browser', undefined);
+    expect(logins.getVaultCheck).not.toHaveBeenCalled();
   });
 
   it('asks a login for SQL Server and Mailbox: no No sign-in choice, and Next without one says so', async () => {
@@ -152,73 +160,70 @@ describe('Sign-in step', () => {
     expect(within(step).queryByLabelText(/scope/i)).toBeNull();
   });
 
-  it('adds a login: sends it once, clears the user name and password, says it is saved, and selects it', async () => {
+  it('creates a login with a name and a kind only, shows where to store it with Copy and the fields, and selects it', async () => {
     const { logins, wizard } = mount();
     await toSignIn();
-    fireEvent.click(screen.getByRole('radio', { name: 'Add a login' }));
-    expect(screen.getByLabelText('Login name')).toHaveValue('Demo Portal login');
-    const password = screen.getByLabelText('Password') as HTMLInputElement;
-    expect(password).toHaveAttribute('type', 'password');
-    expect(password).toHaveAttribute('autocomplete', 'new-password');
-    fireEvent.change(screen.getByLabelText('Login name'), { target: { value: 'Portal bot' } });
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'robot' } });
-    fireEvent.change(password, { target: { value: 'hunter2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
-    expect(await screen.findByTestId('login-saved')).toHaveTextContent('Login Portal bot saved to the vault. It is never shown again.');
-    expect(logins.add).toHaveBeenCalledWith({ connectionType: 'browser', connectionName: 'Demo Portal', loginName: 'Portal bot', username: 'robot', password: 'hunter2' });
-    // Back on the saved-login choice with the new login selected; the typed values are gone from the page.
+    fireEvent.click(screen.getByRole('radio', { name: 'New login' }));
+    expect(screen.getByLabelText('Name')).toHaveValue('Demo Portal login');
+    // Revision 3: no username field and no password field anywhere in the step.
+    const step = screen.getByTestId('signin-step');
+    expect(within(step).queryByLabelText('Username')).toBeNull();
+    expect(within(step).queryByLabelText('Password')).toBeNull();
+    expect(step.querySelector('input[type="password"]')).toBeNull();
+    const kind = screen.getByLabelText('Kind') as HTMLSelectElement;
+    expect(Array.from(kind.options).map((o) => o.textContent)).toEqual(['Username and password']);
+    expect(screen.getByLabelText('Belongs to')).toHaveValue('shared');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Portal bot' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
+    const notice = await screen.findByTestId('vault-entry-notice');
+    expect(notice).toHaveTextContent('Store this login in your vault at');
+    expect(screen.getByTestId('vault-entry-name')).toHaveTextContent('credentials/tenant-1/browser/demo-portal');
+    expect(screen.getByTestId('vault-fields')).toHaveTextContent('fields: username, password');
+    expect(within(notice).getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    // The body names the type and the connection (it does not exist yet), the login name and the kind: no value member.
+    expect(logins.add).toHaveBeenCalledWith({ connectionType: 'browser', connectionName: 'Demo Portal', loginName: 'Portal bot', kind: 'UsernamePassword' });
+    // Back on the saved-login choice with the new login selected.
     expect(screen.getByRole('radio', { name: 'Use a saved login' })).toBeChecked();
     expect(screen.getByLabelText('Saved login')).toHaveValue('demo-portal');
-    expect(document.body.innerHTML).not.toContain('hunter2');
-    fireEvent.click(screen.getByRole('radio', { name: 'Add a login' }));
-    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
-    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
     // The save body carries the scope NAME only.
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     await waitFor(() => expect(wizard.create).toHaveBeenCalled());
     const body = wizard.create.mock.calls[0][0];
     expect(body).toMatchObject({ typeKey: 'browser', credentialScopeName: 'demo-portal' });
-    expect(JSON.stringify(body)).not.toMatch(/hunter2|robot|password/i);
+    expect(JSON.stringify(body)).not.toMatch(/password|username/i);
   });
 
-  it('clears the password when the login is refused, and words the refusal', async () => {
-    const add = vi.fn().mockRejectedValue(new ApiError('Conflict', 409, 'unknown', 'LOGIN_NAME_TAKEN'));
-    mount({ logins: { add } });
+  it('words the server sentence when creating a login is refused', async () => {
+    const refused = Object.assign(new ApiError('Conflict', 409, 'unknown', 'LOGIN_NAME_TAKEN'), { detail: 'A login with this name already exists.' });
+    mount({ logins: { add: vi.fn().mockRejectedValue(refused) } });
     await toSignIn();
-    fireEvent.click(screen.getByRole('radio', { name: 'Add a login' }));
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'robot' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'New login' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
     expect(await screen.findByTestId('login-failure')).toHaveTextContent('A login with this name already exists');
-    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
-    expect(screen.queryByTestId('login-saved')).toBeNull();
+    expect(screen.queryByTestId('vault-entry-notice')).toBeNull();
   });
 
-  it('greys out Add a login with the platform message when the vault takes no logins from the Console', async () => {
-    mount({ logins: { getCapabilities: vi.fn().mockResolvedValue({ canAdd: false, reason: 'LOGIN_STORE_NOT_CONFIGURED' }) } });
+  it('greys out New login with the permission message when the caller may not create one, and keeps saved logins', async () => {
+    mount({ logins: { getCapabilities: vi.fn().mockResolvedValue({ canAdd: false, reason: null }) } });
     await toSignIn();
-    expect(await screen.findByRole('radio', { name: 'Add a login' })).toBeDisabled();
-    expect(screen.getByTestId('add-login-note')).toHaveTextContent("This platform's vault does not take logins from the Console yet. Ask your platform team to store the login");
+    expect(await screen.findByRole('radio', { name: 'New login' })).toBeDisabled();
+    expect(screen.getByTestId('add-login-note')).toHaveTextContent('You need permission to manage connections and assets to create a login');
     // Saved logins still work.
     fireEvent.change(screen.getByLabelText('Saved login'), { target: { value: 'orders-read' } });
     expect(screen.getByLabelText('Saved login')).toHaveValue('orders-read');
-    expect(screen.queryByRole('button', { name: 'Replace login' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Replace/ })).toBeNull();
   });
 
-  it('replaces a saved login and clears the fields', async () => {
-    const { logins } = mount();
+  it('shows the vault status of the chosen saved login and checks it on request, without any replace action', async () => {
+    const get = vi.fn().mockResolvedValue({ status: 'Done', result: 'Present', checkedAt: 't', checkId: 'c' });
+    const { logins } = mount({ logins: { getVaultCheck: get } });
     await toSignIn();
     fireEvent.change(screen.getByLabelText('Saved login'), { target: { value: 'demo-portal' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace login' }));
-    const panel = screen.getByTestId('replace-login');
-    expect(panel).toHaveTextContent('used by 2 connections');
-    fireEvent.change(within(panel).getByLabelText('Username'), { target: { value: 'robot2' } });
-    fireEvent.change(within(panel).getByLabelText('Password'), { target: { value: 'secret-two' } });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Replace login' }));
-    await waitFor(() => expect(logins.replace).toHaveBeenCalledWith('asset-1', { username: 'robot2', password: 'secret-two' }));
-    expect(await screen.findByTestId('login-saved')).toHaveTextContent('Login Demo Portal login replaced in the vault');
-    expect(screen.queryByTestId('replace-login')).toBeNull();
-    expect(document.body.innerHTML).not.toContain('secret-two');
+    expect(await screen.findByText('In the vault')).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith('asset-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Check the vault now' }));
+    await waitFor(() => expect(logins.requestVaultCheck).toHaveBeenCalledWith('asset-1'));
+    expect(screen.queryByRole('button', { name: /Replace/ })).toBeNull();
   });
 });
 
@@ -323,11 +328,11 @@ describe('helpers', () => {
 
   it('describeLoginFailure words each code and never repeats input', () => {
     const e = (status: number, code: string | null, field: string | null = null) => Object.assign(new ApiError('title text', status, 'unknown', code), { field });
-    expect(describeLoginFailure(e(403, null))).toBe('You need permission to manage connections and assets to add a login.');
-    expect(describeLoginFailure(e(400, 'LOGIN_INVALID', 'password'))).toMatch(/password/);
+    expect(describeLoginFailure(e(403, null))).toBe('You need permission to manage connections and assets to create a login.');
+    expect(describeLoginFailure(e(400, 'LOGIN_INVALID', 'loginName'))).toMatch(/name/);
+    expect(describeLoginFailure(e(400, 'LOGIN_VALUES_NOT_ACCEPTED'))).toMatch(/never takes the values/);
     expect(describeLoginFailure(e(429, 'LOGIN_RATE_LIMITED'))).toMatch(/Wait a few minutes/);
     expect(describeLoginFailure(e(409, 'LOGIN_SCOPE_CONFLICT'))).toMatch(/again/);
-    expect(describeLoginFailure(e(503, 'LOGIN_STORE_UNAVAILABLE'))).toMatch(/Nothing was saved/);
-    expect(describeLoginFailure(e(501, 'LOGIN_STORE_NOT_CONFIGURED'))).toBe('title text');
+    expect(describeLoginFailure(e(500, 'LOGIN_FAILED'))).toMatch(/not created/);
   });
 });

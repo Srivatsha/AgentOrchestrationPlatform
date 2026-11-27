@@ -243,7 +243,7 @@ public sealed class CredentialBrokerRealDbIntegrationTests : IClassFixture<Crede
         var hosts = new AgentPlatform.CredentialHosts.Application.CredentialHostPolicy(
             new AgentPlatform.CredentialHosts.Infrastructure.SqlRevisionBindingReader(() => CredentialBrokerIntegrationFixture.ConnectionString, NullLogger<AgentPlatform.CredentialHosts.Infrastructure.SqlRevisionBindingReader>.Instance),
             NullLogger<AgentPlatform.CredentialHosts.Application.CredentialHostPolicy>.Instance);
-        var evaluator = new PolicyEvaluatorService(runReader, scopeReader, quotaReader, hosts, hosts, new EfRunLeaseConnectionReader(dbContext), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
+        var evaluator = new PolicyEvaluatorService(runReader, scopeReader, quotaReader, hosts, hosts, new EfRunLeaseConnectionReader(dbContext), new ProjectLinkPolicy(new EfProjectConnectionLinkReader(dbContext), NullLogger<ProjectLinkPolicy>.Instance), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
         backend = new InMemorySecretBackend(TimeProvider.System);
         return new CredentialBrokerService(evaluator, backend, leaseStore, auditLogger, new FakeBrokerAuditTrail(), new CredentialBrokerPolicyOptions(), TimeProvider.System, NullLogger<CredentialBrokerService>.Instance);
     }

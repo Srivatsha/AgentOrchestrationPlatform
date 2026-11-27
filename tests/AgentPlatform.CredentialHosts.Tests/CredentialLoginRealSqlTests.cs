@@ -68,7 +68,7 @@ public sealed class CredentialLoginRealSqlTests
         Assert.Single(listed, s => s.ScopeName == scope);
     }
 
-    /// <summary>State: free, reserved without a login, taken after the login is written, taken on the platform list; another tenant's row does not matter.</summary>
+    /// <summary>State: free, TAKEN as soon as a login is created for the pair (SE-R07: a reserve records CreatedAsLoginAt, so a vault entry name is never silently reused), reserved-unwritten only for a legacy row, taken on the platform list; another tenant's row does not matter.</summary>
     [Fact]
     public async Task Scopes_State_Reserve_Mark()
     {
@@ -78,19 +78,23 @@ public sealed class CredentialLoginRealSqlTests
         var scopes = Scopes();
         var scope = NewName();
 
-        Assert.Equal(LoginScopeState.Free, await scopes.GetStateAsync(tenant, "Browser", scope, CancellationToken.None));
-        Assert.True(await scopes.TryReserveAsync(tenant, user, "Browser", scope, CancellationToken.None));
-        Assert.False(await scopes.TryReserveAsync(tenant, user, "Browser", scope, CancellationToken.None)); // a concurrent add loses on the primary key
-        Assert.Equal(LoginScopeState.ReservedUnwritten, await scopes.GetStateAsync(tenant, "Browser", scope, CancellationToken.None));
-        Assert.Equal(LoginScopeState.Free, await scopes.GetStateAsync(other, "Browser", scope, CancellationToken.None));
-        Assert.True(await scopes.TryReserveAsync(other, user, "Browser", scope, CancellationToken.None)); // the same name in another tenant is its own row
+        Assert.Equal(LoginScopeState.Free, await scopes.GetStateAsync(tenant, "Browser", scope, user, null, CancellationToken.None));
+        Assert.True(await scopes.TryReserveAsync(tenant, user, "Browser", scope, null, CancellationToken.None));
+        Assert.False(await scopes.TryReserveAsync(tenant, user, "Browser", scope, null, CancellationToken.None)); // a concurrent add loses on the primary key
+        Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(tenant, "Browser", scope, user, null, CancellationToken.None));
+        Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T AND ScopeName = @S AND CreatedAsLoginAt IS NOT NULL AND LoginWrittenAt IS NULL;", ("@T", tenant), ("@S", scope)));
+        var legacy = NewName();
+        await AddScopeRowAsync(tenant, user, "Browser", legacy); // a row from before revision 3 that no login was ever written to
+        Assert.Equal(LoginScopeState.ReservedUnwritten, await scopes.GetStateAsync(tenant, "Browser", legacy, user, null, CancellationToken.None));
+        Assert.Equal(LoginScopeState.Free, await scopes.GetStateAsync(other, "Browser", scope, user, null, CancellationToken.None));
+        Assert.True(await scopes.TryReserveAsync(other, user, "Browser", scope, null, CancellationToken.None)); // the same name in another tenant is its own row
 
         await scopes.MarkLoginWrittenAsync(tenant, user, "Browser", scope, CancellationToken.None);
-        Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(tenant, "Browser", scope, CancellationToken.None));
+        Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(tenant, "Browser", scope, user, null, CancellationToken.None));
         Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T AND ScopeName = @S AND LoginWrittenAt IS NOT NULL AND LoginWrittenBy = @U;", ("@T", tenant), ("@S", scope), ("@U", user)));
 
         var platform = await NewScopeAsync("Browser");
-        Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(tenant, "Browser", platform, CancellationToken.None));
+        Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(tenant, "Browser", platform, user, null, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => scopes.MarkLoginWrittenAsync(tenant, user, "Browser", NewName(), CancellationToken.None));
     }
 
@@ -135,7 +139,7 @@ public sealed class CredentialLoginRealSqlTests
         var scope = NewName();
         var scopes = Scopes();
         var markers = new SqlCredentialLoginMarkerReader(() => ConnectionString);
-        Assert.True(await scopes.TryReserveAsync(tenant, user, "Browser", scope, CancellationToken.None));
+        Assert.True(await scopes.TryReserveAsync(tenant, user, "Browser", scope, null, CancellationToken.None));
         await scopes.MarkLoginWrittenAsync(tenant, user, "Browser", scope, CancellationToken.None);
 
         Assert.Null(await markers.FindAsync(tenant, "Browser", scope, CancellationToken.None)); // the first write is not a replace

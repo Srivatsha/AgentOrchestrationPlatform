@@ -39,8 +39,10 @@ public static class IntakeLeaseData
     /// <param name="cycleStatus">Running (default) or Completed.</param>
     /// <param name="intakeStatus">Running (default), Stopped or Paused.</param>
     /// <param name="ageMinutes">How old the cycle row is.</param>
+    /// <param name="linkScopeName">The scope name of the intake's project link (null = the connection's own Active pair, what a carried-over link holds).</param>
+    /// <param name="link">False to seed no link at all (the intake's project is then not linked to its connection).</param>
     /// <returns>The cycle id.</returns>
-    public static async Task<Guid> SeedCycleAsync(Guid tenantId, string server = "imap.example.test", string cycleStatus = "Running", string intakeStatus = "Running", int ageMinutes = 0)
+    public static async Task<Guid> SeedCycleAsync(Guid tenantId, string server = "imap.example.test", string cycleStatus = "Running", string intakeStatus = "Running", int ageMinutes = 0, string? linkScopeName = null, bool link = true)
     {
         var definitionId = Guid.NewGuid();
         var connectionId = Guid.NewGuid();
@@ -66,6 +68,12 @@ public static class IntakeLeaseData
         await Exec(connection, @"INSERT INTO intake.Intakes (IntakeId, TenantId, ProjectId, ConnectionId, Name, Status, PausedReason, Folder, ProcessedAction, TargetKind, TargetQueueId, CreatedBy)
 VALUES (@I, @T, @P, @C, @N, @St, CASE WHEN @St = N'Paused' THEN N'TEST' END, N'INBOX', N'Keyword', N'Queue', @Q, @U);",
             ("@I", intakeId), ("@T", tenantId), ("@P", projectId), ("@C", connectionId), ("@N", "intake-" + intakeId.ToString("N")), ("@St", intakeStatus), ("@Q", queueId), ("@U", DevUserId));
+        // build-project-connections D4: a cycle lease issues the login of the intake's project link; the intake's project is linked to its connection with the connection's own Active pair.
+        if (link)
+        {
+            await LinkTestData.SeedLinkAsync(tenantId, connectionId, projectId, Scope.TargetType, linkScopeName ?? Scope.ScopeName);
+        }
+
         await Exec(connection, "INSERT INTO intake.IntakeCycles (IntakeCycleId, TenantId, IntakeId, Status, StartedAt, CompletedAt, ResultCode) VALUES (@Y, @T, @I, @S, DATEADD(MINUTE, -@Age, SYSUTCDATETIME()), CASE WHEN @S = N'Completed' THEN SYSUTCDATETIME() END, CASE WHEN @S = N'Completed' THEN N'OK' END);",
             ("@Y", cycleId), ("@T", tenantId), ("@I", intakeId), ("@S", cycleStatus), ("@Age", ageMinutes));
         return cycleId;

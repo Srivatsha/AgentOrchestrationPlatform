@@ -64,6 +64,16 @@ Keys are write-only. Paste a key and select **Set key** or **Replace**. It is sa
 
 The **Usage** tab shows AI tokens (prompt and completion), cost in US dollars and the number of calls for a date range, by model or by user, with a total row. The default is the last 30 days and the most is 366. If you cannot see these tabs, your personas do not include the matching permission. An Admin or an owner of the project can manage its keys.
 
+## Connections tab
+
+A project's **Connections (N)** tab lists the connections this project can use. Connections are created once for the whole tenant (Configure > Connections); here you choose which ones this project uses and which of this project's logins each one signs in with.
+
+The table shows the **Connection**, its **Type**, the login it **Signs in with** (a Credential asset, by name), the **Status** (**Approved**, **Waiting for approval**, **Change waiting for approval**) and **Used by** (for example *2 workflows* or *1 email intake*, or *Not used yet*). Each row has **Change login**, **Change data**, **Withdraw** and **Remove** where you may use them (project administrators and tenant administrators); **Remove** asks you to confirm and runs that start afterwards fail at the step.
+
+**+ Use a connection** opens the same two-step form as the connection's own Projects tab, with this project already chosen: pick one of the connections not yet linked, then how the project signs in (an existing Credential asset, or **New login**, which becomes a Credential asset in this project and shows where your vault team stores it) and the data it can read. A second person approves the request before runs can use it. Someone who is not a project administrator is told so. See [Project connections](/help/project-connections).
+
+A connection that this project does not list cannot be used by its workflows. A run step that names it fails with **This project cannot use** followed by the connection's name.
+
 ## Create a project
 
 1. Select **New project**.

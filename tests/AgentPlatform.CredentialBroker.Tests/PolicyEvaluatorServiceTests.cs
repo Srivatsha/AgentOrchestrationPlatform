@@ -71,7 +71,7 @@ public sealed class PolicyEvaluatorServiceTests
     /// <param name="connections">The fake connection reader.</param>
     private static PolicyEvaluatorService BuildEvaluator(
         FakeRunHistoryReader runReader, FakeCredentialScopeAuthorizationReader scopeReader, FakeTenantCredentialQuotaReader quotaReader, FakeHostPolicy hosts, FakeRunLeaseConnectionReader connections) =>
-        new(runReader, scopeReader, quotaReader, hosts, hosts, connections, TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
+        new(runReader, scopeReader, quotaReader, hosts, hosts, connections, new ProjectLinkPolicy(new FakeProjectConnectionLinkReader(), NullLogger<ProjectLinkPolicy>.Instance), TimeProvider.System, NullLogger<PolicyEvaluatorService>.Instance);
 
     /// <summary>Deny reason 1a: the RunId does not correspond to any known run at all (distinct from "found but not Running").</summary>
     [Fact]

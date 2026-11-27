@@ -149,13 +149,14 @@ builder.Services.AddCredentialHostPolicy(
         ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."));
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.ConnectionWizardAuditEventTypes>();
 
-// build-browser-connection-wizard A3/A4/A5 (owner, 2026-11-25): "logins by name". The service and its SQL stores (the tenant scope registry and the Credential asset reader); the write-only login store
-// chosen by CredentialLogins:Store (None by default; Development only in the Development environment, otherwise the host stops); the audit adapter; and the two event types.
+// build-browser-connection-wizard A3/A4/A5 (owner, 2026-11-25): "logins by name". The service and its SQL stores (the tenant scope registry and the Credential asset reader); the entry namer (CredentialLogins:VaultEntryForm, Static or DynamicRole; the platform writes no login since revision 3 of project connections, and CredentialLogins:Store is obsolete and ignored); the audit adapter; and the event types.
 builder.Services.AddCredentialLogins(
     sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Gateway")
         ?? throw new InvalidOperationException("ConnectionStrings:Gateway is required."));
 AgentPlatform.PlatformApi.CredentialLoginHost.AddCredentialLoginsHost(builder.Services, builder.Configuration, builder.Environment);
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.CredentialLoginAuditEventTypes>();
+// build-project-connections D8: the six link event types (requested, change-requested, approved, rejected, withdrawn, removed), each REQUIRED.
+builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.ProjectLinkAuditEventTypes>();
 
 // build-platform-audit: the event types of every audited route family (Gateway controllers, Registry and Approvals minimal APIs, the audit export).
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.WebApiGateway.Api.Audit.GatewayAuditEventTypes>();

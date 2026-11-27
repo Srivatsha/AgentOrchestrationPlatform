@@ -5,6 +5,7 @@
 //     (RunCall, ConnectionTest, Introspection), hostPolicy and relationalJobId. NEVER a user name, a password, a vault path, a key id or the server address.
 //   * relational.* (category relational): the engine's usage and audit actions (query executed/refused/failed, connection tested, introspection completed, login refused, target refused)
 //     through IRelationalUsageRecorder, so these are in the platform audit trail and not only in logs. Ids, counts and codes only (RelationalUsageRecord has no field that can hold a value).
+// build-project-connections SE-P12: a delivery for a lease a project link decided records the ISSUED pair's scope name in the ScopeName column and the linkId and linkRevisionId attributes.
 // The caller is the Runner's registered service client acting for the tenant, built explicitly because a worker has no HTTP request. A write that is required throws, so the caller can
 // withhold the login or the result (R47); the engine's own refusal text never carries a server, a login or a driver message.
 
@@ -41,7 +42,9 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
                 AuditAttributeSpec.Text("hostPolicy", 30, loggable: true),
                 AuditAttributeSpec.Identifier("relationalJobId", loggable: true),
                 AuditAttributeSpec.Text("revisionState", 10, loggable: true),
-                AuditAttributeSpec.Flag("submitted", loggable: true)),
+                AuditAttributeSpec.Flag("submitted", loggable: true),
+                AuditAttributeSpec.Identifier("linkId", loggable: true),
+                AuditAttributeSpec.Identifier("linkRevisionId", loggable: true)),
         };
         foreach (var action in new[]
         {
@@ -81,8 +84,11 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
 /// <param name="HostPolicy">Bound, BrokerDecided or the refusal code of the binding decision (the login goes only to the approved connection's destination). Unbound appears only in records written before the binding rule.</param>
 /// <param name="RevisionState">Draft or Active: the state of the revision whose destination was decided (the <c>revisionState</c> attribute); null when unknown.</param>
 /// <param name="Submitted">For an ApprovedDestination delivery only: whether the Draft had an open submission (the <c>submitted</c> attribute); null otherwise.</param>
+/// <param name="LinkId">build-project-connections SE-P12: the project link whose login was issued (then <paramref name="ScopeName"/> is the ISSUED pair's scope name); null otherwise (the <c>linkId</c> attribute).</param>
+/// <param name="LinkRevisionId">The Approved link revision the issued pair came from (the <c>linkRevisionId</c> attribute); null otherwise.</param>
 public sealed record DatabaseLoginDelivery(
-    Guid TenantId, Guid? RunId, Guid? RelationalJobId, Guid ConnectionId, string ScopeName, Guid? LeaseId, string Purpose, bool Delivered, string? ReasonCode, string? HostPolicy, string? RevisionState = null, bool? Submitted = null);
+    Guid TenantId, Guid? RunId, Guid? RelationalJobId, Guid ConnectionId, string ScopeName, Guid? LeaseId, string Purpose, bool Delivered, string? ReasonCode, string? HostPolicy, string? RevisionState = null, bool? Submitted = null,
+    Guid? LinkId = null, Guid? LinkRevisionId = null);
 
 /// <summary>Records relational login deliveries in the platform audit.</summary>
 public interface IDatabaseLoginDeliveryAudit
@@ -161,6 +167,16 @@ public sealed class RelationalRunnerAudit : IDatabaseLoginDeliveryAudit, IRelati
         if (delivery.Submitted is { } submitted)
         {
             attributes["submitted"] = submitted;
+        }
+
+        if (delivery.LinkId is { } linkId)
+        {
+            attributes["linkId"] = linkId;
+        }
+
+        if (delivery.LinkRevisionId is { } linkRevisionId)
+        {
+            attributes["linkRevisionId"] = linkRevisionId;
         }
 
         var auditEvent = new AuditEvent

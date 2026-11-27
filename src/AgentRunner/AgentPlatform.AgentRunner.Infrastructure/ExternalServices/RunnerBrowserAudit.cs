@@ -66,7 +66,7 @@ public sealed class BrowserAuditEventTypes : IAuditEventTypeProvider
         AuditEventTypeDefinition.Of(SecureTextUsed, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("fieldKind", 20, true), AuditAttributeSpec.Integer("frameDepth", true)),
         AuditEventTypeDefinition.Of(SecureTextRefused, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("targetHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
         AuditEventTypeDefinition.Of(SecureTextAssetResolved, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true)),
-        AuditEventTypeDefinition.Of(SecureTextLeaseGranted, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true)),
+        AuditEventTypeDefinition.Of(SecureTextLeaseGranted, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("revisionId", true), AuditAttributeSpec.Identifier("assetId", true), AuditAttributeSpec.Identifier("linkId", true), AuditAttributeSpec.Identifier("linkRevisionId", true)),
         AuditEventTypeDefinition.Of(FileUploaded, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Integer("fileCount", true), AuditAttributeSpec.Integer("totalBytes", true), AuditAttributeSpec.Text("targetHost", 253, true)),
         AuditEventTypeDefinition.Of(DownloadStored, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Identifier("artifactId", true), AuditAttributeSpec.Integer("sizeBytes", true), AuditAttributeSpec.Text("sourceHost", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true)),
         AuditEventTypeDefinition.Of(OutboundRefused, Category, AuditAttributeSpec.Identifier("connectionId", true), AuditAttributeSpec.Text("handlePrefix", 8, true), AuditAttributeSpec.Text("host", 253, true), AuditAttributeSpec.Text("reasonCode", 60, true), AuditAttributeSpec.Integer("count", true)),
@@ -122,8 +122,28 @@ public sealed class RunnerBrowserAudit : IBrowserSessionAudit
     public Task SecureTextLeaseGrantedAsync(BrowserAuditContext context, AgentPlatform.BrowserEngine.Application.Execution.CredentialAssetPointer asset, CancellationToken cancellationToken) =>
         AppendAsync(
             context, BrowserAuditEventTypes.SecureTextLeaseGranted, AuditOutcome.Granted, null, asset.ScopeName,
-            new Dictionary<string, object?> { ["connectionId"] = context.ConnectionId, ["revisionId"] = context.RevisionId, ["assetId"] = asset.AssetId },
+            LeaseGrantedAttributes(context, asset),
             required: true, cancellationToken);
+
+    /// <summary>The attributes of a lease-granted record: ids only, plus the project link and its revision when a link chose the login (SE-P12; the scope column holds the ISSUED scope name).</summary>
+    /// <param name="context">Who and where.</param>
+    /// <param name="asset">The asset pointer (with the link ids when a link decided the lease).</param>
+    /// <returns>The attribute bag.</returns>
+    private static Dictionary<string, object?> LeaseGrantedAttributes(BrowserAuditContext context, AgentPlatform.BrowserEngine.Application.Execution.CredentialAssetPointer asset)
+    {
+        var attributes = new Dictionary<string, object?> { ["connectionId"] = context.ConnectionId, ["revisionId"] = context.RevisionId, ["assetId"] = asset.AssetId };
+        if (asset.LinkId is { } linkId)
+        {
+            attributes["linkId"] = linkId;
+        }
+
+        if (asset.LinkRevisionId is { } linkRevisionId)
+        {
+            attributes["linkRevisionId"] = linkRevisionId;
+        }
+
+        return attributes;
+    }
 
     /// <inheritdoc/>
     public Task SecureTextUsedAsync(BrowserAuditContext context, string scopeName, SecureTextFacts facts, CancellationToken cancellationToken) =>

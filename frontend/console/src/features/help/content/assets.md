@@ -38,10 +38,26 @@ A Credential asset asks only two things: a **Name** and the **Connection** it is
 
 - **Connection:** pick a connection that has a login (a Browser, SQL Server or Mailbox connection, or any connection with a credential). The platform fills in the target type and scope name from that connection. You do not type them.
 - **Advanced** (closed by default) shows the **Credential target type** and **Credential scope name**. Open it to name a pair yourself, for example one a platform team stored. If you change either one, the **Connection** choice is cleared, because the pair no longer comes from a connection.
-- If no connection has a login yet, the form says so. Add a login while you create a connection (see [Add a connection](/help/add-a-connection#sign-in-logins-by-name)), or open **Advanced**.
+- If no connection has a login yet, the form says so. Create a login (**New login**) while you create a connection (see [Add a connection](/help/add-a-connection#sign-in-logins-by-name)), or open **Advanced**.
 - **Edit** a Credential asset and the form chooses the connection whose login matches, when there is one.
 
-The asset is still a pointer only. The user name and password are never entered or shown here. A login is replaced in the connection wizard (Sign-in step, Replace login); when approved connections use it, replacing it needs permission to publish connections, and those connections show that the login was replaced.
+The asset is still a pointer only. The user name and password are never entered or shown in the Console: your vault team stores them in the vault. A login is changed in the vault (there is no Replace password); the platform reads it from there at run time.
+
+## Credential asset kind, usage and project logins
+
+Under **Advanced**, a Credential asset has a **Kind**: **Not stated**, **Username and password**, **Microsoft 365 app** or **API credential**. The kind is a label that decides where the asset is offered: when a project is linked to a connection, only logins of a kind that fits that connection are listed (a Microsoft 365 mailbox accepts only a **Microsoft 365 app**, never a plain password). **Not stated** is what older assets have. Pointing an asset at a different pair, changing its kind, moving it or deleting it is refused while a project link uses it; the message names the connections.
+
+**View** (on a Credential row) opens the **Credential asset** view:
+
+- **Name** and **Kind**.
+- **Username and password: Never shown.** The platform never takes or reads back a login's values, so no user name is shown.
+- **Vault status.** **In the vault**, **Not in the vault yet**, **Not checked yet** or **Could not check**, with **Check the vault now**. It asks whether the entry exists and nothing more. If the server limits how often you may check, the sentence it sends is shown.
+- **Last changed**, with who changed it.
+- **Signs in to these connections**: each connection or project link that uses the login, with its status (**Approved** or **Waiting for approval**). One service account can sign in to a server, a database and a mailbox; it reaches only the connections listed here, each approved by a second person, and it can never be pointed at another host.
+
+Who sees where a login is used: for a project login, the members of that project and tenant administrators; for a shared login, people who hold the permission to manage assets, to manage connections or to publish connections, and tenant administrators. Anyone else sees the note **You do not have access to where this login is used.** and no vault status.
+
+**Project logins.** When you create a **New login** while linking a project (see [Project connections](/help/project-connections)), it is created as a Credential asset in that project (**Belongs to: This project**) or shared (**Shared**, which needs permission to manage connections), with the kind the connection accepts, and listed in the picker. The form then shows **Store this login in your vault at** the entry name, with **Copy** and the **fields** to store; give both to your vault team. A project administrator may create such a login for the project.
 
 ## Secret Text assets
 

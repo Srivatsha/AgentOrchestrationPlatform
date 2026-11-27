@@ -191,11 +191,13 @@ internal sealed class DefinitionRig : IAsyncDisposable
     /// <param name="listPath">The path of the list operation (default /items).</param>
     /// <param name="upstreamOrigin">An origin to call instead of the rig's loopback server (a real running lab); null uses the loopback server.</param>
     /// <param name="existingWorld">A tenant world created earlier (so a Broker can be started with that tenant's secret first); null creates one.</param>
+    /// <param name="link">True (the default) seeds the approved project link a carried-over connection has: the rig's project to its connection, with the connection's own pair and everything allowed
+    /// (build-project-connections D4: without a link the Runner's gate refuses PROJECT_NOT_LINKED); false seeds none.</param>
     /// <returns>The rig.</returns>
     public static async Task<DefinitionRig> CreateAsync(
         Func<HttpListenerContext, SeenRequest, Task> handler, int connectionCap = 1000, int? toolCap = null, string? scope = "invoke", string operationKey = "list",
         string engine = "HttpApi", Dictionary<string, string?>? configure = null, Action<IServiceCollection>? replace = null, string? fixedParametersJson = null,
-        object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null)
+        object? auth = null, bool useRealSessions = false, string basePath = "/v1", string listPath = "/items", string? upstreamOrigin = null, World? existingWorld = null, bool link = true)
     {
         var world = existingWorld ?? await CreateWorldAsync();
         await EnsureDefinitionOperationAsync();
@@ -218,6 +220,10 @@ internal sealed class DefinitionRig : IAsyncDisposable
         await ExecAsync("INSERT INTO connectors.Connections (ConnectionId, TenantId, DefinitionId, Name, CreatedBy) VALUES (@C, @T, @D, @N, @U);",
             ("@C", connectionId), ("@T", world.TenantId), ("@D", definitionId), ("@N", "conn-" + connectionId.ToString("N")), ("@U", world.Author.UserId));
         await InsertActiveRevisionAsync(world, connectionId, revisionId, 1, origin + basePath, scope is null ? null : "HttpApi", scope, connectionCap, previousRevisionId: null);
+        if (link)
+        {
+            await SeedLinkAsync(world, connectionId, projectId, scope is null ? null : "HttpApi", scope);
+        }
 
         var tool = await CreateToolAsync(world, versionId, connectionId, operationKey, scope, toolCap, fixedParametersJson);
         var artifactRoot = Path.Combine(Path.GetTempPath(), "runner-artifacts-" + Guid.NewGuid().ToString("N"));
@@ -257,6 +263,57 @@ internal sealed class DefinitionRig : IAsyncDisposable
             DefinitionId = definitionId, DefinitionVersionId = versionId, ConnectionId = connectionId, RevisionId = revisionId, ToolId = tool.ToolId,
             ToolVersionId = tool.Version.ToolVersionId, ToolName = tool.Version.ToolName, Tool = tool.Version, ArtifactRoot = artifactRoot,
         };
+    }
+
+    /// <summary>Seeds one link of a project (or none) to a connection with one Approved revision, through the legal path the triggers allow (Pending by the maker, Approved by the checker).</summary>
+    /// <param name="world">The tenant world (its author requests, its approver approves).</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="projectId">The project, or null for workflows outside a project.</param>
+    /// <param name="targetType">The frozen credential target type, or null for a link with no login.</param>
+    /// <param name="scope">The frozen credential scope name, or null.</param>
+    /// <param name="dataScope">All (the default) or Selected.</param>
+    /// <param name="operations">The operation keys of a Selected revision.</param>
+    /// <param name="approved">False leaves the first revision Pending (not a link yet).</param>
+    /// <returns>The link id and the revision id.</returns>
+    public static async Task<(Guid LinkId, Guid RevisionId)> SeedLinkAsync(World world, Guid connectionId, Guid? projectId, string? targetType, string? scope, string dataScope = "All", string[]? operations = null, bool approved = true)
+    {
+        var link = Guid.NewGuid();
+        var revision = Guid.NewGuid();
+        Guid? asset = null;
+        if (targetType is not null && scope is not null)
+        {
+            asset = Guid.NewGuid();
+            await ExecAsync("INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName) VALUES (@A, @T, NULL, @N, 5, @Ty, @S);",
+                ("@A", asset.Value), ("@T", world.TenantId), ("@N", "login-" + asset.Value.ToString("N")), ("@Ty", targetType), ("@S", scope));
+        }
+
+        await ExecAsync("INSERT INTO connectors.ProjectConnectionLinks (LinkId, TenantId, ConnectionId, ProjectId, Origin, CreatedBy) VALUES (@L, @T, @C, @P, N'Requested', @U);",
+            ("@L", link), ("@T", world.TenantId), ("@C", connectionId), ("@P", projectId), ("@U", world.Author.UserId));
+        await ExecAsync(
+            "INSERT INTO connectors.ProjectConnectionLinkRevisions (RevisionId, LinkId, TenantId, RevisionNumber, ChangeKind, Status, CredentialAssetId, CredentialTargetType, CredentialScopeName, DataScope, RequestedBy) VALUES (@R, @L, @T, 1, N'Create', N'Pending', @A, @Ty, @S, @D, @U);",
+            ("@R", revision), ("@L", link), ("@T", world.TenantId), ("@A", asset), ("@Ty", targetType), ("@S", scope), ("@D", dataScope), ("@U", world.Author.UserId));
+        foreach (var key in operations ?? Array.Empty<string>())
+        {
+            await ExecAsync("INSERT INTO connectors.ProjectConnectionLinkOperations (RevisionId, TenantId, OperationKey) VALUES (@R, @T, @K);", ("@R", revision), ("@T", world.TenantId), ("@K", key));
+        }
+
+        if (approved)
+        {
+            await ExecAsync("UPDATE connectors.ProjectConnectionLinkRevisions SET Status = N'Approved', DecidedBy = @B, DecidedAt = SYSUTCDATETIME() WHERE RevisionId = @R;", ("@B", world.Approver.UserId), ("@R", revision));
+            await ExecAsync("UPDATE connectors.ProjectConnectionLinks SET ApprovedRevisionId = @R WHERE LinkId = @L;", ("@R", revision), ("@L", link));
+        }
+
+        return (link, revision);
+    }
+
+    /// <summary>Replaces the rig project's live link by one with another login pair (what re-linking after the connection changed its login does).</summary>
+    /// <param name="rig">The rig.</param>
+    /// <param name="scope">The new frozen scope name (target type HttpApi).</param>
+    /// <returns>A task.</returns>
+    public static async Task RelinkAsync(DefinitionRig rig, string scope)
+    {
+        await ExecAsync("UPDATE connectors.ProjectConnectionLinks SET RemovedAt = SYSUTCDATETIME(), RemovedBy = @U WHERE ConnectionId = @C AND ProjectId = @P AND RemovedAt IS NULL;", ("@U", rig.Checker), ("@C", rig.ConnectionId), ("@P", rig.ProjectId));
+        await SeedLinkAsync(rig.World, rig.ConnectionId, rig.ProjectId, "HttpApi", scope);
     }
 
     /// <summary>Makes sure the HttpApi 'definition' operation exists, as the Runner's registrar will once it runs.</summary>

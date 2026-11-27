@@ -49,6 +49,22 @@ JOIN connectors.ConnectorDefinitions def ON def.DefinitionId = c.DefinitionId AN
 WHERE c.TenantId = @T AND c.ConnectionId = @C AND c.ArchivedAt IS NULL;", tenantId, connectionId, cancellationToken);
 
     /// <inheritdoc/>
+    /// <remarks>Steps: one tenant-filtered existence check: a live link (RemovedAt IS NULL) of the connection and project whose ApprovedRevisionId names a revision that is Approved.</remarks>
+    public async Task<bool> HasApprovedProjectLinkAsync(Guid tenantId, Guid projectId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT 1 FROM connectors.ProjectConnectionLinks l
+JOIN connectors.ProjectConnectionLinkRevisions r ON r.RevisionId = l.ApprovedRevisionId AND r.LinkId = l.LinkId AND r.Status = N'Approved'
+WHERE l.TenantId = @T AND l.ConnectionId = @C AND l.ProjectId = @P AND l.RemovedAt IS NULL;";
+        command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
+        command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
+        command.Add("@P", SqlDbType.UniqueIdentifier, projectId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+    }
+
+    /// <inheritdoc/>
     public Task<(bool Exists, Guid? ProjectId)> FindQueueProjectAsync(Guid tenantId, Guid queueId, CancellationToken cancellationToken) =>
         FindProjectAsync("SELECT ProjectId FROM queues.WorkQueues WHERE TenantId = @T AND QueueId = @C;", tenantId, queueId, cancellationToken);
 

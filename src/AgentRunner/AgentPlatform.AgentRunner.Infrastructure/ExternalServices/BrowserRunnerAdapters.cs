@@ -3,7 +3,8 @@
 //   * BrokerSecureValueLeaser (ISecureValueLeaser): leases the secure value of a Credential asset's scope from the Credential Broker EXACTLY the way DefinitionToolRuntime does for a
 //     connector credential: the Broker token is minted for the run's tenant only (ServiceCallScope.ForTenant), the request carries the run id, the asset's target type and scope,
 //     the browser CONNECTION id (the Broker binds the lease to that connection's Active revision and destination) and a short time to live, and the lease is revoked when the
-//     handle is disposed (the engine disposes it in finally on every path). The revealed copy of the secret is handed out as a fresh SecretText per call and the dictionary
+//     handle is disposed (the engine disposes it in finally on every path). build-project-connections: the Broker issues the project link's login, so the leased pair can differ from the asset's pointer;
+//     nothing here compares the pair, and the handle exposes the ISSUED scope name and the link for the grant audit. The revealed copy of the secret is handed out as a fresh SecretText per call and the dictionary
 //     Reveal() returns is cleared at once (BE-C22). Nothing is logged.
 //   * SqlCredentialAssetResolver (ICredentialAssetResolver): one parameterized read of assets.Assets for the run's tenant: the run's project row wins over the shared (tenant) row,
 //     only a Credential row with both pointer columns counts (anything else, and another project's asset, is the same null). It reads no value column.
@@ -16,6 +17,7 @@ namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 using AgentPlatform.AgentRunner.Application.Interfaces;
 using AgentPlatform.AgentRuntime.Application.Interfaces;
 using AgentPlatform.AgentRuntime.Application.Models;
+using AgentPlatform.AgentRuntime.Domain.Exceptions;
 using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 using AgentPlatform.Artifacts.Application.Interfaces;
 using AgentPlatform.Artifacts.Domain;
@@ -43,7 +45,17 @@ public sealed class BrokerSecureValueLeaser : ISecureValueLeaser
     public async Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, Guid connectionId, CredentialAssetPointer asset, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
         using var tenantScope = ServiceCallScope.ForTenant(tenantId);
-        var lease = await _broker.RequestAsync(new CredentialLeaseRequest(new RunId(runId), new CredentialScope(asset.TargetType, asset.ScopeName), timeToLive, connectionId), cancellationToken).ConfigureAwait(false);
+        CredentialLease lease;
+        try
+        {
+            lease = await _broker.RequestAsync(new CredentialLeaseRequest(new RunId(runId), new CredentialScope(asset.TargetType, asset.ScopeName), timeToLive, connectionId), cancellationToken).ConfigureAwait(false);
+        }
+        catch (CredentialCheckoutDeniedException denied) when (denied.Code == "LOGIN_NOT_IN_VAULT")
+        {
+            // build-project-connections R3-B5: the Broker passed every policy check and the vault says the login is not there yet; the browser runtime reports the fixed code and types nothing.
+            throw new SecureValueNotInVaultException();
+        }
+
         return new Handle(_broker, lease, tenantId);
     }
 
@@ -62,6 +74,15 @@ public sealed class BrokerSecureValueLeaser : ISecureValueLeaser
             _lease = lease;
             _tenantId = tenantId;
         }
+
+        /// <inheritdoc/>
+        public string? IssuedScopeName => _lease.Scope.ScopeName;
+
+        /// <inheritdoc/>
+        public Guid? LinkId => _lease.LinkId;
+
+        /// <inheritdoc/>
+        public Guid? LinkRevisionId => _lease.LinkRevisionId;
 
         /// <inheritdoc/>
         public SecretText? Reveal(string field)

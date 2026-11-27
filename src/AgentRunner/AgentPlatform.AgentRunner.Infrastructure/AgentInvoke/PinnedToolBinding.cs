@@ -19,6 +19,9 @@
 //     session provider serves, is refused rather than defaulted to some scope.
 //   * A Documents tool with operation read_document (build-pdf-document-reading) never opens a session or a connector: it runs ReadDocumentRuntime, which
 //     reads an artifact of this run with the run's tenant, after the availability refusal and before any argument mapping. No credential pointer is needed.
+// build-project-connections D4: the first thing the definition runtime does is the project link gate; a link refusal comes back as ToolInvocationErrorKind.LinkRefused (the Harness stops the agent loop
+// without telling the model, like a platform fault, but the node then fails Validation: never retried). The pin's OperationKey rides in the run lease. This binding runs inside the node-execution activity;
+// no orchestration step changes.
 // The result handed back to the model is structured JSON data and never contains session handles,
 // credential material, resolved headers or a full URL.
 
@@ -146,6 +149,11 @@ public sealed class PinnedToolBinding : IToolBinding
                 return new ToolInvocationResult(request.ToolCallId, true, browserOutcome.ResultJson!, ToolInvocationErrorKind.None);
             }
 
+            if (browserOutcome.LinkRefused)
+            {
+                return LinkRefused(request, browserOutcome.ErrorCode!, browserOutcome.ErrorMessage!);
+            }
+
             if (browserOutcome.PlatformFault)
             {
                 // Revision cycle 2: the platform could not provide a browser (low memory, launch failure, engine off, lost session). The harness ends the agent step with a node failure;
@@ -181,6 +189,12 @@ public sealed class PinnedToolBinding : IToolBinding
             if (outcome.IsOk)
             {
                 return new ToolInvocationResult(request.ToolCallId, true, outcome.ResultJson!, ToolInvocationErrorKind.None);
+            }
+
+            if (outcome.LinkRefused)
+            {
+                // build-project-connections D4: the project has no usable link: the step fails with the plain message; the model is never told and the node is not retried.
+                return LinkRefused(request, outcome.ErrorCode!, outcome.ErrorMessage!);
             }
 
             return outcome.Refused
@@ -334,6 +348,14 @@ public sealed class PinnedToolBinding : IToolBinding
     /// <returns>A failed, Refused result with a structured JSON body.</returns>
     private static ToolInvocationResult Refused(ToolInvocationRequest request, string code, string message) =>
         new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, message }), ToolInvocationErrorKind.Refused);
+
+    /// <summary>Builds the result of a project link refusal (PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID): nothing was sent and no lease was requested.</summary>
+    /// <param name="request">The call.</param>
+    /// <param name="code">The stable refusal code.</param>
+    /// <param name="message">The plain message shown as the step error.</param>
+    /// <returns>A failed result of kind LinkRefused: the Harness records the call and stops the agent loop (the model never sees it), and the node fails Validation (never retried).</returns>
+    private static ToolInvocationResult LinkRefused(ToolInvocationRequest request, string code, string message) =>
+        new(request.ToolCallId, false, JsonSerializer.Serialize(new { error = code, category = "LinkRefused", message }), ToolInvocationErrorKind.LinkRefused);
 
     /// <summary>Builds a failed (dispatched or attempted) result with a structured body.</summary>
     /// <param name="request">The call.</param>

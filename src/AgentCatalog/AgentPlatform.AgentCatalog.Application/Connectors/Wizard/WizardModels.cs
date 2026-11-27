@@ -181,7 +181,10 @@ public sealed record RevisionChange(string Field, string? Before, string? After)
 /// <param name="ServerApproved">True when the shared binding rule says the credential scope is already approved for exactly this revision's destination (information only: the second-person approval stays required).</param>
 /// <param name="LoginReplacedAt">SE-L01: when the stored login behind the credential was last replaced after its first write; null when never replaced (or not a login registered from the Console).</param>
 /// <param name="LoginReplacedByName">SE-L01: the display name (never an e-mail address) of the person who replaced it; null with <paramref name="LoginReplacedAt"/>.</param>
-public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text, bool ServerApproved = false, DateTime? LoginReplacedAt = null, string? LoginReplacedByName = null);
+/// <param name="LoginOrigin">build-project-connections SE-P16: "Project login of &lt;project&gt;" when the submitted pair is a login added for a project; otherwise null.</param>
+/// <param name="ProjectLinksAffected">build-project-connections SE-P07: how many live project links use the connection's CURRENT login and will stop when this revision (which changes the pair) is approved; 0 otherwise.</param>
+/// <param name="ProjectLinksText">The sentence for <paramref name="ProjectLinksAffected"/> ("N project links use the current login and will stop until re-linked."), or null when 0.</param>
+public sealed record CredentialLine(string? Scope, string? Host, string HostStatus, string Text, bool ServerApproved = false, DateTime? LoginReplacedAt = null, string? LoginReplacedByName = null, string? LoginOrigin = null, int ProjectLinksAffected = 0, string? ProjectLinksText = null);
 
 /// <summary>The approver's view of one submission.</summary>
 /// <param name="Submission">The submission.</param>

@@ -340,8 +340,8 @@ export class FakeAssetClient extends RecordingFake implements IAssetClient {
   }
 
   /** Records the credential pointer write. */
-  async upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly?: boolean): Promise<void> {
-    this.record('upsertCredentialPointer', [name, projectId, targetType, scopeName, createOnly]);
+  async upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly?: boolean, kind?: string): Promise<void> {
+    this.record('upsertCredentialPointer', kind === undefined ? [name, projectId, targetType, scopeName, createOnly] : [name, projectId, targetType, scopeName, createOnly, kind]);
   }
 
   /** Records the delete. */

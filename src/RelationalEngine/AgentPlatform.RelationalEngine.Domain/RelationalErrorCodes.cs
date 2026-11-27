@@ -50,6 +50,18 @@ public static class RelationalErrorCodes
     /// <summary>The login source refused the request.</summary>
     public const string LoginRefused = "LOGIN_REFUSED";
 
+    /// <summary>build-project-connections: the Credential Broker refused the login because the run's project has no approved link to the connection. The Runner turns it into the plain link refusal.</summary>
+    public const string ProjectNotLinked = "PROJECT_NOT_LINKED";
+
+    /// <summary>build-project-connections: the Broker refused because the project's link does not allow the operation.</summary>
+    public const string OperationNotAllowed = "OPERATION_NOT_ALLOWED";
+
+    /// <summary>build-project-connections: the Broker refused because the project's login for the connection cannot be used (replaced, or not allowed for this project).</summary>
+    public const string LinkLoginInvalid = "LINK_LOGIN_INVALID";
+
+    /// <summary>build-project-connections R3-B5: the Broker refused because the project's login is not in the vault yet (every policy check passed). The Runner turns it into the plain refusal that names the login and the vault entry.</summary>
+    public const string LoginNotInVault = "LOGIN_NOT_IN_VAULT";
+
     /// <summary>The Broker delivered a secret that is not exactly a SQL username and password (usually a Broker on the in-memory store with no dev logins). The audit reason stays SecretShapeInvalid.</summary>
     public const string LoginNotSqlPassword = "LOGIN_NOT_SQL_PASSWORD";
 
@@ -138,6 +150,10 @@ public static class RelationalErrorCodes
         LoginNotConfigured => "No SQL login is configured for this connection, so nothing was run. Store the login for its credential scope in the vault (in Development, run dev-services-up: it loads scripts/.logs/dev-logins.json).",
         LoginSourceUnavailable => "The Credential Broker could not supply the SQL login, so nothing was run. It is not reachable, or it rejected the Runner's key: restart dev-services-up so the Broker and the Runner use the same key pair, or check the Broker is running.",
         LoginRefused => "The database login was refused, so nothing was run. Most likely no SQL login is stored for the credential scope (store it in the vault; in Development run dev-services-up). Also check that a Draft was submitted for approval and that this server is the one a second person approved for the scope.",
+        ProjectNotLinked => "This project has no approved link to this connection, so nothing was run.",
+        OperationNotAllowed => "This project's link to this connection does not allow this operation, so nothing was run.",
+        LinkLoginInvalid => "This project's login for this connection cannot be used, so nothing was run.",
+        LoginNotInVault => "This project's login for this connection is not in the vault yet, so nothing was run.",
         LoginNotSqlPassword => "The Credential Broker returned a login that is not a SQL username and password (it is probably running without dev logins): restart with dev-services-up, or store username and password for the credential scope in the vault.",
         DbLoginFailed => "The database rejected the login: the user name or password stored for this credential is wrong, or the login may not open this database. Update the stored login.",
         DbUnreachable => "The database server could not be reached. It may be down, or the server name or port may be wrong or blocked.",

@@ -23,6 +23,7 @@ import glossary from './content/glossary.md?raw';
 import extending from './content/extending-node-types-and-connectors.md?raw';
 import connectorDefs from './content/connectors.md?raw';
 import addConnection from './content/add-a-connection.md?raw';
+import projectConnections from './content/project-connections.md?raw';
 import connections from './content/connections.md?raw';
 import browserAutomation from './content/browser-automation.md?raw';
 import importConnector from './content/import-connector.md?raw';
@@ -87,6 +88,7 @@ const PAGE_DEFS: ReadonlyArray<{ slug: string; group: string; markdown: string }
   // Connections moved from Build to Configure (build-setup-getting-started, owner decision 2026-11-25).
   { slug: 'connections', group: 'Configure', markdown: connections },
   { slug: 'add-a-connection', group: 'Configure', markdown: addConnection },
+  { slug: 'project-connections', group: 'Configure', markdown: projectConnections },
   { slug: 'connectors', group: 'Configure', markdown: connectorDefs },
   { slug: 'users', group: 'Configure', markdown: users },
   { slug: 'personas', group: 'Configure', markdown: personas },

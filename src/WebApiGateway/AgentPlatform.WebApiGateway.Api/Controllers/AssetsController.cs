@@ -10,6 +10,8 @@
 // 2026-11-11 (build-asset-secrets): IsSecret on the request; list items carry isSecret/valueWithheld and
 // never a secret value; a secret Text value is write-only. Revision 1: a missing isSecret keeps the stored
 // flag (only an explicit false turns it off), and a secret value must be at least 8 characters (400).
+// 2026-11-26 (build-project-connections D5, D7): a Credential request may carry CredentialKind (absent keeps the stored kind; "" or "NotStated" clears it; UsernamePassword, Microsoft365App, ApiCredential set it;
+// anything else is 400), and a write that would change the pair or kind of, replace or delete a Credential asset a live project link uses is 409 CREDENTIAL_ASSET_LINKED with the connection names.
 
 using AgentPlatform.Audit.AspNetCore;
 using AgentPlatform.WebApiGateway.Api.Audit;
@@ -211,9 +213,14 @@ public sealed class AssetsController : ControllerBase
 
                     break;
                 case "Credential":
-                    await (create
-                        ? _creator.CreateCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty)
-                        : _writer.UpsertCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty)).ConfigureAwait(false);
+                    // build-project-connections D5: a request that states no kind (field absent) keeps the stored kind through the original calls; "" or "NotStated" clears it.
+                    await (request.CredentialKind is null
+                        ? (create
+                            ? _creator.CreateCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty)
+                            : _writer.UpsertCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty))
+                        : (create
+                            ? _creator.CreateCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty, request.CredentialKind)
+                            : _writer.UpsertCredentialPointerAsync(request.Name, request.ProjectId, request.CredentialTargetType ?? string.Empty, request.CredentialScopeName ?? string.Empty, request.CredentialKind))).ConfigureAwait(false);
                     break;
                 default:
                     return Problem(statusCode: StatusCodes.Status400BadRequest, title: $"Unrecognized assetTypeName '{request.AssetTypeName}'.");
@@ -232,6 +239,10 @@ public sealed class AssetsController : ControllerBase
         catch (AssetAlreadyExistsException ex)
         {
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ex.Message);
+        }
+        catch (CredentialAssetLinkedException ex)
+        {
+            return LinkedProblem(ex);
         }
         catch (AssetInvalidInputException ex)
         {
@@ -264,6 +275,22 @@ public sealed class AssetsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: ex.Message);
         }
+        catch (CredentialAssetLinkedException ex)
+        {
+            return LinkedProblem(ex);
+        }
+    }
+
+    /// <summary>The 409 of a Credential asset a live project link uses (D7): code CREDENTIAL_ASSET_LINKED and the connection names; the audited record carries the code.</summary>
+    /// <param name="ex">The refusal.</param>
+    /// <returns>The problem result.</returns>
+    private IActionResult LinkedProblem(CredentialAssetLinkedException ex)
+    {
+        HttpContext.AuditFacts().Deny("CREDENTIAL_ASSET_LINKED");
+        var problem = ProblemDetailsFactory.CreateProblemDetails(HttpContext, statusCode: StatusCodes.Status409Conflict, title: "This login is used by project links.", detail: ex.Message);
+        problem.Extensions["code"] = "CREDENTIAL_ASSET_LINKED";
+        problem.Extensions["connections"] = ex.ConnectionNames;
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
     }
 }
 
@@ -272,7 +299,7 @@ public sealed class AssetsController : ControllerBase
 /// happens to be non-null. <see cref="IsSecret"/> (build-asset-secrets, Text only): true makes the value write-only;
 /// on an edit, omitting <c>TextValue</c> keeps the stored value of an asset that stays secret, and turning
 /// the flag off needs a <c>TextValue</c> in the same request (400 otherwise). A missing (null) <c>IsSecret</c> on an edit keeps the
-/// stored flag; only an explicit false turns it off; a new asset with no flag is not secret. A secret value must be at least 8 characters (400). <see cref="CreateOnly"/> (added 2026-11-07, G11) true means "create, and
+/// stored flag; only an explicit false turns it off; a new asset with no flag is not secret. <see cref="CredentialKind"/> (Credential only): UsernamePassword, Microsoft365App, ApiCredential, or empty / NotStated to clear; absent keeps the stored kind. A secret value must be at least 8 characters (400). <see cref="CreateOnly"/> (added 2026-11-07, G11) true means "create, and
 /// refuse with 409 if the name is taken at that scope"; null or false is an edit (upsert).</summary>
 public sealed record UpsertAssetRequest(
     string Name,
@@ -285,4 +312,5 @@ public sealed record UpsertAssetRequest(
     string? CredentialTargetType,
     string? CredentialScopeName,
     bool? CreateOnly = null,
-    bool? IsSecret = null);
+    bool? IsSecret = null,
+    string? CredentialKind = null);

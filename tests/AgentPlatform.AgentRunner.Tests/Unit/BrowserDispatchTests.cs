@@ -10,6 +10,7 @@ using AgentPlatform.AgentCatalog.Application.Models;
 using AgentPlatform.AgentCatalog.Domain.Enums;
 using AgentPlatform.AgentHarness.Application.Models;
 using AgentPlatform.AgentRunner.Infrastructure.AgentInvoke;
+using AgentPlatform.AgentRunner.Tests.TestSupport;
 using AgentPlatform.BrowserEngine.Application.Execution;
 using AgentPlatform.BrowserEngine.Domain;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -59,7 +60,7 @@ public sealed class BrowserDispatchTests
     /// <returns>The binding.</returns>
     private static PinnedToolBinding Build(FakeBrowserRuntime fake)
     {
-        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<DefinitionToolRuntime>.Instance, browser: fake);
+        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, AllowAllLinkGate.Instance, NullLogger<DefinitionToolRuntime>.Instance, browser: fake);
         return new PinnedToolBinding(new[] { new PinnedTool(BrowserTool()) }, "node-7", new RecordingConnectorRegistry(), new RecordingSessionProvider(), NullLogger.Instance, new DefinitionRunContext(TenantId, runtime, null));
     }
 
@@ -101,7 +102,7 @@ public sealed class BrowserDispatchTests
     /// <returns>One row per code.</returns>
     public static IEnumerable<object[]> NonBusyCodes() =>
         typeof(BrowserErrorCodes).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!)
-            .Where(c => c != BrowserErrorCodes.Busy && c != BrowserErrorCodes.SessionLost && !BrowserErrorCodes.IsPlatformFault(c)).Select(c => new object[] { c });
+            .Where(c => c != BrowserErrorCodes.Busy && c != BrowserErrorCodes.SessionLost && c != BrowserErrorCodes.LoginNotInVault && !BrowserErrorCodes.IsPlatformFault(c)).Select(c => new object[] { c }); // LOGIN_NOT_IN_VAULT is the link refusal (proven below)
 
     /// <summary>The platform-fault codes (no browser could be provided).</summary>
     /// <returns>One row per code.</returns>
@@ -136,6 +137,22 @@ public sealed class BrowserDispatchTests
         Assert.NotEqual(ToolInvocationErrorKind.PlatformFault, noSession.ErrorKind);
         Assert.False(noSession.Succeeded);
         Assert.Contains(BrowserErrorCodes.SessionLost, noSession.ResultJson, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// build-project-connections R3-B5: a browser secure-text lease the Broker refused because the login is not in the vault (LOGIN_NOT_IN_VAULT) is the LINK refusal: the step fails (LinkRefused, never retried,
+    /// never handed to the model as a normal rejection) with the plain message; without a readable link login the message still asks the vault team to store it and names no entry.
+    /// </summary>
+    [Fact]
+    public async Task LoginNotInVault_IsTheLinkRefusal_NotAModelRejection()
+    {
+        var refused = await InvokeAsync(Build(new FakeBrowserRuntime(BrowserToolOutcome.Refuse(BrowserErrorCodes.LoginNotInVault))), Guid.NewGuid());
+
+        Assert.False(refused.Succeeded);
+        Assert.Equal(ToolInvocationErrorKind.LinkRefused, refused.ErrorKind);
+        Assert.Contains("LOGIN_NOT_IN_VAULT", refused.ResultJson, StringComparison.Ordinal);
+        Assert.Contains("is not in the vault yet. Ask your vault team to store it.", refused.ResultJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("credentials/", refused.ResultJson, StringComparison.Ordinal);
     }
 
     /// <summary>A real capacity limit (BROWSER_BUSY) stays Transient and goes back to the model; the memory floor is a platform fault, not BROWSER_BUSY.</summary>
@@ -232,7 +249,7 @@ public sealed class BrowserDispatchTests
     [Fact]
     public async Task NoEngineRuntime_RefusesEngineNotAvailable()
     {
-        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<DefinitionToolRuntime>.Instance);
+        var runtime = new DefinitionToolRuntime(null!, null!, null!, null!, null!, null!, null!, null!, AllowAllLinkGate.Instance, NullLogger<DefinitionToolRuntime>.Instance);
         var binding = new PinnedToolBinding(new[] { new PinnedTool(BrowserTool()) }, "node-7", new RecordingConnectorRegistry(), new RecordingSessionProvider(), NullLogger.Instance, new DefinitionRunContext(TenantId, runtime, null));
 
         var result = await InvokeAsync(binding, Guid.NewGuid());

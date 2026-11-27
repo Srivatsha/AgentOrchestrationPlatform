@@ -43,6 +43,9 @@ public enum BrokerAuditKind
 
     /// <summary>A probe lease could not be issued (backend, record or audit failure).</summary>
     ProbeFailed,
+
+    /// <summary>A queued "is this login in the vault?" check was closed (build-project-connections R3-B3): Present, Absent or Unknown, never a value.</summary>
+    VaultChecked,
 }
 
 /// <summary>One thing the Broker did, with the facts the audit record needs. No credential value, ever.</summary>
@@ -89,6 +92,24 @@ public sealed record BrokerAuditEntry
 
     /// <summary>Gets, for a probe grant by the ApprovedDestination rule only, whether the Draft revision had an open submission. Recorded as the <c>submitted</c> attribute (a boolean); null for every other event.</summary>
     public bool? Submitted { get; init; }
+
+    /// <summary>
+    /// build-project-connections SE-P12: the pair the caller REQUESTED when a project link chose a different pair to issue (then <see cref="Scope"/> holds the ISSUED pair). Recorded as the
+    /// <c>requestedTargetType</c> and <c>requestedScopeName</c> attributes; null when no link decided the lease.
+    /// </summary>
+    public CredentialScope? RequestedScope { get; init; }
+
+    /// <summary>The project link a lease request was decided by (granted or denied after the link was found); recorded as the <c>linkId</c> attribute.</summary>
+    public Guid? LinkId { get; init; }
+
+    /// <summary>The link's Approved revision; recorded as the <c>linkRevisionId</c> attribute.</summary>
+    public Guid? LinkRevisionId { get; init; }
+
+    /// <summary>The presence check a <see cref="BrokerAuditKind.VaultChecked"/> event concerns; recorded as the <c>checkId</c> attribute.</summary>
+    public Guid? PresenceCheckId { get; init; }
+
+    /// <summary>The answer of a presence check (Present, Absent or Unknown); recorded as the <c>result</c> attribute. Never an entry name or path.</summary>
+    public string? PresenceResult { get; init; }
 
     /// <summary>Gets the TTL the caller asked for.</summary>
     public TimeSpan? RequestedTtl { get; init; }

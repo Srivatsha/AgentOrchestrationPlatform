@@ -12,6 +12,9 @@
 //   * Audit (EI-C14): runner.mailbox.credential-delivered is written (Granted) BEFORE the credential is returned; a failed write revokes the lease and returns nothing.
 //     Refusals are audited with Error and a fixed reason (LeaseDenied, LeaseFailed, SecretShapeInvalid, or the binding refusal code: DestinationMismatch, RevisionNotUsable, Unavailable, HostInvalid ...).
 //   * Revoke (EI-C13): the returned lease revokes at the Broker when disposed (20 s budget; the Broker TTL and reaper are the backstop). Nothing here logs a value.
+//   * Project links (build-project-connections D4, SE-P12): a CYCLE lease issues the login of the intake's project link, so the leased pair can differ from the connection's own. Only the destination and the
+//     material shape are compared (unchanged), so such a lease is accepted; the delivery audit records the ISSUED scope name plus linkId and linkRevisionId. A Broker denial that carries PROJECT_NOT_LINKED,
+//     LINK_LOGIN_INVALID or OPERATION_NOT_ALLOWED refuses with IntakeReasonCodes.ProjectNotLinked, which the cycle service turns into the intake's paused reason PROJECT_NOT_LINKED at once.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
 
@@ -104,6 +107,9 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
         Dictionary<string, string>? fields;
         string? approvedServer;
         int? approvedPort;
+        string? issuedScopeName = null;
+        Guid? linkId = null;
+        Guid? linkRevisionId = null;
         try
         {
             using var tenantScope = ServiceCallScope.ForTenant(request.TenantId);
@@ -112,9 +118,26 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
             fields = lease.Secret?.Reveal();
             approvedServer = lease.ApprovedServer;
             approvedPort = lease.ApprovedPort;
+            issuedScopeName = lease.ScopeName;
+            linkId = lease.LinkId;
+            linkRevisionId = lease.LinkRevisionId;
         }
-        catch (CredentialCheckoutDeniedException)
+        catch (CredentialCheckoutDeniedException denied)
         {
+            if (denied.Code == "LOGIN_NOT_IN_VAULT")
+            {
+                // build-project-connections R3-B5: every check passed and the vault says the intake's login is not there yet: the cycle pauses the intake with LOGIN_NOT_IN_VAULT (a vault team stores it and a person restarts the intake).
+                await RecordAsync(request, purpose, false, denied.Code, hostPolicy, hostText, cancellationToken).ConfigureAwait(false);
+                return new IntakeCredentialResult(null, IntakeReasonCodes.LoginNotInVault);
+            }
+
+            if (denied.Code is "PROJECT_NOT_LINKED" or "LINK_LOGIN_INVALID" or "OPERATION_NOT_ALLOWED")
+            {
+                // D4: the intake's project has no usable link to this mailbox connection. The cycle pauses the intake with the reason PROJECT_NOT_LINKED (a project admin links the connection and restarts it).
+                await RecordAsync(request, purpose, false, denied.Code, hostPolicy, hostText, cancellationToken).ConfigureAwait(false);
+                return new IntakeCredentialResult(null, IntakeReasonCodes.ProjectNotLinked);
+            }
+
             await RecordAsync(request, purpose, false, "LeaseDenied", hostPolicy, hostText, cancellationToken).ConfigureAwait(false);
             return new IntakeCredentialResult(null, "LEASE_UNAVAILABLE");
         }
@@ -132,7 +155,7 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
             fields?.Clear();
             _logger.LogWarning("Mailbox credential for {OwnerKind} {OwnerId}: the Broker approved a different server than the one to be dialled; lease revoked, refused with {Code}.", isJob ? "mailbox job" : "intake cycle", ownerId, IntakeCredentialRefusals.HostMismatch);
             await RevokeAsync(request.TenantId, leaseId).ConfigureAwait(false);
-            await RecordAsync(request, purpose, false, "ApprovedServerMismatch", hostPolicy, hostText, CancellationToken.None).ConfigureAwait(false);
+            await RecordAsync(request, purpose, false, "ApprovedServerMismatch", hostPolicy, hostText, CancellationToken.None, issuedScopeName, linkId, linkRevisionId).ConfigureAwait(false);
             return new IntakeCredentialResult(null, IntakeCredentialRefusals.HostMismatch);
         }
 
@@ -141,7 +164,7 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
         {
             fields?.Clear();
             await RevokeAsync(request.TenantId, leaseId).ConfigureAwait(false);
-            await RecordAsync(request, purpose, false, "SecretShapeInvalid", hostPolicy, hostText, CancellationToken.None).ConfigureAwait(false);
+            await RecordAsync(request, purpose, false, "SecretShapeInvalid", hostPolicy, hostText, CancellationToken.None, issuedScopeName, linkId, linkRevisionId).ConfigureAwait(false);
             return new IntakeCredentialResult(null, MailboxErrorCodes.SecretShapeInvalid);
         }
 
@@ -149,7 +172,7 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
         fields!.Clear();
         try
         {
-            await _audit.WriteAsync(Delivery(request, purpose, true, null, hostPolicy, hostText), required: true, cancellationToken).ConfigureAwait(false);
+            await _audit.WriteAsync(Delivery(request, purpose, true, null, hostPolicy, hostText, issuedScopeName, linkId, linkRevisionId), required: true, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -191,11 +214,11 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
     }
 
     /// <summary>Writes a refusal record best effort.</summary>
-    private async Task RecordAsync(IntakeCredentialRequest request, string purpose, bool delivered, string reason, string? hostPolicy, string? host, CancellationToken cancellationToken)
+    private async Task RecordAsync(IntakeCredentialRequest request, string purpose, bool delivered, string reason, string? hostPolicy, string? host, CancellationToken cancellationToken, string? issuedScopeName = null, Guid? linkId = null, Guid? linkRevisionId = null)
     {
         try
         {
-            await _audit.WriteAsync(Delivery(request, purpose, delivered, reason, hostPolicy, host), required: false, cancellationToken).ConfigureAwait(false);
+            await _audit.WriteAsync(Delivery(request, purpose, delivered, reason, hostPolicy, host, issuedScopeName, linkId, linkRevisionId), required: false, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -204,7 +227,7 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
     }
 
     /// <summary>Builds the delivery record: ids, purpose, host decision and the host (a server name, never a user name, password, vault path or key id).</summary>
-    private static IntakeAuditRecord Delivery(IntakeCredentialRequest request, string purpose, bool delivered, string? reason, string? hostPolicy, string? host) => new(
+    private static IntakeAuditRecord Delivery(IntakeCredentialRequest request, string purpose, bool delivered, string? reason, string? hostPolicy, string? host, string? issuedScopeName = null, Guid? linkId = null, Guid? linkRevisionId = null) => new(
         IntakeAuditEvents.CredentialDelivered,
         request.TenantId,
         null,
@@ -219,6 +242,9 @@ public sealed class MailboxCredentialSource : IIntakeCredentialSource
             ["purpose"] = purpose,
             ["hostPolicy"] = hostPolicy,
             ["host"] = host,
+            ["scopeName"] = issuedScopeName,
+            ["linkId"] = linkId,
+            ["linkRevisionId"] = linkRevisionId,
         });
 
     /// <summary>A delivered credential; disposing revokes the Broker lease.</summary>

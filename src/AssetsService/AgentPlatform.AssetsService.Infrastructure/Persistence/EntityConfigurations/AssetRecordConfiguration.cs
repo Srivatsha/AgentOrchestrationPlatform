@@ -38,6 +38,7 @@ public sealed class AssetRecordConfiguration : IEntityTypeConfiguration<AssetRec
         builder.Property(x => x.JsonValue);
         builder.Property(x => x.CredentialTargetType).HasMaxLength(100);
         builder.Property(x => x.CredentialScopeName).HasMaxLength(200);
+        builder.Property(x => x.CredentialKind).HasMaxLength(30);
 
         builder.Property(x => x.IsSecret).IsRequired();
 

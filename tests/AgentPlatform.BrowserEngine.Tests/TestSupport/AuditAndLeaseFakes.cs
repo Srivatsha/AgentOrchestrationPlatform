@@ -182,6 +182,9 @@ public sealed class FakeLeaser : ISecureValueLeaser
     /// <summary>Gets or sets whether a lease request fails.</summary>
     public bool Fail { get; set; }
 
+    /// <summary>Gets or sets whether a lease request fails because the Broker says the login is not in the vault (build-project-connections R3-B5).</summary>
+    public bool FailNotInVault { get; set; }
+
     /// <summary>How many leases were taken.</summary>
     public int Leased => Volatile.Read(ref _leased);
 
@@ -203,6 +206,11 @@ public sealed class FakeLeaser : ISecureValueLeaser
     /// <inheritdoc/>
     public Task<ISecureValueLease> LeaseAsync(Guid tenantId, Guid runId, string nodeId, Guid connectionId, CredentialAssetPointer asset, TimeSpan timeToLive, CancellationToken cancellationToken)
     {
+        if (FailNotInVault)
+        {
+            throw new SecureValueNotInVaultException();
+        }
+
         if (Fail)
         {
             throw new InvalidOperationException("injected lease failure");

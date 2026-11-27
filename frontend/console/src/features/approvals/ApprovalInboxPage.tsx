@@ -12,7 +12,9 @@
  * Updated 2026-11-08 (build-console-design-system): uses PageHeader, Toolbar and the shared Tabs (still `?view=`).
  * Updated 2026-11-08 (build-console-design-system review): Tabs are controlled so the URL matches the old behaviour: Pending clears all params, Resolved sets only ?view=resolved.
  * Updated 2026-11-08 (build-user-docs): the page header has a "?" link to this area's guide section (`/help/approvals`).
+ * Updated 2026-11-26 (build-project-connections A8): a "Project links" tab (`?view=links`) lists project link requests waiting for a second person; it is offered only to people who hold `connectors.publish`, and `?view=links` without it falls back to Waiting for me.
  */
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, PageHeader, Tabs, Toolbar } from '@/shared/ui';
 import { ApprovalTaskList } from './ApprovalTaskList';
@@ -22,10 +24,12 @@ import { useTeamApprovals } from './hooks/useTeamApprovals';
 import { useResolvedApprovals } from './hooks/useResolvedApprovals';
 import { useResolveApproval } from './hooks/useResolveApproval';
 import { useAuth } from '@/features/auth/AuthContext';
+import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
+import { ProjectLinksApprovalsTab } from './ProjectLinksApprovalsTab';
 import type { ApiError } from '@/shared/api/errors';
 
 /** The views the inbox offers. */
-type InboxView = 'pending' | 'team' | 'resolved';
+type InboxView = 'pending' | 'team' | 'resolved' | 'links';
 
 /**
  * Words a failed list load.
@@ -50,7 +54,9 @@ export function ApprovalInboxPage() {
   const { session } = useAuth();
   const [params, setParams] = useSearchParams();
   const viewParam = params.get('view');
-  const view: InboxView = viewParam === 'resolved' ? 'resolved' : viewParam === 'team' ? 'team' : 'pending';
+  const canSeeLinks = useHasPermission(PERMISSIONS.connectorsPublish);
+  const [linksRefresh, setLinksRefresh] = useState(0);
+  const view: InboxView = viewParam === 'resolved' ? 'resolved' : viewParam === 'team' ? 'team' : viewParam === 'links' && canSeeLinks ? 'links' : 'pending';
 
   // The Gateway scopes the pending list to the caller; the id is only the spec's call shape.
   const pending = useApprovalTasks(session && view === 'pending' ? session.userId : null);
@@ -58,7 +64,7 @@ export function ApprovalInboxPage() {
   const team = useTeamApprovals(Boolean(session) && view === 'team');
   const { resolve, outcomes } = useResolveApproval(pending.setTasks);
 
-  const active = view === 'pending' ? pending : view === 'team' ? team : resolved;
+  const active = view === 'pending' || view === 'links' ? pending : view === 'team' ? team : resolved;
 
   /** Switches view by rewriting `?view=`, replacing the history entry so Back leaves the inbox. */
   function selectView(next: InboxView) {
@@ -73,7 +79,7 @@ export function ApprovalInboxPage() {
         subtitle="Decisions waiting for a person, with the deadline for each. Open one to approve or reject it."
         actions={
           <Toolbar label="Inbox actions">
-            <Button onClick={active.refresh}>Refresh</Button>
+            <Button onClick={view === 'links' ? () => setLinksRefresh((n) => n + 1) : active.refresh}>Refresh</Button>
           </Toolbar>
         }
         tabs={
@@ -85,18 +91,20 @@ export function ApprovalInboxPage() {
               { id: 'pending', label: 'Waiting for me' },
               { id: 'team', label: 'Team' },
               { id: 'resolved', label: 'Decided' },
+              ...(canSeeLinks ? [{ id: 'links', label: 'Project links' }] : []),
             ]}
           />
         }
       />
 
-      {active.isLoading && <p className="text-ink-soft text-sm">Loading approvals…</p>}
-      {active.error && (
+      {view === 'links' && <ProjectLinksApprovalsTab refreshToken={linksRefresh} />}
+      {view !== 'links' && active.isLoading && <p className="text-ink-soft text-sm">Loading approvals…</p>}
+      {view !== 'links' && active.error && (
         <p className="text-danger text-sm" role="alert">
           {listErrorText(active.error)}
         </p>
       )}
-      {!active.error && (!active.isLoading || active.tasks.length > 0) && (
+      {view !== 'links' && !active.error && (!active.isLoading || active.tasks.length > 0) && (
         <div className="table-card">
           {view === 'pending' ? (
             <ApprovalTaskList tasks={pending.tasks} paging={pending.paging} outcomes={outcomes} onResolve={resolve} onDecided={pending.refresh} />

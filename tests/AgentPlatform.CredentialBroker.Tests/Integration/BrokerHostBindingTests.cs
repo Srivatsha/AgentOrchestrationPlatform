@@ -73,6 +73,18 @@ SELECT t.TenantId, t.ConnectionId, t.RevisionId, REPLICATE('a', 64), REPLICATE('
     /// <returns>The connection id.</returns>
     public static async Task<Guid> ActivateConnectionAsync(Guid testId)
     {
+        // build-project-connections D4: a run lease for a connection needs an approved link of the run's project; these runs are outside a project, so the connection gets the NULL-project link
+        // carrying its own Active pair (exactly what the carry-over migration would have made).
+        var connectionId = await ActivateConnectionWithoutLinkAsync(testId);
+        await LinkTestData.LinkActiveConnectionAsync(connectionId, null);
+        return connectionId;
+    }
+
+    /// <summary>Makes the connection of a seeded test point at its Active revision and creates NO link (the link tests then seed exactly the links they need).</summary>
+    /// <param name="testId">A seeded test whose revision is Active.</param>
+    /// <returns>The connection id.</returns>
+    public static async Task<Guid> ActivateConnectionWithoutLinkAsync(Guid testId)
+    {
         await using var connection = await BrokerTestData.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = @"UPDATE c SET ActiveRevisionId = t.RevisionId FROM connectors.Connections c JOIN connectors.ConnectionTests t ON t.ConnectionId = c.ConnectionId WHERE t.TestId = @I;

@@ -14,7 +14,8 @@ public abstract record DatabaseLoginPurpose
     /// <param name="RunId">The run.</param>
     /// <param name="NodeKey">The graph node.</param>
     /// <param name="ToolVersionId">The pinned tool version (its copied credential target and scope choose the lease, C19).</param>
-    public sealed record RunCall(Guid RunId, string NodeKey, Guid ToolVersionId) : DatabaseLoginPurpose;
+    /// <param name="OperationKey">build-project-connections D4: the pinned manifest operation key, sent with the lease so the Broker can check it against a Selected project link; null when none applies.</param>
+    public sealed record RunCall(Guid RunId, string NodeKey, Guid ToolVersionId, string? OperationKey = null) : DatabaseLoginPurpose;
 
     /// <summary>A test-connection job.</summary>
     /// <param name="TestId">The test.</param>

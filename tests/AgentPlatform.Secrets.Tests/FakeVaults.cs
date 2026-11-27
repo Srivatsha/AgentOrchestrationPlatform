@@ -134,6 +134,18 @@ public sealed class FakeHashiCorp : FakeVault
     /// <summary>Gets or sets the raw JSON of the lease response's "data" member (null keeps the default username and password; "" leaves the member out).</summary>
     public string? LeaseDataJson { get; set; }
 
+    /// <summary>Gets or sets the dynamic roles that exist (null: every role exists). A role not in the set answers creds with <see cref="UnknownRoleStatus"/> and roles with 404 (build-project-connections R3-B4).</summary>
+    public HashSet<string>? KnownRoles { get; set; }
+
+    /// <summary>Gets or sets the status a creds request for an unknown role gets: 400 with the errors array "unknown role" (what Vault's database engine answers) or 404.</summary>
+    public HttpStatusCode UnknownRoleStatus { get; set; } = HttpStatusCode.BadRequest;
+
+    /// <summary>Gets or sets a value indicating whether the metadata reports the current version destroyed.</summary>
+    public bool CurrentVersionDestroyed { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the metadata reports the current version deleted (a deletion_time in the past).</summary>
+    public bool CurrentVersionDeleted { get; set; }
+
     /// <summary>Gets the token the fake accepts right now.</summary>
     public string ValidToken => _validToken;
 
@@ -173,8 +185,14 @@ public sealed class FakeHashiCorp : FakeVault
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             }
 
-            var items = string.Join(",", versions.Select((_, i) => $"\"{i + 1}\":{{\"created_time\":\"2026-11-18T10:00:00Z\",\"deletion_time\":\"\",\"destroyed\":false}}"));
-            return Json($"{{\"data\":{{\"versions\":{{{items}}}}}}}");
+            var items = string.Join(",", versions.Select((_, i) =>
+            {
+                var current = i + 1 == versions.Count;
+                var deletion = current && CurrentVersionDeleted ? "2026-11-18T11:00:00Z" : string.Empty;
+                var destroyed = current && CurrentVersionDestroyed ? "true" : "false";
+                return $"\"{i + 1}\":{{\"created_time\":\"2026-11-18T10:00:00Z\",\"deletion_time\":\"{deletion}\",\"destroyed\":{destroyed}}}";
+            }));
+            return Json($"{{\"data\":{{\"current_version\":{versions.Count},\"versions\":{{{items}}}}}}}");
         }
 
         if (path.StartsWith("/v1/secret/data/agentplatform/", StringComparison.Ordinal))
@@ -195,8 +213,24 @@ public sealed class FakeHashiCorp : FakeVault
             return Json(body);
         }
 
+        if (path.StartsWith("/v1/database/roles/", StringComparison.Ordinal))
+        {
+            var role = path["/v1/database/roles/".Length..];
+            return KnownRoles is not null && !KnownRoles.Contains(role)
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : Json("{\"data\":{\"db_name\":\"erp\",\"creation_statements\":[\"CREATE LOGIN role-statement-never-read\"]}}");
+        }
+
         if (path.StartsWith("/v1/database/creds/", StringComparison.Ordinal))
         {
+            var requestedRole = path["/v1/database/creds/".Length..];
+            if (KnownRoles is not null && !KnownRoles.Contains(requestedRole))
+            {
+                return UnknownRoleStatus == HttpStatusCode.NotFound
+                    ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                    : Json("{\"errors\":[\"unknown role: " + requestedRole + "\"]}", UnknownRoleStatus);
+            }
+
             var data = LeaseDataJson switch
             {
                 null => ",\"data\":{\"username\":\"u\",\"password\":\"pw-never-read\"}",
@@ -224,6 +258,15 @@ public sealed class FakeAzure : FakeVault
 
     /// <summary>Gets the form body of the last workload identity token request.</summary>
     public string? LastTokenForm { get; private set; }
+
+    /// <summary>Gets or sets a value indicating whether the newest version is disabled.</summary>
+    public bool NewestDisabled { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the newest version is past its exp attribute.</summary>
+    public bool NewestExpired { get; set; }
+
+    /// <summary>Gets or sets the nextLink the first versions page carries (the page that is asked for with a page query parameter has none).</summary>
+    public string? NextLink { get; set; }
 
     /// <inheritdoc/>
     public override string PhysicalKey(string logicalName) => logicalName.Replace('/', '-');
@@ -266,8 +309,15 @@ public sealed class FakeAzure : FakeVault
 
         if (parts.Length == 3 && parts[2] == "versions")
         {
-            var items = string.Join(",", versions.Select((_, i) => $"{{\"id\":\"https://v.vault.azure.net/secrets/{parts[1]}/{VersionId(i + 1)}\",\"attributes\":{{\"enabled\":true,\"created\":{1700000000 + i}}}}}"));
-            return Json($"{{\"value\":[{items}]}}");
+            var items = string.Join(",", versions.Select((_, i) =>
+            {
+                var newest = i + 1 == versions.Count;
+                var enabled = !(newest && NewestDisabled) ? "true" : "false";
+                var exp = newest && NewestExpired ? ",\"exp\":1600000000" : string.Empty;
+                return $"{{\"id\":\"https://v.vault.azure.net/secrets/{parts[1]}/{VersionId(i + 1)}\",\"attributes\":{{\"enabled\":{enabled},\"created\":{1700000000 + i}{exp}}}}}";
+            }));
+            var link = NextLink is not null && Query(request, "page") is null ? $",\"nextLink\":\"{NextLink}\"" : string.Empty;
+            return Json($"{{\"value\":[{items}]{link}}}");
         }
 
         var wanted = versions.Count;
@@ -297,6 +347,16 @@ public sealed class FakeConjur : FakeVault
 
     /// <summary>Gets the form body of the last authentication request.</summary>
     public string? LastAuthBody { get; private set; }
+
+    /// <summary>Creates a variable that exists but holds no version yet.</summary>
+    /// <param name="logicalName">The logical name.</param>
+    public void CreateEmpty(string logicalName)
+    {
+        lock (this)
+        {
+            Store[PhysicalKey(logicalName)] = new List<string>();
+        }
+    }
 
     /// <inheritdoc/>
     public override string PhysicalKey(string logicalName) => "agentplatform/" + logicalName;

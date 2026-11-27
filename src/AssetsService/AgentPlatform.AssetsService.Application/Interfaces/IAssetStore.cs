@@ -59,6 +59,11 @@ public interface IAssetStore
     /// (TargetType, ScopeName) pair only, never a secret value.</summary>
     Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now, bool createOnly = false);
 
-    /// <summary>Deletes the row at the given scope, if any. Idempotent: deleting a nonexistent row is a benign no-op.</summary>
+    /// <summary>Inserts or updates a <c>Credential</c>-typed row with its kind (build-project-connections D5). <paramref name="credentialKind"/> null keeps the stored kind (none for a new row),
+    /// empty clears it, otherwise it is the validated kind. Inside the write's transaction, with UPDLOCK on the project link revisions, a change of pair, kind or type of an asset a live link
+    /// uses throws <c>CredentialAssetLinkedException</c> (D7, SE-P10).</summary>
+    Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, string? credentialKind, DateTimeOffset now, bool createOnly = false);
+
+    /// <summary>Deletes the row at the given scope, if any. Idempotent: deleting a nonexistent row is a benign no-op. A Credential asset a live project link uses throws <c>CredentialAssetLinkedException</c>.</summary>
     Task DeleteAsync(Guid? projectId, string name);
 }

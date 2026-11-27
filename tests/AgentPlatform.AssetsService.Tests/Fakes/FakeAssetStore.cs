@@ -84,6 +84,10 @@ public sealed class FakeAssetStore : IAssetStore
     }
 
     /// <summary>Counts the call and remembers the createOnly flag without storing anything.</summary>
+    public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, string? credentialKind, DateTimeOffset now, bool createOnly = false) =>
+        UpsertCredentialPointerAsync(projectId, name, targetType, scopeName, now, createOnly);
+
+    /// <inheritdoc />
     public Task UpsertCredentialPointerAsync(Guid? projectId, string name, string targetType, string scopeName, DateTimeOffset now, bool createOnly = false)
     {
         UpsertCallCount++;

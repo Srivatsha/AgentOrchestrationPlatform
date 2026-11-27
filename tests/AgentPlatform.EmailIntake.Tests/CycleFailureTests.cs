@@ -37,6 +37,46 @@ public sealed class CycleFailureTests
         Assert.Equal(IntakeStatuses.Running, (await harness.IntakeAsync()).Status);
     }
 
+    /// <summary>
+    /// build-project-connections D4: the Broker found no approved link for the intake's project: the cycle sends nothing, finishes PROJECT_NOT_LINKED and PAUSES the intake at once with that reason
+    /// (audited intake.paused); it does not wait for three failures, because retrying cannot help until a project admin links the connection.
+    /// </summary>
+    [Fact]
+    public async Task ProjectNotLinked_PausesTheIntakeAtOnce_NoConnect()
+    {
+        var harness = await IntakeHarness.SeedAsync();
+        var mailbox = new StubMailboxFactory(new StubMailbox());
+        harness.Credentials.RefuseWith = IntakeReasonCodes.ProjectNotLinked;
+
+        var (code, _) = await harness.RunAsync(cycle: harness.Cycle(mailboxes: mailbox));
+
+        Assert.Equal("PROJECT_NOT_LINKED", code);
+        Assert.Equal(0, mailbox.Connects);
+        Assert.Equal(IntakeStatuses.Paused, (await harness.IntakeAsync()).Status);
+        Assert.Equal("PROJECT_NOT_LINKED", await IntakeHarness.ScalarAsync<string>("SELECT PausedReason FROM intake.Intakes WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+        Assert.Contains(harness.Audit.Records, r => r.EventType == IntakeAuditEvents.Paused && r.ReasonCode == "PROJECT_NOT_LINKED");
+    }
+
+    /// <summary>
+    /// build-project-connections R3-B5: the Broker passed every policy check and the vault says the intake's login is not there yet: the cycle sends nothing, finishes LOGIN_NOT_IN_VAULT and PAUSES the
+    /// intake at once with that reason (audited intake.paused); retrying cannot help until the vault team stores the login.
+    /// </summary>
+    [Fact]
+    public async Task LoginNotInVault_PausesTheIntakeAtOnce_NoConnect()
+    {
+        var harness = await IntakeHarness.SeedAsync();
+        var mailbox = new StubMailboxFactory(new StubMailbox());
+        harness.Credentials.RefuseWith = IntakeReasonCodes.LoginNotInVault;
+
+        var (code, _) = await harness.RunAsync(cycle: harness.Cycle(mailboxes: mailbox));
+
+        Assert.Equal("LOGIN_NOT_IN_VAULT", code);
+        Assert.Equal(0, mailbox.Connects);
+        Assert.Equal(IntakeStatuses.Paused, (await harness.IntakeAsync()).Status);
+        Assert.Equal("LOGIN_NOT_IN_VAULT", await IntakeHarness.ScalarAsync<string>("SELECT PausedReason FROM intake.Intakes WHERE IntakeId = @I;", c => c.Parameters.Add("@I", SqlDbType.UniqueIdentifier).Value = harness.IntakeId));
+        Assert.Contains(harness.Audit.Records, r => r.EventType == IntakeAuditEvents.Paused && r.ReasonCode == "LOGIN_NOT_IN_VAULT");
+    }
+
     /// <summary>QA-M2: three failed cycles in a row pause the intake with the last code (audited intake.paused); after two it is still Running.</summary>
     [Fact]
     public async Task ThreeFailedCycles_PausesIntake()

@@ -33,6 +33,8 @@
  * Updated 2026-11-26 (build-browser-connection-wizard): the Credential form asks a Name and the Connection it is for (connections that have a login, by name);
  * choosing one sets the target type and scope from it, and a read-only line says "Uses the login of <connection>". Credential target type and scope name moved under
  * Advanced (collapsed), still editable; editing either clears the Connection choice. Editing a Credential asset preselects the connection whose login matches.
+ * Updated 2026-11-26 (build-project-connections A8): a Credential row has a View button (the Credential asset view: kind, "never shown", last changed, its vault status with "Check the vault now" and the connections it signs in to);
+ * the Credential form has a Kind select under Advanced (Not stated, Username and password, Microsoft 365 app, API credential); a 409 CREDENTIAL_ASSET_LINKED shows the server's sentence naming the connections.
  */
 import { useEffect, useState } from 'react';
 import { Pager } from '@/shared/ui/Pager';
@@ -50,8 +52,17 @@ import { TypeIcon } from '@/shared/ui/typeIcons/typeIcons';
 import { ApiError } from '@/shared/api/errors';
 import { useCanDo, useIsReadOnly } from '@/features/auth/permissionMatrix';
 import { assetRowKey, defaultValueFor, validateAssetForm } from './assetValidation';
+import { CredentialAssetView } from './CredentialAssetView';
 
 const TYPE_OPTIONS: AssetTypeName[] = ['Text', 'Integer', 'Bool', 'Json', 'Credential'];
+
+/** The kinds a Credential asset can state: the select's value (the server's name; empty means not stated) and its words. */
+const KIND_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '', label: 'Not stated' },
+  { value: 'UsernamePassword', label: 'Username and password' },
+  { value: 'Microsoft365App', label: 'Microsoft 365 app' },
+  { value: 'ApiCredential', label: 'API credential' },
+];
 
 /**
  * The Assets page: list, create, edit and delete typed config values.
@@ -86,6 +97,8 @@ export function AssetsPage({
   const [isSecret, setIsSecret] = useState(false);
   const [credentialTargetType, setCredentialTargetType] = useState('');
   const [credentialScopeName, setCredentialScopeName] = useState('');
+  const [credentialKind, setCredentialKind] = useState('');
+  const [viewing, setViewing] = useState<AssetSummary | null>(null);
   // The Credential form's Connection choice: the connections that have a login, the chosen one's id ('' for none) and whether Advanced is open.
   const [loginConnections, setLoginConnections] = useState<ConnectionSummary[] | null>(null);
   const [connectionId, setConnectionId] = useState('');
@@ -150,6 +163,7 @@ export function AssetsPage({
     setIsSecret(false);
     setCredentialTargetType('');
     setCredentialScopeName('');
+    setCredentialKind('');
     setFormError(null);
     setShowForm(true);
   }
@@ -170,6 +184,7 @@ export function AssetsPage({
     setValue(secret ? '' : a.assetTypeName === 'Bool' ? (a.valuePreview ?? 'true').toLowerCase() : (a.valuePreview ?? ''));
     setCredentialTargetType(a.credentialTargetType ?? '');
     setCredentialScopeName(a.credentialScopeName ?? '');
+    setCredentialKind(a.credentialKind ?? '');
     setFormError(null);
     setShowForm(true);
   }
@@ -209,7 +224,12 @@ export function AssetsPage({
     setSubmitting(true);
     try {
       if (assetType === 'Credential') {
-        await assetClient.upsertCredentialPointer(name.trim(), scope, credentialTargetType.trim(), credentialScopeName.trim(), createOnly);
+        // The kind is sent only when it differs from what the form opened with (a new asset starts as not stated), so an untouched select never changes a stored kind.
+        if (credentialKind !== (editing?.credentialKind ?? '')) {
+          await assetClient.upsertCredentialPointer(name.trim(), scope, credentialTargetType.trim(), credentialScopeName.trim(), createOnly, credentialKind);
+        } else {
+          await assetClient.upsertCredentialPointer(name.trim(), scope, credentialTargetType.trim(), credentialScopeName.trim(), createOnly);
+        }
       } else {
         if (assetType === 'Text' && (isSecret || editing !== null)) {
           // Editing a Text asset always sends an explicit isSecret (true or false), so unchecking really turns it off.
@@ -222,7 +242,9 @@ export function AssetsPage({
       closeForm();
       refresh();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
+      if (e instanceof ApiError && e.code === 'CREDENTIAL_ASSET_LINKED') {
+        setFormError(e.detail ?? e.message);
+      } else if (e instanceof ApiError && e.status === 409) {
         setFormError(`An asset named "${name.trim()}" already exists here. Use Edit on that row to change it.`);
       } else {
         setFormError(e instanceof ApiError ? e.message : 'Failed to save asset.');
@@ -250,7 +272,7 @@ export function AssetsPage({
       await assetClient.deleteAsset(target.name, target.projectId);
       refresh();
     } catch (e) {
-      setActionError(`Could not delete "${target.name}": ${e instanceof ApiError ? e.message : 'the request failed.'}`);
+      setActionError(`Could not delete "${target.name}": ${e instanceof ApiError ? (e.code === 'CREDENTIAL_ASSET_LINKED' ? (e.detail ?? e.message) : e.message) : 'the request failed.'}`);
     } finally {
       setDeleting(false);
       setDeleteTarget(null);
@@ -330,7 +352,12 @@ export function AssetsPage({
                         Secret value hidden
                       </span>
                     ) : a.assetTypeName === 'Credential' ? (
-                      <span className="italic text-ink-muted">{a.credentialTargetType}/{a.credentialScopeName} (never shown)</span>
+                      <span className="inline-flex items-center gap-2">
+                        <span className="italic text-ink-muted">{a.credentialTargetType}/{a.credentialScopeName} (never shown)</span>
+                        <Button size="sm" onClick={() => setViewing(a)} aria-label={`View ${a.name}`}>
+                          View
+                        </Button>
+                      </span>
                     ) : (
                       a.valuePreview === null || a.valuePreview === undefined ? '—' : a.assetTypeName === 'Json' ? <JsonInline text={a.valuePreview} /> : a.valuePreview
                     )}
@@ -361,6 +388,8 @@ export function AssetsPage({
           <Pager paging={paging} label="Assets pages" className="border-t border-line px-3" />
         </div>
       )}
+
+      {viewing && <CredentialAssetView asset={viewing} onClose={() => setViewing(null)} />}
 
       {deleteTarget && (
         <ConfirmDialog
@@ -476,6 +505,19 @@ export function AssetsPage({
                       />
                     </div>
                     <p className="text-xs text-ink-muted">Changing either one clears the Connection choice above.</p>
+                    <div>
+                      <label className="field-label" htmlFor="asset-cred-kind">
+                        Kind
+                      </label>
+                      <select id="asset-cred-kind" className="field-input" value={credentialKind} onChange={(e) => setCredentialKind(e.target.value)}>
+                        {KIND_OPTIONS.map((k) => (
+                          <option key={k.value} value={k.value}>
+                            {k.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-ink-muted">Connection pickers offer only logins of a kind that fits the connection. A Microsoft 365 mailbox accepts only a Microsoft 365 app.</p>
+                    </div>
                   </div>
                 </details>
                 <p className="text-xs text-ink-muted">

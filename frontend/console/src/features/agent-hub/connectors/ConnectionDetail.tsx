@@ -23,12 +23,18 @@
  * (`ensureSubmitted`, the same submit route as the header button, via `useBeforeRun`) and shows the one-line EarlySubmitNote.
  * Updated 2026-11-25 (build-destination-simplification): that Draft CAN be submitted early ("Submit for approval to test") so its login can be tested and
  * discovered; the approval is refused until tables are chosen, and the approval panel shows "Waiting for Discover" with Approve disabled.
+ * Updated 2026-11-26 (build-project-connections A8): a "Projects (N)" tab (for people who manage or publish connectors) lists the projects linked to this connection, the login each
+ * signs in with and the approval state; its links load here so the tab can show the count.
+ * Updated 2026-11-26 (build-project-connections revision 3, R3-A): ONE flat row of tabs like a project page. Relational, Browser and HTTP: Settings, Readable items, Tools, Projects (N), Approval,
+ * Test, History, Advanced; mailbox: Settings, Email intake, Projects, Approval, Test, History, Advanced. Settings holds the name and description (Save name) and "Where it connects"; Approval (only
+ * when the definition is owned) holds the approval panel; History is the version table as a plain tab; the old `?ctab=details` value opens Settings. The Details card gains "Used by" tools and projects
+ * and its "Version history" link opens the History tab. Visibility rules, handlers and confirmations are unchanged.
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useClients } from '@/shared/api/ClientProvider';
 import type { ConnectionDetail as ConnectionDetailModel, ConnectionRevisionRecord } from '@/shared/api/IConnectorFrameworkClient';
-import { Alert, Breadcrumbs, Button, CollapsibleSection, DetailPageLayout, DetailsCard, GuardedButton, ReadOnlyNote, Section, publishBlockedReason, saveBlockedReason, type BreadcrumbItem, type TabDef } from '@/shared/ui';
+import { Alert, Breadcrumbs, Button, DetailPageLayout, DetailsCard, GuardedButton, ReadOnlyNote, Section, publishBlockedReason, saveBlockedReason, type BreadcrumbItem, type TabDef } from '@/shared/ui';
 import { connectionChip, connectionStatus } from './connectionStatus';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { HubLoadNotice } from '../HubParts';
@@ -37,6 +43,7 @@ import { ConnectionAdvancedTab, ConnectionToolsTab, ReadableItemsTab, useDefinit
 import { CHOOSE_ITEM_MESSAGE, hasRealReadableItem } from './wizard/wizardModel';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
 import { EmailIntakeTab } from './intake/EmailIntakeTab';
+import { ProjectLinksTab, useConnectionLinks } from './links/ProjectLinksTab';
 import { MailboxDetailsSection } from './MailboxDetailsSection';
 import { RelationalDetailsSection } from './RelationalDetailsSection';
 import { MailboxTestPanel } from './wizard/MailboxPanels';
@@ -174,6 +181,10 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
     setParams(next);
   }
   const canContinue = owned && !readOnly && draft !== undefined;
+  /** The Projects tab is for people who manage or publish connectors (the server answers 404 to anyone else), once the connection has been approved (or archived). */
+  const showProjects = (access.canManage || access.canPublish) && (active !== undefined || connection.isArchived);
+  const links = useConnectionLinks(connection.connectionId, showProjects);
+  const projectsLabel = links.state.status === 'ready' ? `Projects (${links.state.data.length})` : 'Projects';
   const dirty = JSON.stringify(values) !== JSON.stringify(initial);
   const problems = validateRevision(values, fields);
   const renamed = name.trim() !== connection.name || description !== connection.description;
@@ -238,12 +249,15 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   const status = connectionStatus({ active: active?.revisionNumber ?? null, draft: draft?.revisionNumber ?? null, dirty, archived: connection.isArchived, canEdit: !readOnly, owned });
   const chip = connectionChip({ active: active?.revisionNumber ?? null, draft: draft?.revisionNumber ?? null, dirty: dirty && !readOnly, archived: connection.isArchived, owned });
 
+  const projectsTab: TabDef[] = showProjects ? [{ id: 'projects', label: projectsLabel }] : [];
+  const approvalTab: TabDef[] = owned ? [{ id: 'approval', label: 'Approval' }] : [];
+  const tail: TabDef[] = [...approvalTab, { id: 'test', label: 'Test' }, { id: 'history', label: 'History' }, { id: 'advanced', label: 'Advanced' }];
   const tabs: TabDef[] = mailbox
-    ? [{ id: 'details', label: 'Details' }, { id: 'intake', label: 'Email intake' }, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }]
-    : [{ id: 'details', label: 'Details' }, { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }];
-  /** The selected section lives in the URL (`?ctab=`) so a refresh or a shared link reopens it; an unknown value means the first. */
+    ? [{ id: 'settings', label: 'Settings' }, { id: 'intake', label: 'Email intake' }, ...projectsTab, ...tail]
+    : [{ id: 'settings', label: 'Settings' }, { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, ...projectsTab, ...tail];
+  /** The selected section lives in the URL (`?ctab=`) so a refresh or a shared link reopens it; the old `details` value and an unknown value mean Settings. */
   const raw = params.get('ctab');
-  const tab = tabs.some((t) => t.id === raw) ? (raw as string) : 'details';
+  const tab = tabs.some((t) => t.id === raw) ? (raw as string) : 'settings';
   /** Selects a section, replacing the history entry and keeping every other parameter. */
   function selectTab(id: string) {
     const next = new URLSearchParams(params);
@@ -315,25 +329,24 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
     </>
   );
 
+  const toolWords = connection.toolCount !== undefined ? `${connection.toolCount} ${connection.toolCount === 1 ? 'tool' : 'tools'}` : null;
+  const projectWords = links.state.status === 'ready' ? `${links.state.data.length} ${links.state.data.length === 1 ? 'project' : 'projects'}` : null;
+  /** The "Used by" line: tools, and projects once the links are known (only people who can see the Projects tab get a count). */
+  const usedBy = [toolWords, projectWords].filter(Boolean).join(' · ');
   const detailsCard = (
     <DetailsCard
       facts={[
-        { label: 'Connection ID', value: connection.connectionId, mono: true, note: 'never changes' },
-        ...(connectionType ? [{ label: 'Type', value: <ConnectionTypeLabel type={connectionType} /> }] : []),
         { label: 'Status', value: connection.isArchived ? 'Archived' : active ? `Active · v${active.revisionNumber}` : 'Not active yet' },
         ...(active?.activatedAt ? [{ label: 'Active since', value: formatWhen(active.activatedAt) }] : []),
+        ...(usedBy ? [{ label: 'Used by', value: usedBy }] : []),
+        ...(connectionType ? [{ label: 'Type', value: <ConnectionTypeLabel type={connectionType} /> }] : []),
+        { label: 'Connection ID', value: connection.connectionId, mono: true, note: 'never changes' },
         { label: 'Created', value: formatWhen(connection.createdAt) },
-        ...(connection.toolCount !== undefined ? [{ label: 'Used by', value: `${connection.toolCount} ${connection.toolCount === 1 ? 'tool' : 'tools'}` }] : []),
       ]}
       footer={
         <button
           type="button"
-          onClick={() => {
-            const section = document.getElementById('connection-version-history');
-            const details = section?.querySelector('details');
-            if (details) details.open = true;
-            section?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-          }}
+          onClick={() => selectTab('history')}
           className="cursor-pointer rounded-sm text-sm font-semibold text-accent-text hover:underline"
         >
           {`Version history (${revisions.length})`}
@@ -357,7 +370,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
       infoLine={infoText}
       infoTestId="connection-info-line"
       aboveBody={
-        needsItem && tab === 'details' ? (
+        needsItem && tab === 'settings' ? (
           <Alert tone="warning" title={CHOOSE_ITEM_MESSAGE}>
             It cannot be approved until a table or view is chosen. Testing from the Test tab submits it early as 'still setting up' so the login can be used; choose tables in Discover, then submit again.
             <span className="ml-2">
@@ -366,7 +379,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
               </Button>
             </span>
           </Alert>
-        ) : tab === 'details' && !relational && !mailbox && showProblems && problems.length > 0 ? (
+        ) : tab === 'settings' && !relational && !mailbox && showProblems && problems.length > 0 ? (
           <Alert tone="warning" title="Fix these first">
             <ul className="list-disc pl-5">
               {problems.map((p) => (
@@ -383,6 +396,14 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
             {tab === 'items' && <ReadableItemsTab connection={connection} onDiscover={relational && canContinue ? openWizard : undefined} />}
             {tab === 'tools' && <ConnectionToolsTab connection={connection} />}
             {tab === 'intake' && <EmailIntakeTab connection={connection} isActive={active !== undefined} />}
+            {tab === 'projects' && (
+              <ProjectLinksTab
+                connection={{ id: connection.connectionId, name: connection.name, typeKey: connection.typeKey ?? '' }}
+                canLink={active !== undefined && !connection.isArchived}
+                links={links.state}
+                reload={links.reload}
+              />
+            )}
             {tab === 'test' && !connection.isArchived && mailbox && (
               <section aria-label="Test connection" className="flex flex-col gap-3">
                 <h3 className="section-title">Test connection</h3>
@@ -415,9 +436,9 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
             )}
             {tab === 'test' && connection.isArchived && <ReadOnlyNote>An archived connection cannot be tested.</ReadOnlyNote>}
             {tab === 'advanced' && <ConnectionAdvancedTab connection={connection} />}
-            {tab === 'details' && (
+            {tab === 'approval' && owned && <ApprovalPanel connectionId={connection.connectionId} onChanged={() => onChanged('Approval updated.')} />}
+            {tab === 'settings' && (
               <>
-                {owned && <ApprovalPanel connectionId={connection.connectionId} onChanged={() => onChanged('Approval updated.')} />}
                 {!readOnly && (
                   <Section title="Name and description" description="What people see in lists and when they pick this connection.">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -461,8 +482,11 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
                     )}
                   </Section>
                 </section>
-
-                <CollapsibleSection id="connection-version-history" title="Version history" label="Revisions" summary={`${revisions.length} ${revisions.length === 1 ? 'version' : 'versions'}`}>
+              </>
+            )}
+            {tab === 'history' && (
+              <section id="connection-version-history" aria-label="Revisions" className="flex flex-col gap-3">
+                <h3 className="section-title">{`Version history (${revisions.length} ${revisions.length === 1 ? 'version' : 'versions'})`}</h3>
                   <div className="overflow-x-auto rounded-md border border-line bg-surface">
                     <table className="data-table">
                       <caption className="sr-only">Versions of this connection</caption>
@@ -495,8 +519,7 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
                       </tbody>
                     </table>
                   </div>
-                </CollapsibleSection>
-              </>
+              </section>
             )}
           </div>
     </DetailPageLayout>

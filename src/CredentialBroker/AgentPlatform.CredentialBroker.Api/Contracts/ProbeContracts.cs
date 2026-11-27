@@ -26,6 +26,8 @@ public sealed record ProbeRequestContract(Guid? ConnectionTestId = null, Guid? R
 /// <param name="Secret">The credential: named string fields, delivered once and never stored.</param>
 /// <param name="ApprovedServer">WB-F01(b): the normalised host the Broker's binding decision approved (the revision's own destination), for every probe kind.</param>
 /// <param name="ApprovedPort">WB-F01(b): the port the Broker's binding decision approved, for every probe kind.</param>
+/// <param name="LinkId">build-project-connections SE-P12: the project link whose login an intake cycle lease issued (then <paramref name="TargetType"/> and <paramref name="ScopeName"/> are the link's frozen pair); null otherwise.</param>
+/// <param name="LinkRevisionId">The Approved link revision the issued pair came from; null otherwise.</param>
 public sealed record ProbeLeaseContract(
     Guid LeaseId,
     Guid? ConnectionTestId,
@@ -36,7 +38,9 @@ public sealed record ProbeLeaseContract(
     DateTimeOffset ExpiresAt,
     IReadOnlyDictionary<string, string> Secret,
     string? ApprovedServer = null,
-    int? ApprovedPort = null)
+    int? ApprovedPort = null,
+    Guid? LinkId = null,
+    Guid? LinkRevisionId = null)
 {
     /// <summary>Prints the lease id and the field count only; the record's default would print the secret dictionary.</summary>
     /// <param name="builder">The builder the generated ToString supplies.</param>

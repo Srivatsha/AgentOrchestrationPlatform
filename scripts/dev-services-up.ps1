@@ -422,7 +422,9 @@ Write-Step "Starting the Agent Runner Worker (executes dispatched runs; no HTTP 
 # The Runner generates its service-token key pair into $keyDir on first start (Development only, git-ignored) and the Platform API
 # reads only the public half from there. The Runner is started FIRST so the pair exists before the API needs it. ServedEnvironment defaults to Dev, matching the Gateway's Gateway:Environment - both must agree or
 # a run is queued for an environment the worker will not serve.
-$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --CredentialBrokerBaseAddress=http://localhost:$CredentialBrokerPort --ServiceAuth:DevKeyDirectory='$keyDir'"
+# build-project-connections revision 3: the Runner shows the vault entry name in the plain "login is not in the vault yet" message, in the same form the Broker's backend reads (DynamicRole with -Vault).
+$runnerLoginEnv = if ($Vault) { "`$env:CredentialLogins__VaultEntryForm = 'DynamicRole'; " } else { "" }
+$runnerWindow = Start-ServiceWindow -Title "Agent Runner Worker" -Command "cd '$repoRoot'; $telemetryEnv${runnerLoginEnv}`$env:DOTNET_ENVIRONMENT = 'Development'; `$env:ASPNETCORE_ENVIRONMENT = 'Development'; dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker/AgentPlatform.AgentRunner.Worker.csproj --no-build -- --PlatformApi:BaseAddress=http://localhost:$ApiPort --CredentialBrokerBaseAddress=http://localhost:$CredentialBrokerPort --ServiceAuth:DevKeyDirectory='$keyDir'"
 
 Write-Step "Waiting for the Runner to provide its service public key ($publicKeyPath)"
 # The Runner (Development only) writes private.pem and then public.pem on first start; the Platform API refuses to start
@@ -446,11 +448,10 @@ $publicKeyEnv = if ($Vault) { "" } else { "`$env:ServiceAuth__PublicKeyPath = '$
 Write-Step "Starting the Platform API (http://localhost:$ApiPort): Gateway + Registry + Approvals routes, trigger scheduler, SLA escalations"
 # The configuration-key override, not --urls: the Platform API's appsettings.json sets the Kestrel endpoint, and --urls
 # has no effect against that.
-# build-browser-connection-wizard A5: a login added in the Console is written (write only) to the SAME git-ignored dev-logins file the Credential Broker reads, so the next test or run
-# uses it without restarting the Broker. Development only (the host refuses CredentialLogins:Store=Development anywhere else); not with -Vault, where production vault writers are a follow-up
-# and the Console says "your platform team stores the login". The values are in this window's environment only, never on a command line.
-$apiLoginEnv = if ($Vault) { "" } else { "`$env:CredentialLogins__Store = 'Development'; `$env:CredentialLogins__Development__File = '$devLoginsFile'; " }
-# SE-L04: the Platform API gets the WRITER's own key (CredentialLogins__Development__File), never Secrets__Development__CredentialsFile, which would let its platform secret provider read the file. Only the Broker gets that one.
+# build-project-connections revision 3 (owner, 2026-11-26): logins come only from the vault. The Platform API no longer writes a login (CredentialLogins:Store is obsolete and is not set here); a person adds a
+# Development login with scripts\dev-add-vault-login.ps1, which writes the SAME git-ignored dev-logins file the Credential Broker reads. The Platform API only needs the form of the entry name it shows people
+# (CredentialLogins__VaultEntryForm), which must match the Broker's backend: DynamicRole with -Vault (HashiCorp database roles), Static otherwise (the Development file store).
+$apiLoginEnv = if ($Vault) { "`$env:CredentialLogins__VaultEntryForm = 'DynamicRole'; " } else { "" }
 $apiWindow = Start-ServiceWindow -Title "Platform API :$ApiPort" -Command "cd '$repoRoot'; $telemetryEnv`$env:ASPNETCORE_ENVIRONMENT = 'Development'; ${publicKeyEnv}${apiLoginEnv}dotnet run --project src/PlatformApi/AgentPlatform.PlatformApi/AgentPlatform.PlatformApi.csproj --no-build -- --Kestrel:Endpoints:Http:Url=http://localhost:$ApiPort"
 
 Write-Step "Starting the Console (Studio UI) dev server"

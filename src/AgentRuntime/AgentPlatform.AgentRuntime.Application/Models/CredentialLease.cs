@@ -26,6 +26,8 @@ using AgentPlatform.AgentRuntime.Domain.ValueObjects;
 /// </param>
 /// <param name="ApprovedServer">WB-F01(b): the normalised host the Broker's host decision approved (relational leases); null when none was reported.</param>
 /// <param name="ApprovedPort">WB-F01(b): the port the Broker approved; null when none was reported.</param>
+/// <param name="LinkId">build-project-connections SE-P12: the project link whose login was issued (then <paramref name="Scope"/> is the link's frozen pair, not the requested one); null when no link decided the lease.</param>
+/// <param name="LinkRevisionId">The Approved link revision the issued pair came from; null when no link decided the lease.</param>
 public sealed record CredentialLease(
     Guid LeaseId,
     RunId RunId,
@@ -34,4 +36,6 @@ public sealed record CredentialLease(
     DateTimeOffset ExpiresAt,
     LeasedSecret? Secret = null,
     string? ApprovedServer = null,
-    int? ApprovedPort = null);
+    int? ApprovedPort = null,
+    Guid? LinkId = null,
+    Guid? LinkRevisionId = null);

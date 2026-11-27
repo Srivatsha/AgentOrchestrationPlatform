@@ -69,4 +69,23 @@ public enum CredentialDenyReason
 
     /// <summary>build-email-intake EI-R06: the tenant reached its per-hour cap of email intake CYCLE leases (separate from the probe cap, so intakes and wizard tests cannot starve each other).</summary>
     IntakeCapExceeded,
+
+    /// <summary>build-project-connections D4: the run's project (or "outside a project") has no live link with an Approved revision to the connection the lease names.</summary>
+    ProjectNotLinked,
+
+    /// <summary>build-project-connections D4: the link grants only picked operations and the lease request's operation key is missing or not among them.</summary>
+    OperationNotAllowed,
+
+    /// <summary>
+    /// build-project-connections D4, D9: the link's login cannot be issued: no login on a connection that has one, a login of another target type, a frozen pair whose provenance no longer holds (SE-P01),
+    /// or a pair the connection replaced (SE-P07).
+    /// </summary>
+    LinkLoginInvalid,
+
+    /// <summary>
+    /// build-project-connections R3-B5, SE-R05: every policy check passed (run, link, provenance, scope, hosts, quota) and the secret backend answered "not found" for the login's entry (a static secret missing, or a
+    /// dynamic role nobody created). Decided ONLY from the backend's not-found result, after all policy checks, so a caller that fails policy never learns whether an entry exists. Any other backend failure is the
+    /// generic issuance failure (503).
+    /// </summary>
+    LoginNotInVault,
 }

@@ -21,6 +21,8 @@ namespace AgentPlatform.AssetsService.Application.Models;
 /// <param name="UpdatedAt">When this asset was last written.</param>
 /// <param name="IsSecret">True for a secret Text asset (build-asset-secrets). Its value is write-only: <see cref="ValuePreview"/> is always null.</param>
 /// <param name="ValueWithheld">True exactly when the value is deliberately not returned (a secret asset), so the Console can show "Secret value hidden".</param>
+/// <param name="CredentialKind">Populated only for Credential: UsernamePassword, Microsoft365App, ApiCredential, or null when not stated (build-project-connections D5).</param>
+/// <param name="AssetId">The asset's id (build-project-connections revision cycle 1: the Console opens a Credential asset's usage view by id). Ids carry no value and the rows are already tenant and project filtered.</param>
 public sealed record AssetSummary(
     string Name,
     Guid? ProjectId,
@@ -30,4 +32,6 @@ public sealed record AssetSummary(
     string? CredentialScopeName,
     DateTimeOffset UpdatedAt,
     bool IsSecret = false,
-    bool ValueWithheld = false);
+    bool ValueWithheld = false,
+    string? CredentialKind = null,
+    Guid AssetId = default);
