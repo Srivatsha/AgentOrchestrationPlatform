@@ -16,10 +16,20 @@ A Run tool step costs no model calls and gives the same result for the same inpu
 
 1. In Workflow Studio, add **Run tool** from the palette (under **Actions**).
 2. Under **Config**, choose the **Tool**, then a **Tool version**. Only **Published** versions can be chosen. There is no "latest": the step always runs the exact version you pinned.
-3. Under **Input**, fill in the tool's inputs. The fields come from the tool's input schema. A required input has a star. Each field has **Insert binding**, so a value can come from the workflow input, an earlier step or an asset. A value that is a single binding keeps its type (a number stays a number).
+3. Under **Input**, fill in the tool's inputs. The fields come from the tool's input schema. A required input has a star. For a tool made from a database **query**, each input is shown as **@name** with its type in words (**whole number**, **number**, **text**, **true or false**, **date**, **date and time**, **ID**) and **required**. Each field has **Insert binding**, so a value can come from the workflow input, an earlier step or an asset. A value that is a single binding keeps its type (a number stays a number).
 4. Optionally set **Max records** (1 to 1,000). It can only lower the cap the tool and its connection already have, never raise it.
 
 The fields write one `name = value` line each into **Arguments as lines**. You can edit the lines directly, for example for an input the form cannot draw (an object or a list). At most 50 lines.
+
+## Inputs from bindings, and text that looks like a number
+
+An input of a query tool usually comes from a binding, for example `vendorId = {{item.VendorId}}` inside a **For Each** over rows read earlier, or `{{input.invoiceId}}`. The value is passed to the database as a typed parameter, never pasted into the query text. Values that arrive from files and e-mails are text, so the step accepts text for a **whole number**, **number** or **true or false** input when it is exactly that:
+
+- whole number: digits only with an optional leading minus, up to 18 digits (`1042`, `-7`);
+- number: digits with an optional decimal point and fraction (`12.5`), no thousands separator, no exponent;
+- true or false: `true` or `false` in any case.
+
+Anything else (spaces, `1,042`, `1e3`, `+5`, `0x10`, `yes`, `1` for true) fails the step with *Input vendorId must be a whole number.* and is not retried; the message names the input and the type, never the value. When you type a literal that does not fit, the field shows a warning straight away; a binding is never warned about, because its value is only known when the run happens.
 
 ## What the tool fixes
 
@@ -34,7 +44,7 @@ When the tool has a newer Published version, the editor says so and offers **Swi
 The step's output holds:
 
 - `summary`: `rowCount`, and for a large result the `columns`. A **Documents** tool also puts its `document` facts here (see [Read a PDF document](/help/read-a-document)).
-- `sample`: the records. All of them for a small result, the first 50 for a large one.
+- `sample`: the records. All of them for a small result, the first 50 for a large one. For a query tool the editor shows **sample (the declared columns)** under **Output**, read from the version the tool is pinned to (when it cannot be read it just says **sample**).
 - `artifactRef`: the id of the stored full result when it was too large to return inline, otherwise empty.
 - `truncated`: true when the tool had more records than the cap allowed (at most 1,000 per call).
 

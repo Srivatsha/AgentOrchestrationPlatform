@@ -181,7 +181,7 @@ describe('Link a project: step 2 (data it can read)', () => {
 
   it('needs a tick for "only what I pick" and sends the ticked keys, with the later-addition note', async () => {
     const { links } = await toStep2();
-    expect(screen.getByTestId('later-note')).toHaveTextContent('not given to this project automatically');
+    expect(screen.getByTestId('later-note')).toHaveTextContent('not given to this project until its link is changed');
     fireEvent.click(screen.getByLabelText('Only what I pick'));
     expect(screen.getByRole('button', { name: 'Submit for approval' })).toBeDisabled();
     const table = screen.getByRole('table', { name: 'Items this project may use' });

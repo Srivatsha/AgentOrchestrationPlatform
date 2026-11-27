@@ -17,10 +17,15 @@
  * Updated 2026-11-25 (starter agents 2): Approve explains itself. The server sends `approval` (canApprove, reason, eligibleApprovers) computed for the caller; when Approve is disabled the panel shows that reason beside it
  * and "Who can approve: <names>" below, or only the reason when nobody can. Approve is shown to any caller of a Pending submission (a user without publish sees why it is unavailable).
  * Updated 2026-11-25 (SE-D03): a Parameters change that mentions `outboundHosts` says that setting has no effect (it is deprecated and ignored).
+ * Updated 2026-11-27 (build-project-connections-b, B4): a relational submission shows "Data changes" (a plain list of added, changed and removed tables, views and queries with the SQL, inputs,
+ * output columns, reads-from and whether it was test-run) instead of the method and path table; the whole definition stays collapsed below. When the server says approval is blocked
+ * (the login can change data, or was never checked) the panel shows its sentence and Approve is disabled; there is no tick box. A 409 WRITABLE_LOGIN_NOT_ALLOWED and a 400 OPERATION_KEY_REUSED are worded.
  */
 import { contributorLabels } from './wizardModel';
 import { useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
+import { ApiError } from '@/shared/api/errors';
+import { DataChangesList } from '../data/DataChangesList';
 import type { OperationDiff, SubmissionView } from '@/shared/api/IConnectionWizardClient';
 import { loginReplacedText } from './loginMessages';
 import { Alert, Button, JsonView } from '@/shared/ui';
@@ -33,6 +38,12 @@ import { useConnectorAccess } from '../useConnectorAccess';
 /** The plain sentence for a maker-checker refusal of the one approval. */
 export const MAKER_CHECKER_APPROVAL_MESSAGE =
   'You cannot approve this connection because you submitted it or helped author it. Another person with publish rights must approve it.';
+
+/** The sentence for an approval refused because the login can change data or was never checked (also the server's own text). */
+export const WRITABLE_LOGIN_MESSAGE = "This connection's login can change data. Ask your DBA for a read-only login, then check the login again.";
+
+/** The sentence for an approval refused because a name was reused for different content. */
+export const KEY_REUSED_MESSAGE = 'A query or table in this submission uses a name that was used before for something different. The submitter must give it a new name and submit again.';
 
 /** The mark and word for each kind of operation change, so a change is never colour alone. */
 const CHANGE_LABEL: Record<string, string> = { added: '+ added', removed: '- removed', changed: '~ changed', unchanged: 'unchanged' };
@@ -173,7 +184,9 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
   const isPending = view.submission.status === 'Pending';
   const awaiting = isPending && view.awaitingDiscovery === true;
   const guidance = view.approval;
-  const approvable = guidance ? guidance.canApprove : view.readyForApproval !== false && !awaiting;
+  const blocked = isPending && view.queryApprovalBlocked === true;
+  const approvable = (guidance ? guidance.canApprove : view.readyForApproval !== false && !awaiting) && !blocked;
+  const relationalView = view.definition.operations.some((o) => o.kind !== undefined && o.kind !== null);
 
   /** Runs the approve or withdraw call. */
   async function run(kind: 'approve' | 'withdraw') {
@@ -192,7 +205,11 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
       reload();
       onChanged?.();
     } catch (e) {
-      setFailure(describeFrameworkFailure(e, kind === 'approve' ? 'approve this connection' : 'withdraw this submission', MAKER_CHECKER_APPROVAL_MESSAGE));
+      if (e instanceof ApiError && e.code === 'WRITABLE_LOGIN_NOT_ALLOWED') {
+        setFailure({ kind: 'conflict', message: WRITABLE_LOGIN_MESSAGE, reload: true, problems: [] });
+      } else if (e instanceof ApiError && (e.code === 'OPERATION_KEY_REUSED' || e.errors.some((x) => x.code === 'OPERATION_KEY_REUSED'))) {
+        setFailure({ kind: 'validation', message: KEY_REUSED_MESSAGE, reload: false, problems: [] });
+      } else setFailure(describeFrameworkFailure(e, kind === 'approve' ? 'approve this connection' : 'withdraw this submission', MAKER_CHECKER_APPROVAL_MESSAGE));
     } finally {
       setBusy(false);
     }
@@ -219,11 +236,21 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
         </Alert>
       )}
 
+      {blocked && (
+        <div data-testid="query-approval-blocked">
+          <Alert tone="warning" title="Approval is not possible yet">
+            {view.queryApprovalBlockedMessage ?? WRITABLE_LOGIN_MESSAGE}
+          </Alert>
+        </div>
+      )}
+      {relationalView && <DataChangesList operations={view.definition.operations} />}
+
       <div className="flex flex-col gap-1" data-testid="definition-diff">
         <h4 className="text-sm font-semibold text-ink">
           {view.definition.kind === 'new' ? 'Generated definition (new)' : view.definition.kind === 'none' ? 'Generated definition (not changed)' : 'Generated definition (changes)'}
         </h4>
         <p className="text-xs text-ink-muted">{`Sign-in type: ${view.definition.authBefore ? `${view.definition.authBefore} to ` : ''}${view.definition.authAfter ?? 'none'}`}</p>
+        {!relationalView && (
         <div className="overflow-x-auto rounded-md border border-line">
           <table className="data-table">
             <caption className="sr-only">Operations of the generated definition</caption>
@@ -242,6 +269,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
             </tbody>
           </table>
         </div>
+        )}
         <details>
           <summary className="cursor-pointer text-xs text-ink-soft">Show the whole generated definition</summary>
           <JsonView value={view.definition.manifestJson} label="Generated definition" testId="approval-manifest" maxHeightClass="max-h-64" />

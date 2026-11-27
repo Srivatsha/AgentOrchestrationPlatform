@@ -7,6 +7,7 @@
  * The requester cannot decide their own request: the buttons are off and the panel says "You cannot approve your own request.".
  * Rejecting asks for confirmation. A refusal (already decided, changed since, not allowed) shows the server's plain sentence.
  * Nothing here holds a user name, password or vault path: a login is its asset name, scope and kind.
+ * Updated 2026-11-27 (build-project-connections-b, B4; SE-B19): each picked item shows its kind, description and, for a query, what it reads, so the approver knows what a granted key reads.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
@@ -27,6 +28,27 @@ function Row({ label, children, testId }: { label: string; children: ReactNode; 
       <dt className="text-sm text-ink-soft">{label}</dt>
       <dd className="text-sm text-ink">{children}</dd>
     </div>
+  );
+}
+
+/**
+ * The picked items of a selected data scope, with what each is and reads.
+ * @param props The data scope.
+ * @returns Nothing for "everything"; for a selection, one line per item: name, kind label, description and the tables it reads (all text).
+ */
+function ScopeDetails({ scope }: { scope: LinkRevisionView['dataScope'] }) {
+  if (scope.mode !== 'selected' || scope.operations.length === 0) return null;
+  return (
+    <ul className="mt-1 flex flex-col gap-1 text-xs text-ink-soft" data-testid="scope-details">
+      {scope.operations.map((o) => (
+        <li key={o.key} data-testid={`scope-item-${o.key}`}>
+          <span className="font-medium text-ink">{o.displayName}</span>
+          {o.kindLabel && <span className="ml-1">{`(${o.kindLabel})`}</span>}
+          {o.description && <span className="block">{o.description}</span>}
+          {o.readsFrom && o.readsFrom.length > 0 && <span className="block font-mono">{`Reads: ${o.readsFrom.join(', ')}`}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -134,8 +156,14 @@ export function LinkApprovalDialog({ revisionId, onClose, onDecided }: { revisio
               </Row>
               <Row label="What runs may do" testId="row-scope">
                 {approvalScopeWords(view.dataScope)}
+                <ScopeDetails scope={view.dataScope} />
               </Row>
-              {view.previousDataScope && <Row label="Was allowed">{approvalScopeWords(view.previousDataScope)}</Row>}
+              {view.previousDataScope && (
+                <Row label="Was allowed">
+                  {approvalScopeWords(view.previousDataScope)}
+                  <ScopeDetails scope={view.previousDataScope} />
+                </Row>
+              )}
             </dl>
 
             <div>

@@ -85,6 +85,18 @@ export interface LinkOperation {
   key: string;
   displayName: string;
   kind: string;
+  /** Table, View, Indexed view, Materialized view or Query (build-project-connections-b); absent from an older server. */
+  kindLabel?: string | null;
+  /** The approval view's data scope rows carry a description and, for a query, what it reads. */
+  description?: string | null;
+  readsFrom?: string[] | null;
+}
+
+/** An item that is in the connection's Draft only: shown disabled in step 2. */
+export interface LinkWaitingOperation {
+  key: string;
+  displayName: string;
+  kindLabel: string;
 }
 
 /** The Link screen's choices for one (connection, project). */
@@ -92,6 +104,8 @@ export interface LinkChoices {
   logins: LinkChoiceLogin[];
   /** The connection's operations; empty for Browser and Mailbox connections (step 2 is skipped). */
   operations: LinkOperation[];
+  /** Items waiting for the connection's approval (build-project-connections-b); they cannot be picked yet. */
+  waitingOperations?: LinkWaitingOperation[];
   needsLogin: boolean;
   canAddLogin: boolean;
   /** A fixed code (LOGIN_TYPE_NOT_SUPPORTED) when canAddLogin is false, else null. Answered from permissions and the connection type only. */

@@ -30,6 +30,8 @@ import { HttpArtifactClient, HttpConnectionsClient, HttpConnectorDefinitionsClie
 import type { IArtifactClient, IConnectionsClient, IConnectorDefinitionsClient } from './IConnectorFrameworkClient';
 import { HttpConnectionWizardClient, HttpCredentialScopesClient } from './HttpConnectionWizardClients';
 import type { IConnectionWizardClient, ICredentialScopesClient } from './IConnectionWizardClient';
+import { HttpConnectionDataClient } from './HttpConnectionDataClient';
+import type { IConnectionDataClient } from './IConnectionDataClient';
 import { HttpCredentialLoginsClient } from './HttpCredentialLoginsClient';
 import type { ICredentialLoginsClient } from './ICredentialLoginsClient';
 import { HttpProjectLinksClient } from './HttpProjectLinksClient';
@@ -96,6 +98,8 @@ export interface Clients {
   artifactClient: IArtifactClient;
   /** The connection wizard: type cards, one-transaction save, tests, import by URL, the one approval, draft tools (build-connection-wizard). */
   connectionWizardClient: IConnectionWizardClient;
+  /** A relational connection's Data tab: items, query check, save, add tables and the query test (build-project-connections-b). */
+  connectionDataClient: IConnectionDataClient;
   /** The credential scope picker (build-connection-wizard; the allowed-hosts screen and routes are gone). */
   credentialScopesClient: ICredentialScopesClient;
   /** Logins by name: the saved logins, Add a login and Replace login (build-browser-connection-wizard). */
@@ -160,6 +164,7 @@ function defaultClients(): Clients {
     connectionsClient: new HttpConnectionsClient(),
     artifactClient: new HttpArtifactClient(),
     connectionWizardClient: new HttpConnectionWizardClient(),
+    connectionDataClient: new HttpConnectionDataClient(),
     credentialScopesClient: new HttpCredentialScopesClient(),
     credentialLoginsClient: new HttpCredentialLoginsClient(),
     projectLinksClient: new HttpProjectLinksClient(),

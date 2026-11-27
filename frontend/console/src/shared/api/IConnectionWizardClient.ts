@@ -114,7 +114,7 @@ export interface RelationalDetails {
 }
 
 /** The write-right warning codes of a finished relational Test. */
-export type RelationalWarningCode = 'LOGIN_CAN_WRITE' | 'LOGIN_CAN_ALTER' | 'LOGIN_CAN_EXECUTE' | 'LOGIN_IS_SYSADMIN' | 'LOGIN_CAN_REACH_OTHER_DATABASES';
+export type RelationalWarningCode = 'LOGIN_CAN_WRITE' | 'LOGIN_CAN_ALTER' | 'LOGIN_CAN_EXECUTE' | 'LOGIN_IS_SYSADMIN' | 'LOGIN_CAN_REACH_OTHER_DATABASES' | 'LOGIN_RIGHTS_UNKNOWN';
 
 /** One table or view a Discover job proposes. */
 export interface RelationalProposedItem {
@@ -125,6 +125,8 @@ export interface RelationalProposedItem {
   object: string;
   columnCount: number;
   description: string;
+  /** table, view, indexedView or materializedView when the server sends it (build-project-connections-b); absent from an older server. */
+  objectKind?: string | null;
 }
 
 /** A relational Test or Discover job as the wizard reads it (RelationalJobView). */
@@ -180,6 +182,25 @@ export interface OperationDiff {
   method: string;
   path: string;
   change: 'added' | 'removed' | 'changed' | 'unchanged' | string;
+  /** Relational rows only (build-project-connections-b): what the item is and, for a query, everything the approver reads. All absent or null for HTTP rows. */
+  kind?: string | null;
+  objectKind?: string | null;
+  schemaObject?: string | null;
+  /** The plain label of the kind (Table, View, Indexed view, Materialized view, Query). */
+  kindLabel?: string | null;
+  displayName?: string | null;
+  description?: string | null;
+  /** The query text, only for callers who hold connectors.manage or connectors.publish. */
+  sql?: string | null;
+  readsFrom?: string[] | null;
+  parameters?: { name: string; type: string; required: boolean; sensitive?: boolean }[] | null;
+  columns?: { name: string; type: string; sensitive?: boolean }[] | null;
+  /** When this exact query was last test-run successfully, or null for never. */
+  testedAt?: string | null;
+  /** A table that gains columns under its key: which, and how many project links picked it. */
+  columnsAdded?: { columns: string[]; linkCount: number } | null;
+  /** A removed row: the tools pinned to a version that still holds the key. */
+  pinnedTools?: { name: string; version: number }[] | null;
 }
 
 /** The generated definition as the approver sees it. */
@@ -255,6 +276,17 @@ export interface SubmissionView {
   revisionSha256: string;
   /** The token the approval sends as If-Match. */
   revisionRowVersion: string;
+  /** build-project-connections-b: the latest check of what the login can change, or null when never checked. */
+  writeRights?: { checked: boolean; loginCanWrite: boolean; checkedAt: string | null } | null;
+  /** True when approving is refused because the login can change data or was never checked. */
+  queryApprovalBlocked?: boolean;
+  /** WRITABLE_LOGIN_NOT_ALLOWED or null. */
+  queryApprovalBlockedCode?: string | null;
+  /** The plain sentence for a blocked approval. */
+  queryApprovalBlockedMessage?: string | null;
+  queriesAdded?: number;
+  queriesRemoved?: number;
+  itemsAdded?: number;
 }
 
 /** One draft tool made from a connection operation. */
