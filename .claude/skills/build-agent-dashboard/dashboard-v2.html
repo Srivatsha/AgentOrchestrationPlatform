@@ -138,13 +138,13 @@
 
 <script type="application/json" id="dashboard-data">{
   "meta": {
-    "snapshotAt": "2026-11-27T06:00:45.494Z",
+    "snapshotAt": "2026-11-27T07:13:43.399Z",
     "rosterLastUpdated": "2026-11-26T20:09:16.561Z",
     "sources": [
       ".claude/build-status.md",
       ".claude/agent-roster.json",
       ".claude/skills/master-build-orchestrator/SKILL.md",
-      "all 103 chunk .claude/skills/build-*/SKILL.md files"
+      "all 104 chunk .claude/skills/build-*/SKILL.md files"
     ]
   },
   "agentTypes": [
@@ -5692,22 +5692,33 @@
     {
       "id": "build-project-connections",
       "tier": "10",
-      "description": "Tracked in the ledger without its own SKILL.md - see the notes below.",
-      "dependsOn": "See ledger notes",
-      "blocks": "See ledger notes",
+      "description": "Queue step 11, part A (owner, 2026-11-26; mockup approved). Projects are linked explicitly to tenant connections. Each link picks that project's Credential asset (project or shared) and the data it may read (everything, or only picked operations). Creating a link, changing its login and changing its data are each approved by a second person. At run time the running project plus the connection selects the link, its Credential asset and then the vault values, so one published agent signs in with each project's own login. A project without an approved link, or a call to an operation the link does not allow, fails the step with a plain error. Part B (the Data tab, views and the query editor) is a separate chunk.",
+      "dependsOn": "",
+      "blocks": "",
       "precondition": null,
       "preStart": "Approved (2026-11-26, Backend Architect (project connections), part a; brief .claude/skills/build-project-connections/SKILL.md on feat/project-connections; Security Engineer design review SE-P01..P17 closed in the brief)",
-      "postCompletion": "Approved (2026-11-27, Backend Architect (project connections), part a after owner-requested revision 3: connection page flat tabs, logins only from the vault with a Broker presence check; head 321b0d5f; migrations 0069-0071 on OwnerTest only; NOT MERGED; part b not started)",
+      "postCompletion": "Approved (merged 2026-11-27, f2cbe111; part a after owner-requested revision 3; migrations 0069-0071; part b Pre-Start Approved by Backend Architect (project connections b), conditional on owner decisions 1, 2 and 8, branch feat/project-connections-b at C:/wt/pconnb, not built)",
       "revisionCycles": 3,
-      "notes": "**Part a Post-Completion: Approved after revision cycle 2 (2026-11-26), Backend Architect (project connections). Branch feat/project-connections (C:/wt/pconn), head 8f25314d, NOT MERGED; migrations 0069_Connectors_ProjectConnectionLinks and 0070_Connectors_CarryOverProjectConnectionLinks applied to OwnerTest only (renumber at merge if master moves past 0068).** Security Engineer (project connections): design review Needs Revision (SE-P01..P07 blocking, SE-P16/P17 on re-review), all folded into brief D9 before code; acceptance Approved with non-blocking SE-A01..A06; revision 1 closed SE-A01..A05 (SE-A06 residual R-P5); revision 2 closed SE-A07 (usage route least privilege, introduced in revision 1) and SE-A08; Approved. QA Engineer (project connections): Approved, non-blocking QA-P01..P05 closed in revision 1, QA-P06 (replay test with link refusal) open as follow-up. Architect also fixed in revision 1: Change data preselection, asset view by assetId, Console in status docs. Builders ran focused suites only; coordinator must run full suites at merge, full AgentRunner mandatory. Console full vitest: 249/250 files, one worker crash (exit 3221226505, low memory) in ModelsPage.test.tsx which passes alone 12/12. Owner decisions open: Test this link; carried-over links (0070 creates links and login assets on Dev at merge); workflows outside a project; username not shown; connection approvers see every project's links. Owner 2026-11-26: mockup approved (https://claude.ai/artifact/JHDyUsTXa2a3TdrwSv8jVT). Part a: screens 1-6 and 9. Branch feat/project-connections (C:/wt/pconn), from master 2a1546aa.",
+      "notes": "**MERGED to master f2cbe111 2026-11-27 (owner approval).** **Part a Post-Completion: Approved after revision cycle 2 (2026-11-26), Backend Architect (project connections). Branch feat/project-connections (C:/wt/pconn), head 8f25314d, NOT MERGED; migrations 0069_Connectors_ProjectConnectionLinks and 0070_Connectors_CarryOverProjectConnectionLinks applied to OwnerTest only (renumber at merge if master moves past 0068).** Security Engineer (project connections): design review Needs Revision (SE-P01..P07 blocking, SE-P16/P17 on re-review), all folded into brief D9 before code; acceptance Approved with non-blocking SE-A01..A06; revision 1 closed SE-A01..A05 (SE-A06 residual R-P5); revision 2 closed SE-A07 (usage route least privilege, introduced in revision 1) and SE-A08; Approved. QA Engineer (project connections): Approved, non-blocking QA-P01..P05 closed in revision 1, QA-P06 (replay test with link refusal) open as follow-up. Architect also fixed in revision 1: Change data preselection, asset view by assetId, Console in status docs. Builders ran focused suites only; coordinator must run full suites at merge, full AgentRunner mandatory. Console full vitest: 249/250 files, one worker crash (exit 3221226505, low memory) in ModelsPage.test.tsx which passes alone 12/12. Owner decisions open: Test this link; carried-over links (0070 creates links and login assets on Dev at merge); workflows outside a project; username not shown; connection approvers see every project's links. Owner 2026-11-26: mockup approved (https://claude.ai/artifact/JHDyUsTXa2a3TdrwSv8jVT). Part a: screens 1-6 and 9. Branch feat/project-connections (C:/wt/pconn), from master 2a1546aa.",
       "assignedAgent": null,
-      "deliverables": [
-        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
-      ],
+      "deliverables": [],
       "definitionOfDone": [
-        "Not available - this chunk has no SKILL.md of its own; see its ledger notes."
+        "**Backend tests:** link create, change (login, data, both), approve, reject, withdraw and remove, each with its audit row, and the Denied rows; maker-checker refused in code and in SQL; only project admins (and tenant Admins for \"outside a project\") request; the 404 rule on the project side and for a foreign connection, project or asset; one live link and one open change; the kind rule (including Microsoft 365 never offered a password login); Selected operations validated and a later operation not granted; `CREDENTIAL_ASSET_LINKED`; replace of a linked login needs `connectors.publish`; project login add (asset in the project, scope derived, `ProjectId` recorded, never a value in a response, log or audit row).",
+        "**Run-time tests (the core):** one published agent version run in two projects signs in with each project's own login (the Broker issues each link's pair; a fake secret backend records the pair asked for); a third project with no link fails the step with `PROJECT_NOT_LINKED` and the plain message, no lease requested, not retried, not shown to the model; a `Selected` link refuses an unlisted operation in the Runner and in the Broker (a direct lease request with the key missing or unlisted); a carried-over link issues exactly today's pair; a removed link refuses the next call; a pending change does not affect runs until approved; an ungrouped workflow uses the NULL-project link; an intake cycle uses its project's link and pauses `PROJECT_NOT_LINKED` without one; connection tests and relational and mailbox jobs still use the connection's own login.",
+        "**Real implementations, not only fakes:** the real SQL link store, the real Broker link reader, the real Runner gate reader, the `RunSnapshot` project read and the migration `0070` script are each exercised by an integration test on OwnerTest.",
+        "**Console tests:** the Projects tab (rows, statuses, actions), Link a project (both login choices, the add-login field clearing, the kind line, step 2 both modes and skipped), the approval panel (own request disabled, also-reaches lines), the Approvals Project links tab gated by `connectors.publish`, the Project › Connections tab, the Credential asset view (no username, usage list, replace warning naming connections). `npm run build` and vitest pass.",
+        "**Suites the builders run:** the ones they touch (DataModel or migration tests, AgentCatalog, CredentialHosts, CredentialBroker, WebApiGateway, AssetsService, EmailIntake, the AgentRunner classes for the gate and tool dispatch, Console vitest and build). The coordinator runs the full suites at merge; **the full AgentRunner suite is mandatory** (this touches the Broker, the Runner's tool dispatch and promotion-era data).",
+        "**Docs** as A7 and A9; file headers and method doc comments with Steps on every touched file."
       ],
-      "doNot": []
+      "doNot": [
+        "Do not build part B (the Data tab, views, indexed or materialized views, the query editor), production vault writers, tenant-editable instruction layers, \"Test this link\", or a promotion readiness check for links.",
+        "Do not change `CredentialHostRules.Decide` itself; the reader that feeds it changes only as D9 (SE-P02, SE-P05) says. Do not change the declaration check, the connection approval rule or the Broker's lease rules beyond D4 and D9.",
+        "Do not let a client choose the tenant, the user, the project of a run, the pair a link delivers or the scope name of a login.",
+        "Do not store, return, log or audit a username, password, vault path, secret name or key id; do not read a vault value back in the Platform API (no username on the asset view).",
+        "Do not require republishing any agent, tool or workflow; do not change orchestration code without versioning it and reporting first.",
+        "Do not write a second membership check; use `IProjectAccessPolicy`.",
+        "Do not add a third-party library or UI library; NLog only; no `Console.WriteLine` or `AddConsole()`."
+      ]
     },
     {
       "id": "build-notifications",

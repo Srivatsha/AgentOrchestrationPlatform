@@ -1,6 +1,6 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-26",
+  "updated": "2026-11-27",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
@@ -758,6 +758,24 @@
         "5. SQL Server: Sign-in offers saved logins; replacing a login used by an approved connection needs publish rights and shows \"Login replaced ... by ...\".",
         "6. Projects > Assets > New asset > Credential: only Name and Connection are asked.",
         "7. With low memory (under 512 MB free) a browser step fails with BROWSER_LOW_MEMORY instead of the agent guessing."
+      ]
+    },
+    {
+      "id": "project-connections",
+      "area": "Connections",
+      "status": "master",
+      "since": "2026-11-27",
+      "title": "Project links to connections, logins only from the vault, connection page tabs",
+      "where": "Main folder (master); restart services with scriptsdev-services-up.ps1 (applies 0069-0071; 0070 carries over current usage as links) and open the Console",
+      "as": "A project admin, plus a second user with connectors.publish to approve",
+      "steps": [
+        "1. Configure > Connections > a SQL Server connection: one tab row (Settings, Readable items, Tools, Projects, Approval, Test, History, Advanced); Projects shows carried-over links.",
+        "2. Projects tab > + Link a project > New login: name, kind, this project. No username or password box; copy the vault entry name; the login shows Not in the vault yet.",
+        "3. Finish the link (data: only what I pick), submit, approve as the second user.",
+        "4. Run a workflow in that project that uses the connection: the step fails with \"The login ... is not in the vault yet\", not retried.",
+        "5. scriptsdev-add-vault-login.ps1 -EntryName \"<copied name>\" -File scripts.logsdev-logins.json, then Check the vault now: In the vault; run again: it signs in.",
+        "6. Call an operation the link does not allow: \"does not allow\"; run in a project with no link: \"This project cannot use ...\".",
+        "7. No Replace password anywhere; the Credential asset view lists where the login is used."
       ]
     }
   ]
