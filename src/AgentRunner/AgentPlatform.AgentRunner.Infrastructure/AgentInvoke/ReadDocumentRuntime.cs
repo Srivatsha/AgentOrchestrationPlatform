@@ -3,7 +3,7 @@
 // runs inside the node activity (the tool.run step and the agent tool path both reach it through PinnedToolBinding), never in orchestration code, and
 // has no credential, no URL and no file path: the only thing it reads is an artifact of the current run, through IArtifactContentReader.
 //
-// SCOPING (the same rule as ReadArtifactTool and ArtifactRefResolver): the artifact must be in the run's tenant (taken from the validated run context,
+// SCOPING (the same rule as ReadArtifactTool and ArtifactRefResolver; since build-tabular-file-reading it lives in RunArtifactScope, shared with the file.read_table step, and is unchanged): the artifact must be in the run's tenant (taken from the validated run context,
 // never from the arguments), belong to the run's own project (read from the run's own records) and to THIS run, be Committed and not expired. Every other
 // case - foreign tenant, other run, other project, expired, Pending, deleted, random id, or an unreadable object - returns the IDENTICAL DOCUMENT_NOT_FOUND
 // result, so a guessed or foreign id learns nothing.
@@ -99,12 +99,11 @@ public sealed class ReadDocumentRuntime
     public const string InvalidArgumentsCode = "invalid_arguments";
 
     private readonly IArtifactContentReader _reader;
-    private readonly IRunAttributionReader _attribution;
+    private readonly RunArtifactScope _scope;
     private readonly IPdfTextExtractor _extractor;
     private readonly IResultArtifactSink _sink;
     private readonly DocumentReadingOptions _options;
     private readonly ILogger<ReadDocumentRuntime> _logger;
-    private readonly AgentPlatform.EmailIntake.Application.IIntakeArtifactReadPolicy? _intakeAccess;
 
     /// <summary>Creates the runtime.</summary>
     /// <param name="reader">Reads and decrypts artifacts (the only source of document bytes).</param>
@@ -117,9 +116,8 @@ public sealed class ReadDocumentRuntime
         IArtifactContentReader reader, IRunAttributionReader attribution, IPdfTextExtractor extractor, IResultArtifactSink sink,
         IOptions<DocumentReadingOptions> options, ILogger<ReadDocumentRuntime> logger, AgentPlatform.EmailIntake.Application.IIntakeArtifactReadPolicy? intakeAccess = null)
     {
-        _intakeAccess = intakeAccess;
         _reader = reader;
-        _attribution = attribution;
+        _scope = new RunArtifactScope(reader, attribution, intakeAccess);
         _extractor = extractor;
         _sink = sink;
         _options = options.Value;
@@ -151,31 +149,8 @@ public sealed class ReadDocumentRuntime
             return new ReadDocumentOutcome(null, InvalidArgumentsCode, "Provide artifactId (a GUID), and optionally maxPages (1 or more) and includeTables (true or false).", ReadDocumentFailureKind.Refused);
         }
 
-        ArtifactMetadata? metadata;
-        try
-        {
-            metadata = await _reader.FindReadableAsync(call.TenantId, artifactId, cancellationToken).ConfigureAwait(false);
-            var attribution = await _attribution.GetAsync(call.TenantId, call.RunId, cancellationToken).ConfigureAwait(false);
-            // build-email-intake Q1: an email attachment (owned by an intake message) is readable by the run started for that message or holding its grant.
-            // EI-R10: the run's own artifact is matched only when no intake message owns it (never through the Guid.Empty RunId of an intake artifact).
-            var reachable = metadata is not null && ((metadata.IntakeMessageId is null && metadata.RunId == call.RunId)
-                || (metadata.IntakeMessageId is { } messageId && _intakeAccess is not null && await _intakeAccess.MayReadAsync(call.TenantId, call.RunId, messageId, cancellationToken).ConfigureAwait(false)));
-            if (metadata is null || metadata.TenantId != call.TenantId || !reachable || metadata.ProjectId != attribution.ProjectId)
-            {
-                metadata = null;
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // An unknown run for this tenant: the same answer as every other not-found case.
-            metadata = null;
-        }
-
-        if (metadata is not null && metadata.ContentType is ArtifactContentTypes.Zip or ArtifactContentTypes.Png or ArtifactContentTypes.Jpeg)
-        {
-            // A browser trace (credential-bearing, Admin download only) or a screenshot is never a document: the same answer as a missing one, and its bytes are never read (octet-stream stays readable).
-            metadata = null;
-        }
+        // The scoping rule lives in RunArtifactScope, shared with file.read_table (build-tabular-file-reading TF-C01); a store or database failure propagates exactly as before.
+        var metadata = (await _scope.ResolveAsync(call.TenantId, call.RunId, artifactId, cancellationToken).ConfigureAwait(false)).Metadata;
 
         if (metadata is null)
         {

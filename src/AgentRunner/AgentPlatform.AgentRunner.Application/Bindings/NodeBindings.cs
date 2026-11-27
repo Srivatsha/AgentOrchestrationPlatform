@@ -16,6 +16,7 @@
 //   * data.transform : Mapping            (a JSON mapping evaluated by MappingEvaluator; the node receives the resolved copy under MappingResolved)
 //   * tool.run: Arguments                 (ToolId, ToolVersionId and MaxRecords are pinned config and NOT bindable; special: the lines are
 //                                          evaluated to ONE JSON object by TryBuildToolArguments, so the executor gets typed arguments)
+//   * file.read_table: ArtifactId          (the file to read; every other property is pinned configuration and NOT bindable)
 //   * decision : Field                     (special: see ResolveForNode)
 //   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
 // A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
@@ -37,6 +38,9 @@ public static class NodeBindings
 
     /// <summary>The run-tool node's type id (must match the Studio's registry and the executor).</summary>
     public const string ToolRunNodeType = "tool.run";
+
+    /// <summary>The read-table node's type id (build-tabular-file-reading; must match the Studio's registry and the executor).</summary>
+    public const string ReadTableNodeType = "file.read_table";
 
     /// <summary>The deterministic JSON-mapping node's type id (agent contracts, ADR 0002; must match the Studio's registry and the executor).</summary>
     public const string DataTransformNodeType = "data.transform";
@@ -70,6 +74,8 @@ public static class NodeBindings
         // tool.run: only Arguments (one "name = value" per line, evaluated to a JSON object by TryBuildToolArguments).
         // ToolId, ToolVersionId and MaxRecords are pinned configuration and are deliberately NOT bindable.
         [ToolRunNodeType] = new[] { "Arguments" },
+        // file.read_table (build-tabular-file-reading): only ArtifactId (the file). Every other property is authored configuration and is NOT bindable.
+        [ReadTableNodeType] = new[] { "ArtifactId" },
         ["decision"] = new[] { "Field" },
         [TransformNodeType] = new[] { "Fields" }
     };

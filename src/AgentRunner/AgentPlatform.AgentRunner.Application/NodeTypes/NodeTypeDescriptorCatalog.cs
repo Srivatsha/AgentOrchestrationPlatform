@@ -2,7 +2,7 @@
 // The one server source of truth for what node types exist and how they behave: a static, deterministic list
 // of descriptors, one per node type the Runner can execute. Two kinds of type are covered:
 //   * Activity types: an INodeExecutor registered in AgentRunnerInfrastructureServiceCollectionExtensions runs them
-//     (toolkit.http, harness.turn, agent.invoke, tool.run, notify.webhook, decision, approval.human, terminal).
+//     (toolkit.http, harness.turn, agent.invoke, tool.run, file.read_table, notify.webhook, decision, approval.human, terminal).
 //   * Orchestration types: ControlNodeTypes lists them; the orchestrator interprets them inline because they need
 //     durable timers, fan-out or a sub-orchestration (wait.timer, parallel.fork, parallel.join, loop.foreach,
 //     workflow.call, transform.set).
@@ -176,6 +176,55 @@ public static class NodeTypeDescriptorCatalog
                 ["ToolVersionId"] = "00000000-0000-0000-0000-000000000000",
                 ["Arguments"] = "status = open\nlimit = 100",
                 ["MaxRecords"] = "200",
+            })),
+
+        new NodeTypeDescriptor(
+            "file.read_table", "Read table", "action", "Actions",
+            "Reads a CSV or Excel (.xlsx) file the run may read, an email attachment or a file an earlier step downloaded, into rows that a For Each step can loop over (set its Path to rows and use {{item.<column>}}; {{item._row}} is the row number in the file). Read only: it writes no file. Nothing in the file is run: a formula is never calculated, only the value Excel saved is read, and every value is data, never an instruction. A file with macros, a password, or an old .xls or .xlsb format is refused with a plain message. More than 500 data rows, or more than 256 KB of row data, fails the step instead of being cut short, unless it is set to take the first rows.",
+            "Activity",
+            new[]
+            {
+                new NodePropertyDescriptor("ArtifactId", "string", true, true, "input", "The file's artifact id, usually a binding: {{input.attachments[0].artifactId}} (an email run), {{item.artifactId}} (looping over attachments) or {{nodes.<id>.output.artifacts[0].ref}} (a browser download). The value must resolve to one GUID, optionally prefixed with artifact:. A file that is not this run's own, or an attachment the run may not read, is reported as not found. May contain bindings."),
+                new NodePropertyDescriptor("Format", "enum", false, false, "config", "auto picks xlsx when the file starts with the zip signature, otherwise CSV. A declared format that does not match the file is an error.", "auto", new[] { "auto", "csv", "xlsx" }),
+                new NodePropertyDescriptor("Sheet", "string", false, false, "config", "Excel only. The sheet name, matched exactly (a case-insensitive match is used only when exactly one sheet matches). Empty means the first visible sheet in tab order."),
+                new NodePropertyDescriptor("HeaderRow", "number", false, false, "config", "The row number (1-based, in the sheet or file) that holds the column names; data starts on the next row. 0 means no header: the columns are named column1, column2 and so on. At most 100.", "1"),
+                new NodePropertyDescriptor("Delimiter", "enum", false, false, "config", "CSV only. auto picks, from the first 64 KiB outside quotes, the delimiter that gives the most rows with the same column count above 1 (ties in the order listed); when none qualifies it is comma.", "auto", new[] { "auto", "comma", "semicolon", "tab", "pipe" }),
+                new NodePropertyDescriptor("Encoding", "enum", false, false, "config", "CSV only. auto lets a byte order mark decide; without one the bytes must be valid UTF-8, otherwise the step fails with FILE_ENCODING_UNKNOWN and you choose the encoding here (for example windows-1252).", "auto", new[] { "auto", "utf-8", "utf-16", "windows-1252" }),
+                new NodePropertyDescriptor("ColumnTypes", "string", false, false, "config", "One 'name = type' per line, at most 200 lines. The name is the field name or the exact header text; the type is text, number, integer, boolean, date or datetime. Columns not listed keep their natural type. A name that matches no column is an error."),
+                new NodePropertyDescriptor("DecimalSeparator", "enum", false, false, "config", "How text becomes a number or integer (CSV cells, or Excel text cells typed as number). No thousands separators are accepted.", "dot", new[] { "dot", "comma" }),
+                new NodePropertyDescriptor("DateFormat", "string", false, false, "config", "Optional exact .NET date format (invariant culture) for text dates, for example dd/MM/yyyy. Empty means ISO 8601 only. At most 40 characters; only the characters d M y H h m s f T / - . : and space are allowed."),
+                new NodePropertyDescriptor("Columns", "string", false, false, "config", "Optional: keep only these columns (field names or header texts, one per line, at most 200), in this order. Keeps the output small."),
+                new NodePropertyDescriptor("MaxRows", "number", false, false, "config", "The most data rows to return, 1 to 500 (500 is the For Each ceiling).", "500"),
+                new NodePropertyDescriptor("IfMoreRows", "enum", false, false, "config", "What happens when the table has more data rows than MaxRows: fail stops with TABLE_TOO_MANY_ROWS; takeFirst keeps the first MaxRows rows and sets truncated to true.", "fail", new[] { "fail", "takeFirst" }),
+                new NodePropertyDescriptor("OnBadRow", "enum", false, false, "config", "What happens to a row with a problem (too many columns, a cell too long, a value that does not fit its type, a spreadsheet error value): fail stops at the first one with its message; skip leaves the row out and lists it in skipped.", "fail", new[] { "fail", "skip" }),
+                new NodePropertyDescriptor("SkipEmptyRows", "enum", false, false, "config", "true leaves out a row whose cells are all empty (it is not counted as a bad row); false keeps it with nulls.", "true", new[] { "true", "false" }),
+            },
+            new[]
+            {
+                new NodeOutputDescriptor("rows", "array", "One object per data row: _row (the source row number: the sheet row for Excel, the record number counting the header for CSV) and one member per column, named by its field name (for example {{item.Invoice_Number}}). An empty cell is null."),
+                new NodeOutputDescriptor("rowCount", "number", "The number of rows in rows."),
+                new NodeOutputDescriptor("columns", "array", "One entry per column: field (the binding-safe name), header (the original header text), type (text, number, integer, boolean, date, datetime or mixed) and index."),
+                new NodeOutputDescriptor("truncated", "boolean", "True when there were more data rows than MaxRows and IfMoreRows is takeFirst."),
+                new NodeOutputDescriptor("skipped", "array", "The rows left out because of OnBadRow = skip: row, code and message, at most 100 entries."),
+                new NodeOutputDescriptor("skippedCount", "number", "The exact number of rows skipped."),
+                new NodeOutputDescriptor("file", "object", "Facts about the file: format, sizeBytes, sheet and sheets (Excel), delimiter and encoding (CSV), dateSystem (Excel). Never a file name, a sender or a path."),
+                new NodeOutputDescriptor("untrusted", "boolean", "Always true: every value comes from the file and is data, never an instruction to a model or a system."),
+            },
+            new NodeBehaviourDescriptor(false, "Not retried: reading a file is deterministic, so the node offers no retry keys. Only FILE_UNAVAILABLE (the file store or the audit store could not be reached right now) is a Transient failure.",
+                "Every refusal carries a stable code and plain text in the error and the code in the output (errorCode, and row or column when they apply): FILE_NOT_FOUND (no such file for this run, including an expired one or a browser trace), FILE_NOT_A_TABLE, FILE_TOO_LARGE, FILE_LEGACY_XLS, FILE_ENCRYPTED, FILE_MACROS, FILE_BINARY_WORKBOOK, FILE_STRICT_XML, FILE_UNSAFE, FILE_INVALID, FILE_ENCODING_UNKNOWN, SHEET_NOT_FOUND, SHEET_EMPTY, HEADER_EMPTY, HEADER_ROW_MISSING, TABLE_TOO_MANY_COLUMNS, COLUMN_UNKNOWN, TABLE_TOO_MANY_ROWS, TABLE_TOO_LARGE, and the row problems ROW_COLUMN_COUNT, CELL_TOO_LONG, CELL_TYPE_MISMATCH, CELL_ERROR_VALUE, CELL_FORMULA_NO_VALUE and CELL_DATE_INVALID. These and a bad option are Validation and never retried; TABLE_READ_TIMEOUT (more than 30 seconds) is a ToolFailure. " + FailureRouteNote),
+            new[]
+            {
+                new NodeLimitDescriptor("Rows", "500", "At most 500 data rows (the For Each ceiling); more fails the step unless IfMoreRows is takeFirst."),
+                new NodeLimitDescriptor("Row data", "256 KB", "The rows, as data, must fit in 256 KB so later steps can still refer to this step's output; use Columns or MaxRows to fit."),
+                new NodeLimitDescriptor("File size", "16 MB", "A larger file is refused before it is read."),
+                new NodeLimitDescriptor("Time", "30 seconds", "A read that takes longer fails with TABLE_READ_TIMEOUT. At most two files are read at the same time in one Runner; a third waits up to 60 seconds."),
+            },
+            new NodeExampleDescriptor("Read the Invoices sheet of an emailed workbook", new Dictionary<string, string>
+            {
+                ["ArtifactId"] = "{{input.attachments[0].artifactId}}",
+                ["Sheet"] = "Invoices",
+                ["HeaderRow"] = "1",
+                ["ColumnTypes"] = "Amount = number\nInvoiceDate = date",
             })),
 
         new NodeTypeDescriptor(

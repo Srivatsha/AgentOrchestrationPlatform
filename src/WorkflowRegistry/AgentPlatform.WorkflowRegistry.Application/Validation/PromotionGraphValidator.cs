@@ -46,6 +46,8 @@ public static class PromotionGraphValidator
         // Url is required only for the HttpApi request operation; see CheckToolkitNodes.
         ["toolkit.http"] = Array.Empty<string>(),
         [CredentialScopeDeriver.ToolRunNodeType] = new[] { "ToolId", "ToolVersionId" },
+        // build-tabular-file-reading: Read table needs the file to read (Studio's readTableNodeType mirrors this).
+        ["file.read_table"] = new[] { "ArtifactId" },
         ["transform.set"] = new[] { "Fields" },
         // Agent contracts (ADR 0002): a deterministic JSON mapping (see AgentContractRules for what is checked beyond presence).
         ["data.transform"] = new[] { "Mapping" },
