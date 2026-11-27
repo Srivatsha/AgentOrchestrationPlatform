@@ -175,13 +175,15 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         }
 
         var operations = await _store.ListOperationsAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false);
+        var waiting = await _store.ListWaitingOperationsAsync(tenantId, connectionId, cancellationToken).ConfigureAwait(false);
         var (canAdd, reason) = AddLoginAbility(connection);
         return new LinkChoicesView(
             logins.OrderByDescending(l => l.IsConnectionLogin).ThenBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList(),
-            operations.Select(o => new LinkChoiceOperationView(o.Key, o.DisplayName, o.Kind)).ToList(),
+            operations.Select(o => new LinkChoiceOperationView(o.Key, o.DisplayName, o.Kind, o.Label)).ToList(),
             connection.PairTargetType is not null, canAdd, reason, connection.Name, connection.TypeKey,
             connection.PairTargetType is null ? null : CredentialKindRule.OfferedLabel(connection.PairTargetType, connection.MailboxProtocol), connection.Destination,
-            connection.PairTargetType is null ? null : CredentialKindRule.OfferedKind(connection.PairTargetType, connection.MailboxProtocol));
+            connection.PairTargetType is null ? null : CredentialKindRule.OfferedKind(connection.PairTargetType, connection.MailboxProtocol),
+            waiting.Select(o => new LinkWaitingOperationView(o.Key, o.DisplayName, o.Label)).ToList());
     }
 
     /// <inheritdoc/>
@@ -790,7 +792,7 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     {
         var byKey = offered.ToDictionary(o => o.Key, StringComparer.Ordinal);
         var listed = mode == ProjectLinkRules.DataScopeSelected
-            ? keys.Select(k => byKey.TryGetValue(k, out var o) ? new LinkChoiceOperationView(o.Key, o.DisplayName, o.Kind) : new LinkChoiceOperationView(k, k, "Operation")).ToList()
+            ? keys.Select(k => byKey.TryGetValue(k, out var o) ? new LinkChoiceOperationView(o.Key, o.DisplayName, o.Kind, o.Label) : new LinkChoiceOperationView(k, k, "Operation", "Operation")).ToList()
             : new List<LinkChoiceOperationView>();
         return new LinkDataScopeView(mode == ProjectLinkRules.DataScopeSelected ? "selected" : "all", listed, offered.Count);
     }

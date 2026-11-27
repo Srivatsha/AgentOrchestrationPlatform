@@ -44,7 +44,7 @@ public static class LinkOperationReader
                 }
 
                 var display = operation.TryGetProperty("displayName", out var name) && name.ValueKind == JsonValueKind.String && name.GetString() is { Length: > 0 } shown ? shown : text;
-                list.Add(new ConnectionOperation(text, display, KindOf(operation)));
+                list.Add(new ConnectionOperation(text, display, KindOf(operation), KindLabelOf(operation)));
             }
         }
         catch (JsonException)
@@ -53,6 +53,28 @@ public static class LinkOperationReader
         }
 
         return list;
+    }
+
+    /// <summary>D6 (project connections b): the label people see for one operation element.</summary>
+    /// <param name="operation">The operation object.</param>
+    /// <returns>For a readTable its objectKind: Table, View, Indexed view, Materialized view, or "Table or view" when it has none (a legacy definition); Query for an approvedQuery; else the same as <see cref="KindOf"/>.</returns>
+    /// <remarks>Steps: only a readTable is refined by its objectKind property; an unknown or non-string objectKind reads as "Table or view" (the parser refuses such a manifest anyway).</remarks>
+    public static string KindLabelOf(JsonElement operation)
+    {
+        if (operation.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "readTable")
+        {
+            var objectKind = operation.TryGetProperty("objectKind", out var ok) && ok.ValueKind == JsonValueKind.String ? ok.GetString() : null;
+            return objectKind switch
+            {
+                "table" => "Table",
+                "view" => "View",
+                "indexedView" => "Indexed view",
+                "materializedView" => "Materialized view",
+                _ => "Table or view",
+            };
+        }
+
+        return KindOf(operation);
     }
 
     /// <summary>The kind label of one operation element.</summary>

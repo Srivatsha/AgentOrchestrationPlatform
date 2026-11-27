@@ -41,7 +41,12 @@ public sealed record ScopeRegistrationFacts(bool Registered, Guid? ProjectId);
 /// <param name="Key">The operation key (stored on a link, never a name).</param>
 /// <param name="DisplayName">The name shown to people.</param>
 /// <param name="Kind">Table, View, Query, Operation (with the method for HTTP) or another label from the manifest.</param>
-public sealed record ConnectionOperation(string Key, string DisplayName, string Kind);
+/// <param name="KindLabel">D6 (project connections b): the label people see, from the readTable's objectKind: Table, View, Indexed view, Materialized view, Query, "Table or view" for a legacy readTable without objectKind; else the same as Kind. Null reads as Kind.</param>
+public sealed record ConnectionOperation(string Key, string DisplayName, string Kind, string? KindLabel = null)
+{
+    /// <summary>The label to show: <see cref="KindLabel"/>, else <see cref="Kind"/>.</summary>
+    public string Label => KindLabel ?? Kind;
+}
 
 /// <summary>One revision of a link as stored (with the login asset's display facts).</summary>
 /// <param name="RevisionId">The revision.</param>
@@ -159,6 +164,9 @@ public interface IProjectConnectionLinkStore
 
     /// <summary>Reads the operations of the connection's definition (latest Published version), or an empty list when it has none.</summary>
     Task<IReadOnlyList<ConnectionOperation>> ListOperationsAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
+
+    /// <summary>D6: reads the operations that exist only in the connection's Draft definition version (keys not in the latest Published version), or an empty list when there is no Draft.</summary>
+    Task<IReadOnlyList<ConnectionOperation>> ListWaitingOperationsAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken);
 
     /// <summary>Reads a project's name, or null when missing or in another tenant.</summary>
     Task<string?> FindProjectNameAsync(Guid tenantId, Guid projectId, CancellationToken cancellationToken);

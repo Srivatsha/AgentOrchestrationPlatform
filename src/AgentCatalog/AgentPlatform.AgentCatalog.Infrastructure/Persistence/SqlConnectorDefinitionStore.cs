@@ -5,6 +5,8 @@
 // migration documents. Publish locks the version row (UPDLOCK, HOLDLOCK), compares the row version under the lock, runs the caller's
 // validation over the locked content, then sets Published; the SQL triggers repeat immutability, forward-only status and maker-checker.
 // No external call is made while a lock is held. Parameterized SQL only.
+// build-project-connections-b (SE-B10, D5): the draft save (which the file import and import-by-URL accept also use) and the publish apply the "a key keeps its meaning" rule to a Relational
+// manifest over every ever-published version of the definition, under the definition row lock (publish takes it BEFORE the version row, so the lock order is the same as the draft save's).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -114,6 +116,9 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
             await LockDefinitionAsync(connection, transaction, tenantId, definitionId, requireActive: true, cancellationToken).ConfigureAwait(false);
+
+            // SE-B10 (D5): under the definition lock, a Relational draft may not reuse a published key with other content (legacy draft save and file import both land here).
+            await SqlConnectorSupport.EnforceOperationKeyRuleAsync(connection, transaction, tenantId, definitionId, manifestJson, cancellationToken).ConfigureAwait(false);
             Guid? draftId;
             await using (var find = SqlCatalogSupport.Command(
                 connection, transaction,
@@ -154,6 +159,15 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
     public Task PublishAsync(Guid tenantId, Guid definitionVersionId, Guid userId, byte[] expectedRowVersion, Action<DefinitionVersionRecord> validate, CancellationToken cancellationToken) =>
         SqlConnectorSupport.InTransactionAsync(_connectionString, async (connection, transaction) =>
         {
+            // SE-B10 (D5): lock order definition, then version (as the draft save does). Find the definition without a lock, lock it, then lock and read the version.
+            Guid definitionId;
+            await using (var owner = SqlCatalogSupport.Command(
+                connection, transaction, "SELECT DefinitionId FROM connectors.ConnectorDefinitionVersions WHERE DefinitionVersionId = @V AND TenantId = @T;", ("@V", definitionVersionId), ("@T", tenantId)))
+            {
+                definitionId = await owner.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as Guid? ?? throw new AgentCatalogNotFoundException();
+            }
+
+            await LockDefinitionAsync(connection, transaction, tenantId, definitionId, requireActive: false, cancellationToken).ConfigureAwait(false);
             var version = await ReadVersionAsync(connection, transaction, tenantId, definitionVersionId, cancellationToken, lockRow: true).ConfigureAwait(false)
                 ?? throw new AgentCatalogNotFoundException();
             if (!string.Equals(version.Status, "Draft", StringComparison.Ordinal))
@@ -167,6 +181,9 @@ public sealed class SqlConnectorDefinitionStore : IConnectorDefinitionStore
             }
 
             validate(version);
+
+            // SE-B10 (D5): re-check over every ever-published version inside the publish transaction, under the definition row lock taken above.
+            await SqlConnectorSupport.EnforceOperationKeyRuleAsync(connection, transaction, tenantId, definitionId, version.ManifestJson, cancellationToken).ConfigureAwait(false);
 
             var sha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(version.ManifestJson))).ToLowerInvariant();
             await using var publish = SqlCatalogSupport.Command(

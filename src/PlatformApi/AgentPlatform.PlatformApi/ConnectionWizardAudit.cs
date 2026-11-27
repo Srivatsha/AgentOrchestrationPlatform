@@ -47,6 +47,9 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A sample request or an import by URL was requested, or refused.</summary>
     public const string DiscoveryRequested = "connectors.discovery.requested";
 
+    /// <summary>A query test was requested, or refused (build-project-connections-b SE-B09; written by QueryTestAuditAdapter).</summary>
+    public const string QueryTestRequested = "connectors.query.test-requested";
+
     /// <summary>A connection was submitted for the one approval.</summary>
     public const string ConnectionSubmitted = "connectors.connection.submitted";
 
@@ -81,6 +84,15 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Identifier("connectionId", loggable: true),
             AuditAttributeSpec.Identifier("jobId", loggable: true),
             AuditAttributeSpec.Text("host", 260, loggable: true)),
+        AuditEventTypeDefinition.Of(
+            QueryTestRequested,
+            ConnectorsCategory,
+            AuditAttributeSpec.Identifier("connectionId", loggable: true),
+            AuditAttributeSpec.Identifier("revisionId", loggable: true),
+            AuditAttributeSpec.Identifier("jobId", loggable: true),
+            AuditAttributeSpec.Digest("queryTextSha256", loggable: true),
+            AuditAttributeSpec.Integer("parameterCount", loggable: true),
+            AuditAttributeSpec.Integer("sampleValueCount", loggable: true)),
         SubmissionEvent(ConnectionSubmitted),
         SubmissionEvent(ConnectionApproved),
         SubmissionEvent(SubmissionWithdrawn),

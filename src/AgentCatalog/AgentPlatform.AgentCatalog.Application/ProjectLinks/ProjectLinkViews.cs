@@ -106,7 +106,14 @@ public sealed record LinkChoiceLoginView(Guid AssetId, string Name, string Scope
 /// <param name="Key">The operation key.</param>
 /// <param name="DisplayName">The name shown.</param>
 /// <param name="Kind">Table, View, Query or Operation.</param>
-public sealed record LinkChoiceOperationView(string Key, string DisplayName, string Kind);
+/// <param name="KindLabel">D6 (project connections b): Table, View, Indexed view, Materialized view, Query, "Table or view" (a legacy table or view), or the same as Kind for others.</param>
+public sealed record LinkChoiceOperationView(string Key, string DisplayName, string Kind, string? KindLabel = null);
+
+/// <summary>One data item that exists only in the connection's Draft (D6): shown disabled with "(waiting for approval)"; never offered to a request.</summary>
+/// <param name="Key">The operation key.</param>
+/// <param name="DisplayName">The name shown.</param>
+/// <param name="KindLabel">The kind label.</param>
+public sealed record LinkWaitingOperationView(string Key, string DisplayName, string KindLabel);
 
 /// <summary>The Link screen's choices for one (connection, project).</summary>
 /// <param name="Logins">The project's and the shared Credential assets the kind rule accepts, the connection's own login first.</param>
@@ -119,9 +126,10 @@ public sealed record LinkChoiceOperationView(string Key, string DisplayName, str
 /// <param name="OfferedKindLabel">The kind label offered ("SQL login"), for "Only SQL login logins are offered, because this is a sql-server connection".</param>
 /// <param name="Destination">The destination in plain words, or null.</param>
 /// <param name="OfferedKind">The kind code a new login for this connection takes (UsernamePassword, Microsoft365App or ApiCredential), or null when the connection takes no login.</param>
+/// <param name="WaitingOperations">D6: the keys that exist only in the connection's Draft version (waiting for approval), empty when none.</param>
 public sealed record LinkChoicesView(
     IReadOnlyList<LinkChoiceLoginView> Logins, IReadOnlyList<LinkChoiceOperationView> Operations, bool NeedsLogin, bool CanAddLogin, string? AddLoginReason,
-    string ConnectionName, string ConnectionTypeKey, string? OfferedKindLabel, string? Destination, string? OfferedKind = null);
+    string ConnectionName, string ConnectionTypeKey, string? OfferedKindLabel, string? Destination, string? OfferedKind = null, IReadOnlyList<LinkWaitingOperationView>? WaitingOperations = null);
 
 /// <summary>The answer to a request or a change.</summary>
 /// <param name="LinkId">The link.</param>

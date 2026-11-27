@@ -106,6 +106,31 @@ WHERE r.TenantId = @T";
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: read the Draft version's manifest and the latest Published one of the connection's definition in the tenant; the waiting operations are the Draft's keys the Published one lacks (no Draft: none).</remarks>
+    public async Task<IReadOnlyList<ConnectionOperation>> ListWaitingOperationsAsync(Guid tenantId, Guid connectionId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        string? draft = null;
+        await using (var command = SqlCatalogSupport.Command(
+            connection, null,
+            @"SELECT TOP (1) v.ManifestJson FROM connectors.Connections c
+              INNER JOIN connectors.ConnectorDefinitionVersions v ON v.DefinitionId = c.DefinitionId AND v.TenantId = c.TenantId
+              WHERE c.TenantId = @T AND c.ConnectionId = @C AND v.Status = N'Draft';",
+            ("@T", tenantId), ("@C", connectionId)))
+        {
+            draft = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        }
+
+        if (draft is null)
+        {
+            return new List<ConnectionOperation>();
+        }
+
+        var published = (await ReadOperationsAsync(connection, null, tenantId, connectionId, cancellationToken).ConfigureAwait(false)).Select(o => o.Key).ToHashSet(StringComparer.Ordinal);
+        return LinkOperationReader.Read(draft).Where(o => !published.Contains(o.Key)).ToList();
+    }
+
+    /// <inheritdoc/>
     public async Task<string?> FindProjectNameAsync(Guid tenantId, Guid projectId, CancellationToken cancellationToken)
     {
         await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);

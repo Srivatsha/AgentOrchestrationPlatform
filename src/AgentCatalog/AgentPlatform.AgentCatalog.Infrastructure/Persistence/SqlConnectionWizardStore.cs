@@ -6,6 +6,8 @@
 // A definition the connection does NOT own (a legacy, possibly shared one) is never edited here (conflict DEFINITION_NOT_OWNED). Contributors and the supersession of a pending
 // submission are recorded by the migration's triggers on the revision and the version rows, so every save counts, wizard or legacy. Every statement filters by the caller's
 // tenant, so a foreign connection is absent exactly like a missing one (C2). Parameterized SQL only.
+// build-project-connections-b (SE-B10, D5): an update of a Relational definition applies the "a key keeps its meaning" rule under the definition lock (OperationKeyGuard over every ever-published
+// version): a manifest that reuses a published key with other content is refused 400 OPERATION_KEY_REUSED and the whole save rolls back. The data routes save through this store too.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
@@ -140,6 +142,9 @@ public sealed class SqlConnectionWizardStore : IConnectionWizardStore
                 throw new AgentCatalogConflictException("ENGINE_MISMATCH", "The connection type does not match the engine of this connection's definition.");
             }
         }
+
+        // SE-B10 (D5): under the definition lock taken above, a Relational manifest may not reuse a key of ANY ever-published version with other content (wizard save and data routes both land here).
+        await SqlConnectorSupport.EnforceOperationKeyRuleAsync(connection, transaction, tenantId, definitionId, c.ManifestJson, cancellationToken).ConfigureAwait(false);
 
         await Exec(
             connection, transaction, "UPDATE connectors.Connections SET Name = @N, Description = @Ds WHERE ConnectionId = @C;",

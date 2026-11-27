@@ -316,10 +316,10 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var choices = await JsonOf(await owner.GetAsync($"{Links}/choices?connectionId={s.Connection}&projectId={s.Project}"));
 
         Assert.Equal(
-            new[] { "addLoginReason", "canAddLogin", "connectionName", "connectionTypeKey", "destination", "logins", "needsLogin", "offeredKind", "offeredKindLabel", "operations" },
+            new[] { "addLoginReason", "canAddLogin", "connectionName", "connectionTypeKey", "destination", "logins", "needsLogin", "offeredKind", "offeredKindLabel", "operations", "waitingOperations" },
             choices.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "assetId", "isConnectionLogin", "kindLabel", "name", "scope" }, choices.GetProperty("logins")[0].EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
-        Assert.Equal(new[] { "displayName", "key", "kind" }, choices.GetProperty("operations")[0].EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "displayName", "key", "kind", "kindLabel" }, choices.GetProperty("operations")[0].EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(s.Asset, choices.GetProperty("logins")[0].GetProperty("assetId").GetGuid()); // the connection's own login first
         var linkable = await JsonOf(await owner.GetAsync($"/api/v1/projects/{s.Project}/linkable-connections"));
         Assert.Contains(linkable.EnumerateArray(), c => c.GetProperty("connectionId").GetGuid() == s.Connection);

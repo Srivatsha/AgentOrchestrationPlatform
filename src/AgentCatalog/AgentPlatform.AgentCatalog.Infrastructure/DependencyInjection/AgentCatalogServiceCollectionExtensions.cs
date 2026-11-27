@@ -103,6 +103,14 @@ public static class AgentCatalogServiceCollectionExtensions
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ISpecImportService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.SpecImportService>();
         services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Wizard.IConnectionDraftToolService, AgentPlatform.AgentCatalog.Application.Connectors.Wizard.ConnectionDraftToolService>();
 
+        // build-project-connections-b B3a: the Data tab's routes (list, check, query save, add tables, remove) and the query test request and read. The check limiter is one in-memory window per
+        // process (60 per user per minute: a check reads no data). The query test audit seam (IQueryTestAudit) is composed by the host; without it a request is refused (fail closed).
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Data.IConnectionDataStore>(_ => new SqlConnectionDataStore(connectionString));
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Data.IQueryTestJobStore>(_ => new SqlRelationalJobStore(connectionString));
+        services.AddSingleton<AgentPlatform.AgentCatalog.Application.Connectors.Data.QueryCheckRateLimiter>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Data.IConnectionDataService, AgentPlatform.AgentCatalog.Application.Connectors.Data.ConnectionDataService>();
+        services.AddScoped<AgentPlatform.AgentCatalog.Application.Connectors.Data.IQueryTestService, AgentPlatform.AgentCatalog.Application.Connectors.Data.QueryTestService>();
+
         // build-project-connections A3: project links (store, service, per-process rate limiter). The host adds IProjectLinkProjectAccess (over IProjectAccessPolicy), IProjectLinkAudit
         // (over the audited-endpoint pipeline) and IProjectLinkLoginStore (over the write-only login vault); a host that forgets one fails at first resolution.
         services.AddScoped<AgentPlatform.AgentCatalog.Application.ProjectLinks.IProjectConnectionLinkStore>(_ => new SqlProjectConnectionLinkStore(connectionString));
