@@ -1,0 +1,246 @@
+<title>Swyft for Operations Teams</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Manrope:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: an editorial product story. Hero with a live-looking run ledger; value in a 3-column grid; one worked example as a vertical run trace; then the how-to as a numbered path (a real sequence), roles, and an honest available/coming split. */
+:root{
+  --bg:#fbf8f4;--paper:#ffffff;--ink:#1d1a17;--muted:#62594f;--line:#e8e1d7;
+  --red:#b3202c;--red-ink:#ffffff;--gold:#b7862b;--gold-soft:#f6ecd8;--ok:#1f7a45;--ok-soft:#e1f2e7;--wait:#8a5a00;--wait-soft:#fbefd6;
+  --display:'Fraunces',Georgia,'Times New Roman',serif;--body:'Manrope',system-ui,-apple-system,'Segoe UI',sans-serif;--mono:'IBM Plex Mono',ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#15120f;--paper:#1e1a16;--ink:#f1ebe3;--muted:#b3a899;--line:#352e27;
+  --red:#e2505b;--red-ink:#1a0d0e;--gold:#e0b25c;--gold-soft:#33291a;--ok:#78d39e;--ok-soft:#173226;--wait:#f0c46a;--wait-soft:#3a2e14;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#15120f;--paper:#1e1a16;--ink:#f1ebe3;--muted:#b3a899;--line:#352e27;
+  --red:#e2505b;--red-ink:#1a0d0e;--gold:#e0b25c;--gold-soft:#33291a;--ok:#78d39e;--ok-soft:#173226;--wait:#f0c46a;--wait-soft:#3a2e14;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.6}
+.w{max-width:1160px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+section{padding-block:56px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--red)}
+h1,h2,h3{font-family:var(--display);font-weight:650;letter-spacing:-.015em;text-wrap:balance;margin:0}
+h1{font-size:clamp(36px,5.4vw,64px);line-height:1.04}
+h2{font-size:clamp(28px,3.4vw,40px);line-height:1.12}
+h3{font-size:21px;line-height:1.25}
+p{margin:0}
+.lead{font-size:clamp(17px,1.6vw,20px);color:var(--muted);max-width:60ch}
+.nav{display:flex;align-items:center;gap:20px;padding-block:18px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:10px;font-family:var(--display);font-size:22px;font-weight:650}
+.logo i{width:26px;height:26px;border-radius:6px;background:linear-gradient(135deg,var(--red) 0 55%,var(--gold) 55% 100%);display:inline-block}
+.nav a{color:var(--muted);text-decoration:none;font-weight:600;font-size:14px}
+.nav .sp{margin-left:auto;display:flex;gap:18px;flex-wrap:wrap}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:48px;align-items:center;padding-block:40px 64px}
+@media (max-width:900px){.hero{grid-template-columns:1fr;gap:32px}}
+.hero .copy{display:flex;flex-direction:column;gap:22px}
+.cta{display:flex;gap:12px;flex-wrap:wrap}
+.btn{font:inherit;font-weight:700;font-size:15px;padding:12px 20px;border-radius:8px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);text-decoration:none;display:inline-block}
+.btn.p{background:var(--red);border-color:var(--red);color:var(--red-ink)}
+.btn:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.ledger{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 18px 40px -24px rgba(60,30,10,.35);display:flex;flex-direction:column;gap:2px;min-width:0}
+.ledger .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:6px;flex-wrap:wrap}
+.ledger .top b{font-family:var(--mono);font-size:13px}
+.ledger .top span{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.step{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 2px}
+.dot{width:12px;height:12px;border-radius:50%;margin-top:6px;background:var(--ok);box-shadow:0 0 0 4px var(--ok-soft)}
+.dot.wait{background:var(--wait);box-shadow:0 0 0 4px var(--wait-soft)}
+.dot.next{background:transparent;border:2px solid var(--line);box-shadow:none}
+.step b{display:block;font-size:14.5px}
+.step small{color:var(--muted);font-size:13px;display:block}
+.tag{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:999px;white-space:nowrap;align-self:center}
+.tag.ok{background:var(--ok-soft);color:var(--ok)}.tag.wait{background:var(--wait-soft);color:var(--wait)}.tag.next{border:1px solid var(--line);color:var(--muted)}
+.note{font-size:12.5px;color:var(--muted);font-style:italic}
+.band{background:var(--paper);border-block:1px solid var(--line)}
+.head{display:flex;flex-direction:column;gap:12px;margin-bottom:34px;max-width:70ch}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 32px}
+@media (max-width:900px){.grid3{grid-template-columns:1fr 1fr}}
+@media (max-width:600px){.grid3{grid-template-columns:1fr}}
+.pillar{display:flex;flex-direction:column;gap:10px;padding-top:16px;border-top:2px solid var(--ink)}
+.pillar p{color:var(--muted);font-size:15px}
+.pillar ul{margin:0;padding-left:18px;color:var(--muted);font-size:14.5px}
+.compare{width:100%;border-collapse:collapse;min-width:620px}
+.cwrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+.compare th,.compare td{padding:14px 16px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);font-size:15px}
+.compare thead th{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:500}
+.compare thead th:last-child{color:var(--red)}
+.compare tbody tr:last-child td{border-bottom:0}
+.compare td:first-child{font-weight:700;width:22%}
+.compare td:nth-child(2){color:var(--muted)}
+.story{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:48px;align-items:start}
+@media (max-width:900px){.story{grid-template-columns:1fr;gap:28px}}
+.trace{position:relative;display:flex;flex-direction:column;gap:0;padding-left:28px}
+.trace::before{content:"";position:absolute;left:8px;top:8px;bottom:8px;width:2px;background:var(--line)}
+.t{position:relative;padding:0 0 22px}
+.t::before{content:"";position:absolute;left:-26px;top:6px;width:14px;height:14px;border-radius:50%;background:var(--paper);border:2px solid var(--ink)}
+.t.h::before{background:var(--gold);border-color:var(--gold)}
+.t b{display:block;font-size:16px}
+.t span{color:var(--muted);font-size:14.5px}
+.t em{font-style:normal;font-family:var(--mono);font-size:11.5px;color:var(--red);letter-spacing:.06em;text-transform:uppercase;display:block;margin-bottom:2px}
+.flag{background:var(--gold-soft);border-radius:10px;padding:14px 16px;font-size:14.5px;color:var(--ink)}
+.flag b{color:var(--gold)}
+.path{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;counter-reset:s;border:1px solid var(--line);border-radius:14px;background:var(--paper);overflow:hidden}
+@media (max-width:1050px){.path{grid-template-columns:1fr}}
+.ps{padding:20px 18px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:8px;counter-increment:s;min-width:0}
+.ps:last-child{border-right:0}
+@media (max-width:1050px){.ps{border-right:0;border-bottom:1px solid var(--line)}.ps:last-child{border-bottom:0}}
+.ps::before{content:counter(s,decimal-leading-zero);font-family:var(--mono);font-size:12px;color:var(--red)}
+.ps b{font-size:15.5px;line-height:1.3}
+.ps span{font-size:13.5px;color:var(--muted)}
+.ps small{font-family:var(--mono);font-size:11px;color:var(--gold)}
+.shot{border:1.5px dashed var(--line);border-radius:12px;min-height:180px;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:14px;padding:20px;background:repeating-linear-gradient(135deg,transparent 0 14px,var(--gold-soft) 14px 15px)}
+.shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:28px}
+@media (max-width:800px){.shots{grid-template-columns:1fr}}
+.roles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@media (max-width:900px){.roles{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.roles{grid-template-columns:1fr}}
+.role{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:8px}
+.role h3{font-size:18px}
+.role p{font-size:14.5px;color:var(--muted)}
+.role .where{font-family:var(--mono);font-size:11.5px;color:var(--red)}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+@media (max-width:760px){.split{grid-template-columns:1fr}}
+.col{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:12px}
+.col ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
+.col li{display:grid;grid-template-columns:18px 1fr;gap:10px;font-size:15px}
+.col li::before{content:"";width:10px;height:10px;border-radius:50%;margin-top:7px;background:var(--ok)}
+.col.next li::before{background:transparent;border:2px solid var(--gold)}
+.col li span{color:var(--muted)}
+footer{padding-block:40px 56px;border-top:1px solid var(--line);color:var(--muted);font-size:14px;display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap}
+@media (prefers-reduced-motion:no-preference){.ledger .step{animation:rise .5s ease both}.ledger .step:nth-child(3){animation-delay:.08s}.ledger .step:nth-child(4){animation-delay:.16s}.ledger .step:nth-child(5){animation-delay:.24s}.ledger .step:nth-child(6){animation-delay:.32s}.ledger .step:nth-child(7){animation-delay:.4s}
+@keyframes rise{from{opacity:.35;transform:translateY(6px)}to{opacity:1;transform:none}}}
+</style>
+
+<div class="w">
+  <div class="nav">
+    <div class="logo"><i aria-hidden="true"></i>Swyft</div>
+    <div class="sp"><a href="#value">Why Swyft</a><a href="#example">An example</a><a href="#how">How you use it</a><a href="#now">What's ready</a></div>
+  </div>
+
+  <div class="hero">
+    <div class="copy">
+      <span class="eyebrow">Agentic automation for operations teams</span>
+      <h1>Agents do the work. Your people stay in charge.</h1>
+      <p class="lead">Swyft runs AI agents and automated steps across the systems you already use: databases, web portals, APIs and inboxes. Approvals, logins and the audit trail are handled by the platform, not left to each bot.</p>
+      <div class="cta"><a class="btn p" href="#how">See how it works</a><a class="btn" href="#example">Walk through an example</a></div>
+    </div>
+    <div class="ledger" aria-label="Example run of an invoice exception">
+      <div class="top"><b>Invoice exception · run 4821</b><span>Project: AP Invoices</span></div>
+      <div class="step"><i class="dot"></i><div><b>Invoice read from the AP inbox</b><small>PDF from supplier, 3 line items</small></div><span class="tag ok">done</span></div>
+      <div class="step"><i class="dot"></i><div><b>Purchase order and goods receipt checked</b><small>ERP database, read-only</small></div><span class="tag ok">done</span></div>
+      <div class="step"><i class="dot"></i><div><b>Price differs by 4.2%</b><small>Validator agent flagged line 2</small></div><span class="tag ok">done</span></div>
+      <div class="step"><i class="dot wait"></i><div><b>Waiting for an AP lead to approve</b><small>Due in 4 hours, escalates if missed</small></div><span class="tag wait">your turn</span></div>
+      <div class="step"><i class="dot next"></i><div><b>Enter the decision in the ERP portal</b><small>Web agent, with the project's own login</small></div><span class="tag next">next</span></div>
+      <p class="note">Illustration of the reference process we're completing on a demo lab.</p>
+    </div>
+  </div>
+</div>
+
+<section class="band" id="value">
+  <div class="w">
+    <div class="head"><span class="eyebrow">Part 1 · Why Swyft</span><h2>Automation that reasons, under the controls an enterprise expects</h2><p class="lead">Rule-based bots break when a screen moves and run on shared logins nobody owns. Swyft agents reason over the page or the data in front of them, but only through actions and connections someone approved.</p></div>
+    <div class="grid3">
+      <div class="pillar"><h3>Build it visually</h3><p>Lay out a process in Workflow Studio: agent steps, decisions, loops, waits, approvals and sub-workflows. Ask the built-in assistant to make edits, simulate the run, then test it for real.</p></div>
+      <div class="pillar"><h3>Reuse agents, don't rebuild them</h3><p>Agents are versioned objects with typed inputs and outputs, so workflows plug them together safely. Start from six ready-made agents:</p><ul><li>Data Fetcher</li><li>Web Navigator</li><li>Document Extractor</li><li>Classifier / Router</li><li>Validator</li><li>Summarizer / Reporter</li></ul></div>
+      <div class="pillar"><h3>People decide what matters</h3><p>Any step can wait for a person. Approvers see the run's context in one inbox, and tasks that pass their deadline are escalated. A rejection stops the run cleanly.</p></div>
+      <div class="pillar"><h3>Logins never live in a bot</h3><p>Every password stays in your vault (HashiCorp Vault, Azure Key Vault or CyberArk Conjur). The platform hands a short-lived login to one step of one run, only for a connection a second person approved.</p></div>
+      <div class="pillar"><h3>Every sensitive action is on record</h3><p>Sign-ins, approvals, publishes, credential use and every refusal are written to an append-only, tamper-evident audit trail: who, from where, what, and why it was allowed or denied.</p></div>
+      <div class="pillar"><h3>Volume without babysitting</h3><p>Queues run one item per run, in parallel up to the limit you set, with retries and recovery after a crash. Costs are tracked per project and per person, on each project's own model keys.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="w">
+    <div class="head"><span class="eyebrow">Compared with traditional RPA</span><h2>Same goal, fewer brittle parts</h2></div>
+    <div class="cwrap"><table class="compare">
+      <thead><tr><th></th><th>Script-based bots</th><th>Swyft</th></tr></thead>
+      <tbody>
+        <tr><td>When a screen changes</td><td>The selector breaks and the bot stops until someone re-records it.</td><td>The agent reads the page and finds the field, using only the actions it's allowed.</td></tr>
+        <tr><td>Logins</td><td>A shared bot account, its password often in the script or a config file.</td><td>Passwords stay in the vault. Each project uses its own login, approved by a second person.</td></tr>
+        <tr><td>Judgement calls</td><td>Hard-coded rules, or a ticket for a human.</td><td>Agents classify and validate. People approve the cases that need a person.</td></tr>
+        <tr><td>Data access</td><td>Whatever the bot's account can reach.</td><td>Read-only connections, limited to the tables and queries that were approved.</td></tr>
+        <tr><td>Change control</td><td>Edits go live when someone saves.</td><td>Versions are promoted through environments after readiness checks. Publishing tools and approving connections needs a second person.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="band" id="example">
+  <div class="w story">
+    <div class="head" style="margin:0"><span class="eyebrow">An example</span><h2>Accounts payable invoice exceptions</h2><p class="lead">Invoices that don't match their purchase order eat hours of AP time. Here is the process as a Swyft workflow: one run per invoice, from the inbox to the ERP.</p>
+      <div class="flag"><b>Status:</b> this is our reference process, being finished end to end on a demo lab of simulated ERP, portal and mail systems. The email intake, PDF reading, read-only ERP queries, agents, approvals and browser steps work today; the daily summary email is coming next.</div></div>
+    <div class="trace">
+      <div class="t"><em>Trigger</em><b>An email arrives in the AP inbox</b><span>Email intake turns each message and its attachments into a queue item.</span></div>
+      <div class="t"><em>Agent · Document Extractor</em><b>Read the invoice PDF</b><span>Supplier, invoice number, lines, totals: typed fields the next steps can use.</span></div>
+      <div class="t"><em>Agent · Data Fetcher</em><b>Look up the purchase order and goods receipt</b><span>Read-only queries on the ERP database, with the project's own approved login.</span></div>
+      <div class="t"><em>Agent · Validator</em><b>Compare quantities and prices</b><span>Clean matches go straight through; exceptions carry the reason.</span></div>
+      <div class="t h"><em>Approval</em><b>An AP lead decides the exception</b><span>With the invoice, the PO and the difference side by side, and an escalation if it waits too long.</span></div>
+      <div class="t"><em>Agent · Web Navigator</em><b>Record the decision in the ERP portal</b><span>A browser session for this run only. Screenshots and a trace are kept with the run.</span></div>
+      <div class="t"><em>Scheduled workflow</em><b>Send the daily summary</b><span>Processed, approved and rejected invoices, emailed at the end of the day.</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="w">
+    <div class="head"><span class="eyebrow">Part 2 · How you use it</span><h2>From a system you already have to a process that runs itself</h2><p class="lead">Seven steps. Most teams do the first two once, then spend their time in steps three to seven.</p></div>
+    <div class="path">
+      <div class="ps"><b>Connect a system</b><span>Pick the type (database, web app, REST API, mailbox), fill in the details, test it, choose what it may read.</span><small>Configure › Connections</small></div>
+      <div class="ps"><b>Give a project access</b><span>Link the connection to a project with that project's login from the vault. A second person approves.</span><small>Connection › Projects</small></div>
+      <div class="ps"><b>Choose your agents</b><span>Start from a ready-made agent or create your own: instructions, tools, typed input and output, model.</span><small>Build › Agent Hub</small></div>
+      <div class="ps"><b>Draw the workflow</b><span>Drag in steps, wire the data between them, add decisions and approvals. The assistant can draft it with you.</span><small>Build › Workflow Studio</small></div>
+      <div class="ps"><b>Test, then promote</b><span>Simulate, run it for real in Dev, then promote the version to the next environment once its readiness checks pass.</span><small>Release › Environments</small></div>
+      <div class="ps"><b>Let it run</b><span>Start it on a schedule, from a queue or an inbox, or by hand. Approvers act from their inbox.</span><small>Execution › Runs, Approvals</small></div>
+      <div class="ps"><b>See what happened</b><span>Each run shows its graph, every step's input and output, model cost, and the audit trail behind it.</span><small>Runs › run details</small></div>
+    </div>
+    <div class="shots">
+      <div class="shot">Screenshot coming: Workflow Studio with the invoice workflow</div>
+      <div class="shot">Screenshot coming: a run's live graph and step details</div>
+      <div class="shot">Screenshot coming: the approval inbox</div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="w">
+    <div class="head"><span class="eyebrow">Who does what</span><h2>One platform, four kinds of user</h2><p class="lead">What each person sees is decided by their personas and the projects they belong to. A screen hides the actions a person can't take.</p></div>
+    <div class="roles">
+      <div class="role"><span class="where">Agent Hub · Studio</span><h3>Business builder</h3><p>Shapes the process, configures ready-made agents and test-runs workflows, without writing code.</p></div>
+      <div class="role"><span class="where">Agent Hub · Connections</span><h3>Developer</h3><p>Builds tools and custom agents, sets up connections, and defines what data each may read.</p></div>
+      <div class="role"><span class="where">Approvals</span><h3>Approver</h3><p>Decides the cases that need a person, with the run's context in front of them.</p></div>
+      <div class="role"><span class="where">Configure</span><h3>Admin</h3><p>Manages users, personas, projects, model keys and budgets, and approves connections and links.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="now">
+  <div class="w">
+    <div class="head"><span class="eyebrow">What's ready</span><h2>Available now, and coming next</h2><p class="lead">We list only what runs today on the left. The right column is in progress or planned.</p></div>
+    <div class="split">
+      <div class="col"><h3>Available now</h3><ul>
+        <li><div>Workflow Studio <span>canvas, assistant, simulation, test runs, templates</span></div></li>
+        <li><div>Agent Hub <span>versioned agents with typed contracts, six ready-made agents, tools</span></div></li>
+        <li><div>Connections <span>REST APIs, SQL Server (read-only), web portals in a browser, mailboxes and email intake</span></div></li>
+        <li><div>Reading PDF invoices <span>text and tables from documents</span></div></li>
+        <li><div>Approvals <span>inbox with run context, SLA escalation</span></div></li>
+        <li><div>Queues <span>one run per item, parallel limits, retries, crash recovery</span></div></li>
+        <li><div>Release <span>versions, environments, promotion with readiness checks</span></div></li>
+        <li><div>Governance <span>personas, project membership, vault-held logins, tamper-evident audit</span></div></li>
+        <li><div>Models and cost <span>Anthropic and OpenAI on each project's own keys; usage per project and person</span></div></li>
+      </ul></div>
+      <div class="col next"><h3>Coming next</h3><ul>
+        <li><div>Project links to connections <span>each project's own login, approved per link (in final testing)</span></div></li>
+        <li><div>Spreadsheets <span>read CSV and Excel files into a workflow</span></div></li>
+        <li><div>Queue and email steps <span>add items to a queue from a workflow; send email</span></div></li>
+        <li><div>Clear run failure status <span>a failed step fails the run unless the author handles it</span></div></li>
+        <li><div>The AP invoice process end to end <span>on the demo lab, with metrics</span></div></li>
+        <li><div>Reassigning approvals <span>hand a task to a colleague when away</span></div></li>
+        <li><div>Single sign-on <span>OpenID Connect, Keycloak first</span></div></li>
+        <li><div>Run on your machines <span>VMs, OpenShift or cloud containers, assigned per project</span></div></li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<div class="w"><footer><span><strong style="color:var(--ink)">Swyft</strong> · agentic automation with people in charge</span><span>Draft for review, updated 27 November 2026</span></footer></div>
