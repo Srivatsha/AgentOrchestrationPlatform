@@ -126,7 +126,7 @@ internal static class SqlServerRowStreamer
 
     /// <summary>Cancels the server-side command without throwing (R20).</summary>
     /// <param name="command">The command.</param>
-    private static void TryCancel(SqlCommand command)
+    public static void TryCancel(SqlCommand command)
     {
         try
         {
@@ -301,7 +301,7 @@ internal static class SqlServerRowStreamer
     /// <param name="ordinal">The column ordinal.</param>
     /// <param name="maxCharacters">The cell cap in characters.</param>
     /// <returns>The text and whether it was cut.</returns>
-    private static (string Text, bool Cut) ReadText(SqlDataReader reader, int ordinal, int maxCharacters)
+    public static (string Text, bool Cut) ReadText(SqlDataReader reader, int ordinal, int maxCharacters)
     {
         var builder = new StringBuilder();
         var chunk = new char[Math.Min(4096, Math.Max(1, maxCharacters))];

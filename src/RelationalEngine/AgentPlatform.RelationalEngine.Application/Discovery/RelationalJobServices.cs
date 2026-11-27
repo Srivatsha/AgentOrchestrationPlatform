@@ -6,12 +6,21 @@
 //   * Test connection returns a result CODE, warning codes (R41) and the elapsed time; never a version, banner, address or error text (R32).
 //   * Discovery returns a metadata-only PROPOSAL (a manifest text) for the Platform API to turn into a Draft as the requesting user (R44).
 // Both write an audit/usage record through IRelationalUsageRecorder (no values).
+//   * Query test (project connections part b; SE-B04 to SE-B07, SE-B09, SE-B11) test-runs ONE maker-written SELECT: it takes the payload, trusts nothing in it (tenant, SHA-256 of the text, a one-operation
+//     manifest through RelationalManifestParser and the statement validator, typed sample values through the binder), refuses before any connection, runs it governed (cost guard never Off, timeout at most 30 s,
+//     at most ten rows), probes write rights, writes the REQUIRED relational.query.tested record BEFORE building the result, and returns outcome code plus ResultJson (shape in RelationalQueryTest.cs).
 
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using AgentPlatform.RelationalEngine.Application.Execution;
 using AgentPlatform.RelationalEngine.Application.Login;
+using AgentPlatform.RelationalEngine.Application.Manifests;
 using AgentPlatform.RelationalEngine.Application.Provider;
 using AgentPlatform.RelationalEngine.Application.Usage;
+using AgentPlatform.RelationalEngine.Application.Validation;
 using AgentPlatform.RelationalEngine.Domain;
 
 namespace AgentPlatform.RelationalEngine.Application.Discovery;
@@ -33,6 +42,9 @@ public static class RelationalJobKinds
 
     /// <summary>An introspection that proposes read operations.</summary>
     public const string Introspection = "Introspection";
+
+    /// <summary>A test run of one approvedQuery (project connections part b, D4).</summary>
+    public const string QueryTest = "QueryTest";
 }
 
 /// <summary>The result of a connection test (R32).</summary>
@@ -74,6 +86,234 @@ public interface IRelationalDiscoveryService
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>A proposal, or a failure code.</returns>
     Task<DiscoveryOutcome> DiscoverAsync(RelationalJobTarget target, CancellationToken cancellationToken);
+}
+
+/// <summary>Test-runs one maker-written query from the execution zone (SE-B04 to SE-B07, SE-B09, SE-B11).</summary>
+public interface IRelationalQueryTestService
+{
+    /// <summary>Runs a query test for a claimed QueryTest job's ids.</summary>
+    /// <param name="target">The ids of the job.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The outcome code and, when one may be stored, the result document.</returns>
+    Task<QueryTestOutcome> TestAsync(RelationalJobTarget target, CancellationToken cancellationToken);
+}
+
+/// <summary>Governs a query test run (SE-B06): a test never runs ungoverned.</summary>
+public static class QueryTestGovernance
+{
+    /// <summary>Returns the details a test run uses: a connection whose cost guard is Off runs with the operator default instead (the other modes are kept).</summary>
+    /// <param name="details">The revision's details.</param>
+    /// <returns>The details for the test-run context.</returns>
+    public static ConnectionDetails Govern(ConnectionDetails details)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        return details.CostGuardMode == CostGuardMode.Off ? details with { CostGuardMode = CostGuardMode.Default, CostGuardLimit = null } : details;
+    }
+}
+
+/// <summary>Query test over the provider seam.</summary>
+public sealed class RelationalQueryTestService : IRelationalQueryTestService
+{
+    private const string TestKey = "query_test";
+
+    private readonly RelationalConnectionResolver _resolver;
+    private readonly IRelationalProviderRegistry _providers;
+    private readonly IRelationalUsageRecorder _recorder;
+    private readonly IReadOnlyStatementValidator _validator;
+    private readonly IRelationalJobResultStore? _store;
+
+    /// <summary>Creates the service.</summary>
+    /// <param name="resolver">Details, policy and login in the safe order.</param>
+    /// <param name="providers">The operational providers.</param>
+    /// <param name="recorder">Audit and usage records; a failed write fails the job (SE-B09).</param>
+    /// <param name="validator">The read-only statement validator (SE-B07).</param>
+    /// <param name="store">Takes the payload; null on a host with no platform database (every job is then QUERY_TEST_PAYLOAD_MISSING).</param>
+    public RelationalQueryTestService(RelationalConnectionResolver resolver, IRelationalProviderRegistry providers, IRelationalUsageRecorder recorder, IReadOnlyStatementValidator validator, IRelationalJobResultStore? store = null)
+    {
+        _resolver = resolver;
+        _providers = providers;
+        _recorder = recorder;
+        _validator = validator;
+        _store = store;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Take the payload (the store nulls the sample values in the same statement); none is QUERY_TEST_PAYLOAD_MISSING, with no connection.
+    /// 2. Trust nothing (SE-B07): the payload's tenant and job must equal the claimed job's and the stored hash must equal SHA-256 of the text; build a ONE-operation Relational manifest from the payload, run it
+    ///    through RelationalManifestParser with the statement validator, then bind the sample values with RelationalArgumentBinder. Any failure ends the job with its code BEFORE any provider, resolver or login call.
+    /// 3. Find the provider, resolve details and login with purpose QueryTest, govern the details (cost guard never Off), clamp the timeout (default 15, at most 30).
+    /// 4. Run TestQueryAsync (at most 10 rows); when the database was reached, also probe write rights and keep the warning codes (SE-B11).
+    /// 5. Write the REQUIRED relational.query.tested record BEFORE building the result; a failed write is AUDIT_UNAVAILABLE and no result is returned (SE-B09).
+    /// </remarks>
+    public async Task<QueryTestOutcome> TestAsync(RelationalJobTarget target, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        var watch = Stopwatch.StartNew();
+        var payload = _store is null ? null : await _store.TakeQueryTestPayloadAsync(target, cancellationToken).ConfigureAwait(false);
+        if (payload is null)
+        {
+            return await FinishAsync(target, RelationalErrorCodes.QueryTestPayloadMissing, null, null, QueryTestWriteRights.NotChecked, watch, null, false, cancellationToken).ConfigureAwait(false);
+        }
+
+        var hash = QueryTextDigest.OfText(payload.QueryText);
+        var prepared = Prepare(target, payload, hash.Hex);
+        if (prepared.Code is not null)
+        {
+            return await FinishAsync(target, prepared.Code, null, null, QueryTestWriteRights.NotChecked, watch, hash, true, cancellationToken).ConfigureAwait(false);
+        }
+
+        var provider = _providers.Find(RelationalConstants.SqlServerProvider);
+        if (provider is null)
+        {
+            return await FinishAsync(target, RelationalErrorCodes.EngineNotAvailable, null, null, QueryTestWriteRights.NotChecked, watch, hash, true, cancellationToken).ConfigureAwait(false);
+        }
+
+        var resolved = await _resolver.ResolveAsync(target.TenantId, target.ConnectionId, target.RevisionId, new DatabaseLoginPurpose.QueryTest(target.JobId), cancellationToken).ConfigureAwait(false);
+        if (!resolved.IsResolved)
+        {
+            return await FinishAsync(target, resolved.Code!, null, null, QueryTestWriteRights.NotChecked, watch, hash, true, cancellationToken).ConfigureAwait(false);
+        }
+
+        using var login = resolved.Login!;
+        var limits = new RelationalExecutionLimits(QueryTestLimits.MaxRows, RelationalLimits.DefaultMaxBytes, RelationalLimits.ClampTimeoutSeconds(prepared.TimeoutSeconds), QueryTestLimits.MaxCellCharacters);
+        var context = new RelationalCallContext(target.TenantId, target.ConnectionId, target.RevisionId, QueryTestGovernance.Govern(resolved.Details!), login, limits, _resolver.Policy);
+        var read = await provider.TestQueryAsync(context, prepared.Statement!, cancellationToken).ConfigureAwait(false);
+        var rights = QueryTestWriteRights.NotChecked;
+        if (ReachedDatabase(read.ErrorCode))
+        {
+            var probe = await provider.ProbeWriteRightsAsync(context, cancellationToken).ConfigureAwait(false);
+            if (probe.IsOk)
+            {
+                rights = new QueryTestWriteRights(true, probe.WarningCodes);
+            }
+        }
+
+        if (!read.IsOk)
+        {
+            // R32: a platform-target or login-binding refusal is one generic code in the result; the audit record keeps the real one.
+            var shown = RelationalAuditActions.IsTargetRefusalCode(read.ErrorCode!) ? RelationalErrorCodes.ServerNotAllowed : read.ErrorCode!;
+            return await FinishAsync(target, shown, read.ErrorCode, null, rights, watch, hash, true, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await FinishAsync(target, ProviderTestOutcome.Ok, null, read, rights, watch, hash, true, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks and prepares the payload without any connection (SE-B07).</summary>
+    /// <param name="target">The claimed job.</param>
+    /// <param name="payload">The payload row as taken.</param>
+    /// <param name="computedHash">SHA-256 of the text.</param>
+    /// <returns>The statement and timeout, or a code.</returns>
+    private (string? Code, QueryTestStatement? Statement, int? TimeoutSeconds) Prepare(RelationalJobTarget target, QueryTestPayload payload, string computedHash)
+    {
+        if (payload.TenantId != target.TenantId || payload.JobId != target.JobId || !string.Equals(payload.QueryTextSha256, computedHash, StringComparison.Ordinal))
+        {
+            return (RelationalErrorCodes.QueryTestPayloadInvalid, null, null);
+        }
+
+        JsonArray parameters;
+        var sensitive = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            var declarations = JsonNode.Parse(payload.ParametersJson, documentOptions: new JsonDocumentOptions { MaxDepth = 16 });
+            switch (declarations)
+            {
+                case JsonArray array:
+                    parameters = array;
+                    break;
+                case JsonObject obj when obj.All(p => p.Key is "parameters" or "columns"):
+                    parameters = obj["parameters"] as JsonArray ?? new JsonArray();
+                    foreach (var column in obj["columns"] as JsonArray ?? new JsonArray())
+                    {
+                        if (column is JsonObject c && c["name"] is JsonValue name && name.TryGetValue<string>(out var text) && c["sensitive"]?.GetValue<bool>() == true)
+                        {
+                            sensitive.Add(text);
+                        }
+                    }
+
+                    break;
+                default:
+                    return (RelationalErrorCodes.QueryTestPayloadInvalid, null, null);
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            return (RelationalErrorCodes.QueryTestPayloadInvalid, null, null);
+        }
+
+        var manifest = new JsonObject
+        {
+            ["manifestVersion"] = 1,
+            ["engine"] = RelationalConstants.EngineType,
+            ["provider"] = RelationalConstants.SqlServerProvider,
+            ["version"] = "query-test",
+            ["display"] = new JsonObject { ["name"] = "Query test", ["description"] = "Query test", ["iconKey"] = "database" },
+            ["auth"] = new JsonObject { ["type"] = "databaseLogin" },
+            ["operations"] = new JsonArray(new JsonObject
+            {
+                ["key"] = TestKey,
+                ["displayName"] = "Query test",
+                ["description"] = "Query test",
+                ["kind"] = RelationalConstants.ApprovedQueryKind,
+                ["sql"] = payload.QueryText,
+                ["parameters"] = parameters.DeepClone(),
+                ["columns"] = new JsonArray(new JsonObject { ["name"] = "result", ["type"] = "nvarchar" }),
+            }),
+        };
+        var parsed = RelationalManifestParser.Parse(manifest.ToJsonString(), _providers.OperationalProviderNames, _validator);
+        if (!parsed.IsValid)
+        {
+            return (parsed.Errors.Any(e => e.Code == RelationalErrorCodes.QueryNotReadOnly) ? RelationalErrorCodes.QueryNotReadOnly : RelationalErrorCodes.QueryTestPayloadInvalid, null, null);
+        }
+
+        var spec = parsed.Manifest!.Operations[0];
+        var verdict = _validator.Validate(spec.Sql!, spec.Parameters.Select(p => new RelationalParameterDeclaration(p.Name, p.Type, p.Sensitive)).ToList(), spec.Columns);
+        if (!verdict.IsAccepted)
+        {
+            return (RelationalErrorCodes.QueryNotReadOnly, null, null);
+        }
+
+        var bound = RelationalArgumentBinder.Bind(spec, payload.SampleValuesJson ?? "{}");
+        if (!bound.IsOk || bound.Operation is not ApprovedQueryOperation query)
+        {
+            return (bound.ErrorCode ?? RelationalErrorCodes.InvalidArguments, null, null);
+        }
+
+        return (null, new QueryTestStatement(query.Template, query.Parameters, verdict.ReadsFrom, sensitive), spec.TimeoutSeconds);
+    }
+
+    /// <summary>Gets whether a query-test failure code means a database session was opened (so a write-right probe can run).</summary>
+    private static bool ReachedDatabase(string? code) =>
+        code is null or RelationalErrorCodes.DbObjectNotFound or RelationalErrorCodes.DbPermissionDenied or RelationalErrorCodes.DbConversionFailed or RelationalErrorCodes.DbQueryTooExpensive
+            or RelationalErrorCodes.DbQueryFailed or RelationalErrorCodes.ObjectTypeNotAllowed or RelationalErrorCodes.UnsupportedColumnType;
+
+    /// <summary>Writes the required audit record, then builds the result (SE-B09: audit before result).</summary>
+    private async Task<QueryTestOutcome> FinishAsync(
+        RelationalJobTarget target, string code, string? auditCode, QueryTestReadResult? read, QueryTestWriteRights rights, Stopwatch watch, QueryTextDigest? hash, bool storeResult, CancellationToken cancellationToken)
+    {
+        var elapsed = watch.ElapsedMilliseconds;
+        try
+        {
+            await _recorder.RecordAsync(
+                new RelationalUsageRecord(
+                    RelationalAuditActions.QueryTested, target.TenantId, null, null, null, null, target.RequestedBy, null, null, null, null, target.ConnectionId, target.RevisionId, read?.Rows.Count, read?.Truncated ?? false, null, null, elapsed, null,
+                    auditCode ?? code, target.JobId, hash, read?.Columns.Count, rights.Checked ? rights.LoginCanWrite : null),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new QueryTestOutcome(RelationalErrorCodes.AuditUnavailable, null, elapsed);
+        }
+
+        if (!storeResult)
+        {
+            return new QueryTestOutcome(code, null, elapsed);
+        }
+
+        var safe = read is null ? null : read with { Columns = read.Columns.Select(c => c with { Name = IntrospectionProposalBuilder.SanitizeIdentifier(c.Name), SqlType = IntrospectionProposalBuilder.SanitizeIdentifier(c.SqlType) }).ToList() };
+        return new QueryTestOutcome(code, QueryTestResultJson.Build(code, elapsed, safe, rights), elapsed);
+    }
 }
 
 /// <summary>Test connection over the provider seam.</summary>

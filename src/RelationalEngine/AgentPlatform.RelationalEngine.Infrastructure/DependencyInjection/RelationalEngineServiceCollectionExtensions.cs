@@ -108,6 +108,7 @@ public static class RelationalEngineServiceCollectionExtensions
         });
         services.AddSingleton<IRelationalConnectionTestService, RelationalConnectionTestService>();
         services.AddSingleton<IRelationalDiscoveryService, RelationalDiscoveryService>();
+        services.AddSingleton<IRelationalQueryTestService, RelationalQueryTestService>();
         services.AddSingleton<IConnectionEngineDescriptor, SqlServerConnectionEngineDescriptor>();
         services.AddSingleton<IConnectionEngineDescriptorRegistry, ConnectionEngineDescriptorRegistry>();
         services.AddSingleton<IRelationalToolRuntime, RelationalToolRuntime>();

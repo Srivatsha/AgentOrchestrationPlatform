@@ -53,6 +53,20 @@ public sealed class FakeProvider : IRelationalProvider
         return Task.FromResult(OnRead(request));
     }
 
+    /// <summary>Query test statements received by TestQueryAsync.</summary>
+    public List<(RelationalCallContext Context, QueryTestStatement Statement)> QueryTests { get; } = new();
+
+    /// <summary>The scripted query test result.</summary>
+    public QueryTestReadResult QueryTestResult { get; set; } = new(new[] { new QueryTestColumn("Id", "int", true) }, false, new IReadOnlyList<string?>[] { new string?[] { "1" } }, false, false, null);
+
+    /// <inheritdoc/>
+    public Task<QueryTestReadResult> TestQueryAsync(RelationalCallContext context, QueryTestStatement statement, CancellationToken cancellationToken)
+    {
+        Calls++;
+        QueryTests.Add((context, statement));
+        return Task.FromResult(QueryTestResult);
+    }
+
     /// <inheritdoc/>
     public Task<DescribeSchemaResult> DescribeSchemaAsync(DescribeSchemaRequest request, CancellationToken cancellationToken)
     {
@@ -149,13 +163,16 @@ public sealed class FakeValidator : IReadOnlyStatementValidator
     /// <summary>Templates validated.</summary>
     public List<string> Seen { get; } = new();
 
+    /// <summary>The reads-from names an accepted template reports (SE-B12).</summary>
+    public IReadOnlyList<string> ReadsFrom { get; set; } = Array.Empty<string>();
+
     /// <inheritdoc/>
     public StatementValidationResult Validate(string template, IReadOnlyList<RelationalParameterDeclaration> declaredParameters, IReadOnlyList<RelationalColumnDeclaration> declaredColumns)
     {
         Seen.Add(template);
         return new[] { "DELETE", "INSERT", "UPDATE", ";" }.Any(w => template.Contains(w, StringComparison.OrdinalIgnoreCase))
             ? StatementValidationResult.Refused(RelationalErrorCodes.QueryNotReadOnly, 0)
-            : StatementValidationResult.Accepted;
+            : StatementValidationResult.AcceptedReading(ReadsFrom);
     }
 }
 

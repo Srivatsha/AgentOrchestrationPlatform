@@ -3,7 +3,8 @@
 // UPDATE (no read-then-write): the claim moves Pending to Running, the completion moves Running to Completed or Failed, each filtered by the job's own tenant, connection and revision, so a double
 // claim, a double completion or a foreign job id changes nothing and reports false. ClaimNextAsync is the Runner's poll: ONE autocommit statement that picks the oldest Pending job with
 // UPDLOCK, READPAST (two Runners never wait on, or take, the same row) and then runs the same conditional update; no external call is made while the lock is held. It writes codes, counts, warning
-// codes, the elapsed time and the metadata-only proposal text; it never writes a value read from a data row (introspection reads none, R43). It lives in the SqlServer adapter project because that
+// codes, the elapsed time and the metadata-only proposal text; it never writes a value read from a data row (introspection reads none, R43). The ONE exception is a QueryTest job (project connections
+// part b): CompleteQueryTestAsync stores ResultJson (a few capped rows the maker asked to see) on the payload row with a purge time, and ExpireStaleAsync purges it and any sample values still held. It lives in the SqlServer adapter project because that
 // is the only engine project allowed to reference the SQL driver. The platform restrictions (0052, 0055) let the Runner update a job but never create or delete one.
 
 using System.Data;
@@ -47,6 +48,41 @@ WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND
 UPDATE connectors.RelationalIntrospectionJobs
 SET Status = N'Expired', CompletedAt = SYSUTCDATETIME()
 WHERE Status IN (N'Pending', N'Running') AND RequestedAt < @Cutoff{TENANT};";
+
+    // SE-B04: a result is purged once its time has passed, and the sample values of a query test that is no longer Pending (finished, failed or expired unclaimed) are never kept.
+    private const string PurgeQueryTestResults = @"
+UPDATE p SET ResultJson = NULL
+FROM connectors.RelationalQueryTestPayloads p
+WHERE p.ResultJson IS NOT NULL AND p.ResultPurgeAfter IS NOT NULL AND p.ResultPurgeAfter < SYSUTCDATETIME(){PTENANT};";
+
+    private const string PurgeQueryTestSamples = @"
+UPDATE p SET SampleValuesJson = NULL
+FROM connectors.RelationalQueryTestPayloads p
+INNER JOIN connectors.RelationalIntrospectionJobs j ON j.JobId = p.JobId AND j.TenantId = p.TenantId
+WHERE p.SampleValuesJson IS NOT NULL AND j.Status <> N'Pending'{PTENANT};";
+
+    // SE-B07: ONE statement takes the payload of a claimed query test job and clears its sample values (OUTPUT ... INTO, because the table has a trigger). The copy returned is the only one left.
+    private const string TakePayload = @"
+DECLARE @taken TABLE (JobId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, QueryText NVARCHAR(MAX), QueryTextSha256 CHAR(64), ParametersJson NVARCHAR(MAX), SampleValuesJson NVARCHAR(4000));
+UPDATE p SET SampleValuesJson = NULL
+OUTPUT deleted.JobId, deleted.TenantId, deleted.QueryText, deleted.QueryTextSha256, deleted.ParametersJson, deleted.SampleValuesJson INTO @taken
+FROM connectors.RelationalQueryTestPayloads p
+INNER JOIN connectors.RelationalIntrospectionJobs j ON j.JobId = p.JobId AND j.TenantId = p.TenantId
+WHERE p.JobId = @J AND p.TenantId = @T AND j.ConnectionId = @C AND j.RevisionId = @R AND j.Status = N'Running' AND j.JobKind = N'QueryTest';
+SELECT JobId, TenantId, QueryText, QueryTextSha256, ParametersJson, SampleValuesJson FROM @taken;";
+
+    // One batch, one transaction (job row first, then the payload: the lock order everywhere). The engine's sources never call the driver's commit; the transaction lives in this fixed text.
+    private const string CompleteQueryTest = @"
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+UPDATE connectors.RelationalIntrospectionJobs
+SET Status = @Status, CompletedAt = SYSUTCDATETIME(), OutcomeCode = @Code, ElapsedMs = @Elapsed
+WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND Status = N'Running' AND JobKind = N'QueryTest';
+DECLARE @rows INT = @@ROWCOUNT;
+IF @rows = 1 AND @Result IS NOT NULL
+    UPDATE connectors.RelationalQueryTestPayloads SET ResultJson = @Result, ResultPurgeAfter = @PurgeAfter WHERE JobId = @J AND TenantId = @T;
+COMMIT TRANSACTION;
+SELECT @rows;";
 
     private readonly string _connectionString;
     private readonly Guid? _onlyTenant;
@@ -153,15 +189,76 @@ WHERE Status IN (N'Pending', N'Running') AND RequestedAt < @Cutoff{TENANT};";
     }
 
     /// <inheritdoc/>
-    /// <remarks>One UPDATE of every Pending or Running job requested before the cut-off; returns the row count.</remarks>
+    /// <remarks>
+    /// Steps:
+    /// 1. One UPDATE of every Pending or Running job requested before the cut-off (the returned count).
+    /// 2. SE-B04: null ResultJson of every query test payload past its ResultPurgeAfter.
+    /// 3. SE-B04: null SampleValuesJson of every query test payload whose job is no longer Pending, so an expired, never-claimed job keeps no sample values.
+    /// </remarks>
     public async Task<int> ExpireStaleAsync(TimeSpan olderThan, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        int expired;
+        await using (var command = connection.CreateCommand())
+        {
+            Scope(command, Expire);
+            command.Parameters.Add(new SqlParameter { ParameterName = "@Cutoff", SqlDbType = SqlDbType.DateTime2, Value = DateTime.UtcNow - olderThan });
+            expired = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var statement in new[] { PurgeQueryTestResults, PurgeQueryTestSamples })
+        {
+            await using var purge = connection.CreateCommand();
+            purge.CommandText = statement.Replace("{PTENANT}", _onlyTenant is null ? string.Empty : " AND p.TenantId = @OnlyTenant", StringComparison.Ordinal);
+            if (_onlyTenant is { } tenant)
+            {
+                purge.Parameters.Add(new SqlParameter { ParameterName = "@OnlyTenant", SqlDbType = SqlDbType.UniqueIdentifier, Value = tenant });
+            }
+
+            await purge.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return expired;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement: select the payload of the Running QueryTest job (tenant, connection and revision filtered) and clear SampleValuesJson, returning the old values. No row is a missing payload or a job that is not a claimed QueryTest.</remarks>
+    public async Task<QueryTestPayload?> TakeQueryTestPayloadAsync(RelationalJobTarget target, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        Scope(command, Expire);
-        command.Parameters.Add(new SqlParameter { ParameterName = "@Cutoff", SqlDbType = SqlDbType.DateTime2, Value = DateTime.UtcNow - olderThan });
-        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        command.CommandText = TakePayload;
+        AddIds(command, target);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? new QueryTestPayload(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5))
+            : null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. One batch with its own transaction: update the job row first (Running to Completed or Failed, guarded by kind and ids), then, when it changed and a result is given, the payload's ResultJson and ResultPurgeAfter.
+    /// 2. A job that was not Running changes nothing and nothing is stored (the batch reports the job rows changed).
+    /// </remarks>
+    public async Task<bool> CompleteQueryTestAsync(RelationalJobTarget target, QueryTestOutcome outcome, DateTime purgeAfter, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(outcome);
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = CompleteQueryTest;
+        AddIds(command, target);
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Status", SqlDbType = SqlDbType.NVarChar, Size = 20, Value = outcome.IsOk ? "Completed" : "Failed" });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Code", SqlDbType = SqlDbType.NVarChar, Size = 40, Value = Cut(outcome.OutcomeCode, 40) });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Elapsed", SqlDbType = SqlDbType.Int, Value = (int)Math.Min(outcome.ElapsedMs, int.MaxValue) });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Result", SqlDbType = SqlDbType.NVarChar, Size = -1, Value = (object?)outcome.ResultJson ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@PurgeAfter", SqlDbType = SqlDbType.DateTime2, Value = purgeAfter });
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
     }
 
     /// <summary>Cuts text to a maximum length.</summary>

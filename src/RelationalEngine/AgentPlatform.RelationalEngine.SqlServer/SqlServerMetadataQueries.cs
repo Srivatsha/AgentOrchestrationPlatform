@@ -20,6 +20,9 @@ WHERE o.object_id = OBJECT_ID(@twoPartName) AND s.name = @schema AND o.name = @o
   AND o.object_id > 0 AND o.is_ms_shipped = 0 AND s.name NOT IN (N'sys', N'INFORMATION_SCHEMA')
 ORDER BY c.column_id;";
 
+    /// <summary>SE-B12: the type of the object a bound name resolves to (U table, V view, SN synonym, ...); no row when the name resolves to nothing the login can see. Engine-authored; the name is a bound parameter.</summary>
+    public const string ObjectTypeByName = "SELECT o.type FROM sys.objects o WHERE o.object_id = OBJECT_ID(@name) AND o.object_id > 0;";
+
     /// <summary>Introspection: tables and views the login can see, with their readable-or-not columns and a primary-key flag, bounded by a bound TOP and ordered for stable output. Metadata views only; system schemas excluded.</summary>
     public const string Introspection = @"
 WITH objs AS (

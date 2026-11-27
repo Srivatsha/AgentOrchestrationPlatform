@@ -31,7 +31,8 @@ public sealed class LoggingRelationalUsageRecorderTests
 
         var strings = properties.Where(p => p.PropertyType == typeof(string)).Select(p => p.Name).OrderBy(n => n).ToArray();
         Assert.Equal(new[] { "Action", "NodeKey", "OperationKey", "OperationKind", "Outcome", "TruncatedBy" }, strings);
-        var allowed = new[] { typeof(string), typeof(Guid), typeof(Guid?), typeof(int), typeof(int?), typeof(long), typeof(long?), typeof(bool) };
+        // SE-B09: the query-text reference is a QueryTextDigest (64 lower-case hex characters and nothing else), bool? is the loginCanWrite flag.
+        var allowed = new[] { typeof(string), typeof(Guid), typeof(Guid?), typeof(int), typeof(int?), typeof(long), typeof(long?), typeof(bool), typeof(bool?), typeof(QueryTextDigest?) };
         Assert.All(properties, p => Assert.Contains(p.PropertyType, allowed));
     }
 

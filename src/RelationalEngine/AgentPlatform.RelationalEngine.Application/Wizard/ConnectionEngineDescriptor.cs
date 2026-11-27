@@ -53,6 +53,12 @@ public interface IConnectionEngineDescriptor
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>A proposal or a failure code.</returns>
     Task<DiscoveryOutcome> DiscoverAsync(RelationalJobTarget target, CancellationToken cancellationToken);
+
+    /// <summary>Runs the query test for a claimed QueryTest job (a Runner-side job; project connections part b).</summary>
+    /// <param name="target">The ids of the job.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The outcome code and the result document to store, if any.</returns>
+    Task<QueryTestOutcome> QueryTestAsync(RelationalJobTarget target, CancellationToken cancellationToken);
 }
 
 /// <summary>Finds descriptors by engine and provider.</summary>
@@ -90,14 +96,17 @@ public sealed class SqlServerConnectionEngineDescriptor : IConnectionEngineDescr
 {
     private readonly IRelationalConnectionTestService _test;
     private readonly IRelationalDiscoveryService _discovery;
+    private readonly IRelationalQueryTestService? _queryTest;
 
     /// <summary>Creates the descriptor.</summary>
     /// <param name="test">The Test behaviour.</param>
     /// <param name="discovery">The Discover provider.</param>
-    public SqlServerConnectionEngineDescriptor(IRelationalConnectionTestService test, IRelationalDiscoveryService discovery)
+    /// <param name="queryTest">The query test behaviour; null answers every query test with ENGINE_NOT_AVAILABLE.</param>
+    public SqlServerConnectionEngineDescriptor(IRelationalConnectionTestService test, IRelationalDiscoveryService discovery, IRelationalQueryTestService? queryTest = null)
     {
         _test = test;
         _discovery = discovery;
+        _queryTest = queryTest;
     }
 
     /// <inheritdoc/>
@@ -137,4 +146,8 @@ public sealed class SqlServerConnectionEngineDescriptor : IConnectionEngineDescr
 
     /// <inheritdoc/>
     public Task<DiscoveryOutcome> DiscoverAsync(RelationalJobTarget target, CancellationToken cancellationToken) => _discovery.DiscoverAsync(target, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<QueryTestOutcome> QueryTestAsync(RelationalJobTarget target, CancellationToken cancellationToken) =>
+        _queryTest is null ? Task.FromResult(new QueryTestOutcome(RelationalErrorCodes.EngineNotAvailable, null, 0)) : _queryTest.TestAsync(target, cancellationToken);
 }

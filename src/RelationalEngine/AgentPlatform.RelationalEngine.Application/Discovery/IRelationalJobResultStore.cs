@@ -2,7 +2,7 @@
 // Where a Runner claims and finishes a Relational job (threat model R42, R43, R44, E5; connection-wizard.md 5.6.2, control W40). The Runner may not write definition versions (C40), so it stores
 // the metadata-only proposal of an introspection on the job row; the Platform API reads it (it never connects, R40) and creates the Draft definition version AS THE REQUESTING USER. A Test job
 // stores a result code, warning codes and the elapsed time on the same row (connectors.RelationalIntrospectionJobs.JobKind). Every write is a conditional update (WHERE Status = ... and the job's
-// own tenant, connection and revision), so a job is claimed and completed at most once and a job row of another tenant is never touched (the same not-found as a missing one).
+// own tenant, connection and revision; project connections part b adds the QueryTest job: its payload is taken (sample values cleared in the same statement) and its result stored with a purge time), so a job is claimed and completed at most once and a job row of another tenant is never touched (the same not-found as a missing one).
 
 using AgentPlatform.RelationalEngine.Application.Execution;
 
@@ -38,7 +38,21 @@ public interface IRelationalJobResultStore
     /// <returns>True when the Running job was completed; false for a foreign, missing or not-Running job.</returns>
     Task<bool> CompleteTestAsync(RelationalJobTarget target, ConnectionTestResult result, CancellationToken cancellationToken);
 
-    /// <summary>Marks Pending and Running jobs older than the cut-off Expired (a claim that never completed, or a request no Runner took), so the one-open-job index frees the connection.</summary>
+    /// <summary>SE-B07: takes the payload of a CLAIMED query test job and, in the same single statement, sets its SampleValuesJson to NULL (the values live only until claimed; the returned copy is the only one left).</summary>
+    /// <param name="target">The ids of the Running QueryTest job.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The payload (with the sample values as they were), or null when the job is not a Running QueryTest job of this tenant or has no payload row.</returns>
+    Task<QueryTestPayload?> TakeQueryTestPayloadAsync(RelationalJobTarget target, CancellationToken cancellationToken);
+
+    /// <summary>Completes a Running query test job: the job row (Completed for OK, else Failed, with the code and elapsed time) and then, when a result is given, ResultJson and ResultPurgeAfter on the payload row, in one transaction.</summary>
+    /// <param name="target">The ids of the job.</param>
+    /// <param name="outcome">The outcome; a null ResultJson stores no result.</param>
+    /// <param name="purgeAfter">When the result is purged (now + 15 minutes).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when the Running job was completed; false for a foreign, missing or not-Running job (nothing is stored then).</returns>
+    Task<bool> CompleteQueryTestAsync(RelationalJobTarget target, QueryTestOutcome outcome, DateTime purgeAfter, CancellationToken cancellationToken);
+
+    /// <summary>Marks Pending and Running jobs older than the cut-off Expired (a claim that never completed, or a request no Runner took), so the one-open-job index frees the connection. For query tests it also nulls ResultJson past ResultPurgeAfter and SampleValuesJson of every query test job that is no longer Pending (SE-B04).</summary>
     /// <param name="olderThan">How old a job's request must be.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The number of jobs expired.</returns>

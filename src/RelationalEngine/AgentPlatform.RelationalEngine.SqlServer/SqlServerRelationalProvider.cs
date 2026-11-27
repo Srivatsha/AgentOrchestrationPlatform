@@ -5,6 +5,8 @@
 //     checked first: SCHEMA_DRIFT), streamed under the row, byte, cell and time limits; sensitive columns come back as "[redacted]" and are never read;
 //   * DescribeSchemaAsync, IntrospectAsync, ProbeWriteRightsAsync: fixed metadata and permission queries (SqlServerMetadataQueries), metadata only, bounded;
 //   * TestConnectionAsync: open, check the database, close, return a code and the elapsed time only.
+//   * TestQueryAsync (project connections part b, SE-B04/SE-B12): one maker-written, already validated SELECT for a query test; schema from the reader, at most 10 rows, 50 columns, 200-character cells;
+//     the names the statement reads are resolved first with an engine-authored OBJECT_ID lookup and anything that is not a table or a view (a synonym) is refused (OBJECT_TYPE_NOT_ALLOWED);
 // Every call opens ONE session (SqlServerCallSession): one DNS lookup with every address checked against the target policy, a connection string built from typed
 // fields with Pooling off, the fixed session settings, the DB_NAME() check, and a transaction that is ALWAYS rolled back (no end-of-transaction call other than the
 // rollback exists in this project). Every SqlException is mapped to a RelationalErrorCodes code here; no driver exception, message, server name, login name, object
@@ -87,6 +89,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
         IReadOnlyList<SqlParameter> parameters;
         IReadOnlyList<RelationalColumnDeclaration> columns;
         ReadTableOperation? tableOperation = null;
+        IReadOnlyList<string> readsFrom = Array.Empty<string>();
         switch (request.Operation)
         {
             case ApprovedQueryOperation query:
@@ -111,6 +114,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
                 sql = query.Template;
                 parameters = built;
                 columns = query.Columns;
+                readsFrom = query.ReadsFrom ?? Array.Empty<string>();
                 break;
             }
 
@@ -142,6 +146,12 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
         await using var session = open.Session;
         try
         {
+            var typeCode = await CheckReadsFromAsync(session, readsFrom, context.Limits.TimeoutSeconds).ConfigureAwait(false);
+            if (typeCode is not null)
+            {
+                return RelationalReadResult.Fail(typeCode);
+            }
+
             if (tableOperation is not null)
             {
                 var drift = await CheckDriftAsync(session, tableOperation, context.Limits.TimeoutSeconds).ConfigureAwait(false);
@@ -164,6 +174,66 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return RelationalReadResult.Fail(MapFailure(ex, session, context.ConnectionId, cancellationToken));
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Refuse an empty template; build the typed parameters before connecting (a value that does not fit is invalid_arguments).
+    /// 2. Open the session through SqlServerCallSession (the only open path: policy, DNS once, TLS, login, identity guard, read intent, cost governor, always-rollback transaction).
+    /// 3. Resolve every name the statement reads with a bound OBJECT_ID lookup; anything that is not a table or a view is refused before the statement runs (SE-B12).
+    /// 4. Read the schema and at most the capped rows (SE-B04); map every failure to a code (SE-B05: no driver message is read); the session rolls back and closes on the way out.
+    /// </remarks>
+    public async Task<QueryTestReadResult> TestQueryAsync(RelationalCallContext context, QueryTestStatement statement, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(statement);
+        if (string.IsNullOrWhiteSpace(statement.Template))
+        {
+            return QueryTestReadResult.Fail(RelationalErrorCodes.InvalidArguments);
+        }
+
+        var built = new List<SqlParameter>();
+        foreach (var parameter in statement.Parameters)
+        {
+            var created = SqlServerParameters.CreateApproved(parameter);
+            if (created is null || built.Any(b => string.Equals(b.ParameterName, created.ParameterName, StringComparison.Ordinal)))
+            {
+                return QueryTestReadResult.Fail(RelationalErrorCodes.InvalidArguments);
+            }
+
+            built.Add(created);
+        }
+
+        var open = await SqlServerCallSession.OpenAsync(context, _resolver, _logger, cancellationToken, ExpectedDatabaseOverrideForTests, _fingerprint, IdentityQueryOverrideForTests).ConfigureAwait(false);
+        if (open.Session is null)
+        {
+            return QueryTestReadResult.Fail(open.ErrorCode!);
+        }
+
+        await using var session = open.Session;
+        try
+        {
+            var typeCode = await CheckReadsFromAsync(session, statement.ReadsFrom, context.Limits.TimeoutSeconds).ConfigureAwait(false);
+            if (typeCode is not null)
+            {
+                return QueryTestReadResult.Fail(typeCode);
+            }
+
+            await using var command = session.CreateCommand(statement.Template, context.Limits.TimeoutSeconds);
+            foreach (var parameter in built)
+            {
+                command.Parameters.Add(parameter);
+            }
+
+            var result = await SqlServerQueryTestReader.ReadAsync(command, statement, session.Token).ConfigureAwait(false);
+            _logger.LogInformation("Relational query test for connection {ConnectionId}: {Columns} column(s), {Rows} row(s), truncated={Truncated}.", context.ConnectionId, result.Columns.Count, result.Rows.Count, result.Truncated);
+            return result;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return QueryTestReadResult.Fail(MapFailure(ex, session, context.ConnectionId, cancellationToken));
         }
     }
 
@@ -443,6 +513,32 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
         }
 
         return new ProviderTestOutcome(open.ErrorCode!, watch.ElapsedMilliseconds);
+    }
+
+    /// <summary>SE-B12: resolves each name the statement reads with an engine-authored, parameterised OBJECT_ID lookup and refuses anything that is not a table or a view (a synonym can point to another database or a linked server).</summary>
+    /// <param name="session">The open session.</param>
+    /// <param name="names">The names as written (at most 100); empty skips the check.</param>
+    /// <param name="timeoutSeconds">The command timeout.</param>
+    /// <returns>Null when every name is a table or a view; DB_OBJECT_NOT_FOUND when one resolves to nothing the login can see; OBJECT_TYPE_NOT_ALLOWED for any other type.</returns>
+    private static async Task<string?> CheckReadsFromAsync(SqlServerCallSession session, IReadOnlyList<string> names, int timeoutSeconds)
+    {
+        foreach (var name in names.Take(100))
+        {
+            await using var command = session.CreateCommand(SqlServerMetadataQueries.ObjectTypeByName, timeoutSeconds);
+            command.Parameters.Add(new SqlParameter { ParameterName = "@name", SqlDbType = System.Data.SqlDbType.NVarChar, Size = 300, Value = name.Length > 300 ? name[..300] : name });
+            var type = await command.ExecuteScalarAsync(session.Token).ConfigureAwait(false) as string;
+            if (type is null)
+            {
+                return RelationalErrorCodes.DbObjectNotFound;
+            }
+
+            if (type.Trim() is not ("U" or "V"))
+            {
+                return RelationalErrorCodes.ObjectTypeNotAllowed;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Reads the live columns of one object through the fixed metadata query.</summary>

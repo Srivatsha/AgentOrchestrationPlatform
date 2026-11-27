@@ -4,7 +4,8 @@
 //     LeaseFailed, SecretShapeInvalid, DestinationMismatch, NotSubmitted, Unavailable, HostInvalid). Typed columns TenantId, RunId, ScopeName, LeaseId; attributes connectionId, purpose
 //     (RunCall, ConnectionTest, Introspection), hostPolicy and relationalJobId. NEVER a user name, a password, a vault path, a key id or the server address.
 //   * relational.* (category relational): the engine's usage and audit actions (query executed/refused/failed, connection tested, introspection completed, login refused, target refused)
-//     through IRelationalUsageRecorder, so these are in the platform audit trail and not only in logs. Ids, counts and codes only (RelationalUsageRecord has no field that can hold a value).
+//     through IRelationalUsageRecorder (and relational.query.tested, the query test record of project connections part b: REQUIRED, written before the result is stored, with a fixed attribute set: connection,
+//     revision, job, requester, SHA-256 of the query text, column and row counts, truncated, loginCanWrite), so these are in the platform audit trail and not only in logs. Ids, counts and codes only (RelationalUsageRecord has no field that can hold a value).
 // build-project-connections SE-P12: a delivery for a lease a project link decided records the ISSUED pair's scope name in the ScopeName column and the linkId and linkRevisionId attributes.
 // The caller is the Runner's registered service client acting for the tenant, built explicitly because a worker has no HTTP request. A write that is required throws, so the caller can
 // withhold the login or the result (R47); the engine's own refusal text never carries a server, a login or a driver message.
@@ -67,6 +68,19 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
                 AuditAttributeSpec.Identifier("artifactId", loggable: true)));
         }
 
+        // SE-B09: the query test record: fixed fields only (ids, a digest of the text, counts, flags); never the text, a value or a row. Outcome code is the reason code, elapsed time the duration.
+        list.Add(AuditEventTypeDefinition.Of(
+            RelationalAuditActions.QueryTested,
+            RelationalCategory,
+            AuditAttributeSpec.Identifier("connectionId", loggable: true),
+            AuditAttributeSpec.Identifier("revisionId", loggable: true),
+            AuditAttributeSpec.Identifier("jobId", loggable: true),
+            AuditAttributeSpec.Identifier("requestedBy", loggable: true),
+            AuditAttributeSpec.Digest("queryTextSha256", loggable: true),
+            AuditAttributeSpec.Integer("columnCount", loggable: true),
+            AuditAttributeSpec.Integer("rowCount", loggable: true),
+            AuditAttributeSpec.Flag("truncated", loggable: true),
+            AuditAttributeSpec.Flag("loginCanWrite", loggable: true)));
         return list;
     }
 }
@@ -229,6 +243,21 @@ public sealed class RelationalRunnerAudit : IDatabaseLoginDeliveryAudit, IRelati
         Put(attributes, "rowCount", record.RowCount);
         Put(attributes, "bytes", record.Bytes);
         Put(attributes, "artifactId", record.ArtifactId);
+        if (string.Equals(record.Action, RelationalAuditActions.QueryTested, StringComparison.Ordinal))
+        {
+            // SE-B09: a query test record carries its own fixed attribute set (the engine actions' set does not apply to it).
+            attributes.Clear();
+            attributes["connectionId"] = record.ConnectionId;
+            attributes["truncated"] = record.Truncated;
+            Put(attributes, "revisionId", record.RevisionId);
+            Put(attributes, "jobId", record.JobId);
+            Put(attributes, "requestedBy", record.UserId);
+            Put(attributes, "queryTextSha256", record.QueryTextSha256?.Hex);
+            Put(attributes, "columnCount", record.ColumnCount);
+            Put(attributes, "rowCount", record.RowCount);
+            Put(attributes, "loginCanWrite", record.LoginCanWrite);
+        }
+
         var auditEvent = new AuditEvent
         {
             Category = RelationalRunnerAuditEventTypes.RelationalCategory,
@@ -240,7 +269,7 @@ public sealed class RelationalRunnerAudit : IDatabaseLoginDeliveryAudit, IRelati
             RunId = record.RunId,
             NodeId = record.NodeKey,
             DurationMs = (int)Math.Min(record.DurationMs, int.MaxValue),
-            Caller = _contexts.ForService(_clientId, record.TenantId, record.RunId?.ToString("D")),
+            Caller = _contexts.ForService(_clientId, record.TenantId, (record.RunId ?? record.JobId)?.ToString("D")),
             Attributes = attributes,
         };
         await _writer.AppendAsync(auditEvent, cancellationToken).ConfigureAwait(false);

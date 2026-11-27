@@ -7,7 +7,8 @@
 //     cap (cancel before close), cell caps and the column type allow-list;
 //   * every driver exception is mapped to a RelationalErrorCodes code INSIDE the adapter; no driver exception, message, server name, login name or SQL
 //     text ever crosses this seam (R10), and logs carry ids and codes only (R39);
-//   * the DatabaseLogin in the call context is used for this call only and never stored.
+//   * the DatabaseLogin in the call context is used for this call only and never stored;
+//   * TestQueryAsync (project connections part b) shows a maker the schema and at most ten capped rows of one validated SELECT, through the same call session as every read.
 
 namespace AgentPlatform.RelationalEngine.Application.Provider;
 
@@ -25,6 +26,13 @@ public interface IRelationalProvider
     /// <param name="cancellationToken">Cancels the call; the adapter cancels the server-side command too (R21).</param>
     /// <returns>The records, or a failure with a stable code. Never throws for a database failure.</returns>
     Task<RelationalReadResult> ExecuteReadAsync(RelationalReadRequest request, CancellationToken cancellationToken);
+
+    /// <summary>SE-B04: runs one maker-written, already validated SELECT for a test run and returns the result's column schema and at most a few rows. Opens its session through the same call session as every read (no second open path).</summary>
+    /// <param name="context">The call context (already governed: cost limit never off, timeout at most 30 s, SE-B06).</param>
+    /// <param name="statement">The template, typed parameters, reads-from names, sensitive column names and display limits.</param>
+    /// <param name="cancellationToken">Cancels the call; the adapter cancels the server-side command too.</param>
+    /// <returns>Columns and rows, or a failure with a stable code; never a driver message.</returns>
+    Task<QueryTestReadResult> TestQueryAsync(RelationalCallContext context, QueryTestStatement statement, CancellationToken cancellationToken);
 
     /// <summary>Describes the declared objects through fixed metadata queries (R17).</summary>
     /// <param name="request">The call context and the declared objects.</param>

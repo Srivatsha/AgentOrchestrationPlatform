@@ -31,6 +31,9 @@ public static class RelationalAuditActions
     /// <summary>The target policy refused a server or address, the target was one of the platform's own databases (S1), or a login was bound to another server (W32).</summary>
     public const string TargetRefused = "relational.target.refused";
 
+    /// <summary>SE-B09: a query test job finished (any outcome). REQUIRED and written BEFORE the result is stored.</summary>
+    public const string QueryTested = "relational.query.tested";
+
     /// <summary>Gets whether a failure code is a target refusal that belongs under <see cref="TargetRefused"/> in the audit trail (S1, W32).</summary>
     /// <param name="code">A code from RelationalErrorCodes.</param>
     /// <returns>True for TARGET_IS_PLATFORM, PLATFORM_IDENTITY_UNAVAILABLE, PLATFORM_IDENTITY_CHECK_FAILED and LOGIN_HOST_MISMATCH.</returns>
@@ -60,9 +63,48 @@ public static class RelationalAuditActions
 /// <param name="DurationMs">Elapsed milliseconds.</param>
 /// <param name="ArtifactId">The artifact holding a large result, or null.</param>
 /// <param name="Outcome">OK, or the stable code of a refusal or failure.</param>
+/// <param name="JobId">SE-B09: the relational job (a query test), or null. An id, never a value.</param>
+/// <param name="QueryTextSha256">SE-B09: the SHA-256 digest of a tested query's text (the forensic pointer to the retained payload), or null. A <see cref="QueryTextDigest"/> can only hold 64 lower-case hex characters, so it can never carry the text or a value.</param>
+/// <param name="ColumnCount">SE-B09: columns a query test returned, or null.</param>
+/// <param name="LoginCanWrite">SE-B09/SE-B11: whether the write-right probe of a query test reported write rights; null when not probed.</param>
 public sealed record RelationalUsageRecord(
     string Action, Guid TenantId, Guid? ProjectId, Guid? RunId, string? NodeKey, int? ActivityAttempt, Guid? UserId, Guid? DefinitionVersionId, string? OperationKey,
-    string? OperationKind, Guid? ToolVersionId, Guid ConnectionId, Guid? RevisionId, int? RowCount, bool Truncated, string? TruncatedBy, long? Bytes, long DurationMs, Guid? ArtifactId, string Outcome);
+    string? OperationKind, Guid? ToolVersionId, Guid ConnectionId, Guid? RevisionId, int? RowCount, bool Truncated, string? TruncatedBy, long? Bytes, long DurationMs, Guid? ArtifactId, string Outcome,
+    Guid? JobId = null, QueryTextDigest? QueryTextSha256 = null, int? ColumnCount = null, bool? LoginCanWrite = null);
+
+/// <summary>A SHA-256 digest as 64 lower-case hex characters, and nothing else (SE-B09): the only way to put a query-text reference into a usage record, so the record still cannot carry a value or SQL.</summary>
+public readonly record struct QueryTextDigest
+{
+    private QueryTextDigest(string hex) => Hex = hex;
+
+    /// <summary>The 64 lower-case hex characters (empty for the default value).</summary>
+    public string Hex { get; } = string.Empty;
+
+    /// <summary>Computes the digest of a text (UTF-8).</summary>
+    /// <param name="text">The text; only its digest is kept.</param>
+    /// <returns>The digest.</returns>
+    public static QueryTextDigest OfText(string text) => new(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant());
+
+    /// <summary>Reads a digest from text.</summary>
+    /// <param name="hex">Candidate text.</param>
+    /// <param name="digest">The digest when the text is exactly 64 lower-case hex characters.</param>
+    /// <returns>True when it was.</returns>
+    public static bool TryParse(string? hex, out QueryTextDigest digest)
+    {
+        if (hex is { Length: 64 } && hex.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+        {
+            digest = new QueryTextDigest(hex);
+            return true;
+        }
+
+        digest = default;
+        return false;
+    }
+
+    /// <summary>Returns the hex text.</summary>
+    /// <returns>The digest.</returns>
+    public override string ToString() => Hex;
+}
 
 /// <summary>Records usage and audit events of the engine.</summary>
 public interface IRelationalUsageRecorder
