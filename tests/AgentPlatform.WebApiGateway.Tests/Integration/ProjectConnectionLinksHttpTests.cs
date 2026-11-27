@@ -247,7 +247,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var rows = await JsonOf(await owner.GetAsync($"/api/v1/projects/{s.Project}/connection-links"));
         var row = Assert.Single(rows.EnumerateArray());
         Assert.Equal(
-            new[] { "canChange", "canRemove", "canWithdraw", "connection", "dataScope", "linkId", "login", "operationCount", "origin", "pendingRevisionId", "project", "status", "usedBy" },
+            new[] { "approvedRevisionId", "canChange", "canRemove", "canWithdraw", "connection", "dataScope", "linkId", "login", "operationCount", "operations", "origin", "pendingRevisionId", "project", "status", "usedBy" },
             row.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(("WaitingForApproval", "Requested", "all", 0), (row.GetProperty("status").GetString(), row.GetProperty("origin").GetString(), row.GetProperty("dataScope").GetString(), row.GetProperty("operationCount").GetInt32()));
         Assert.Equal(new[] { "assetId", "kindLabel", "name", "scope" }, row.GetProperty("login").EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
@@ -279,6 +279,9 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.Equal(link, sideRow.GetProperty("linkId").GetGuid());
         Assert.False(sideRow.TryGetProperty("connection", out _)); // the connection side's rows have no connection member
         Assert.Equal(s.Asset, sideRow.GetProperty("login").GetProperty("assetId").GetGuid());
+        Assert.Equal(revision, sideRow.GetProperty("approvedRevisionId").GetGuid()); // contract gap 1
+        Assert.Equal(JsonValueKind.Array, sideRow.GetProperty("operations").ValueKind);
+        Assert.Empty(sideRow.GetProperty("operations").EnumerateArray()); // an All link lists none
 
         // Change (data), withdraw, remove.
         using var change = await owner.PutAsJsonAsync($"{Links}/{link}", new { credentialAssetId = s.Asset, dataScope = "selected", operations = new[] { "op_a" } });
@@ -494,6 +497,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     {
         var page = await JsonOf(await client.GetAsync("/api/v1/assets?pageSize=100"));
         var item = page.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("name").GetString() == name);
+        Assert.NotEqual(Guid.Empty, item.GetProperty("assetId").GetGuid()); // contract gap 2: list items carry assetId
         return item.TryGetProperty("credentialKind", out var kind) && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
     }
 
@@ -530,8 +534,21 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
 
     // ------------------------------------------------------------------ logins (D7): project add, replace, usage
 
-    private static object Add(Guid? project, string connection = "Erp DB", string login = "Finance login", string type = "sql-server") =>
-        new { connectionType = type, connectionName = connection, loginName = login, username = Username, password = Password, projectId = project };
+    /// <summary>The body of a TENANT login add (no project): the connection name and type come from the client, as before.</summary>
+    private static object AddTenant(string connection = "Erp DB", string login = "Finance login", string type = "sql-server") =>
+        new { connectionType = type, connectionName = connection, loginName = login, username = Username, password = Password };
+
+    /// <summary>The body of a PROJECT login add (SE-A05): the connection is named by id; the connectionName and connectionType sent here are deliberately wrong and must be ignored.</summary>
+    private static object Add(Guid project, Guid connection, string login = "Finance login") =>
+        new { connectionId = connection, connectionType = "browser", connectionName = "Ignored client name", loginName = login, username = Username, password = Password, projectId = project };
+
+    /// <summary>Creates an Active SQL Server connection with a chosen name (the scope of a project login is derived from "project connection name").</summary>
+    private static async Task<Guid> ErpConnectionAsync(PersonaTenant tenant, string name = "Erp DB")
+    {
+        var (id, _, _) = await NewConnectionAsync(tenant, "Relational", "SqlServer", "Relational");
+        await ExecAsync("UPDATE connectors.Connections SET Name = @N WHERE ConnectionId = @C;", ("@N", name), ("@C", id));
+        return id;
+    }
 
     private void AssertNoSecret(string text)
     {
@@ -545,9 +562,10 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     {
         var tenant = await PersonaTenant.CreateAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"), ("Author", "Author"));
+        var erp = await ErpConnectionAsync(tenant);
         using var owner = await tenant.ClientAsync(_factory, "Project Owner");
 
-        using var response = await owner.PostAsJsonAsync(Logins, Add(project));
+        using var response = await owner.PostAsJsonAsync(Logins, Add(project, erp));
 
         var text = await response.Content.ReadAsStringAsync();
         AssertNoSecret(text);
@@ -570,9 +588,9 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.All(audit, a => AssertNoSecret(a.AllText));
 
         // The same name again takes -2; without a projectId the Project Owner persona (no connectors.manage) is 403.
-        using var second = await owner.PostAsJsonAsync(Logins, Add(project, login: "Finance login two"));
+        using var second = await owner.PostAsJsonAsync(Logins, Add(project, erp, login: "Finance login two"));
         Assert.Equal("finance-erp-db-2", (await JsonOf(second)).GetProperty("scopeName").GetString());
-        using var tenantLevel = await owner.PostAsJsonAsync(Logins, Add(null));
+        using var tenantLevel = await owner.PostAsJsonAsync(Logins, AddTenant());
         Assert.Equal(HttpStatusCode.Forbidden, tenantLevel.StatusCode);
     }
 
@@ -584,10 +602,11 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var project = await NewProjectAsync(tenant, "Finance", ("Author", "Author"));
         using var author = await tenant.ClientAsync(_factory, "Author");
         using var owner = await tenant.ClientAsync(_factory, "Project Owner"); // not a member of THIS project
+        var erp = await ErpConnectionAsync(tenant);
 
-        using var member = await author.PostAsJsonAsync(Logins, Add(project));
-        using var outsider = await owner.PostAsJsonAsync(Logins, Add(project));
-        using var missing = await owner.PostAsJsonAsync(Logins, Add(Guid.NewGuid()));
+        using var member = await author.PostAsJsonAsync(Logins, Add(project, erp));
+        using var outsider = await owner.PostAsJsonAsync(Logins, Add(project, erp));
+        using var missing = await owner.PostAsJsonAsync(Logins, Add(Guid.NewGuid(), erp));
 
         Assert.Equal(HttpStatusCode.Forbidden, member.StatusCode);
         Assert.Equal("PROJECT_ADMIN_REQUIRED", (await JsonOf(member)).GetProperty("code").GetString());
@@ -608,9 +627,10 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"));
         await NewAssetAsync(tenant.TenantId, "Relational", "finance-erp-db", name: "Hand made");
         await NewConnectionAsync(tenant, "Relational", "SqlServer", "Relational", pairScope: "finance-erp-db-2");
+        var erp = await ErpConnectionAsync(tenant);
         using var owner = await tenant.ClientAsync(_factory, "Project Owner");
 
-        using var response = await owner.PostAsJsonAsync(Logins, Add(project));
+        using var response = await owner.PostAsJsonAsync(Logins, Add(project, erp));
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.Equal("finance-erp-db-3", (await JsonOf(response)).GetProperty("scopeName").GetString());
@@ -627,7 +647,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         using var owner = await As(s, "Project Owner");
         using var admin = await As(s, "Admin");
         using var approver = await As(s, "Approver");
-        using var added = await owner.PostAsJsonAsync(Logins, Add(s.Project));
+        using var added = await owner.PostAsJsonAsync(Logins, Add(s.Project, await ErpConnectionAsync(s.Tenant)));
         var loginAsset = (await JsonOf(added)).GetProperty("assetId").GetGuid();
         var replace = new { username = Username + "x", password = Password + "x" };
 
@@ -662,7 +682,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         using var approver = await As(s, "Approver");
         using var admin = await As(s, "Admin");
         using var author = await As(s, "Author");
-        var loginAsset = (await JsonOf(await owner.PostAsJsonAsync(Logins, Add(s.Project)))).GetProperty("assetId").GetGuid();
+        var loginAsset = (await JsonOf(await owner.PostAsJsonAsync(Logins, Add(s.Project, await ErpConnectionAsync(s.Tenant))))).GetProperty("assetId").GetGuid();
         var (sqlConnection, sqlName, _) = await NewConnectionAsync(s.Tenant, "Relational", "SqlServer", "Relational");
         var made = await JsonOf(await owner.PostAsJsonAsync(Links, new { connectionId = sqlConnection, projectId = s.Project, credentialAssetId = loginAsset, dataScope = "all", operations = Array.Empty<string>() }));
         (await approver.PostAsJsonAsync($"{Links}/revisions/{made.GetProperty("revisionId").GetGuid()}/approve", new { })).EnsureSuccessStatusCode();
@@ -680,8 +700,66 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.Equal(new[] { "connectionId", "connectionName", "projectName", "status", "typeKey", "via" }, connection.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal((sqlName, s.ProjectName, "Approved", "link"), (connection.GetProperty("connectionName").GetString(), connection.GetProperty("projectName").GetString(), connection.GetProperty("status").GetString(), connection.GetProperty("via").GetString()));
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"{Logins}/{loginAsset}/usage")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await author.GetAsync($"{Logins}/{loginAsset}/usage")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{Logins}/{s.Asset}/usage")).StatusCode); // a hand-made asset whose pair no login registered: the replace route's 404
+        Assert.Equal(HttpStatusCode.OK, (await author.GetAsync($"{Logins}/{loginAsset}/usage")).StatusCode); // revision cycle 1: a project member sees it (no connectors.manage needed)
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"{Logins}/{s.Asset}/usage")).StatusCode); // a shared asset is visible to any reader
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{Logins}/{Guid.NewGuid()}/usage")).StatusCode);
+        using var outsider = await As(s, "Approver"); // not a member of the project
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"{Logins}/{loginAsset}/usage")).StatusCode); // a project asset of a project the caller cannot reach: the same 404 as a missing one
+    }
+
+    /// <summary>SE-A05: on the project path the connection's name and type are read server-side from connectionId (tenant-scoped): the wrong connectionName and connectionType the client sent are ignored, the scope derives from the real name, a missing connectionId is 400, an unknown or another tenant's connection is the same 404, and nothing is stored on a refusal.</summary>
+    [Fact]
+    public async Task ProjectLoginAdd_ReadsTheConnectionServerSide_AndIgnoresTheClientsNameAndType()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"));
+        var erp = await ErpConnectionAsync(tenant, "Real Erp");
+        var foreign = await PersonaTenant.CreateAsync();
+        var foreignConnection = await ErpConnectionAsync(foreign, "Foreign Erp");
+        using var owner = await tenant.ClientAsync(_factory, "Project Owner");
+
+        using var ok = await owner.PostAsJsonAsync(Logins, Add(project, erp));
+        Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
+        var body = await JsonOf(ok);
+        Assert.Equal(("finance-real-erp", "Relational"), (body.GetProperty("scopeName").GetString(), body.GetProperty("targetType").GetString())); // not "ignored-client-name", not Browser
+
+        using var noConnection = await owner.PostAsJsonAsync(Logins, new { loginName = "x login", username = Username, password = Password, projectId = project, connectionName = "Real Erp", connectionType = "sql-server" });
+        Assert.Equal(HttpStatusCode.BadRequest, noConnection.StatusCode);
+        using var unknown = await owner.PostAsJsonAsync(Logins, Add(project, Guid.NewGuid(), "unknown login"));
+        using var other = await owner.PostAsJsonAsync(Logins, Add(project, foreignConnection, "foreign login"));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+        Assert.Equal((await JsonOf(unknown)).GetProperty("title").GetString(), (await JsonOf(other)).GetProperty("title").GetString());
+        AssertNoSecret(await other.Content.ReadAsStringAsync());
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T;", ("@T", foreign.TenantId)));
+    }
+
+    /// <summary>Revision cycle 1 (SE-P08 on the usage route): a link of a project the caller cannot reach is listed with the project name "Another project" (the real name never appears); a link of a project the caller reaches keeps its name.</summary>
+    [Fact]
+    public async Task UsageRoute_ShowsAnotherProject_ForALinkTheCallerCannotReach()
+    {
+        var s = await SeedAsync();
+        var hiddenName = "Hidden " + Guid.NewGuid().ToString("N")[..6];
+        var hidden = await NewProjectAsync(s.Tenant, hiddenName);
+        using var owner = await As(s, "Project Owner");
+        using var admin = await As(s, "Admin");
+        using var approver = await As(s, "Approver");
+        foreach (var (client, project) in new[] { (owner, s.Project), (admin, hidden) })
+        {
+            var made = await JsonOf(await client.PostAsJsonAsync(Links, CreateBody(s, project: project)));
+            (await approver.PostAsJsonAsync($"{Links}/revisions/{made.GetProperty("revisionId").GetGuid()}/approve", new { })).EnsureSuccessStatusCode();
+        }
+
+        using var response = await owner.GetAsync($"{Logins}/{s.Asset}/usage");
+
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain(hiddenName, text, StringComparison.Ordinal);
+        var projects = JsonDocument.Parse(text).RootElement.GetProperty("connections").EnumerateArray().Select(c => c.GetProperty("projectName").GetString()).OrderBy(n => n, StringComparer.Ordinal).ToList();
+        Assert.Contains("Another project", projects);
+        Assert.Contains(s.ProjectName, projects);
+        using var adminResponse = await admin.GetAsync($"{Logins}/{s.Asset}/usage"); // a tenant Admin reaches every project: real names
+        Assert.Contains(hiddenName, await adminResponse.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 }
