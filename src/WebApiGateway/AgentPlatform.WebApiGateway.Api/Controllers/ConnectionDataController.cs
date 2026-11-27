@@ -8,7 +8,7 @@
 //   POST   api/v1/connections/{connectionId}/data-items/tables     add the ticked tables or views of a Completed Discover job (connectors.manage); same audit
 //   DELETE api/v1/connections/{connectionId}/data-items/{key}      remove an item from the Draft (connectors.manage); same audit
 //   POST   api/v1/connections/{connectionId}/query-tests           request a query test, 202 { jobId } (connectors.manage); connectors.query.test-requested, written BEFORE the job exists
-//   GET    api/v1/connections/{connectionId}/query-tests/{jobId}   read the result (connectors.manage; only the requester); Cache-Control: no-store
+//   GET    api/v1/connections/{connectionId}/query-tests/{jobId}   read the result (connectors.manage; only the requester); Cache-Control: no-store; connectors.query.test-read (best effort: connection, job, outcome code, row count, expired; never a row or a value; a 404 is the pipeline's Denied row)
 // The data saves audit keys and counts only (action, key, keys, keyCount, itemCount): never SQL text, parameter values or rows. No request or response body is logged on these routes.
 
 using AgentPlatform.AgentCatalog.Application.Connectors.Data;
@@ -101,16 +101,25 @@ public sealed class ConnectionDataController : CatalogControllerBase
         return Accepted($"/api/v1/connections/{connectionId}/query-tests/{accepted.JobId}", accepted);
     });
 
-    /// <summary>Reads a test result: only the requester sees it; rows only until the result time passes. 404 for anything else. The answer is never cached.</summary>
+    /// <summary>Reads a test result: only the requester sees it; rows only until the result time passes. 404 for anything else. The answer is never cached. A successful read is audited (connectors.query.test-read).</summary>
     /// <param name="connectionId">The connection id.</param>
     /// <param name="jobId">The job id.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
+    /// <remarks>Steps: read the result through the service (a refusal is its 404 and the pipeline writes the Denied row); set the audit facts (outcome code, row count, expired: counts and fixed codes only); answer 200.</remarks>
+    [Audited("connectors.query.test-read")]
     [HttpGet("api/v1/connections/{connectionId:guid}/query-tests/{jobId:guid}")]
     [Authorize(Policy = AuthorizationPolicyNames.CanManageConnectors)]
     public Task<IActionResult> GetTest(Guid connectionId, Guid jobId, CancellationToken cancellationToken) => RunAsync(async () =>
     {
         NoStore();
-        return Ok(await _tests.GetAsync(connectionId, jobId, cancellationToken).ConfigureAwait(false));
+        var view = await _tests.GetAsync(connectionId, jobId, cancellationToken).ConfigureAwait(false);
+        var facts = HttpContext.AuditFacts().Set("rowCount", view.RowCount).Set("expired", view.Expired);
+        if (view.OutcomeCode is { } outcome)
+        {
+            facts.Set("outcomeCode", outcome);
+        }
+
+        return Ok(view);
     });
 
     /// <summary>Marks the response as never cacheable (a test result holds customer data).</summary>

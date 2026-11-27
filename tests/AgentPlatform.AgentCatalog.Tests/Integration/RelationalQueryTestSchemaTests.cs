@@ -364,6 +364,80 @@ public sealed class RelationalQueryTestSchemaTests
         }
     }
 
+    // ------------------------------------------------------------------ migration 0073: the tested-target hash (SE-B11)
+
+    /// <summary>0073: only a Test job may carry TestedTargetSha256, and only 64 lower-case hex characters (binary collation): other kinds, upper case and a short value are refused by the CHECKs.</summary>
+    [Fact]
+    public async Task TestedTargetSha256_IsOnlyForATestJob_AndLowerHex()
+    {
+        var w = await NewWorldAsync();
+        var c = await NewConnectionWithPairAsync(w, null, null);
+        var test = await InsertJobAsync(w, c, "Test");
+        try
+        {
+            Assert.Equal(547, (await FailsAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{new string('A', 64)}' WHERE JobId = @J;", ("@J", test))).Number);
+            Assert.Equal(547, (await FailsAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{new string('a', 63)}' WHERE JobId = @J;", ("@J", test))).Number);
+            Assert.Equal(547, (await FailsAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{new string('g', 64)}' WHERE JobId = @J;", ("@J", test))).Number);
+            await ExecAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{Sha}' WHERE JobId = @J;", ("@J", test));
+            await CleanAsync(test);
+
+            var queryTest = await InsertJobAsync(w, c, "QueryTest");
+            Assert.Equal(547, (await FailsAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{Sha}' WHERE JobId = @J;", ("@J", queryTest))).Number);
+            await CleanAsync(queryTest);
+            var introspection = await InsertJobAsync(w, c, "Introspection");
+            Assert.Equal(547, (await FailsAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{Sha}' WHERE JobId = @J;", ("@J", introspection))).Number);
+            await CleanAsync(introspection);
+        }
+        finally
+        {
+            await ExecAsync($"DELETE FROM {Jobs} WHERE ConnectionId = @C;", ("@C", c));
+        }
+    }
+
+    /// <summary>0073: the hash goes NULL to value once (50553): it cannot change or be cleared, and no job can be inserted carrying one.</summary>
+    [Fact]
+    public async Task TestedTargetSha256_GoesNullToValueOnce()
+    {
+        var w = await NewWorldAsync();
+        var c = await NewConnectionWithPairAsync(w, null, null);
+        try
+        {
+            Assert.Equal(50553, (await FailsAsync(
+                $"INSERT INTO {Jobs} (JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind, TestedTargetSha256) SELECT NEWID(), @T, @C, RevisionId, @U, N'Test', '{Sha}' FROM connectors.ConnectionRevisions WHERE ConnectionId = @C;",
+                ("@T", w.TenantId), ("@C", c), ("@U", w.Maker))).Number);
+            var test = await InsertJobAsync(w, c, "Test");
+            await ExecAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{Sha}' WHERE JobId = @J;", ("@J", test));
+            Assert.Equal(50553, (await FailsAsync($"UPDATE {Jobs} SET TestedTargetSha256 = '{new string('b', 64)}' WHERE JobId = @J;", ("@J", test))).Number);
+            Assert.Equal(50553, (await FailsAsync($"UPDATE {Jobs} SET TestedTargetSha256 = NULL WHERE JobId = @J;", ("@J", test))).Number);
+            await ExecAsync($"UPDATE {Jobs} SET ElapsedMs = 4 WHERE JobId = @J;", ("@J", test)); // other columns of the same row still update (the column is untouched)
+        }
+        finally
+        {
+            await ExecAsync($"DELETE FROM {Jobs} WHERE ConnectionId = @C;", ("@C", c));
+        }
+    }
+
+    /// <summary>0073 grants: the Runner may set TestedTargetSha256 on its Test job; the Platform API may not update it (an insert carrying a value is refused by the trigger for every principal, proved above as the owner).</summary>
+    [Fact]
+    public async Task TestedTargetSha256_RunnerMaySet_PlatformApiMayNot()
+    {
+        var w = await NewWorldAsync();
+        var c = await NewConnectionWithPairAsync(w, null, null);
+        var test = await InsertJobAsync(w, c, "Test");
+        try
+        {
+            await WithUserAsync(Runner, user => AsUserAsync(user, $"UPDATE {Jobs} SET TestedTargetSha256 = '{Sha}' WHERE JobId = @J;", ("@J", test)));
+            await WithUserAsync(PlatformApi, async user =>
+            {
+                await DeniedAsync(user, $"UPDATE {Jobs} SET TestedTargetSha256 = '{Sha}' WHERE JobId = @J;", ("@J", test));
+            });
+        }
+        finally
+        {
+            await ExecAsync($"DELETE FROM {Jobs} WHERE ConnectionId = @C;", ("@C", c));
+        }
+    }
+
     /// <summary>Reads one text value for a job.</summary>
     private static async Task<string?> TextAsync(string sql, Guid job)
     {

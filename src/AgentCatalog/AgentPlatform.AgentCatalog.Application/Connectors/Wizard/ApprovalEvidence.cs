@@ -21,7 +21,7 @@ namespace AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 /// <param name="Checked">True when the write-rights probe ran and answered; false when the result says it did not (the probe failed or was not run): the login is then unknown.</param>
 /// <param name="LoginCanWrite">True when a warning code of <see cref="WriteRightsRule.CanWriteCodes"/> was reported (write, alter, execute or sysadmin).</param>
 /// <param name="CheckedAt">When the job that produced it finished (UTC).</param>
-/// <param name="Source">Test (a Connection Test job of the revision) or QueryTest (a query test job on the Active revision, same login and server).</param>
+/// <param name="Source">Test (a Connection Test job of the revision that tested the revision's CURRENT pair and destination) or QueryTest (a query test job on the Active revision, same login and server).</param>
 public sealed record WriteRightsFact(bool Checked, bool LoginCanWrite, DateTime CheckedAt, string Source);
 
 /// <summary>The owner's read-only login rule as pure functions.</summary>
@@ -94,6 +94,65 @@ public static class WriteRightsRule
     /// <param name="fact">The newest fact, or null.</param>
     /// <returns>Whether the approval is refused.</returns>
     public static bool Blocks(WriteRightsFact? fact) => fact is null || !fact.Checked || fact.LoginCanWrite;
+
+    /// <summary>The digest of the credential pair and destination of a revision, in the form a Connection Test records (SE-B11).</summary>
+    /// <param name="revision">The revision (credential target type and scope name).</param>
+    /// <param name="details">The revision's relational details (server, port, database).</param>
+    /// <returns>The same value <see cref="WriteRightsTarget.Hash"/> gives the Runner for the target it tested.</returns>
+    public static string TargetHash(ConnectionRevisionRecord revision, RelationalDetailsRecord details)
+    {
+        ArgumentNullException.ThrowIfNull(revision);
+        ArgumentNullException.ThrowIfNull(details);
+        return WriteRightsTarget.Hash(revision.CredentialTargetType, revision.CredentialScopeName, details.Server, details.Port, details.Database);
+    }
+
+    /// <summary>True when the revision uses another credential pair or server, port or database than the Active revision (fail-closed: no Active revision or no Active details counts as changed).</summary>
+    /// <param name="bundle">The submission bundle.</param>
+    /// <returns>Whether the login or destination changes with this approval.</returns>
+    /// <remarks>Steps: no relational details on the revision is not a relational login change (false); no Active revision or details is a change; otherwise compare the two target digests.</remarks>
+    public static bool TargetChanged(SubmissionBundle bundle)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        if (bundle.RelationalDetails is null)
+        {
+            return false;
+        }
+
+        if (bundle.ActiveRevision is null || bundle.ActiveRelationalDetails is null)
+        {
+            return true;
+        }
+
+        return !string.Equals(TargetHash(bundle.Revision, bundle.RelationalDetails), TargetHash(bundle.ActiveRevision, bundle.ActiveRelationalDetails), StringComparison.Ordinal);
+    }
+
+    /// <summary>True when the definition this approval activates (the Draft version, else the Published one) contains at least one approvedQuery operation.</summary>
+    /// <param name="bundle">The submission bundle.</param>
+    /// <returns>Whether any query would run through the activated login.</returns>
+    public static bool HasQueries(SubmissionBundle bundle)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        var operations = OperationKeyGuard.ParseOperations((bundle.DraftVersion ?? bundle.PublishedVersion)?.ManifestJson);
+        return operations is not null && operations.Any(o => o.Kind == RelationalConstants.ApprovedQueryKind);
+    }
+
+    /// <summary>The owner's read-only rule as ONE decision, used by the in-transaction check and the approver's view alike.</summary>
+    /// <param name="bundle">The submission bundle (carrying the bound write-rights evidence).</param>
+    /// <param name="changes">What the Draft version adds and removes.</param>
+    /// <returns>True when the approval is refused with <see cref="RefusalCode"/>.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. The rule applies when the Draft adds or changes a query, OR when the resulting definition has queries and the revision changes the credential pair or server/port/database against the Active revision
+    ///    (a swap to a writable login with unchanged queries is blocked too, fail-closed).
+    /// 2. When it applies, the approval is refused unless the bound evidence says the login was checked and cannot write.
+    /// </remarks>
+    public static bool Refuses(SubmissionBundle bundle, DefinitionChangeSet changes)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        ArgumentNullException.ThrowIfNull(changes);
+        var applies = changes.ChangesQueries || (HasQueries(bundle) && TargetChanged(bundle));
+        return applies && Blocks(bundle.WriteRights);
+    }
 }
 
 /// <summary>What a Draft definition version adds and removes against the newest Published one.</summary>
@@ -231,8 +290,21 @@ public static class QueryDeclarations
     /// <returns>64 hex characters.</returns>
     public static string Sha256Hex(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
+    /// <summary>One declared input of a query in the canonical form that is hashed.</summary>
+    /// <param name="Name">The input name.</param>
+    /// <param name="Type">The declared type.</param>
+    /// <param name="Required">Whether the input is required.</param>
+    /// <param name="MaxLength">The maximum length, or null.</param>
+    /// <param name="Precision">The numeric precision, or null.</param>
+    /// <param name="Scale">The numeric scale, or null.</param>
+    /// <param name="Sensitive">Whether the input is marked sensitive.</param>
     private sealed record DeclaredInput(string Name, string Type, bool Required, int? MaxLength, int? Precision, int? Scale, bool Sensitive);
 
+    /// <summary>Writes the canonical JSON of the declarations and hashes it.</summary>
+    /// <param name="inputs">The inputs in declared order.</param>
+    /// <param name="sensitiveColumns">The names of the sensitive columns (sorted ordinally here).</param>
+    /// <returns>Lower-case hex SHA-256 of the canonical JSON.</returns>
+    /// <remarks>Steps: write the parameters array (name, type, required, optional numbers, sensitive) in order, then the sorted sensitive column names; hash the UTF-8 bytes.</remarks>
     private static string Write(IReadOnlyList<DeclaredInput> inputs, IEnumerable<string> sensitiveColumns)
     {
         using var stream = new MemoryStream();
@@ -267,6 +339,10 @@ public static class QueryDeclarations
         return Convert.ToHexString(SHA256.HashData(stream.ToArray())).ToLowerInvariant();
     }
 
+    /// <summary>Writes a number property, or null when the value is missing.</summary>
+    /// <param name="writer">The JSON writer.</param>
+    /// <param name="name">The property name.</param>
+    /// <param name="value">The value, or null.</param>
     private static void WriteNumber(Utf8JsonWriter writer, string name, int? value)
     {
         if (value is { } v)
@@ -279,10 +355,22 @@ public static class QueryDeclarations
         }
     }
 
+    /// <summary>Reads a string property, or null when absent or not a string.</summary>
+    /// <param name="element">The object.</param>
+    /// <param name="name">The property name.</param>
+    /// <returns>The text, or null.</returns>
     private static string? Text(JsonElement element, string name) => element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+    /// <summary>Reads a boolean property; absent or not true is false.</summary>
+    /// <param name="element">The object.</param>
+    /// <param name="name">The property name.</param>
+    /// <returns>Whether the property is the JSON value true.</returns>
     private static bool Flag(JsonElement element, string name) => element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
 
+    /// <summary>Reads an integer property, or null when absent or not an int.</summary>
+    /// <param name="element">The object.</param>
+    /// <param name="name">The property name.</param>
+    /// <returns>The number, or null.</returns>
     private static int? Number(JsonElement element, string name) => element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
 }
 

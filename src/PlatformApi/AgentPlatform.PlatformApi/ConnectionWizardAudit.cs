@@ -52,6 +52,9 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
     /// <summary>A query test was requested, or refused (build-project-connections-b SE-B09; written by QueryTestAuditAdapter).</summary>
     public const string QueryTestRequested = "connectors.query.test-requested";
 
+    /// <summary>A query test result was read (build-project-connections-b, revision cycle 1; written by the audited-endpoint pipeline, best effort; never a row or a value).</summary>
+    public const string QueryTestRead = "connectors.query.test-read";
+
     /// <summary>A connection was submitted for the one approval.</summary>
     public const string ConnectionSubmitted = "connectors.connection.submitted";
 
@@ -95,6 +98,14 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Digest("queryTextSha256", loggable: true),
             AuditAttributeSpec.Integer("parameterCount", loggable: true),
             AuditAttributeSpec.Integer("sampleValueCount", loggable: true)),
+        AuditEventTypeDefinition.Of(
+            QueryTestRead,
+            ConnectorsCategory,
+            AuditAttributeSpec.Identifier("connectionId", loggable: true),
+            AuditAttributeSpec.Identifier("jobId", loggable: true),
+            AuditAttributeSpec.Text("outcomeCode", 40, loggable: true),
+            AuditAttributeSpec.Integer("rowCount", loggable: true),
+            AuditAttributeSpec.Flag("expired", loggable: true)),
         SubmissionEvent(ConnectionSubmitted),
         AuditEventTypeDefinition.Of(
             ConnectionApproved,

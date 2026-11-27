@@ -24,57 +24,81 @@ public sealed class QueryTestServiceTests
     private const string Select = "SELECT Id, Name FROM dbo.items WHERE Id >= @min";
     private const string IntegerMin = "[{\"name\":\"min\",\"type\":\"integer\",\"required\":true}]";
 
+    /// <summary>Test double or helper: stub store.</summary>
     private sealed class StubStore : IRelationalJobResultStore
     {
+        /// <summary>Gets or sets the payload.</summary>
         public QueryTestPayload? Payload { get; set; }
 
+        /// <summary>Gets or sets the takes.</summary>
         public int Takes { get; private set; }
 
+        /// <summary>Test helper: take query test payload.</summary>
         public Task<QueryTestPayload?> TakeQueryTestPayloadAsync(RelationalJobTarget target, CancellationToken cancellationToken)
         {
             Takes++;
             return Task.FromResult(Payload);
         }
 
+        /// <inheritdoc/>
         public Task<bool> TryClaimAsync(RelationalJobTarget target, string runnerId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        /// <inheritdoc/>
         public Task<RelationalJobTarget?> ClaimNextAsync(string runnerId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        /// <inheritdoc/>
         public Task<bool> CompleteAsync(RelationalJobTarget target, DiscoveryOutcome outcome, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        /// <inheritdoc/>
         public Task<bool> CompleteTestAsync(RelationalJobTarget target, ConnectionTestResult result, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        /// <inheritdoc/>
         public Task<bool> CompleteQueryTestAsync(RelationalJobTarget target, QueryTestOutcome outcome, DateTime purgeAfter, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        /// <inheritdoc/>
         public Task<int> ExpireStaleAsync(TimeSpan olderThan, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
+    /// <summary>Test double or helper: rig.</summary>
     private sealed class Rig
     {
+        /// <summary>Gets the tenant.</summary>
         public Guid Tenant { get; } = Guid.NewGuid();
 
+        /// <summary>Gets the connection.</summary>
         public Guid Connection { get; } = Guid.NewGuid();
 
+        /// <summary>Gets the revision.</summary>
         public Guid Revision { get; } = Guid.NewGuid();
 
+        /// <summary>Gets the job.</summary>
         public Guid Job { get; } = Guid.NewGuid();
 
+        /// <summary>Gets the requester.</summary>
         public Guid Requester { get; } = Guid.NewGuid();
 
+        /// <summary>Gets the provider.</summary>
         public FakeProvider Provider { get; } = new();
 
+        /// <summary>Gets the logins.</summary>
         public RecordingLoginSource Logins { get; } = new();
 
+        /// <summary>Gets the recorder.</summary>
         public CapturingRecorder Recorder { get; } = new();
 
+        /// <summary>Gets the store.</summary>
         public StubStore Store { get; } = new();
 
+        /// <summary>Gets the details.</summary>
         public FakeDetailsReader Details { get; } = new();
 
+        /// <summary>Gets the service.</summary>
         public RelationalQueryTestService Service { get; }
 
+        /// <summary>Gets the target.</summary>
         public RelationalJobTarget Target => new(Tenant, Connection, Revision, Job, Requester, RelationalJobKinds.QueryTest);
 
+        /// <summary>Creates the rig.</summary>
         public Rig(ConnectionDetails? details = null)
         {
             Details.Rows[(Tenant, Connection, Revision)] = details ?? new ConnectionDetails("dbhost", 1433, "Lab", EncryptMode.Mandatory, false, true);
@@ -82,10 +106,12 @@ public sealed class QueryTestServiceTests
             Service = new RelationalQueryTestService(resolver, new RelationalProviderRegistry(new[] { Provider }), Recorder, new AllowListStatementValidator(), Store);
         }
 
+        /// <summary>Test helper: payload.</summary>
         public void Payload(string sql, string parameters = IntegerMin, string? samples = "{\"min\":1}", string? hash = null, Guid? tenant = null) =>
             Store.Payload = new QueryTestPayload(Job, tenant ?? Tenant, sql, hash ?? Hash(sql), parameters, samples);
     }
 
+    /// <summary>Test helper: hash.</summary>
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     /// <summary>SE-B06: a connection whose cost guard is Off runs a test with the operator default; Custom and Default are kept.</summary>

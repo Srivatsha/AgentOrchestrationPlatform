@@ -11,6 +11,7 @@
 //     (SE-B10), shows "test-run" by text and declaration hash (SE-B17), the columns a table gains with the number of links that picked it, and the tools pinned to a removed key (SE-B18).
 
 using System.Text.Json;
+using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Connectors.Data;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
@@ -41,12 +42,14 @@ public sealed class ConnectionApprovalQueryTests
         return (tenant, maker, checker, viewer, connection, submission);
     }
 
+    /// <summary>Test helper: approve.</summary>
     private static async Task ApproveAsync(DataActor checker, SubmissionRecord submission)
     {
         var view = await checker.Rel.Approvals.GetAsync(submission.SubmissionId, default);
         await checker.Rel.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
     }
 
+    /// <summary>Test helper: assert nothing applied.</summary>
     private static async Task AssertNothingAppliedAsync(Guid connection, SubmissionRecord submission)
     {
         Assert.Equal("Pending", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", submission.SubmissionId)));
@@ -167,6 +170,7 @@ public sealed class ConnectionApprovalQueryTests
 
     // ------------------------------------------------------------------ SE-B11, query tests as evidence
 
+    /// <summary>Test helper: test request.</summary>
     private static QueryTestRequest TestRequest(string sql = DataSupport.VendorQuery, string type = "integer", bool required = true) =>
         new(sql, new[] { new QueryParameterInput("id", type, required) }, new Dictionary<string, JsonElement> { ["id"] = JsonDocument.Parse(type == "integer" ? "5" : "\"5\"").RootElement.Clone() }, null);
 
@@ -180,6 +184,7 @@ public sealed class ConnectionApprovalQueryTests
             ("@J", jobId), ("@R", resultJson), ("@M", purgeAfterMinutes));
     }
 
+    /// <summary>Test helper: result.</summary>
     private static string Result(bool isChecked, string warnings = "", bool canWrite = false) =>
         "{\"version\":1,\"outcomeCode\":\"OK\",\"message\":null,\"elapsedMs\":12,\"columns\":[{\"name\":\"VendorId\",\"sqlType\":\"int\",\"readable\":true}],\"columnsTruncated\":false,\"rows\":[[\"1\"]],\"rowCount\":1,"
         + "\"truncated\":false,\"cellsTruncated\":false,\"writeRights\":{\"checked\":" + (isChecked ? "true" : "false") + ",\"warnings\":[" + warnings + "],\"loginCanWrite\":" + (canWrite ? "true" : "false") + "}}";
@@ -222,6 +227,159 @@ public sealed class ConnectionApprovalQueryTests
         var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => ApproveAsync(checker, refreshed));
 
         Assert.Equal(Code, refused.Code);
+    }
+
+    // ------------------------------------------------------------------ SE-B11, evidence bound to the tested target (revision cycle 1)
+
+    /// <summary>Approves and expects the owner-rule refusal, audited Denied for that submission.</summary>
+    /// <param name="checker">The approver.</param>
+    /// <param name="submission">The submission.</param>
+    private static async Task AssertRefusedAsync(DataActor checker, SubmissionRecord submission)
+    {
+        var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => ApproveAsync(checker, submission));
+        Assert.Equal(Code, refused.Code);
+        Assert.Contains(checker.WizardAudit!.Events, e => e.Action == WizardAuditAction.Approved && e.Outcome == WizardAuditOutcome.Denied && e.ReasonCode == Code && e.SubmissionId == submission.SubmissionId);
+        Assert.DoesNotContain(checker.WizardAudit.Events, e => e.Action == WizardAuditAction.Approved && e.Outcome == WizardAuditOutcome.Granted && e.SubmissionId == submission.SubmissionId);
+    }
+
+    /// <summary>The connection's current name (the wizard save repeats it).</summary>
+    /// <param name="maker">The caller.</param>
+    /// <param name="connection">The connection.</param>
+    /// <returns>The name.</returns>
+    private static async Task<string> NameOfAsync(DataActor maker, Guid connection) => (await maker.Rel.Connections.GetAsync(connection, default)).Connection.Name;
+
+    /// <summary>Switches the Draft's credential pair through the wizard save (the Draft revision is edited in place).</summary>
+    /// <param name="maker">The caller.</param>
+    /// <param name="connection">The connection.</param>
+    /// <remarks>Steps: register the scope for the tenant (the platform list holds only db-read), then save the wizard form with the other scope name and the connection's current manifest (the Draft's, else the published one), so the queries stay.</remarks>
+    private static async Task SwitchPairThroughTheWizardAsync(DataActor maker, Guid connection)
+    {
+        await RegisterWriterScopeAsync(maker);
+        var manifest = await DataSupport.DraftManifestAsync(connection) ?? await DataSupport.PublishedManifestAsync(connection);
+        await maker.Rel.Wizard.SaveDraftAsync(
+            RelationalWizardSupport.Save(connectionId: connection, name: await NameOfAsync(maker, connection), scope: "db-writer") with { ManifestJson = manifest }, default);
+    }
+
+    /// <summary>Registers the scope name "db-writer" for the caller's tenant (the platform list holds only db-read); idempotent.</summary>
+    /// <param name="maker">The caller.</param>
+    private static Task RegisterWriterScopeAsync(DataActor maker) => ExecAsync(
+        "IF NOT EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @T AND TargetType = N'Relational' AND ScopeName = N'db-writer') INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy) VALUES (@T, N'Relational', N'db-writer', @U);",
+        ("@T", maker.TenantId), ("@U", maker.UserId));
+
+    /// <summary>SE-B11 (blocking finding): a clean Test of the read-only pair is no evidence once the wizard switches the Draft to another pair: the new query is refused, audited Denied, nothing applied.</summary>
+    [Fact]
+    public async Task ACleanTest_IsNotEvidence_AfterTheWizardSwitchesThePair()
+    {
+        var (_, maker, checker, _, connection, _) = await PendingQueryAsync(null);
+        await SwitchPairThroughTheWizardAsync(maker, connection);
+        var refreshed = await maker.Rel.Approvals.SubmitAsync(connection, default);
+
+        var view = await checker.Rel.Approvals.GetAsync(refreshed.SubmissionId, default);
+        Assert.True(view.QueryApprovalBlocked);
+        Assert.Null(view.WriteRights);
+        await AssertRefusedAsync(checker, refreshed);
+        await AssertNothingAppliedAsync(connection, refreshed);
+    }
+
+    /// <summary>SE-B11: the same through the details route when the server or the database is changed after the Test.</summary>
+    [Theory]
+    [InlineData("server")]
+    [InlineData("database")]
+    public async Task ACleanTest_IsNotEvidence_AfterTheDetailsRouteChangesTheDestination(string what)
+    {
+        var (_, maker, checker, _, connection, _) = await PendingQueryAsync(null);
+        var input = what == "server"
+            ? RelationalWizardSupport.Details(server: "db2.example.test")
+            : new RelationalDetailsInput(RelationalWizardSupport.Server, 1433, "OtherDatabase", "Mandatory", false, true, null, null);
+        await maker.Rel.Relational.PutDraftDetailsAsync(connection, input, default);
+        var refreshed = await maker.Rel.Approvals.SubmitAsync(connection, default);
+
+        await AssertRefusedAsync(checker, refreshed);
+    }
+
+    /// <summary>SE-B11: the same through the legacy connection route (a Draft revision saved with another credential pair).</summary>
+    [Fact]
+    public async Task ACleanTest_IsNotEvidence_AfterTheLegacyRouteSwitchesThePair()
+    {
+        var (_, maker, checker, _, connection, _) = await PendingQueryAsync(null);
+        await RegisterWriterScopeAsync(maker);
+        var draft = (await maker.Rel.Connections.GetAsync(connection, default)).Revisions.Single(r => r.Status == "Draft");
+        // The service refuses a relational connection on this route (it has its own wizard), so the store behind it is called directly: the store is the layer that edits the Draft in place.
+        await new AgentPlatform.AgentCatalog.Infrastructure.Persistence.SqlConnectionStore(ConnectionString).SaveDraftRevisionAsync(
+            maker.TenantId, connection, maker.UserId, new ConnectionRevisionContent(draft.BaseUrl, draft.ParametersJson, draft.CredentialTargetType, "db-writer", draft.MaxRecordsPerCall), default);
+        var refreshed = await maker.Rel.Approvals.SubmitAsync(connection, default);
+
+        await AssertRefusedAsync(checker, refreshed);
+    }
+
+    /// <summary>SE-B11: a Test re-run AFTER the change, clean, is evidence for the new pair: approval succeeds.</summary>
+    [Fact]
+    public async Task ATestRerunAfterTheChange_IsEvidenceForTheNewPair()
+    {
+        var (_, maker, checker, _, connection, _) = await PendingQueryAsync(null);
+        await SwitchPairThroughTheWizardAsync(maker, connection);
+        await DataSupport.RecordTestAsync(maker, connection, null);
+        var refreshed = await maker.Rel.Approvals.SubmitAsync(connection, default);
+
+        await ApproveAsync(checker, refreshed);
+
+        Assert.Equal("Approved", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", refreshed.SubmissionId)));
+    }
+
+    /// <summary>SE-B11: a Test row with no target hash (every job from before migration 0073, or a test the Runner could not pin) is never evidence, even though it is clean.</summary>
+    [Fact]
+    public async Task ATestWithNoTargetHash_IsNotEvidence()
+    {
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
+        await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
+        await DataSupport.RecordTestAsync(maker, connection, null, bindTarget: false);
+        var submission = await maker.Rel.Approvals.SubmitAsync(connection, default);
+
+        var view = await checker.Rel.Approvals.GetAsync(submission.SubmissionId, default);
+        Assert.Null(view.WriteRights);
+        Assert.True(view.QueryApprovalBlocked);
+        await AssertRefusedAsync(checker, submission);
+    }
+
+    /// <summary>E1 (owner rule, fail-closed): a pair swap with UNCHANGED queries is refused when the new login was never checked, and allowed once a clean Test of the new pair exists.</summary>
+    [Fact]
+    public async Task ALoginSwap_WithUnchangedQueries_IsRefusedUntilTheNewLoginIsChecked()
+    {
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
+        await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
+        await DataSupport.ApproveAsync(maker, checker, connection); // the query is published with a read-only login
+        await SwitchPairThroughTheWizardAsync(maker, connection);
+        var swap = await maker.Rel.Approvals.SubmitAsync(connection, default);
+
+        var view = await checker.Rel.Approvals.GetAsync(swap.SubmissionId, default);
+        Assert.Empty(view.QueriesAdded!);
+        Assert.True(view.QueryApprovalBlocked);
+        await AssertRefusedAsync(checker, swap);
+
+        await DataSupport.RecordTestAsync(maker, connection, "LOGIN_CAN_WRITE"); // checked, and the new login can write: still refused
+        await AssertRefusedAsync(checker, swap); // a Test changes no revision content, so the same submission is still the one waiting
+
+        await DataSupport.RecordTestAsync(maker, connection, null);
+        await ApproveAsync(checker, swap);
+        Assert.Equal("Approved", await TextAsync("SELECT Status FROM connectors.ConnectionSubmissions WHERE SubmissionId = @S;", ("@S", swap.SubmissionId)));
+    }
+
+    /// <summary>E1: with queries published and NO change of login or destination, a submission is unaffected by the rule (a table is added, no Test needed).</summary>
+    [Fact]
+    public async Task UnchangedQueries_WithNoLoginChange_AreUnaffected()
+    {
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
+        await maker.Data.SaveQueryAsync(connection, DataSupport.Query(), default);
+        await DataSupport.ApproveAsync(maker, checker, connection);
+        var job = await DataSupport.DiscoverAsync(maker, connection, DataSupport.ClashProposal);
+        await maker.Data.AddTablesAsync(connection, new AddTablesRequest(job, new[] { "read_vendors" }), default);
+
+        await DataSupport.ApproveAsync(maker, checker, connection, readOnlyCheck: false);
+
+        Assert.Contains("read_vendors", DataSupport.Keys(await DataSupport.PublishedManifestAsync(connection)));
     }
 
     // ------------------------------------------------------------------ SE-B10 at approval

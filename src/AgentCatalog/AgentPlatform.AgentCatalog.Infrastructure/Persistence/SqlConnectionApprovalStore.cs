@@ -439,7 +439,9 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
     /// <returns>The newest fact, or null when none exists.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. The newest Completed Connection Test job (outcome OK) of the revision itself: its warning codes (SE-B11 (1) data lives there; the Runner marks an unanswered probe LOGIN_RIGHTS_UNKNOWN).
+    /// 1. The newest Completed Connection Test job (outcome OK) of the revision itself THAT TESTED THE REVISION'S CURRENT TARGET: its TestedTargetSha256 must equal the digest of the revision's
+    ///    credential pair and server/port/database as read now (under the approval lock at approval; a Draft is edited in place, so an older Test of another pair or destination is no evidence). A job with
+    ///    no digest (before migration 0073, or one the Runner could not pin) is no evidence. Its warning codes are the fact (the Runner marks an unanswered probe LOGIN_RIGHTS_UNKNOWN).
     /// 2. When the Active revision has the SAME login (credential pair) and the SAME server, port and database, the newest query test job on the Active revision whose result document still exists (not purged:
     ///    a query test runs only on the Active revision, SE-B01, and its result is kept 15 minutes) with its writeRights object checked=true or not.
     /// 3. "Latest" is the job that finished last (CompletedAt, UTC); a test before it does not count once a newer one exists.
@@ -453,8 +455,9 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
             connection, transaction,
             @"SELECT TOP (1) CompletedAt, WarningCodes FROM connectors.RelationalIntrospectionJobs
               WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND JobKind = N'Test' AND Status = N'Completed' AND OutcomeCode = N'OK' AND CompletedAt IS NOT NULL
+                AND TestedTargetSha256 = @H
               ORDER BY CompletedAt DESC;",
-            ("@T", tenantId), ("@C", connectionId), ("@R", revision.RevisionId)))
+            ("@T", tenantId), ("@C", connectionId), ("@R", revision.RevisionId), ("@H", WriteRightsRule.TargetHash(revision, details))))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

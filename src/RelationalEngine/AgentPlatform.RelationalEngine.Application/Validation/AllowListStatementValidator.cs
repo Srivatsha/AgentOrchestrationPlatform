@@ -30,6 +30,11 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
     /// <summary>Most tokens of one template (threat model 6.2).</summary>
     public const int MaxTokens = 500;
 
+    /// <summary>Revision cycle 1 (SE-B12 follow-up): the most distinct table and view names one statement may read. The provider resolves at most this many names before running, so a statement with more would
+    /// run with names unchecked; it is therefore REFUSED (fail closed) here, in the accepted path every caller shares (check, save, test run, Runner load and run time), with the existing code QUERY_NOT_READ_ONLY
+    /// (no new code, so the existing deny-corpus codes and positions are untouched).</summary>
+    public const int MaxReadsFrom = 100;
+
     /// <summary>Deepest nesting of parentheses, subqueries and operators (threat model 6.2).</summary>
     public const int MaxDepth = 32;
 
@@ -77,9 +82,15 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
 
             var parser = new Parser(lexed.Tokens, declared);
             parser.ParseStatement();
-            return parser.UnusedParameter()
-                ? StatementValidationResult.Refused(ParameterUnused)
-                : StatementValidationResult.AcceptedReading(parser.ReadsFrom());
+            if (parser.UnusedParameter())
+            {
+                return StatementValidationResult.Refused(ParameterUnused);
+            }
+
+            var reads = parser.ReadsFrom();
+            return reads.Count > MaxReadsFrom
+                ? StatementValidationResult.Refused(SqlLexer.NotReadOnly)
+                : StatementValidationResult.AcceptedReading(reads);
         }
         catch (Refusal refusal)
         {
@@ -179,9 +190,9 @@ public sealed class AllowListStatementValidator : IReadOnlyStatementValidator
         /// <returns>True when at least one declared parameter is unused.</returns>
         public bool UnusedParameter() => _declared.Any(d => !_used.Contains(d));
 
-        /// <summary>SE-B13: the table and view names read, as written, without CTE names, deduplicated, at most 100.</summary>
+        /// <summary>SE-B13: the table and view names read, as written, without CTE names, deduplicated. NOT capped here: the caller refuses a statement with more than <see cref="MaxReadsFrom"/> names.</summary>
         /// <returns>The names in order of first appearance.</returns>
-        public IReadOnlyList<string> ReadsFrom() => _reads.Where(n => n.Contains('.') || !_cteNames.Contains(n)).Take(100).ToList();
+        public IReadOnlyList<string> ReadsFrom() => _reads.Where(n => n.Contains('.') || !_cteNames.Contains(n)).ToList();
 
         /// <summary>Parses the whole statement: optional CTE list, one query expression, optional final semicolon, end.</summary>
         public void ParseStatement()

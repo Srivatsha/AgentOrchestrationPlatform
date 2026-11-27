@@ -41,7 +41,7 @@ WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND
 
     private const string CompleteTest = @"
 UPDATE connectors.RelationalIntrospectionJobs
-SET Status = @Status, CompletedAt = SYSUTCDATETIME(), OutcomeCode = @Code, WarningCodes = @Warnings, ElapsedMs = @Elapsed
+SET Status = @Status, CompletedAt = SYSUTCDATETIME(), OutcomeCode = @Code, WarningCodes = @Warnings, ElapsedMs = @Elapsed, TestedTargetSha256 = @Tested
 WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND Status = N'Running' AND JobKind = N'Test';";
 
     private const string Expire = @"
@@ -170,7 +170,7 @@ SELECT @rows;";
     }
 
     /// <inheritdoc/>
-    /// <remarks>One conditional UPDATE guarded by Status = Running, the Test kind and the job's own ids; OK is Completed, any other code is Failed; warning codes are a comma list of fixed engine codes.</remarks>
+    /// <remarks>One conditional UPDATE guarded by Status = Running, the Test kind and the job's own ids; OK is Completed, any other code is Failed; warning codes are a comma list of fixed engine codes; the tested-target hash (SE-B11) is stored with it (NULL when the Runner could not pin the target).</remarks>
     public async Task<bool> CompleteTestAsync(RelationalJobTarget target, ConnectionTestResult result, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -185,6 +185,7 @@ SELECT @rows;";
         var warnings = result.WarningCodes.Count == 0 ? null : Cut(string.Join(',', result.WarningCodes), 200);
         command.Parameters.Add(new SqlParameter { ParameterName = "@Warnings", SqlDbType = SqlDbType.NVarChar, Size = 200, Value = (object?)warnings ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter { ParameterName = "@Elapsed", SqlDbType = SqlDbType.Int, Value = (int)Math.Min(result.ElapsedMs, int.MaxValue) });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Tested", SqlDbType = SqlDbType.Char, Size = 64, Value = (object?)result.TestedTargetSha256 ?? DBNull.Value });
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
     }
 

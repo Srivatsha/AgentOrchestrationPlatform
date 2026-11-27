@@ -78,6 +78,7 @@ public sealed class BrokerQueryTestLeaseTests : IClassFixture<QueryTestLeaseFixt
     /// <param name="fixture">The shared host and seed.</param>
     public BrokerQueryTestLeaseTests(QueryTestLeaseFixture fixture) => _f = fixture;
 
+    /// <summary>Test helper: post.</summary>
     private async Task<HttpResponseMessage> PostAsync(string path, object body, Guid tenant)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
@@ -85,8 +86,10 @@ public sealed class BrokerQueryTestLeaseTests : IClassFixture<QueryTestLeaseFixt
         return await _f.Client.SendAsync(request);
     }
 
+    /// <summary>Test helper: probe job.</summary>
     private Task<HttpResponseMessage> ProbeJobAsync(Guid tenant, Guid jobId) => PostAsync("/credentials/probe", new { relationalJobId = jobId }, tenant);
 
+    /// <summary>Test helper: audit.</summary>
     private static async Task<List<(string EventType, string? Reason, string? Purpose)>> AuditAsync(Guid jobId)
     {
         await using var connection = await BrokerTestData.OpenAsync();

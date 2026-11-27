@@ -23,8 +23,10 @@ public sealed class PartBSliceB2aTests
 
     private const string Head = "{\"manifestVersion\":1,\"engine\":\"Relational\",\"provider\":\"SqlServer\",\"version\":\"1.0.0\",\"display\":{\"name\":\"x\",\"description\":\"y\",\"iconKey\":\"database\"},\"auth\":{\"type\":\"databaseLogin\"},\"operations\":[";
 
+    /// <summary>Test helper: parse.</summary>
     private static RelationalManifestParseResult Parse(params string[] operations) => RelationalManifestParser.Parse(Head + string.Join(',', operations) + "]}", SqlServer);
 
+    /// <summary>Test helper: spec.</summary>
     private static RelationalOperationSpec Spec(string operation)
     {
         var result = Parse(operation);
@@ -32,9 +34,11 @@ public sealed class PartBSliceB2aTests
         return result.Manifest!.Operations[0];
     }
 
+    /// <summary>Test helper: query.</summary>
     private static string Query(string key = "get_po", string sql = "SELECT PoNumber FROM dbo.PurchaseOrders WHERE PoNumber = @po", string paramType = "string", string extraParam = "", string extraOp = "", string columns = "{\"name\":\"PoNumber\",\"type\":\"varchar\"}") =>
         "{\"key\":\"" + key + "\",\"displayName\":\"Get PO\",\"description\":\"d\",\"kind\":\"approvedQuery\",\"sql\":\"" + sql + "\",\"parameters\":[{\"name\":\"po\",\"type\":\"" + paramType + "\",\"required\":true" + extraParam + "}],\"columns\":[" + columns + "]" + extraOp + "}";
 
+    /// <summary>Test helper: table.</summary>
     private static string Table(string key = "read_t", string name = "T", string columns = "{\"name\":\"Id\",\"type\":\"int\"},{\"name\":\"Amount\",\"type\":\"decimal\"},{\"name\":\"Active\",\"type\":\"bit\"},{\"name\":\"Name\",\"type\":\"varchar\"}", string extra = "", string objectKind = "") =>
         "{\"key\":\"" + key + "\",\"displayName\":\"Read T\",\"description\":\"d\",\"kind\":\"readTable\"" + objectKind + ",\"object\":{\"schema\":\"dbo\",\"name\":\"" + name + "\"},\"columns\":[" + columns + "],\"keyColumns\":[\"Id\"]" + extra + "}";
 
@@ -101,6 +105,7 @@ public sealed class PartBSliceB2aTests
 
     // ---------------------------------------------------------------------------------------------------------------------------- SE-B15
 
+    /// <summary>Test helper: bind query.</summary>
     private static BindResult BindQuery(string paramType, object value, string extraParam = "") =>
         RelationalArgumentBinder.Bind(Spec(Query(paramType: paramType, extraParam: extraParam)), JsonSerializer.Serialize(new Dictionary<string, object> { ["po"] = value }));
 
@@ -291,6 +296,7 @@ public sealed class PartBSliceB2aTests
         Assert.Equal(tableHash, OperationFingerprint.Compute(Spec(Table(columns: "{\"name\":\"Id\",\"type\":\"int\"},{\"name\":\"Extra\",\"type\":\"int\"}"))));
     }
 
+    /// <summary>Test helper: ops.</summary>
     private static IReadOnlyList<RelationalOperationSpec> Ops(params string[] operations) => Parse(operations).Manifest!.Operations;
 
     /// <summary>SE-B10: the same content under the same key is allowed; a new key is free; a candidate that only adds an operation is allowed.</summary>

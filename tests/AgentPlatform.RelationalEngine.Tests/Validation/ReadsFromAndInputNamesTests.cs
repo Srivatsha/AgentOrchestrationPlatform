@@ -15,6 +15,7 @@ public sealed class ReadsFromAndInputNamesTests
 {
     private static readonly AllowListStatementValidator Validator = new();
 
+    /// <summary>Test helper: run.</summary>
     private static StatementValidationResult Run(string sql, params string[] parameters) =>
         Validator.Validate(sql, parameters.Select(p => new RelationalParameterDeclaration(p, "string")).ToList(), Array.Empty<RelationalColumnDeclaration>());
 
@@ -60,6 +61,25 @@ public sealed class ReadsFromAndInputNamesTests
 
         Assert.True(result.IsAccepted, result.Code);
         Assert.Equal(new[] { "dbo.T1" }, result.ReadsFrom);
+    }
+
+    /// <summary>Revision cycle 1: exactly 100 distinct names are accepted and all are listed; 101 distinct names are refused QUERY_NOT_READ_ONLY (fail closed, the provider checks at most 100); duplicates do not count twice.</summary>
+    [Fact]
+    public void ReadsFrom_MoreThanOneHundredDistinctNames_IsRefused()
+    {
+        string From(int count) => "SELECT a FROM " + string.Join(", ", Enumerable.Range(0, count).Select(i => "dbo.T" + i));
+
+        var atTheCap = Run(From(100));
+        var overTheCap = Run(From(101));
+        var duplicated = Run(From(100) + ", DBO.t0, dbo.T1");
+
+        Assert.True(atTheCap.IsAccepted, atTheCap.Code);
+        Assert.Equal(100, atTheCap.ReadsFrom.Count);
+        Assert.False(overTheCap.IsAccepted);
+        Assert.Equal("QUERY_NOT_READ_ONLY", overTheCap.Code);
+        Assert.Empty(overTheCap.ReadsFrom);
+        Assert.True(duplicated.IsAccepted, duplicated.Code);
+        Assert.Equal(100, duplicated.ReadsFrom.Count);
     }
 
     /// <summary>A refused statement returns no ReadsFrom (nothing about a refused text is reported).</summary>

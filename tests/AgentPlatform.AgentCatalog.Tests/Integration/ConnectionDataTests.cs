@@ -119,14 +119,31 @@ internal static class DataSupport
     /// Plays the Runner for a Connection Test of the connection's Draft revision: the job is requested through the real service, claimed and Completed OK with the given warning codes (a test oracle, plain
     /// SQL as the database owner; null or empty means the login reported no write right).
     /// </summary>
-    public static async Task<Guid> RecordTestAsync(DataActor maker, Guid connectionId, string? warningCodes)
+    public static async Task<Guid> RecordTestAsync(DataActor maker, Guid connectionId, string? warningCodes, bool bindTarget = true)
     {
         var job = await maker.Rel.Relational.RequestJobAsync(connectionId, "test", default);
         await ExecAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J;", ("@J", job.JobId));
+        var hash = bindTarget ? await DraftTargetHashAsync(connectionId) : null;
         await ExecAsync(
-            "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', WarningCodes = @W, ElapsedMs = 5 WHERE JobId = @J;",
-            ("@J", job.JobId), ("@W", warningCodes));
+            "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', WarningCodes = @W, ElapsedMs = 5, TestedTargetSha256 = @H WHERE JobId = @J;",
+            ("@J", job.JobId), ("@W", warningCodes), ("@H", hash));
         return job.JobId;
+    }
+
+    /// <summary>
+    /// The tested-target digest the Runner would record for the connection's Draft revision as it is NOW (SE-B11): the shared WriteRightsTarget.Hash over the revision's credential pair and
+    /// its details (a test oracle reading the rows as the database owner).
+    /// </summary>
+    public static async Task<string> DraftTargetHashAsync(Guid connectionId)
+    {
+        const string from = @" FROM connectors.ConnectionRevisions r INNER JOIN connectors.RelationalConnectionDetails d ON d.RevisionId = r.RevisionId AND d.TenantId = r.TenantId
+                               WHERE r.ConnectionId = @C AND r.Status = N'Draft';";
+        var type = await TextAsync("SELECT r.CredentialTargetType" + from, ("@C", connectionId));
+        var scope = await TextAsync("SELECT r.CredentialScopeName" + from, ("@C", connectionId));
+        var server = await TextAsync("SELECT d.ServerName" + from, ("@C", connectionId));
+        var port = await TextAsync("SELECT CONVERT(NVARCHAR(10), d.Port)" + from, ("@C", connectionId));
+        var database = await TextAsync("SELECT d.DatabaseName" + from, ("@C", connectionId));
+        return AgentPlatform.RelationalEngine.Domain.WriteRightsTarget.Hash(type, scope, server!, int.Parse(port!, System.Globalization.CultureInfo.InvariantCulture), database!);
     }
 
     /// <summary>A valid query save request.</summary>

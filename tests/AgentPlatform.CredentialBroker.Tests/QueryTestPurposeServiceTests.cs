@@ -20,15 +20,20 @@ using Xunit;
 /// <summary>Unit tests of the relational job kind mapping and the query test cap.</summary>
 public sealed class QueryTestPurposeServiceTests
 {
+    /// <summary>Test double or helper: fake job reader.</summary>
     private sealed class FakeJobReader : IProbeRelationalJobReader
     {
+        /// <summary>Gets the jobs.</summary>
         public Dictionary<Guid, ProbeRelationalJobSnapshot> Jobs { get; } = new();
 
+        /// <inheritdoc/>
         public Task<ProbeRelationalJobSnapshot?> FindAsync(Guid jobId) => Task.FromResult(Jobs.TryGetValue(jobId, out var job) ? job : null);
     }
 
+    /// <summary>Test double or helper: rig.</summary>
     private sealed record Rig(ProbeCredentialBrokerService Service, FakeJobReader Jobs, FakeHostPolicy Policy, FakeLeaseStore Store, FakeBrokerAuditTrail Trail, TenantId Tenant);
 
+    /// <summary>Test helper: build.</summary>
     private static Rig Build(CredentialBrokerPolicyOptions? options = null, int probeQuota = 100)
     {
         var tenant = new TenantId(Guid.NewGuid());
@@ -42,6 +47,7 @@ public sealed class QueryTestPurposeServiceTests
         return new Rig(service, jobs, policy, store, trail, tenant);
     }
 
+    /// <summary>Test helper: add job.</summary>
     private static Guid AddJob(Rig rig, string kind, string revisionStatus = "Active")
     {
         var id = Guid.NewGuid();
@@ -54,11 +60,14 @@ public sealed class QueryTestPurposeServiceTests
         return id;
     }
 
+    /// <summary>Test double or helper: empty test reader.</summary>
     private sealed class EmptyTestReader : IProbeTestReader
     {
+        /// <inheritdoc/>
         public Task<ProbeTestSnapshot?> FindAsync(Guid testId) => Task.FromResult<ProbeTestSnapshot?>(null);
     }
 
+    /// <summary>Test helper: request.</summary>
     private static ProbeRequest Request(Rig rig, Guid jobId) => new(null, new BrokerCaller("agent-runner", rig.Tenant), jobId);
 
     /// <summary>SE-B02: the job kind maps to the host-decision purpose: Test to ConnectionTest, Introspection to Introspection, QueryTest (Active) to QueryTest, and the QueryTest grant audit entry carries purpose QueryTest.</summary>

@@ -392,7 +392,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
             OperationKeyGuard.ThrowIfReused(published, draft.ManifestJson);
         }
 
-        if (DefinitionChanges.Compute(bundle).ChangesQueries && WriteRightsRule.Blocks(bundle.WriteRights))
+        if (WriteRightsRule.Refuses(bundle, DefinitionChanges.Compute(bundle)))
         {
             throw new AgentCatalogConflictException(WriteRightsRule.RefusalCode, WriteRightsRule.RefusalMessage);
         }
@@ -517,7 +517,7 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
             || (pending && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
         var awaitingDiscovery = pending && CarriesDiscoveryPlaceholder(bundle);
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
-        var blocked = pending && changes.ChangesQueries && WriteRightsRule.Blocks(bundle.WriteRights);
+        var blocked = pending && WriteRightsRule.Refuses(bundle, changes);
         return new SubmissionView(
             submission, changed, DefinitionDiffBuilder.Build(bundle, new DiffContext(mayReadSql, facts)), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails,
                 string.Equals((bundle.DraftVersion ?? bundle.PublishedVersion)?.Engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal)),

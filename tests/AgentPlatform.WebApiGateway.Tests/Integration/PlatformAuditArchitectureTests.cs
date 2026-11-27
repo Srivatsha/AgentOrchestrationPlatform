@@ -30,6 +30,7 @@ public static class AuditCoverage
         "GET api/v1/admin/secret-health",
         "GET api/v1/artifacts/{}/content",
         "GET api/v1/audit/events/export",
+        "GET api/v1/connections/{}/query-tests/{}",
         "GET api/v1/llm/provider-keys",
         "GET api/v1/projects/{}/llm/provider-keys",
     };

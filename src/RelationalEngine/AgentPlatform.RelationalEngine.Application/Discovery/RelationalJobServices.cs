@@ -15,6 +15,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentPlatform.RelationalEngine.Application.Details;
 using AgentPlatform.RelationalEngine.Application.Execution;
 using AgentPlatform.RelationalEngine.Application.Login;
 using AgentPlatform.RelationalEngine.Application.Manifests;
@@ -51,7 +52,8 @@ public static class RelationalJobKinds
 /// <param name="ResultCode">OK, CONNECTION_NOT_FOUND, SERVER_NOT_ALLOWED, ADDRESS_NOT_ALLOWED, TLS_NOT_ALLOWED, DNS_FAILED, DB_UNREACHABLE, DB_TLS_FAILED, DB_LOGIN_FAILED, DB_TIMEOUT, DATABASE_MISMATCH, LOGIN_SOURCE_UNAVAILABLE, ENGINE_NOT_AVAILABLE.</param>
 /// <param name="WarningCodes">Write-right warnings (R41); empty unless the test passed.</param>
 /// <param name="ElapsedMs">Elapsed milliseconds.</param>
-public sealed record ConnectionTestResult(string ResultCode, IReadOnlyList<string> WarningCodes, long ElapsedMs)
+/// <param name="TestedTargetSha256">SE-B11: <see cref="WriteRightsTarget.Hash"/> of the credential pair and destination the Runner read AND connected to for this test (read twice, identical); null when the test did not pass or the target could not be pinned. Never evidence when null.</param>
+public sealed record ConnectionTestResult(string ResultCode, IReadOnlyList<string> WarningCodes, long ElapsedMs, string? TestedTargetSha256 = null)
 {
     /// <summary>True when the connection test passed.</summary>
     public bool IsOk => string.Equals(ResultCode, ProviderTestOutcome.Ok, StringComparison.Ordinal);
@@ -322,16 +324,19 @@ public sealed class RelationalConnectionTestService : IRelationalConnectionTestS
     private readonly RelationalConnectionResolver _resolver;
     private readonly IRelationalProviderRegistry _providers;
     private readonly IRelationalUsageRecorder _recorder;
+    private readonly IRelationalLoginTargetReader? _targets;
 
     /// <summary>Creates the service.</summary>
     /// <param name="resolver">Details, policy and login in the safe order.</param>
     /// <param name="providers">The operational providers.</param>
     /// <param name="recorder">Audit and usage records.</param>
-    public RelationalConnectionTestService(RelationalConnectionResolver resolver, IRelationalProviderRegistry providers, IRelationalUsageRecorder recorder)
+    /// <param name="targets">Reads the revision's credential pair and server/port so the result can name the target it tested (SE-B11); null on a host that has none (the result then carries no target hash and is never write-rights evidence).</param>
+    public RelationalConnectionTestService(RelationalConnectionResolver resolver, IRelationalProviderRegistry providers, IRelationalUsageRecorder recorder, IRelationalLoginTargetReader? targets = null)
     {
         _resolver = resolver;
         _providers = providers;
         _recorder = recorder;
+        _targets = targets;
     }
 
     /// <inheritdoc/>
@@ -340,11 +345,14 @@ public sealed class RelationalConnectionTestService : IRelationalConnectionTestS
     /// 1. Find the SqlServer provider; none operational is ENGINE_NOT_AVAILABLE.
     /// 2. Resolve details, policy and login (purpose ConnectionTest); a stop at any stage is its code, and the login source is not called for a foreign or refused target.
     /// 3. Ask the provider to test; on OK also probe write rights (warnings only, never blocking; a probe that does not answer yields LOGIN_RIGHTS_UNKNOWN so the login never looks read-only by default, SE-B11).
-    /// 4. Dispose the login, write the audit record and return codes only.
+    /// 4. SE-B11: read the revision's login target (pair, server, port) BEFORE the resolve and again AFTER the test; a passing test carries the target hash only when both reads are the same pair and
+    ///    destination and agree with the details the connection used (a Draft edited during the test yields no hash, so it is never evidence).
+    /// 5. Dispose the login, write the audit record and return codes only.
     /// </remarks>
     public async Task<ConnectionTestResult> TestAsync(RelationalJobTarget target, CancellationToken cancellationToken)
     {
         var watch = Stopwatch.StartNew();
+        var before = _targets is null ? null : await _targets.FindAsync(target.TenantId, target.ConnectionId, target.RevisionId, cancellationToken).ConfigureAwait(false);
         var provider = _providers.Find(RelationalConstants.SqlServerProvider);
         if (provider is null)
         {
@@ -375,17 +383,43 @@ public sealed class RelationalConnectionTestService : IRelationalConnectionTestS
             warnings = rights.IsOk ? rights.WarningCodes : new[] { WriteRightWarnings.LoginRightsUnknown };
         }
 
-        return await FinishAsync(target, outcome.ResultCode, warnings, watch, cancellationToken).ConfigureAwait(false);
+        string? testedTarget = null;
+        if (outcome.IsOk && _targets is not null)
+        {
+            var after = await _targets.FindAsync(target.TenantId, target.ConnectionId, target.RevisionId, cancellationToken).ConfigureAwait(false);
+            testedTarget = PinTarget(before, after, resolved.Details!);
+        }
+
+        return await FinishAsync(target, outcome.ResultCode, warnings, watch, cancellationToken, null, testedTarget).ConfigureAwait(false);
+    }
+
+    /// <summary>Computes the tested-target hash when the two reads and the details the connection used all describe the same pair and destination.</summary>
+    /// <param name="before">The login target read before the resolve, or null.</param>
+    /// <param name="after">The login target read after the test, or null.</param>
+    /// <param name="details">The details the test connected with.</param>
+    /// <returns>The hash, or null when the target could not be pinned.</returns>
+    /// <remarks>Steps: both reads must exist and equal each other (type, scope, server, port); their server and port must equal the details used; then hash the pair and the destination (database from the details used).</remarks>
+    private static string? PinTarget(RelationalLoginTarget? before, RelationalLoginTarget? after, ConnectionDetails details)
+    {
+        if (before is null || after is null
+            || !string.Equals(before.TargetType, after.TargetType, StringComparison.Ordinal) || !string.Equals(before.ScopeName, after.ScopeName, StringComparison.Ordinal)
+            || !string.Equals(before.Server, after.Server, StringComparison.Ordinal) || before.Port != after.Port
+            || !string.Equals(before.Server, details.Server, StringComparison.Ordinal) || before.Port != details.Port)
+        {
+            return null;
+        }
+
+        return WriteRightsTarget.Hash(before.TargetType, before.ScopeName, details.Server, details.Port, details.Database);
     }
 
     /// <summary>Writes the audit record and builds the result.</summary>
-    private async Task<ConnectionTestResult> FinishAsync(RelationalJobTarget target, string code, IReadOnlyList<string> warnings, Stopwatch watch, CancellationToken cancellationToken, string? realCode = null)
+    private async Task<ConnectionTestResult> FinishAsync(RelationalJobTarget target, string code, IReadOnlyList<string> warnings, Stopwatch watch, CancellationToken cancellationToken, string? realCode = null, string? testedTarget = null)
     {
         var elapsed = watch.ElapsedMilliseconds;
         await _recorder.RecordAsync(
             new RelationalUsageRecord(realCode is not null ? RelationalAuditActions.TargetRefused : RelationalAuditActions.ConnectionTested, target.TenantId, null, null, null, null, target.RequestedBy, null, null, null, null, target.ConnectionId, target.RevisionId, null, false, null, null, elapsed, null, realCode ?? code),
             cancellationToken).ConfigureAwait(false);
-        return new ConnectionTestResult(code, warnings, elapsed);
+        return new ConnectionTestResult(code, warnings, elapsed, testedTarget);
     }
 }
 

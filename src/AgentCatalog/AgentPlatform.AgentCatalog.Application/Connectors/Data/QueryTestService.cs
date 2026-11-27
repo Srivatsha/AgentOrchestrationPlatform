@@ -85,6 +85,13 @@ public sealed record QueryTestJobRead(Guid JobId, Guid RequestedBy, string Statu
 /// <summary>The job and payload persistence of query tests.</summary>
 public interface IQueryTestJobStore
 {
+    /// <summary>ADVISORY check of the limits before the Granted audit record is written: the per-minute counts and the rolling-hour counts, read once without a lock. The insert repeats them transactionally and stays the authority.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The requester.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The limit code (TEST_RATE_LIMITED or QUERY_TEST_RATE_LIMITED) when a limit is already reached, otherwise null.</returns>
+    Task<string?> CheckLimitsAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken);
+
     /// <summary>Inserts the job row (kind QueryTest) on the connection's ACTIVE revision and its payload row in ONE transaction, under the connection lock and the limits.</summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="userId">The requester.</param>
@@ -179,7 +186,8 @@ public sealed class QueryTestService : IQueryTestService
     /// 2. Build the payload and validate it exactly as the Runner will (SE-B07): same parser, same statement validator, sizes within the columns; a refusal is 400 QUERY_INVALID (or SAMPLE_VALUES_INVALID,
     ///    PARAMETERS_TOO_LARGE, SAMPLE_VALUES_TOO_LARGE: never truncated) with a Denied record and no job.
     /// 3. Read the state: foreign or missing is the one 404; archived, not relational, not owned and never approved are 409 with a Denied record (SE-B01: the job runs only on the Active revision).
-    /// 4. Write the REQUIRED Granted record naming the Active revision and the job id BEFORE the row exists; a failed write throws and nothing is inserted (503).
+    /// 4. Check the hourly and per-minute limits once, advisory and without a lock: an over-limit request writes only the Denied record and is a 429 (no Granted row for a job that cannot exist).
+    ///    Then write the REQUIRED Granted record naming the Active revision and the job id BEFORE the row exists; a failed write throws and nothing is inserted (503).
     /// 5. Insert job and payload in one transaction on the Active revision; a refusal there (open job, hourly or minute limit, a changed Active revision) is followed by a Denied record with its code.
     /// </remarks>
     public async Task<QueryTestAccepted> RequestAsync(Guid connectionId, QueryTestRequest request, CancellationToken cancellationToken)
@@ -232,6 +240,13 @@ public sealed class QueryTestService : IQueryTestService
         }
 
         var activeRevision = state.ActiveRevisionId!.Value;
+        if (await _jobs.CheckLimitsAsync(tenantId, userId, cancellationToken).ConfigureAwait(false) is { } advisoryCode)
+        {
+            // Advisory (no lock): an over-limit request writes only the Denied record, never a Granted one for a job that cannot exist. The insert below repeats the counts and stays the authority.
+            await Deny(advisoryCode, activeRevision).ConfigureAwait(false);
+            throw new ConnectorRateLimitedException(advisoryCode);
+        }
+
         await audit.RecordAsync(new QueryTestAuditEvent(tenantId, userId, connectionId, activeRevision, jobId, payload.QueryTextSha256, parameterCount, sampleCount, null), required: true, cancellationToken).ConfigureAwait(false);
         try
         {

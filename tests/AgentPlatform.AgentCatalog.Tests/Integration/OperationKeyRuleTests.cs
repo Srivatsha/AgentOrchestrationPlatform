@@ -19,12 +19,15 @@ public sealed class OperationKeyRuleTests
 {
     private const string Header = """{"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},"operations":[""";
 
+    /// <summary>Test helper: query.</summary>
     private static string Query(string key, string sql, string name = "PoNumber") =>
         $$"""{"key":"{{key}}","displayName":"Q {{key}}","description":"d","kind":"approvedQuery","sql":"{{sql}}","parameters":[{"name":"po","type":"string","required":true,"maxLength":40}],"columns":[{"name":"{{name}}","type":"varchar"}]}""";
 
+    /// <summary>Test helper: table.</summary>
     private static string Table(string key, string table, string columns) =>
         $$"""{"key":"{{key}}","displayName":"T {{key}}","description":"d","kind":"readTable","object":{"schema":"dbo","name":"{{table}}"},"columns":[{{columns}}],"keyColumns":["A"]}""";
 
+    /// <summary>Test helper: manifest.</summary>
     private static string Manifest(params string[] operations) => Header + string.Join(",", operations) + "]}";
 
     private const string SqlA = "SELECT PoNumber FROM dbo.PurchaseOrders WHERE PoNumber = @po";
@@ -38,6 +41,7 @@ public sealed class OperationKeyRuleTests
         return (created.DefinitionId, created.DefinitionVersionId);
     }
 
+    /// <summary>Test helper: publish version.</summary>
     private static async Task PublishVersionAsync(DataActor checker, Guid versionId)
     {
         var draft = await checker.Rel.Definitions.GetVersionAsync(versionId, default);

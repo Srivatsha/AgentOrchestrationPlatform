@@ -17,6 +17,7 @@ using AgentPlatform.Audit.Domain;
 using AgentPlatform.Audit.Infrastructure;
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentToolkit.Application.Manifests;
+using AgentPlatform.RelationalEngine.Domain;
 using AgentPlatform.WebApiGateway.Api.Contracts;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -73,6 +74,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
     /// <summary>Nothing to clean up: every row belongs to a throwaway tenant.</summary>
     public Task DisposeAsync() => Task.CompletedTask;
 
+    /// <summary>Test helper: client for.</summary>
     private async Task<HttpClient> ClientForAsync(Guid userId, WebApplicationFactory<Program>? factory = null)
     {
         var client = (factory ?? _factory).CreateClient();
@@ -97,10 +99,13 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         await command.ExecuteNonQueryAsync();
     }
 
+    /// <summary>Test helper: json.</summary>
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
 
+    /// <summary>Test helper: code.</summary>
     private static string Code(JsonElement problem) => problem.TryGetProperty("code", out var code) ? code.GetString()! : string.Empty;
 
+    /// <summary>Test helper: with if match.</summary>
     private static HttpRequestMessage WithIfMatch(HttpMethod method, string url, string? etag, object? body = null)
     {
         var request = new HttpRequestMessage(method, url);
@@ -148,6 +153,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         return connectionId;
     }
 
+    /// <summary>Test helper: approve.</summary>
     private static async Task ApproveAsync(HttpClient maker, HttpClient checker, Guid connectionId)
     {
         var submitted = await maker.PostAsync($"/api/v1/connections/{connectionId}/submit", null);
@@ -160,9 +166,11 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
     }
 
+    /// <summary>Test helper: admins.</summary>
     private async Task<(HttpClient Maker, HttpClient Checker)> AdminsAsync(WebApplicationFactory<Program>? factory = null) =>
         (await ClientForAsync(_tenant.Users["Admin"], factory), await ClientForAsync(await TestSupport.CreateUserWithPersonaAsync(_tenant.TenantId, "Admin"), factory));
 
+    /// <summary>Test helper: query body.</summary>
     private static object QueryBody(string sql = VendorQuery, string? key = null) => new
     {
         key, displayName = "Vendor by id", description = "Finds one vendor.", sql,
@@ -170,6 +178,7 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         columns = new[] { new { name = "VendorId", type = "int" }, new { name = "Name", type = "nvarchar" } },
     };
 
+    /// <summary>Test helper: audit.</summary>
     private static async Task<List<(string EventType, string Outcome, string? Reason, string Attributes)>> AuditAsync(Guid tenantId, string like)
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
@@ -318,6 +327,25 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync($"/api/v1/connections/{connectionId}/query-tests/{jobId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await maker.GetAsync($"/api/v1/connections/{connectionId}/query-tests/{Guid.NewGuid()}")).StatusCode);
 
+        // Revision cycle 1: a successful read of a finished result writes connectors.query.test-read with the connection, the job, the outcome code, the row count and the expired flag; never a row or a value.
+        await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N'test' WHERE JobId = @J;", ("@J", jobId));
+        await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', ElapsedMs = 3 WHERE JobId = @J;", ("@J", jobId));
+        await ExecuteAsync(
+            "UPDATE connectors.RelationalQueryTestPayloads SET SampleValuesJson = NULL, ResultJson = @R, ResultPurgeAfter = DATEADD(MINUTE, 15, SYSUTCDATETIME()) WHERE JobId = @J;",
+            ("@J", jobId), ("@R", "{\"version\":1,\"outcomeCode\":\"OK\",\"message\":null,\"elapsedMs\":3,\"columns\":[{\"name\":\"VendorId\",\"sqlType\":\"int\",\"readable\":true}],\"columnsTruncated\":false,\"rows\":[[\"cellvalue-q7z\"]],\"rowCount\":1,\"truncated\":false,\"cellsTruncated\":false}"));
+        var finished = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/query-tests/{jobId}"));
+        Assert.Equal((1, "OK"), (finished.GetProperty("rowCount").GetInt32(), finished.GetProperty("outcomeCode").GetString()));
+        var reads = await AuditAsync(_tenant.TenantId, "connectors.query.test-read");
+        Assert.Contains(reads, r => r.Outcome == "Denied"); // the other Admin's 404 and the unknown job's 404 go through the pipeline's denied row
+        var lastGranted = reads.Last(r => r.Outcome == "Granted");
+        using (var attributes = JsonDocument.Parse(lastGranted.Attributes))
+        {
+            var root = attributes.RootElement;
+            Assert.Equal((connectionId, jobId, "OK", 1, false), (root.GetProperty("connectionId").GetGuid(), root.GetProperty("jobId").GetGuid(), root.GetProperty("outcomeCode").GetString(), root.GetProperty("rowCount").GetInt32(), root.GetProperty("expired").GetBoolean()));
+        }
+
+        Assert.DoesNotContain(reads, r => r.Attributes.Contains("cellvalue-q7z", StringComparison.Ordinal));
+
         var rows = await AuditAsync(_tenant.TenantId, "connectors.query.test-requested");
         Assert.Contains(rows, r => r.Outcome == "Denied" && r.Reason == "CONNECTION_NOT_ACTIVE");
         Assert.Contains(rows, r => r.Outcome == "Denied" && r.Reason == "QUERY_INVALID");
@@ -335,6 +363,37 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         var everything = await AuditAsync(_tenant.TenantId, "%");
         Assert.DoesNotContain(everything, r => r.Attributes.Contains("Vendors", StringComparison.OrdinalIgnoreCase) || r.Attributes.Contains("424242", StringComparison.Ordinal) || r.Attributes.Contains("SELECT", StringComparison.OrdinalIgnoreCase));
         Assert.Empty(rows.Where(r => r.EventType != "connectors.query.test-requested"));
+    }
+
+    /// <summary>Revision cycle 1: the Discover job read carries objectKind on each proposed item (table, view, indexedView, materializedView) so the Add tables dialog can label the rows; any other text and a missing kind are null.</summary>
+    [Fact]
+    public async Task DiscoverJob_Items_CarryTheObjectKind()
+    {
+        var (maker, _) = await AdminsAsync();
+        var (connectionId, _) = await CreateAsync(maker);
+        var job = await maker.PostAsJsonAsync($"/api/v1/connections/{connectionId}/relational-jobs", new { kind = "discover" });
+        var jobId = (await JsonAsync(job)).GetProperty("jobId").GetGuid();
+        const string kinds = """
+            {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1.0.0","display":{"name":"proposal","description":"d"},"auth":{"type":"databaseLogin"},
+             "operations":[
+              {"key":"read_t","displayName":"Read T","description":"d","kind":"readTable","objectKind":"table","object":{"schema":"dbo","name":"T"},"columns":[{"name":"a","type":"int"}],"keyColumns":["a"]},
+              {"key":"read_v","displayName":"Read V","description":"d","kind":"readTable","objectKind":"view","object":{"schema":"dbo","name":"V"},"columns":[{"name":"a","type":"int"}],"keyColumns":["a"]},
+              {"key":"read_i","displayName":"Read I","description":"d","kind":"readTable","objectKind":"indexedView","object":{"schema":"dbo","name":"I"},"columns":[{"name":"a","type":"int"}],"keyColumns":["a"]},
+              {"key":"read_m","displayName":"Read M","description":"d","kind":"readTable","objectKind":"materializedView","object":{"schema":"dbo","name":"M"},"columns":[{"name":"a","type":"int"}],"keyColumns":["a"]},
+              {"key":"read_x","displayName":"Read X","description":"d","kind":"readTable","objectKind":"weird text","object":{"schema":"dbo","name":"X"},"columns":[{"name":"a","type":"int"}],"keyColumns":["a"]},
+              {"key":"read_n","displayName":"Read N","description":"d","kind":"readTable","object":{"schema":"dbo","name":"N"},"columns":[{"name":"a","type":"int"}],"keyColumns":["a"]}]}
+            """;
+        await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N'test' WHERE JobId = @J;", ("@J", jobId));
+        await ExecuteAsync(
+            "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', ObjectCount = 6, ColumnCount = 6, Truncated = 0, ProposalJson = @P WHERE JobId = @J;",
+            ("@J", jobId), ("@P", kinds));
+
+        var view = await JsonAsync(await maker.GetAsync($"/api/v1/connections/{connectionId}/relational-jobs/{jobId}"));
+
+        var items = view.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("key").GetString()!, i => i.GetProperty("objectKind"));
+        Assert.Equal(new[] { "table", "view", "indexedView", "materializedView" }, new[] { "read_t", "read_v", "read_i", "read_m" }.Select(k => items[k].GetString()).ToArray());
+        Assert.Equal(JsonValueKind.Null, items["read_x"].ValueKind);
+        Assert.Equal(JsonValueKind.Null, items["read_n"].ValueKind);
     }
 
     /// <summary>The legacy definition routes enforce D5 over HTTP: PUT draft with a published key and other SQL is 400 OPERATION_KEY_REUSED, audited Denied with that reason.</summary>
@@ -400,7 +459,9 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
         var testId = (await JsonAsync(test)).GetProperty("jobId").GetGuid();
         await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N'test' WHERE JobId = @J;", ("@J", testId));
-        await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', ElapsedMs = 5 WHERE JobId = @J;", ("@J", testId));
+        // The Runner records the digest of the pair and destination it tested (migration 0073); the approval accepts the Test only for the revision's current target.
+        var tested = WriteRightsTarget.Hash("Relational", "db-read", "db1.example.test", 1433, "DemoLab");
+        await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', ElapsedMs = 5, TestedTargetSha256 = @H WHERE JobId = @J;", ("@J", testId), ("@H", tested));
 
         var again = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
         var checkedView = await JsonAsync(again);

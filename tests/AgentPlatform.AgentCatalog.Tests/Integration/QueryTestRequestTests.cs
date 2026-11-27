@@ -18,11 +18,14 @@ namespace AgentPlatform.AgentCatalog.Tests.Integration;
 /// <summary>Query test request and read.</summary>
 public sealed class QueryTestRequestTests
 {
+    /// <summary>Test helper: json.</summary>
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
 
+    /// <summary>Test helper: request.</summary>
     private static QueryTestRequest Request(string sql = DataSupport.VendorQuery, string? sample = "5", IReadOnlyList<QueryColumnInput>? columns = null) =>
         new(sql, new[] { new QueryParameterInput("id", "integer", true) }, sample is null ? null : new Dictionary<string, JsonElement> { ["id"] = Json(sample) }, columns);
 
+    /// <summary>Test helper: jobs.</summary>
     private static Task<long> JobsAsync(Guid connectionId) =>
         ScalarAsync("SELECT COUNT(*) FROM connectors.RelationalIntrospectionJobs WHERE ConnectionId = @C AND JobKind = N'QueryTest';", ("@C", connectionId));
 
@@ -119,6 +122,10 @@ public sealed class QueryTestRequestTests
         Assert.Equal(SqlLimits.PerUser, await JobsAsync(connection));
         Assert.Equal("QUERY_TEST_RATE_LIMITED", maker.Audit.Events.Last().Event.RefusalCode);
         Assert.False(maker.Audit.Events.Last().Required);
+        // Revision cycle 1 (advisory limits first): an over-limit request writes ONLY the Denied record, never a Granted one for a job that cannot exist.
+        var onlyDenied = Assert.Single(maker.Audit.Events);
+        Assert.False(onlyDenied.Required);
+        Assert.NotNull(onlyDenied.Event.RefusalCode);
 
         // Jobs from more than an hour ago do not count: another user with 20 jobs from 70 minutes ago may still request.
         var veteran = DataSupport.Act(tenant, await CreateUserAsync(), MakerCodes);
@@ -146,6 +153,43 @@ public sealed class QueryTestRequestTests
         var tenantLimited = await Assert.ThrowsAsync<ConnectorRateLimitedException>(() => maker2.Tests.RequestAsync(connection2, Request(), default));
         Assert.Equal("QUERY_TEST_RATE_LIMITED", tenantLimited.Code);
         Assert.Equal(100, await JobsAsync(connection2));
+    }
+
+    /// <summary>The per-minute limit is advisory-checked first too: with the user's ten requests of the last minute already on the table, the request is 429 TEST_RATE_LIMITED with a Denied record only and no new job.</summary>
+    [Fact]
+    public async Task Request_PerMinuteLimit_WritesOnlyADeniedRecord()
+    {
+        var (tenant, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
+        var revision = Guid.Parse((await TextAsync("SELECT CONVERT(NVARCHAR(40), ActiveRevisionId) FROM connectors.Connections WHERE ConnectionId = @C;", ("@C", connection)))!);
+        for (var i = 0; i < 10; i++)
+        {
+            await InsertOldJobAsync(tenant, connection, revision, maker.UserId, minutesAgo: 0);
+        }
+
+        var limited = await Assert.ThrowsAsync<ConnectorRateLimitedException>(() => maker.Tests.RequestAsync(connection, Request(), default));
+
+        Assert.Equal("TEST_RATE_LIMITED", limited.Code);
+        var only = Assert.Single(maker.Audit.Events);
+        Assert.Equal(("TEST_RATE_LIMITED", false), (only.Event.RefusalCode, only.Required));
+        Assert.Equal(10, await JobsAsync(connection));
+    }
+
+    /// <summary>Revision cycle 1: the wizard's job read answers the same 404 for a QueryTest job id (its status and outcome are not the wizard's to see), while its own Test and Discover jobs still read.</summary>
+    [Fact]
+    public async Task TheWizardJobRead_DoesNotRevealAQueryTestJob()
+    {
+        var (_, maker, checker, _) = await DataSupport.NewTenantAsync();
+        var connection = await DataSupport.ActiveConnectionAsync(maker, checker);
+        var accepted = await maker.Tests.RequestAsync(connection, Request(), default);
+
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => maker.Rel.Relational.GetJobAsync(connection, accepted.JobId, default));
+        await CompleteAsync(accepted.JobId, Result);
+        await Assert.ThrowsAsync<AgentCatalogNotFoundException>(() => maker.Rel.Relational.GetJobAsync(connection, accepted.JobId, default));
+        Assert.Equal("Completed", (await maker.Tests.GetAsync(connection, accepted.JobId, default)).Status); // the query test's own read still answers
+
+        var test = await maker.Rel.Relational.RequestJobAsync(connection, "test", default);
+        Assert.Equal(test.JobId, (await maker.Rel.Relational.GetJobAsync(connection, test.JobId, default)).JobId);
     }
 
     /// <summary>The numbers of SE-B03.</summary>

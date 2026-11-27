@@ -37,28 +37,39 @@ public sealed class QueryTestLiveTests
     /// <summary>One scenario: an Active connection, a test schema and table, and the real worker over the real store.</summary>
     private sealed class World : IAsyncDisposable
     {
+        /// <summary>Creates the world.</summary>
         private World()
         {
         }
 
+        /// <summary>Gets or sets the seed.</summary>
         public SeededConnection Seed { get; private set; } = null!;
 
+        /// <summary>Gets or sets the revision.</summary>
         public Guid Revision { get; private set; }
 
+        /// <summary>Gets the schema.</summary>
         public string Schema { get; } = "qt_" + Guid.NewGuid().ToString("N")[..10];
 
+        /// <summary>Gets the logins.</summary>
         public RecordingLoginSource Logins { get; } = new();
 
+        /// <summary>Gets the recorder.</summary>
         public CapturingRecorder Recorder { get; } = new();
 
+        /// <summary>Gets the provider log.</summary>
         public CapturingLogger<SqlServerRelationalProvider> ProviderLog { get; } = new();
 
+        /// <summary>Gets the worker log.</summary>
         public CapturingLogger<RelationalJobWorker> WorkerLog { get; } = new();
 
+        /// <summary>Gets or sets the store.</summary>
         public SqlRelationalJobResultStore Store { get; private set; } = null!;
 
+        /// <summary>Gets or sets the worker.</summary>
         public RelationalJobWorker Worker { get; private set; } = null!;
 
+        /// <summary>Test helper: create.</summary>
         public static async Task<World> CreateAsync(bool withTable = true)
         {
             var world = new World();
@@ -87,6 +98,7 @@ public sealed class QueryTestLiveTests
             return world;
         }
 
+        /// <summary>Test helper: sql.</summary>
         public string Sql(string template) => template.Replace("{S}", Schema, StringComparison.Ordinal);
 
         /// <summary>Inserts a Pending QueryTest job and, when given, its payload (text and hash as passed: a wrong hash simulates tampering).</summary>
@@ -125,6 +137,7 @@ public sealed class QueryTestLiveTests
             return new JobState(reader.GetString(0), Text(1), Text(2), Text(3), reader.IsDBNull(4) ? null : reader.GetDateTime(4), Text(5), Text(6));
         }
 
+        /// <summary>Test helper: dispose.</summary>
         public async ValueTask DisposeAsync()
         {
             var database = TestDatabase.Name;
@@ -146,8 +159,10 @@ public sealed class QueryTestLiveTests
         }
     }
 
+    /// <summary>Test double or helper: job state.</summary>
     private sealed record JobState(string Status, string? OutcomeCode, string? SampleValuesJson, string? ResultJson, DateTime? ResultPurgeAfter, string? QueryText, string? QueryTextSha256);
 
+    /// <summary>Test helper: sha256.</summary>
     private static string Sha256(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     /// <summary>SE-B04, SE-B07, SE-B09, SE-B11: the real worker claims the job, clears the sample values, runs the query with a typed parameter and stores columns and at most ten rows: 11 rows give 10 and truncated, a sensitive column is "[redacted]" and its value is absent, a 300-character cell is cut at 200, a varbinary column is listed unreadable with no value; the audit record is written before the result; the purge time is about 15 minutes ahead.</summary>

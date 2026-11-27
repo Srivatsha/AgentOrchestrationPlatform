@@ -517,12 +517,18 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
 
     /// <summary>SE-B12: resolves each name the statement reads with an engine-authored, parameterised OBJECT_ID lookup and refuses anything that is not a table or a view (a synonym can point to another database or a linked server).</summary>
     /// <param name="session">The open session.</param>
-    /// <param name="names">The names as written (at most 100); empty skips the check.</param>
+    /// <param name="names">The names as written (at most 100; more is refused QUERY_NOT_READ_ONLY); empty skips the check.</param>
     /// <param name="timeoutSeconds">The command timeout.</param>
     /// <returns>Null when every name is a table or a view; DB_OBJECT_NOT_FOUND when one resolves to nothing the login can see; OBJECT_TYPE_NOT_ALLOWED for any other type.</returns>
     private static async Task<string?> CheckReadsFromAsync(SqlServerCallSession session, IReadOnlyList<string> names, int timeoutSeconds)
     {
-        foreach (var name in names.Take(100))
+        if (names.Count > 100)
+        {
+            // Defence in depth: the validator already refuses a statement with more than 100 distinct names; never run one whose names would go unchecked.
+            return RelationalErrorCodes.QueryNotReadOnly;
+        }
+
+        foreach (var name in names)
         {
             await using var command = session.CreateCommand(SqlServerMetadataQueries.ObjectTypeByName, timeoutSeconds);
             command.Parameters.Add(new SqlParameter { ParameterName = "@name", SqlDbType = System.Data.SqlDbType.NVarChar, Size = 300, Value = name.Length > 300 ? name[..300] : name });

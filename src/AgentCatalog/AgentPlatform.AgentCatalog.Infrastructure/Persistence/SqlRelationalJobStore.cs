@@ -110,12 +110,12 @@ public sealed class SqlRelationalJobStore : IRelationalJobStore, IQueryTestJobSt
             cancellationToken);
 
     /// <inheritdoc/>
-    /// <remarks>Steps: one tenant-filtered SELECT by job and connection (a job of another tenant or another connection is no row); map the first row.</remarks>
+    /// <remarks>Steps: one tenant-filtered SELECT by job and connection restricted to the wizard's own kinds, Test and Introspection (a job of another tenant or another connection, and a QueryTest job id, are no row: the same 404, so the wizard route never reveals a query test's status or outcome); map the first row.</remarks>
     public async Task<RelationalJobRow?> ReadAsync(Guid tenantId, Guid connectionId, Guid jobId, CancellationToken cancellationToken)
     {
         await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = SqlCatalogSupport.Command(
-            connection, null, $"SELECT {Columns} FROM connectors.RelationalIntrospectionJobs WHERE JobId = @J AND ConnectionId = @C AND TenantId = @T;",
+            connection, null, $"SELECT {Columns} FROM connectors.RelationalIntrospectionJobs WHERE JobId = @J AND ConnectionId = @C AND TenantId = @T AND JobKind IN (N'Test', N'Introspection');",
             ("@J", jobId), ("@C", connectionId), ("@T", tenantId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -134,6 +134,26 @@ public sealed class SqlRelationalJobStore : IRelationalJobStore, IQueryTestJobSt
 
     /// <summary>QueryTest jobs one tenant may have requested per rolling hour (SE-B03).</summary>
     public const int QueryTestsPerTenantPerHour = 100;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps: on one plain connection (no transaction, no lock), the same counts the insert makes: the per-minute counts per user and per tenant (TEST_RATE_LIMITED), then the rolling-hour counts of QueryTest
+    /// jobs per user and per tenant (QUERY_TEST_RATE_LIMITED); a limit that is reached returns its code, otherwise null. ADVISORY only: the insert repeats the counts under the connection lock and stays the authority.
+    /// </remarks>
+    public async Task<string?> CheckLimitsAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await SqlCatalogSupport.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
+        if (await CountAsync(connection, null, "TenantId = @T AND RequestedBy = @U", cancellationToken, ("@T", tenantId), ("@U", userId)).ConfigureAwait(false) >= PerUserPerMinute
+            || await CountAsync(connection, null, "TenantId = @T", cancellationToken, ("@T", tenantId)).ConfigureAwait(false) >= PerTenantPerMinute)
+        {
+            return "TEST_RATE_LIMITED";
+        }
+
+        return await CountQueryTestsLastHourAsync(connection, null, "TenantId = @T AND RequestedBy = @U", cancellationToken, ("@T", tenantId), ("@U", userId)).ConfigureAwait(false) >= QueryTestsPerUserPerHour
+            || await CountQueryTestsLastHourAsync(connection, null, "TenantId = @T", cancellationToken, ("@T", tenantId)).ConfigureAwait(false) >= QueryTestsPerTenantPerHour
+            ? "QUERY_TEST_RATE_LIMITED"
+            : null;
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -268,7 +288,7 @@ public sealed class SqlRelationalJobStore : IRelationalJobStore, IQueryTestJobSt
     }
 
     /// <summary>Counts the QueryTest job rows requested in the last hour that match a filter.</summary>
-    private static async Task<int> CountQueryTestsLastHourAsync(SqlConnection connection, SqlTransaction transaction, string filter, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    private static async Task<int> CountQueryTestsLastHourAsync(SqlConnection connection, SqlTransaction? transaction, string filter, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
         await using var command = SqlCatalogSupport.Command(
             connection, transaction, $"SELECT COUNT(*) FROM connectors.RelationalIntrospectionJobs WHERE {filter} AND JobKind = N'QueryTest' AND RequestedAt > DATEADD(HOUR, -1, SYSUTCDATETIME());", parameters);
@@ -276,7 +296,7 @@ public sealed class SqlRelationalJobStore : IRelationalJobStore, IQueryTestJobSt
     }
 
     /// <summary>Counts the job rows requested in the last minute that match a filter.</summary>
-    private static async Task<int> CountAsync(SqlConnection connection, SqlTransaction transaction, string filter, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    private static async Task<int> CountAsync(SqlConnection connection, SqlTransaction? transaction, string filter, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
     {
         await using var command = SqlCatalogSupport.Command(
             connection, transaction, $"SELECT COUNT(*) FROM connectors.RelationalIntrospectionJobs WHERE {filter} AND RequestedAt > DATEADD(MINUTE, -1, SYSUTCDATETIME());", parameters);

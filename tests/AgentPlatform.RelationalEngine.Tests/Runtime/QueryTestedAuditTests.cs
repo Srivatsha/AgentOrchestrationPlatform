@@ -16,16 +16,21 @@ namespace AgentPlatform.RelationalEngine.Tests.Runtime;
 /// <summary>The query test audit event of the Runner.</summary>
 public sealed class QueryTestedAuditTests
 {
+    /// <summary>Test double or helper: validating writer.</summary>
     private sealed class ValidatingWriter : IAuditWriter
     {
         private readonly AuditEventTypeCatalog _catalog;
 
+        /// <summary>Creates the validating writer.</summary>
         public ValidatingWriter(AuditEventTypeCatalog catalog) => _catalog = catalog;
 
+        /// <summary>Gets or sets the fail.</summary>
         public bool Fail { get; set; }
 
+        /// <summary>Gets the written.</summary>
         public List<(AuditEvent Event, AuditValidated Validated)> Written { get; } = new();
 
+        /// <summary>Test helper: append.</summary>
         public Task AppendAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
             if (Fail)
@@ -38,6 +43,7 @@ public sealed class QueryTestedAuditTests
         }
     }
 
+    /// <summary>Creates the static.</summary>
     private static (RelationalRunnerAudit Audit, ValidatingWriter Writer) Build()
     {
         var catalog = new AuditEventTypeCatalog();
@@ -48,6 +54,7 @@ public sealed class QueryTestedAuditTests
         return (audit, writer);
     }
 
+    /// <summary>Test helper: record.</summary>
     private static RelationalUsageRecord Record(string outcome, Guid job, Guid requester) =>
         new(RelationalAuditActions.QueryTested, Guid.NewGuid(), null, null, null, null, requester, null, null, null, null, Guid.NewGuid(), Guid.NewGuid(), 10, true, null, null, 42, null, outcome, job, QueryTextDigest.OfText("any text"), 5, true);
 
