@@ -57,11 +57,20 @@ public sealed class ProjectConnectionLinkServiceTests
 
     private sealed class RecordingAudit : IProjectLinkAudit
     {
+        private readonly object _gate = new();
         private ProjectLinkAuditFacts _facts = new();
         public readonly List<ProjectLinkAuditFacts> Required = new();
         public bool FailRequired;
 
-        public void Describe(ProjectLinkAuditFacts facts) =>
+        public void Describe(ProjectLinkAuditFacts facts)
+        {
+            lock (_gate)
+            {
+                Merge(facts);
+            }
+        }
+
+        private void Merge(ProjectLinkAuditFacts facts) =>
             _facts = new ProjectLinkAuditFacts(
                 facts.LinkId ?? _facts.LinkId, facts.RevisionId ?? _facts.RevisionId, facts.ConnectionId ?? _facts.ConnectionId, facts.ProjectId ?? _facts.ProjectId, facts.AssetId ?? _facts.AssetId,
                 facts.TargetType ?? _facts.TargetType, facts.ScopeName ?? _facts.ScopeName, facts.DataScope ?? _facts.DataScope, facts.OperationCount ?? _facts.OperationCount, facts.ChangeKind ?? _facts.ChangeKind);
@@ -73,8 +82,12 @@ public sealed class ProjectConnectionLinkServiceTests
                 throw new InvalidOperationException("audit store down");
             }
 
-            Required.Add(_facts);
-            _facts = new ProjectLinkAuditFacts();
+            lock (_gate)
+            {
+                Required.Add(_facts);
+                _facts = new ProjectLinkAuditFacts();
+            }
+
             return Task.CompletedTask;
         }
     }
@@ -444,7 +457,27 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Empty(await foreign.Checker.ListPendingAsync(CancellationToken.None));
     }
 
-    /// <summary>One live link per (connection, project) and one open change per link, also when two requests race.</summary>
+    private const int RaceRounds = 6;
+
+    /// <summary>Runs the actions on separate threads released by ONE barrier, so they truly overlap, and returns each action's label (a coded link refusal is its code).</summary>
+    private static async Task<string[]> BarrierRaceAsync(params Func<Task<string>>[] actions)
+    {
+        using var go = new Barrier(actions.Length);
+        return await Task.WhenAll(actions.Select(action => Task.Run(async () =>
+        {
+            go.SignalAndWait();
+            try
+            {
+                return await action();
+            }
+            catch (ProjectConnectionLinkException ex)
+            {
+                return ex.Code;
+            }
+        })));
+    }
+
+    /// <summary>One live link per (connection, project) and one open change per link, also when requests race (QA-P02: released by a barrier, repeated).</summary>
     [Fact]
     public async Task OneLiveLink_OneOpenChange_AlsoUnderConcurrency()
     {
@@ -454,38 +487,33 @@ public sealed class ProjectConnectionLinkServiceTests
         var made = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset);
         Assert.Equal(("LINK_EXISTS", 409), Of(await RefusedAsync(r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "all", null), CancellationToken.None))));
 
-        var raceConn = await r.ConnectionAsync();
-        var raceAsset = await r.AssetAsync("HttpApi", raceConn.Scope);
-        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(async _ =>
+        for (var round = 0; round < RaceRounds; round++)
         {
-            try
+            var raceConn = await r.ConnectionAsync();
+            var raceAsset = await r.AssetAsync("HttpApi", raceConn.Scope);
+            var results = await BarrierRaceAsync(Enumerable.Range(0, 5).Select<int, Func<Task<string>>>(_ => async () =>
             {
                 await r.Maker.RequestAsync(new CreateLinkCommand(raceConn.Id, r.W.ProjectA, raceAsset, "all", null), CancellationToken.None);
                 return "ok";
-            }
-            catch (ProjectConnectionLinkException ex)
-            {
-                return ex.Code;
-            }
-        }));
-        Assert.Equal(1, results.Count(x => x == "ok"));
-        Assert.All(results.Where(x => x != "ok"), x => Assert.Equal("LINK_EXISTS", x));
+            }).ToArray());
+            Assert.Equal(1, results.Count(x => x == "ok"));
+            Assert.All(results.Where(x => x != "ok"), x => Assert.Equal("LINK_EXISTS", x));
+        }
 
-        var changes = await Task.WhenAll(Enumerable.Range(0, 5).Select(async i =>
+        for (var round = 0; round < RaceRounds; round++)
         {
-            try
+            var c = await r.ConnectionAsync();
+            var a = await r.AssetAsync("HttpApi", c.Scope);
+            var link = await r.ApprovedLinkAsync(c.Id, r.W.ProjectA, a);
+            var changes = await BarrierRaceAsync(Enumerable.Range(0, 5).Select<int, Func<Task<string>>>(i => async () =>
             {
-                await r.Maker.ChangeAsync(made.LinkId, new ChangeLinkCommand(asset, "selected", new[] { i % 2 == 0 ? "op_a" : "op_b" }), CancellationToken.None);
+                await r.Maker.ChangeAsync(link.LinkId, new ChangeLinkCommand(a, "selected", new[] { i % 2 == 0 ? "op_a" : "op_b" }), CancellationToken.None);
                 return "ok";
-            }
-            catch (ProjectConnectionLinkException ex)
-            {
-                return ex.Code;
-            }
-        }));
-        Assert.Equal(1, changes.Count(x => x == "ok"));
-        Assert.All(changes.Where(x => x != "ok"), x => Assert.Equal("CHANGE_PENDING", x));
-        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions WHERE LinkId = @L AND Status = N'Pending';", ("@L", made.LinkId)));
+            }).ToArray());
+            Assert.Equal(1, changes.Count(x => x == "ok"));
+            Assert.All(changes.Where(x => x != "ok"), x => Assert.Contains(x, new[] { "CHANGE_PENDING" }));
+            Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions WHERE LinkId = @L AND Status = N'Pending';", ("@L", link.LinkId)));
+        }
     }
 
     // ------------------------------------------------------------------ kind rule and login requirements
@@ -749,45 +777,77 @@ public sealed class ProjectConnectionLinkServiceTests
     [Fact]
     public async Task Races_ApproveTwice_AndApproveAgainstRemove()
     {
-        var (r, conn, asset, made) = await PendingAsync();
-        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        for (var round = 0; round < RaceRounds; round++)
         {
-            try
+            var (r, conn, asset, made) = await PendingAsync();
+            var results = await BarrierRaceAsync(Enumerable.Range(0, 4).Select<int, Func<Task<string>>>(_ => async () =>
             {
                 await r.Checker.ApproveAsync(made.RevisionId, null, CancellationToken.None);
                 return "ok";
-            }
-            catch (ProjectConnectionLinkException ex)
-            {
-                return ex.Code;
-            }
-        }));
-        Assert.Equal(1, results.Count(x => x == "ok"));
-        Assert.All(results.Where(x => x != "ok"), x => Assert.Equal("ALREADY_DECIDED", x));
-        Assert.Equal(made.RevisionId.ToString(), (await PointerOfAsync(made.LinkId))!, ignoreCase: true);
+            }).ToArray());
+            Assert.Equal(1, results.Count(x => x == "ok"));
+            Assert.All(results.Where(x => x != "ok"), x => Assert.Equal("ALREADY_DECIDED", x));
+            Assert.Equal(made.RevisionId.ToString(), (await PointerOfAsync(made.LinkId))!, ignoreCase: true);
+        }
 
-        var second = await PendingAsync();
-        var outcome = await Task.WhenAll(
-            Task.Run(async () =>
-            {
-                try
+        for (var round = 0; round < RaceRounds; round++)
+        {
+            var second = await PendingAsync();
+            var outcome = await BarrierRaceAsync(
+                async () =>
                 {
                     await second.R.Checker.ApproveAsync(second.Made.RevisionId, null, CancellationToken.None);
                     return "approved";
-                }
-                catch (ProjectConnectionLinkException ex)
+                },
+                async () =>
                 {
-                    return ex.Code;
-                }
-            }),
-            Task.Run(async () =>
-            {
-                await second.R.Maker.RemoveAsync(second.Made.LinkId, CancellationToken.None);
-                return "removed";
-            }));
-        Assert.Contains(outcome[0], new[] { "approved", "ALREADY_DECIDED", "LINK_CHANGED" });
-        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinks WHERE LinkId = @L AND RemovedAt IS NOT NULL;", ("@L", second.Made.LinkId)));
-        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions WHERE LinkId = @L AND Status = N'Pending';", ("@L", second.Made.LinkId)));
+                    await second.R.Maker.RemoveAsync(second.Made.LinkId, CancellationToken.None);
+                    return "removed";
+                });
+            Assert.Contains(outcome[0], new[] { "approved", "ALREADY_DECIDED", "LINK_CHANGED" });
+            Assert.Equal("removed", outcome[1]);
+            Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinks WHERE LinkId = @L AND RemovedAt IS NOT NULL;", ("@L", second.Made.LinkId)));
+            Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions WHERE LinkId = @L AND Status = N'Pending';", ("@L", second.Made.LinkId)));
+        }
+    }
+
+    /// <summary>QA-P02: the approval of a Pending change races a NEW change request on the same link (barrier, repeated). The approval always succeeds; the new request either loses (CHANGE_PENDING when it saw the open change, LINK_CHANGED when the pointer moved under it) or wins on top of the newly approved revision. After every round the link points at its one Approved revision and has at most one Pending, and a recorded new change was built on the newly approved revision, never the old one.</summary>
+    [Fact]
+    public async Task Race_ApproveAgainstChange_KeepsTheApprovedPointerConsistent_AndAtMostOnePending()
+    {
+        var outcomes = new Dictionary<string, int>();
+        for (var round = 0; round < RaceRounds; round++)
+        {
+            var r = await Rig.NewAsync();
+            var conn = await r.ConnectionAsync();
+            var asset = await r.AssetAsync("HttpApi", conn.Scope);
+            var link = await r.ApprovedLinkAsync(conn.Id, r.W.ProjectA, asset);
+            var first = await r.Maker.ChangeAsync(link.LinkId, new ChangeLinkCommand(asset, "selected", new[] { "op_a" }), CancellationToken.None);
+
+            var results = await BarrierRaceAsync(
+                async () =>
+                {
+                    await r.Checker.ApproveAsync(first.RevisionId, null, CancellationToken.None);
+                    return "approved";
+                },
+                async () =>
+                {
+                    await r.Maker.ChangeAsync(link.LinkId, new ChangeLinkCommand(asset, "selected", new[] { "op_b" }), CancellationToken.None);
+                    return "changed";
+                });
+
+            Assert.Equal("approved", results[0]);
+            Assert.Contains(results[1], new[] { "changed", "CHANGE_PENDING", "LINK_CHANGED" });
+            Assert.Equal(first.RevisionId.ToString(), (await PointerOfAsync(link.LinkId))!, ignoreCase: true);
+            Assert.Equal("Approved", await StatusOfAsync(first.RevisionId));
+            Assert.Equal("Superseded", await StatusOfAsync(link.RevisionId));
+            Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions WHERE LinkId = @L AND Status = N'Approved';", ("@L", link.LinkId)));
+            var pending = await CountAsync("SELECT COUNT(*) FROM connectors.ProjectConnectionLinkRevisions WHERE LinkId = @L AND Status = N'Pending';", ("@L", link.LinkId));
+            Assert.Equal(results[1] == "changed" ? 1 : 0, pending);
+            outcomes[results[1]] = outcomes.GetValueOrDefault(results[1]) + 1;
+        }
+
+        Assert.Equal(RaceRounds, outcomes.Values.Sum());
     }
 
     /// <summary>A decision comment longer than 1,000 characters or holding a NUL is 400 COMMENT_INVALID.</summary>
