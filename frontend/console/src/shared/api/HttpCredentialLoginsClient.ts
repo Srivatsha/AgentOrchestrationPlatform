@@ -1,18 +1,18 @@
 /**
  * File: HttpCredentialLoginsClient.ts
  * Added 2026-11-26 (build-browser-connection-wizard, part B). The real `ICredentialLoginsClient` over `/api/v1/credential-logins`
- * through the shared `apiFetch`. The user name and password appear only in the request body of add and replace: never in a URL,
- * never in storage, never logged here. Responses carry names only.
+ * through the shared `apiFetch`. Revision 3: no request here carries a user name, password or any value; replace is gone (the
+ * route answers 410). Responses carry names only.
  */
 import { apiFetch } from './httpClient';
-import type { AddLoginInput, AddedLogin, ICredentialLoginsClient, LoginCapabilities, LoginConnectionType, LoginUsage, SavedLogin } from './ICredentialLoginsClient';
+import type { AddLoginInput, AddedLogin, ICredentialLoginsClient, LoginCapabilities, LoginConnectionType, LoginUsage, SavedLogin, VaultCheckState } from './ICredentialLoginsClient';
 
 const LOGINS = '/api/v1/credential-logins';
 
 /** HTTP-backed `ICredentialLoginsClient`. */
 export class HttpCredentialLoginsClient implements ICredentialLoginsClient {
   /**
-   * Reads whether logins can be added from the Console.
+   * Reads whether this caller may create a login.
    * @returns canAdd and the reason code when not.
    */
   getCapabilities(): Promise<LoginCapabilities> {
@@ -29,21 +29,12 @@ export class HttpCredentialLoginsClient implements ICredentialLoginsClient {
   }
 
   /**
-   * Adds a login.
-   * @param input The type, the connection name, the login name, the user name and the password (body only).
-   * @returns The new login's names.
+   * Creates a login (a pointer; nothing goes to the vault).
+   * @param input The connection (id, or type and name), the login name, the kind and the optional project.
+   * @returns The new login's names, the vault entry name and the fields to store.
    */
   add(input: AddLoginInput): Promise<AddedLogin> {
     return apiFetch<AddedLogin>(LOGINS, { method: 'POST', body: input });
-  }
-
-  /**
-   * Replaces a saved login's stored user name and password.
-   * @param assetId The Credential asset.
-   * @param input The new user name and password (body only).
-   */
-  async replace(assetId: string, input: { username: string; password: string }): Promise<void> {
-    await apiFetch<void>(`${LOGINS}/${encodeURIComponent(assetId)}`, { method: 'PUT', body: input });
   }
 
   /**
@@ -53,5 +44,23 @@ export class HttpCredentialLoginsClient implements ICredentialLoginsClient {
    */
   getUsage(assetId: string): Promise<LoginUsage> {
     return apiFetch<LoginUsage>(`${LOGINS}/${encodeURIComponent(assetId)}/usage`);
+  }
+
+  /**
+   * Asks the Credential Broker whether the login is in the vault.
+   * @param assetId The Credential asset.
+   * @returns The check id (202).
+   */
+  requestVaultCheck(assetId: string): Promise<{ checkId: string }> {
+    return apiFetch<{ checkId: string }>(`${LOGINS}/${encodeURIComponent(assetId)}/vault-check`, { method: 'POST' });
+  }
+
+  /**
+   * Reads the latest vault check of the login.
+   * @param assetId The Credential asset.
+   * @returns Its status, result and time.
+   */
+  getVaultCheck(assetId: string): Promise<VaultCheckState> {
+    return apiFetch<VaultCheckState>(`${LOGINS}/${encodeURIComponent(assetId)}/vault-check`);
   }
 }

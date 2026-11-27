@@ -156,6 +156,7 @@ describe('ConnectionDetail', () => {
 
   it('marks the Active revision as the one tools use', async () => {
     mount();
+    fireEvent.click(await screen.findByRole('tab', { name: 'History' }));
     const active = await screen.findByTestId('revision-1');
     expect(active).toHaveAttribute('data-active', 'true');
     expect(within(active).getByText('In use by tools')).toBeInTheDocument();
@@ -237,7 +238,7 @@ describe('ConnectionDetail', () => {
 
   it('shows a viewer the connection read-only', async () => {
     mount(fakeConnectionsClient(), VIEW);
-    await screen.findByTestId('revision-1');
+    await screen.findByTestId('connection-info-line');
     expect(screen.getAllByText(/needs permission to manage connectors/).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /Save draft|Discard draft|Archive connection|Test connection|Activate/ })).not.toBeInTheDocument();
   });

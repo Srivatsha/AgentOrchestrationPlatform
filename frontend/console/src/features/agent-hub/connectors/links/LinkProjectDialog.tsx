@@ -7,22 +7,23 @@
  *    and Change data starts at step 2). A change starts from the link's approved picks (`operations` on the row), so Change login keeps
  *    them without a second visit to step 2; "Also change the data" goes there by choice.
  * Step 1 is "How this project signs in": "Use a Credential asset" (a select of the logins the server's kind rule offers, with the
- * kind line under it) or "Add a new login" (Login name, Username, Password; posts once with the project id, then clears every typed
- * field and selects the new login). Step 2 is "Data it can read": everything the connection offers, or only the ticked items; it is
+ * kind line under it, and the chosen login's vault status) or "New login" (Name, Kind, Belongs to: creates a pointer with the project id, shows
+ * where the vault team stores it and selects the new login). Step 2 is "Data it can read": everything the connection offers, or only the ticked items; it is
  * skipped, with one line saying why, for a connection that has no separate data to pick. Submitting asks a second person to approve;
  * nothing changes for runs until they do.
- * Secrets: the user name and password live only in this component's state while they are typed. They are sent in one request body
- * and cleared at once (the password on success and on failure alike). They never go into a URL, storage, a log, a link request body
- * or any state kept after the save. The password input is `type="password"` with `autocomplete="new-password"`.
+ * Revision 3 (owner 2026-11-26): the Console takes no username or password. New login sends a name and a kind only; after it the dialog shows
+ * "Store this login in your vault at <entry name>" with Copy and the fields. A link may be requested for a login that is not in the vault yet.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
+import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
 import type { LinkChoices, LinkConnection, LinkProject, LinkableConnection, ProjectLinkRow } from '@/shared/api/IProjectLinksClient';
-import type { LoginConnectionType } from '@/shared/api/ICredentialLoginsClient';
+import type { AddedLogin } from '@/shared/api/ICredentialLoginsClient';
 import { Alert, Button } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
-import { describeLoginFailure } from '../wizard/loginMessages';
-import { SecretFields } from '../wizard/SignInStep';
+import { NewLoginForm, VaultEntryNotice } from '../logins/NewLogin';
+import { VaultStatus } from '../logins/VaultStatus';
+import { offeredKind } from '../logins/vaultWords';
 import { NO_SEPARATE_DATA_LINE, OUTSIDE_PROJECT_LABEL, addLoginReasonWords, connectionTypeWords, describeLinkFailure, kindLine } from './linkWords';
 
 /** What the dialog is asked to do. */
@@ -66,7 +67,8 @@ const LOGIN_TYPES: readonly string[] = ['browser', 'sql-server', 'mailbox'];
  */
 export function LinkProjectDialog(props: LinkProjectDialogProps) {
   const { mode, focus, existing, onClose, onSubmitted } = props;
-  const { projectLinksClient, credentialLoginsClient } = useClients();
+  const { projectLinksClient } = useClients();
+  const canShare = useHasPermission(PERMISSIONS.connectorsManage) && useHasPermission(PERMISSIONS.assetsManage);
   const idBase = useId();
   const [connId, setConnId] = useState(props.connection?.id ?? '');
   const [projKey, setProjKey] = useState(props.project === undefined ? '' : props.project === null ? 'none' : props.project.id);
@@ -81,13 +83,7 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
   const [step, setStep] = useState<'login' | 'data'>(mode === 'change' && focus === 'data' ? 'data' : 'login');
   const [loginMode, setLoginMode] = useState<'asset' | 'add'>('asset');
   const [loginId, setLoginId] = useState(existing?.login?.assetId ?? '');
-  const [loginName, setLoginName] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [addFailure, setAddFailure] = useState<string | null>(null);
-  const [addSuccess, setAddSuccess] = useState<string | null>(null);
-  const [justAdded, setJustAdded] = useState<{ assetId: string; name: string } | null>(null);
+  const [justAdded, setJustAdded] = useState<AddedLogin | null>(null);
   const [dataScope, setDataScope] = useState<'all' | 'selected'>(existing?.dataScope === 'selected' ? 'selected' : 'all');
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set(existing?.operations ?? []));
   const [submitting, setSubmitting] = useState(false);
@@ -115,57 +111,31 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
   useEffect(() => {
     setChoices(null);
     setChoicesError(null);
-    setLoginName('');
     void loadChoices();
   }, [loadChoices]);
-
-  useEffect(() => {
-    if (choices && loginName === '') setLoginName(`${choices.connectionName} login`);
-    // Prefill once per loaded target.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choices?.connectionName]);
 
   const hasOps = (choices?.operations.length ?? 0) > 0;
   const needsLogin = choices?.needsLogin ?? true;
   /** Whether Next goes to step 2: only a new link with operations (a change already holds the current picks and can go there by choice). */
   const goesToData = hasOps && mode === 'create';
   const loginChosen = !needsLogin || loginId !== '';
-  const canAdd = !!choices?.canAddLogin && !!choices && LOGIN_TYPES.includes(choices.connectionTypeKey);
+  /** The one kind of login this connection accepts (Microsoft 365 app for a Microsoft 365 mailbox, else Username and password). */
+  const kind = choices ? offeredKind(choices.connectionTypeKey, choices.offeredKindLabel) : null;
+  /** New login is possible for a connection type that has logins; the choices' own `canAddLogin` stays false for Microsoft 365 (an old reason), which New login now serves. */
+  const canAdd = !!choices && LOGIN_TYPES.includes(choices.connectionTypeKey) && (choices.canAddLogin || choices.addLoginReason === 'LOGIN_KIND_NOT_PASSWORD');
   const logins = choices?.logins ?? [];
   const connectionLabel = choices?.connectionName ?? props.connection?.name ?? props.chooseConnections?.find((c) => c.connectionId === connId)?.name ?? 'the connection';
-  const chosenLogin = logins.find((l) => l.assetId === loginId) ?? (justAdded && justAdded.assetId === loginId ? { name: justAdded.name } : null);
+  const chosenLogin = logins.find((l) => l.assetId === loginId) ?? (justAdded && justAdded.assetId === loginId ? { name: justAdded.loginName } : null);
 
   /**
-   * Sends the typed login once with the project id, then clears every typed field.
-   * @remarks Steps: send the user name and password in one request body (with the project id when there is one); whatever happens clear the password; on success clear the user name and login name, say it is saved and never shown again, select the new login, switch to "Use a Credential asset" and reload the choices; on failure show the plain sentence.
+   * A login was created: keep its vault notice, select it, switch to "Use a Credential asset" and reload the choices.
+   * @param result The created login (names, the vault entry name and the fields to store; never a value).
    */
-  async function addLogin() {
-    if (!choices) return;
-    setAdding(true);
-    setAddFailure(null);
-    setAddSuccess(null);
-    const user = username;
-    const pass = password;
-    try {
-      // On the project path the server takes the connection by id and ignores its name and type, so only the id is sent.
-      const result = await credentialLoginsClient.add(
-        projectId && target
-          ? { connectionId: target.connectionId, loginName: loginName.trim(), username: user, password: pass, projectId }
-          : { connectionType: choices.connectionTypeKey as LoginConnectionType, connectionName: choices.connectionName, loginName: loginName.trim(), username: user, password: pass },
-      );
-      setUsername('');
-      setLoginName('');
-      setJustAdded({ assetId: result.assetId, name: result.loginName });
-      setLoginId(result.assetId);
-      setLoginMode('asset');
-      setAddSuccess(`Login ${result.loginName} saved to the vault. It is never shown again.`);
-      void loadChoices();
-    } catch (e) {
-      setAddFailure(describeLoginFailure(e));
-    } finally {
-      setPassword('');
-      setAdding(false);
-    }
+  function createdLogin(result: AddedLogin) {
+    setJustAdded(result);
+    setLoginId(result.assetId);
+    setLoginMode('asset');
+    void loadChoices();
   }
 
   /**
@@ -278,9 +248,10 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
                                 {`${l.name} (${l.scope === 'project' ? 'project asset' : 'shared asset'} · ${l.kindLabel})${l.isConnectionLogin ? ' · this connection\'s own login' : ''}`}
                               </option>
                             ))}
-                            {justAdded && !logins.some((l) => l.assetId === justAdded.assetId) && <option value={justAdded.assetId}>{justAdded.name}</option>}
+                            {justAdded && !logins.some((l) => l.assetId === justAdded.assetId) && <option value={justAdded.assetId}>{justAdded.loginName}</option>}
                           </select>
-                          {logins.length === 0 && !justAdded && <p className="text-xs text-ink-muted">No logins fit this connection yet. Add a new one below.</p>}
+                          {loginId !== '' && justAdded?.assetId !== loginId && <VaultStatus key={loginId} assetId={loginId} />}
+                          {logins.length === 0 && !justAdded && <p className="text-xs text-ink-muted">No logins fit this connection yet. Create a new one below.</p>}
                           <p className="text-xs text-ink-muted" data-testid="kind-line">
                             {kindLine(choices.offeredKindLabel, choices.connectionTypeKey)}
                           </p>
@@ -298,7 +269,7 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
                           aria-describedby={!canAdd ? `${idBase}-add-note` : undefined}
                           onChange={() => setLoginMode('add')}
                         />
-                        Add a new login
+                        New login
                       </label>
                       {!canAdd && (
                         <p id={`${idBase}-add-note`} className="pl-6 text-xs text-ink-muted" data-testid="add-login-note">
@@ -306,40 +277,23 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
                         </p>
                       )}
                       {canAdd && loginMode !== 'add' && (
-                        <p className="pl-6 text-xs text-ink-muted">{`Enter a username and password once. It goes to the vault and becomes a Credential asset${projectId ? ' in this project' : ''}.`}</p>
+                        <p className="pl-6 text-xs text-ink-muted">{`Creates a Credential asset${projectId ? ' in this project' : ''}. Your vault team stores the username and password in the vault; the platform never takes them.`}</p>
                       )}
-                      {canAdd && loginMode === 'add' && (
-                        <div className="flex flex-col gap-3 pl-6">
-                          <div>
-                            <label className="field-label" htmlFor={`${idBase}-login-name`}>
-                              Login name
-                            </label>
-                            <input id={`${idBase}-login-name`} className="field-input" maxLength={100} value={loginName} onChange={(e) => setLoginName(e.target.value)} />
-                          </div>
-                          <SecretFields idBase={`${idBase}-add`} username={username} password={password} onUsername={setUsername} onPassword={setPassword} />
-                          <p className="text-xs text-ink-muted">The username and password go straight to the vault. They are never shown again, not even to you.</p>
-                          <div>
-                            <Button variant="primary" size="sm" disabled={adding || loginName.trim() === '' || username === '' || password === ''} onClick={() => void addLogin()}>
-                              {adding ? 'Saving...' : 'Save login'}
-                            </Button>
-                          </div>
+                      {canAdd && loginMode === 'add' && kind && target && (
+                        <div className="pl-6">
+                          <NewLoginForm
+                            connection={{ connectionId: target.connectionId }}
+                            kind={kind}
+                            defaultName={`${choices.connectionName} login`}
+                            home={{ project: projectId ? { id: projectId, name: projectName || 'this project' } : null, allowShared: canShare }}
+                            onCreated={createdLogin}
+                          />
                         </div>
                       )}
                     </div>
                   </fieldset>
                 )}
-                {addSuccess && (
-                  <Alert tone="success">
-                    <span role="status" data-testid="login-saved">
-                      {addSuccess}
-                    </span>
-                  </Alert>
-                )}
-                {addFailure && (
-                  <p role="alert" className="text-sm text-danger" data-testid="login-failure">
-                    {addFailure}
-                  </p>
-                )}
+                {justAdded && <VaultEntryNotice created={justAdded} />}
                 {!hasOps && mode === 'create' && (
                   <p className="text-sm text-ink-soft" data-testid="no-data-step">
                     {NO_SEPARATE_DATA_LINE}

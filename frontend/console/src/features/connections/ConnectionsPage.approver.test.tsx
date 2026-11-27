@@ -75,7 +75,7 @@ describe('Connections for an approve-only user', () => {
   });
 
   it('a connection opens read-only with an enabled Approve and no change controls', async () => {
-    renderHub(<ConnectionsPage />, { codes: APPROVER, url: `/connections?connection=${CONNECTION.connectionId}`, clients: { connectionsClient: client(), connectionWizardClient: wizard() } });
+    renderHub(<ConnectionsPage />, { codes: APPROVER, url: `/connections?connection=${CONNECTION.connectionId}&ctab=approval`, clients: { connectionsClient: client(), connectionWizardClient: wizard() } });
     const panel = await screen.findByTestId('approval-panel');
     expect(within(panel).getByRole('button', { name: 'Approve' })).toBeEnabled();
     expect(within(panel).queryByRole('button', { name: 'Withdraw submission' })).toBeNull();
@@ -90,7 +90,7 @@ describe('Connections for an approve-only user', () => {
     expect(await screen.findByRole('button', { name: 'Add connection' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Advanced' })).toBeInTheDocument();
     first.unmount();
-    renderHub(<ConnectionsPage />, { codes: ADMIN, url: `/connections?connection=${CONNECTION.connectionId}`, clients: { connectionsClient: client(), connectionWizardClient: wizard() } });
+    renderHub(<ConnectionsPage />, { codes: ADMIN, url: `/connections?connection=${CONNECTION.connectionId}&ctab=approval`, clients: { connectionsClient: client(), connectionWizardClient: wizard() } });
     expect(await screen.findByRole('button', { name: 'Withdraw submission' })).toBeInTheDocument();
   });
 });

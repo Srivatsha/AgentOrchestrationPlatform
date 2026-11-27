@@ -175,9 +175,18 @@ export function fakeLoginsForLinks(over: Partial<ICredentialLoginsClient> = {}):
   const base: ICredentialLoginsClient = {
     getCapabilities: vi.fn(async () => ({ canAdd: true, reason: null })),
     list: vi.fn(async () => []),
-    add: vi.fn(async () => ({ assetId: 'd1111111-0000-0000-0000-000000000009', loginName: 'Close team reader', targetType: 'SqlServer', scopeName: 'close-team-reader' })),
-    replace: vi.fn(async () => undefined),
+    add: vi.fn(async () => ({
+      assetId: 'd1111111-0000-0000-0000-000000000009',
+      loginName: 'Close team reader',
+      targetType: 'Relational',
+      scopeName: 'close-team-reader',
+      kind: 'UsernamePassword',
+      vaultEntryName: 'credentials/tenant-1/relational/close-team-reader',
+      fields: ['username', 'password'],
+    })),
     getUsage: vi.fn(async () => loginUsage()),
+    requestVaultCheck: vi.fn(async () => ({ checkId: 'check-1' })),
+    getVaultCheck: vi.fn(async () => ({ status: 'notChecked' as const, result: null, checkedAt: null, checkId: null })),
   };
   return { ...base, ...over } as { [K in keyof ICredentialLoginsClient]: Mock };
 }

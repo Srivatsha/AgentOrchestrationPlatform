@@ -33,7 +33,7 @@
  * Updated 2026-11-26 (build-browser-connection-wizard): the Credential form asks a Name and the Connection it is for (connections that have a login, by name);
  * choosing one sets the target type and scope from it, and a read-only line says "Uses the login of <connection>". Credential target type and scope name moved under
  * Advanced (collapsed), still editable; editing either clears the Connection choice. Editing a Credential asset preselects the connection whose login matches.
- * Updated 2026-11-26 (build-project-connections A8): a Credential row has a View button (the Credential asset view: kind, "in the vault, never shown", last changed, Replace password and the connections it signs in to);
+ * Updated 2026-11-26 (build-project-connections A8): a Credential row has a View button (the Credential asset view: kind, "never shown", last changed, its vault status with "Check the vault now" and the connections it signs in to);
  * the Credential form has a Kind select under Advanced (Not stated, Username and password, Microsoft 365 app, API credential); a 409 CREDENTIAL_ASSET_LINKED shows the server's sentence naming the connections.
  */
 import { useEffect, useState } from 'react';

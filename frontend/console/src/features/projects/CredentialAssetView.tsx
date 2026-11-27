@@ -1,26 +1,25 @@
 /**
  * File: CredentialAssetView.tsx
  * Added 2026-11-26 (build-project-connections A8). The view of one Credential asset on the Assets page: its Name, Kind, the line "Username and
- * password: in the vault, never shown" (the platform never reads a vault value back, so no user name is shown here), when it was last changed
- * and by whom, "Replace password", and "Signs in to these connections" (every connection and project link that uses this login, with its
- * approval state). The replace confirmation names every one of those connections first, because replacing changes the login for all of
- * them. A box explains that one account can serve several systems and only reaches the connections listed here.
+ * password: never shown" (the platform never takes or reads a login value, so no user name is shown here), the vault status of the login ("In the vault",
+ * "Not in the vault yet", "Not checked yet", "Could not check") with "Check the vault now", when it was last changed and by whom, and "Signs in to these
+ * connections" (every connection and project link that uses this login, with its approval state). A box explains that one account can serve several
+ * systems and only reaches the connections listed here.
  * The usage route takes the asset id, which the asset list carries (`assetId`); the server answers it for members of a project login and, for a
  * shared login, holders of assets.manage, connectors.manage or connectors.publish and tenant Admins (a project the caller cannot reach shows as
  * "Another project"). On 403 (revision cycle 2, SE-A07) the view shows only the plain note "You do not have access to where this login is used."
- * with no usage list and no Replace password.
- * Secrets: the replace form holds the user name and password only while typed; both are sent once in a request body, the password is
- * cleared whatever happens, and neither goes into a URL, storage or a log. The password input uses `autocomplete="new-password"`.
+ * with no usage list and no vault status (the vault check follows the same visibility rules).
+ * Revision 3 (owner 2026-11-26): logins live only in the vault. "Replace password" is gone (the route answers 410): a change is made in the vault.
+ * There is no username or password input in this file.
  */
 import { useEffect, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
 import type { AssetSummary } from '@/shared/api/IAssetClient';
 import type { LoginUsage } from '@/shared/api/ICredentialLoginsClient';
-import { Alert, Button, StatusChip } from '@/shared/ui';
+import { Button, StatusChip } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
-import { describeLoginFailure } from '@/features/agent-hub/connectors/wizard/loginMessages';
-import { SecretFields } from '@/features/agent-hub/connectors/wizard/SignInStep';
+import { VaultStatus } from '@/features/agent-hub/connectors/logins/VaultStatus';
 import { connectionTypeWords, linkStatusWords } from '@/features/agent-hub/connectors/links/linkWords';
 
 /**
@@ -42,25 +41,14 @@ export function credentialKindWords(kind: string | null | undefined): string {
 }
 
 /**
- * The confirmation sentence of Replace password.
- * @param usage Where the login is used (names only).
- * @returns A sentence that names every connection, or says none uses it.
- */
-export function replaceConfirmText(usage: LoginUsage | null): string {
-  const names = [...new Set((usage?.connections ?? []).map((c) => (c.projectName ? `${c.connectionName} (${c.projectName})` : c.connectionName)))];
-  if (names.length === 0) return 'No connection uses this login yet. The old username and password cannot be recovered.';
-  return `Replacing the password changes it for every connection listed: ${names.join(', ')}. The old username and password cannot be recovered.`;
-}
-
-/**
  * The Credential asset dialog.
  * @param props The asset row and the close callback.
- * @returns The details, the Replace password flow and the usage list.
+ * @returns The details, the vault status and the usage list.
  * @remarks
  * Steps:
  * 1. Read the usage with the asset's own id. A missing id or a failed read is shown as a plain note, not an error page.
  * 2. Show Name, Kind, the vault line, Last changed and the connections it signs in to.
- * 3. Replace password opens a confirmation that names every connection from the usage, with the two fields; sending clears the password at once.
+ * 3. Once the usage was read (so the caller is allowed to see this login), show the vault status of the login with Check the vault now; it asks the vault only on that action.
  */
 export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; onClose(): void }) {
   const { credentialLoginsClient } = useClients();
@@ -68,13 +56,6 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
   const [usage, setUsage] = useState<LoginUsage | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [replacing, setReplacing] = useState(false);
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [replaced, setReplaced] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
   const [denied, setDenied] = useState(false);
 
   useEffect(() => {
@@ -108,31 +89,7 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
     return () => {
       cancelled = true;
     };
-  }, [credentialLoginsClient, assetId, reload]);
-
-  /**
-   * Sends the new login once, then clears the typed values.
-   * @remarks Steps: send the user name and password in one request body; whatever happens clear the password; on success close the form, clear the user name, say it was replaced and reload the usage; on failure show the plain sentence.
-   */
-  async function replace() {
-    if (!assetId) return;
-    setBusy(true);
-    setFailure(null);
-    const user = username;
-    const pass = password;
-    try {
-      await credentialLoginsClient.replace(assetId, { username: user, password: pass });
-      setUsername('');
-      setReplacing(false);
-      setReplaced('Replaced in the vault. It is never shown again.');
-      setReload((n) => n + 1);
-    } catch (e) {
-      setFailure(describeLoginFailure(e));
-    } finally {
-      setPassword('');
-      setBusy(false);
-    }
-  }
+  }, [credentialLoginsClient, assetId]);
 
   const changed = usage?.lastChangedAt ? `${new Date(usage.lastChangedAt).toLocaleDateString()}${usage.lastChangedByName ? ` by ${usage.lastChangedByName}` : ''}` : null;
   return (
@@ -150,57 +107,22 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
           <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-[11rem_1fr]">
             <dt className="text-ink-soft">Username and password</dt>
             <dd className="text-ink" data-testid="vault-line">
-              In the vault, never shown
+              Never shown. Kept in the vault by your vault team.
             </dd>
           </div>
+          {assetId && usage && !denied && (
+            <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-[11rem_1fr]">
+              <dt className="text-ink-soft">Vault status</dt>
+              <dd>
+                <VaultStatus assetId={assetId} />
+              </dd>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-[11rem_1fr]">
             <dt className="text-ink-soft">Last changed</dt>
             <dd className="text-ink">{changed ?? (loading ? 'Loading…' : 'Not known')}</dd>
           </div>
         </dl>
-
-        {replaced && (
-          <Alert tone="success">
-            <span role="status">{replaced}</span>
-          </Alert>
-        )}
-        {assetId && usage && !denied && !replacing && (
-          <div>
-            <Button size="sm" onClick={() => { setReplacing(true); setFailure(null); setReplaced(null); }}>
-              Replace password
-            </Button>
-          </div>
-        )}
-        {replacing && (
-          <div className="flex flex-col gap-3 rounded-md border border-line p-3" data-testid="replace-form">
-            <Alert tone="warning">
-              <span data-testid="replace-confirm">{replaceConfirmText(usage)}</span>
-            </Alert>
-            <SecretFields idBase="cred-replace" username={username} password={password} onUsername={setUsername} onPassword={setPassword} />
-            <p className="text-xs text-ink-muted">Enter the username and the new password. Both go straight to the vault and are never shown again, not even to you.</p>
-            {failure && (
-              <p role="alert" className="text-sm text-danger" data-testid="replace-failure">
-                {failure}
-              </p>
-            )}
-            <div className="flex gap-2">
-              <Button variant="danger" size="sm" disabled={busy || username === '' || password === ''} onClick={() => void replace()}>
-                {busy ? 'Replacing...' : 'Replace password'}
-              </Button>
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  setReplacing(false);
-                  setUsername('');
-                  setPassword('');
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </div>
-        )}
 
         <div className="flex flex-col gap-2">
           <h3 className="font-display text-base font-semibold text-ink">Signs in to these connections</h3>
@@ -244,7 +166,7 @@ export function CredentialAssetView({ asset, onClose }: { asset: AssetSummary; o
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">One account, several systems</p>
           <p className="mt-1">One service account can sign in to the server, the database and the mailbox.</p>
           <p className="mt-1">It only reaches the connections listed here, each one approved by a second person. It can never be pointed at another host.</p>
-          <p className="mt-1">Replacing the password changes it for every connection listed, so the warning names them all first.</p>
+          <p className="mt-1">To change the login, change it in your vault; the platform reads it from there at run time.</p>
         </div>
 
         <div className="flex justify-end">

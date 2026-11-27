@@ -1,8 +1,8 @@
 /**
  * File: LinkProjectDialog.test.tsx
  * Added 2026-11-26 (build-project-connections A8). Component tests of the Link a project flow with the link and login clients faked: both
- * login choices (a Credential asset, and Add a new login), the add-login fields being cleared after the save with the new login selected
- * and the password sent only in the one request body, the kind line, Add a new login greyed out with its plain reason, step 2 in both
+ * login choices (a Credential asset, and New login), New login sending a name and a kind and never a value (revision 3: no username or password
+ * field anywhere), the vault entry name with Copy and the fields, the vault status of the chosen login, the kind line, New login greyed out with its plain reason, step 2 in both
  * modes (everything, and only what I pick with a tick needed), step 2 skipped with its line when the connection has no operations,
  * Change login stopping after step 1, Change data starting at step 2, and a refusal shown in the server's words.
  */
@@ -45,87 +45,111 @@ describe('Link a project: step 1 (how this project signs in)', () => {
     expect(screen.getByRole('button', { name: 'Next: data it can read' })).toBeEnabled();
   });
 
-  it('adds a new login with the project id, clears every typed field, selects the new login and never keeps the password', async () => {
+  it('creates a new login with the project id and the kind only, shows the vault entry name with Copy and the fields, and selects the new login', async () => {
     const { logins } = mount();
     await pickProject();
-    fireEvent.click(screen.getByLabelText('Add a new login'));
-    expect(screen.getByLabelText('Login name')).toHaveValue('ERP database login');
-    const password = screen.getByLabelText('Password') as HTMLInputElement;
-    expect(password).toHaveAttribute('type', 'password');
-    expect(password).toHaveAttribute('autocomplete', 'new-password');
-    fireEvent.change(screen.getByLabelText('Login name'), { target: { value: 'Close team reader' } });
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'svc-close' } });
-    fireEvent.change(password, { target: { value: 'S3cret-value' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
-    await screen.findByTestId('login-saved');
-    // The project path sends the connection id and projectId only: no connection name or type.
-    expect(logins.add).toHaveBeenCalledWith({
-      connectionId: LINK_CONN.id,
-      loginName: 'Close team reader',
-      username: 'svc-close',
-      password: 'S3cret-value',
-      projectId: LINK_PROJECT_ME.id,
-    });
+    fireEvent.click(screen.getByLabelText('New login'));
+    expect(screen.getByLabelText('Name')).toHaveValue('ERP database login');
+    // No username field and no password field anywhere in the dialog.
+    expect(screen.queryByLabelText('Username')).toBeNull();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    // Kind is the one kind this connection accepts; Belongs to offers this project (and Shared for a manager).
+    const kind = screen.getByLabelText('Kind') as HTMLSelectElement;
+    expect(kind).toBeDisabled();
+    expect(Array.from(kind.options).map((o) => o.textContent)).toEqual(['Username and password']);
+    expect((screen.getByLabelText('Belongs to') as HTMLSelectElement).value).toBe('project');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Close team reader' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
+    await screen.findByTestId('vault-entry-notice');
+    // The project path sends the connection id, the name, the kind and the project id: no value member, no connection name or type.
+    expect(logins.add).toHaveBeenCalledWith({ connectionId: LINK_CONN.id, loginName: 'Close team reader', kind: 'UsernamePassword', projectId: LINK_PROJECT_ME.id });
     const sent = logins.add.mock.calls[0][0] as Record<string, unknown>;
-    expect(sent).not.toHaveProperty('connectionName');
-    expect(sent).not.toHaveProperty('connectionType');
-    expect(screen.getByTestId('login-saved')).toHaveTextContent('Login Close team reader saved to the vault. It is never shown again.');
-    // The form is back on "Use a Credential asset" with the new login selected; no typed value remains anywhere in the document.
-    const select = screen.getByLabelText('Credential asset') as HTMLSelectElement;
-    expect(select.value).toBe('d1111111-0000-0000-0000-000000000009');
-    expect(document.body.innerHTML).not.toContain('S3cret-value');
-    expect(document.body.innerHTML).not.toContain('svc-close');
-    fireEvent.click(screen.getByLabelText('Add a new login'));
-    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
-    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('');
+    for (const key of ['username', 'password', 'connectionName', 'connectionType']) expect(sent).not.toHaveProperty(key);
+    expect(screen.getByTestId('vault-entry-name')).toHaveTextContent('credentials/tenant-1/relational/close-team-reader');
+    expect(screen.getByTestId('vault-fields')).toHaveTextContent('fields: username, password');
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    expect(screen.getByTestId('vault-entry-notice')).toHaveTextContent('Store this login in your vault at');
+    // The form is back on "Use a Credential asset" with the new login selected.
+    expect((screen.getByLabelText('Credential asset') as HTMLSelectElement).value).toBe('d1111111-0000-0000-0000-000000000009');
   });
 
-  it('clears the password and says why when adding is refused', async () => {
-    const logins = fakeLoginsForLinks({ add: vi.fn().mockRejectedValue(new ApiError('Conflict', 409, 'unknown', 'LOGIN_NAME_TAKEN')) });
-    mount({}, fakeLinksClient(), logins);
+  it('Copy puts the vault entry name on the clipboard', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    mount();
     await pickProject();
-    fireEvent.click(screen.getByLabelText('Add a new login'));
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'u' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'p' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
-    expect(await screen.findByTestId('login-failure')).toHaveTextContent('A login with this name already exists');
-    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+    fireEvent.click(screen.getByLabelText('New login'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
+    await screen.findByTestId('vault-entry-notice');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('credentials/tenant-1/relational/close-team-reader'));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('shows the server sentence when creating is refused', async () => {
+    const err = Object.assign(new ApiError('Conflict', 409, 'unknown', 'LOGIN_NAME_TAKEN'), { detail: 'A login with this name already exists here.' });
+    mount({}, fakeLinksClient(), fakeLoginsForLinks({ add: vi.fn().mockRejectedValue(err) }));
+    await pickProject();
+    fireEvent.click(screen.getByLabelText('New login'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
+    expect(await screen.findByTestId('login-failure')).toHaveTextContent('A login with this name already exists here.');
   });
 
   it('shows the server detail for a LOGIN_INVALID on connectionId', async () => {
     const err = Object.assign(new ApiError('Bad Request', 400, 'unknown', 'LOGIN_INVALID'), { field: 'connectionId', detail: 'That connection was not found for this login.' });
     mount({}, fakeLinksClient(), fakeLoginsForLinks({ add: vi.fn().mockRejectedValue(err) }));
     await pickProject();
-    fireEvent.click(screen.getByLabelText('Add a new login'));
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'u' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'p' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
+    fireEvent.click(screen.getByLabelText('New login'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
     expect(await screen.findByTestId('login-failure')).toHaveTextContent('That connection was not found for this login.');
-    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
   });
 
-  it('outside a project (a shared login) still sends the connection type and name, with no connection id', async () => {
+  it('outside a project the login is shared: connection id and kind, no project id, Belongs to fixed to Shared', async () => {
     const { logins } = mount({ allowOutside: true });
     fireEvent.change(await screen.findByLabelText('Project'), { target: { value: 'none' } });
     await screen.findByTestId('kind-line');
-    fireEvent.click(screen.getByLabelText('Add a new login'));
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'svc-x' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw-x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
-    await screen.findByTestId('login-saved');
+    fireEvent.click(screen.getByLabelText('New login'));
+    expect((screen.getByLabelText('Belongs to') as HTMLSelectElement).value).toBe('shared');
+    expect(screen.getByLabelText('Belongs to')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
+    await screen.findByTestId('vault-entry-notice');
     const sent = logins.add.mock.calls[0][0] as Record<string, unknown>;
-    expect(sent).toMatchObject({ connectionType: 'sql-server', connectionName: 'ERP database' });
-    expect(sent).not.toHaveProperty('connectionId');
+    expect(sent).toMatchObject({ connectionId: LINK_CONN.id, kind: 'UsernamePassword' });
     expect(sent).not.toHaveProperty('projectId');
   });
 
-  it('greys out Add a new login with the plain reason when the server says it cannot be added', async () => {
-    const links = fakeLinksClient({ getChoices: vi.fn(async () => sqlChoices({ canAddLogin: false, addLoginReason: 'LOGIN_KIND_NOT_PASSWORD', offeredKindLabel: 'Microsoft 365 app' })) });
+  it('offers the Microsoft 365 app kind for a Microsoft 365 mailbox, where the choices still say the kind is not a password', async () => {
+    const links = fakeLinksClient({ getChoices: vi.fn(async () => sqlChoices({ operations: [], connectionName: 'AP inbox', connectionTypeKey: 'mailbox', canAddLogin: false, addLoginReason: 'LOGIN_KIND_NOT_PASSWORD', offeredKindLabel: 'Microsoft 365 app' })) });
+    const { logins } = mount({}, links);
+    await pickProject();
+    expect(screen.getByLabelText('New login')).toBeEnabled();
+    expect(screen.getByTestId('kind-line')).toHaveTextContent('Only Microsoft 365 app logins are offered');
+    fireEvent.click(screen.getByLabelText('New login'));
+    expect(Array.from((screen.getByLabelText('Kind') as HTMLSelectElement).options).map((o) => o.textContent)).toEqual(['Microsoft 365 app']);
+    fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
+    await screen.findByTestId('vault-entry-notice');
+    expect(logins.add.mock.calls[0][0]).toMatchObject({ kind: 'Microsoft365App' });
+  });
+
+  it('greys out New login with the plain reason for a connection type that has no logins', async () => {
+    const links = fakeLinksClient({ getChoices: vi.fn(async () => sqlChoices({ canAddLogin: false, addLoginReason: 'LOGIN_TYPE_NOT_SUPPORTED', connectionTypeKey: 'rest-api' })) });
     mount({}, links);
     await pickProject();
-    expect(screen.getByLabelText('Add a new login')).toBeDisabled();
-    expect(screen.getByTestId('add-login-note')).toHaveTextContent('does not sign in with a username and password');
-    expect(screen.getByTestId('kind-line')).toHaveTextContent('Only Microsoft 365 app logins are offered');
+    expect(screen.getByLabelText('New login')).toBeDisabled();
+    expect(screen.getByTestId('add-login-note')).toHaveTextContent('cannot be created here');
+  });
+
+  it('shows the vault status of the chosen login, and Check the vault now posts then reads', async () => {
+    const get = vi.fn().mockResolvedValueOnce({ status: 'Done', result: 'Absent', checkedAt: 't', checkId: 'c' });
+    const { logins } = mount({}, fakeLinksClient(), fakeLoginsForLinks({ getVaultCheck: get }));
+    await pickProject();
+    expect(logins.getVaultCheck).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Credential asset'), { target: { value: LINK_ASSET_SHARED } });
+    expect(await screen.findByText('Not in the vault yet')).toBeInTheDocument();
+    expect(logins.getVaultCheck).toHaveBeenCalledWith(LINK_ASSET_SHARED);
+    fireEvent.click(screen.getByRole('button', { name: 'Check the vault now' }));
+    await waitFor(() => expect(logins.requestVaultCheck).toHaveBeenCalledWith(LINK_ASSET_SHARED));
   });
 });
 

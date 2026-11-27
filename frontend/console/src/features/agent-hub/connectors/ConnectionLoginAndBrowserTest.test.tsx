@@ -2,19 +2,17 @@
  * File: ConnectionLoginAndBrowserTest.test.tsx
  * Added 2026-11-26 (build-browser-connection-wizard, revision cycle 1). Proves the three review fixes of the Console part: the saved
  * Browser connection's Test tab runs "Open start page" (a browserOpen test) and shows the same-site warning while other types keep
- * the generic test; Replace login warns with the approved-connection count and words PUBLISH_REQUIRED; and "Login replaced <time> by
+ * the generic test; New login words the server's coded refusals (Replace login is retired in revision 3); and "Login replaced <time> by
  * <name>" shows on the connection and in the approval panel, and is absent when the server sends null.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { PERMISSIONS } from '@/features/auth/permissions';
 import { CONN_ID, CONNECTION, CONNECTION_DETAIL, REV_1, connectionTest, fakeConnectionsClient, renderFramework, revision } from '@/shared/test/connectorFrameworkFixtures';
-import { fakeLoginsClient, fakeWizardClient, savedLogins, submissionView } from '@/shared/test/connectionWizardFixtures';
-import type { ICredentialLoginsClient } from '@/shared/api/ICredentialLoginsClient';
+import { fakeWizardClient, submissionView } from '@/shared/test/connectionWizardFixtures';
 import { ConnectionDetail } from './ConnectionDetail';
 import { ApprovalPanel } from './wizard/ApprovalPanel';
-import { SignInStep } from './wizard/SignInStep';
 import { describeLoginFailure, loginReplacedText } from './wizard/loginMessages';
 
 const MANAGE = [PERMISSIONS.agentsView, PERMISSIONS.connectorsManage];
@@ -57,41 +55,17 @@ describe('Browser connection Test tab', () => {
   });
 });
 
-describe('Replace login with approved connections', () => {
-  /** Mounts the Sign-in step with the first saved login chosen and opens Replace login. */
-  async function openReplace(active: number | undefined, replace?: ICredentialLoginsClient['replace']) {
-    const logins = fakeLoginsClient({
-      list: vi.fn().mockResolvedValue(savedLogins().map((l) => ({ ...l, activeConnectionCount: l.assetId === 'asset-1' ? active : 0 }))),
-      ...(replace ? { replace } : {}),
-    });
-    renderFramework(<SignInStep connectionType="browser" connectionName="Demo" scope="demo-portal" choice="saved" problem={null} onChoice={vi.fn()} onScope={vi.fn()} />, {
-      codes: MANAGE,
-      clients: { credentialLoginsClient: logins },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace login' }));
-    return logins;
-  }
-
-  it('warns with the count before the fields', async () => {
-    await openReplace(3);
-    expect(screen.getByTestId('replace-warning')).toHaveTextContent(
-      'This login is used by 3 approved connections. Replacing it changes the account they sign in with. You need permission to publish connections.',
-    );
-  });
-
-  it('shows no warning when no approved connection uses the login', async () => {
-    await openReplace(0);
-    expect(screen.queryByTestId('replace-warning')).toBeNull();
-  });
-
-  it('words a PUBLISH_REQUIRED refusal and keeps the rate-limit message', async () => {
-    const replace = vi.fn().mockRejectedValue(new ApiError('forbidden', 403, 'unknown', 'PUBLISH_REQUIRED'));
-    await openReplace(1, replace);
-    const panel = screen.getByTestId('replace-login');
-    fireEvent.change(within(panel).getByLabelText('Username'), { target: { value: 'u' } });
-    fireEvent.change(within(panel).getByLabelText('Password'), { target: { value: 'p' } });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Replace login' }));
-    expect(await screen.findByTestId('login-failure')).toHaveTextContent('Only someone who can publish connections may replace a login that approved connections use.');
+describe('New login refusals', () => {
+  it('shows the server sentence for the coded refusals and keeps the rate-limit message', () => {
+    const refused = new ApiError('bad', 400, 'unknown', 'LOGIN_VALUES_NOT_ACCEPTED');
+    refused.detail = 'Logins are stored in your vault by your vault team; the platform never takes the values.';
+    expect(describeLoginFailure(refused)).toBe('Logins are stored in your vault by your vault team; the platform never takes the values.');
+    const kind = new ApiError('bad', 400, 'unknown', 'LOGIN_KIND_NOT_ACCEPTED');
+    kind.detail = 'This connection does not accept that kind of login. Only SQL login logins can be used with it.';
+    expect(describeLoginFailure(kind)).toMatch(/Only SQL login logins/);
+    const admin = new ApiError('no', 403, 'forbidden', 'PROJECT_ADMIN_REQUIRED');
+    admin.detail = 'Only a project admin can create a login for this project.';
+    expect(describeLoginFailure(admin)).toBe('Only a project admin can create a login for this project.');
     expect(describeLoginFailure(new ApiError('slow', 429, 'unknown', 'LOGIN_RATE_LIMITED'))).toBe('Too many logins were added just now. Wait a few minutes and try again.');
   });
 });

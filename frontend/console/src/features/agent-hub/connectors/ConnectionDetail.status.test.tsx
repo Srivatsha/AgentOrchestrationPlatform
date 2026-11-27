@@ -68,11 +68,13 @@ describe('ConnectionDetail status line and sticky actions', () => {
     expect(screen.getByRole('button', { name: 'Activate version 2' })).toBeDisabled();
   });
 
-  it('keeps the version history collapsed', async () => {
+  it('shows the version history as a plain History tab, not a collapsible', async () => {
     mount();
     await screen.findByText(/Draft v2 saved/);
+    expect(screen.queryByRole('region', { name: 'Revisions' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
     const region = screen.getByRole('region', { name: 'Revisions' });
-    expect(region.querySelector('details')).not.toHaveAttribute('open');
+    expect(region.querySelector('details')).toBeNull();
     expect(region).toHaveTextContent('Version history');
   });
 });

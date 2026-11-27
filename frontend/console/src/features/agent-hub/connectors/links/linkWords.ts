@@ -93,12 +93,12 @@ export function kindLine(offeredKindLabel: string | null, typeKey: string): stri
 export function addLoginReasonWords(reason: string | null): string {
   switch (reason) {
     case 'LOGIN_TYPE_NOT_SUPPORTED':
-      return 'A login cannot be added here for this kind of connection. Ask your platform team to store it, then choose it here.';
+      return 'A login cannot be created here for this kind of connection. Ask your platform team to create it, then choose it here.';
     case 'LOGIN_KIND_NOT_PASSWORD':
-      return 'This connection does not sign in with a username and password, so a login cannot be typed here. Ask your platform team to store it, then choose it here.';
+      return 'This connection does not take a login of a kind that can be created here. Ask your platform team to create it, then choose it here.';
     case 'LOGIN_STORE_NOT_CONFIGURED':
     default:
-      return "This platform's vault does not take logins from the Console yet. Ask your platform team to store the login, then choose it here.";
+      return 'A login cannot be created here right now. Ask your platform team to create it, then choose it here.';
   }
 }
 

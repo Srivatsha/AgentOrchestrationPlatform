@@ -17,18 +17,20 @@ A REST API has five steps. **SQL Server** and **Mailbox** add a **Sign-in** step
 
 ## Sign-in: logins by name
 
-A login is a user name and password kept in the platform's **vault**. You pick it **by name**. You never type a scope name or a target type: the platform works those out. The step has up to three choices:
+A login is a user name and password (or, for Microsoft 365, an app registration) kept in the platform's **vault**. **The platform never takes a password.** The Console has no box for a user name or a password: your **vault team** stores the login in the vault, and the platform reads it from there only at the moment a run needs it. You pick a login **by name**. You never type a scope name or a target type: the platform works those out. The step has up to three choices:
 
-- **Use a saved login.** Pick one from the list. Each shows **used by N connections**, so you can see what else uses it. **Replace login** (shown beside a chosen login, when the platform allows it) swaps the stored user name and password for everything that uses it. When approved connections use the login, the step warns first (*This login is used by N approved connections. Replacing it changes the account they sign in with.*) and only someone who can **publish connections** may replace it. Anyone else is told so and nothing changes. The connection then shows **Login replaced [date and time] by [name]**, and the approver of a later submission sees the same line, so a swapped account is never a surprise.
-- **Add a login.** Give it a name (it starts as the connection name followed by the word login), a **Username** and a **Password**, then choose **Save login**. They go straight to the vault. **They are never shown again, not even to you**, and the page clears them as soon as they are sent. A line then says *Login Demo Portal login saved to the vault. It is never shown again.*, and the new login is chosen for you.
+- **Use a saved login.** Pick one from the list. Each shows **used by N connections**, so you can see what else uses it, and the chosen login shows its **vault status** (see below). To change a login, change it in the vault: the platform reads it from there at run time. There is no Replace login.
+- **New login.** Fill in **Name** (it starts as the connection name followed by the word login), **Kind** (only the kind this connection accepts: **Username and password** for SQL Server, Browser and an IMAP mailbox, **Microsoft 365 app** for a Microsoft 365 mailbox) and **Belongs to** (**Shared** here, because the connection does not exist yet), then choose **Create login**. Nothing is written to the vault. The page then says **Store this login in your vault at** a vault entry name, with a **Copy** button, and lists the **fields** to store (for example *fields: username, password*). Give both to your vault team. The new login is chosen for you.
 - **No sign-in** (Browser only). Use it when the start page is public.
 
 SQL Server and Mailbox need a login, so they have no **No sign-in** choice.
 
-- **Add a login is greyed out** when the platform's vault does not take logins from the Console yet. The step says so. Ask your platform team to store the login, then pick it from **Use a saved login**. A Microsoft 365 mailbox can use saved logins only.
-- You need permission to manage connections and assets to add a login. If you lack it, the step says so.
+- **The vault status.** Next to a login you see **In the vault**, **Not in the vault yet**, **Not checked yet** or **Could not check**. Choose **Check the vault now** to ask again; the answer comes back in a few seconds (**Checking...** meanwhile). The check only asks whether the entry exists; it never reads the login. You can wait: a connection can be approved before the login is stored.
+- **A run fails until the login is stored.** If a run (or a test) reaches a login that is not in the vault, the step fails with *The login [login name] is not in the vault yet. Ask your vault team to store it at [entry name].* Store it, then run again. A mailbox intake in that state pauses and says *The mailbox login is not in the vault yet. Ask your vault team to store it, then start the intake again.*
+- **For local development,** you play the vault team: run `scripts\dev-add-vault-login.ps1` with the entry name shown here. It asks for the user name and the password without showing them. See `docs/local-development.md`.
+- **New login is greyed out** when you lack permission to manage connections and assets. The step says so.
 - **Advanced** (closed by default) shows the credential target type and scope name the platform chose, read only.
-- Adding a login approves nothing. The login is sent only to the site of the connection a second person approves.
+- Creating a login approves nothing. The login is sent only to the site of the connection a second person approves.
 
 ## One approval
 
@@ -83,7 +85,7 @@ Use this for any web API that answers JSON.
 The **SQL Server** card is available once your platform's test runner offers the SQL Server engine; until then it shows **Coming soon**. It reads tables and views through tools an owner approves. See [Connect a database](/help/connect-a-database) for what the engine allows.
 
 **Before you start**
-- Ask for a **read-only login** for the database. In the wizard you pick it **by name** in the **Sign-in** step, or add it there; its user name and password are never typed or shown in the Console.
+- Ask for a **read-only login** for the database. In the wizard you pick it **by name** in the **Sign-in** step, or create it there (**New login**); its user name and password are never typed or shown in the Console: your vault team stores them.
 - There is no server list to ask for: the login goes only to the server you enter here, once a second person approves the connection (see [Where a credential goes](#where-a-credential-goes)).
 
 **Details**
@@ -105,13 +107,13 @@ Leaving Details saves a **draft**. The draft cannot be **approved** yet: it has 
 
 **One approval.** The final **Submit for approval** (on Review) sends the connection, its details (server, port, database, encryption and the cost limit) and the tables you ticked to a second person with publish rights. They see every detail, and a cost limit turned **Off** (or set to Custom) is highlighted as a notable change. Approving makes the connection active and publishes its generated definition in one step.
 
-**After the wizard.** On the connection's **Details** tab you can change the server, database, encryption and cost limit of a **draft**; once a revision is submitted or approved its details are **frozen** and shown read-only. To change a **live** (Active) connection, choose **Edit (new draft)**: you can change the details **and the database login**, and **Save as new draft** starts the next draft revision. The live revision keeps running, unchanged, until a second person approves the draft; test the draft and submit it from the approval panel like a new connection. While a test or discovery is running, saving is refused with *Wait for the running test or discovery to finish, then save again.* **Tools:** once the connection is approved, the **Tools** tab lists its tables and views and **Generate draft tools** makes a draft tool for each one you tick, to review and publish in Agent Hub. **Readable items** lists the tables and views (schema and name, and what each does). The **Test** tab runs the same test as the wizard.
+**After the wizard.** On the connection's **Settings** tab you can change the server, database, encryption and cost limit of a **draft**; once a revision is submitted or approved its details are **frozen** and shown read-only. To change a **live** (Active) connection, choose **Edit (new draft)**: you can change the details **and the database login**, and **Save as new draft** starts the next draft revision. The live revision keeps running, unchanged, until a second person approves the draft; test the draft and submit it from the approval panel like a new connection. While a test or discovery is running, saving is refused with *Wait for the running test or discovery to finish, then save again.* **Tools:** once the connection is approved, the **Tools** tab lists its tables and views and **Generate draft tools** makes a draft tool for each one you tick, to review and publish in Agent Hub. **Readable items** lists the tables and views (schema and name, and what each does). The **Test** tab runs the same test as the wizard.
 
 ## Mailbox (email)
 
 The **Mailbox (email)** card is available once your platform's test runner offers the mailbox engine; until then it shows **Coming soon**. A mailbox connection lets an **email intake** read one folder of an inbox and start a queue item or a workflow run from each message. See [Start a workflow from an email inbox](/help/start-a-workflow-from-an-email-inbox). Unlike the other types, an intake does more than read: after it stores a message it **marks it on the server** (a keyword, or a move to a folder) so the message is handled once.
 
-- **Details:** a name, the **IMAP server**, the **port** (993 by default), the **security** (**implicit TLS** or **STARTTLS**; there is no plain option) and, in the **Sign-in** step, the **mailbox login**, picked by name. The user name and password stay in the vault and are never typed or shown. **Microsoft 365 is not available yet.**
+- **Details:** a name, the **IMAP server**, the **port** (993 by default), the **security** (**implicit TLS** or **STARTTLS**; there is no plain option) and, in the **Sign-in** step, the **mailbox login**, picked by name. The user name and password stay in the vault, stored by your vault team, and are never typed or shown. **Microsoft 365 is not available yet.**
 - **Where the login goes:** like any login, it is sent only to the mail server of an approved revision. On the Test step, **Run test** submits the draft first and then signs in with the vault login.
 - **Test:** signs in and opens the inbox without reading a message, and says whether the server accepts custom keywords and MOVE.
 - **Discover:** **List folders** shows the folder names (at most 200). Nothing is ticked here; you choose the folder when you create an intake.

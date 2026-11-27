@@ -1,12 +1,13 @@
 /**
  * File: CredentialAssetView.test.tsx
  * Added 2026-11-26 (build-project-connections A8). Tests of the Credential asset view with the login client faked, opened from a Credential row of
- * the Assets page: Name, Kind, the line "In the vault, never shown" with NO username anywhere, Last changed, the "Signs in to these connections" list
- * from the usage route, the Replace password confirmation naming every connection first, the password being cleared after the send, a refusal worded,
- * the "One account, several systems" box, the asset form's Kind select (sent only when changed) and the CREDENTIAL_ASSET_LINKED sentence.
+ * the Assets page: Name, Kind, the line "Never shown" with NO username anywhere, Last changed, the "Signs in to these connections" list
+ * from the usage route, the "One account, several systems" box, the asset form's Kind select (sent only when changed) and the CREDENTIAL_ASSET_LINKED sentence.
+ * Revision 3 (owner 2026-11-26): no Replace password and no password or username input in the view; the vault status chip, "Check the vault now"
+ * (poll, 429 with the server's sentence) and no check offered when the usage read is refused.
  */
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ClientProvider } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
@@ -15,7 +16,7 @@ import { ALL_CODES, AuthContextTestHarness } from '@/features/auth/testHarness';
 import { fakeConnectionsClient } from '@/shared/test/connectorFrameworkFixtures';
 import { fakeLoginsForLinks, loginUsage } from '@/shared/test/projectLinksFixtures';
 import { AssetsPage } from './AssetsPage';
-import { replaceConfirmText } from './CredentialAssetView';
+import { vaultPolling } from '@/features/agent-hub/connectors/logins/VaultStatus';
 
 const ROW: AssetSummary = {
   assetId: 'asset-1',
@@ -56,26 +57,64 @@ async function openView() {
   return screen.findByTestId('credential-asset-view');
 }
 
-describe('replaceConfirmText', () => {
-  it('names every connection once, with the project of a link', () => {
-    expect(replaceConfirmText(loginUsage())).toBe(
-      'Replacing the password changes it for every connection listed: ERP database (Accounts Payable), AP inbox, File server (Vendor Onboarding). The old username and password cannot be recovered.',
-    );
-    expect(replaceConfirmText(null)).toContain('No connection uses this login yet.');
-  });
-});
-
 describe('Credential asset view', () => {
-  it('shows name, kind, the vault line and last changed, and never a username', async () => {
+  it('shows name, kind, the vault line and last changed, and never a username or a password field', async () => {
     renderPage();
     const view = await openView();
     expect(within(view).getByText('AP service account')).toBeInTheDocument();
     expect(within(view).getByText('Username and password', { selector: 'dd' })).toBeInTheDocument();
-    expect(screen.getByTestId('vault-line')).toHaveTextContent('In the vault, never shown');
+    expect(screen.getByTestId('vault-line')).toHaveTextContent('Never shown');
     await waitFor(() => expect(within(view).getByText(/by Priya N\./)).toBeInTheDocument());
     expect(view.textContent).not.toMatch(/svc-/);
-    expect(within(view).queryByLabelText('Username')).toBeNull();
+    expect(within(view).queryByLabelText(/Username/)).toBeNull();
+    expect(within(view).queryByLabelText(/Password/)).toBeNull();
+    expect(view.querySelector('input[type="password"]')).toBeNull();
+    expect(within(view).queryByRole('button', { name: /Replace password/ })).toBeNull();
     expect(screen.getByTestId('one-account-box')).toHaveTextContent('One account, several systems');
+  });
+
+  it('shows the vault status chip for each answer of the check', async () => {
+    const cases: [Parameters<typeof fakeLoginsForLinks>[0], string][] = [
+      [{ getVaultCheck: vi.fn(async () => ({ status: 'Done' as const, result: 'Present' as const, checkedAt: 't', checkId: 'c' })) }, 'In the vault'],
+      [{ getVaultCheck: vi.fn(async () => ({ status: 'Done' as const, result: 'Absent' as const, checkedAt: 't', checkId: 'c' })) }, 'Not in the vault yet'],
+      [{ getVaultCheck: vi.fn(async () => ({ status: 'notChecked' as const, result: null, checkedAt: null, checkId: null })) }, 'Not checked yet'],
+      [{ getVaultCheck: vi.fn(async () => ({ status: 'Done' as const, result: 'Unknown' as const, checkedAt: 't', checkId: 'c' })) }, 'Could not check'],
+      [{ getVaultCheck: vi.fn(async () => ({ status: 'Failed' as const, result: null, checkedAt: 't', checkId: 'c' })) }, 'Could not check'],
+    ];
+    for (const [over, label] of cases) {
+      renderPage(fakeLoginsForLinks(over));
+      const view = await openView();
+      expect(await within(view).findByText(label)).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it('Check the vault now posts, then reads until the check is Done', async () => {
+    vaultPolling.intervalMs = 1;
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 'notChecked', result: null, checkedAt: null, checkId: null })
+      .mockResolvedValueOnce({ status: 'Pending', result: null, checkedAt: null, checkId: 'c1' })
+      .mockResolvedValue({ status: 'Done', result: 'Present', checkedAt: 't', checkId: 'c1' });
+    const { logins } = renderPage(fakeLoginsForLinks({ getVaultCheck: get }));
+    const view = await openView();
+    expect(await within(view).findByText('Not checked yet')).toBeInTheDocument();
+    fireEvent.click(within(view).getByRole('button', { name: 'Check the vault now' }));
+    expect(await within(view).findByText('In the vault')).toBeInTheDocument();
+    expect(logins.requestVaultCheck).toHaveBeenCalledWith('asset-1');
+    expect(get.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
+  it('shows the server sentence when the check is rate limited and does not poll', async () => {
+    const get = vi.fn(async () => ({ status: 'notChecked' as const, result: null, checkedAt: null, checkId: null }));
+    const limited = new ApiError('Too Many Requests', 429, 'unknown', 'VAULT_CHECK_RATE_LIMITED');
+    limited.detail = 'You asked for too many vault checks. Try again in 8 minutes.';
+    renderPage(fakeLoginsForLinks({ getVaultCheck: get, requestVaultCheck: vi.fn().mockRejectedValue(limited) }));
+    const view = await openView();
+    await within(view).findByText('Not checked yet');
+    fireEvent.click(within(view).getByRole('button', { name: 'Check the vault now' }));
+    expect(await within(view).findByTestId('vault-check-problem')).toHaveTextContent('Try again in 8 minutes.');
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it('lists the connections it signs in to with their approval state', async () => {
@@ -90,42 +129,6 @@ describe('Credential asset view', () => {
     expect(rows[0]).toHaveTextContent('Approved');
     expect(rows[2]).toHaveTextContent('File server');
     expect(rows[2]).toHaveTextContent('Waiting for approval');
-  });
-
-  it('names every connection in the replace confirmation first, sends once and clears the password', async () => {
-    const { logins } = renderPage();
-    const view = await openView();
-    await within(view).findByRole('table', { name: 'Connections this login signs in to' });
-    fireEvent.click(within(view).getByRole('button', { name: 'Replace password' }));
-    const confirm = screen.getByTestId('replace-confirm');
-    expect(confirm).toHaveTextContent('ERP database (Accounts Payable)');
-    expect(confirm).toHaveTextContent('AP inbox');
-    expect(confirm).toHaveTextContent('File server (Vendor Onboarding)');
-    expect(logins.replace).not.toHaveBeenCalled();
-    const password = screen.getByLabelText('Password') as HTMLInputElement;
-    expect(password).toHaveAttribute('autocomplete', 'new-password');
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'svc-new' } });
-    fireEvent.change(password, { target: { value: 'Another-secret' } });
-    fireEvent.click(within(screen.getByTestId('replace-form')).getByRole('button', { name: 'Replace password' }));
-    await waitFor(() => expect(logins.replace).toHaveBeenCalledWith('asset-1', { username: 'svc-new', password: 'Another-secret' }));
-    await screen.findByText('Replaced in the vault. It is never shown again.');
-    expect(document.body.innerHTML).not.toContain('Another-secret');
-    expect(document.body.innerHTML).not.toContain('svc-new');
-  });
-
-  it('words a refused replace and clears the password', async () => {
-    const logins = fakeLoginsForLinks({
-      replace: vi.fn().mockRejectedValue(new ApiError('Forbidden', 403, 'forbidden', 'PUBLISH_REQUIRED')),
-    });
-    renderPage(logins);
-    const view = await openView();
-    await within(view).findByRole('table', { name: 'Connections this login signs in to' });
-    fireEvent.click(within(view).getByRole('button', { name: 'Replace password' }));
-    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'u' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'p' } });
-    fireEvent.click(within(screen.getByTestId('replace-form')).getByRole('button', { name: 'Replace password' }));
-    expect(await screen.findByTestId('replace-failure')).toHaveTextContent('Only someone who can publish connections may replace a login');
-    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
   });
 
   it('reads the usage by the id the asset list carries, never through the saved logins list', async () => {
@@ -154,12 +157,12 @@ describe('Credential asset view', () => {
     expect(within(view).queryByRole('button', { name: 'Replace password' })).toBeNull();
   });
 
-  it('shows only a plain access note, no usage list and no Replace password, when the usage read is refused (403)', async () => {
+  it('shows only a plain access note, no usage list and no vault check, when the usage read is refused (403)', async () => {
     renderPage(fakeLoginsForLinks({ getUsage: vi.fn().mockRejectedValue(new ApiError('Forbidden', 403, 'forbidden')) }));
     const view = await openView();
     expect(await within(view).findByTestId('usage-note')).toHaveTextContent('You do not have access to where this login is used.');
     expect(within(view).queryByRole('table')).toBeNull();
-    expect(within(view).queryByRole('button', { name: 'Replace password' })).toBeNull();
+    expect(within(view).queryByRole('button', { name: 'Check the vault now' })).toBeNull();
     expect(view.textContent).not.toContain('could not be read');
   });
 

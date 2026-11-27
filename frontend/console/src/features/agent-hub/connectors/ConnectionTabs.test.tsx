@@ -34,13 +34,48 @@ function mount(opts: { owned?: boolean; active?: boolean; codes?: readonly strin
 }
 
 describe('ConnectionDetail tabs', () => {
-  it('has the five tabs plus Projects for a connector manager, Details first', async () => {
-    mount();
+  it('has one flat row of tabs for a connector manager, Settings first (a legacy connection has no Approval tab)', async () => {
+    mount({ active: true });
     const tabs = await screen.findAllByRole('tab');
     // The Projects tab (build-project-connections) carries its count once the links load, so compare the words only.
-    expect(tabs.map((t) => (t.textContent ?? '').replace(/ (d+)$/, ''))).toEqual(['Details', 'Readable items', 'Tools', 'Projects', 'Test', 'Advanced']);
+    expect(tabs.map((t) => (t.textContent ?? '').replace(/ [(][0-9]+[)]$/, ''))).toEqual(['Settings', 'Readable items', 'Tools', 'Projects', 'Test', 'History', 'Advanced']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByRole('region', { name: 'Revisions' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Revisions' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Working copy' })).toBeInTheDocument();
+  });
+
+  it('adds the Approval tab (after Projects) when the definition is owned', async () => {
+    mount({ owned: true });
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs.map((t) => (t.textContent ?? '').replace(/ [(][0-9]+[)]$/, ''))).toEqual(['Settings', 'Readable items', 'Tools', 'Projects', 'Approval', 'Test', 'History', 'Advanced']);
+    expect(await screen.findByRole('tab', { name: /^Projects/ })).toBeInTheDocument();
+  });
+
+  it('hides the Projects tab from a user without connectors.manage or connectors.publish', async () => {
+    mount({ codes: [PERMISSIONS.agentsView] });
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs.map((t) => t.textContent)).toEqual(['Settings', 'Readable items', 'Tools', 'Test', 'History', 'Advanced']);
+  });
+
+  it('opens Settings for the old ?ctab=details link and for an unknown value, and keeps the other old values', async () => {
+    const first = mount({ url: '/agent-hub?ctab=details' });
+    expect(await screen.findByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'Working copy' })).toBeInTheDocument();
+    expect(first.connections.getConnection).toHaveBeenCalled();
+  });
+
+  it('the Details card link opens the History tab, which lists the versions', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /Version history [(]2[)]/ }));
+    expect(await screen.findByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'Revisions' })).toBeInTheDocument();
+  });
+
+  it('Settings holds the name, Save name and Where it connects; Approval holds the approval panel with the settings before and after collapsed', async () => {
+    mount({ owned: true });
+    expect(await screen.findByRole('button', { name: 'Save name' })).toBeInTheDocument();
+    expect(screen.getByText('Where it connects')).toBeInTheDocument();
+    expect(screen.queryByTestId('approval-panel')).toBeNull();
   });
 
   it('shows the type as an icon and a name in the header', async () => {
@@ -111,7 +146,7 @@ describe('ConnectionDetail tabs', () => {
 
   it('shows the approval panel and Submit for approval (not Activate) for a wizard-owned connection', async () => {
     const wizard = fakeWizardClient({ getLatestSubmission: vi.fn().mockResolvedValue(submissionView()) });
-    mount({ owned: true, wizard, codes: [...MANAGE, PERMISSIONS.connectorsPublish] });
+    mount({ owned: true, wizard, codes: [...MANAGE, PERMISSIONS.connectorsPublish], url: '/agent-hub?ctab=approval' });
     expect(await screen.findByTestId('approval-panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit for approval' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Activate/ })).not.toBeInTheDocument();

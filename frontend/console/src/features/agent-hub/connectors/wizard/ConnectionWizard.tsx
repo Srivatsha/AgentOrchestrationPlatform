@@ -298,7 +298,7 @@ export function ConnectionWizard({ onClose, onOpenConnection, pollMs, resumeId =
             <SignInStep
               connectionType={card.typeKey as LoginConnectionType}
               connectionName={values.name ?? ''}
-              savedOnly={card.engine === 'Mailbox' && (values.protocol ?? '') === 'graph'}
+              mailboxProtocol={card.engine === 'Mailbox' ? values.protocol ?? '' : undefined}
               scope={(values.scope ?? '').trim()}
               choice={signIn}
               problem={signInShown ? signInProblem(card, signIn, (values.scope ?? '').trim()) : null}

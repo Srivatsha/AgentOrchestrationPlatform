@@ -265,6 +265,8 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
         {view.revision.length === 0 ? (
           <p className="text-sm text-ink-soft">No setting differs from the Active revision.</p>
         ) : (
+          <details data-testid="settings-before-after">
+            <summary className="cursor-pointer text-xs text-ink-soft">{`Settings before and after (${view.revision.length})`}</summary>
           <table className="data-table">
             <caption className="sr-only">Connection settings that changed</caption>
             <thead>
@@ -288,6 +290,7 @@ export function ApprovalPanel({ connectionId, onChanged }: { connectionId: strin
               ))}
             </tbody>
           </table>
+          </details>
         )}
       </div>
 
