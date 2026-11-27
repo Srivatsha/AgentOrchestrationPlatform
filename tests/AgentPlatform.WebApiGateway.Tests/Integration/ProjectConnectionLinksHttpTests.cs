@@ -43,17 +43,13 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "link-http-" + Guid.NewGuid().ToString("N"));
     private readonly WebApplicationFactory<Program> _factory;
 
-    /// <summary>Creates the class over its own derived host with the Development login store and a temporary credentials file.</summary>
+    /// <summary>Creates the class over its own derived host.</summary>
     /// <param name="fixture">The real Platform API host (with the service key pair).</param>
     public ProjectConnectionLinksHttpTests(PrincipalKindHttpTests.PlatformFactory fixture)
     {
         _fixture = fixture;
         Directory.CreateDirectory(_folder);
-        _factory = fixture.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("CredentialLogins:Store", "Development");
-            builder.UseSetting(CredentialLoginHost.DevelopmentFileKey, FilePath);
-        });
+        _factory = fixture.WithWebHostBuilder(builder => { }); // revision 3: the platform takes no login values and has no login store; there is nothing to configure
     }
 
     /// <summary>The publish-gated link routes the persona matrix lists (method, path); each is proven by ApprovalRoutes_NeedPublish: Author, Project Owner and Viewer are 403 and an Approver is not.</summary>
@@ -534,13 +530,13 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
 
     // ------------------------------------------------------------------ logins (D7): project add, replace, usage
 
-    /// <summary>The body of a TENANT login add (no project): the connection name and type come from the client, as before.</summary>
+    /// <summary>The body of a TENANT login create (no project, revision 3): the connection name and type come from the client (the wizard has no connection yet); NO value.</summary>
     private static object AddTenant(string connection = "Erp DB", string login = "Finance login", string type = "sql-server") =>
-        new { connectionType = type, connectionName = connection, loginName = login, username = Username, password = Password };
+        new { connectionType = type, connectionName = connection, loginName = login, kind = "UsernamePassword" };
 
-    /// <summary>The body of a PROJECT login add (SE-A05): the connection is named by id; the connectionName and connectionType sent here are deliberately wrong and must be ignored.</summary>
+    /// <summary>The body of a PROJECT login create (SE-A05, revision 3): the connection is named by id (its name, type and protocol are read server-side); NO value.</summary>
     private static object Add(Guid project, Guid connection, string login = "Finance login") =>
-        new { connectionId = connection, connectionType = "browser", connectionName = "Ignored client name", loginName = login, username = Username, password = Password, projectId = project };
+        new { connectionId = connection, loginName = login, kind = "UsernamePassword", projectId = project };
 
     /// <summary>Creates an Active SQL Server connection with a chosen name (the scope of a project login is derived from "project connection name").</summary>
     private static async Task<Guid> ErpConnectionAsync(PersonaTenant tenant, string name = "Erp DB")
@@ -556,9 +552,9 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.DoesNotContain(Password, text, StringComparison.Ordinal);
     }
 
-    /// <summary>A project admin WITHOUT connectors.manage adds a login for their project: the asset is created in the project with kind UsernamePassword, the scope is derived from "project connection", the project is recorded on the registry row and the audit rows, and no value is stored or returned anywhere else.</summary>
+    /// <summary>A project admin WITHOUT connectors.manage creates a login for their project (revision 3: a pointer, no value): the asset is created in the project with kind UsernamePassword, the scope is derived from "project connection", the project is recorded on the registry row and the audit rows, the answer names the logical vault entry and the field names, nothing is written to any vault file, and a vault check is queued.</summary>
     [Fact]
-    public async Task ProjectLoginAdd_ByAProjectAdmin_RecordsTheProject_AndLeaksNothing()
+    public async Task ProjectLoginCreate_ByAProjectAdmin_RecordsTheProject_AndTakesNoValue()
     {
         var tenant = await PersonaTenant.CreateAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"), ("Author", "Author"));
@@ -571,21 +567,27 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         AssertNoSecret(text);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(new[] { "assetId", "fields", "kind", "loginName", "scopeName", "targetType", "vaultEntryName" }, body.EnumerateObject().Select(pr => pr.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal("finance-erp-db", body.GetProperty("scopeName").GetString());
         Assert.Equal("Relational", body.GetProperty("targetType").GetString());
+        Assert.Equal("UsernamePassword", body.GetProperty("kind").GetString());
+        Assert.Equal($"credentials/{tenant.TenantId:D}/relational/finance-erp-db", body.GetProperty("vaultEntryName").GetString());
+        Assert.Equal(new[] { "username", "password" }, body.GetProperty("fields").EnumerateArray().Select(f => f.GetString()).ToArray());
         var asset = body.GetProperty("assetId").GetGuid();
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM assets.Assets WHERE AssetId = @A AND TenantId = @T AND ProjectId = @P AND CredentialKind = N'UsernamePassword' AND CredentialScopeName = N'finance-erp-db';", ("@A", asset), ("@T", tenant.TenantId), ("@P", project)));
-        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T AND ScopeName = N'finance-erp-db' AND ProjectId = @P AND LoginWrittenAt IS NOT NULL;", ("@T", tenant.TenantId), ("@P", project)));
-        var row = JsonDocument.Parse(await File.ReadAllTextAsync(FilePath)).RootElement.GetProperty("logins").EnumerateArray().Single(r => r.GetProperty("tenantId").GetString() == tenant.TenantId.ToString("D"));
-        Assert.Equal(("relational", "finance-erp-db", Username, Password), (row.GetProperty("kind").GetString(), row.GetProperty("scope").GetString(), row.GetProperty("username").GetString(), row.GetProperty("password").GetString()));
-        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM assets.Assets WHERE TenantId = @T AND (TextValue LIKE @P OR JsonValue LIKE @P);", ("@T", tenant.TenantId), ("@P", "%" + Password + "%")));
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T AND ScopeName = N'finance-erp-db' AND ProjectId = @P AND CreatedAsLoginAt IS NOT NULL AND LoginWrittenAt IS NULL;", ("@T", tenant.TenantId), ("@P", project)));
+        Assert.False(File.Exists(FilePath)); // nothing is written to any vault file
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM security.CredentialPresenceChecks WHERE TenantId = @T AND ScopeName = N'finance-erp-db' AND [Status] = N'Pending';", ("@T", tenant.TenantId)));
 
         var audit = await AuditRows.QueryAsync("TenantId = @t AND EventType LIKE N'credentials.login.%'", ("@t", tenant.TenantId));
         var granted = Assert.Single(audit, a => a.Outcome == "Granted");
+        Assert.Equal("credentials.login.created", granted.EventType);
         Assert.Equal(project, granted.ProjectId);
         using var attributes = JsonDocument.Parse(granted.Attributes);
         Assert.Equal(project, attributes.RootElement.GetProperty("projectId").GetGuid());
+        Assert.Equal("UsernamePassword", attributes.RootElement.GetProperty("kind").GetString());
         Assert.All(audit, a => AssertNoSecret(a.AllText));
+        Assert.All(audit, a => Assert.DoesNotContain("credentials/", a.AllText, StringComparison.Ordinal));
 
         // The same name again takes -2; without a projectId the Project Owner persona (no connectors.manage) is 403.
         using var second = await owner.PostAsJsonAsync(Logins, Add(project, erp, login: "Finance login two"));
@@ -596,7 +598,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
 
     /// <summary>A plain member is 403 PROJECT_ADMIN_REQUIRED (Denied row with the project id), a non-member the same 404 as a missing project; nothing is stored.</summary>
     [Fact]
-    public async Task ProjectLoginAdd_MemberAndOutsider_AreRefused()
+    public async Task ProjectLoginCreate_MemberAndOutsider_AreRefused()
     {
         var tenant = await PersonaTenant.CreateAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Author", "Author"));
@@ -612,16 +614,14 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.Equal("PROJECT_ADMIN_REQUIRED", (await JsonOf(member)).GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.NotFound, outsider.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-        AssertNoSecret(await outsider.Content.ReadAsStringAsync());
         Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T;", ("@T", tenant.TenantId)));
-        var denied = await AuditRows.QueryAsync("TenantId = @t AND EventType = N'credentials.login.stored' AND Outcome = N'Denied'", ("@t", tenant.TenantId));
+        var denied = await AuditRows.QueryAsync("TenantId = @t AND EventType = N'credentials.login.created' AND Outcome = N'Denied'", ("@t", tenant.TenantId));
         Assert.Contains(denied, a => a.ReasonCode == "PROJECT_ADMIN_REQUIRED" && a.ProjectId == project);
-        Assert.All(denied, a => AssertNoSecret(a.AllText));
     }
 
-    /// <summary>SE-P03: a project add whose derived scope equals a pair that a Credential asset, or a connection revision (not in the scope registry), already names takes the next suffix and never writes that vault entry.</summary>
+    /// <summary>SE-P03 and SE-R07: a project create whose derived scope equals a pair that a Credential asset, or a connection revision (not in the scope registry), already names takes the next suffix, so it never points the vault team at an entry something else already reads.</summary>
     [Fact]
-    public async Task ProjectLoginAdd_NeverOverwritesAnExistingEntry()
+    public async Task ProjectLoginCreate_NeverReusesAnExistingPair()
     {
         var tenant = await PersonaTenant.CreateAsync();
         var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"));
@@ -634,43 +634,47 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.Equal("finance-erp-db-3", (await JsonOf(response)).GetProperty("scopeName").GetString());
-        var rows = JsonDocument.Parse(await File.ReadAllTextAsync(FilePath)).RootElement.GetProperty("logins").EnumerateArray()
-            .Where(r => r.GetProperty("tenantId").GetString() == tenant.TenantId.ToString("D")).Select(r => r.GetProperty("scope").GetString()).ToArray();
-        Assert.Equal(new[] { "finance-erp-db-3" }, rows);
+        Assert.False(File.Exists(FilePath));
     }
 
-    /// <summary>SE-P04: a project admin without connectors.manage replaces the login of their own project; another project's login, a tenant login and a missing asset are the same 403; a login an approved link uses needs connectors.publish (PUBLISH_REQUIRED for the project admin, fine for an Admin).</summary>
+    /// <summary>SE-R07: once a login was created for a pair the pair is Taken from then on, even when the Credential asset is deleted: the next create takes the next suffix.</summary>
     [Fact]
-    public async Task ReplaceRules_ForProjectAdmins_AndLinkedLogins()
+    public async Task ADeletedLoginsPair_StaysTaken()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        var project = await NewProjectAsync(tenant, "Finance", ("Project Owner", "Project Owner"));
+        var erp = await ErpConnectionAsync(tenant);
+        using var owner = await tenant.ClientAsync(_factory, "Project Owner");
+        var first = await JsonOf(await owner.PostAsJsonAsync(Logins, Add(project, erp)));
+        await ExecAsync("DELETE FROM assets.Assets WHERE AssetId = @A;", ("@A", first.GetProperty("assetId").GetGuid()));
+
+        using var again = await owner.PostAsJsonAsync(Logins, Add(project, erp, login: "Finance login again"));
+
+        Assert.Equal("finance-erp-db-2", (await JsonOf(again)).GetProperty("scopeName").GetString());
+    }
+
+    /// <summary>R3-B2: the replace route is retired for everyone (410 LOGIN_REPLACE_RETIRED, the plain message); nothing is written; a body with values is never read.</summary>
+    [Fact]
+    public async Task Replace_IsRetired_ForEveryone()
     {
         var s = await SeedAsync();
         using var owner = await As(s, "Project Owner");
         using var admin = await As(s, "Admin");
-        using var approver = await As(s, "Approver");
-        using var added = await owner.PostAsJsonAsync(Logins, Add(s.Project, await ErpConnectionAsync(s.Tenant)));
-        var loginAsset = (await JsonOf(added)).GetProperty("assetId").GetGuid();
-        var replace = new { username = Username + "x", password = Password + "x" };
+        var loginAsset = (await JsonOf(await owner.PostAsJsonAsync(Logins, Add(s.Project, await ErpConnectionAsync(s.Tenant))))).GetProperty("assetId").GetGuid();
 
-        using var own = await owner.PutAsJsonAsync($"{Logins}/{loginAsset}", replace);
-        Assert.Equal(HttpStatusCode.NoContent, own.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync($"{Logins}/{s.Asset}", replace)).StatusCode); // a tenant asset: not theirs
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync($"{Logins}/{Guid.NewGuid()}", replace)).StatusCode); // missing: the same answer
-        using var author = await As(s, "Author");
-        Assert.Equal(HttpStatusCode.Forbidden, (await author.PutAsJsonAsync($"{Logins}/{loginAsset}", replace)).StatusCode); // a plain member
+        foreach (var client in new[] { owner, admin })
+        {
+            using var response = await client.PutAsJsonAsync($"{Logins}/{loginAsset}", new { username = Username, password = Password });
+            Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
+            var text = await response.Content.ReadAsStringAsync();
+            AssertNoSecret(text);
+            var problem = JsonDocument.Parse(text).RootElement;
+            Assert.Equal("LOGIN_REPLACE_RETIRED", problem.GetProperty("code").GetString());
+            Assert.Equal("Change the login in your vault; the platform reads it from there at run time.", problem.GetProperty("title").GetString());
+        }
 
-        // Approved link on that login: the project admin lacks connectors.publish, the Admin has it.
-        var (connection, _, _) = await NewConnectionAsync(s.Tenant, "Relational", "SqlServer", "Relational");
-        var made = await JsonOf(await owner.PostAsJsonAsync(Links, new { connectionId = connection, projectId = s.Project, credentialAssetId = loginAsset, dataScope = "all", operations = Array.Empty<string>() }));
-        (await approver.PostAsJsonAsync($"{Links}/revisions/{made.GetProperty("revisionId").GetGuid()}/approve", new { })).EnsureSuccessStatusCode();
-        using var needs = await owner.PutAsJsonAsync($"{Logins}/{loginAsset}", replace);
-        Assert.Equal(HttpStatusCode.Forbidden, needs.StatusCode);
-        Assert.Equal("PUBLISH_REQUIRED", (await JsonOf(needs)).GetProperty("code").GetString());
-        using var allowed = await admin.PutAsJsonAsync($"{Logins}/{loginAsset}", replace);
-        Assert.Equal(HttpStatusCode.NoContent, allowed.StatusCode);
-        var replaced = await AuditRows.QueryAsync("TenantId = @t AND EventType = N'credentials.login.replaced'", ("@t", s.Tenant.TenantId));
-        Assert.Contains(replaced, a => a.Outcome == "Denied" && a.ReasonCode == "PUBLISH_REQUIRED" && a.ProjectId == s.Project);
-        Assert.Contains(replaced, a => a.Outcome == "Granted" && a.ProjectId == s.Project);
-        Assert.All(replaced, a => AssertNoSecret(a.AllText));
+        Assert.False(File.Exists(FilePath));
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM audit.AuditEvents WHERE TenantId = @T AND EventType = N'credentials.login.replaced';", ("@T", s.Tenant.TenantId)));
     }
 
     /// <summary>A6: the usage route lists, by pair, every connection and link a login reaches; the project admin reads it for their own project login, a plain member is 403, and no value is in it.</summary>
@@ -769,9 +773,15 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         using var ok = await owner.PostAsJsonAsync(Logins, Add(project, erp));
         Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
         var body = await JsonOf(ok);
-        Assert.Equal(("finance-real-erp", "Relational"), (body.GetProperty("scopeName").GetString(), body.GetProperty("targetType").GetString())); // not "ignored-client-name", not Browser
+        Assert.Equal(("finance-real-erp", "Relational"), (body.GetProperty("scopeName").GetString(), body.GetProperty("targetType").GetString())); // the real name and type, from the connection row
 
-        using var noConnection = await owner.PostAsJsonAsync(Logins, new { loginName = "x login", username = Username, password = Password, projectId = project, connectionName = "Real Erp", connectionType = "sql-server" });
+        // A client that sends a wrong connectionName and connectionType next to connectionId is ignored: the row decides.
+        using var ignoring = await owner.PostAsJsonAsync(Logins, new { connectionId = erp, connectionType = "browser", connectionName = "Ignored client name", loginName = "second login", kind = "UsernamePassword", projectId = project });
+        Assert.Equal(HttpStatusCode.Created, ignoring.StatusCode);
+        var second = await JsonOf(ignoring);
+        Assert.Equal(("finance-real-erp-2", "Relational"), (second.GetProperty("scopeName").GetString(), second.GetProperty("targetType").GetString()));
+
+        using var noConnection = await owner.PostAsJsonAsync(Logins, new { loginName = "x login", kind = "UsernamePassword", projectId = project, connectionName = "Real Erp", connectionType = "sql-server" });
         Assert.Equal(HttpStatusCode.BadRequest, noConnection.StatusCode);
         using var unknown = await owner.PostAsJsonAsync(Logins, Add(project, Guid.NewGuid(), "unknown login"));
         using var other = await owner.PostAsJsonAsync(Logins, Add(project, foreignConnection, "foreign login"));
@@ -779,7 +789,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
         Assert.Equal((await JsonOf(unknown)).GetProperty("title").GetString(), (await JsonOf(other)).GetProperty("title").GetString());
         AssertNoSecret(await other.Content.ReadAsStringAsync());
-        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T;", ("@T", tenant.TenantId)));
+        Assert.Equal(2, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T;", ("@T", tenant.TenantId)));
         Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM security.TenantCredentialScopes WHERE TenantId = @T;", ("@T", foreign.TenantId)));
     }
 

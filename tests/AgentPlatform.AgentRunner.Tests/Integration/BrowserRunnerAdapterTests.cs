@@ -36,11 +36,19 @@ public sealed class BrowserRunnerAdapterTests
 
         public bool Refuse { get; set; }
 
+        /// <summary>When set, the refusal is a Broker denial carrying this stable code (as the real client throws it).</summary>
+        public string? RefuseCode { get; set; }
+
         /// <summary>Records the request and the tenant scope in force, and returns a lease with a fixed username and password (or throws when told to refuse).</summary>
         public Task<CredentialLease> RequestAsync(CredentialLeaseRequest request, CancellationToken ct)
         {
             Requests.Add(request);
             TenantsAtRequest.Add(ServiceCallScope.TenantId);
+            if (RefuseCode is not null)
+            {
+                throw new AgentPlatform.AgentRuntime.Domain.Exceptions.CredentialCheckoutDeniedException("denied", RefuseCode);
+            }
+
             if (Refuse)
             {
                 throw new InvalidOperationException("denied");
@@ -100,6 +108,23 @@ public sealed class BrowserRunnerAdapterTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => new BrokerSecureValueLeaser(broker).LeaseAsync(Guid.NewGuid(), Guid.NewGuid(), "n", Guid.NewGuid(), new CredentialAssetPointer(Guid.NewGuid(), "Browser", "portal-login"), TimeSpan.FromSeconds(30), default));
 
         Assert.Equal(0, broker.Revokes);
+    }
+
+    /// <summary>
+    /// build-project-connections R3-B5: a Broker denial LOGIN_NOT_IN_VAULT becomes the typed SecureValueNotInVaultException (the browser runtime reports LOGIN_NOT_IN_VAULT and the step fails with the plain
+    /// message); every other denial stays an ordinary failure; no lease is left to revoke either way.
+    /// </summary>
+    [Fact]
+    public async Task BrokerLoginNotInVaultDenial_IsTheTypedException_AndAnyOtherDenialIsNot()
+    {
+        var pointer = new CredentialAssetPointer(Guid.NewGuid(), "Browser", "portal-login");
+        var notInVault = new FakeBroker { RefuseCode = "LOGIN_NOT_IN_VAULT" };
+        await Assert.ThrowsAsync<SecureValueNotInVaultException>(() => new BrokerSecureValueLeaser(notInVault).LeaseAsync(Guid.NewGuid(), Guid.NewGuid(), "n", Guid.NewGuid(), pointer, TimeSpan.FromSeconds(30), default));
+
+        var other = new FakeBroker { RefuseCode = "PROJECT_NOT_LINKED" };
+        var error = await Assert.ThrowsAsync<AgentPlatform.AgentRuntime.Domain.Exceptions.CredentialCheckoutDeniedException>(() => new BrokerSecureValueLeaser(other).LeaseAsync(Guid.NewGuid(), Guid.NewGuid(), "n", Guid.NewGuid(), pointer, TimeSpan.FromSeconds(30), default));
+        Assert.Equal("PROJECT_NOT_LINKED", error.Code);
+        Assert.Equal(0, notInVault.Revokes);
     }
 
     private sealed class FakeReader : IArtifactContentReader

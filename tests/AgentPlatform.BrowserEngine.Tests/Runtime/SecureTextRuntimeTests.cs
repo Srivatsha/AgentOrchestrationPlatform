@@ -416,6 +416,27 @@ public sealed class SecureTextRuntimeTests
         Assert.DoesNotContain("injected", outcome.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// build-project-connections R3-B5: a lease the Broker refused because the login is not in the vault is the fixed code LOGIN_NOT_IN_VAULT (a refusal; the Runner turns it into the plain step failure); nothing is typed,
+    /// no command reaches the session, and the message names no entry.
+    /// </summary>
+    [Fact]
+    public async Task ALoginNotInTheVault_IsTheFixedCode_AndNothingRuns()
+    {
+        var h = Harness(EngineLike(new List<string>()));
+        await h.OpenAsync();
+        var before = h.Fake.Sessions[0].Commands.Count;
+        h.Leaser.FailNotInVault = true;
+
+        var outcome = await RunAsync(h, h.Call("type_into", "{\"target\":" + Target + "}", fixedParameters: FixedSecure));
+
+        Assert.True(outcome.Refused);
+        Assert.Equal(BrowserErrorCodes.LoginNotInVault, outcome.ErrorCode);
+        Assert.Equal("LOGIN_NOT_IN_VAULT", outcome.ErrorCode);
+        Assert.Equal(before, h.Fake.Sessions[0].Commands.Count);
+        Assert.Equal(0, h.Leaser.Leased);
+    }
+
     /// <summary>BE-C43: references that are not artifacts of the run (a path, a UNC share, a parent path, a foreign id) are UPLOAD_NOT_FOUND with the same answer; no command is run.</summary>
     [Fact]
     public async Task PathArgumentRefused()

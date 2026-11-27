@@ -190,6 +190,83 @@ public sealed class ProjectLinkRunnerTests
         Assert.False(after.LinkRefused);
     }
 
+    /// <summary>A session provider whose Broker lease is denied with a stable code (what HttpCredentialBrokerClient throws for a 403 with a code).</summary>
+    private sealed class DenyingSessionProvider : ISessionProvider
+    {
+        private readonly string _code;
+
+        public DenyingSessionProvider(string code) => _code = code;
+
+        public int Opens { get; private set; }
+
+        public string TargetType => "HttpApi";
+
+        public Task<IRuntimeSessionHandle> OpenAsync(SessionRequest request, CancellationToken ct)
+        {
+            Opens++;
+            throw new AgentPlatform.AgentRuntime.Domain.Exceptions.CredentialCheckoutDeniedException("denied", _code);
+        }
+
+        public Task CloseAsync(IRuntimeSessionHandle handle) => Task.CompletedTask;
+    }
+
+    private static Action<IServiceCollection> DenyWith(DenyingSessionProvider provider) => services =>
+    {
+        Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.RemoveAll<ISessionProvider>(services);
+        services.AddSingleton<ISessionProvider>(provider);
+    };
+
+    /// <summary>
+    /// build-project-connections R3-B5, SE-R05, SE-R06: the Broker passed every policy check and says the login is not in the vault: the call is refused LOGIN_NOT_IN_VAULT on the link-refusal path (not retried,
+    /// flagged LinkRefused so the step fails and the model is never told) with EXACTLY "The login &lt;login name&gt; is not in the vault yet. Ask your vault team to store it at &lt;vault entry name&gt;.", the entry
+    /// name built from the link's frozen pair and the run's own tenant (the logical form only); the login name and the entry name are NEVER written to a log line.
+    /// </summary>
+    [Fact]
+    public async Task BrokerLoginNotInVault_IsTheLinkRefusal_WithTheExactPlainMessage_AndNeverLogged()
+    {
+        var denying = new DenyingSessionProvider("LOGIN_NOT_IN_VAULT");
+        await using var rig = await RigAsync(replace: DenyWith(denying));
+        var loginName = await ScalarAsync("SELECT Name FROM assets.Assets WHERE TenantId = @T AND CredentialScopeName = N'invoke';", ("@T", rig.World.TenantId));
+
+        var outcome = await CallRunAsync(rig, rig.RunId);
+
+        Assert.True(outcome.Refused);
+        Assert.True(outcome.LinkRefused);
+        Assert.False(outcome.Retryable);
+        Assert.Equal("LOGIN_NOT_IN_VAULT", outcome.ErrorCode);
+        var entry = $"credentials/{rig.World.TenantId:D}/httpapi/invoke";
+        Assert.Equal($"The login {loginName} is not in the vault yet. Ask your vault team to store it at {entry}.", outcome.ErrorMessage);
+        Assert.Equal(1, denying.Opens);
+        Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(loginName, StringComparison.Ordinal) || line.Contains(entry, StringComparison.Ordinal) || line.Contains("httpapi/invoke", StringComparison.Ordinal));
+    }
+
+    /// <summary>With CredentialLogins:VaultEntryForm = DynamicRole the entry shown is the role name (SE-R01): t&lt;tenant, 32 hex digits&gt;_&lt;target&gt;_&lt;scope&gt;.</summary>
+    [Fact]
+    public async Task BrokerLoginNotInVault_WithTheDynamicForm_ShowsTheRoleName()
+    {
+        var denying = new DenyingSessionProvider("LOGIN_NOT_IN_VAULT");
+        await using var rig = await CreateAsync((c, _) => Json(c, Items(2)), configure: new Dictionary<string, string?> { ["CredentialLogins:VaultEntryForm"] = "DynamicRole" }, replace: DenyWith(denying));
+        var loginName = await ScalarAsync("SELECT Name FROM assets.Assets WHERE TenantId = @T AND CredentialScopeName = N'invoke';", ("@T", rig.World.TenantId));
+
+        var outcome = await CallRunAsync(rig, rig.RunId);
+
+        Assert.Equal("LOGIN_NOT_IN_VAULT", outcome.ErrorCode);
+        Assert.Equal($"The login {loginName} is not in the vault yet. Ask your vault team to store it at t{rig.World.TenantId:N}_httpapi_invoke.", outcome.ErrorMessage);
+    }
+
+    /// <summary>Any OTHER Broker denial code that is not a link code is not turned into a link refusal (the generic credential failure stays).</summary>
+    [Fact]
+    public async Task AnotherBrokerDenial_IsNotALinkRefusal()
+    {
+        var denying = new DenyingSessionProvider("SOMETHING_ELSE");
+        await using var rig = await RigAsync(replace: DenyWith(denying));
+
+        var outcome = await CallRunAsync(rig, rig.RunId);
+
+        Assert.False(outcome.LinkRefused);
+        Assert.Equal("credential_unavailable", outcome.ErrorCode);
+    }
+
     /// <summary>The fake relational runtime: counts calls.</summary>
     private sealed class CountingRelational : IRelationalToolRuntime
     {

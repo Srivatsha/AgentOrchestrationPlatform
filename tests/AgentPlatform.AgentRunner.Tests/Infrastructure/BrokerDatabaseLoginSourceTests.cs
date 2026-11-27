@@ -221,6 +221,7 @@ public sealed class BrokerDatabaseLoginSourceTests
     [InlineData("PROJECT_NOT_LINKED")]
     [InlineData("OPERATION_NOT_ALLOWED")]
     [InlineData("LINK_LOGIN_INVALID")]
+    [InlineData("LOGIN_NOT_IN_VAULT")] // build-project-connections R3-B5: every policy check passed and the vault says the login is not there yet
     public async Task RunCall_BrokerLinkDenial_KeepsItsCode(string code)
     {
         var (source, broker, _, audit, _) = Build();

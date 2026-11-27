@@ -4,7 +4,7 @@
 // environment is Development, so it can never be the production provider. It is the last choice in the order of preference (workload
 // identity, then a vault, then user secrets). A configuration key holds the value, so the version is the fixed label "dev".
 // build-browser-connection-wizard A5: when Secrets:Development:CredentialsFile names a file (the scripts/.logs/dev-logins.json format), a name under credentials/ is looked up in
-// that file FIRST (the Platform API writes it when a user adds a login in the Console, DevelopmentCredentialFileStore) and only then in configuration as before. The file is
+// that file FIRST (since build-project-connections revision 3 a developer adds a row with scripts/dev-add-vault-login.ps1; the Platform API no longer writes it) and only then in configuration as before. The file is
 // re-read when its write time or length changes (and for two seconds after any change, so two quick writes of the same size are never missed), so a login added in the Console is
 // used by the next test or run without restarting the Broker.
 

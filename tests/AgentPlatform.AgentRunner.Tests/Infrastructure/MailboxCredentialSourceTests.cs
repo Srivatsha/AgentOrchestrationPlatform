@@ -135,6 +135,20 @@ public sealed class MailboxCredentialSourceTests
         Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.CredentialDelivered && r.Outcome == IntakeAuditEvents.Error && r.ReasonCode == code);
     }
 
+    /// <summary>build-project-connections R3-B5: a Broker denial LOGIN_NOT_IN_VAULT is refused as the intake reason LOGIN_NOT_IN_VAULT (the cycle pauses the intake), audited with its own reason, and no lease exists.</summary>
+    [Fact]
+    public async Task BrokerLoginNotInVaultDenial_IsRefusedAsLoginNotInVault()
+    {
+        var broker = new FakeBroker { Deny = true, DenyCode = "LOGIN_NOT_IN_VAULT" };
+        var audit = new Audit();
+
+        var result = await Source(broker, new FakeHosts(), audit).AcquireAsync(Request(), CancellationToken.None);
+
+        Assert.Null(result.Lease);
+        Assert.Equal(IntakeReasonCodes.LoginNotInVault, result.RefusalCode);
+        Assert.Contains(audit.Records, r => r.EventType == IntakeAuditEvents.CredentialDelivered && r.Outcome == IntakeAuditEvents.Error && r.ReasonCode == "LOGIN_NOT_IN_VAULT");
+    }
+
     /// <summary>D4, SE-P12: a lease that issued the link's login (another scope name than the connection's own) is accepted (only the destination and the shape are compared) and the delivery audit records the issued scope and the link.</summary>
     [Fact]
     public async Task LeaseOfTheLinksLogin_IsAccepted_AndTheAuditNamesTheIssuedPairAndTheLink()
