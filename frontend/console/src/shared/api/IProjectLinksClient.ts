@@ -1,0 +1,195 @@
+/**
+ * File: IProjectLinksClient.ts
+ * Added 2026-11-26 (build-project-connections A8). The Console's contract for project connection links: which projects may use a
+ * connection, the login (a Credential asset) each one signs in with and the data it may read. Lists for a connection and for a
+ * project, the choices the Link screen offers, request and change (each needs a second person's approval), the approval view and
+ * decisions, withdraw and remove. Shapes mirror the Platform API's camelCase JSON. No member here holds a user name, password,
+ * vault path or scope name: a login is shown by its asset name, scope (project or shared) and kind label only.
+ */
+
+/** Where a login lives: an asset of the link's project, or a shared (tenant-level) asset. */
+export type LinkLoginScope = 'project' | 'shared';
+
+/** A project as a link shows it. */
+export interface LinkProject {
+  id: string;
+  name: string;
+}
+
+/** A connection as a project-side row or an approval shows it. */
+export interface LinkConnection {
+  id: string;
+  name: string;
+  typeKey: string;
+}
+
+/** A login as people see it. `assetId` is null where the caller may not know which asset it is ("Project login"). */
+export interface LinkLogin {
+  assetId: string | null;
+  name: string;
+  scope: LinkLoginScope | string;
+  kindLabel: string;
+}
+
+/** The three states a link row can be in. */
+export type LinkStatus = 'Approved' | 'WaitingForApproval' | 'ChangeWaitingForApproval';
+
+/** One link row, as the connection's Projects tab shows it. */
+export interface ProjectLinkRow {
+  linkId: string;
+  /** The project, or null for workflows outside a project. */
+  project: LinkProject | null;
+  /** Requested or CarriedOver. */
+  origin: 'Requested' | 'CarriedOver' | string;
+  status: LinkStatus | string;
+  login: LinkLogin | null;
+  /** all or selected. */
+  dataScope: 'all' | 'selected' | string;
+  operationCount: number;
+  /** The keys a selected link lists, when the server sends them (absent today: Change data starts with none ticked). */
+  operations?: string[];
+  pendingRevisionId: string | null;
+  canChange: boolean;
+  canWithdraw: boolean;
+  canRemove: boolean;
+}
+
+/** One row of a project's Connections tab: the link row plus its connection and what uses it. */
+export interface ProjectSideLinkRow extends ProjectLinkRow {
+  connection: LinkConnection;
+  usedBy: { workflows: number; intakes: number };
+}
+
+/** A connection a project may still be linked to. */
+export interface LinkableConnection {
+  connectionId: string;
+  name: string;
+  typeKey: string;
+  target: string | null;
+}
+
+/** One login the picker offers. */
+export interface LinkChoiceLogin {
+  assetId: string;
+  name: string;
+  scope: LinkLoginScope | string;
+  kindLabel: string;
+  /** True for the login the connection itself uses (offered first). */
+  isConnectionLogin: boolean;
+}
+
+/** One operation the data step offers. */
+export interface LinkOperation {
+  key: string;
+  displayName: string;
+  kind: string;
+}
+
+/** The Link screen's choices for one (connection, project). */
+export interface LinkChoices {
+  logins: LinkChoiceLogin[];
+  /** The connection's operations; empty for Browser and Mailbox connections (step 2 is skipped). */
+  operations: LinkOperation[];
+  needsLogin: boolean;
+  canAddLogin: boolean;
+  /** A fixed code (LOGIN_STORE_NOT_CONFIGURED, LOGIN_TYPE_NOT_SUPPORTED, LOGIN_KIND_NOT_PASSWORD) when canAddLogin is false, else null. */
+  addLoginReason: string | null;
+  connectionName: string;
+  connectionTypeKey: string;
+  /** The kind label offered ("SQL login"), or null. */
+  offeredKindLabel: string | null;
+  destination: string | null;
+}
+
+/** The body of a request and of a change. */
+export interface LinkInput {
+  credentialAssetId: string | null;
+  dataScope: 'all' | 'selected';
+  operations: string[];
+}
+
+/** What a request or a change answers. */
+export interface LinkRequested {
+  linkId: string;
+  revisionId: string;
+  status: string;
+}
+
+/** A data scope in the approval view. */
+export interface LinkDataScope {
+  mode: 'all' | 'selected' | string;
+  operations: LinkOperation[];
+  totalOperations: number;
+}
+
+/** One "That login also reaches" line. */
+export interface AlsoReaches {
+  connectionName: string;
+  projectName: string | null;
+  /** link or connection. */
+  via: 'link' | 'connection' | string;
+}
+
+/** The approval view of one revision. */
+export interface LinkRevisionView {
+  linkId: string;
+  revisionId: string;
+  status: string;
+  /** Create, ChangeLogin, ChangeData, ChangeLoginAndData or CarriedOver. */
+  changeKind: string;
+  project: LinkProject | null;
+  connection: LinkConnection;
+  destination: string | null;
+  login: LinkLogin | null;
+  /** "Project login of X", "Shared login" or "This connection's own login". */
+  loginOrigin: string | null;
+  previousLogin: LinkLogin | null;
+  dataScope: LinkDataScope;
+  previousDataScope: LinkDataScope | null;
+  alsoReaches: AlsoReaches[];
+  requestedBy: { displayName: string };
+  requestedAt: string;
+  canApprove: boolean;
+  cannotApproveReason: string | null;
+}
+
+/** One entry of the approvals queue. */
+export interface PendingLink {
+  linkId: string;
+  revisionId: string;
+  changeKind: string;
+  project: LinkProject | null;
+  connection: LinkConnection;
+  login: LinkLogin | null;
+  requestedBy: { displayName: string };
+  requestedAt: string;
+  isOwnRequest: boolean;
+}
+
+/** The project link calls. Every method rejects with an `ApiError` (`detail` is the server's plain sentence, `code` the stable code). */
+export interface IProjectLinksClient {
+  /** The connection side: every link of a connection (404 for a caller with neither connectors.manage nor connectors.publish). */
+  listForConnection(connectionId: string): Promise<ProjectLinkRow[]>;
+  /** The project side: the project's links with connection and usage. */
+  listForProject(projectId: string): Promise<ProjectSideLinkRow[]>;
+  /** The connections a project may still be linked to (project admins). */
+  listLinkable(projectId: string): Promise<LinkableConnection[]>;
+  /** The Link screen's logins and operations; `projectId` null means workflows outside a project (tenant Admin). */
+  getChoices(connectionId: string, projectId: string | null): Promise<LinkChoices>;
+  /** Requests a new link (201). */
+  request(input: LinkInput & { connectionId: string; projectId: string | null }): Promise<LinkRequested>;
+  /** Requests a change of a link's login and/or data (200). */
+  change(linkId: string, input: LinkInput): Promise<LinkRequested>;
+  /** Reads the approval view of a revision (connectors.publish). */
+  getRevision(revisionId: string): Promise<LinkRevisionView>;
+  /** Lists the pending revisions of the tenant (connectors.publish). */
+  listPending(): Promise<PendingLink[]>;
+  /** Approves a revision (204). */
+  approve(revisionId: string, comment?: string): Promise<void>;
+  /** Rejects a revision (204). */
+  reject(revisionId: string, comment?: string): Promise<void>;
+  /** Withdraws a pending revision (204). */
+  withdraw(revisionId: string): Promise<void>;
+  /** Removes a link (204): it only takes access away, so no approval. */
+  remove(linkId: string): Promise<void>;
+}

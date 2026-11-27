@@ -43,6 +43,22 @@ A Credential asset asks only two things: a **Name** and the **Connection** it is
 
 The asset is still a pointer only. The user name and password are never entered or shown here. A login is replaced in the connection wizard (Sign-in step, Replace login); when approved connections use it, replacing it needs permission to publish connections, and those connections show that the login was replaced.
 
+## Credential asset kind, usage and project logins
+
+Under **Advanced**, a Credential asset has a **Kind**: **Not stated**, **Username and password**, **Microsoft 365 app** or **API credential**. The kind is a label that decides where the asset is offered: when a project is linked to a connection, only logins of a kind that fits that connection are listed (a Microsoft 365 mailbox accepts only a **Microsoft 365 app**, never a plain password). **Not stated** is what older assets have. Pointing an asset at a different pair, changing its kind, moving it or deleting it is refused while a project link uses it; the message names the connections.
+
+**View** (on a Credential row) opens the **Credential asset** view:
+
+- **Name** and **Kind**.
+- **Username and password: In the vault, never shown.** The platform never reads a stored login back, so the user name is not shown either.
+- **Last changed**, with who changed it.
+- **Replace password.** The confirmation first **names every connection that uses this login**, because replacing it changes the account for all of them. You enter the user name and the new password; both go straight to the vault and are never shown again. If approved connections or approved project links use the login, replacing it needs permission to publish connections.
+- **Signs in to these connections**: each connection or project link that uses the login, with its status (**Approved** or **Waiting for approval**). One service account can sign in to a server, a database and a mailbox; it reaches only the connections listed here, each approved by a second person, and it can never be pointed at another host.
+
+The usage list is shown to people who can manage connections; others see a short note instead.
+
+**Project logins.** When you add a new login while linking a project (see [Project connections](/help/project-connections)), it is created as a Credential asset in that project, with the kind **Username and password**, and listed in the picker for that project. A project administrator may replace such a login; any other login needs permission to manage connections.
+
 ## Secret Text assets
 
 Tick **Secret** on a Text asset when its value should not be seen again after it is saved, for example a webhook address or a signing token that is not a login.

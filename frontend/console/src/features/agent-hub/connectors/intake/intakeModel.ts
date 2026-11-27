@@ -9,6 +9,9 @@
 import { ApiError } from '@/shared/api/errors';
 import type { IntakeMessageState, IntakeMessageView, IntakeStatus, IntakeView, IntakeWriteInput } from '@/shared/api/IIntakeClient';
 
+/** The one sentence for an intake whose project has no approved link to its mailbox connection (build-project-connections): shown on create, start and as the paused reason. */
+export const PROJECT_NOT_LINKED_MESSAGE = "This project is not linked to this mailbox connection (or its login was replaced). A project admin can link it on the connection's Projects tab.";
+
 /** The attachment kinds an intake may allow, in display order, with plain labels. */
 export const ATTACHMENT_KINDS: readonly { key: string; label: string }[] = [
   { key: 'pdf', label: 'PDF' },
@@ -150,6 +153,7 @@ export const STATUS_WORDS: Record<IntakeStatus, string> = {
 
 /** Plain words for why the platform paused an intake (a stable code on the intake). */
 const PAUSED_WORDS: Record<string, string> = {
+  PROJECT_NOT_LINKED: PROJECT_NOT_LINKED_MESSAGE,
   CONNECTION_NOT_ACTIVE: 'The mailbox connection is no longer active. Get a new revision approved, then start the intake again.',
   TARGET_GONE: 'The queue or workflow this intake feeds no longer exists. Edit the intake to choose another target, then start it again.',
   TARGET_PROJECT_MISMATCH: 'The queue or workflow is no longer in this intake\'s project. Edit the intake to choose a target in this project.',
@@ -192,6 +196,7 @@ export const MESSAGE_STATE_WORDS: Record<IntakeMessageState, string> = {
 
 /** Plain words for the reason codes of a message (refusals, skips and delivery failures). */
 const REASON_WORDS: Record<string, string> = {
+  PROJECT_NOT_LINKED: PROJECT_NOT_LINKED_MESSAGE,
   MESSAGE_TOO_LARGE: 'The message is larger than the size limit.',
   MIME_TOO_DEEP: 'The message is nested too deeply to read safely.',
   MIME_TOO_MANY_PARTS: 'The message has too many parts to read safely.',
@@ -273,6 +278,7 @@ export function describeAttachments(m: IntakeMessageView): string {
 
 /** Words the codes the intake routes send in a 400, a 403 or a 409 (never a value the user typed). */
 const SERVER_CODE_WORDS: Record<string, string> = {
+  PROJECT_NOT_LINKED: PROJECT_NOT_LINKED_MESSAGE,
   NAME_INVALID: 'The name is not valid.',
   CONNECTION_REQUIRED: 'Choose the mailbox connection.',
   CONNECTION_INVALID: 'That connection is not a mailbox connection of this tenant.',

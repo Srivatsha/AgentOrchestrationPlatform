@@ -38,6 +38,32 @@ export interface AddLoginInput {
   loginName: string;
   username: string;
   password: string;
+  /** build-project-connections: the project the login is added for (the caller must be its admin); the asset is created in that project. Omit for a shared login. */
+  projectId?: string | null;
+}
+
+/** One connection or project link a login signs in to (names only). */
+export interface LoginUsageConnection {
+  connectionId: string;
+  connectionName: string;
+  typeKey: string;
+  /** The project of a link, or null for the connection's own login / workflows outside a project. */
+  projectName: string | null;
+  /** Approved or WaitingForApproval. */
+  status: 'Approved' | 'WaitingForApproval' | string;
+  /** link or connection. */
+  via: 'link' | 'connection' | string;
+}
+
+/** Where a login is used (`GET /credential-logins/{assetId}/usage`). Never a value, never a user name. */
+export interface LoginUsage {
+  name: string;
+  kindLabel: string;
+  /** project or shared. */
+  scope: string;
+  lastChangedAt: string | null;
+  lastChangedByName: string | null;
+  connections: LoginUsageConnection[];
 }
 
 /** What Add a login returns: names only. */
@@ -58,4 +84,6 @@ export interface ICredentialLoginsClient {
   add(input: AddLoginInput): Promise<AddedLogin>;
   /** Replaces the stored login of a saved login (204). */
   replace(assetId: string, input: { username: string; password: string }): Promise<void>;
+  /** Reads the connections and project links a login signs in to (build-project-connections). */
+  getUsage(assetId: string): Promise<LoginUsage>;
 }

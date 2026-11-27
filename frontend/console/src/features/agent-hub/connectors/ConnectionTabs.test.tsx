@@ -34,10 +34,11 @@ function mount(opts: { owned?: boolean; active?: boolean; codes?: readonly strin
 }
 
 describe('ConnectionDetail tabs', () => {
-  it('has the five tabs, Details first', async () => {
+  it('has the five tabs plus Projects for a connector manager, Details first', async () => {
     mount();
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Details', 'Readable items', 'Tools', 'Test', 'Advanced']);
+    // The Projects tab (build-project-connections) carries its count once the links load, so compare the words only.
+    expect(tabs.map((t) => (t.textContent ?? '').replace(/ (d+)$/, ''))).toEqual(['Details', 'Readable items', 'Tools', 'Projects', 'Test', 'Advanced']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('region', { name: 'Revisions' })).toBeInTheDocument();
   });

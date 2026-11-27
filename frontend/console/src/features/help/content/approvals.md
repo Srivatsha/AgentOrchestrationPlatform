@@ -38,6 +38,18 @@ Closed tasks show the decision, who made it, their comment and when.
 
 A decision cannot be undone.
 
+## Project links tab
+
+People who can approve connections (permission to publish connections) also see a **Project links** tab (`?view=links`). It lists requests that let a project use a connection, or change the login or data it uses, newest first, each with who asked and when. A request you made yourself says **Your request**.
+
+Choose **Review** to open the request. It shows the **project**, the **connection**, where it **goes** (the approved destination), what the project **signs in with** and where that login comes from (**Project login of ...**, **Shared login** or **This connection's own login**), the lines **That login also reaches** (every other connection or project the same login already goes to), and **what runs may do** (everything the connection offers, or only the picked items). A change also shows what it replaces. Add an optional **Comment**, then **Approve**, or **Reject** (after a confirmation).
+
+- **You cannot approve your own request.** Approve and Reject are off for the person who asked; someone else must decide.
+- Approving lets runs in that project use the login at once. Rejecting a new link removes it so a new request can be made; rejecting a change leaves the current login and data in force.
+- **Someone else already decided this request** means another approver was first. Refresh the tab.
+
+See [Project connections](/help/project-connections).
+
 ## Messages you may see
 
 - **This task was already resolved by someone else.** Another person decided it first. Your decision was not applied. Open the Decided tab to see what they decided.

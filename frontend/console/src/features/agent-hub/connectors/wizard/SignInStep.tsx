@@ -35,7 +35,7 @@ export function usedByText(count: number): string {
  * @param props The ids prefix, the two values and their setters.
  * @returns A user name text input and a password input (`autocomplete="new-password"`).
  */
-function SecretFields({ idBase, username, password, onUsername, onPassword }: { idBase: string; username: string; password: string; onUsername(v: string): void; onPassword(v: string): void }) {
+export function SecretFields({ idBase, username, password, onUsername, onPassword }: { idBase: string; username: string; password: string; onUsername(v: string): void; onPassword(v: string): void }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div>

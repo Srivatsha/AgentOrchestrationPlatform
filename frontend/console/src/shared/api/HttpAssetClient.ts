@@ -56,11 +56,10 @@ export class HttpAssetClient implements IAssetClient {
   }
 
   /** @inheritdoc */
-  upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly = false): Promise<void> {
-    return apiFetch('/api/v1/assets', {
-      method: 'PUT',
-      body: { name, projectId, assetTypeName: 'Credential', credentialTargetType: targetType, credentialScopeName: scopeName, createOnly },
-    });
+  upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly = false, kind?: string): Promise<void> {
+    const body: Record<string, unknown> = { name, projectId, assetTypeName: 'Credential', credentialTargetType: targetType, credentialScopeName: scopeName, createOnly };
+    if (kind !== undefined) body.credentialKind = kind;
+    return apiFetch('/api/v1/assets', { method: 'PUT', body });
   }
 
   /** @inheritdoc */

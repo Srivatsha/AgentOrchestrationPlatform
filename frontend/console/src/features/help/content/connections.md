@@ -31,6 +31,23 @@ If a connection has no Active version, the status line says *Not active yet*, an
 
 **Changing a live SQL Server connection.** On the **Details** tab, **Edit (new draft)** lets you change the details and the database login of an Active SQL Server connection. Saving creates the **next draft revision**; the Active revision is untouched and keeps serving tools. The draft is tested and submitted for approval like a new connection, and it replaces the live revision only when a second person approves it. A login goes only to the server of a revision a second person approved, so a changed server or login needs approval again before the live revision changes (see [Where a credential goes](/help/add-a-connection#where-a-credential-goes)). Once the connection is approved, the **Tools** tab can **Generate draft tools** for its tables and views.
 
+## Projects: which projects can use a connection
+
+A connection is the **destination**: one server and database, one site or one mailbox, approved once. Since project links, a project can use a connection only when it has an **approved link** to it. Each link names the project's own **login** (a Credential asset, shared or the project's own) and the **data** that project may read. Workflows and agents still name only the connection; the platform chooses the login from the project the run is in. See [Project connections](/help/project-connections) for how a run picks the login and what to do when a project is not linked.
+
+The **Projects (N)** tab (shown to people who can manage or approve connections, once the connection is approved) lists every project linked to this connection:
+
+- **Project**, with **Workflows outside a project** as a row like any other (only a tenant administrator can request that one). A link that existed before project links were introduced shows **carried over**: it was created for you from current use, so nothing stopped working, and you can review or remove it here.
+- **Signs in with**: the login by name, **project asset** or **shared asset**, and what data the link allows (**Everything the connection offers** or **Only N picked items**). Nobody sees a user name or password.
+- **Status**: **Approved**, **Waiting for approval** (a new link) or **Change waiting for approval** (the approved login and data stay in force until the change is approved).
+- **Actions**, each shown only when you may do it: **Change login**, **Change data**, **Review** (for an approver), **Withdraw** (takes your waiting request back, after you confirm) and **Remove** (after you confirm: the project can no longer use the connection, and runs that start afterwards fail at the step; the login itself is not deleted).
+
+**+ Link a project** opens a two-step form. Step 1 picks the project (projects not yet linked) and how it signs in: **Use a Credential asset** (only logins of a kind that fits this connection are offered) or **Add a new login** (a login name, a user name and a password, sent once to the vault, never shown again; it becomes a Credential asset in that project). Step 2, **Data it can read**, is **Everything this connection offers** or **Only what I pick**; something added to the connection later is **not** given to a project that picked items. A connection with no separate data to pick (a browser or mailbox) skips step 2. **Submit for approval** sends the request.
+
+**A second person approves.** Linking a project, changing its login and changing its data are each approved by someone else with permission to approve connections, never the person who asked. The approver sees the project, the connection, where it goes, the login and where that login comes from, **every other connection and project that login already reaches**, and what runs may do. Approvers find the waiting requests on [Approvals](/help/approvals#project-links-tab) and on this tab (**Review**). Until a change is approved, runs keep using the current login and data.
+
+If a new version of a connection changes its login, the approver is told how many project links use the current login and **will stop until re-linked**.
+
 ## Test connection
 
 **Test connection** (the **Test** tab) checks that the platform can reach the service, or sends one read-only GET to a path you give. It sends a short test job and the page waits for the result. The test does not change anything. One result is shown in plain words:

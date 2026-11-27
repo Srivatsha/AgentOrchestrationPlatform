@@ -5,7 +5,7 @@
  * never in storage, never logged here. Responses carry names only.
  */
 import { apiFetch } from './httpClient';
-import type { AddLoginInput, AddedLogin, ICredentialLoginsClient, LoginCapabilities, LoginConnectionType, SavedLogin } from './ICredentialLoginsClient';
+import type { AddLoginInput, AddedLogin, ICredentialLoginsClient, LoginCapabilities, LoginConnectionType, LoginUsage, SavedLogin } from './ICredentialLoginsClient';
 
 const LOGINS = '/api/v1/credential-logins';
 
@@ -44,5 +44,14 @@ export class HttpCredentialLoginsClient implements ICredentialLoginsClient {
    */
   async replace(assetId: string, input: { username: string; password: string }): Promise<void> {
     await apiFetch<void>(`${LOGINS}/${encodeURIComponent(assetId)}`, { method: 'PUT', body: input });
+  }
+
+  /**
+   * Reads where a login is used.
+   * @param assetId The Credential asset.
+   * @returns Its name, kind, scope, last change and the connections it signs in to (no value).
+   */
+  getUsage(assetId: string): Promise<LoginUsage> {
+    return apiFetch<LoginUsage>(`${LOGINS}/${encodeURIComponent(assetId)}/usage`);
   }
 }

@@ -32,6 +32,8 @@ import { HttpConnectionWizardClient, HttpCredentialScopesClient } from './HttpCo
 import type { IConnectionWizardClient, ICredentialScopesClient } from './IConnectionWizardClient';
 import { HttpCredentialLoginsClient } from './HttpCredentialLoginsClient';
 import type { ICredentialLoginsClient } from './ICredentialLoginsClient';
+import { HttpProjectLinksClient } from './HttpProjectLinksClient';
+import type { IProjectLinksClient } from './IProjectLinksClient';
 import { HttpIntakeClient } from './HttpIntakeClient';
 import type { IIntakeClient } from './IIntakeClient';
 import { HttpNodeTypeReferenceClient } from './HttpNodeTypeReferenceClient';
@@ -98,6 +100,8 @@ export interface Clients {
   credentialScopesClient: ICredentialScopesClient;
   /** Logins by name: the saved logins, Add a login and Replace login (build-browser-connection-wizard). */
   credentialLoginsClient: ICredentialLoginsClient;
+  /** Project connection links: which projects use a connection, with which login and data, and their approval (build-project-connections). */
+  projectLinksClient: IProjectLinksClient;
   /** Email intake: a project's intakes and a mailbox connection's details and Test or Discover jobs (build-email-intake). */
   intakeClient: IIntakeClient;
   /** Agent Hub and Workflow Studio: the server's node type descriptors (`GET /api/v1/node-types`). */
@@ -158,6 +162,7 @@ function defaultClients(): Clients {
     connectionWizardClient: new HttpConnectionWizardClient(),
     credentialScopesClient: new HttpCredentialScopesClient(),
     credentialLoginsClient: new HttpCredentialLoginsClient(),
+    projectLinksClient: new HttpProjectLinksClient(),
     intakeClient: new HttpIntakeClient(),
     nodeTypeReferenceClient: new HttpNodeTypeReferenceClient(),
     runControlClient: runsClient,

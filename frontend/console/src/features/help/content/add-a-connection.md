@@ -131,6 +131,10 @@ The **Browser (website)** card, under **Services**, lets agents use a website th
 
 PostgreSQL, Oracle, MongoDB, Amazon S3, Azure Blob, Upload file and MCP server appear as **Coming soon**. Each will plug into this same wizard when its engine arrives, with its own short form and its own Discover step.
 
+## After approval: link the projects that will use it
+
+An approved connection is usable by **no project** until a project is linked to it. After a second person approves the connection, open its **Projects** tab and choose **+ Link a project** (or open the project's **Connections** tab and choose **+ Use a connection**). For each project you pick the login it signs in with (an existing Credential asset, or a new login that becomes a Credential asset in that project) and the data it may read, and a second person approves the link. The login you set up in the wizard's Sign-in step is offered first, as **this connection's own login**, but each project can use a different one. Connections that were in use before project links existed were linked for you automatically, marked **carried over**. See [Project connections](/help/project-connections).
+
 ## Troubleshooting
 
 - **The name is taken:** connection names are unique in your tenant. Pick another.

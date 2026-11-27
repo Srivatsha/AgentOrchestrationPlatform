@@ -23,6 +23,8 @@
  * (`ensureSubmitted`, the same submit route as the header button, via `useBeforeRun`) and shows the one-line EarlySubmitNote.
  * Updated 2026-11-25 (build-destination-simplification): that Draft CAN be submitted early ("Submit for approval to test") so its login can be tested and
  * discovered; the approval is refused until tables are chosen, and the approval panel shows "Waiting for Discover" with Approve disabled.
+ * Updated 2026-11-26 (build-project-connections A8): a "Projects (N)" tab (for people who manage or publish connectors) lists the projects linked to this connection, the login each
+ * signs in with and the approval state; its links load here so the tab can show the count.
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -37,6 +39,7 @@ import { ConnectionAdvancedTab, ConnectionToolsTab, ReadableItemsTab, useDefinit
 import { CHOOSE_ITEM_MESSAGE, hasRealReadableItem } from './wizard/wizardModel';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
 import { EmailIntakeTab } from './intake/EmailIntakeTab';
+import { ProjectLinksTab, useConnectionLinks } from './links/ProjectLinksTab';
 import { MailboxDetailsSection } from './MailboxDetailsSection';
 import { RelationalDetailsSection } from './RelationalDetailsSection';
 import { MailboxTestPanel } from './wizard/MailboxPanels';
@@ -174,6 +177,10 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
     setParams(next);
   }
   const canContinue = owned && !readOnly && draft !== undefined;
+  /** The Projects tab is for people who manage or publish connectors (the server answers 404 to anyone else), once the connection has been approved (or archived). */
+  const showProjects = (access.canManage || access.canPublish) && (active !== undefined || connection.isArchived);
+  const links = useConnectionLinks(connection.connectionId, showProjects);
+  const projectsLabel = links.state.status === 'ready' ? `Projects (${links.state.data.length})` : 'Projects';
   const dirty = JSON.stringify(values) !== JSON.stringify(initial);
   const problems = validateRevision(values, fields);
   const renamed = name.trim() !== connection.name || description !== connection.description;
@@ -238,9 +245,10 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
   const status = connectionStatus({ active: active?.revisionNumber ?? null, draft: draft?.revisionNumber ?? null, dirty, archived: connection.isArchived, canEdit: !readOnly, owned });
   const chip = connectionChip({ active: active?.revisionNumber ?? null, draft: draft?.revisionNumber ?? null, dirty: dirty && !readOnly, archived: connection.isArchived, owned });
 
+  const projectsTab: TabDef[] = showProjects ? [{ id: 'projects', label: projectsLabel }] : [];
   const tabs: TabDef[] = mailbox
-    ? [{ id: 'details', label: 'Details' }, { id: 'intake', label: 'Email intake' }, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }]
-    : [{ id: 'details', label: 'Details' }, { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }];
+    ? [{ id: 'details', label: 'Details' }, { id: 'intake', label: 'Email intake' }, ...projectsTab, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }]
+    : [{ id: 'details', label: 'Details' }, { id: 'items', label: 'Readable items' }, { id: 'tools', label: 'Tools' }, ...projectsTab, { id: 'test', label: 'Test' }, { id: 'advanced', label: 'Advanced' }];
   /** The selected section lives in the URL (`?ctab=`) so a refresh or a shared link reopens it; an unknown value means the first. */
   const raw = params.get('ctab');
   const tab = tabs.some((t) => t.id === raw) ? (raw as string) : 'details';
@@ -383,6 +391,14 @@ function Body({ detail, notices, onChanged, onFailure, pollMs }: { detail: Conne
             {tab === 'items' && <ReadableItemsTab connection={connection} onDiscover={relational && canContinue ? openWizard : undefined} />}
             {tab === 'tools' && <ConnectionToolsTab connection={connection} />}
             {tab === 'intake' && <EmailIntakeTab connection={connection} isActive={active !== undefined} />}
+            {tab === 'projects' && (
+              <ProjectLinksTab
+                connection={{ id: connection.connectionId, name: connection.name, typeKey: connection.typeKey ?? '' }}
+                canLink={active !== undefined && !connection.isArchived}
+                links={links.state}
+                reload={links.reload}
+              />
+            )}
             {tab === 'test' && !connection.isArchived && mailbox && (
               <section aria-label="Test connection" className="flex flex-col gap-3">
                 <h3 className="section-title">Test connection</h3>

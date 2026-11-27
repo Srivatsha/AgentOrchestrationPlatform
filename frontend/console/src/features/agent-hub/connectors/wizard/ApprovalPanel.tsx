@@ -127,6 +127,16 @@ function CredentialLineView({ view }: { view: SubmissionView }) {
             {loginReplacedText(view.credential.loginReplacedAt, view.credential.loginReplacedByName)}
           </p>
         )}
+        {view.credential.loginOrigin && (
+          <p className="mt-1 text-sm" data-testid="credential-login-origin">
+            {view.credential.loginOrigin}
+          </p>
+        )}
+        {view.credential.projectLinksText && (
+          <p className="mt-1 text-sm font-medium" data-testid="credential-project-links">
+            {view.credential.projectLinksText}
+          </p>
+        )}
         {view.credential.serverApproved === true && view.credential.scope && (
           <p className="mt-1 text-sm" data-testid="credential-server-approved">
             {`Server already approved for ${view.credential.scope}. This is for information: your approval is still required.`}

@@ -23,6 +23,8 @@ export interface AssetSummary {
   valueWithheld?: boolean;
   credentialTargetType: string | null;
   credentialScopeName: string | null;
+  /** Credential only (build-project-connections): UsernamePassword, Microsoft365App, ApiCredential, or null/absent when not stated. */
+  credentialKind?: string | null;
   updatedAt: string;
 }
 
@@ -50,8 +52,8 @@ export interface IAssetClient {
    */
   upsertValue(name: string, projectId: string | null, assetTypeName: 'Text' | 'Integer' | 'Bool' | 'Json', value: string | null, createOnly?: boolean, isSecret?: boolean): Promise<void>;
 
-  /** Creates (`createOnly`) or updates a Credential-type asset pointer -- never a secret value itself. */
-  upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly?: boolean): Promise<void>;
+  /** Creates (`createOnly`) or updates a Credential-type asset pointer -- never a secret value itself. `kind` is sent only when given ('' clears it to not stated; omitted keeps the stored kind). A 409 CREDENTIAL_ASSET_LINKED means a project link uses the asset (its `detail` names the connections). */
+  upsertCredentialPointer(name: string, projectId: string | null, targetType: string, scopeName: string, createOnly?: boolean, kind?: string): Promise<void>;
 
   /** Deletes the row at (name, projectId) -- callers pass the ROW's own projectId, never the page's. */
   deleteAsset(name: string, projectId: string | null): Promise<void>;
