@@ -172,7 +172,7 @@ public sealed class AzureKeyVaultSecretStore : ISecretStore, ISecretExistenceSto
     /// <remarks>
     /// build-project-connections R3-B4, SE-R04. Existence by the versions LISTING only (never GET secrets/&lt;name&gt;, which returns the value).
     /// Steps:
-    /// 1. GET .../secrets/&lt;name&gt;/versions, following nextLink only on the vault host (at most 20 pages); the items carry ids and attributes, never values.
+    /// 1. GET .../secrets/&lt;name&gt;/versions, following nextLink only on the vault's own origin (host, https, port; any other link is Unknown, SE-R3-06) (at most 20 pages); the items carry ids and attributes, never values.
     /// 2. 404, or a listing with no item, is Absent. The NEWEST version (by created) must be enabled and not past its exp attribute to be Present; a disabled or expired newest version is Absent.
     /// 3. Every other status, a timeout, a permission refusal or an unreadable body is Unknown (never Absent). No exception text is surfaced.
     /// </remarks>
@@ -218,10 +218,21 @@ public sealed class AzureKeyVaultSecretStore : ISecretStore, ISecretExistenceSto
                     }
                 }
 
-                next = doc.RootElement.TryGetProperty("nextLink", out var nl) && nl.ValueKind == JsonValueKind.String
-                       && Uri.TryCreate(nl.GetString(), UriKind.Absolute, out var nextUri) && nextUri.Host == _vault.Host
-                    ? nextUri
-                    : null;
+                if (doc.RootElement.TryGetProperty("nextLink", out var nl) && nl.ValueKind == JsonValueKind.String)
+                {
+                    // SE-R3-06: a next page is followed only on the vault's own origin (host, https and port); any other link is not followed and the answer is Unknown (the listing is incomplete).
+                    if (!Uri.TryCreate(nl.GetString(), UriKind.Absolute, out var nextUri)
+                        || nextUri.Host != _vault.Host || nextUri.Scheme != Uri.UriSchemeHttps || nextUri.Port != _vault.Port)
+                    {
+                        return SecretExistence.Unknown;
+                    }
+
+                    next = nextUri;
+                }
+                else
+                {
+                    next = null;
+                }
             }
 
             return !any ? SecretExistence.Absent : newestUsable ? SecretExistence.Present : SecretExistence.Absent;

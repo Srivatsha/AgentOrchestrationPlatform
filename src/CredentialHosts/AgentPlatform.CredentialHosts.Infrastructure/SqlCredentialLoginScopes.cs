@@ -80,6 +80,19 @@ public sealed class SqlCredentialLoginScopes : ICredentialLoginScopes
     }
 
     /// <inheritdoc/>
+    /// <remarks>Steps: UPDATE CreatedAsLoginAt to now on the tenant's row for the pair that THIS user created and that is not yet marked; no row updated is not an error (an already-marked or foreign row stays as it is).</remarks>
+    public async Task MarkCreatedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = Command(
+            connection,
+            "UPDATE security.TenantCredentialScopes SET CreatedAsLoginAt = SYSUTCDATETIME() WHERE TenantId = @Tenant AND TargetType = @Target AND ScopeName = @Scope AND CreatedBy = @User AND CreatedAsLoginAt IS NULL;",
+            tenantId, targetType, scopeName);
+        command.Parameters.Add(new SqlParameter("@User", SqlDbType.UniqueIdentifier) { Value = userId });
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>Steps: UPDATE only LoginWrittenBy and LoginWrittenAt of the tenant's row; no row updated is a failure (the scope must have been reserved).</remarks>
     public async Task MarkLoginWrittenAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
     {

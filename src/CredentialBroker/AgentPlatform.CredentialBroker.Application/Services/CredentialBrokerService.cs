@@ -161,7 +161,9 @@ public sealed class CredentialBrokerService : ICredentialBroker
             // build-project-connections R3-B5, SE-R05: every policy check has passed, and the backend answered "not found" for the login's entry. Only THIS result (never a timeout, a refusal or an
             // unreadable answer) becomes the LoginNotInVault denial; the denial is audited BEFORE the 403 leaves, like every other denial, and nothing names the entry, the pair or the vault.
             _logger.LogWarning("The login for run {RunId} is not in the vault; the request is denied.", request.RunId);
-            await TryAuditAsync(CredentialAuditEntry.ForDenial(request.RunId, issueScope, "Denied: the login is not in the vault.")).ConfigureAwait(false);
+            // SE-R3-04: the security.CredentialAuditLog denial is written FAIL CLOSED, as the policy-deny path above: if it cannot be written the exception leaves and no 403 is observable without its row.
+            // The platform trail below stays best effort.
+            await _auditLogger.RecordAsync(CredentialAuditEntry.ForDenial(request.RunId, issueScope, "Denied: the login is not in the vault.")).ConfigureAwait(false);
             await TryTrailAsync(Entry(BrokerAuditKind.LeaseDenied, request, started, CredentialDenyReason.LoginNotInVault.ToString(), hostPolicy: decision.HostPolicy, link: decision.Link)).ConfigureAwait(false);
             throw new CredentialDeniedException(CredentialDenyReason.LoginNotInVault, "The login is not in the vault yet.");
         }

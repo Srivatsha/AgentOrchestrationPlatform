@@ -27,6 +27,7 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore,
     private readonly TimeSpan _timeout;
     private readonly bool _staticToken;
     private readonly string _basePath;
+    private readonly string _metadataPath; // SE-R3-05: built once from the validated Mount and PathPrefix, never by rewriting _basePath.
     private readonly SemaphoreSlim _loginGate = new(1, 1);
     private string? _token;
     private DateTimeOffset _tokenValidUntil = DateTimeOffset.MinValue;
@@ -87,7 +88,10 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore,
                 throw new SecretConfigurationException("Secrets:HashiCorp:AuthMethod must be Kubernetes, AppRole or Token (Development only).");
         }
 
-        _basePath = $"{RequireSegments(options.Mount, "Mount")}/data/{RequireSegments(options.PathPrefix, "PathPrefix")}";
+        var mount = RequireSegments(options.Mount, "Mount");
+        var prefix = RequireSegments(options.PathPrefix, "PathPrefix");
+        _basePath = $"{mount}/data/{prefix}";
+        _metadataPath = $"{mount}/metadata/{prefix}";
         _ = RequireSegments(options.KubernetesMount, "KubernetesMount");
         _ = RequireSegments(options.AppRoleMount, "AppRoleMount");
         _ = RequireSegments(options.LeaseMount, "LeaseMount");
@@ -116,7 +120,7 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore,
     /// </remarks>
     public async Task<IReadOnlyList<SecretVersionInfo>> ListVersionsAsync(SecretName name, CancellationToken ct)
     {
-        var metaPath = _basePath.Replace("/data/", "/metadata/", StringComparison.Ordinal) + "/" + name.Value;
+        var metaPath = _metadataPath + "/" + name.Value;
         using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, "v1/" + metaPath), ct).ConfigureAwait(false);
         SecretHttp.ThrowForStatus(response.StatusCode);
         using var doc = await ParseAsync(response, ct).ConfigureAwait(false);
@@ -234,7 +238,7 @@ public sealed class HashiCorpVaultSecretStore : ISecretStore, ISecretLeaseStore,
     {
         try
         {
-            var metaPath = _basePath.Replace("/data/", "/metadata/", StringComparison.Ordinal) + "/" + name.Value;
+            var metaPath = _metadataPath + "/" + name.Value;
             using var response = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, "v1/" + metaPath), ct).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {

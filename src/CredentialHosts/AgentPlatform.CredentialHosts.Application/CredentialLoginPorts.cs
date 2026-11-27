@@ -236,6 +236,14 @@ public interface ICredentialLoginScopes
     /// <param name="cancellationToken">Cancellation.</param>
     Task MarkLoginReplacedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken);
 
+    /// <summary>Marks a reused reservation as created for a login (CreatedAsLoginAt now), so the pair is Taken from this moment (SE-R3-03). Called under the scope lock before the asset is created.</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller (only the row's own creator is marked).</param>
+    /// <param name="targetType">Browser, Relational or Mailbox.</param>
+    /// <param name="scopeName">The scope name.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task MarkCreatedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken);
+
     /// <summary>Takes the exclusive per-(tenant, target type, scope) lock that serialises an add from reserving the scope through marking its login written (SE-L03).</summary>
     /// <param name="tenantId">The caller's tenant.</param>
     /// <param name="targetType">Browser, Relational or Mailbox.</param>

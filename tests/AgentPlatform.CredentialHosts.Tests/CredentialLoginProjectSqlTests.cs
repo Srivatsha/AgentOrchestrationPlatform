@@ -247,4 +247,26 @@ public sealed class CredentialLoginProjectSqlTests
         Assert.DoesNotContain(usage.Rows, r => r.ConnectionId == removed || r.ConnectionId == foreignConnection);
         Assert.All(usage.Rows, r => Assert.Equal("rest-api", r.TypeKey));
     }
+
+    /// <summary>SE-R3-03: MarkCreatedAsync sets CreatedAsLoginAt on a reserved-unwritten row of THIS creator only, once; afterwards the pair is Taken for everyone, even for its creator.</summary>
+    [Fact]
+    public async Task MarkCreated_MarksOnlyTheCreatorsUnmarkedRow_AndMakesThePairTaken()
+    {
+        var t = await NewTenantAsync2();
+        var scopes = Scopes();
+        var scope = NewName();
+        await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy) VALUES (@T, N'Relational', @S, @U);", ("@T", t.TenantId), ("@S", scope), ("@U", t.Maker));
+        Assert.Equal(LoginScopeState.ReservedUnwritten, await scopes.GetStateAsync(t.TenantId, "Relational", scope, t.Maker, null, CancellationToken.None));
+
+        await scopes.MarkCreatedAsync(t.TenantId, t.Checker, "Relational", scope, CancellationToken.None);
+        Assert.IsType<DBNull>(await ScalarAsync("SELECT CreatedAsLoginAt FROM security.TenantCredentialScopes WHERE TenantId = @T AND ScopeName = @S;", ("@T", t.TenantId), ("@S", scope)));
+
+        await scopes.MarkCreatedAsync(t.TenantId, t.Maker, "Relational", scope, CancellationToken.None);
+        var first = (DateTime)(await ScalarAsync("SELECT CreatedAsLoginAt FROM security.TenantCredentialScopes WHERE TenantId = @T AND ScopeName = @S;", ("@T", t.TenantId), ("@S", scope)))!;
+        await scopes.MarkCreatedAsync(t.TenantId, t.Maker, "Relational", scope, CancellationToken.None);
+        var second = (DateTime)(await ScalarAsync("SELECT CreatedAsLoginAt FROM security.TenantCredentialScopes WHERE TenantId = @T AND ScopeName = @S;", ("@T", t.TenantId), ("@S", scope)))!;
+
+        Assert.Equal(first, second);
+        Assert.Equal(LoginScopeState.Taken, await scopes.GetStateAsync(t.TenantId, "Relational", scope, t.Maker, null, CancellationToken.None));
+    }
 }

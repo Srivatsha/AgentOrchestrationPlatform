@@ -44,6 +44,35 @@ public sealed class HashiCorpExistenceTests
         Assert.Contains(fake.Requests, r => r.Contains("/v1/secret/metadata/agentplatform/credentials/", StringComparison.Ordinal));
     }
 
+    /// <summary>SE-R3-05: the metadata path is built once as {Mount}/metadata/{PathPrefix}; a mount or prefix holding a "data" segment is never rewritten in the middle.</summary>
+    [Fact]
+    public async Task Kv_MetadataPath_IsBuiltFromMountAndPrefix_EvenWhenTheyContainADataSegment()
+    {
+        var stub = new PathRecordingHandler();
+        var store = new HashiCorpVaultSecretStore(
+            new HttpClient(stub),
+            new HashiCorpVaultOptions { Address = "http://127.0.0.1:8200", AuthMethod = "Token", Token = "static-token", Mount = "data", PathPrefix = "team/data/platform" },
+            isDevelopment: true, TimeProvider.System, TimeSpan.FromMilliseconds(300));
+
+        Assert.Equal(SecretExistence.Absent, await store.ExistsAsync(Name, default));
+        await Assert.ThrowsAnyAsync<Exception>(() => store.ListVersionsAsync(Name, default));
+
+        Assert.All(stub.Paths, p => Assert.Equal("/v1/data/metadata/team/data/platform/" + Name.Value, p));
+        Assert.Equal(2, stub.Paths.Count);
+    }
+
+    /// <summary>Answers 404 to every request and records the request paths.</summary>
+    private sealed class PathRecordingHandler : HttpMessageHandler
+    {
+        public List<string> Paths { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Paths.Add(request.RequestUri!.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
     /// <summary>A deleted or destroyed current version is Absent (SE-R04).</summary>
     [Theory]
     [InlineData(true, false)]
@@ -133,6 +162,23 @@ public sealed class AzureExistenceTests
         Assert.Equal(SecretExistence.Present, await store.ExistsAsync(Name, default));
 
         Assert.All(fake.Requests.Where(r => r.Contains("/secrets/", StringComparison.Ordinal)), r => Assert.Contains("/versions", r));
+    }
+
+    /// <summary>SE-R3-06: a nextLink is followed only on the vault's own origin (host, https, port); any other link answers Unknown and is never requested; a same-origin link is followed.</summary>
+    [Theory]
+    [InlineData("http://platform-test.vault.azure.net/secrets/credentials-00000000-0000-0000-0000-000000000001-mailbox-inbox/versions?page=2", SecretExistence.Unknown)]
+    [InlineData("https://platform-test.vault.azure.net:8443/secrets/credentials-00000000-0000-0000-0000-000000000001-mailbox-inbox/versions?page=2", SecretExistence.Unknown)]
+    [InlineData("https://other.vault.azure.net/secrets/credentials-00000000-0000-0000-0000-000000000001-mailbox-inbox/versions?page=2", SecretExistence.Unknown)]
+    [InlineData("https://platform-test.vault.azure.net/secrets/credentials-00000000-0000-0000-0000-000000000001-mailbox-inbox/versions?page=2", SecretExistence.Present)]
+    public async Task ANextLink_IsFollowedOnlyOnTheVaultsOwnOrigin(string nextLink, SecretExistence expected)
+    {
+        var fake = new FakeAzure { NextLink = nextLink };
+        fake.Put(Name.Value, "v1");
+
+        Assert.Equal(expected, await Store(fake).ExistsAsync(Name, default));
+
+        var followed = fake.Requests.Any(r => r.Contains("page=2", StringComparison.Ordinal));
+        Assert.Equal(expected == SecretExistence.Present, followed);
     }
 
     /// <summary>A disabled or an expired newest version is Absent; an empty listing is Absent.</summary>

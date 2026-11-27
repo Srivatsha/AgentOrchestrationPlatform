@@ -65,13 +65,14 @@ for (let i = 0; i < 200 && lock === null; i++) {
   try { lock = fs.openSync(lockPath, 'wx'); } catch (e) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }
 }
 if (lock === null) { console.error('dev-add-vault-login: the login file is busy; try again.'); process.exit(1); }
+// SE-R3-07: inside the try a failure sets process.exitCode and returns (never process.exit), so the finally below always removes the lock file.
 const temp = file + '.' + Math.random().toString(16).slice(2) + '.tmp';
 try {
   let rows = [];
   if (fs.existsSync(file)) {
     let doc;
-    try { doc = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch (e) { console.error('dev-add-vault-login: the existing login file is not valid JSON; it was NOT changed.'); process.exit(1); }
-    if (!doc || !Array.isArray(doc.logins)) { console.error('dev-add-vault-login: the existing login file has no "logins" list; it was NOT changed.'); process.exit(1); }
+    try { doc = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch (e) { console.error('dev-add-vault-login: the existing login file is not valid JSON; it was NOT changed.'); process.exitCode = 1; return; }
+    if (!doc || !Array.isArray(doc.logins)) { console.error('dev-add-vault-login: the existing login file has no "logins" list; it was NOT changed.'); process.exitCode = 1; return; }
     rows = doc.logins.filter(r => !(String(r.tenantId || '').toLowerCase() === tenant && String(r.kind || '').toLowerCase() === kind && String(r.scope || '').toLowerCase() === scope));
   }
   rows.push({ tenantId: tenant, kind, scope, username, password });

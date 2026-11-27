@@ -562,7 +562,7 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
 
     // ------------------------------------------------------------------ replace (retired)
 
-    /// <summary>R3-B2: replacing a login is retired for everyone: 410 LOGIN_REPLACE_RETIRED with the plain message, whatever the body (a hostile or malformed body is never read), nothing is written and no audit row exists.</summary>
+    /// <summary>R3-B2: replacing a login is retired for everyone: 410 LOGIN_REPLACE_RETIRED with the plain message, whatever the body (a hostile or malformed body is never read), nothing is written and each call writes one Denied audit row (LOGIN_REPLACE_RETIRED) with no value.</summary>
     [Fact]
     public async Task Replace_IsRetired_AndTheBodyIsNeverRead()
     {
@@ -587,8 +587,18 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
             }
         }
 
-        Assert.Equal(before, (await LoginAuditAsync(tenant.TenantId)).Count);
-        Assert.DoesNotContain(await LoginAuditAsync(tenant.TenantId), r => r.EventType == "credentials.login.replaced");
+        // SE-R3-01: each refused call writes one Denied row (reason LOGIN_REPLACE_RETIRED), never a Granted one, and no value.
+        var rows = await LoginAuditAsync(tenant.TenantId);
+        Assert.Equal(before + 6, rows.Count);
+        var replaced = rows.Where(r => r.EventType == "credentials.login.replaced").ToList();
+        Assert.Equal(6, replaced.Count);
+        Assert.All(replaced, r =>
+        {
+            Assert.Equal("Denied", r.Outcome);
+            Assert.Equal("LOGIN_REPLACE_RETIRED", r.ReasonCode);
+            Assert.DoesNotContain(Password, r.AllText, StringComparison.Ordinal);
+            Assert.DoesNotContain(Username, r.AllText, StringComparison.Ordinal);
+        });
         AssertNoSecretAnywhere();
     }
 
@@ -664,6 +674,34 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.Equal(HttpStatusCode.Forbidden, (await nobody.PostAsync($"{Collection}/{shared}/vault-check", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await nobody.GetAsync($"{Collection}/{shared}/vault-check")).StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsync($"{Collection}/{shared}/vault-check", null)).StatusCode);
+    }
+
+    /// <summary>SE-R3-02: a project-A asset that points at a pair registered for project B is the same 404 on both vault-check routes and shows notChecked in the saved-logins list, even when a Done check exists for that pair; nothing is queued.</summary>
+    [Fact]
+    public async Task VaultCheck_RefusesAPairRegisteredForAnotherProject()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        var projectA = Guid.NewGuid();
+        var projectB = Guid.NewGuid();
+        foreach (var project in new[] { projectA, projectB })
+        {
+            await ExecAsync("INSERT INTO projects.Projects (ProjectId, TenantId, Name, StatusId, CreatedBy) VALUES (@P, @T, @N, 1, @U);", ("@P", project), ("@T", tenant.TenantId), ("@N", "Proj " + project.ToString("N")), ("@U", tenant.Users["Admin"]));
+        }
+
+        var scope = "pb" + Guid.NewGuid().ToString("N")[..12];
+        var assetA = Guid.NewGuid();
+        await ExecAsync("INSERT INTO assets.Assets (AssetId, TenantId, ProjectId, Name, AssetTypeId, CredentialTargetType, CredentialScopeName, CredentialKind) VALUES (@A, @T, @P, N'A login', 5, N'Browser', @S, N'UsernamePassword');", ("@A", assetA), ("@T", tenant.TenantId), ("@P", projectA), ("@S", scope));
+        await ExecAsync("INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy, ProjectId, CreatedAsLoginAt) VALUES (@T, N'Browser', @S, @U, @P, SYSUTCDATETIME());", ("@T", tenant.TenantId), ("@S", scope), ("@U", tenant.Users["Admin"]), ("@P", projectB));
+        await ExecAsync("INSERT INTO security.CredentialPresenceChecks (TenantId, TargetType, ScopeName, RequestedBy, [Status], Result, CheckedAt) VALUES (@T, N'Browser', @S, @U, N'Done', N'Present', SYSUTCDATETIME());", ("@T", tenant.TenantId), ("@S", scope), ("@U", tenant.Users["Admin"]));
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"{Collection}/{assetA}/vault-check", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{Collection}/{assetA}/vault-check")).StatusCode);
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM security.CredentialPresenceChecks WHERE TenantId = @T AND [Status] = N'Pending';", ("@T", tenant.TenantId)));
+
+        var list = await JsonOf(await admin.GetAsync(Collection + "?connectionType=browser"));
+        var row = list.EnumerateArray().Single(e => e.GetProperty("assetId").GetGuid() == assetA);
+        Assert.Equal("notChecked", row.GetProperty("vault").GetProperty("status").GetString());
     }
 
     /// <summary>10 requests per user per 10 minutes: the 11th is 429 VAULT_CHECK_RATE_LIMITED, audited Denied; nothing new is queued.</summary>

@@ -209,6 +209,44 @@ public sealed class DevAddVaultLoginScriptTests : IDisposable
         Assert.DoesNotContain(Password, output, StringComparison.Ordinal);
     }
 
+    /// <summary>SE-R3-07: the bash twin's failure path (an existing file that is not valid JSON, or has no "logins" list) exits non-zero, leaves the file unchanged and leaves NO lock file behind (the editor never calls process.exit inside its try).</summary>
+    [Theory]
+    [InlineData("this is hand-made, not json")]
+    [InlineData("{\"other\":[]}")]
+    public async Task TheBashTwin_OnAFailure_LeavesNoLockFile(string existing)
+    {
+        const string bash = @"C:\Program Files\Git\bin\bash.exe";
+        if (!File.Exists(bash))
+        {
+            return; // Git Bash is not installed on this machine; the PowerShell script's tests above still run.
+        }
+
+        var shScript = Path.Combine(_root, "scripts", "dev-add-vault-login.sh");
+        File.Copy(Path.Combine(Path.GetDirectoryName(ScriptSource())!, "dev-add-vault-login.sh"), shScript);
+        Directory.CreateDirectory(Path.GetDirectoryName(LoginFile)!);
+        await File.WriteAllTextAsync(LoginFile, existing);
+        var start = new ProcessStartInfo(bash) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _root };
+        start.ArgumentList.Add(shScript.Replace('\\', '/'));
+        start.ArgumentList.Add(EntryName());
+        start.Environment.Remove("ASPNETCORE_ENVIRONMENT");
+        start.Environment.Remove("DOTNET_ENVIRONMENT");
+
+        using var process = Process.Start(start)!;
+        await process.StandardInput.WriteAsync($"{Username}\n{Password}\n");
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        Assert.True(process.WaitForExit(90_000), "the script did not finish");
+        var text = await output + await error;
+
+        Assert.NotEqual(0, process.ExitCode);
+        Assert.Contains("NOT changed", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Password, text, StringComparison.Ordinal);
+        Assert.Equal(existing, await File.ReadAllTextAsync(LoginFile));
+        Assert.False(File.Exists(LoginFile + ".lock"));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(LoginFile)!, "*.tmp"));
+    }
+
     /// <summary>A missing username or password is refused and nothing is written.</summary>
     [Theory]
     [InlineData("\npw\n")]

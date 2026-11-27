@@ -185,7 +185,8 @@ public sealed class CredentialLoginsController : CatalogControllerBase
     /// <summary>RETIRED (revision 3): replacing a login is done in the vault; the platform never takes the value.</summary>
     /// <param name="assetId">The Credential asset (ignored).</param>
     /// <returns>410 with code LOGIN_REPLACE_RETIRED and the plain message.</returns>
-    /// <remarks>Steps: no-store; read nothing from the body; answer the fixed 410. No audit record: nothing was asked of the platform, and no value was received or stored.</remarks>
+    /// <remarks>Steps: no-store; read nothing from the body; answer the fixed 410. The declared (not required) audit event makes the pipeline write one Denied row with reason LOGIN_REPLACE_RETIRED (SE-R3-01); no value was received or stored and the row carries only the asset id.</remarks>
+    [Audited(CredentialLoginAuditEventTypes.Replaced, IdAttribute = "assetId")]
     [HttpPut("{assetId:guid}")]
     public Task<IActionResult> Replace(Guid assetId) => LoginRunAsync(() =>
     {

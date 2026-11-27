@@ -836,6 +836,12 @@ public sealed class CredentialLoginServiceTests
 
         public Task MarkLoginReplacedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken) => Task.CompletedTask;
 
+        public Task MarkCreatedAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken)
+        {
+            Order.Add("markCreated");
+            return Task.CompletedTask;
+        }
+
         public Task MarkLoginWrittenAsync(Guid tenantId, Guid userId, string targetType, string scopeName, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task<bool> IsTenantRegisteredAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken) => Task.FromResult(false);

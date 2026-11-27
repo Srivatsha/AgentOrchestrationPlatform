@@ -153,9 +153,11 @@ public sealed class CredentialLoginService
                 }
             }
 
+            // SE-R3-02: a pair registered for another project never shows that project's vault state here.
+            var provenance = await PairBelongsToAssetAsync(tenantId, row, cancellationToken).ConfigureAwait(false);
             list.Add(new SavedLogin(
                 row.AssetId, row.Name, row.ProjectId, row.TargetType, row.ScopeName, row.ConnectionCount, row.ActiveConnectionCount,
-                row.Kind, CredentialKindRule.KindLabel(row.TargetType, row.Kind), latest.TryGetValue(row.ScopeName, out var state) ? state : notChecked));
+                row.Kind, CredentialKindRule.KindLabel(row.TargetType, row.Kind), provenance && latest.TryGetValue(row.ScopeName, out var state) ? state : notChecked));
         }
 
         return list;
@@ -292,6 +294,12 @@ public sealed class CredentialLoginService
                 throw new CredentialLoginException("LOGIN_SCOPE_CONFLICT", 409, "Another login took this name a moment ago. Try again.") { AuditWritten = true };
             }
 
+            if (state == LoginScopeState.ReservedUnwritten)
+            {
+                // SE-R3-03: the reused reservation is marked created now (under the lock), so the pair is Taken even if the asset is later deleted.
+                await _scopes.MarkCreatedAsync(tenantId, userId, target, scope, cancellationToken).ConfigureAwait(false);
+            }
+
             stage = "ASSET_CREATE_FAILED";
             var assetId = await _creator.CreateAsync(tenantId, loginAssetName, target, scope, projectId, kind!, cancellationToken).ConfigureAwait(false);
             _logger.LogInformation("Credential login created: asset {AssetId}, target type {TargetType}, kind {Kind}, project {ProjectId}, tenant {TenantId}, user {UserId}.", assetId, target, kind, projectId, tenantId, userId);
@@ -354,7 +362,7 @@ public sealed class CredentialLoginService
     public async Task<VaultCheckRequested> RequestVaultCheckAsync(Guid tenantId, Guid userId, Guid assetId, bool canViewAgents, bool canSeeSharedUsage, CancellationToken cancellationToken)
     {
         var checks = _checks ?? throw new InvalidOperationException("The vault check queue is not registered.");
-        var asset = await FindVisibleAssetAsync(tenantId, userId, assetId, canViewAgents, canSeeSharedUsage, cancellationToken).ConfigureAwait(false);
+        var asset = await FindVaultCheckAssetAsync(tenantId, userId, assetId, canViewAgents, canSeeSharedUsage, cancellationToken).ConfigureAwait(false);
         if (_checkLimiter is not null && !_checkLimiter.TryAcquire(tenantId, userId))
         {
             await WriteBestEffortAsync(new LoginAuditEvent(LoginAuditAction.VaultCheckRequested, LoginAuditOutcome.Denied, "VAULT_CHECK_RATE_LIMITED", tenantId, asset.TargetType, asset.ScopeName, asset.AssetId, null, asset.ProjectId)).ConfigureAwait(false);
@@ -380,7 +388,7 @@ public sealed class CredentialLoginService
     public async Task<VaultCheckState> GetVaultCheckAsync(Guid tenantId, Guid userId, Guid assetId, bool canViewAgents, bool canSeeSharedUsage, CancellationToken cancellationToken)
     {
         var checks = _checks ?? throw new InvalidOperationException("The vault check queue is not registered.");
-        var asset = await FindVisibleAssetAsync(tenantId, userId, assetId, canViewAgents, canSeeSharedUsage, cancellationToken).ConfigureAwait(false);
+        var asset = await FindVaultCheckAssetAsync(tenantId, userId, assetId, canViewAgents, canSeeSharedUsage, cancellationToken).ConfigureAwait(false);
         return await checks.LatestAsync(tenantId, asset.TargetType, asset.ScopeName, cancellationToken).ConfigureAwait(false);
     }
 
@@ -431,6 +439,39 @@ public sealed class CredentialLoginService
 
         return new LoginUsageView(
             asset.Name, CredentialKindRule.KindLabel(asset.TargetType, asset.Kind), asset.ProjectId is null ? "shared" : "project", usage.LastChangedAt, usage.LastChangedByName, rows);
+    }
+
+    /// <summary>Finds the asset as the usage route does, and for the vault-check routes also requires the asset's pair to belong to it (SE-R3-02).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="userId">The caller.</param>
+    /// <param name="assetId">The asset.</param>
+    /// <param name="canViewAgents">Whether the caller holds agents.view.</param>
+    /// <param name="canSeeSharedUsage">Whether the caller holds a managing permission or is a tenant Admin.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The asset row.</returns>
+    /// <exception cref="CredentialLoginException">The usage route's 404 and 403, and the same 404 when the pair was registered for a different project (SE-R3-02).</exception>
+    /// <remarks>Steps: find the visible asset (404, then 403); read the pair's registration and require its project to be null or the asset's project (the idea of LinkPairProvenanceRule), so a project-A asset pointing at project B's registered pair never reads or queues a check on it; a mismatch is the same 404 as any miss.</remarks>
+    private async Task<CredentialAssetRow> FindVaultCheckAssetAsync(Guid tenantId, Guid userId, Guid assetId, bool canViewAgents, bool canSeeSharedUsage, CancellationToken cancellationToken)
+    {
+        var asset = await FindVisibleAssetAsync(tenantId, userId, assetId, canViewAgents, canSeeSharedUsage, cancellationToken).ConfigureAwait(false);
+        if (!await PairBelongsToAssetAsync(tenantId, asset, cancellationToken).ConfigureAwait(false))
+        {
+            throw NotFound();
+        }
+
+        return asset;
+    }
+
+    /// <summary>Tells whether the asset's pair was registered for no project or for the asset's own project (SE-R3-02).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="asset">The asset row.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when the pair's registered ProjectId is null or equals the asset's ProjectId.</returns>
+    /// <remarks>Steps: read security.TenantCredentialScopes through the scopes port (tenant-filtered); a pair with no row or a null project passes; otherwise the project must equal the asset's.</remarks>
+    private async Task<bool> PairBelongsToAssetAsync(Guid tenantId, CredentialAssetRow asset, CancellationToken cancellationToken)
+    {
+        var registration = await _scopes.FindRegistrationAsync(tenantId, asset.TargetType, asset.ScopeName, cancellationToken).ConfigureAwait(false);
+        return registration.ProjectId is not { } registered || registered == asset.ProjectId;
     }
 
     /// <summary>Finds a Credential asset the caller may see: the usage route's visibility rules, shared by the usage and vault-check routes.</summary>

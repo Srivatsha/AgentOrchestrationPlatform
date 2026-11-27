@@ -265,6 +265,9 @@ public sealed class FakeAzure : FakeVault
     /// <summary>Gets or sets a value indicating whether the newest version is past its exp attribute.</summary>
     public bool NewestExpired { get; set; }
 
+    /// <summary>Gets or sets the nextLink the first versions page carries (the page that is asked for with a page query parameter has none).</summary>
+    public string? NextLink { get; set; }
+
     /// <inheritdoc/>
     public override string PhysicalKey(string logicalName) => logicalName.Replace('/', '-');
 
@@ -313,7 +316,8 @@ public sealed class FakeAzure : FakeVault
                 var exp = newest && NewestExpired ? ",\"exp\":1600000000" : string.Empty;
                 return $"{{\"id\":\"https://v.vault.azure.net/secrets/{parts[1]}/{VersionId(i + 1)}\",\"attributes\":{{\"enabled\":{enabled},\"created\":{1700000000 + i}{exp}}}}}";
             }));
-            return Json($"{{\"value\":[{items}]}}");
+            var link = NextLink is not null && Query(request, "page") is null ? $",\"nextLink\":\"{NextLink}\"" : string.Empty;
+            return Json($"{{\"value\":[{items}]{link}}}");
         }
 
         var wanted = versions.Count;

@@ -313,6 +313,7 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     /// <exception cref="SecretException">The refresh failed and nothing is cached.</exception>
     /// <remarks>
     /// Steps:
+    /// 0. SE-R3-08: refuse a customer credential name (credentials/...) here too, so WarmUp and Refresh can never read one through the platform store.
     /// 1. Take the per-name lock; re-check the cache (another caller may have refreshed).
     /// 2. Read from the store; on success store it and, when the version changed from a cached one, raise Rotated.
     /// 3. On failure with a cached value: inside the maximum staleness serve it (and back off); past it throw SecretStaleException.
@@ -320,6 +321,7 @@ public sealed class PlatformSecretProvider : IPlatformSecretProvider, ISecretHea
     /// </remarks>
     private async Task<SecretValue> RefreshOneAsync(SecretName name, bool force, CancellationToken ct)
     {
+        RefuseCustomerCredential(name);
         var gate = _locks.GetOrAdd(name, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try

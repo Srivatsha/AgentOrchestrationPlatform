@@ -93,6 +93,24 @@ public sealed class CredentialBrokerServiceTests
         Assert.DoesNotContain(trail.Entries, e => e.Entry.Kind == Application.Interfaces.BrokerAuditKind.LeaseFailed);
     }
 
+    /// <summary>SE-R3-04: the LoginNotInVault denial's security.CredentialAuditLog row is FAIL CLOSED: when it cannot be written the audit failure leaves (no 403 without its row), no lease is made and the platform trail is not written.</summary>
+    [Fact]
+    public async Task RequestAsync_WhenTheBackendSaysNotInVault_AndTheAuditWriteFails_FailsClosed()
+    {
+        var backend = new FakeSecretBackend { IssueFailure = new LoginNotInVaultException() };
+        var audit = new FakeAuditLogger { FailWhen = _ => true };
+        var leases = new FakeLeaseStore();
+        var trail = new FakeBrokerAuditTrail();
+        var broker = Build(new AllowPolicyEvaluator(), backend, audit, leases, trail: trail);
+
+        var ex = await Record.ExceptionAsync(() => broker.RequestAsync(Request()));
+
+        Assert.IsType<InvalidOperationException>(ex);
+        Assert.Empty(leases.Records);
+        Assert.Empty(audit.Entries);
+        Assert.DoesNotContain(trail.Entries, e => e.Entry.ReasonCode == "LoginNotInVault");
+    }
+
     /// <summary>Any OTHER backend failure (a timeout, a refusal, an unreadable answer) stays the generic issuance failure, audited as LeaseFailed, never LoginNotInVault.</summary>
     [Fact]
     public async Task RequestAsync_WhenTheBackendFailsForAnyOtherReason_IsTheGenericFailure()
