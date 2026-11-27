@@ -60,6 +60,8 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         yield return new object[] { "GET", "/api/v1/connection-links/revisions/{RANDOM}" };
         yield return new object[] { "POST", "/api/v1/connection-links/revisions/{RANDOM}/approve" };
         yield return new object[] { "POST", "/api/v1/connection-links/revisions/{RANDOM}/reject" };
+        yield return new object[] { "POST", "/api/v1/connection-links/revisions/{RANDOM}/login-checks" };
+        yield return new object[] { "GET", "/api/v1/connection-links/revisions/{RANDOM}/login-checks/{RANDOM}" };
     }
 
     private string FilePath => Path.Combine(_folder, "dev-logins.json");
@@ -153,10 +155,50 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
             await ExecAsync("INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, Port, MailboxAddress) VALUES (@T, @C, @R, N'graph', 443, N'ap@example.test');", ("@T", t.TenantId), ("@C", c), ("@R", r));
         }
 
+        if (engine == "Relational")
+        {
+            // Slice L3: a Relational connection has a destination (the evidence of a link login check is bound to it).
+            await ExecAsync(
+                "INSERT INTO connectors.RelationalConnectionDetails (TenantId, ConnectionId, RevisionId, ServerName, Port, DatabaseName, EncryptMode) VALUES (@T, @C, @R, N'sql-lab.example.test', 1433, N'Lab', N'Mandatory');",
+                ("@T", t.TenantId), ("@C", c), ("@R", r));
+        }
+
         await ExecAsync(
             "UPDATE connectors.ConnectionRevisions SET Status = N'Active', ActivatedBy = @B, ActivatedAt = SYSUTCDATETIME() WHERE RevisionId = @R; UPDATE connectors.Connections SET ActiveRevisionId = @R WHERE ConnectionId = @C;",
             ("@B", checker), ("@R", r), ("@C", c));
         return (c, name, scope);
+    }
+
+    /// <summary>Slice L3: plays the Runner for a clean (read-only) link login check of a revision on a Relational connection, bound to the revision's pair and the connection's Active destination (plain SQL as the database owner).</summary>
+    /// <param name="t">The tenant.</param>
+    /// <param name="revisionId">The link revision.</param>
+    private static async Task RecordReadOnlyEvidenceAsync(PersonaTenant t, Guid revisionId)
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        await using var read = connection.CreateCommand();
+        read.CommandText = @"SELECT l.ConnectionId, c.ActiveRevisionId, r.CredentialTargetType, r.CredentialScopeName, rd.ServerName, rd.Port, rd.DatabaseName
+            FROM connectors.ProjectConnectionLinkRevisions r INNER JOIN connectors.ProjectConnectionLinks l ON l.LinkId = r.LinkId INNER JOIN connectors.Connections c ON c.ConnectionId = l.ConnectionId
+            INNER JOIN connectors.RelationalConnectionDetails rd ON rd.RevisionId = c.ActiveRevisionId WHERE r.RevisionId = @R;";
+        read.Parameters.AddWithValue("@R", revisionId);
+        Guid connectionId, active;
+        string hash;
+        await using (var reader = await read.ExecuteReaderAsync())
+        {
+            await reader.ReadAsync();
+            connectionId = reader.GetGuid(0);
+            active = reader.GetGuid(1);
+            hash = AgentPlatform.RelationalEngine.Domain.WriteRightsTarget.Hash(reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetInt32(5), reader.GetString(6));
+        }
+
+        var job = Guid.NewGuid();
+        await ExecAsync(
+            "INSERT INTO connectors.RelationalIntrospectionJobs (JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind, LinkRevisionId) VALUES (@J, @T, @C, @A, @U, N'LinkLoginCheck', @L);",
+            ("@J", job), ("@T", t.TenantId), ("@C", connectionId), ("@A", active), ("@U", t.Users["Approver"]), ("@L", revisionId));
+        await ExecAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N'links-http-test' WHERE JobId = @J;", ("@J", job));
+        await ExecAsync(
+            "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', ElapsedMs = 5, TestedTargetSha256 = @H WHERE JobId = @J;",
+            ("@H", hash), ("@J", job));
     }
 
     private static async Task<Seed> SeedAsync()
@@ -217,6 +259,8 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"{Links}/revisions/{revision}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"{Links}/revisions/{revision}/approve", new { comment = "x" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"{Links}/revisions/{revision}/reject", new { comment = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"{Links}/revisions/{revision}/login-checks", null)).StatusCode); // slice L3
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"{Links}/revisions/{revision}/login-checks/{Guid.NewGuid()}")).StatusCode);
         Assert.Equal("Pending", await TextAsync("SELECT Status FROM connectors.ProjectConnectionLinkRevisions WHERE RevisionId = @R;", ("@R", revision)));
     }
 
@@ -257,7 +301,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         Assert.False(entry.GetProperty("isOwnRequest").GetBoolean());
         var view = await JsonOf(await approver.GetAsync($"{Links}/revisions/{revision}"));
         Assert.Equal(
-            new[] { "alsoReaches", "canApprove", "cannotApproveReason", "changeKind", "connection", "dataScope", "destination", "linkId", "login", "loginOrigin", "previousDataScope", "previousLogin", "project", "requestedAt", "requestedBy", "revisionId", "status" },
+            new[] { "alsoReaches", "approvalBlocked", "approvalBlockedCode", "approvalBlockedMessage", "canApprove", "cannotApproveReason", "changeKind", "connection", "dataScope", "destination", "linkId", "login", "loginCheck", "loginOrigin", "previousDataScope", "previousLogin", "project", "requestedAt", "requestedBy", "revisionId", "status" },
             view.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(("Create", "Pending", true, "This connection's own login"), (view.GetProperty("changeKind").GetString(), view.GetProperty("status").GetString(), view.GetProperty("canApprove").GetBoolean(), view.GetProperty("loginOrigin").GetString()));
         Assert.Equal("WebApiGateway Test User", view.GetProperty("requestedBy").GetProperty("displayName").GetString());
@@ -691,6 +735,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var loginAsset = (await JsonOf(await owner.PostAsJsonAsync(Logins, Add(s.Project, await ErpConnectionAsync(s.Tenant))))).GetProperty("assetId").GetGuid();
         var (sqlConnection, sqlName, _) = await NewConnectionAsync(s.Tenant, "Relational", "SqlServer", "Relational");
         var made = await JsonOf(await owner.PostAsJsonAsync(Links, new { connectionId = sqlConnection, projectId = s.Project, credentialAssetId = loginAsset, dataScope = "all", operations = Array.Empty<string>() }));
+        await RecordReadOnlyEvidenceAsync(s.Tenant, made.GetProperty("revisionId").GetGuid());
         (await approver.PostAsJsonAsync($"{Links}/revisions/{made.GetProperty("revisionId").GetGuid()}/approve", new { })).EnsureSuccessStatusCode();
 
         using var response = await owner.GetAsync($"{Logins}/{loginAsset}/usage");
@@ -810,6 +855,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         foreach (var (client, project) in new[] { (owner, s.Project), (admin, hidden) })
         {
             var made = await JsonOf(await client.PostAsJsonAsync(Links, new { connectionId = sharedConnection, projectId = project, credentialAssetId = shared, dataScope = "all", operations = Array.Empty<string>() }));
+            await RecordReadOnlyEvidenceAsync(s.Tenant, made.GetProperty("revisionId").GetGuid());
             (await approver.PostAsJsonAsync($"{Links}/revisions/{made.GetProperty("revisionId").GetGuid()}/approve", new { })).EnsureSuccessStatusCode();
         }
 

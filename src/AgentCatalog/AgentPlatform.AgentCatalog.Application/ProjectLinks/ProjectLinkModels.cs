@@ -6,6 +6,8 @@
 // Ports (implemented by the host or Infrastructure, never by this project): IProjectConnectionLinkStore (SQL), IProjectLinkProjectAccess (IProjectAccessPolicy), IProjectLinkAudit (the
 // audited-endpoint pipeline) and IProjectLinkLoginStore (whether this platform can store a login).
 
+using AgentPlatform.RelationalEngine.Domain;
+
 namespace AgentPlatform.AgentCatalog.Application.ProjectLinks;
 
 /// <summary>The facts about a connection that link rules need (tenant filtered by the store).</summary>
@@ -121,8 +123,25 @@ public sealed record LinkUsage(int Workflows, int Intakes);
 /// <param name="Asset">The Credential asset the revision names (current facts), or null when it no longer exists or is no longer a Credential asset.</param>
 /// <param name="Scope">The tenant scope registry's row for the frozen pair.</param>
 /// <param name="CurrentOperationKeys">The operation keys the connection offers now.</param>
+/// <param name="CurrentOperations">The operations (key, kind) the connection offers now: the read-only rule needs to know which keys are queries.</param>
+/// <param name="LoginVerdict">Slice L3: the verdict of the newest matching link login check for the revision's pair and the connection's ACTIVE destination, read inside the approval transaction.</param>
 public sealed record ApprovalSnapshot(
-    LinkRevisionDetail Detail, LinkConnectionFacts? Connection, LinkAssetFacts? Asset, ScopeRegistrationFacts Scope, IReadOnlyList<string> CurrentOperationKeys);
+    LinkRevisionDetail Detail, LinkConnectionFacts? Connection, LinkAssetFacts? Asset, ScopeRegistrationFacts Scope, IReadOnlyList<string> CurrentOperationKeys,
+    IReadOnlyList<ConnectionOperation>? CurrentOperations = null, LoginRightsVerdict LoginVerdict = LoginRightsVerdict.NoEvidence);
+
+/// <summary>Slice L3: what the evidence lookup found for a link revision's login.</summary>
+/// <param name="Verdict">ReadOnly, CanWrite, Unchecked or NoEvidence (the shared LoginWriteRights.Judge).</param>
+/// <param name="CheckedAt">When the matching check finished (UTC), or null without a matching check.</param>
+/// <param name="JobOpen">True when the connection has a Pending or Running job (only one open job per connection is allowed).</param>
+public sealed record LinkLoginEvidence(LoginRightsVerdict Verdict, DateTime? CheckedAt, bool JobOpen);
+
+/// <summary>Slice L3: what the store reads of a link login check job.</summary>
+/// <param name="JobId">The job.</param>
+/// <param name="Status">Pending, Running, Completed, Failed or Expired.</param>
+/// <param name="OutcomeCode">OK or the stable code; null while open.</param>
+/// <param name="CompletedAt">When it finished, or null.</param>
+/// <param name="Verdict">The job's own verdict: judged against the hash the Runner stored (NoEvidence for a job that did not complete OK or stored no hash).</param>
+public sealed record LinkLoginCheckJobRead(Guid JobId, string Status, string? OutcomeCode, DateTime? CompletedAt, LoginRightsVerdict Verdict);
 
 /// <summary>The data to insert for a new link and its first revision.</summary>
 /// <param name="TenantId">The tenant (validated principal).</param>
@@ -226,6 +245,20 @@ public interface IProjectConnectionLinkStore
 
     /// <summary>Removes a live link (sets RemovedBy and RemovedAt) and withdraws its Pending revision in the same transaction. Idempotent for a removed link: returns false.</summary>
     Task<bool> RemoveAsync(Guid tenantId, Guid linkId, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Slice L3: reads the evidence for a link revision's login: the newest Completed link login check of ANY revision of the link whose stored hash equals the hash of (this pair, the connection's ACTIVE destination), judged by LoginWriteRights.Judge; and whether the connection has an open job. NoEvidence when the connection is not Relational, has no Active destination or the pair is null.</summary>
+    Task<LinkLoginEvidence> ReadLoginEvidenceAsync(Guid tenantId, Guid linkId, Guid connectionId, string? targetType, string? scopeName, CancellationToken cancellationToken);
+
+    /// <summary>Slice L3: ADVISORY check of the link login check limits (per minute: TEST_RATE_LIMITED; per rolling hour: LINK_LOGIN_CHECK_RATE_LIMITED), read once without a lock. The insert repeats them and stays the authority.</summary>
+    /// <returns>The limit code when a limit is already reached, otherwise null.</returns>
+    Task<string?> CheckLoginCheckLimitsAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Slice L3: inserts a LinkLoginCheck job for a link revision on the connection's ACTIVE revision in ONE transaction under the connection lock and the limits.</summary>
+    /// <exception cref="AgentCatalog.Domain.Exceptions.ProjectConnectionLinkException">404 for a foreign or missing revision; 409 CONNECTION_ARCHIVED, NOT_RELATIONAL, CONNECTION_NOT_ACTIVE, NO_DETAILS, LINK_LOGIN_NOT_AVAILABLE or JOB_OPEN; 429 TEST_RATE_LIMITED or LINK_LOGIN_CHECK_RATE_LIMITED.</exception>
+    Task InsertLoginCheckAsync(Guid tenantId, Guid userId, Guid linkRevisionId, Guid jobId, CancellationToken cancellationToken);
+
+    /// <summary>Slice L3: reads a link login check job of the tenant by the link revision it names; null when foreign, missing, of another revision or another kind.</summary>
+    Task<LinkLoginCheckJobRead?> ReadLoginCheckJobAsync(Guid tenantId, Guid linkRevisionId, Guid jobId, CancellationToken cancellationToken);
 }
 
 /// <summary>Project reach of the caller, answered by the host over the ONE IProjectAccessPolicy (a second membership check is never written here).</summary>
@@ -259,9 +292,10 @@ public interface IProjectLinkLoginStore
 /// <param name="DataScope">All or Selected, or null.</param>
 /// <param name="OperationCount">The number of operation keys, or null.</param>
 /// <param name="ChangeKind">The change kind, or null.</param>
+/// <param name="JobId">Slice L3: the link login check job (a login check request only), or null.</param>
 public sealed record ProjectLinkAuditFacts(
     Guid? LinkId = null, Guid? RevisionId = null, Guid? ConnectionId = null, Guid? ProjectId = null, Guid? AssetId = null, string? TargetType = null, string? ScopeName = null,
-    string? DataScope = null, int? OperationCount = null, string? ChangeKind = null);
+    string? DataScope = null, int? OperationCount = null, string? ChangeKind = null, Guid? JobId = null);
 
 /// <summary>Collects the audit facts of the current request and writes the REQUIRED record before a change (the host implements it over the audited-endpoint pipeline).</summary>
 public interface IProjectLinkAudit

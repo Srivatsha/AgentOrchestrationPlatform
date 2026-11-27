@@ -14,11 +14,15 @@
 // Audit: every mutating call writes the REQUIRED Granted record BEFORE the change through IProjectLinkAudit (no row, no change, 503); every refusal is a Denied row written by the audited-endpoint
 // pipeline from the facts described here and the refusal code the controller sets. Rate limit: 20 requests and changes per user per 10 minutes (429 LINK_RATE_LIMITED).
 // Never a username, password, vault path, secret name or key id is read, returned, logged or audited; the pair is a pointer.
+// Slice L3 (owner-requested revision 2026-11-27): a project link's login must meet the same read-only rule as the connection's own login. POST login-checks asks the Runner to read the WRITE RIGHTS of a
+// link revision's frozen pair against the connection's ACTIVE destination (no data is read); the revision view shows the evidence; approving a revision of a Relational connection whose scope can use
+// queries is refused 409 WRITABLE_LOGIN_NOT_ALLOWED unless the newest matching evidence says read-only (LinkLoginRule: the same pure functions in the view, the early check and the approval transaction).
 
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.CredentialHosts.Domain;
+using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace AgentPlatform.AgentCatalog.Application.ProjectLinks;
@@ -296,14 +300,112 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         var names = await _store.ReadDisplayNamesAsync(tenantId, revision.RequestedBy is { } requester ? new[] { requester } : Array.Empty<Guid>(), cancellationToken).ConfigureAwait(false);
         var own = revision.RequestedBy == userId;
         var pending = revision.Status == ProjectLinkRules.StatusPending && link.RemovedAt is null;
+        var evidence = await _store.ReadLoginEvidenceAsync(tenantId, link.LinkId, link.ConnectionId, revision.TargetType, revision.ScopeName, cancellationToken).ConfigureAwait(false);
+        var cannotCheck = CannotCheck(connection, link, revision) ?? (evidence.JobOpen ? LinkLoginRule.JobOpenCode : null);
+        var blocked = pending && NeedsEvidence(connection?.TypeKey, revision, detail.Operations, operations) && LinkLoginRule.Blocks(evidence.Verdict);
+        var loginCheck = new LinkLoginCheckView(
+            LinkLoginRule.VerdictWord(evidence.Verdict), evidence.Verdict == LoginRightsVerdict.NoEvidence ? null : evidence.CheckedAt, evidence.JobOpen, cannotCheck is null, cannotCheck);
         return new LinkRevisionView(
             link.LinkId, revision.RevisionId, revision.Status, revision.ChangeKind, ProjectOf(link), new LinkConnectionView(link.ConnectionId, link.ConnectionName, link.ConnectionTypeKey), connection?.Destination,
             Login(revision, link, hide: false), origin, previous is null ? null : Login(previous, link, hide: false),
             DataScopeView(revision.DataScope, detail.Operations, operations), previous is null ? null : DataScopeView(previous.DataScope, previousKeys, operations),
             alsoReaches.Select(a => new LinkAlsoReachesView(a.ConnectionName, a.ProjectName, a.Via)).ToList(),
             new LinkPersonView(revision.RequestedBy is { } id && names.TryGetValue(id, out var display) ? display : UnknownUser), revision.RequestedAt,
-            pending && !own, !pending ? "This request was already decided." : own ? "You cannot approve your own request." : null);
+            pending && !own, !pending ? "This request was already decided." : own ? "You cannot approve your own request." : null,
+            loginCheck, blocked, blocked ? LinkLoginRule.RefusalCode : null, blocked ? LinkLoginRule.RefusalMessage : null);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require connectors.publish; describe the revision's facts for the audit (a foreign or missing revision is the one 404, with the same Denied row as any refusal).
+    /// 2. Refuse with a fixed 409 code: the connection is archived, not Relational, not Active, or the revision cannot be checked (not Pending or Approved, link removed, no pair, or the connection has no login of its own).
+    /// 3. ADVISORY limits (per minute, then 20 per user and 100 per tenant per rolling hour): an over-limit request writes only the Denied record and is a 429.
+    /// 4. Write the REQUIRED Granted record naming the revision, the link, the connection and the pre-generated job id BEFORE the row exists (a failed write throws: 503, no job).
+    /// 5. Insert the job on the connection's ACTIVE revision under the connection lock; the insert repeats every refusal and the limits (the authority). A refusal there is a Denied record via the pipeline.
+    /// </remarks>
+    public async Task<LinkLoginCheckAccepted> RequestLoginCheckAsync(Guid revisionId, CancellationToken cancellationToken)
+    {
+        var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
+        _audit.Describe(new ProjectLinkAuditFacts(RevisionId: revisionId));
+        var detail = await _store.FindRevisionAsync(tenantId, revisionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
+        DescribeRevision(detail);
+        var connection = await _store.FindConnectionAsync(tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
+        if (CannotCheck(connection, detail.Link, detail.Revision) is { } code)
+        {
+            throw Refusal(code, 409);
+        }
+
+        if (await _store.CheckLoginCheckLimitsAsync(tenantId, userId, cancellationToken).ConfigureAwait(false) is { } limit)
+        {
+            throw Refusal(limit, 429);
+        }
+
+        var jobId = Guid.NewGuid();
+        _audit.Describe(new ProjectLinkAuditFacts(JobId: jobId));
+        await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
+        await _store.InsertLoginCheckAsync(tenantId, userId, revisionId, jobId, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Link login check requested: job {JobId}, link {LinkId}, revision {RevisionId}, connection {ConnectionId}, tenant {TenantId}, user {UserId}.", jobId, detail.Link.LinkId, revisionId, detail.Link.ConnectionId, tenantId, userId);
+        return new LinkLoginCheckAccepted(jobId);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Require connectors.publish.
+    /// 2. Read the LinkLoginCheck job by tenant, link revision and job id; foreign, missing, another revision's and another kind are the one 404.
+    /// 3. Answer status, outcome code, the fixed message of a failure code (null for OK and while open), when it finished and the job's own verdict (none unless it completed OK for a target).
+    /// </remarks>
+    public async Task<LinkLoginCheckStatusView> GetLoginCheckAsync(Guid revisionId, Guid jobId, CancellationToken cancellationToken)
+    {
+        var (tenantId, _) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
+        var job = await _store.ReadLoginCheckJobAsync(tenantId, revisionId, jobId, cancellationToken).ConfigureAwait(false) ?? throw ProjectConnectionLinkException.TargetNotFound();
+        var finished = job.Status is "Completed" or "Failed";
+        var message = finished && job.OutcomeCode is { } outcome && outcome != "OK" ? RelationalErrorCodes.MessageFor(outcome) : null;
+        return new LinkLoginCheckStatusView(job.Status, finished ? job.OutcomeCode : null, message, job.CompletedAt, job.Verdict == LoginRightsVerdict.NoEvidence ? "none" : LinkLoginRule.VerdictWord(job.Verdict));
+    }
+
+    /// <summary>The fixed refusal of this slice's codes.</summary>
+    /// <param name="code">The code.</param>
+    /// <param name="status">409 or 429.</param>
+    /// <returns>The refusal with its fixed text.</returns>
+    private static ProjectConnectionLinkException Refusal(string code, int status) => new(code, status, LinkLoginRule.MessageFor(code));
+
+    /// <summary>Why a login check cannot be requested for a revision now, or null when it can (the open-job case is added by the caller).</summary>
+    /// <param name="connection">The connection's facts, or null when missing.</param>
+    /// <param name="link">The link.</param>
+    /// <param name="revision">The link revision.</param>
+    /// <returns>CONNECTION_ARCHIVED, NOT_RELATIONAL, CONNECTION_NOT_ACTIVE, LINK_LOGIN_NOT_AVAILABLE or null.</returns>
+    /// <remarks>Steps: no connection, or an archived one; not Relational; no Active revision; then the link must be live, the revision Pending or Approved with a login pair, and the connection must have a login of its own (the Broker needs its pair to authorise the check).</remarks>
+    private static string? CannotCheck(LinkConnectionFacts? connection, LinkRecord link, LinkRevisionRecord revision)
+    {
+        if (connection is null || connection.IsArchived)
+        {
+            return connection is null ? LinkLoginRule.NotAvailableCode : "CONNECTION_ARCHIVED";
+        }
+
+        if (!LinkLoginRule.IsRelational(connection.TypeKey))
+        {
+            return "NOT_RELATIONAL";
+        }
+
+        if (!connection.HasActiveRevision)
+        {
+            return "CONNECTION_NOT_ACTIVE";
+        }
+
+        var open = revision.Status is ProjectLinkRules.StatusPending or ProjectLinkRules.StatusApproved;
+        return link.RemovedAt is not null || !open || revision.ScopeName is null || connection.PairScopeName is null ? LinkLoginRule.NotAvailableCode : null;
+    }
+
+    /// <summary>Whether approving a revision needs read-only evidence (the pure rule over the revision's pair, scope and keys).</summary>
+    /// <param name="typeKey">The connection's type key.</param>
+    /// <param name="revision">The revision.</param>
+    /// <param name="selectedKeys">The revision's operation keys.</param>
+    /// <param name="operations">The connection's operations.</param>
+    /// <returns>True when evidence is needed.</returns>
+    private static bool NeedsEvidence(string? typeKey, LinkRevisionRecord revision, IReadOnlyList<string> selectedKeys, IReadOnlyList<ConnectionOperation> operations) =>
+        LinkLoginRule.RequiresReadOnlyEvidence(typeKey, revision.ScopeName is not null, revision.DataScope, selectedKeys, operations);
 
     /// <inheritdoc/>
     /// <remarks>Steps: require connectors.publish; the tenant's Pending revisions of live links, newest first, with display names and whether each is the caller's own request.</remarks>
@@ -323,12 +425,19 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     /// Steps:
     /// 1. Require connectors.publish; validate the comment (400 COMMENT_INVALID). The revision must exist (404) and be Pending (409 ALREADY_DECIDED).
     /// 2. The requester is refused (403 MAKER_CHECKER).
-    /// 3. Describe the facts, write the REQUIRED Granted record, then approve in one transaction whose re-check (SE-P10) maps any difference to 409 LINK_CHANGED.
+    /// 3. Slice L3: a Relational connection whose scope can use queries needs read-only evidence for the revision's login: otherwise 409 WRITABLE_LOGIN_NOT_ALLOWED (a Denied record, no Granted one).
+    /// 4. Describe the facts, write the REQUIRED Granted record, then approve in one transaction whose re-check (SE-P10) maps any difference to 409 LINK_CHANGED and repeats rule 3 under the locks.
     /// </remarks>
     public async Task ApproveAsync(Guid revisionId, string? comment, CancellationToken cancellationToken)
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false);
         var detail = await DecidableAsync(tenantId, userId, revisionId, comment, cancellationToken).ConfigureAwait(false);
+        if (await LoginBlocksAsync(tenantId, detail, cancellationToken).ConfigureAwait(false))
+        {
+            // Early and advisory (no Granted record for a refusal known up front); the approval transaction repeats it under the locks and stays the authority.
+            throw new ProjectConnectionLinkException(LinkLoginRule.RefusalCode, 409, LinkLoginRule.RefusalMessage);
+        }
+
         await _audit.RequireAsync(cancellationToken).ConfigureAwait(false);
         await _store.ApproveAsync(tenantId, revisionId, userId, comment, detail.Link.ApprovedRevisionId, Recheck, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Project link revision approved: link {LinkId}, revision {RevisionId}, tenant {TenantId}, decider {UserId}.", detail.Link.LinkId, revisionId, tenantId, userId);
@@ -399,6 +508,30 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
         }
     }
 
+    /// <summary>The early (advisory) form of the read-only rule: reads the connection, its operations and the evidence as the view does.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="detail">The revision with its link.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when approving would be refused as WRITABLE_LOGIN_NOT_ALLOWED.</returns>
+    /// <remarks>Steps: read the connection (a missing one is left to the approval's own re-check); ask the pure rule whether evidence is needed (no evidence read when it is not); read the evidence and ask whether its verdict blocks.</remarks>
+    private async Task<bool> LoginBlocksAsync(Guid tenantId, LinkRevisionDetail detail, CancellationToken cancellationToken)
+    {
+        var connection = await _store.FindConnectionAsync(tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false);
+        if (connection is null || !LinkLoginRule.IsRelational(connection.TypeKey) || detail.Revision.ScopeName is null)
+        {
+            return false;
+        }
+
+        var operations = await _store.ListOperationsAsync(tenantId, detail.Link.ConnectionId, cancellationToken).ConfigureAwait(false);
+        if (!NeedsEvidence(connection.TypeKey, detail.Revision, detail.Operations, operations))
+        {
+            return false;
+        }
+
+        var evidence = await _store.ReadLoginEvidenceAsync(tenantId, detail.Link.LinkId, detail.Link.ConnectionId, detail.Revision.TargetType, detail.Revision.ScopeName, cancellationToken).ConfigureAwait(false);
+        return LinkLoginRule.Blocks(evidence.Verdict);
+    }
+
     /// <summary>The checks both decisions share: comment shape, the revision exists and is Pending, and the decider is not the requester. Describes the audit facts on the way.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="userId">The decider.</param>
@@ -442,7 +575,8 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     /// <remarks>
     /// Steps: the link is live; the connection exists, is Active and not archived; the login (when any) still exists as a Credential asset with exactly the frozen pair and still of the shared
     /// scope or the link's own project, still accepted by the kind rule and still passing SE-P01 provenance; a connection with a login pair still has one on the revision and a connection with
-    /// none still has none; every Selected operation key is still an operation of the connection.
+    /// none still has none; every Selected operation key is still an operation of the connection; and (slice L3) a Relational connection whose scope can use queries has ReadOnly evidence for the
+    /// revision's login, read inside the same transaction, or the reason is <see cref="LinkLoginRule.RecheckReason"/>.
     /// </remarks>
     private static string? Recheck(ApprovalSnapshot snapshot)
     {
@@ -501,6 +635,13 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             {
                 return "operation no longer offered";
             }
+        }
+
+        // Slice L3, last on purpose: every other difference is LINK_CHANGED; this one is its own refusal (the store maps the reason to WRITABLE_LOGIN_NOT_ALLOWED).
+        if (LinkLoginRule.RequiresReadOnlyEvidence(connection.TypeKey, revision.ScopeName is not null, revision.DataScope, snapshot.Detail.Operations, snapshot.CurrentOperations ?? Array.Empty<ConnectionOperation>())
+            && LinkLoginRule.Blocks(snapshot.LoginVerdict))
+        {
+            return LinkLoginRule.RecheckReason;
         }
 
         return null;

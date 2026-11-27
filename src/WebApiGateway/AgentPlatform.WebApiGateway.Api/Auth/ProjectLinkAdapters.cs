@@ -88,6 +88,7 @@ public sealed class ProjectLinkAuditAdapter : IProjectLinkAudit
         Put("dataScope", facts.DataScope);
         Put("operationCount", facts.OperationCount);
         Put("changeKind", facts.ChangeKind);
+        Put("jobId", facts.JobId);
     }
 
     /// <inheritdoc/>

@@ -180,10 +180,34 @@ public sealed record LinkPersonView(string DisplayName);
 /// <param name="RequestedAt">When.</param>
 /// <param name="CanApprove">The caller may approve it now.</param>
 /// <param name="CannotApproveReason">A plain reason when not, else null.</param>
+/// <param name="LoginCheck">Slice L3: the evidence of the revision's login (always present; a connection that is not Relational reports notChecked and cannotCheckCode NOT_RELATIONAL).</param>
+/// <param name="ApprovalBlocked">Slice L3: true while approving would be refused because the login can change data or was never checked (only for a Pending revision of a Relational connection whose scope can use queries).</param>
+/// <param name="ApprovalBlockedCode">WRITABLE_LOGIN_NOT_ALLOWED while blocked, else null.</param>
+/// <param name="ApprovalBlockedMessage">The fixed sentence while blocked, else null.</param>
 public sealed record LinkRevisionView(
     Guid LinkId, Guid RevisionId, string Status, string ChangeKind, LinkProjectView? Project, LinkConnectionView Connection, string? Destination, LinkLoginView? Login, string? LoginOrigin,
     LinkLoginView? PreviousLogin, LinkDataScopeView DataScope, LinkDataScopeView? PreviousDataScope, IReadOnlyList<LinkAlsoReachesView> AlsoReaches, LinkPersonView RequestedBy,
-    DateTime RequestedAt, bool CanApprove, string? CannotApproveReason);
+    DateTime RequestedAt, bool CanApprove, string? CannotApproveReason, LinkLoginCheckView? LoginCheck = null, bool ApprovalBlocked = false, string? ApprovalBlockedCode = null, string? ApprovalBlockedMessage = null);
+
+/// <summary>Slice L3: the evidence block of the link revision view.</summary>
+/// <param name="Verdict">readOnly, canWrite, unchecked or notChecked.</param>
+/// <param name="CheckedAt">When the matching check finished (UTC), or null.</param>
+/// <param name="JobOpen">True when a test or check of the connection is running.</param>
+/// <param name="CanCheck">True when a check can be requested now.</param>
+/// <param name="CannotCheckCode">The fixed code when not (NOT_RELATIONAL, CONNECTION_ARCHIVED, CONNECTION_NOT_ACTIVE, LINK_LOGIN_NOT_AVAILABLE, JOB_OPEN), else null.</param>
+public sealed record LinkLoginCheckView(string Verdict, DateTime? CheckedAt, bool JobOpen, bool CanCheck, string? CannotCheckCode);
+
+/// <summary>Slice L3: the answer of POST login-checks: <c>{ jobId }</c>.</summary>
+/// <param name="JobId">The Pending job.</param>
+public sealed record LinkLoginCheckAccepted(Guid JobId);
+
+/// <summary>Slice L3: the answer of GET login-checks/{jobId}: <c>{ status, outcomeCode, message, checkedAt, verdict }</c>.</summary>
+/// <param name="Status">Pending, Running, Completed, Failed or Expired.</param>
+/// <param name="OutcomeCode">OK or the stable code; null while open.</param>
+/// <param name="Message">Fixed text for a failure code; null for OK and while open.</param>
+/// <param name="CheckedAt">When the job finished (UTC), or null.</param>
+/// <param name="Verdict">readOnly, canWrite, unchecked or none (the job did not complete OK for a target).</param>
+public sealed record LinkLoginCheckStatusView(string Status, string? OutcomeCode, string? Message, DateTime? CheckedAt, string Verdict);
 
 /// <summary>One entry of the approvals queue.</summary>
 /// <param name="LinkId">The link.</param>
@@ -244,6 +268,12 @@ public interface IProjectConnectionLinkService
 
     /// <summary>The tenant's Pending revisions (connectors.publish).</summary>
     Task<IReadOnlyList<LinkPendingView>> ListPendingAsync(CancellationToken cancellationToken);
+
+    /// <summary>Slice L3: requests a write-rights check of a link revision's own login (connectors.publish); the Runner connects with that login and reads rights only.</summary>
+    Task<LinkLoginCheckAccepted> RequestLoginCheckAsync(Guid revisionId, CancellationToken cancellationToken);
+
+    /// <summary>Slice L3: reads a login check job of a link revision (connectors.publish); any miss is the one 404.</summary>
+    Task<LinkLoginCheckStatusView> GetLoginCheckAsync(Guid revisionId, Guid jobId, CancellationToken cancellationToken);
 
     /// <summary>Approves a revision (connectors.publish, never the requester).</summary>
     Task ApproveAsync(Guid revisionId, string? comment, CancellationToken cancellationToken);

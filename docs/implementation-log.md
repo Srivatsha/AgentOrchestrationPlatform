@@ -9,6 +9,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-27: Project connections part B, owner-requested revision: project link logins meet the read-only rule (not yet merged: branch `feat/project-connections-b`; migration `0074`)
+- **Owner request.** A project link's login must be read-only, like the connection's own login (this answers the owner question left open in revision cycle 2).
+- **Slice L1 (migration 0074).** Job kind `LinkLoginCheck` on the relational job table with a tenant-matched `LinkRevisionId`, insert guards (link of the same connection, a revision with a pair), one open job per connection, evidence index.
+- **Slice L2.** Broker purpose `LinkLoginCheck` (explicit authorization of the Active revision, the link, the link revision and the pair), a Runner job that reads write rights only and audits `relational.link-login.checked`, and a run-time gate in the Runner (`WRITABLE_LOGIN_NOT_ALLOWED` for can-write evidence; no evidence still runs).
+- **Slice L3 (this entry).** `POST/GET /api/v1/connection-links/revisions/{revisionId}/login-checks` (connectors.publish), audit `connectors.link-login.check-requested` (REQUIRED before the job), limits (per minute; 20 per user and 100 per tenant per hour), the revision view gains `loginCheck` and `approvalBlocked*`, and approving a link revision of a Relational connection whose scope can use queries is refused 409 `WRITABLE_LOGIN_NOT_ALLOWED` unless the evidence bound to (link pair + Active destination) is read-only. The same pure rule (`LinkLoginRule`, `LoginWriteRights.Judge`) serves the view, the early check and the approval transaction. Existing tests that approve links on SQL Server connections now record read-only evidence first.
+- **Follow-ups.** Console slice (Check button, verdict, blocked banner); help page; the Runner's real-engine live check of a link login was proven in slice L2.
+
 ## 2026-11-27: Project connections part B, revision cycle 2 (not yet merged: branch `feat/project-connections-b`; no migration)
 - **Blocking finding fixed (A-B-A).** A wizard save that changes the credential pair of an existing relational Draft while a relational job is open is refused 409 `JOB_OPEN` under the connection lock (`SqlConnectionWizardStore`); an unchanged pair still saves. The Console already words `JOB_OPEN` on a wizard save.
 - **Case consistency.** The write-rights evidence compares the credential pair ordinally, like the target hash.
