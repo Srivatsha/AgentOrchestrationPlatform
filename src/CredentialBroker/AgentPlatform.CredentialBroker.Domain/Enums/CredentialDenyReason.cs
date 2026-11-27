@@ -91,4 +91,7 @@ public enum CredentialDenyReason
     /// generic issuance failure (503).
     /// </summary>
     LoginNotInVault,
+
+    /// <summary>build-project-connections-b L2: the tenant reached its per-hour cap of LinkLoginCheck leases (own cap, separate from the probe cap, the run quota, the intake cap and the query test cap).</summary>
+    LinkLoginCheckCapExceeded,
 }

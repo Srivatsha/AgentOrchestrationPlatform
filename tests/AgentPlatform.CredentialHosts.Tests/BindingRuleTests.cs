@@ -172,6 +172,19 @@ public sealed class BindingRuleTests
         Assert.True(CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.QueryTest), Binding("Active", approved, true, approved)).MayDeliver);
     }
 
+    /// <summary>build-project-connections-b L2: LinkLoginCheck is NOT a probe purpose either. The binding rule only ever delivers it for an ACTIVE revision's own destination (a Draft is refused, a different destination is a mismatch), so the rule neither wrongly refuses nor widens: the link-revision authorization is the Broker's own explicit check.</summary>
+    [Fact]
+    public void LinkLoginCheck_IsNotAProbePurpose_DeliversOnlyForTheActiveRevisionsOwnDestination()
+    {
+        var approved = Host("erp.example.com", 1433);
+        var other = Host("other.example.com", 1433);
+
+        Assert.False(CredentialHostRules.IsProbePurpose(CredentialHostPurpose.LinkLoginCheck));
+        Assert.True(CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.LinkLoginCheck), Binding("Active", approved, true)).MayDeliver);
+        Assert.Equal(CredentialHostRefusal.NotSubmitted, CredentialHostRules.Decide(ProbeQuery(approved, CredentialHostPurpose.LinkLoginCheck), Binding("Draft", approved, false, approved)).Refusal);
+        Assert.Equal(CredentialHostRefusal.DestinationMismatch, CredentialHostRules.Decide(ProbeQuery(other, CredentialHostPurpose.LinkLoginCheck), Binding("Active", approved, true)).Refusal);
+    }
+
     /// <summary>The archived-connection binding (SE-D01) is unchanged: whatever the reader reports as Approved (archived Active revisions included) is what Option 2 matches, through the policy.</summary>
     [Fact]
     public async Task Policy_Option2_UsesReaderApprovedSet()

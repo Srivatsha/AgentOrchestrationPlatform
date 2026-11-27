@@ -34,6 +34,9 @@ public static class RelationalAuditActions
     /// <summary>SE-B09: a query test job finished (any outcome). REQUIRED and written BEFORE the result is stored.</summary>
     public const string QueryTested = "relational.query.tested";
 
+    /// <summary>build-project-connections-b L2: a link login check job finished (any outcome). REQUIRED and written BEFORE the job is completed (so no evidence hash is stored without a record).</summary>
+    public const string LinkLoginChecked = "relational.link-login.checked";
+
     /// <summary>Gets whether a failure code is a target refusal that belongs under <see cref="TargetRefused"/> in the audit trail (S1, W32).</summary>
     /// <param name="code">A code from RelationalErrorCodes.</param>
     /// <returns>True for TARGET_IS_PLATFORM, PLATFORM_IDENTITY_UNAVAILABLE, PLATFORM_IDENTITY_CHECK_FAILED and LOGIN_HOST_MISMATCH.</returns>
@@ -66,11 +69,13 @@ public static class RelationalAuditActions
 /// <param name="JobId">SE-B09: the relational job (a query test), or null. An id, never a value.</param>
 /// <param name="QueryTextSha256">SE-B09: the SHA-256 digest of a tested query's text (the forensic pointer to the retained payload), or null. A <see cref="QueryTextDigest"/> can only hold 64 lower-case hex characters, so it can never carry the text or a value.</param>
 /// <param name="ColumnCount">SE-B09: columns a query test returned, or null.</param>
-/// <param name="LoginCanWrite">SE-B09/SE-B11: whether the write-right probe of a query test reported write rights; null when not probed.</param>
+/// <param name="LoginCanWrite">SE-B09/SE-B11: whether the write-right probe of a query test or link login check reported write rights; null when not probed.</param>
+/// <param name="LinkId">build-project-connections-b L2: the project link whose login a link login check examined, or null. An id, never a value.</param>
+/// <param name="LinkRevisionId">build-project-connections-b L2: the link revision whose frozen login was examined, or null. An id, never a value.</param>
 public sealed record RelationalUsageRecord(
     string Action, Guid TenantId, Guid? ProjectId, Guid? RunId, string? NodeKey, int? ActivityAttempt, Guid? UserId, Guid? DefinitionVersionId, string? OperationKey,
     string? OperationKind, Guid? ToolVersionId, Guid ConnectionId, Guid? RevisionId, int? RowCount, bool Truncated, string? TruncatedBy, long? Bytes, long DurationMs, Guid? ArtifactId, string Outcome,
-    Guid? JobId = null, QueryTextDigest? QueryTextSha256 = null, int? ColumnCount = null, bool? LoginCanWrite = null);
+    Guid? JobId = null, QueryTextDigest? QueryTextSha256 = null, int? ColumnCount = null, bool? LoginCanWrite = null, Guid? LinkId = null, Guid? LinkRevisionId = null);
 
 /// <summary>A SHA-256 digest as 64 lower-case hex characters, and nothing else (SE-B09): the only way to put a query-text reference into a usage record, so the record still cannot carry a value or SQL.</summary>
 public readonly record struct QueryTextDigest

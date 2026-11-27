@@ -93,6 +93,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             DatabaseLoginPurpose.ConnectionTest => "ConnectionTest",
             DatabaseLoginPurpose.Introspection => "Introspection",
             DatabaseLoginPurpose.QueryTest => "QueryTest",
+            DatabaseLoginPurpose.LinkLoginCheck => "LinkLoginCheck",
             _ => "Unknown",
         };
         Guid? runId = (request.Purpose as DatabaseLoginPurpose.RunCall)?.RunId;
@@ -101,6 +102,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             DatabaseLoginPurpose.ConnectionTest t => t.TestId,
             DatabaseLoginPurpose.Introspection i => i.JobId,
             DatabaseLoginPurpose.QueryTest q => q.JobId,
+            DatabaseLoginPurpose.LinkLoginCheck l => l.JobId,
             _ => null,
         };
         var scopeName = request.ScopeName ?? string.Empty;
@@ -134,7 +136,8 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
                 || ownHost is null
                 || !string.Equals(target.TargetType, CredentialHostNormalizer.RelationalTargetType, StringComparison.Ordinal)
                 || string.IsNullOrWhiteSpace(target.ScopeName)
-                || target.RevisionStatus is not ("Draft" or "Active"))
+                || target.RevisionStatus is not ("Draft" or "Active")
+                || (request.Purpose is DatabaseLoginPurpose.LinkLoginCheck && target.RevisionStatus != "Active"))
             {
                 await RecordQuietlyAsync(request, runId, jobId, scopeName, null, purpose, false, "TargetNotAvailable", "Refused", cancellationToken).ConfigureAwait(false);
                 return DatabaseLoginResult.Refused(RelationalErrorCodes.LoginRefused);
@@ -155,6 +158,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             {
                 DatabaseLoginPurpose.Introspection => CredentialHostPurpose.Introspection,
                 DatabaseLoginPurpose.QueryTest => CredentialHostPurpose.QueryTest,
+                DatabaseLoginPurpose.LinkLoginCheck => CredentialHostPurpose.LinkLoginCheck,
                 _ => CredentialHostPurpose.ConnectionTest,
             };
         }
@@ -202,6 +206,13 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
                 fields = lease.Secret?.Reveal();
                 approvedServer = lease.ApprovedServer;
                 approvedPort = lease.ApprovedPort;
+                if (request.Purpose is DatabaseLoginPurpose.LinkLoginCheck)
+                {
+                    // build-project-connections-b L2: the Broker issued the LINK revision's pair for the Active destination; the delivery audit records the issued scope name and the link ids.
+                    issuedScopeName = lease.ScopeName;
+                    linkId = lease.LinkId;
+                    linkRevisionId = lease.LinkRevisionId;
+                }
             }
             else
             {

@@ -72,6 +72,19 @@ public sealed class CredentialBrokerPolicyOptions
     /// <returns>The cap the Broker enforces.</returns>
     public int EffectiveQueryTestCap() => Math.Clamp(QueryTestMaxPerTenantPerHour, 0, QueryTestHardCapPerTenantPerHour);
 
+    /// <summary>The platform ceiling of LinkLoginCheck leases per tenant per trailing hour (build-project-connections-b L2). Configuration can only lower it.</summary>
+    public const int LinkLoginCheckHardCapPerTenantPerHour = 100;
+
+    /// <summary>
+    /// build-project-connections-b L2: the most LinkLoginCheck leases (a write-rights check of a project link's own login) one tenant may be issued in any trailing hour. Defaults to 100 and configuration can
+    /// only lower it (clamped to 0..<see cref="LinkLoginCheckHardCapPerTenantPerHour"/>). Counted separately from the probe cap, the run quota, the intake cap and the query test cap.
+    /// </summary>
+    public int LinkLoginCheckMaxPerTenantPerHour { get; set; } = LinkLoginCheckHardCapPerTenantPerHour;
+
+    /// <summary>The effective link login check cap: the configured value clamped to 0..<see cref="LinkLoginCheckHardCapPerTenantPerHour"/>.</summary>
+    /// <returns>The cap the Broker enforces.</returns>
+    public int EffectiveLinkLoginCheckCap() => Math.Clamp(LinkLoginCheckMaxPerTenantPerHour, 0, LinkLoginCheckHardCapPerTenantPerHour);
+
     /// <summary>build-project-connections R3-B3: how often the presence-check worker looks for queued "is this login in the vault?" rows. Defaults to 3 seconds; zero or less disables the worker.</summary>
     public TimeSpan PresencePollInterval { get; set; } = TimeSpan.FromSeconds(3);
 

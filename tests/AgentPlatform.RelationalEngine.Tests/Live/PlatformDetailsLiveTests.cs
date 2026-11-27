@@ -269,8 +269,8 @@ public sealed class PlatformDetailsLiveTests
         }
 
         Assert.Equal(
-            new[] { "JobId", "TenantId", "ConnectionId", "RevisionId", "RequestedBy", "RequestedAt", "Status", "ClaimedAt", "ClaimedBy", "CompletedAt", "OutcomeCode", "ObjectCount", "ColumnCount", "Truncated", "ProposalJson", "JobKind", "WarningCodes", "ElapsedMs", "TestedTargetSha256" },
-            columns); // TestedTargetSha256 (migration 0073) is a 64-character digest of the tested pair and destination: no name, host or login is stored on the job row
+            new[] { "JobId", "TenantId", "ConnectionId", "RevisionId", "RequestedBy", "RequestedAt", "Status", "ClaimedAt", "ClaimedBy", "CompletedAt", "OutcomeCode", "ObjectCount", "ColumnCount", "Truncated", "ProposalJson", "JobKind", "WarningCodes", "ElapsedMs", "TestedTargetSha256", "LinkRevisionId" },
+            columns); // TestedTargetSha256 (migration 0073) is a 64-character digest of the tested pair and destination: no name, host or login is stored on the job row; LinkRevisionId (migration 0074) is the id of the link revision a link login check examines
     }
 
     /// <summary>The categorical columns are foreign keys into ref tables, not CHECK-constrained magic strings: the encrypt mode and job status tables hold their values and a value outside them is refused.</summary>

@@ -19,6 +19,11 @@
 //     audit write is best effort (the denial is returned regardless).
 //   - SE-B01(2), SE-B02, SE-B03(2) (project connections part b): a relational job of kind QueryTest maps to purpose QueryTest (NOT a probe purpose, so the Draft Option 2 never applies) and is accepted only
 //     on an ACTIVE revision; its leases have their own cap (QueryTestMaxPerTenantPerHour, default 100, configuration can only lower it; denial QueryTestCapExceeded) and count neither in the probe cap nor in the run quota.
+//   - build-project-connections-b L2: a relational job of kind LinkLoginCheck maps to purpose LinkLoginCheck (NOT a probe purpose) and is accepted only on the connection's ACTIVE revision (the Active pointer, connection not
+//     archived). The job's link revision is authorized explicitly from rows (same tenant, a link of THIS connection, Pending or Approved, link not removed, a frozen pair of the connection's target type); the host policy is
+//     asked about the connection's own pair and destination, and the credential issued is the LINK REVISION's frozen pair, for the Active revision's own server and port only (the grant audit records linkId, linkRevisionId,
+//     issued and requested pair). Anything else is the single ProbeNotAvailable denial. Own cap LinkLoginCheckMaxPerTenantPerHour (default 100, configuration can only lower it; denial LinkLoginCheckCapExceeded), counted
+//     in neither the probe cap, the run quota nor the query test cap.
 //   - Bounded: the TTL is fixed at ProbeMaxTtl (never above MaxTtl, no caller input); one unrevoked lease per test and per job (filtered unique indexes back the checks); a per-tenant hourly probe cap;
 //     and probe leases count towards the tenant's hourly lease quota together with run grants. EI-R06: an email intake CYCLE lease has its own per-tenant hourly cap
 //     (IntakeCycleMaxPerTenantPerHour) and is counted neither in the probe cap nor in the quota, so polling intakes and wizard tests cannot starve each other.
@@ -136,7 +141,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
         // SE-B02: a query test lease says so in its probe audit rows (purpose attribute QueryTest); other probe rows are unchanged.
         var isQueryTest = subject.Purpose == CredentialHostPurpose.QueryTest;
-        var auditPurpose = isQueryTest ? nameof(CredentialHostPurpose.QueryTest) : null;
+        var isLinkCheck = subject.Purpose == CredentialHostPurpose.LinkLoginCheck;
+        var auditPurpose = isQueryTest ? nameof(CredentialHostPurpose.QueryTest) : isLinkCheck ? nameof(CredentialHostPurpose.LinkLoginCheck) : null;
 
         // 1b. Host binding (W8, W31): the destination is the row's own revision (never the request).
         var decision = subject.Host is null
@@ -181,6 +187,15 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
                 throw await DenyAsync(request, started, CredentialDenyReason.QueryTestCapExceeded, purpose: auditPurpose).ConfigureAwait(false);
             }
         }
+        else if (isLinkCheck)
+        {
+            // build-project-connections-b L2: a link login check lease has its OWN cap (LinkLoginCheckMaxPerTenantPerHour, never above 100) and counts neither in the probe cap, the run quota nor the query test cap.
+            var linkCheckCount = await _leaseStore.CountLinkLoginCheckLeasesAsync(tenant, windowStart).ConfigureAwait(false);
+            if (linkCheckCount >= _options.EffectiveLinkLoginCheckCap())
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.LinkLoginCheckCapExceeded, purpose: auditPurpose).ConfigureAwait(false);
+            }
+        }
         else
         {
             var probeCount = await _leaseStore.CountProbeLeasesAsync(tenant, windowStart).ConfigureAwait(false);
@@ -197,7 +212,8 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
         }
 
         // 2b. Project link (D4), for an intake cycle only and after every existing check: the intake's project and connection choose whose login is issued.
-        ProjectLinkIssue? link = null;
+        // A LinkLoginCheck job already carries its link decision (made in ResolveRelationalJobAsync from rows): the link revision's frozen pair is issued, bound to the Active destination.
+        ProjectLinkIssue? link = subject.LinkCheck;
         if (subject.IntakeCycleId is not null)
         {
             var linkDecision = _links is null || subject.ConnectionId is not { } cycleConnectionId
@@ -252,7 +268,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
 
             lease = obtained;
         }
-        catch (LoginNotInVaultException) when (subject.IntakeCycleId is not null)
+        catch (LoginNotInVaultException) when (subject.IntakeCycleId is not null || isLinkCheck)
         {
             // R3-B5, SE-R05: an intake CYCLE lease follows its project link like a run lease; after every check above passed, the backend's own not-found answer is the LoginNotInVault denial (audited before the 403).
             throw await DenyAsync(request, started, CredentialDenyReason.LoginNotInVault, scope, subject.RevisionState, decision.HostPolicy, link).ConfigureAwait(false);
@@ -329,7 +345,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
     /// <summary>What step 1 resolves for either owner: the scope, the revision state, the destination, the purpose and which id owns the lease.</summary>
     private sealed record ProbeSubject(
         CredentialScope Scope, CredentialRevisionState RevisionState, CredentialHost? Host, CredentialHostPurpose Purpose, Guid? ConnectionTestId, Guid? RelationalJobId,
-        Guid? IntakeCycleId = null, Guid? MailboxJobId = null, Guid? RevisionId = null, Guid? ConnectionId = null, Guid? ProjectId = null)
+        Guid? IntakeCycleId = null, Guid? MailboxJobId = null, Guid? RevisionId = null, Guid? ConnectionId = null, Guid? ProjectId = null, ProjectLinkIssue? LinkCheck = null)
     {
         /// <summary>The owning id (for log lines).</summary>
         public Guid OwnerId => IntakeCycleId ?? MailboxJobId ?? RelationalJobId ?? ConnectionTestId ?? Guid.Empty;
@@ -415,6 +431,7 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             "Test" => CredentialHostPurpose.ConnectionTest,
             "Introspection" => CredentialHostPurpose.Introspection,
             "QueryTest" when string.Equals(job.RevisionStatus, "Active", StringComparison.Ordinal) => CredentialHostPurpose.QueryTest,
+            "LinkLoginCheck" when string.Equals(job.RevisionStatus, "Active", StringComparison.Ordinal) => CredentialHostPurpose.LinkLoginCheck,
             _ => null,
         };
         if (purpose is null)
@@ -422,10 +439,36 @@ public sealed class ProbeCredentialBrokerService : IProbeCredentialBroker
             throw await DenyAsync(request, started, CredentialDenyReason.ProbeNotAvailable).ConfigureAwait(false);
         }
 
+        // build-project-connections-b L2: a LinkLoginCheck job is authorized explicitly from rows. The job's revision must be the connection's ACTIVE pointer (connection not archived); the link revision must
+        // belong to a link of THIS connection in the SAME tenant, be Pending or Approved, have a frozen pair of the connection's target type, and its link must not be removed. The pair issued is the link
+        // revision's, for the Active revision's own server and port only (the host policy below is asked about the connection's own pair and destination). Anything else is the single denial.
+        ProjectLinkIssue? linkCheck = null;
+        if (purpose == CredentialHostPurpose.LinkLoginCheck)
+        {
+            var facts = job.Link;
+            if (facts is null
+                || !facts.RevisionIsActivePointer
+                || facts.ConnectionArchived
+                || facts.LinkRevisionId is not { } linkRevisionId
+                || facts.LinkId is not { } linkId
+                || facts.LinkTenantId != job.TenantId
+                || facts.LinkConnectionId != facts.JobConnectionId
+                || facts.LinkRemoved
+                || !(string.Equals(facts.LinkRevisionStatus, "Pending", StringComparison.Ordinal) || string.Equals(facts.LinkRevisionStatus, "Approved", StringComparison.Ordinal))
+                || !CredentialHostRules.IsValidTargetType(facts.LinkTargetType)
+                || !CredentialHostRules.IsValidScopeName(facts.LinkScopeName)
+                || !string.Equals(facts.LinkTargetType, job.TargetType, StringComparison.Ordinal))
+            {
+                throw await DenyAsync(request, started, CredentialDenyReason.ProbeNotAvailable).ConfigureAwait(false);
+            }
+
+            linkCheck = new ProjectLinkIssue(linkId, linkRevisionId, new CredentialScope(facts.LinkTargetType!, facts.LinkScopeName!));
+        }
+
         var scope = new CredentialScope(job.TargetType!, job.ScopeName);
         var revisionState = string.Equals(job.RevisionStatus, "Active", StringComparison.Ordinal) ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
         var host = CredentialHostNormalizer.FromServer(job.ServerName, job.ServerPort.Value).Value;
-        return new ProbeSubject(scope, revisionState, host, purpose.Value, null, jobId, RevisionId: job.RevisionId);
+        return new ProbeSubject(scope, revisionState, host, purpose.Value, null, jobId, RevisionId: job.RevisionId, LinkCheck: linkCheck);
     }
 
     /// <summary>Resolves an email intake cycle or mailbox job (build-email-intake EI-C05): every fact comes from rows the Broker reads itself.</summary>

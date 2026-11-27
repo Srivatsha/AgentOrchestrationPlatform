@@ -135,7 +135,7 @@ public static class CredentialEndpoints
                 var detail = ex.Reason switch
                 {
                     CredentialDenyReason.ProbeLeaseOutstanding => "A probe credential is already outstanding for this connection test.",
-                    CredentialDenyReason.ProbeCapExceeded or CredentialDenyReason.IntakeCapExceeded or CredentialDenyReason.QueryTestCapExceeded or CredentialDenyReason.QuotaExceeded => "The tenant's credential lease limit was reached.",
+                    CredentialDenyReason.ProbeCapExceeded or CredentialDenyReason.IntakeCapExceeded or CredentialDenyReason.QueryTestCapExceeded or CredentialDenyReason.LinkLoginCheckCapExceeded or CredentialDenyReason.QuotaExceeded => "The tenant's credential lease limit was reached.",
                     // build-connection-wizard W8: a host refusal has the one fixed text (it never names the host, the scope or the list state).
                     CredentialDenyReason.HostNotAllowed => "The probe credential cannot be issued for that connection test.",
                     _ => ProbeNotAvailableDetail,

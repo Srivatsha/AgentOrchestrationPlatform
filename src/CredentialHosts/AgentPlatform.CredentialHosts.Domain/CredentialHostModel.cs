@@ -49,6 +49,9 @@ public enum CredentialHostPurpose
 
     /// <summary>SE-B02: a relational query test (maker-written SELECT text, rows returned). Deliberately NOT a probe purpose: it never unlocks the unsubmitted-Draft Option 2 and is only ever leased for an Active revision.</summary>
     QueryTest = 7,
+
+    /// <summary>build-project-connections-b L2: a write-rights check of a project link revision's own login against the connection's Active destination (no data read). Deliberately NOT a probe purpose (never unlocks the unsubmitted-Draft Option 2) and only ever leased for an Active connection revision; the link-revision authorization is decided by the Broker before the host rule.</summary>
+    LinkLoginCheck = 8,
 }
 
 /// <summary>The outcome class of a decision.</summary>

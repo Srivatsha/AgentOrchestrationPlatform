@@ -23,6 +23,12 @@ public enum ProjectLinkGateResult
 
     /// <summary>The link's login is a pair the connection replaced (SE-P07), or the link has no login on a connection that has one: LINK_LOGIN_INVALID.</summary>
     LoginInvalid,
+
+    /// <summary>
+    /// build-project-connections-b L2 (owner revision 2026-11-27, defence in depth): the connection is a Relational one and the newest completed write-rights check of THIS link's login, for the
+    /// connection's current Active destination, says the login can change data: WRITABLE_LOGIN_NOT_ALLOWED. No evidence, a read-only or unknown result, or evidence for another pair or destination does NOT refuse (carried-over links keep running).
+    /// </summary>
+    WritableLogin,
 }
 
 /// <summary>The decision of the gate, with the facts the refusal message needs.</summary>

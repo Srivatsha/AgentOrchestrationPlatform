@@ -48,8 +48,30 @@ public sealed record ProbeIntakeSnapshot(
 /// <param name="ScopeName">The revision's credential scope name, or null.</param>
 /// <param name="ServerName">The details' server (the destination the host policy decides on), or null when the revision has no details.</param>
 /// <param name="ServerPort">The details' port, or null.</param>
+/// <param name="RevisionId">The job's connection revision.</param>
+/// <param name="Link">build-project-connections-b L2: what the Broker read about the job's link revision (LinkLoginCheck jobs only); null for every other kind.</param>
 public sealed record ProbeRelationalJobSnapshot(
-    Guid JobId, Guid TenantId, string Status, string JobKind, string RevisionStatus, string? TargetType, string? ScopeName, string? ServerName, int? ServerPort, Guid? RevisionId = null);
+    Guid JobId, Guid TenantId, string Status, string JobKind, string RevisionStatus, string? TargetType, string? ScopeName, string? ServerName, int? ServerPort, Guid? RevisionId = null,
+    LinkLoginCheckFacts? Link = null);
+
+/// <summary>
+/// build-project-connections-b L2: the rows behind a LinkLoginCheck job's authorization, read by the Broker itself (never from the request): the job's connection and whether the job's revision is that
+/// connection's Active pointer, and the job's link revision with its link and frozen pair.
+/// </summary>
+/// <param name="JobConnectionId">The job's connection.</param>
+/// <param name="RevisionIsActivePointer">True when the job's revision is the connection's ActiveRevisionId.</param>
+/// <param name="ConnectionArchived">True when the connection is archived.</param>
+/// <param name="LinkRevisionId">The job's link revision, or null when the job has none.</param>
+/// <param name="LinkTenantId">The link revision's tenant (must equal the job's), or null when there is no link revision.</param>
+/// <param name="LinkConnectionId">The connection the link revision's link belongs to (must equal the job's), or null.</param>
+/// <param name="LinkRevisionStatus">The link revision's status (Pending or Approved are eligible), or null.</param>
+/// <param name="LinkRemoved">True when the link is removed.</param>
+/// <param name="LinkTargetType">The link revision's frozen credential target type, or null when it has no pair.</param>
+/// <param name="LinkScopeName">The link revision's frozen credential scope name, or null.</param>
+/// <param name="LinkId">The link the link revision belongs to, or null.</param>
+public sealed record LinkLoginCheckFacts(
+    Guid JobConnectionId, bool RevisionIsActivePointer, bool ConnectionArchived, Guid? LinkRevisionId, Guid? LinkTenantId, Guid? LinkConnectionId,
+    string? LinkRevisionStatus, bool LinkRemoved, string? LinkTargetType, string? LinkScopeName, Guid? LinkId = null);
 
 /// <summary>
 /// What the Broker reads about a connection test from <c>connectors.ConnectionTests</c> joined to its revision: enough to decide whether a probe lease may be

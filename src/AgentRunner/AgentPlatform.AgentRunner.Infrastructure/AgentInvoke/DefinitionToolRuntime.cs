@@ -109,7 +109,10 @@ public sealed partial class DefinitionToolRuntime
     /// <summary>Tells whether a code is one of the project link refusal codes (the three link codes and LOGIN_NOT_IN_VAULT).</summary>
     /// <param name="code">The code.</param>
     /// <returns>True for PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID and LOGIN_NOT_IN_VAULT.</returns>
-    public static bool IsLinkRefusalCode(string? code) => code is ProjectNotLinkedCode or OperationNotAllowedCode or LinkLoginInvalidCode or LoginNotInVaultCode;
+    public static bool IsLinkRefusalCode(string? code) => code is ProjectNotLinkedCode or OperationNotAllowedCode or LinkLoginInvalidCode or LoginNotInVaultCode or WritableLoginNotAllowedCode;
+
+    /// <summary>Code: the newest completed write-rights check of this project's login says it can change data (build-project-connections-b L2); nothing was sent and no lease was requested.</summary>
+    public const string WritableLoginNotAllowedCode = "WRITABLE_LOGIN_NOT_ALLOWED";
 
     private readonly IConnectorDefinitionStore _definitions;
     private readonly IConnectionStore _connections;
@@ -219,6 +222,7 @@ public sealed partial class DefinitionToolRuntime
                 {
                     ProjectLinkGateResult.OperationNotAllowed => OperationNotAllowedCode,
                     ProjectLinkGateResult.LoginInvalid => LinkLoginInvalidCode,
+                    ProjectLinkGateResult.WritableLogin => WritableLoginNotAllowedCode,
                     _ => ProjectNotLinkedCode,
                 };
                 return await RefuseLinkAsync(call, linkPin, code, gate.ConnectionName, gate.ProjectId, cancellationToken).ConfigureAwait(false);
@@ -465,7 +469,7 @@ public sealed partial class DefinitionToolRuntime
     /// <summary>Builds the refusal outcome of a project link refusal, with the plain message, and audits it best effort. Nothing was sent and no lease was requested (or the lease was denied).</summary>
     /// <param name="call">The call.</param>
     /// <param name="pin">The tool's pin (connection and operation).</param>
-    /// <param name="code">PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID or LOGIN_NOT_IN_VAULT.</param>
+    /// <param name="code">PROJECT_NOT_LINKED, OPERATION_NOT_ALLOWED, LINK_LOGIN_INVALID, LOGIN_NOT_IN_VAULT or WRITABLE_LOGIN_NOT_ALLOWED.</param>
     /// <param name="connectionName">The connection's name for the message, or null (then "this connection").</param>
     /// <param name="projectId">The run's project, when known (for the audit).</param>
     /// <param name="cancellationToken">Cancellation.</param>
@@ -488,6 +492,10 @@ public sealed partial class DefinitionToolRuntime
         {
             var operation = await OperationDisplayNameAsync(call.TenantId, pin, cancellationToken).ConfigureAwait(false);
             message = $"This project's link to {name} does not allow {operation}.";
+        }
+        else if (code == WritableLoginNotAllowedCode)
+        {
+            message = AgentPlatform.RelationalEngine.Domain.RelationalErrorCodes.MessageFor(AgentPlatform.RelationalEngine.Domain.RelationalErrorCodes.WritableLoginNotAllowed);
         }
         else if (code == LinkLoginInvalidCode)
         {

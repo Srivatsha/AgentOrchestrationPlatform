@@ -32,8 +32,9 @@ namespace AgentPlatform.RelationalEngine.Application.Discovery;
 /// <param name="RevisionId">The revision to test or introspect.</param>
 /// <param name="JobId">The job (also the test id).</param>
 /// <param name="RequestedBy">The requesting user.</param>
-/// <param name="Kind">Test or Introspection (the job's kind); Introspection when a caller does not say.</param>
-public sealed record RelationalJobTarget(Guid TenantId, Guid ConnectionId, Guid RevisionId, Guid JobId, Guid RequestedBy, string Kind = RelationalJobKinds.Introspection);
+/// <param name="Kind">Test, Introspection, QueryTest or LinkLoginCheck (the job's kind); Introspection when a caller does not say.</param>
+/// <param name="LinkRevisionId">build-project-connections-b L2: the link revision a LinkLoginCheck job examines (read from the job row when claimed); null for every other kind.</param>
+public sealed record RelationalJobTarget(Guid TenantId, Guid ConnectionId, Guid RevisionId, Guid JobId, Guid RequestedBy, string Kind = RelationalJobKinds.Introspection, Guid? LinkRevisionId = null);
 
 /// <summary>The two kinds of Relational job (ref.RelationalJobKindCodes).</summary>
 public static class RelationalJobKinds
@@ -46,6 +47,9 @@ public static class RelationalJobKinds
 
     /// <summary>A test run of one approvedQuery (project connections part b, D4).</summary>
     public const string QueryTest = "QueryTest";
+
+    /// <summary>A write-rights check of a project link revision's own login against the connection's Active destination (project connections part b, owner revision 2026-11-27). Reads no data.</summary>
+    public const string LinkLoginCheck = "LinkLoginCheck";
 }
 
 /// <summary>The result of a connection test (R32).</summary>

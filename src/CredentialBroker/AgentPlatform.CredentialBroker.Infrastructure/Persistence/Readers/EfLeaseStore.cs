@@ -131,11 +131,28 @@ public sealed class EfLeaseStore : ILeaseStore
     {
         var from = windowStart.UtcDateTime;
         var tenant = tenantId.Value;
-        var queryTestJobs = QueryTestJobIds();
+        var ownCapJobs = OwnCapJobIds();
         return await _db.CredentialLeases.AsNoTracking()
-            .CountAsync(r => r.TenantId == tenant && (r.ConnectionTestId != null || (r.RelationalJobId != null && !queryTestJobs.Contains(r.RelationalJobId.Value)) || r.MailboxJobId != null) && r.IssuedAt >= from)
+            .CountAsync(r => r.TenantId == tenant && (r.ConnectionTestId != null || (r.RelationalJobId != null && !ownCapJobs.Contains(r.RelationalJobId.Value)) || r.MailboxJobId != null) && r.IssuedAt >= from)
             .ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: count the tenant's lease rows issued at or after the window start (revoked or not) whose RelationalJobId is a job of kind LinkLoginCheck (build-project-connections-b L2).</remarks>
+    public async Task<int> CountLinkLoginCheckLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
+    {
+        var from = windowStart.UtcDateTime;
+        var tenant = tenantId.Value;
+        var linkCheckJobs = _db.Database.SqlQuery<Guid>($"SELECT JobId AS Value FROM connectors.RelationalIntrospectionJobs WHERE JobKind = N'LinkLoginCheck'");
+        return await _db.CredentialLeases.AsNoTracking()
+            .CountAsync(r => r.TenantId == tenant && r.RelationalJobId != null && linkCheckJobs.Contains(r.RelationalJobId.Value) && r.IssuedAt >= from)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>The ids of the relational jobs whose leases have their own cap (QueryTest and LinkLoginCheck), so the probe cap does not count them.</summary>
+    /// <returns>A composable query over the job ids.</returns>
+    private IQueryable<Guid> OwnCapJobIds() =>
+        _db.Database.SqlQuery<Guid>($"SELECT JobId AS Value FROM connectors.RelationalIntrospectionJobs WHERE JobKind IN (N'QueryTest', N'LinkLoginCheck')");
 
     /// <inheritdoc/>
     /// <remarks>Steps: count the tenant's lease rows issued at or after the window start (revoked or not) whose RelationalJobId is a job of kind QueryTest (SE-B03).</remarks>

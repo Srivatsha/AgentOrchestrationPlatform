@@ -49,7 +49,7 @@ public sealed class RelationalJobWorker
     /// Steps:
     /// 1. Expire jobs older than five minutes (a claim that never finished, or a request no Runner took).
     /// 2. Claim the oldest Pending job (ids and kind only).
-    /// 3. Run it through the SqlServer descriptor: a QueryTest stores its code and result document (a crash is a generic failure with no result); Test stores the code, warnings and elapsed time; Introspection stores the outcome and proposal. A crash inside the engine is a generic failure code.
+    /// 3. Run it through the SqlServer descriptor: a LinkLoginCheck stores its code, write-right warnings, elapsed time and evidence hash with one update; a QueryTest stores its code and result document (a crash is a generic failure with no result); Test stores the code, warnings and elapsed time; Introspection stores the outcome and proposal. A crash inside the engine is a generic failure code.
     /// </remarks>
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken)
     {
@@ -83,6 +83,24 @@ public sealed class RelationalJobWorker
             }
 
             await _store.CompleteQueryTestAsync(job, outcome, DateTime.UtcNow + QueryTestLimits.ResultLifetime, cancellationToken).ConfigureAwait(false);
+        }
+        else if (string.Equals(job.Kind, RelationalJobKinds.LinkLoginCheck, StringComparison.Ordinal))
+        {
+            // build-project-connections-b L2: a write-rights check of a link revision's own login; no data is read. The result carries the evidence hash only when the Runner pinned the target.
+            ConnectionTestResult result;
+            try
+            {
+                result = descriptor is null
+                    ? new ConnectionTestResult(RelationalErrorCodes.EngineNotAvailable, Array.Empty<string>(), 0)
+                    : await descriptor.LinkLoginCheckAsync(job, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError("Relational link login check job {JobId} raised {FailureType}.", job.JobId, ex.GetType().Name);
+                result = new ConnectionTestResult(RelationalErrorCodes.DbQueryFailed, Array.Empty<string>(), 0);
+            }
+
+            await _store.CompleteLinkLoginCheckAsync(job, result, cancellationToken).ConfigureAwait(false);
         }
         else if (string.Equals(job.Kind, RelationalJobKinds.Test, StringComparison.Ordinal))
         {

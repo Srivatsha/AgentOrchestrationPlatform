@@ -81,6 +81,18 @@ public sealed class RelationalRunnerAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Integer("rowCount", loggable: true),
             AuditAttributeSpec.Flag("truncated", loggable: true),
             AuditAttributeSpec.Flag("loginCanWrite", loggable: true)));
+
+        // build-project-connections-b L2: the link login check record: fixed fields only (ids and the loginCanWrite flag); the outcome code is the reason code, the elapsed time the duration.
+        list.Add(AuditEventTypeDefinition.Of(
+            RelationalAuditActions.LinkLoginChecked,
+            RelationalCategory,
+            AuditAttributeSpec.Identifier("connectionId", loggable: true),
+            AuditAttributeSpec.Identifier("revisionId", loggable: true),
+            AuditAttributeSpec.Identifier("linkId", loggable: true),
+            AuditAttributeSpec.Identifier("linkRevisionId", loggable: true),
+            AuditAttributeSpec.Identifier("jobId", loggable: true),
+            AuditAttributeSpec.Identifier("requestedBy", loggable: true),
+            AuditAttributeSpec.Flag("loginCanWrite", loggable: true)));
         return list;
     }
 }
@@ -255,6 +267,18 @@ public sealed class RelationalRunnerAudit : IDatabaseLoginDeliveryAudit, IRelati
             Put(attributes, "queryTextSha256", record.QueryTextSha256?.Hex);
             Put(attributes, "columnCount", record.ColumnCount);
             Put(attributes, "rowCount", record.RowCount);
+            Put(attributes, "loginCanWrite", record.LoginCanWrite);
+        }
+        else if (string.Equals(record.Action, RelationalAuditActions.LinkLoginChecked, StringComparison.Ordinal))
+        {
+            // build-project-connections-b L2: the link login check record has its own fixed attribute set (ids and the loginCanWrite flag only).
+            attributes.Clear();
+            attributes["connectionId"] = record.ConnectionId;
+            Put(attributes, "revisionId", record.RevisionId);
+            Put(attributes, "linkId", record.LinkId);
+            Put(attributes, "linkRevisionId", record.LinkRevisionId);
+            Put(attributes, "jobId", record.JobId);
+            Put(attributes, "requestedBy", record.UserId);
             Put(attributes, "loginCanWrite", record.LoginCanWrite);
         }
 

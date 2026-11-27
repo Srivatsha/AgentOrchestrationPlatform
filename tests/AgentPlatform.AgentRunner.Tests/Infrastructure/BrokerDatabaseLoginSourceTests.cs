@@ -97,7 +97,7 @@ public sealed class BrokerDatabaseLoginSourceTests
             TenantsSeen.Add(ServiceCallScope.TenantId);
             ProbeRequests.Add(relationalJobId);
             Fail();
-            return Task.FromResult(new ProbeCredentialLease(Guid.NewGuid(), relationalJobId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret), ApprovedServer, ApprovedPort));
+            return Task.FromResult(new ProbeCredentialLease(Guid.NewGuid(), relationalJobId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1), Secret is null ? null : new LeasedSecret(Secret), ApprovedServer, ApprovedPort, IssuedScopeName, LinkId, LinkRevisionId));
         }
 
         public Task RevokeProbeAsync(Guid leaseId, CancellationToken ct)
@@ -368,6 +368,49 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal(CredentialHostPurpose.QueryTest, Assert.Single(hosts.Queries).Purpose);
         Assert.Equal("QueryTest", Assert.Single(audit.Records).Purpose);
         Assert.Equal(queryTest.JobId, Assert.Single(audit.Records).RelationalJobId);
+    }
+
+    /// <summary>
+    /// build-project-connections-b L2: a LinkLoginCheck job takes the run-less probe lease of the JOB; the Runner's own host decision is asked with purpose LinkLoginCheck about the CONNECTION's own pair and
+    /// Active destination (never the link's pair); the Broker issues the LINK revision's pair, and the delivery record says LinkLoginCheck with the ISSUED scope name, the link and the link revision.
+    /// </summary>
+    [Fact]
+    public async Task LinkLoginCheck_UsesTheProbeLease_DecidesOnTheConnectionsPair_AndAuditsTheLinkPair()
+    {
+        var (source, broker, hosts, audit, _) = Build();
+        var link = Guid.NewGuid();
+        var linkRevision = Guid.NewGuid();
+        broker.IssuedScopeName = "link-login";
+        broker.LinkId = link;
+        broker.LinkRevisionId = linkRevision;
+        var check = new DatabaseLoginPurpose.LinkLoginCheck(Guid.NewGuid());
+
+        var result = await source.ResolveAsync(Job(check), default);
+        result.Login!.Dispose();
+
+        Assert.True(result.IsOk);
+        Assert.Empty(broker.RunRequests);
+        Assert.Equal(new[] { check.JobId }, broker.ProbeRequests);
+        var query = Assert.Single(hosts.Queries);
+        Assert.Equal((CredentialHostPurpose.LinkLoginCheck, "db-read", CredentialRevisionState.Active), (query.Purpose, query.ScopeName, query.RevisionState));
+        var record = Assert.Single(audit.Records, r => r.Delivered);
+        Assert.Equal(("LinkLoginCheck", "link-login", link, linkRevision, check.JobId), (record.Purpose, record.ScopeName, record.LinkId, record.LinkRevisionId, record.RelationalJobId));
+    }
+
+    /// <summary>A LinkLoginCheck is only ever for the connection's ACTIVE revision: a Draft target is refused by the Runner itself and no lease is requested.</summary>
+    [Fact]
+    public async Task LinkLoginCheck_OnADraftRevision_IsRefused_NoLease()
+    {
+        var (source, broker, hosts, audit, _) = BuildWith(out var targets);
+        targets.Default = new RelationalLoginTarget("Draft", "Relational", "db-read", "db1.example.test", 1433);
+
+        var result = await source.ResolveAsync(Job(new DatabaseLoginPurpose.LinkLoginCheck(Guid.NewGuid())), default);
+
+        Assert.False(result.IsOk);
+        Assert.Equal("LOGIN_REFUSED", result.RefusalCode);
+        Assert.Empty(broker.ProbeRequests);
+        Assert.Empty(hosts.Queries);
+        Assert.Contains(audit.Records, r => !r.Delivered && r.ReasonCode == "TargetNotAvailable" && r.Purpose == "LinkLoginCheck");
     }
 
     /// <summary>Option 2 audit (owner, 2026-11-25): a Draft Test delivered by the ApprovedDestination rule writes a delivery record with hostPolicy ApprovedDestination, revisionState Draft and submitted false; an Active Bound delivery carries revisionState Active and no submitted fact.</summary>

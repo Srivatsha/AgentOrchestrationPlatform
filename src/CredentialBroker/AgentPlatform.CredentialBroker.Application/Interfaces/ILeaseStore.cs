@@ -72,4 +72,10 @@ public interface ILeaseStore
     /// <param name="windowStart">The start of the trailing window.</param>
     /// <returns>The number of query test lease records issued in the window. The default (test doubles) counts none.</returns>
     Task<int> CountQueryTestLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) => Task.FromResult(0);
+
+    /// <summary>Counts the LinkLoginCheck leases issued to a tenant at or after the window start (revoked or not): the input of the link login check cap (build-project-connections-b L2). It is NOT counted by <see cref="CountProbeLeasesAsync"/>.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="windowStart">The start of the trailing window.</param>
+    /// <returns>The number of link login check lease records issued in the window. The default (test doubles) counts none.</returns>
+    Task<int> CountLinkLoginCheckLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) => Task.FromResult(0);
 }

@@ -38,6 +38,13 @@ public interface IRelationalJobResultStore
     /// <returns>True when the Running job was completed; false for a foreign, missing or not-Running job.</returns>
     Task<bool> CompleteTestAsync(RelationalJobTarget target, ConnectionTestResult result, CancellationToken cancellationToken);
 
+    /// <summary>build-project-connections-b L2: completes a Running LinkLoginCheck job with ONE conditional update of Status, CompletedAt, OutcomeCode, WarningCodes (the write-right codes), the elapsed time and TestedTargetSha256 (null unless the Runner pinned the target and connected). No proposal, counts or Truncated.</summary>
+    /// <param name="target">The ids of the job, including its link revision.</param>
+    /// <param name="result">The check result (code, warnings, elapsed, evidence hash).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>True when the Running job was completed; false for a foreign, missing, not-Running or not-LinkLoginCheck job, or a target with no link revision. The default (test doubles) completes nothing.</returns>
+    Task<bool> CompleteLinkLoginCheckAsync(RelationalJobTarget target, ConnectionTestResult result, CancellationToken cancellationToken) => Task.FromResult(false);
+
     /// <summary>SE-B07: takes the payload of a CLAIMED query test job and, in the same single statement, sets its SampleValuesJson to NULL (the values live only until claimed; the returned copy is the only one left).</summary>
     /// <param name="target">The ids of the Running QueryTest job.</param>
     /// <param name="cancellationToken">Cancellation.</param>

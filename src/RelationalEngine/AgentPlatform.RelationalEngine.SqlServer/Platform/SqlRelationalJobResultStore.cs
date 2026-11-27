@@ -25,14 +25,14 @@ WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND
 
     // One autocommit statement: the oldest Pending row is picked with UPDLOCK and READPAST and claimed in the same statement (OUTPUT ... INTO a table variable, because the table has a trigger).
     private const string ClaimNext = @"
-DECLARE @picked TABLE (JobId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, ConnectionId UNIQUEIDENTIFIER, RevisionId UNIQUEIDENTIFIER, RequestedBy UNIQUEIDENTIFIER, JobKind NVARCHAR(20));
+DECLARE @picked TABLE (JobId UNIQUEIDENTIFIER, TenantId UNIQUEIDENTIFIER, ConnectionId UNIQUEIDENTIFIER, RevisionId UNIQUEIDENTIFIER, RequestedBy UNIQUEIDENTIFIER, JobKind NVARCHAR(20), LinkRevisionId UNIQUEIDENTIFIER NULL);
 WITH next AS (
     SELECT TOP (1) * FROM connectors.RelationalIntrospectionJobs WITH (UPDLOCK, READPAST, ROWLOCK)
     WHERE Status = N'Pending'{TENANT}
     ORDER BY RequestedAt)
 UPDATE next SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = @Runner
-OUTPUT inserted.JobId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId, inserted.RequestedBy, inserted.JobKind INTO @picked;
-SELECT JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind FROM @picked;";
+OUTPUT inserted.JobId, inserted.TenantId, inserted.ConnectionId, inserted.RevisionId, inserted.RequestedBy, inserted.JobKind, inserted.LinkRevisionId INTO @picked;
+SELECT JobId, TenantId, ConnectionId, RevisionId, RequestedBy, JobKind, LinkRevisionId FROM @picked;";
 
     private const string Complete = @"
 UPDATE connectors.RelationalIntrospectionJobs
@@ -43,6 +43,13 @@ WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND
 UPDATE connectors.RelationalIntrospectionJobs
 SET Status = @Status, CompletedAt = SYSUTCDATETIME(), OutcomeCode = @Code, WarningCodes = @Warnings, ElapsedMs = @Elapsed, TestedTargetSha256 = @Tested
 WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND Status = N'Running' AND JobKind = N'Test';";
+
+    // build-project-connections-b L2: ONE UPDATE completes a Running LinkLoginCheck job (Status, CompletedAt, OutcomeCode, WarningCodes, TestedTargetSha256; the elapsed time too). No proposal, counts or Truncated.
+    // Guarded by the kind, the job's own ids AND its own link revision, so a job row can only ever record evidence about the link revision it was inserted for.
+    private const string CompleteLinkLoginCheck = @"
+UPDATE connectors.RelationalIntrospectionJobs
+SET Status = @Status, CompletedAt = SYSUTCDATETIME(), OutcomeCode = @Code, WarningCodes = @Warnings, ElapsedMs = @Elapsed, TestedTargetSha256 = @Tested
+WHERE JobId = @J AND TenantId = @T AND ConnectionId = @C AND RevisionId = @R AND LinkRevisionId = @L AND Status = N'Running' AND JobKind = N'LinkLoginCheck';";
 
     private const string Expire = @"
 UPDATE connectors.RelationalIntrospectionJobs
@@ -140,7 +147,7 @@ SELECT @rows;";
         AddRunner(command, runnerId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-            ? new RelationalJobTarget(reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(0), reader.GetGuid(4), reader.GetString(5))
+            ? new RelationalJobTarget(reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(0), reader.GetGuid(4), reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetGuid(6))
             : null;
     }
 
@@ -180,6 +187,37 @@ SELECT @rows;";
         await using var command = connection.CreateCommand();
         command.CommandText = CompleteTest;
         AddIds(command, target);
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Status", SqlDbType = SqlDbType.NVarChar, Size = 20, Value = result.IsOk ? "Completed" : "Failed" });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Code", SqlDbType = SqlDbType.NVarChar, Size = 40, Value = Cut(result.ResultCode, 40) });
+        var warnings = result.WarningCodes.Count == 0 ? null : Cut(string.Join(',', result.WarningCodes), 200);
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Warnings", SqlDbType = SqlDbType.NVarChar, Size = 200, Value = (object?)warnings ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Elapsed", SqlDbType = SqlDbType.Int, Value = (int)Math.Min(result.ElapsedMs, int.MaxValue) });
+        command.Parameters.Add(new SqlParameter { ParameterName = "@Tested", SqlDbType = SqlDbType.Char, Size = 64, Value = (object?)result.TestedTargetSha256 ?? DBNull.Value });
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. A job without a link revision on its target cannot be completed (false): the row's own LinkRevisionId guards the statement.
+    /// 2. One conditional UPDATE guarded by Status = Running, the LinkLoginCheck kind, the job's own tenant, connection, revision and link revision; OK is Completed, any other code is Failed.
+    /// 3. Warning codes are a comma list of fixed engine codes; the evidence hash is stored with them (NULL when the Runner could not pin the target or the connection did not open).
+    /// </remarks>
+    public async Task<bool> CompleteLinkLoginCheckAsync(RelationalJobTarget target, ConnectionTestResult result, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(result);
+        if (target.LinkRevisionId is not { } linkRevisionId)
+        {
+            return false;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = CompleteLinkLoginCheck;
+        AddIds(command, target);
+        command.Parameters.Add(new SqlParameter { ParameterName = "@L", SqlDbType = SqlDbType.UniqueIdentifier, Value = linkRevisionId });
         command.Parameters.Add(new SqlParameter { ParameterName = "@Status", SqlDbType = SqlDbType.NVarChar, Size = 20, Value = result.IsOk ? "Completed" : "Failed" });
         command.Parameters.Add(new SqlParameter { ParameterName = "@Code", SqlDbType = SqlDbType.NVarChar, Size = 40, Value = Cut(result.ResultCode, 40) });
         var warnings = result.WarningCodes.Count == 0 ? null : Cut(string.Join(',', result.WarningCodes), 200);
