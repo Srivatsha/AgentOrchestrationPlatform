@@ -46,6 +46,9 @@ public enum CredentialHostPurpose
 
     /// <summary>Email intake: a poll cycle or a mailbox Test/Discover job.</summary>
     MailboxIntake = 6,
+
+    /// <summary>SE-B02: a relational query test (maker-written SELECT text, rows returned). Deliberately NOT a probe purpose: it never unlocks the unsubmitted-Draft Option 2 and is only ever leased for an Active revision.</summary>
+    QueryTest = 7,
 }
 
 /// <summary>The outcome class of a decision.</summary>

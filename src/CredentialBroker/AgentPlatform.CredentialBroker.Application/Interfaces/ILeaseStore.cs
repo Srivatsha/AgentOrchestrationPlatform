@@ -55,7 +55,7 @@ public interface ILeaseStore
     Task<bool> HasOutstandingIntakeLeaseAsync(Guid ownerId, bool isMailboxJob);
 
     /// <summary>Counts the probe leases issued to a tenant at or after the window start (revoked or not): the per-hour probe cap and quota input. Connection tests,
-    /// relational jobs and mailbox jobs count; email intake CYCLE leases do not (they have their own cap, EI-R06).</summary>
+    /// relational jobs (except QueryTest jobs, SE-B03) and mailbox jobs count; email intake CYCLE leases and query test leases do not (they have their own caps, EI-R06 and SE-B03).</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="windowStart">The start of the trailing window.</param>
     /// <returns>The number of probe lease records issued in the window.</returns>
@@ -66,4 +66,10 @@ public interface ILeaseStore
     /// <param name="windowStart">The start of the trailing window.</param>
     /// <returns>The number of intake cycle lease records issued in the window. The default (test doubles) counts none.</returns>
     Task<int> CountIntakeCycleLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) => Task.FromResult(0);
+
+    /// <summary>Counts the relational QUERY TEST leases issued to a tenant at or after the window start (revoked or not): the input of the query test cap (SE-B03). A query test lease is a lease of a relational job whose JobKind is QueryTest; it is NOT counted by <see cref="CountProbeLeasesAsync"/>.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="windowStart">The start of the trailing window.</param>
+    /// <returns>The number of query test lease records issued in the window. The default (test doubles) counts none.</returns>
+    Task<int> CountQueryTestLeasesAsync(Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) => Task.FromResult(0);
 }

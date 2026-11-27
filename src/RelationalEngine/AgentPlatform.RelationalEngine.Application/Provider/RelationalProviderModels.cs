@@ -233,7 +233,31 @@ public sealed record IntrospectedColumn(string Name, string SqlType, bool Nullab
 /// <param name="Name">Name (untrusted text).</param>
 /// <param name="IsView">True for a view.</param>
 /// <param name="Columns">Readable columns.</param>
-public sealed record IntrospectedObject(string Schema, string Name, bool IsView, IReadOnlyList<IntrospectedColumn> Columns);
+/// <param name="ObjectKind">Display kind (table, view, indexedView); null means derive it from IsView. Display metadata only.</param>
+public sealed record IntrospectedObject(string Schema, string Name, bool IsView, IReadOnlyList<IntrospectedColumn> Columns, string? ObjectKind = null)
+{
+    /// <summary>The kind to show: the reported one, else view or table from IsView.</summary>
+    public string EffectiveKind => ObjectKind ?? (IsView ? IntrospectedObjectKinds.View : IntrospectedObjectKinds.Table);
+}
+
+/// <summary>The display kinds of a readTable object (D2). Display only; the runtime reads by OBJECT_ID over types U and V.</summary>
+public static class IntrospectedObjectKinds
+{
+    /// <summary>A base table.</summary>
+    public const string Table = "table";
+
+    /// <summary>A plain view.</summary>
+    public const string View = "view";
+
+    /// <summary>A view with a clustered index.</summary>
+    public const string IndexedView = "indexedView";
+
+    /// <summary>Reserved for PostgreSQL and Oracle providers; no SQL Server path emits it.</summary>
+    public const string MaterializedView = "materializedView";
+
+    /// <summary>The kinds the manifest parser accepts.</summary>
+    public static readonly IReadOnlySet<string> Allowed = new HashSet<string>(StringComparer.Ordinal) { Table, View, IndexedView, MaterializedView };
+}
 
 /// <summary>The result of an introspection.</summary>
 /// <param name="Objects">Objects found, within the bounds.</param>

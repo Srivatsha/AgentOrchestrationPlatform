@@ -24,6 +24,10 @@ public abstract record DatabaseLoginPurpose
     /// <summary>An introspection job.</summary>
     /// <param name="JobId">The job.</param>
     public sealed record Introspection(Guid JobId) : DatabaseLoginPurpose;
+
+    /// <summary>SE-B02: a query test job (maker-written SELECT, rows returned). Leased for the connection's Active revision only; its own Broker purpose and cap.</summary>
+    /// <param name="JobId">The job.</param>
+    public sealed record QueryTest(Guid JobId) : DatabaseLoginPurpose;
 }
 
 /// <summary>A request for a login. Ids only; no value from the model.</summary>

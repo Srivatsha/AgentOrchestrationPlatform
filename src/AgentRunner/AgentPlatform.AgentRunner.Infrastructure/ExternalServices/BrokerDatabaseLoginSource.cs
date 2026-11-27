@@ -92,6 +92,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             DatabaseLoginPurpose.RunCall => "RunCall",
             DatabaseLoginPurpose.ConnectionTest => "ConnectionTest",
             DatabaseLoginPurpose.Introspection => "Introspection",
+            DatabaseLoginPurpose.QueryTest => "QueryTest",
             _ => "Unknown",
         };
         Guid? runId = (request.Purpose as DatabaseLoginPurpose.RunCall)?.RunId;
@@ -99,6 +100,7 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
         {
             DatabaseLoginPurpose.ConnectionTest t => t.TestId,
             DatabaseLoginPurpose.Introspection i => i.JobId,
+            DatabaseLoginPurpose.QueryTest q => q.JobId,
             _ => null,
         };
         var scopeName = request.ScopeName ?? string.Empty;
@@ -149,7 +151,12 @@ public sealed class BrokerDatabaseLoginSource : IDatabaseLoginSource
             scopeName = target.ScopeName;
             policyScope = target.ScopeName;
             policyState = target.RevisionStatus == "Active" ? CredentialRevisionState.Active : CredentialRevisionState.Draft;
-            policyPurpose = request.Purpose is DatabaseLoginPurpose.Introspection ? CredentialHostPurpose.Introspection : CredentialHostPurpose.ConnectionTest;
+            policyPurpose = request.Purpose switch
+            {
+                DatabaseLoginPurpose.Introspection => CredentialHostPurpose.Introspection,
+                DatabaseLoginPurpose.QueryTest => CredentialHostPurpose.QueryTest,
+                _ => CredentialHostPurpose.ConnectionTest,
+            };
         }
 
         string? hostPolicy;

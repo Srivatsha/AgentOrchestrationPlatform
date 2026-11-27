@@ -126,7 +126,7 @@ public sealed class ManifestAndBinderTests
     [InlineData("number", "1e999", false)]
     [InlineData("number", "2.5", true)]
     [InlineData("boolean", "true", true)]
-    [InlineData("boolean", "\"true\"", false)]
+    [InlineData("boolean", "\"yes\"", false)]
     [InlineData("date", "\"2025-02-30\"", false)]
     [InlineData("date", "\"2025-02-28\"", true)]
     [InlineData("date-time", "\"2025-02-28T10:00:00+02:00\"", true)]

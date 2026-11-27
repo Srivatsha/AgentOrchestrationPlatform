@@ -58,6 +58,20 @@ public sealed class CredentialBrokerPolicyOptions
     /// </summary>
     public int IntakeCycleMaxPerTenantPerHour { get; set; } = 360;
 
+    /// <summary>The platform ceiling of query test leases per tenant per trailing hour (build-project-connections part b SE-B03). Configuration can only lower it.</summary>
+    public const int QueryTestHardCapPerTenantPerHour = 100;
+
+    /// <summary>
+    /// build-project-connections part b SE-B03: the most relational QUERY TEST leases one tenant may be issued in any trailing hour. Defaults to 100 and configuration can only lower it
+    /// (the effective value is clamped to 0..<see cref="QueryTestHardCapPerTenantPerHour"/>). Counted separately from <see cref="ProbeMaxPerTenantPerHour"/> and from the tenant's run lease quota (the EI-R06
+    /// pattern), so a burst of query tests can starve neither run leases nor the wizard's Test and Discover.
+    /// </summary>
+    public int QueryTestMaxPerTenantPerHour { get; set; } = QueryTestHardCapPerTenantPerHour;
+
+    /// <summary>The effective query test cap: the configured value clamped to 0..<see cref="QueryTestHardCapPerTenantPerHour"/>.</summary>
+    /// <returns>The cap the Broker enforces.</returns>
+    public int EffectiveQueryTestCap() => Math.Clamp(QueryTestMaxPerTenantPerHour, 0, QueryTestHardCapPerTenantPerHour);
+
     /// <summary>build-project-connections R3-B3: how often the presence-check worker looks for queued "is this login in the vault?" rows. Defaults to 3 seconds; zero or less disables the worker.</summary>
     public TimeSpan PresencePollInterval { get; set; } = TimeSpan.FromSeconds(3);
 

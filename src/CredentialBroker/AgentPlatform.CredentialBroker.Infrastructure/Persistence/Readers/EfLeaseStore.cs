@@ -127,12 +127,32 @@ public sealed class EfLeaseStore : ILeaseStore
     /// <inheritdoc/>
     /// <remarks>Steps: count the tenant's rows that carry a ConnectionTestId, a RelationalJobId or a MailboxJobId and were issued at or after the window start (revoked or not);
     /// intake cycle leases have their own cap (EI-R06).</remarks>
-    public Task<int> CountProbeLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
+    public async Task<int> CountProbeLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
     {
         var from = windowStart.UtcDateTime;
         var tenant = tenantId.Value;
-        return _db.CredentialLeases.AsNoTracking().CountAsync(r => r.TenantId == tenant && (r.ConnectionTestId != null || r.RelationalJobId != null || r.MailboxJobId != null) && r.IssuedAt >= from);
+        var queryTestJobs = QueryTestJobIds();
+        return await _db.CredentialLeases.AsNoTracking()
+            .CountAsync(r => r.TenantId == tenant && (r.ConnectionTestId != null || (r.RelationalJobId != null && !queryTestJobs.Contains(r.RelationalJobId.Value)) || r.MailboxJobId != null) && r.IssuedAt >= from)
+            .ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: count the tenant's lease rows issued at or after the window start (revoked or not) whose RelationalJobId is a job of kind QueryTest (SE-B03).</remarks>
+    public async Task<int> CountQueryTestLeasesAsync(TenantId tenantId, DateTimeOffset windowStart)
+    {
+        var from = windowStart.UtcDateTime;
+        var tenant = tenantId.Value;
+        var queryTestJobs = QueryTestJobIds();
+        return await _db.CredentialLeases.AsNoTracking()
+            .CountAsync(r => r.TenantId == tenant && r.RelationalJobId != null && queryTestJobs.Contains(r.RelationalJobId.Value) && r.IssuedAt >= from)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>The ids of the relational jobs of kind QueryTest (read-only; the Broker's context already reads connectors.RelationalIntrospectionJobs for the job reader).</summary>
+    /// <returns>A composable query over the job ids.</returns>
+    private IQueryable<Guid> QueryTestJobIds() =>
+        _db.Database.SqlQuery<Guid>($"SELECT JobId AS Value FROM connectors.RelationalIntrospectionJobs WHERE JobKind = N'QueryTest'");
 
     /// <inheritdoc/>
     /// <remarks>Steps: count the tenant's rows that carry an IntakeCycleId and were issued at or after the window start (revoked or not).</remarks>

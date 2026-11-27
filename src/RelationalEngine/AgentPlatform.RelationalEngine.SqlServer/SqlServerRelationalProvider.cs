@@ -238,6 +238,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
             var skippedSchemas = new HashSet<string>(StringComparer.Ordinal);
             (string Schema, string Name)? current = null;
             var isView = false;
+            var isIndexedView = false;
             var columns = new List<IntrospectedColumn>();
             var columnsSeen = 0;
             var skipCurrent = false;
@@ -247,7 +248,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
             {
                 if (current is { } c && !skipCurrent)
                 {
-                    objects.Add(new IntrospectedObject(c.Schema, c.Name, isView, columns.ToList()));
+                    objects.Add(new IntrospectedObject(c.Schema, c.Name, isView, columns.ToList(), isIndexedView ? IntrospectedObjectKinds.IndexedView : isView ? IntrospectedObjectKinds.View : IntrospectedObjectKinds.Table));
                 }
 
                 columns.Clear();
@@ -271,6 +272,7 @@ public sealed class SqlServerRelationalProvider : IRelationalProvider
 
                     current = (schema, name);
                     isView = string.Equals(reader.GetString(2).Trim(), "V", StringComparison.Ordinal);
+                    isIndexedView = isView && reader.GetInt32(7) == 1;
                     skipCurrent = false;
                     if (!schemas.Contains(schema))
                     {

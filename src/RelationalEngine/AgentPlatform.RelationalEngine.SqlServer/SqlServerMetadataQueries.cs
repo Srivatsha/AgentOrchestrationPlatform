@@ -30,7 +30,8 @@ WITH objs AS (
     ORDER BY s.name, o.name
 )
 SELECT objs.schema_name, objs.object_name, objs.object_type, c.name AS column_name, ty.name AS type_name, c.is_nullable,
-       CASE WHEN pk.column_id IS NULL THEN 0 ELSE 1 END AS is_key
+       CASE WHEN pk.column_id IS NULL THEN 0 ELSE 1 END AS is_key,
+       CASE WHEN objs.object_type = 'V' AND EXISTS (SELECT 1 FROM sys.indexes xi WHERE xi.object_id = objs.object_id AND xi.index_id = 1) THEN 1 ELSE 0 END AS is_indexed_view
 FROM objs
 JOIN sys.columns c ON c.object_id = objs.object_id
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id

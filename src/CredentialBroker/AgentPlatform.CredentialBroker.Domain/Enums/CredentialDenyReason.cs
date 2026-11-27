@@ -70,6 +70,9 @@ public enum CredentialDenyReason
     /// <summary>build-email-intake EI-R06: the tenant reached its per-hour cap of email intake CYCLE leases (separate from the probe cap, so intakes and wizard tests cannot starve each other).</summary>
     IntakeCapExceeded,
 
+    /// <summary>build-project-connections part b SE-B03: the tenant reached its per-hour cap of relational QUERY TEST leases (own cap, separate from the probe cap, the run quota and the intake cap).</summary>
+    QueryTestCapExceeded,
+
     /// <summary>build-project-connections D4: the run's project (or "outside a project") has no live link with an Approved revision to the connection the lease names.</summary>
     ProjectNotLinked,
 

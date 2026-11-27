@@ -72,7 +72,14 @@ public sealed class FakeLeaseStore : ILeaseStore
     public Task<bool> HasOutstandingRelationalJobLeaseAsync(Guid relationalJobId) =>
         Task.FromResult(_records.Values.Any(r => r.RelationalJobId == relationalJobId && r.RevokedAt is null));
 
+    /// <summary>The relational job ids that are QueryTest jobs (the real store reads the job kind from the jobs table).</summary>
+    public HashSet<Guid> QueryTestJobIds { get; } = new();
+
     /// <inheritdoc/>
     public Task<int> CountProbeLeasesAsync(AgentPlatform.CredentialBroker.Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) =>
-        Task.FromResult(_records.Values.Count(r => r.ConnectionTestId is not null && r.TenantId == tenantId && r.IssuedAt >= windowStart));
+        Task.FromResult(_records.Values.Count(r => (r.ConnectionTestId is not null || (r.RelationalJobId is { } job && !QueryTestJobIds.Contains(job))) && r.TenantId == tenantId && r.IssuedAt >= windowStart));
+
+    /// <inheritdoc/>
+    public Task<int> CountQueryTestLeasesAsync(AgentPlatform.CredentialBroker.Domain.ValueObjects.TenantId tenantId, DateTimeOffset windowStart) =>
+        Task.FromResult(_records.Values.Count(r => r.RelationalJobId is { } job && QueryTestJobIds.Contains(job) && r.TenantId == tenantId && r.IssuedAt >= windowStart));
 }

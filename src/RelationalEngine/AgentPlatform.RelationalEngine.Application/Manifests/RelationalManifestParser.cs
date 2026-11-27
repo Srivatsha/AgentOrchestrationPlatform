@@ -31,7 +31,7 @@ public static class RelationalManifestParser
     private static readonly Regex KeyPattern = new("^[a-z][a-z0-9_]{0,63}$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex ParameterNamePattern = new("^[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly string[] TopLevelKeys = { "manifestVersion", "engine", "provider", "version", "display", "auth", "timeoutSeconds", "operations" };
-    private static readonly string[] OperationKeys = { "key", "displayName", "description", "sideEffect", "kind", "sql", "parameters", "columns", "object", "objects", "keyColumns", "limit", "timeoutSeconds" };
+    private static readonly string[] OperationKeys = { "key", "displayName", "description", "sideEffect", "kind", "sql", "parameters", "columns", "object", "objects", "keyColumns", "limit", "timeoutSeconds", "objectKind" };
     private static readonly string[] ParameterTypes = { "string", "integer", "number", "boolean", "date", "date-time", "uuid" };
 
     /// <summary>Parses a manifest.</summary>
@@ -235,6 +235,7 @@ public static class RelationalManifestParser
         var timeout = ReadOptionalInt(operation, "timeoutSeconds", path, 1, RelationalLimits.PlatformMaxTimeoutSeconds, "TIMEOUT_TOO_HIGH", errors);
         var limit = ReadOptionalInt(operation, "limit", path, 1, RelationalLimits.HardCapRecords, "LIMIT_TOO_HIGH", errors);
 
+        CheckObjectKind(operation, path, kind, errors);
         string? sql = null;
         string? schema = null;
         string? obj = null;
@@ -274,6 +275,32 @@ public static class RelationalManifestParser
         }
 
         return new RelationalOperationSpec(key, displayName, description, kind, sql, parameters, columns, schema, obj, objects, keyColumns, limit, timeout);
+    }
+
+    /// <summary>D2: objectKind is display metadata on a readTable only; the value must be one of the allow-listed kinds.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Nothing to do when the property is absent.
+    /// 2. Refuse it on any kind other than readTable (OBJECT_KIND_NOT_ALLOWED).
+    /// 3. Refuse a non-string or an unknown value (OBJECT_KIND_INVALID); the value is never echoed.
+    /// </remarks>
+    private static void CheckObjectKind(JsonElement operation, string path, string kind, List<RelationalManifestError> errors)
+    {
+        if (!operation.TryGetProperty("objectKind", out var element))
+        {
+            return;
+        }
+
+        if (kind != RelationalConstants.ReadTableKind)
+        {
+            errors.Add(new RelationalManifestError("OBJECT_KIND_NOT_ALLOWED", path + ".objectKind", "objectKind is allowed on a readTable operation only."));
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.String || !IntrospectedObjectKinds.Allowed.Contains(element.GetString() ?? string.Empty))
+        {
+            errors.Add(new RelationalManifestError("OBJECT_KIND_INVALID", path + ".objectKind", "objectKind must be table, view, indexedView or materializedView."));
+        }
     }
 
     /// <summary>Reads the template and applies the length rule (R2 limits).</summary>

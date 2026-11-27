@@ -69,7 +69,7 @@ public static class CredentialHostRules
     public static bool IsValidTargetType(string? targetType) =>
         !string.IsNullOrEmpty(targetType) && targetType.Length <= MaxTargetTypeLength && targetType.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    /// <summary>True for the Test and Discover (probe) purposes that Option 2 covers: a connection test, a wizard sample or test request, a database introspection. Never a run call, browser secure text or mailbox intake.</summary>
+    /// <summary>True for the Test and Discover (probe) purposes that Option 2 covers: a connection test, a wizard sample or test request, a database introspection. Never a run call, browser secure text, mailbox intake or a query test (SE-B02: QueryTest reads data and is not a probe).</summary>
     /// <param name="purpose">The purpose.</param>
     /// <returns>True for ConnectionTest, SampleRequest, TestRequest and Introspection.</returns>
     public static bool IsProbePurpose(CredentialHostPurpose purpose) =>

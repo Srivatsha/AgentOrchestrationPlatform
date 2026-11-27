@@ -163,7 +163,7 @@ public sealed class RelationalToolRuntime : IRelationalToolRuntime
         var bound = RelationalArgumentBinder.Bind(spec, call.ArgumentsJson);
         if (!bound.IsOk)
         {
-            return await RefuseAsync(call, kind, version.DefinitionVersionId, revision.RevisionId, bound.ErrorCode!, watch, cancellationToken, operationKey: spec.Key).ConfigureAwait(false);
+            return await RefuseAsync(call, kind, version.DefinitionVersionId, revision.RevisionId, bound.ErrorCode!, watch, cancellationToken, message: bound.Message, operationKey: spec.Key).ConfigureAwait(false);
         }
 
         if (bound.Operation is ApprovedQueryOperation query)

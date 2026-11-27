@@ -353,6 +353,23 @@ public sealed class BrokerDatabaseLoginSourceTests
         Assert.Equal(new Guid?[] { test.TestId, discover.JobId }, audit.Records.Select(r => r.RelationalJobId).ToArray());
     }
 
+    /// <summary>SE-B02: a QueryTest job takes the run-less probe lease of the JOB, the host decision is asked with purpose QueryTest (never Introspection), and the delivery record says QueryTest.</summary>
+    [Fact]
+    public async Task QueryTest_UsesTheProbeLease_WithItsOwnPurpose()
+    {
+        var (source, broker, hosts, audit, _) = Build();
+        var queryTest = new DatabaseLoginPurpose.QueryTest(Guid.NewGuid());
+
+        var result = await source.ResolveAsync(Job(queryTest), default);
+        result.Login!.Dispose();
+
+        Assert.Empty(broker.RunRequests);
+        Assert.Equal(new[] { queryTest.JobId }, broker.ProbeRequests);
+        Assert.Equal(CredentialHostPurpose.QueryTest, Assert.Single(hosts.Queries).Purpose);
+        Assert.Equal("QueryTest", Assert.Single(audit.Records).Purpose);
+        Assert.Equal(queryTest.JobId, Assert.Single(audit.Records).RelationalJobId);
+    }
+
     /// <summary>Option 2 audit (owner, 2026-11-25): a Draft Test delivered by the ApprovedDestination rule writes a delivery record with hostPolicy ApprovedDestination, revisionState Draft and submitted false; an Active Bound delivery carries revisionState Active and no submitted fact.</summary>
     [Fact]
     public async Task ApprovedDestinationDraftDelivery_AuditsPolicyDraftStateAndNotSubmitted()
