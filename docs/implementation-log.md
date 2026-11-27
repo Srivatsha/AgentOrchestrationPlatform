@@ -9,6 +9,11 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-27: Project connections part B, revision cycle 2 (not yet merged: branch `feat/project-connections-b`; no migration)
+- **Blocking finding fixed (A-B-A).** A wizard save that changes the credential pair of an existing relational Draft while a relational job is open is refused 409 `JOB_OPEN` under the connection lock (`SqlConnectionWizardStore`); an unchanged pair still saves. The Console already words `JOB_OPEN` on a wizard save.
+- **Case consistency.** The write-rights evidence compares the credential pair ordinally, like the target hash.
+- **Residuals recorded** (both threat notes): the Broker lease does not return the issued scope; database names are lower-cased in the target hash; a link login is not checked for write rights at run time (owner question).
+
 ## 2026-11-27: Project connections part B, revision cycle 1 after the Security Engineer's acceptance review (not yet merged: branch `feat/project-connections-b`; migration `0073`)
 - **Blocking finding fixed.** A Connection Test is write-rights evidence only for the credential pair and destination it tested: migration `0073` adds `TestedTargetSha256` to the job table (NULL to value once, Test jobs only); the Runner stores `WriteRightsTarget.Hash` of what it read twice and connected to; the approval compares it with the revision's current pair and destination under the approval lock (NULL is not evidence). The login-swap rule refuses a swap to an unchecked or writable login even with unchanged queries.
 - **Also.** The wizard job read ignores QueryTest jobs (same 404); a statement reading more than 100 distinct names is refused `QUERY_NOT_READ_ONLY`; the query test limits are checked (advisory) before the Granted audit row; `GET query-tests/{jobId}` writes `connectors.query.test-read`; Discover items carry `objectKind`; doc comments added to the new test files and fakes.

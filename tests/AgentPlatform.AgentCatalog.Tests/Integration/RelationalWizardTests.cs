@@ -515,6 +515,43 @@ public sealed class RelationalJobTests
         Assert.Equal(("Custom", 250), (after.CostGuardMode, after.CostGuardLimit));
     }
 
+    /// <summary>
+    /// SE-B11 (A-B-A): while a relational job (Pending or Running) is open, a wizard save that changes ONLY the credential pair of the Draft is refused 409 JOB_OPEN and the stored pair is unchanged;
+    /// a save of the SAME pair still works; with no open job (job finished) the pair change saves.
+    /// </summary>
+    /// <param name="running">True to claim the job (Running) before the save; false leaves it Pending.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PairChange_WhileJobOpen_IsRefused_AndAnUnchangedPairStillSaves(bool running)
+    {
+        var (_, maker, _) = await RelationalWizardSupport.NewTenantAsync();
+        var saved = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(), default);
+        await RelationalWizardSupport.ExecuteAsync(
+            "IF NOT EXISTS (SELECT 1 FROM security.TenantCredentialScopes WHERE TenantId = @T AND TargetType = N'Relational' AND ScopeName = N'db-writer') INSERT INTO security.TenantCredentialScopes (TenantId, TargetType, ScopeName, CreatedBy) VALUES (@T, N'Relational', N'db-writer', @U);",
+            ("@T", maker.TenantId), ("@U", maker.UserId));
+        var job = await maker.Relational.RequestJobAsync(saved.ConnectionId, "test", default);
+        if (running)
+        {
+            await RelationalWizardSupport.ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J;", ("@J", job.JobId));
+        }
+
+        var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, scope: "db-writer"), default));
+        var unchanged = await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, name: "same-" + Guid.NewGuid().ToString("N")[..6]), default);
+
+        Assert.Equal("JOB_OPEN", refused.Code);
+        Assert.False(unchanged.Created);
+        Assert.Equal("db-read", await TextAsync("SELECT CredentialScopeName FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+
+        await RelationalWizardSupport.ExecuteAsync(
+            running
+                ? "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK' WHERE JobId = @J;"
+                : "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J; UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK' WHERE JobId = @J;",
+            ("@J", job.JobId));
+        await maker.Wizard.SaveDraftAsync(RelationalWizardSupport.Save(connectionId: saved.ConnectionId, scope: "db-writer"), default);
+        Assert.Equal("db-writer", await TextAsync("SELECT CredentialScopeName FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", saved.RevisionId)));
+    }
+
     /// <summary>Requests a Discover job, completes it as the Runner would, and returns its id.</summary>
     private static async Task<Guid> DiscoverAsync(RelActor maker, Guid connectionId)
     {

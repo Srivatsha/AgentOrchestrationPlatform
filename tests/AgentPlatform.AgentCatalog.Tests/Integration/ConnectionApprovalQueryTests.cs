@@ -281,6 +281,21 @@ public sealed class ConnectionApprovalQueryTests
         await AssertNothingAppliedAsync(connection, refreshed);
     }
 
+    /// <summary>SE-B11 (case): a query test on the Active revision is NOT evidence for a Draft whose scope name differs only by letter case (the target hash is case-sensitive, so the pair comparison is too).</summary>
+    [Fact]
+    public async Task AQueryTestOnTheActiveRevision_IsNotEvidenceForACaseVariantScope()
+    {
+        var (_, maker, checker, _, connection, _) = await PendingQueryAsync(null, test: false);
+        var accepted = await maker.Tests.RequestAsync(connection, TestRequest(), default);
+        await CompleteQueryTestAsync(accepted.JobId, Result(true));
+        await ExecAsync("UPDATE connectors.ConnectionRevisions SET CredentialScopeName = UPPER(CredentialScopeName) WHERE ConnectionId = @C AND Status = N'Draft';", ("@C", connection));
+        var refreshed = await maker.Rel.Approvals.SubmitAsync(connection, default);
+
+        var refused = await Assert.ThrowsAsync<AgentCatalogConflictException>(() => ApproveAsync(checker, refreshed));
+
+        Assert.Equal(Code, refused.Code);
+    }
+
     /// <summary>SE-B11: the same through the details route when the server or the database is changed after the Test.</summary>
     [Theory]
     [InlineData("server")]

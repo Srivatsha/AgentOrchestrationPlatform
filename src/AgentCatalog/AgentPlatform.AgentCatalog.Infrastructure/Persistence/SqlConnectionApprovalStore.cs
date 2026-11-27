@@ -467,8 +467,8 @@ public sealed class SqlConnectionApprovalStore : IConnectionApprovalStore
         }
 
         var sameLogin = active is not null && activeDetails is not null
-            && string.Equals(active.CredentialTargetType, revision.CredentialTargetType, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(active.CredentialScopeName, revision.CredentialScopeName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(active.CredentialTargetType, revision.CredentialTargetType, StringComparison.Ordinal)
+            && string.Equals(active.CredentialScopeName, revision.CredentialScopeName, StringComparison.Ordinal)
             && string.Equals(activeDetails.Server, details.Server, StringComparison.OrdinalIgnoreCase) && activeDetails.Port == details.Port
             && string.Equals(activeDetails.Database, details.Database, StringComparison.OrdinalIgnoreCase);
         if (sameLogin)

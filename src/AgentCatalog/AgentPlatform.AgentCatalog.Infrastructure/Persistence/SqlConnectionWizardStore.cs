@@ -8,6 +8,7 @@
 // tenant, so a foreign connection is absent exactly like a missing one (C2). Parameterized SQL only.
 // build-project-connections-b (SE-B10, D5): an update of a Relational definition applies the "a key keeps its meaning" rule under the definition lock (OperationKeyGuard over every ever-published
 // version): a manifest that reuses a published key with other content is refused 400 OPERATION_KEY_REUSED and the whole save rolls back. The data routes save through this store too.
+// SE-B11 (A-B-A): a save that changes the credential pair of an existing relational Draft while a relational job is open is refused 409 JOB_OPEN, under the connection lock.
 
 using AgentPlatform.AgentCatalog.Application.Connectors;
 using AgentPlatform.AgentCatalog.Application.Connectors.Wizard;
@@ -200,6 +201,12 @@ public sealed class SqlConnectionWizardStore : IConnectionWizardStore
         Guid revisionId;
         if (draftRevision is { } existingRevision)
         {
+            if (string.Equals(c.Engine, "Relational", StringComparison.Ordinal))
+            {
+                // SE-B11 (A-B-A): the credential pair of a relational Draft is frozen while a job is open, so the Broker's lease (which reads the pair fresh) matches the Runner's before/after reads.
+                await EnsureRelationalPairFrozenAsync(connection, transaction, connectionId, existingRevision, c.Content, cancellationToken).ConfigureAwait(false);
+            }
+
             await Exec(
                 connection, transaction,
                 @"UPDATE connectors.ConnectionRevisions
@@ -242,6 +249,45 @@ public sealed class SqlConnectionWizardStore : IConnectionWizardStore
         }
 
         return new WizardSaveResult(connectionId, revisionId, definitionId, versionId, await RevisionTokenAsync(connection, transaction, revisionId, cancellationToken).ConfigureAwait(false), false);
+    }
+
+    /// <summary>Refuses (409 JOB_OPEN) a save that changes the credential pair of an existing relational Draft while a relational job is open on the connection.</summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The transaction (the caller holds the connection lock the job insert also takes).</param>
+    /// <param name="connectionId">The connection.</param>
+    /// <param name="revisionId">The existing Draft revision.</param>
+    /// <param name="content">The incoming revision content.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="AgentCatalogConflictException">JOB_OPEN: the pair changes and a job is open.</exception>
+    /// <remarks>
+    /// Steps:
+    /// 1. Read the stored target type and scope name of the Draft under the connection lock.
+    /// 2. Compare both ordinally with the incoming pair (null equals null); an unchanged pair saves.
+    /// 3. A changed pair runs the same open-job check as the details rule, which throws JOB_OPEN.
+    /// </remarks>
+    private static async Task EnsureRelationalPairFrozenAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid connectionId, Guid revisionId, ConnectionRevisionContent content, CancellationToken cancellationToken)
+    {
+        string? storedType;
+        string? storedScope;
+        await using (var read = SqlCatalogSupport.Command(
+            connection, transaction, "SELECT CredentialTargetType, CredentialScopeName FROM connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", revisionId)))
+        await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            storedType = reader.IsDBNull(0) ? null : reader.GetString(0);
+            storedScope = reader.IsDBNull(1) ? null : reader.GetString(1);
+        }
+
+        if (!string.Equals(storedType, content.CredentialTargetType, StringComparison.Ordinal) || !string.Equals(storedScope, content.CredentialScopeName, StringComparison.Ordinal))
+        {
+            await SqlRelationalDetailsStore.EnsureNoOpenJobAsync(connection, transaction, connectionId, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Runs one non-query statement in the transaction.</summary>
