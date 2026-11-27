@@ -31,6 +31,19 @@ export interface SavedLogin {
   connectionCount: number;
   /** How many approved (Active) connections use this login. */
   activeConnectionCount?: number;
+  /** The login's kind, or null when not stated. */
+  kind: LoginKind | null;
+  /** The plain label of the kind (SQL login, Website login, Mailbox login, Microsoft 365 app, API credential, Credential). */
+  kindLabel: string;
+  /** The latest vault check of the login's pair, read with the list (no per-login call). */
+  vault: SavedLoginVault;
+}
+
+/** The vault state carried by a saved login. */
+export interface SavedLoginVault {
+  status: VaultCheckStatus;
+  result: VaultCheckResult | null;
+  checkedAt: string | null;
 }
 
 /** The kinds of login the platform stores (the server's CredentialKindRule). */
@@ -106,8 +119,8 @@ export interface VaultCheckState {
 export interface ICredentialLoginsClient {
   /** Says whether New login is available to this caller. */
   getCapabilities(): Promise<LoginCapabilities>;
-  /** Lists the saved logins of one connection type. */
-  list(connectionType: LoginConnectionType): Promise<SavedLogin[]>;
+  /** Lists the saved logins of one connection type; for a mailbox, `mailboxProtocol` (imap or graph) filters by what the connection accepts. */
+  list(connectionType: LoginConnectionType, mailboxProtocol?: 'imap' | 'graph'): Promise<SavedLogin[]>;
   /** Creates a login's Credential asset and scope (201). The platform writes nothing to the vault. */
   add(input: AddLoginInput): Promise<AddedLogin>;
   /** Reads the connections and project links a login signs in to (build-project-connections). */

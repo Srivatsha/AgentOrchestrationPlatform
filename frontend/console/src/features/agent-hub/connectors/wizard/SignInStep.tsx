@@ -17,7 +17,7 @@ import { Alert } from '@/shared/ui';
 import { useHubLoad } from '../../useHubLoad';
 import { NewLoginForm, VaultEntryNotice } from '../logins/NewLogin';
 import { VaultStatus } from '../logins/VaultStatus';
-import { offeredKind } from '../logins/vaultWords';
+import { offeredKind, vaultChip } from '../logins/vaultWords';
 import { describeCapabilityReason, describeLoginFailure } from './loginMessages';
 import type { SignInChoice } from './wizardModel';
 
@@ -32,7 +32,7 @@ export function usedByText(count: number): string {
  * @returns The three choices, the saved-login select with its vault status, the New login form, the vault entry notice, Advanced and any refusal.
  * @remarks
  * Steps:
- * 1. Read whether this caller may create a login, and the saved logins of this type. A failed read is shown in words.
+ * 1. Read whether this caller may create a login, and the saved logins of this type (a mailbox passes its protocol so only fitting logins are listed; each carries its vault state, shown in the option). A failed read is shown in words.
  * 2. "Use a saved login": pick one by name; the choice sets the wizard's scope name and the chosen login's vault status shows under it. "No sign-in" (Browser only) clears it.
  * 3. "New login": Name (prefilled "<connection name> login"), Kind and Belongs to; Create login sends the name and the kind and no value.
  * 4. On success: show the vault entry name with Copy and the fields, reload the list and select the new login.
@@ -60,7 +60,8 @@ export function SignInStep({
   const { credentialLoginsClient } = useClients();
   const idBase = useId();
   const caps = useHubLoad(() => credentialLoginsClient.getCapabilities(), [credentialLoginsClient]);
-  const logins = useHubLoad(() => credentialLoginsClient.list(connectionType), [credentialLoginsClient, connectionType]);
+  const listProtocol = connectionType === 'mailbox' ? (mailboxProtocol === 'graph' ? 'graph' : 'imap') : undefined;
+  const logins = useHubLoad(() => credentialLoginsClient.list(connectionType, listProtocol), [credentialLoginsClient, connectionType, listProtocol]);
   const [created, setCreated] = useState<AddedLogin | null>(null);
 
   const canAdd = caps.state.status === 'ready' && caps.state.data.canAdd;
@@ -102,7 +103,7 @@ export function SignInStep({
                 <option value="">Choose a saved login</option>
                 {list.map((l) => (
                   <option key={l.assetId} value={l.scopeName}>
-                    {`${l.name} (${usedByText(l.connectionCount)})`}
+                    {`${l.name} (${usedByText(l.connectionCount)}) · ${vaultChip(l.vault).label}`}
                   </option>
                 ))}
                 {missingChoice && <option value={scope}>{scope}</option>}

@@ -22,10 +22,12 @@ export class HttpCredentialLoginsClient implements ICredentialLoginsClient {
   /**
    * Lists the saved logins of a connection type.
    * @param connectionType browser, sql-server or mailbox.
-   * @returns The saved logins by name (no value).
+   * @param mailboxProtocol For a mailbox: imap or graph, so the server offers only logins that fit (a Microsoft 365 mailbox never a password login).
+   * @returns The saved logins by name, each with its kind and vault state (no value).
    */
-  list(connectionType: LoginConnectionType): Promise<SavedLogin[]> {
-    return apiFetch<SavedLogin[]>(`${LOGINS}?connectionType=${encodeURIComponent(connectionType)}`);
+  list(connectionType: LoginConnectionType, mailboxProtocol?: 'imap' | 'graph'): Promise<SavedLogin[]> {
+    const protocol = connectionType === 'mailbox' && mailboxProtocol ? `&mailboxProtocol=${encodeURIComponent(mailboxProtocol)}` : '';
+    return apiFetch<SavedLogin[]>(`${LOGINS}?connectionType=${encodeURIComponent(connectionType)}${protocol}`);
   }
 
   /**

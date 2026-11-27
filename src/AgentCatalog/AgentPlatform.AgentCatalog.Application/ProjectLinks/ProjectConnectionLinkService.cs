@@ -180,7 +180,8 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
             logins.OrderByDescending(l => l.IsConnectionLogin).ThenBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList(),
             operations.Select(o => new LinkChoiceOperationView(o.Key, o.DisplayName, o.Kind)).ToList(),
             connection.PairTargetType is not null, canAdd, reason, connection.Name, connection.TypeKey,
-            connection.PairTargetType is null ? null : CredentialKindRule.OfferedLabel(connection.PairTargetType, connection.MailboxProtocol), connection.Destination);
+            connection.PairTargetType is null ? null : CredentialKindRule.OfferedLabel(connection.PairTargetType, connection.MailboxProtocol), connection.Destination,
+            connection.PairTargetType is null ? null : CredentialKindRule.OfferedKind(connection.PairTargetType, connection.MailboxProtocol));
     }
 
     /// <inheritdoc/>
@@ -634,20 +635,11 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     /// <summary>Whether "Add a new login" is possible for the connection, and the fixed reason when it is not.</summary>
     /// <param name="connection">The connection.</param>
     /// <returns>The ability and reason.</returns>
-    private (bool CanAdd, string? Reason) AddLoginAbility(LinkConnectionFacts connection)
-    {
-        if (connection.PairTargetType is null || connection.TypeKey is not ("browser" or "sql-server" or "mailbox"))
-        {
-            return (false, "LOGIN_TYPE_NOT_SUPPORTED");
-        }
-
-        if (connection.TypeKey == "mailbox" && string.Equals(connection.MailboxProtocol, CredentialKindRule.GraphProtocol, StringComparison.OrdinalIgnoreCase))
-        {
-            return (false, "LOGIN_KIND_NOT_PASSWORD");
-        }
-
-        return _logins.CanStore ? (true, null) : (false, "LOGIN_STORE_NOT_CONFIGURED");
-    }
+    /// <remarks>Steps: a login carries no value any more, so the answer comes from the connection type alone (the caller's permission was checked by the caller): browser, SQL and mailbox (IMAP or Graph) connections with a credential target can add one; anything else is LOGIN_TYPE_NOT_SUPPORTED.</remarks>
+    private static (bool CanAdd, string? Reason) AddLoginAbility(LinkConnectionFacts connection) =>
+        connection.PairTargetType is null || connection.TypeKey is not ("browser" or "sql-server" or "mailbox")
+            ? (false, "LOGIN_TYPE_NOT_SUPPORTED")
+            : (true, null);
 
     /// <summary>Counts one request or change against the per-user limit.</summary>
     /// <param name="userId">The caller.</param>

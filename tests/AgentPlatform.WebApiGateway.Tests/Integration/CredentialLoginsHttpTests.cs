@@ -525,6 +525,41 @@ public sealed class CredentialLoginsHttpTests : IClassFixture<PrincipalKindHttpT
         Assert.Equal(HttpStatusCode.BadRequest, rest.StatusCode);
     }
 
+    /// <summary>Revision 3 fix: the mailbox list takes mailboxProtocol and filters with the kind rule (a Microsoft 365 mailbox never sees a password login, IMAP never a Microsoft 365 app); each item carries kind, kindLabel and the vault state of its pair from the check table; no value or entry name appears.</summary>
+    [Fact]
+    public async Task List_FiltersMailboxLoginsByProtocol_AndCarriesKindAndVaultState()
+    {
+        var tenant = await PersonaTenant.CreateAsync();
+        using var admin = await tenant.ClientAsync(_factory, "Admin");
+        using var pw = await admin.PostAsJsonAsync(Collection, Wizard("mailbox", "Imap Box", "Imap password login", "UsernamePassword"));
+        using var app = await admin.PostAsJsonAsync(Collection, new { connectionType = "mailbox", connectionName = "Graph Box", loginName = "Graph app login", kind = "Microsoft365App", mailboxProtocol = "graph" });
+        Assert.Equal(HttpStatusCode.Created, pw.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, app.StatusCode);
+        var appId = (await JsonOf(app)).GetProperty("assetId").GetGuid();
+        var pwId = (await JsonOf(pw)).GetProperty("assetId").GetGuid();
+        await ExecAsync("UPDATE security.CredentialPresenceChecks SET [Status] = N'Done', Result = N'Present', CheckedAt = SYSUTCDATETIME() WHERE TenantId = @T AND ScopeName = N'graph-box';", ("@T", tenant.TenantId));
+
+        using var graph = await admin.GetAsync(Collection + "?connectionType=mailbox&mailboxProtocol=graph");
+        using var imap = await admin.GetAsync(Collection + "?connectionType=mailbox&mailboxProtocol=imap");
+        using var both = await admin.GetAsync(Collection + "?connectionType=mailbox");
+        using var bad = await admin.GetAsync(Collection + "?connectionType=mailbox&mailboxProtocol=pop3");
+
+        var graphText = await graph.Content.ReadAsStringAsync();
+        var graphItem = Assert.Single(JsonDocument.Parse(graphText).RootElement.EnumerateArray());
+        Assert.Equal(appId, graphItem.GetProperty("assetId").GetGuid());
+        Assert.Equal(("Microsoft365App", "Microsoft 365 app"), (graphItem.GetProperty("kind").GetString(), graphItem.GetProperty("kindLabel").GetString()));
+        var vault = graphItem.GetProperty("vault");
+        Assert.Equal(("Done", "Present"), (vault.GetProperty("status").GetString(), vault.GetProperty("result").GetString()));
+        Assert.Equal(new[] { "checkedAt", "result", "status" }, vault.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+        Assert.NotEqual(JsonValueKind.Null, vault.GetProperty("checkedAt").ValueKind);
+        var imapItem = Assert.Single(JsonDocument.Parse(await imap.Content.ReadAsStringAsync()).RootElement.EnumerateArray());
+        Assert.Equal((pwId, "UsernamePassword", "Mailbox login", "Pending"), (imapItem.GetProperty("assetId").GetGuid(), imapItem.GetProperty("kind").GetString(), imapItem.GetProperty("kindLabel").GetString(), imapItem.GetProperty("vault").GetProperty("status").GetString()));
+        Assert.Equal(2, JsonDocument.Parse(await both.Content.ReadAsStringAsync()).RootElement.GetArrayLength());
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.DoesNotContain("credentials/", graphText, StringComparison.OrdinalIgnoreCase);
+        AssertNoSecretAnywhere(graphText);
+    }
+
     // ------------------------------------------------------------------ replace (retired)
 
     /// <summary>R3-B2: replacing a login is retired for everyone: 410 LOGIN_REPLACE_RETIRED with the plain message, whatever the body (a hostile or malformed body is never read), nothing is written and no audit row exists.</summary>

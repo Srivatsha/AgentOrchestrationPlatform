@@ -48,7 +48,10 @@ public sealed record CredentialLoginCapabilities(bool CanAdd, string? Reason);
 /// <param name="ScopeName">The scope name.</param>
 /// <param name="ConnectionCount">How many of the tenant's non-archived connections use the pair.</param>
 /// <param name="ActiveConnectionCount">How many of the tenant's connections (archived ones too) have an Active revision that uses the pair; replacing the login of such a pair needs connectors.publish (SE-L01).</param>
-public sealed record SavedLogin(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount = 0);
+/// <param name="Kind">The asset's kind (UsernamePassword, Microsoft365App, ApiCredential) or null when not stated.</param>
+/// <param name="KindLabel">The plain label of the kind (SQL login, Website login, Mailbox login, Microsoft 365 app, API credential or Credential).</param>
+/// <param name="Vault">The latest vault presence check of the pair (notChecked when none). Never a value.</param>
+public sealed record SavedLogin(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount = 0, string? Kind = null, string KindLabel = "Credential", VaultCheckState? Vault = null);
 
 /// <summary>The answer to creating a login (revision 3): the pointer the platform made and what the vault team must store. Never a value.</summary>
 /// <param name="AssetId">The new Credential asset.</param>
@@ -97,6 +100,13 @@ public interface ICredentialPresenceChecks
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The latest state, or notChecked.</returns>
     Task<VaultCheckState> LatestAsync(Guid tenantId, string targetType, string scopeName, CancellationToken cancellationToken);
+
+    /// <summary>Reads the latest check of every pair of one target type in ONE set-based query (the saved-logins list shows a vault chip per login).</summary>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="targetType">The target type.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The latest state by scope name (case-insensitive); a scope with no check is absent (the caller reads that as notChecked).</returns>
+    Task<IReadOnlyDictionary<string, VaultCheckState>> LatestForTargetAsync(Guid tenantId, string targetType, CancellationToken cancellationToken);
 }
 
 /// <summary>Limits how often vault checks may be requested (10 per user per 10 minutes, 60 per tenant per hour).</summary>

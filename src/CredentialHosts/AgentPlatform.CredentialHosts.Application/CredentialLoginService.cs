@@ -104,21 +104,37 @@ public sealed class CredentialLoginService
     /// <param name="connectionType">browser, sql-server or mailbox.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>Tenant-wide assets plus project assets of projects the caller can reach, by name.</returns>
-    /// <exception cref="CredentialLoginException">LOGIN_TYPE_NOT_SUPPORTED (400) for any other connection type.</exception>
+    /// <param name="mailboxProtocol">imap or graph for a mailbox list (the kind rule then filters exactly as the link choices do); null lists both mailbox shapes; ignored for other types.</param>
+    /// <exception cref="CredentialLoginException">LOGIN_TYPE_NOT_SUPPORTED (400) for any other connection type; LOGIN_INVALID (400, field mailboxProtocol) for a protocol other than imap or graph.</exception>
     /// <remarks>
     /// Steps:
-    /// 1. Map the connection type to the target type (anything else is 400 LOGIN_TYPE_NOT_SUPPORTED).
-    /// 2. Read the tenant's Credential assets of that target type with their connection counts.
-    /// 3. Keep tenant-wide rows, and project rows only when IProjectAccessPolicy (through the port) says the caller can reach the project (one check per project).
+    /// 1. Map the connection type to the target type (anything else is 400 LOGIN_TYPE_NOT_SUPPORTED); a mailbox protocol must be imap or graph.
+    /// 2. Read the tenant's Credential assets of that target type with their connection counts, and (one set-based query) the latest vault check of every pair of that target type.
+    /// 3. Keep only the kinds CredentialKindRule accepts for the connection (so a Graph mailbox never sees a password or unstated login, IMAP never a Microsoft 365 app).
+    /// 4. Keep tenant-wide rows, and project rows only when IProjectAccessPolicy (through the port) says the caller can reach the project (one check per project); add kind, kind label and vault state.
     /// </remarks>
-    public async Task<IReadOnlyList<SavedLogin>> ListAsync(Guid tenantId, Guid userId, string? connectionType, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<SavedLogin>> ListAsync(Guid tenantId, Guid userId, string? connectionType, CancellationToken cancellationToken, string? mailboxProtocol = null)
     {
         if (!CredentialLoginRules.TryMapTargetType(connectionType, out var target))
         {
             throw Unsupported();
         }
 
-        var rows = await _assets.ListAsync(tenantId, target, cancellationToken).ConfigureAwait(false);
+        var isMailbox = string.Equals(target, "Mailbox", StringComparison.OrdinalIgnoreCase);
+        var protocol = string.IsNullOrWhiteSpace(mailboxProtocol) ? null : mailboxProtocol.Trim().ToLowerInvariant();
+        if (isMailbox && protocol is not null && protocol is not ("imap" or CredentialKindRule.GraphProtocol))
+        {
+            throw new CredentialLoginException("LOGIN_INVALID", 400, "The mailboxProtocol is missing or not acceptable.", "mailboxProtocol");
+        }
+
+        var allRows = await _assets.ListAsync(tenantId, target, cancellationToken).ConfigureAwait(false);
+        var rows = allRows.Where(r => isMailbox && protocol is null
+            ? CredentialKindRule.Accepts(target, "imap", r.TargetType, r.Kind) || CredentialKindRule.Accepts(target, CredentialKindRule.GraphProtocol, r.TargetType, r.Kind)
+            : CredentialKindRule.Accepts(target, isMailbox ? protocol : null, r.TargetType, r.Kind)).ToList();
+        var notChecked = new VaultCheckState("notChecked", null, null, null);
+        var latest = _checks is null || rows.Count == 0
+            ? new Dictionary<string, VaultCheckState>(StringComparer.OrdinalIgnoreCase)
+            : await _checks.LatestForTargetAsync(tenantId, target, cancellationToken).ConfigureAwait(false);
         var reach = new Dictionary<Guid, bool>();
         var list = new List<SavedLogin>();
         foreach (var row in rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
@@ -137,7 +153,9 @@ public sealed class CredentialLoginService
                 }
             }
 
-            list.Add(new SavedLogin(row.AssetId, row.Name, row.ProjectId, row.TargetType, row.ScopeName, row.ConnectionCount, row.ActiveConnectionCount));
+            list.Add(new SavedLogin(
+                row.AssetId, row.Name, row.ProjectId, row.TargetType, row.ScopeName, row.ConnectionCount, row.ActiveConnectionCount,
+                row.Kind, CredentialKindRule.KindLabel(row.TargetType, row.Kind), latest.TryGetValue(row.ScopeName, out var state) ? state : notChecked));
         }
 
         return list;

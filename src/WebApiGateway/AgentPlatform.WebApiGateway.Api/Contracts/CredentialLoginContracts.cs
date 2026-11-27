@@ -18,7 +18,16 @@ public sealed record CredentialLoginCapabilitiesHttpResponse(bool CanAdd, string
 /// <param name="ScopeName">The credential scope name.</param>
 /// <param name="ConnectionCount">How many of the tenant's connections use the login.</param>
 /// <param name="ActiveConnectionCount">How many of the tenant's connections (archived ones too) have an Active revision that uses the login; above 0, replacing it needs connectors.publish (SE-L01).</param>
-public sealed record SavedLoginHttpResponse(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount);
+/// <param name="Kind">UsernamePassword, Microsoft365App, ApiCredential, or null when not stated.</param>
+/// <param name="KindLabel">The plain label of the kind (SQL login, Website login, Mailbox login, Microsoft 365 app, API credential, Credential).</param>
+/// <param name="Vault">The latest vault presence check of the login's pair (status notChecked when none).</param>
+public sealed record SavedLoginHttpResponse(Guid AssetId, string Name, Guid? ProjectId, string TargetType, string ScopeName, int ConnectionCount, int ActiveConnectionCount, string? Kind, string KindLabel, SavedLoginVaultHttpResponse Vault);
+
+/// <summary>The latest vault presence check of a saved login's pair (never a value, path or entry name).</summary>
+/// <param name="Status">notChecked, Pending, Done or Failed.</param>
+/// <param name="Result">Present, Absent or Unknown once closed; null otherwise.</param>
+/// <param name="CheckedAt">When the Broker closed the check (UTC), or null.</param>
+public sealed record SavedLoginVaultHttpResponse(string Status, string? Result, DateTime? CheckedAt);
 
 /// <summary>201 of POST /api/v1/credential-logins.</summary>
 /// <param name="AssetId">The new Credential asset id.</param>

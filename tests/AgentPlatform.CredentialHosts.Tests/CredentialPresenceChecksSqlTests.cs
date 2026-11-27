@@ -86,6 +86,30 @@ public sealed class CredentialPresenceChecksSqlTests
         Assert.Equal("notChecked", (await checks.LatestAsync(other, "Mailbox", scope, CancellationToken.None)).Status);
     }
 
+    /// <summary>The set-based read returns the newest row of every pair of the target type in one query, for the caller's tenant only.</summary>
+    [Fact]
+    public async Task LatestForTarget_ReturnsTheNewestRowOfEachScope_ForTheCallersTenantOnly()
+    {
+        var tenant = await NewTenantAsync();
+        var other = await NewTenantAsync();
+        var user = await NewUserAsync();
+        var one = NewName();
+        var two = NewName();
+        var checks = Checks();
+        var first = await checks.QueueAsync(tenant, user, "Mailbox", one, CancellationToken.None);
+        await ExecAsync("UPDATE security.CredentialPresenceChecks SET [Status] = N'Done', Result = N'Absent', CheckedAt = SYSUTCDATETIME() WHERE CheckId = @I;", ("@I", first.CheckId));
+        var newest = await checks.QueueAsync(tenant, user, "Mailbox", one, CancellationToken.None);
+        await checks.QueueAsync(tenant, user, "Mailbox", two, CancellationToken.None);
+        await checks.QueueAsync(tenant, user, "Browser", NewName(), CancellationToken.None);
+
+        var latest = await checks.LatestForTargetAsync(tenant, "Mailbox", CancellationToken.None);
+
+        Assert.Equal(2, latest.Count);
+        Assert.Equal(("Pending", newest.CheckId), (latest[one].Status, latest[one].CheckId));
+        Assert.Equal("Pending", latest[two].Status);
+        Assert.Empty(await checks.LatestForTargetAsync(other, "Mailbox", CancellationToken.None));
+    }
+
     /// <summary>The CHECK keeps the states consistent: Pending has no result, Done has one, Failed is Unknown; a target outside the three login types is refused.</summary>
     [Fact]
     public async Task Constraints_KeepTheStatesConsistent()

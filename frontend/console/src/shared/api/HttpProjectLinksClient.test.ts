@@ -117,6 +117,20 @@ describe('login and asset calls added for project links', () => {
     expect(init(spy).method).toBe('GET');
   });
 
+  it('lists saved logins with the mailbox protocol only for a mailbox, and returns kind, label and vault state as sent', async () => {
+    const item = { assetId: 'a', name: 'n', projectId: null, targetType: 'Mailbox', scopeName: 's', connectionCount: 0, kind: 'Microsoft365App', kindLabel: 'Microsoft 365 app', vault: { status: 'Done', result: 'Present', checkedAt: 't' } };
+    let spy = stubFetch(200, [item]);
+    const result = await new HttpCredentialLoginsClient().list('mailbox', 'graph');
+    expect(url(spy)).toBe('/api/v1/credential-logins?connectionType=mailbox&mailboxProtocol=graph');
+    expect(result[0]).toMatchObject({ kind: 'Microsoft365App', kindLabel: 'Microsoft 365 app', vault: { status: 'Done', result: 'Present' } });
+    spy = stubFetch(200, []);
+    await new HttpCredentialLoginsClient().list('browser', 'imap');
+    expect(url(spy)).toBe('/api/v1/credential-logins?connectionType=browser');
+    spy = stubFetch(200, []);
+    await new HttpCredentialLoginsClient().list('sql-server');
+    expect(url(spy)).toBe('/api/v1/credential-logins?connectionType=sql-server');
+  });
+
   it('sends the credential kind only when given', async () => {
     let spy = stubFetch(200, {});
     await new HttpAssetClient().upsertCredentialPointer('n', null, 'Relational', 's', false);

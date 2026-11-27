@@ -119,8 +119,8 @@ describe('Link a project: step 1 (how this project signs in)', () => {
     expect(sent).not.toHaveProperty('projectId');
   });
 
-  it('offers the Microsoft 365 app kind for a Microsoft 365 mailbox, where the choices still say the kind is not a password', async () => {
-    const links = fakeLinksClient({ getChoices: vi.fn(async () => sqlChoices({ operations: [], connectionName: 'AP inbox', connectionTypeKey: 'mailbox', canAddLogin: false, addLoginReason: 'LOGIN_KIND_NOT_PASSWORD', offeredKindLabel: 'Microsoft 365 app' })) });
+  it('offers the Microsoft 365 app kind for a Microsoft 365 mailbox, from the server offeredKind', async () => {
+    const links = fakeLinksClient({ getChoices: vi.fn(async () => sqlChoices({ operations: [], connectionName: 'AP inbox', connectionTypeKey: 'mailbox', canAddLogin: true, addLoginReason: null, offeredKindLabel: 'Microsoft 365 app', offeredKind: 'Microsoft365App' })) });
     const { logins } = mount({}, links);
     await pickProject();
     expect(screen.getByLabelText('New login')).toBeEnabled();
@@ -130,6 +130,13 @@ describe('Link a project: step 1 (how this project signs in)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create login' }));
     await screen.findByTestId('vault-entry-notice');
     expect(logins.add.mock.calls[0][0]).toMatchObject({ kind: 'Microsoft365App' });
+  });
+
+  it('does not offer New login when the server says it cannot add one, whatever the old reason codes were', async () => {
+    const links = fakeLinksClient({ getChoices: vi.fn(async () => sqlChoices({ operations: [], connectionTypeKey: 'mailbox', canAddLogin: false, addLoginReason: 'LOGIN_KIND_NOT_PASSWORD', offeredKind: 'Microsoft365App' })) });
+    mount({}, links);
+    await pickProject();
+    expect(screen.getByLabelText('New login')).toBeDisabled();
   });
 
   it('greys out New login with the plain reason for a connection type that has no logins', async () => {

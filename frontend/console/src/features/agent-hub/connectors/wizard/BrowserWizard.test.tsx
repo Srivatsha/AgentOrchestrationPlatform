@@ -122,8 +122,16 @@ describe('Sign-in step', () => {
     expect(screen.getByRole('radio', { name: 'New login' })).toBeEnabled();
     expect(screen.getByRole('radio', { name: 'No sign-in' })).toBeInTheDocument();
     const options = Array.from(screen.getByLabelText('Saved login').querySelectorAll('option')).map((o) => o.textContent);
-    expect(options).toContain('Demo Portal login (used by 2 connections)');
-    expect(options).toContain('Orders login (used by 1 connection)');
+    expect(options).toContain('Demo Portal login (used by 2 connections) · In the vault');
+    expect(options).toContain('Orders login (used by 1 connection) · Not checked yet');
+  });
+
+  it('reads each option vault chip from the list itself: no vault check is fetched until a login is chosen, and the list asks for no mailbox protocol', async () => {
+    const { logins } = mount();
+    await toSignIn();
+    await screen.findByRole('option', { name: /Orders login/ });
+    expect(logins.list).toHaveBeenCalledWith('browser', undefined);
+    expect(logins.getVaultCheck).not.toHaveBeenCalled();
   });
 
   it('asks a login for SQL Server and Mailbox: no No sign-in choice, and Next without one says so', async () => {

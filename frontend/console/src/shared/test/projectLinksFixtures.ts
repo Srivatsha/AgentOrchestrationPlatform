@@ -84,6 +84,7 @@ export function sqlChoices(over: Partial<LinkChoices> = {}): LinkChoices {
     connectionName: 'ERP database',
     connectionTypeKey: 'sql-server',
     offeredKindLabel: 'SQL login',
+    offeredKind: 'UsernamePassword',
     destination: 'erp-sql.corp.local, database ErpMain',
     ...over,
   };

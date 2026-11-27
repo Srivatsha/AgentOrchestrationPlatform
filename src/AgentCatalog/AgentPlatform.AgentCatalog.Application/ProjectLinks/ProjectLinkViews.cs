@@ -113,14 +113,15 @@ public sealed record LinkChoiceOperationView(string Key, string DisplayName, str
 /// <param name="Operations">The connection's operations (empty for Browser and Mailbox).</param>
 /// <param name="NeedsLogin">True when the connection takes a login (it has a credential pair or implies a target type).</param>
 /// <param name="CanAddLogin">True when "Add a new login" is possible for this connection type on this platform.</param>
-/// <param name="AddLoginReason">The fixed code when it is not (LOGIN_STORE_NOT_CONFIGURED, LOGIN_TYPE_NOT_SUPPORTED, LOGIN_KIND_NOT_PASSWORD), else null.</param>
+/// <param name="AddLoginReason">The fixed code when it is not (LOGIN_TYPE_NOT_SUPPORTED), else null.</param>
 /// <param name="ConnectionName">The connection name.</param>
 /// <param name="ConnectionTypeKey">The connection type key.</param>
 /// <param name="OfferedKindLabel">The kind label offered ("SQL login"), for "Only SQL login logins are offered, because this is a sql-server connection".</param>
 /// <param name="Destination">The destination in plain words, or null.</param>
+/// <param name="OfferedKind">The kind code a new login for this connection takes (UsernamePassword, Microsoft365App or ApiCredential), or null when the connection takes no login.</param>
 public sealed record LinkChoicesView(
     IReadOnlyList<LinkChoiceLoginView> Logins, IReadOnlyList<LinkChoiceOperationView> Operations, bool NeedsLogin, bool CanAddLogin, string? AddLoginReason,
-    string ConnectionName, string ConnectionTypeKey, string? OfferedKindLabel, string? Destination);
+    string ConnectionName, string ConnectionTypeKey, string? OfferedKindLabel, string? Destination, string? OfferedKind = null);
 
 /// <summary>The answer to a request or a change.</summary>
 /// <param name="LinkId">The link.</param>

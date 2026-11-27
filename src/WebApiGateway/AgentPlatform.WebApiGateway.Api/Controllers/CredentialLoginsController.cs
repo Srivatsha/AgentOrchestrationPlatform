@@ -2,8 +2,9 @@
 // HTTP entry point of "logins by name" (build-browser-connection-wizard A4; threat note docs/architecture/threat-models/credential-logins.md), REVISED by revision 3 of build-project-connections
 // (owner, 2026-11-26: logins come only from the vault; the Console and the platform NEVER take a username or password). Routes:
 //   GET  /api/v1/credential-logins/capabilities          { canAdd, reason }: whether the caller may add a login. Decided by permissions only (connectors.manage): no login store is needed.
-//   GET  /api/v1/credential-logins?connectionType=       the saved logins (Credential assets) of browser, sql-server or mailbox the caller can reach: [{ assetId, name, projectId,
-//                                                        targetType, scopeName, connectionCount, activeConnectionCount }]. Never a value.
+//   GET  /api/v1/credential-logins?connectionType=&mailboxProtocol=   the saved logins (Credential assets) of browser, sql-server or mailbox the caller can reach, filtered by CredentialKindRule
+//                                                        (mailboxProtocol imap|graph optional): [{ assetId, name, projectId, targetType, scopeName, connectionCount, activeConnectionCount,
+//                                                        kind, kindLabel, vault: { status, result, checkedAt } }]. Never a value.
 //   POST /api/v1/credential-logins                       { connectionId, loginName, kind, projectId? } -> 201 { assetId, loginName, targetType, scopeName, kind, vaultEntryName, fields }.
 //                                                        Creates ONLY the scope row and the Credential asset (with its kind); it writes NOTHING to the vault and queues a vault check.
 //                                                        vaultEntryName is the LOGICAL name the vault team stores the login under (CredentialSecretNaming; the client never sends any part of it) and fields
@@ -86,15 +87,18 @@ public sealed class CredentialLoginsController : CatalogControllerBase
 
     /// <summary>Lists the saved logins of one connection type that the caller can reach.</summary>
     /// <param name="connectionType">browser, sql-server or mailbox.</param>
+    /// <param name="mailboxProtocol">Optional imap or graph for a mailbox list: the kind rule filters exactly as the link choices do.</param>
     /// <param name="cancellationToken">Request cancellation.</param>
-    /// <returns>200 the logins; 400 LOGIN_TYPE_NOT_SUPPORTED for any other type.</returns>
-    /// <remarks>Steps: no-store; require connectors.manage; ask the service (tenant-wide assets, plus project assets the caller can reach through IProjectAccessPolicy).</remarks>
+    /// <returns>200 the logins with kind, kindLabel and vault { status, result, checkedAt }; 400 LOGIN_TYPE_NOT_SUPPORTED for any other type, LOGIN_INVALID for another protocol.</returns>
+    /// <remarks>Steps: no-store; require connectors.manage; ask the service (tenant-wide assets, plus project assets the caller can reach through IProjectAccessPolicy, filtered by the kind rule, with the latest vault check from one set-based read).</remarks>
     [HttpGet]
-    public Task<IActionResult> List([FromQuery] string? connectionType, CancellationToken cancellationToken) => LoginRunAsync(async () =>
+    public Task<IActionResult> List([FromQuery] string? connectionType, [FromQuery] string? mailboxProtocol, CancellationToken cancellationToken) => LoginRunAsync(async () =>
     {
         var (tenantId, userId) = await _guard.RequireAsync(CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false);
-        var logins = await _service.ListAsync(tenantId, userId, connectionType, cancellationToken).ConfigureAwait(false);
-        return Ok(logins.Select(l => new SavedLoginHttpResponse(l.AssetId, l.Name, l.ProjectId, l.TargetType, l.ScopeName, l.ConnectionCount, l.ActiveConnectionCount)).ToList());
+        var logins = await _service.ListAsync(tenantId, userId, connectionType, cancellationToken, mailboxProtocol).ConfigureAwait(false);
+        return Ok(logins.Select(l => new SavedLoginHttpResponse(
+            l.AssetId, l.Name, l.ProjectId, l.TargetType, l.ScopeName, l.ConnectionCount, l.ActiveConnectionCount, l.Kind, l.KindLabel,
+            new SavedLoginVaultHttpResponse((l.Vault ?? new VaultCheckState("notChecked", null, null, null)).Status, l.Vault?.Result, l.Vault?.CheckedAt))).ToList());
     });
 
     /// <summary>Creates a login: the scope row and the Credential asset (with its kind). Nothing is written to the vault; the platform derives the scope and the target type.</summary>

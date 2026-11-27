@@ -94,9 +94,6 @@ export function addLoginReasonWords(reason: string | null): string {
   switch (reason) {
     case 'LOGIN_TYPE_NOT_SUPPORTED':
       return 'A login cannot be created here for this kind of connection. Ask your platform team to create it, then choose it here.';
-    case 'LOGIN_KIND_NOT_PASSWORD':
-      return 'This connection does not take a login of a kind that can be created here. Ask your platform team to create it, then choose it here.';
-    case 'LOGIN_STORE_NOT_CONFIGURED':
     default:
       return 'A login cannot be created here right now. Ask your platform team to create it, then choose it here.';
   }

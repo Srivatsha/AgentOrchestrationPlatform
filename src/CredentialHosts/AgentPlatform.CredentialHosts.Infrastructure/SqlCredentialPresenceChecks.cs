@@ -83,6 +83,32 @@ public sealed class SqlCredentialPresenceChecks : ICredentialPresenceChecks
             reader.GetGuid(0));
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Steps: one tenant- and target-filtered SELECT that numbers each scope's rows newest first (ROW_NUMBER over the scope) and keeps the first; the result is keyed by scope name, case-insensitive. No per-login query.</remarks>
+    public async Task<IReadOnlyDictionary<string, VaultCheckState>> LatestForTargetAsync(Guid tenantId, string targetType, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(_connectionString());
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT ScopeName, CheckId, [Status], Result, CheckedAt FROM (SELECT ScopeName, CheckId, [Status], Result, CheckedAt, " +
+            "ROW_NUMBER() OVER (PARTITION BY ScopeName ORDER BY RequestedAt DESC) AS Rn FROM security.CredentialPresenceChecks WHERE TenantId = @Tenant AND TargetType = @Target) latest WHERE Rn = 1;";
+        command.Parameters.Add(new SqlParameter("@Tenant", SqlDbType.UniqueIdentifier) { Value = tenantId });
+        command.Parameters.Add(new SqlParameter("@Target", SqlDbType.NVarChar, 50) { Value = targetType });
+        var result = new Dictionary<string, VaultCheckState>(StringComparer.OrdinalIgnoreCase);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            result[reader.GetString(0)] = new VaultCheckState(
+                reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.IsDBNull(4) ? null : DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc),
+                reader.GetGuid(1));
+        }
+
+        return result;
+    }
+
     /// <summary>Builds a parameterised command with the tenant, target type and scope parameters.</summary>
     /// <param name="connection">The open connection.</param>
     /// <param name="sql">The constant statement.</param>

@@ -218,8 +218,8 @@ export function fakeWizardClient(over: Partial<IConnectionWizardClient> = {}): I
 /** Two saved logins, as the login list returns them for any connection type (the target type follows the type asked for). */
 export function savedLogins(targetType = 'Browser'): SavedLogin[] {
   return [
-    { assetId: 'asset-1', name: 'Demo Portal login', projectId: null, targetType, scopeName: 'demo-portal', connectionCount: 2 },
-    { assetId: 'asset-2', name: 'Orders login', projectId: null, targetType, scopeName: 'orders-read', connectionCount: 1 },
+    { assetId: 'asset-1', name: 'Demo Portal login', projectId: null, targetType, scopeName: 'demo-portal', connectionCount: 2, kind: 'UsernamePassword', kindLabel: 'Website login', vault: { status: 'Done', result: 'Present', checkedAt: '2026-11-27T08:00:00Z' } },
+    { assetId: 'asset-2', name: 'Orders login', projectId: null, targetType, scopeName: 'orders-read', connectionCount: 1, kind: 'UsernamePassword', kindLabel: 'SQL login', vault: { status: 'notChecked', result: null, checkedAt: null } },
   ];
 }
 

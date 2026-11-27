@@ -333,6 +333,66 @@ public sealed class CredentialLoginServiceTests
         Assert.Equal(new[] { "Mine", "Shared" }, list.Select(l => l.Name).ToArray());
     }
 
+    /// <summary>The mailbox list follows the kind rule by protocol; graph never offers a password or unstated login, imap never a Microsoft 365 app; no protocol lists both shapes; another protocol is invalid.</summary>
+    [Fact]
+    public async Task List_AppliesTheKindRuleByMailboxProtocol()
+    {
+        var rig = new Rig();
+        var password = Guid.NewGuid();
+        var unstated = Guid.NewGuid();
+        var app = Guid.NewGuid();
+        rig.Assets.Rows.Add(new CredentialAssetRow(password, "Pw", null, "Mailbox", "pw", 0, 0, "UsernamePassword"));
+        rig.Assets.Rows.Add(new CredentialAssetRow(unstated, "Unstated", null, "Mailbox", "un", 0, 0, null));
+        rig.Assets.Rows.Add(new CredentialAssetRow(app, "App", null, "Mailbox", "app", 0, 0, "Microsoft365App"));
+
+        var graph = await rig.Service.ListAsync(Tenant, User, "mailbox", CancellationToken.None, "graph");
+        var imap = await rig.Service.ListAsync(Tenant, User, "mailbox", CancellationToken.None, "IMAP");
+        var both = await rig.Service.ListAsync(Tenant, User, "mailbox", CancellationToken.None);
+
+        Assert.Equal(new[] { app }, graph.Select(l => l.AssetId).ToArray());
+        Assert.Equal(new[] { "Microsoft365App" }, graph.Select(l => l.Kind).ToArray());
+        Assert.Equal(new[] { "Microsoft 365 app" }, graph.Select(l => l.KindLabel).ToArray());
+        Assert.Equal(new[] { app, password, unstated }.OrderBy(i => i).ToArray(), both.Select(l => l.AssetId).OrderBy(i => i).ToArray());
+        Assert.Equal(new[] { password, unstated }.OrderBy(i => i).ToArray(), imap.Select(l => l.AssetId).OrderBy(i => i).ToArray());
+        Assert.Equal("Credential", imap.Single(l => l.AssetId == unstated).KindLabel);
+        var bad = await RefusedAsync(rig.Service.ListAsync(Tenant, User, "mailbox", CancellationToken.None, "pop3"));
+        Assert.Equal(("LOGIN_INVALID", "mailboxProtocol"), (bad.Code, bad.Field));
+    }
+
+    /// <summary>Browser and SQL lists never offer a Microsoft 365 app or API credential login.</summary>
+    [Fact]
+    public async Task List_NonMailbox_NeverOffersAMicrosoft365OrApiLogin()
+    {
+        var rig = new Rig();
+        rig.Assets.Rows.Add(new CredentialAssetRow(Guid.NewGuid(), "Ok", null, "Browser", "ok", 0, 0, "UsernamePassword"));
+        rig.Assets.Rows.Add(new CredentialAssetRow(Guid.NewGuid(), "Wrong", null, "Browser", "wrong", 0, 0, "Microsoft365App"));
+
+        var list = await rig.Service.ListAsync(Tenant, User, "browser", CancellationToken.None);
+
+        Assert.Equal(new[] { "Ok" }, list.Select(l => l.Name).ToArray());
+    }
+
+    /// <summary>The vault state of every listed login comes from ONE set-based read of the check table; a pair with no check is notChecked.</summary>
+    [Fact]
+    public async Task List_CarriesTheVaultState_FromOneSetBasedRead()
+    {
+        var rig = new Rig();
+        for (var i = 0; i < 5; i++)
+        {
+            rig.Assets.Rows.Add(new CredentialAssetRow(Guid.NewGuid(), "Login " + i, null, "Browser", "scope" + i, 0, 0, "UsernamePassword"));
+        }
+
+        var checkedAt = DateTime.UtcNow;
+        rig.Checks.ByScope["scope2"] = new VaultCheckState("Done", "Present", checkedAt, Guid.NewGuid());
+
+        var list = await rig.Service.ListAsync(Tenant, User, "browser", CancellationToken.None);
+
+        Assert.Equal(1, rig.Checks.TargetReads);
+        Assert.Equal(("Done", "Present", checkedAt), (list.Single(l => l.ScopeName == "scope2").Vault!.Status, list.Single(l => l.ScopeName == "scope2").Vault!.Result, list.Single(l => l.ScopeName == "scope2").Vault!.CheckedAt));
+        Assert.All(list.Where(l => l.ScopeName != "scope2"), l => Assert.Equal(("notChecked", null), (l.Vault!.Status, l.Vault.Result)));
+        Assert.Null(rig.Checks.LatestPair); // never one read per login
+    }
+
     /// <summary>A held scope lock is a conflict and the lock is released on every path.</summary>
     [Fact]
     public async Task Create_WhenTheScopeLockIsHeld_IsAConflict_AndTheLockIsReleasedOnEveryPath()
@@ -709,6 +769,15 @@ public sealed class CredentialLoginServiceTests
         {
             LatestPair = (targetType, scopeName);
             return Task.FromResult(Latest);
+        }
+
+        public readonly Dictionary<string, VaultCheckState> ByScope = new(StringComparer.OrdinalIgnoreCase);
+        public int TargetReads;
+
+        public Task<IReadOnlyDictionary<string, VaultCheckState>> LatestForTargetAsync(Guid tenantId, string targetType, CancellationToken cancellationToken)
+        {
+            TargetReads++;
+            return Task.FromResult<IReadOnlyDictionary<string, VaultCheckState>>(ByScope);
         }
     }
 

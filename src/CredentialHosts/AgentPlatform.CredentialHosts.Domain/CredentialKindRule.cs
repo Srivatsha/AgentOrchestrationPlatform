@@ -133,6 +133,17 @@ public static class CredentialKindRule
         _ => "Credential",
     };
 
+    /// <summary>The kind code a new login for a connection takes: Microsoft365App for a Graph mailbox, ApiCredential for HttpApi, otherwise UsernamePassword.</summary>
+    /// <param name="connectionTargetType">The connection's credential target type.</param>
+    /// <param name="mailboxProtocol">imap or graph for a mailbox, else null.</param>
+    /// <returns>The kind code.</returns>
+    public static string OfferedKind(string? connectionTargetType, string? mailboxProtocol) =>
+        string.Equals(connectionTargetType, "Mailbox", StringComparison.OrdinalIgnoreCase) && string.Equals(mailboxProtocol, GraphProtocol, StringComparison.OrdinalIgnoreCase)
+            ? Microsoft365App
+            : string.Equals(connectionTargetType, CredentialHostNormalizer.HttpApiTargetType, StringComparison.OrdinalIgnoreCase)
+                ? ApiCredential
+                : UsernamePassword;
+
     /// <summary>The plain sentence that names the kind of login a connection type offers, for "Only X logins are offered, because this is a Y connection".</summary>
     /// <param name="connectionTargetType">The connection's credential target type.</param>
     /// <param name="mailboxProtocol">imap or graph for a mailbox, else null.</param>

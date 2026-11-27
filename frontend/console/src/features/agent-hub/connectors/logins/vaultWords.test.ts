@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/shared/api/errors';
 import { describePausedReason } from '../intake/intakeModel';
-import { LOGIN_NOT_IN_VAULT_TEXT, describeVaultCheckFailure, offeredKind, vaultChip } from './vaultWords';
+import { LOGIN_NOT_IN_VAULT_TEXT, describeVaultCheckFailure, offeredKind, offeredKindFromCode, vaultChip } from './vaultWords';
 
 const state = (status: 'notChecked' | 'Pending' | 'Done' | 'Failed', result: 'Present' | 'Absent' | 'Unknown' | null) => ({ status, result, checkedAt: null, checkId: null });
 
@@ -30,6 +30,16 @@ describe('offeredKind', () => {
     expect(offeredKind('mailbox', null, 'imap').kind).toBe('UsernamePassword');
     expect(offeredKind('mailbox', null, 'graph')).toEqual({ kind: 'Microsoft365App', label: 'Microsoft 365 app' });
     expect(offeredKind('mailbox', 'Microsoft 365 app').kind).toBe('Microsoft365App');
+  });
+});
+
+describe('offeredKindFromCode', () => {
+  it('maps the server kind code to the kind and its label, and null to null', () => {
+    expect(offeredKindFromCode('Microsoft365App')).toEqual({ kind: 'Microsoft365App', label: 'Microsoft 365 app' });
+    expect(offeredKindFromCode('UsernamePassword')).toEqual({ kind: 'UsernamePassword', label: 'Username and password' });
+    expect(offeredKindFromCode('ApiCredential')?.kind).toBe('ApiCredential');
+    expect(offeredKindFromCode(null)).toBeNull();
+    expect(offeredKindFromCode('Other')).toBeNull();
   });
 });
 

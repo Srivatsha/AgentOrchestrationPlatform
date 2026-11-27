@@ -540,11 +540,11 @@ public sealed class ProjectConnectionLinkServiceTests
         var choices = await r.Maker.GetChoicesAsync(graph.Id, r.W.ProjectA, CancellationToken.None);
         Assert.Equal(new[] { app }, choices.Logins.Select(l => l.AssetId).ToArray());
         Assert.Equal("Microsoft 365 app", choices.OfferedKindLabel);
-        Assert.False(choices.CanAddLogin);
-        Assert.Equal("LOGIN_KIND_NOT_PASSWORD", choices.AddLoginReason);
+        Assert.Equal((true, null, "Microsoft365App"), (choices.CanAddLogin, choices.AddLoginReason, choices.OfferedKind)); // a Graph mailbox can add a Microsoft 365 app login
         var imapChoices = await r.Maker.GetChoicesAsync(imap.Id, r.W.ProjectA, CancellationToken.None);
         Assert.DoesNotContain(imapChoices.Logins, l => l.AssetId == app);
-        Assert.Equal((true, null), (imapChoices.CanAddLogin, imapChoices.AddLoginReason));
+        Assert.Equal((true, null, "UsernamePassword"), (imapChoices.CanAddLogin, imapChoices.AddLoginReason, imapChoices.OfferedKind));
+        Assert.Equal("ApiCredential", (await r.Maker.GetChoicesAsync(http.Id, r.W.ProjectA, CancellationToken.None)).OfferedKind);
 
         var ok = await r.Maker.RequestAsync(new CreateLinkCommand(graph.Id, r.W.ProjectA, app, "all", null), CancellationToken.None);
         Assert.Equal("WaitingForApproval", ok.Status);
@@ -1002,10 +1002,11 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.DoesNotContain(choices.Logins, l => l.AssetId == unregisteredProjectAsset);
         Assert.DoesNotContain(choices.Logins, l => l.AssetId == projectTwo); // another project's asset is never offered
         Assert.Equal(("Table", "Operation (GET)"), (choices.Operations[0].Kind, choices.Operations[1].Kind));
-        Assert.Equal((true, true, null, "SQL login"), (choices.NeedsLogin, choices.CanAddLogin, choices.AddLoginReason, choices.OfferedKindLabel));
+        Assert.Equal((true, true, null, "SQL login", "UsernamePassword"), (choices.NeedsLogin, choices.CanAddLogin, choices.AddLoginReason, choices.OfferedKindLabel, choices.OfferedKind));
 
-        r.Logins.CanStore = false;
-        Assert.Equal("LOGIN_STORE_NOT_CONFIGURED", (await r.Maker.GetChoicesAsync(sql.Id, r.W.ProjectA, CancellationToken.None)).AddLoginReason);
+        r.Logins.CanStore = false; // the store no longer matters: logins carry no value
+        var again = await r.Maker.GetChoicesAsync(sql.Id, r.W.ProjectA, CancellationToken.None);
+        Assert.Equal((true, null), (again.CanAddLogin, again.AddLoginReason));
         Assert.Equal("LOGIN_TYPE_NOT_SUPPORTED", (await r.Maker.GetChoicesAsync(http.Id, r.W.ProjectA, CancellationToken.None)).AddLoginReason);
     }
 

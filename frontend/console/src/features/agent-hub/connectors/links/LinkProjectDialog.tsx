@@ -23,7 +23,7 @@ import { Alert, Button } from '@/shared/ui';
 import { Dialog } from '@/shared/ui/Dialog';
 import { NewLoginForm, VaultEntryNotice } from '../logins/NewLogin';
 import { VaultStatus } from '../logins/VaultStatus';
-import { offeredKind } from '../logins/vaultWords';
+import { offeredKindFromCode } from '../logins/vaultWords';
 import { NO_SEPARATE_DATA_LINE, OUTSIDE_PROJECT_LABEL, addLoginReasonWords, connectionTypeWords, describeLinkFailure, kindLine } from './linkWords';
 
 /** What the dialog is asked to do. */
@@ -119,10 +119,10 @@ export function LinkProjectDialog(props: LinkProjectDialogProps) {
   /** Whether Next goes to step 2: only a new link with operations (a change already holds the current picks and can go there by choice). */
   const goesToData = hasOps && mode === 'create';
   const loginChosen = !needsLogin || loginId !== '';
-  /** The one kind of login this connection accepts (Microsoft 365 app for a Microsoft 365 mailbox, else Username and password). */
-  const kind = choices ? offeredKind(choices.connectionTypeKey, choices.offeredKindLabel) : null;
-  /** New login is possible for a connection type that has logins; the choices' own `canAddLogin` stays false for Microsoft 365 (an old reason), which New login now serves. */
-  const canAdd = !!choices && LOGIN_TYPES.includes(choices.connectionTypeKey) && (choices.canAddLogin || choices.addLoginReason === 'LOGIN_KIND_NOT_PASSWORD');
+  /** The one kind of login this connection accepts, exactly as the server offers it (`offeredKind`). */
+  const kind = choices ? offeredKindFromCode(choices.offeredKind) : null;
+  /** New login is possible when the server says so (permissions and connection type) for a connection type that has logins. */
+  const canAdd = !!choices && LOGIN_TYPES.includes(choices.connectionTypeKey) && choices.canAddLogin && kind !== null;
   const logins = choices?.logins ?? [];
   const connectionLabel = choices?.connectionName ?? props.connection?.name ?? props.chooseConnections?.find((c) => c.connectionId === connId)?.name ?? 'the connection';
   const chosenLogin = logins.find((l) => l.assetId === loginId) ?? (justAdded && justAdded.assetId === loginId ? { name: justAdded.loginName } : null);

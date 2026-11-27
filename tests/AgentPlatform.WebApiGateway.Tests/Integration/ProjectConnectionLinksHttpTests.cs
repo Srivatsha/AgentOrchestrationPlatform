@@ -316,7 +316,7 @@ public sealed class ProjectConnectionLinksHttpTests : IClassFixture<PrincipalKin
         var choices = await JsonOf(await owner.GetAsync($"{Links}/choices?connectionId={s.Connection}&projectId={s.Project}"));
 
         Assert.Equal(
-            new[] { "addLoginReason", "canAddLogin", "connectionName", "connectionTypeKey", "destination", "logins", "needsLogin", "offeredKindLabel", "operations" },
+            new[] { "addLoginReason", "canAddLogin", "connectionName", "connectionTypeKey", "destination", "logins", "needsLogin", "offeredKind", "offeredKindLabel", "operations" },
             choices.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "assetId", "isConnectionLogin", "kindLabel", "name", "scope" }, choices.GetProperty("logins")[0].EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "displayName", "key", "kind" }, choices.GetProperty("operations")[0].EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());

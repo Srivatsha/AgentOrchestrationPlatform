@@ -94,12 +94,14 @@ export interface LinkChoices {
   operations: LinkOperation[];
   needsLogin: boolean;
   canAddLogin: boolean;
-  /** A fixed code (LOGIN_STORE_NOT_CONFIGURED, LOGIN_TYPE_NOT_SUPPORTED, LOGIN_KIND_NOT_PASSWORD) when canAddLogin is false, else null. */
+  /** A fixed code (LOGIN_TYPE_NOT_SUPPORTED) when canAddLogin is false, else null. Answered from permissions and the connection type only. */
   addLoginReason: string | null;
   connectionName: string;
   connectionTypeKey: string;
   /** The kind label offered ("SQL login"), or null. */
   offeredKindLabel: string | null;
+  /** The kind code a new login for this connection takes (UsernamePassword, Microsoft365App or ApiCredential), or null when the connection takes no login. */
+  offeredKind: string | null;
   destination: string | null;
 }
 

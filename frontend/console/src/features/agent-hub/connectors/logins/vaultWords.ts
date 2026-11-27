@@ -23,7 +23,7 @@ export interface VaultChip {
  * @param state The latest check, or null while it is being read.
  * @returns The chip label and tone: Present is "In the vault", Absent "Not in the vault yet", notChecked "Not checked yet", Pending "Checking...", Unknown or Failed "Could not check".
  */
-export function vaultChip(state: VaultCheckState | null): VaultChip {
+export function vaultChip(state: Pick<VaultCheckState, 'status' | 'result'> | null): VaultChip {
   if (!state) return { label: 'Checking...', tone: 'neutral' };
   if (state.status === 'Pending') return { label: 'Checking...', tone: 'neutral' };
   if (state.status === 'notChecked') return { label: 'Not checked yet', tone: 'neutral' };
@@ -48,6 +48,24 @@ export interface OfferedKind {
 export function offeredKind(typeKey: string, offeredKindLabel: string | null | undefined, mailboxProtocol?: string | null): OfferedKind {
   const m365 = (typeKey === 'mailbox' && mailboxProtocol === 'graph') || offeredKindLabel === 'Microsoft 365 app';
   return m365 ? { kind: 'Microsoft365App', label: 'Microsoft 365 app' } : { kind: 'UsernamePassword', label: 'Username and password' };
+}
+
+/**
+ * Maps the kind code the server offers (the link choices' `offeredKind`) to the kind and label the Console shows.
+ * @param code The kind code from the server (UsernamePassword, Microsoft365App or ApiCredential), or null.
+ * @returns The kind and its label; null when the server offered none.
+ */
+export function offeredKindFromCode(code: string | null | undefined): OfferedKind | null {
+  switch (code) {
+    case 'Microsoft365App':
+      return { kind: 'Microsoft365App', label: 'Microsoft 365 app' };
+    case 'ApiCredential':
+      return { kind: 'ApiCredential', label: 'API credential' };
+    case 'UsernamePassword':
+      return { kind: 'UsernamePassword', label: 'Username and password' };
+    default:
+      return null;
+  }
 }
 
 /**
