@@ -282,7 +282,7 @@ public sealed class RelationalWizardEndToEndTests
             broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "Relational", "db-read", JsonSerializer.Serialize(new { username = LabReader, password }));
 
             // The Runner exactly as the Worker host composes it: Development, the Broker source (no integrated opt-in), the real relational engine, the platform audit.
-            var (_, runId) = await DefinitionRig.SeedRunAsync(world, projectId: null);
+            var (runProject, runId) = await DefinitionRig.SeedRunAsync(world, projectId: null);
             await DefinitionRig.ExecAsync(
                 "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'Relational', N'db-read' FROM execution.RunHistory WHERE RunId = @R;", ("@R", runId));
             var logs = new CollectingLoggerProvider();
@@ -345,6 +345,11 @@ public sealed class RelationalWizardEndToEndTests
             var view = await checker.Approvals.GetAsync(submission.SubmissionId, default);
             await checker.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
             Assert.Equal("Active", await ScalarTextAsync("master", $"SELECT Status FROM [{new SqlConnectionStringBuilder(TestDatabase.ConnectionString()).InitialCatalog}].connectors.ConnectionRevisions WHERE RevisionId = @R;", ("@R", final.RevisionId)));
+
+            // 4b. LINKS (build-project-connections): a run leases only through an APPROVED project link, and approving the connection creates none. As an admin would after the approval, link the run's
+            // project and the workflows outside a project (the DTF run below) to the connection with its own pair, through the legal Pending-then-Approved path.
+            await DefinitionRig.SeedLinkAsync(world, final.ConnectionId, runProject, "Relational", "db-read");
+            await DefinitionRig.SeedLinkAsync(world, final.ConnectionId, null, "Relational", "db-read");
 
             // 5. RUN: a tool call reads rows through the connection; the run lease is per call and revoked at step end.
             var runtime = provider.GetRequiredService<IRelationalToolRuntime>();
