@@ -109,6 +109,15 @@ public sealed record LinkChoiceLoginView(Guid AssetId, string Name, string Scope
 /// <param name="KindLabel">D6 (project connections b): Table, View, Indexed view, Materialized view, Query, "Table or view" (a legacy table or view), or the same as Kind for others.</param>
 public sealed record LinkChoiceOperationView(string Key, string DisplayName, string Kind, string? KindLabel = null);
 
+/// <summary>One operation a Selected scope lists in the link APPROVAL view (SE-B19): the choice fields plus what it returns and what it reads, so the approver knows what a granted key reads.</summary>
+/// <param name="Key">The operation key.</param>
+/// <param name="DisplayName">The name shown.</param>
+/// <param name="Kind">Table, View, Query or Operation.</param>
+/// <param name="KindLabel">Table, View, Indexed view, Materialized view, Query, "Table or view" (a legacy table or view), or the same as Kind for others.</param>
+/// <param name="Description">What the operation returns (as the connection's author wrote it); null when none.</param>
+/// <param name="ReadsFrom">For a Relational operation the names it reads (a table's own object, a query's parsed sources); null for others. A display aid, never an authority.</param>
+public sealed record LinkScopeOperationView(string Key, string DisplayName, string Kind, string? KindLabel = null, string? Description = null, IReadOnlyList<string>? ReadsFrom = null);
+
 /// <summary>One data item that exists only in the connection's Draft (D6): shown disabled with "(waiting for approval)"; never offered to a request.</summary>
 /// <param name="Key">The operation key.</param>
 /// <param name="DisplayName">The name shown.</param>
@@ -141,7 +150,7 @@ public sealed record LinkRequestedView(Guid LinkId, Guid RevisionId, string Stat
 /// <param name="Mode">all or selected.</param>
 /// <param name="Operations">The operations a selected scope lists (names and kinds; keys the connection no longer offers show with their key as name).</param>
 /// <param name="TotalOperations">How many operations the connection offers now.</param>
-public sealed record LinkDataScopeView(string Mode, IReadOnlyList<LinkChoiceOperationView> Operations, int TotalOperations);
+public sealed record LinkDataScopeView(string Mode, IReadOnlyList<LinkScopeOperationView> Operations, int TotalOperations);
 
 /// <summary>One "That login also reaches" line.</summary>
 /// <param name="ConnectionName">The connection.</param>

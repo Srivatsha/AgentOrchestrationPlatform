@@ -348,6 +348,12 @@ public static class WriteRightWarnings
 
     /// <summary>The login can reach other user databases.</summary>
     public const string LoginCanReachOtherDatabases = "LOGIN_CAN_REACH_OTHER_DATABASES";
+
+    /// <summary>
+    /// build-project-connections-b SE-B11 (owner, 2026-11-27): the connection answered but the write-rights probe did not, so the login's rights are UNKNOWN. A Test that carries it never counts as
+    /// "checked read-only" when a query is approved (fail closed); it is not a can-write code.
+    /// </summary>
+    public const string LoginRightsUnknown = "LOGIN_RIGHTS_UNKNOWN";
 }
 
 /// <summary>The result of write-right detection.</summary>

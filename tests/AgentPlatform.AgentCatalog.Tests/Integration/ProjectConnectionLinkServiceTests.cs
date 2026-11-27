@@ -1173,6 +1173,34 @@ public sealed class ProjectConnectionLinkServiceTests
         Assert.Equal(allLink.RevisionId, allRow.ApprovedRevisionId);
     }
 
+    private const string DataManifest = """
+        {"manifestVersion":1,"engine":"Relational","provider":"SqlServer","version":"1","display":{"name":"Lab","description":"d"},"auth":{"type":"databaseLogin"},"operations":[
+         {"key":"read_orders","displayName":"Read Orders","description":"Reads rows of dbo.Orders (read-only).","kind":"readTable","objectKind":"table","object":{"schema":"dbo","name":"Orders"},"columns":[{"name":"OrderId","type":"int"}],"keyColumns":["OrderId"]},
+         {"key":"vendor_by_id","displayName":"Vendor by id","description":"Finds one vendor with its open orders.","kind":"approvedQuery","sql":"SELECT v.VendorId FROM dbo.Vendors v INNER JOIN dbo.Orders o ON o.VendorId = v.VendorId WHERE v.VendorId = @id",
+          "parameters":[{"name":"id","type":"integer","required":true}],"columns":[{"name":"VendorId","type":"int"}]}]}
+        """;
+
+    /// <summary>SE-B19: in the link APPROVAL view each Selected key shows its description and what it reads (a table's own object, a query's parsed sources); the choices keep their own shape without them.</summary>
+    [Fact]
+    public async Task ApprovalView_ShowsDescriptionAndReadsFromOfSelectedKeys()
+    {
+        var r = await Rig.NewAsync();
+        var conn = await r.ConnectionAsync("Relational", "SqlServer", "Relational", DataManifest);
+        var asset = await r.AssetAsync("Relational", conn.Scope, null, "UsernamePassword");
+        var made = await r.Maker.RequestAsync(new CreateLinkCommand(conn.Id, r.W.ProjectA, asset, "selected", new[] { "vendor_by_id", "read_orders" }), CancellationToken.None);
+
+        var view = await r.Checker.GetRevisionAsync(made.RevisionId, CancellationToken.None);
+
+        var query = view.DataScope.Operations.Single(o => o.Key == "vendor_by_id");
+        Assert.Equal(("Query", "Finds one vendor with its open orders."), (query.KindLabel, query.Description));
+        Assert.Equal(new[] { "dbo.Vendors", "dbo.Orders" }, query.ReadsFrom!.OrderByDescending(x => x == "dbo.Vendors").ToArray());
+        var table = view.DataScope.Operations.Single(o => o.Key == "read_orders");
+        Assert.Equal(("Table", "Reads rows of dbo.Orders (read-only)."), (table.KindLabel, table.Description));
+        Assert.Equal(new[] { "dbo.Orders" }, table.ReadsFrom);
+        var choices = await r.Maker.GetChoicesAsync(conn.Id, r.W.ProjectB, CancellationToken.None);
+        Assert.Equal(new[] { "read_orders", "vendor_by_id" }, choices.Operations.Select(o => o.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray()); // the choices keep their shape: no description, no reads-from
+    }
+
     private sealed class FakeClock : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UtcNow;

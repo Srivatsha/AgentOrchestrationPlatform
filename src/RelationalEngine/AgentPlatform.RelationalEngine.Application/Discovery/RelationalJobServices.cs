@@ -339,7 +339,7 @@ public sealed class RelationalConnectionTestService : IRelationalConnectionTestS
     /// Steps:
     /// 1. Find the SqlServer provider; none operational is ENGINE_NOT_AVAILABLE.
     /// 2. Resolve details, policy and login (purpose ConnectionTest); a stop at any stage is its code, and the login source is not called for a foreign or refused target.
-    /// 3. Ask the provider to test; on OK also probe write rights (warnings only, never blocking).
+    /// 3. Ask the provider to test; on OK also probe write rights (warnings only, never blocking; a probe that does not answer yields LOGIN_RIGHTS_UNKNOWN so the login never looks read-only by default, SE-B11).
     /// 4. Dispose the login, write the audit record and return codes only.
     /// </remarks>
     public async Task<ConnectionTestResult> TestAsync(RelationalJobTarget target, CancellationToken cancellationToken)
@@ -371,10 +371,8 @@ public sealed class RelationalConnectionTestService : IRelationalConnectionTestS
         if (outcome.IsOk)
         {
             var rights = await provider.ProbeWriteRightsAsync(context, cancellationToken).ConfigureAwait(false);
-            if (rights.IsOk)
-            {
-                warnings = rights.WarningCodes;
-            }
+            // SE-B11: a probe that did not answer must not look like "no warnings" (read-only): mark the rights unknown so the approval of a query treats the login as unchecked.
+            warnings = rights.IsOk ? rights.WarningCodes : new[] { WriteRightWarnings.LoginRightsUnknown };
         }
 
         return await FinishAsync(target, outcome.ResultCode, warnings, watch, cancellationToken).ConfigureAwait(false);

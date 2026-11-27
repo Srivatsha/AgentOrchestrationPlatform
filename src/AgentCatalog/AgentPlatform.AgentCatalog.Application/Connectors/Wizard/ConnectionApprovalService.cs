@@ -13,13 +13,23 @@
 //     credential line "Credential <scope> will be sent to <host:port>: this connection's destination only" (or that another approved connection binds the credential elsewhere), the contributors and the two hashes.
 // Every decision is audited through IConnectionWizardAudit: the Granted record is written FIRST and required (on failure nothing is applied), a refusal is audited Denied with its code,
 // and a change that fails after its Granted record is followed by a best-effort Error record: a crash can over-record, never under-record.
+// build-project-connections-b (slice B3b, the approval side of queries): approval re-checks the definition's Draft against EVERY version that was ever published (SE-B10: 400 OPERATION_KEY_REUSED,
+// audited Denied); a submission that adds or changes a query is refused 409 WRITABLE_LOGIN_NOT_ALLOWED when the newest write-rights result for the revision being activated reports that the login
+// can change data or no result exists (SE-B11, owner change 2026-11-27: there is no acknowledgement tick); the approved audit record carries the query counts and keys (SE-B09); the review view
+// shows the relational operations in full (kind, SQL for connectors.manage and connectors.publish holders only, inputs, columns, reads-from, the last test, columns a table gains and how many links
+// picked it, tools pinned to a removed key) and decides "changed" by content fingerprint and column set (SE-B10, SE-B14, SE-B17, SE-B18).
 
 using AgentPlatform.AgentCatalog.Application.Services;
 using AgentPlatform.AgentCatalog.Domain.Exceptions;
 using AgentPlatform.AgentCatalog.Domain.Rules;
 using AgentPlatform.AgentCatalog.Application.ProjectLinks;
+using AgentPlatform.AgentCatalog.Application.Connectors.Data;
 using AgentPlatform.AgentToolkit.Application.Manifests;
 using AgentPlatform.CredentialHosts.Domain;
+using AgentPlatform.RelationalEngine.Application.Manifests;
+using AgentPlatform.RelationalEngine.Application.Provider;
+using AgentPlatform.RelationalEngine.Application.Validation;
+using AgentPlatform.RelationalEngine.Domain;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
 
@@ -265,9 +275,11 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         }
 
         var submission = bundle.Submission!;
+        var changes = DefinitionChanges.Compute(bundle);
         await AuditAsync(
             new WizardAuditEvent(WizardAuditAction.Approved, WizardAuditOutcome.Granted, null, tenantId, connectionId, submission.RevisionId, submission.DefinitionVersionId, submissionId,
-                ManifestSha256: submission.ManifestSha256, RevisionSha256: submission.RevisionSha256), required: true, cancellationToken).ConfigureAwait(false);
+                ManifestSha256: submission.ManifestSha256, RevisionSha256: submission.RevisionSha256, QueriesAdded: changes.QueriesAdded.Count, QueriesRemoved: changes.QueriesRemoved.Count,
+                ItemsAdded: changes.ItemsAdded, QueryKeysAdded: KeysText(changes.QueriesAdded), QueryKeysRemoved: KeysText(changes.QueriesRemoved)), required: true, cancellationToken).ConfigureAwait(false);
         try
         {
             await _store.ApproveAsync(tenantId, userId, submissionId, expected, locked => Check(locked, userId, echo, scopeAllowed, registered), cancellationToken).ConfigureAwait(false);
@@ -282,6 +294,30 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         }
 
         _logger.LogInformation("Connection wizard: submission {SubmissionId} of connection {ConnectionId} approved by {UserId} in tenant {TenantId}.", submissionId, connectionId, userId, tenantId);
+    }
+
+    /// <summary>Joins query keys for the approved audit record: comma separated, whole keys only, at most 1,000 characters (keys are not secrets; a longer list is cut at a key boundary).</summary>
+    /// <param name="keys">The keys.</param>
+    /// <returns>The text, or null for none.</returns>
+    private static string? KeysText(IReadOnlyList<string> keys)
+    {
+        if (keys.Count == 0)
+        {
+            return null;
+        }
+
+        var text = new System.Text.StringBuilder();
+        foreach (var key in keys)
+        {
+            if (text.Length + key.Length + 1 > 1000)
+            {
+                break;
+            }
+
+            text.Append(text.Length == 0 ? string.Empty : ",").Append(key);
+        }
+
+        return text.ToString();
     }
 
     /// <inheritdoc/>
@@ -323,6 +359,8 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// 2. Maker-checker: the approver is neither the submitter nor a contributor (403 MAKER_CHECKER).
     /// 3. The hashes recomputed from these rows must equal both the recorded ones and the approver's echo (409 SUBMISSION_STALE).
     /// 4. The manifest (when a Draft version is submitted) and the revision content are validated again (400).
+    /// 5. SE-B10: the Draft version is checked against every version that was ever published (400 OPERATION_KEY_REUSED); at approval the store reads those versions under the definition row lock.
+    /// 6. SE-B11 (owner change): a submission that adds or changes a query is refused (409 WRITABLE_LOGIN_NOT_ALLOWED) when the newest write-rights result says the login can change data or there is none.
     /// </remarks>
     private void Check(SubmissionBundle bundle, Guid approverId, ApprovalEcho echo, bool scopeAllowed, RegisteredEngines registered)
     {
@@ -349,6 +387,15 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
         }
 
         ValidateBundle(bundle, scopeAllowed, registered);
+        if (bundle.DraftVersion is { Status: "Draft" } draft && bundle.EverPublishedManifests is { } published)
+        {
+            OperationKeyGuard.ThrowIfReused(published, draft.ManifestJson);
+        }
+
+        if (DefinitionChanges.Compute(bundle).ChangesQueries && WriteRightsRule.Blocks(bundle.WriteRights))
+        {
+            throw new AgentCatalogConflictException(WriteRightsRule.RefusalCode, WriteRightsRule.RefusalMessage);
+        }
     }
 
     /// <summary>Validates a bundle's manifest and revision content (used at submit and again at approval).</summary>
@@ -451,23 +498,36 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     /// 5. AwaitingDiscovery when the manifest in force still carries the discovery placeholder (the same test approval applies, so the flag and DISCOVERY_REQUIRED agree);
     ///    ReadyForApproval only when Pending, unchanged and not awaiting Discover.
     /// 6. The caller's approval guidance (<see cref="GuidanceAsync"/>).
+    /// 7. build-project-connections-b: for a relational connection read the extra facts (finished query tests, link counts, tools pinned to removed keys); the SQL text and reads-from names go only to a caller who holds
+    ///    connectors.manage or connectors.publish (SE-B14); expose the write-rights fact and whether the owner's read-only rule blocks this submission now (SE-B11).
     /// </remarks>
     private async Task<SubmissionView> BuildViewAsync(Guid tenantId, Guid callerId, SubmissionBundle bundle, CancellationToken cancellationToken)
     {
         var submission = bundle.Submission!;
+        var changes = DefinitionChanges.Compute(bundle);
+        var relationalDefinition = string.Equals((bundle.DraftVersion ?? bundle.PublishedVersion)?.Engine, RelationalConstants.EngineType, StringComparison.Ordinal);
+        var mayReadSql = relationalDefinition
+            && (await _guard.HoldsAsync(tenantId, callerId, CatalogCallerGuard.ConnectorsManage).ConfigureAwait(false) || await _guard.HoldsAsync(tenantId, callerId, CatalogCallerGuard.ConnectorsPublish).ConfigureAwait(false));
+        var facts = relationalDefinition
+            ? await _store.ReadViewFactsAsync(tenantId, bundle.Connection.ConnectionId, changes.ColumnAdditionKeys, changes.RemovedKeys, cancellationToken).ConfigureAwait(false)
+            : ApprovalViewFacts.Empty;
         var current = HashesOf(bundle);
         var pending = string.Equals(submission.Status, "Pending", StringComparison.Ordinal);
         var changed = string.Equals(submission.Status, "Superseded", StringComparison.Ordinal)
             || (pending && (current.ManifestSha256 != submission.ManifestSha256 || current.RevisionSha256 != submission.RevisionSha256));
         var awaitingDiscovery = pending && CarriesDiscoveryPlaceholder(bundle);
         var contributors = bundle.Contributors.Append(submission.SubmittedBy).Distinct().ToList();
+        var blocked = pending && changes.ChangesQueries && WriteRightsRule.Blocks(bundle.WriteRights);
         return new SubmissionView(
-            submission, changed, DefinitionDiffBuilder.Build(bundle), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails,
+            submission, changed, DefinitionDiffBuilder.Build(bundle, new DiffContext(mayReadSql, facts)), RevisionDiffBuilder.Build(bundle.Revision, bundle.ActiveRevision, bundle.RelationalDetails, bundle.ActiveRelationalDetails, bundle.MailboxDetails, bundle.ActiveMailboxDetails,
                 string.Equals((bundle.DraftVersion ?? bundle.PublishedVersion)?.Engine, BrowserDefinitionRules.EngineType, StringComparison.Ordinal)),
             await LinkNotesAsync(tenantId, bundle, await CredentialLineAsync(tenantId, bundle.Revision, bundle.RelationalDetails, cancellationToken, bundle.MailboxDetails).ConfigureAwait(false), cancellationToken).ConfigureAwait(false), contributors, current.ManifestSha256, current.RevisionSha256, bundle.Revision.RowVersion,
             NameOf(bundle, submission.SubmittedBy), contributors.Select(id => new PersonRef(id, NameOf(bundle, id))).ToList(),
             AwaitingDiscovery: awaitingDiscovery, ReadyForApproval: pending && !changed && !awaitingDiscovery,
-            Approval: await GuidanceAsync(tenantId, callerId, bundle, pending, changed, awaitingDiscovery, cancellationToken).ConfigureAwait(false));
+            Approval: await GuidanceAsync(tenantId, callerId, bundle, pending, changed, awaitingDiscovery, cancellationToken).ConfigureAwait(false),
+            WriteRights: bundle.WriteRights is { } rights ? new SubmissionWriteRights(rights.Checked, rights.LoginCanWrite, rights.CheckedAt) : null,
+            QueryApprovalBlocked: blocked, QueryApprovalBlockedCode: blocked ? WriteRightsRule.RefusalCode : null, QueryApprovalBlockedMessage: blocked ? WriteRightsRule.RefusalMessage : null,
+            QueriesAdded: changes.QueriesAdded, QueriesRemoved: changes.QueriesRemoved, ItemsAdded: changes.ItemsAdded);
     }
 
     /// <summary>Explains to the CALLER whether they can approve this submission, and if not why, and who in the tenant could (names only).</summary>
@@ -676,19 +736,38 @@ public sealed class ConnectionApprovalService : IConnectionApprovalService
     };
 }
 
+/// <summary>What the definition diff may show and the extra facts it is computed with (build-project-connections-b D7).</summary>
+/// <param name="MayReadSql">True for a caller who holds connectors.manage or connectors.publish: only then do the rows carry the SQL text and the reads-from names (SE-B14).</param>
+/// <param name="Facts">The finished query tests, link counts and pinned tools the store read.</param>
+public sealed record DiffContext(bool MayReadSql, ApprovalViewFacts Facts)
+{
+    /// <summary>No SQL, no facts (the plain HTTP view).</summary>
+    public static DiffContext Plain { get; } = new(false, ApprovalViewFacts.Empty);
+}
+
 /// <summary>Builds the generated-definition part of a submission view.</summary>
 public static class DefinitionDiffBuilder
 {
+    private static readonly AllowListStatementValidator Statements = new();
+
+    /// <summary>Compares the manifest that will be in force with the newest Published one, without SQL text or extra facts.</summary>
+    /// <param name="bundle">The rows.</param>
+    /// <returns>The diff.</returns>
+    public static DefinitionDiff Build(SubmissionBundle bundle) => Build(bundle, DiffContext.Plain);
+
     /// <summary>Compares the manifest that will be in force with the newest Published one.</summary>
     /// <param name="bundle">The rows.</param>
+    /// <param name="context">What the caller may see and the extra facts.</param>
     /// <returns>The diff (kind new, changed, unchanged or none).</returns>
     /// <remarks>
     /// Steps:
     /// 1. The "after" manifest is the Draft version's when there is one, else the Published one; with neither, kind none.
-    /// 2. With no Published version (or none different) every operation of the Draft is "added" (kind new); with one, compare operation by operation on method and path (kind changed
-    ///    when anything differs, unchanged otherwise) and list removed operations with their old method and path.
+    /// 2. With no Published version every operation of the Draft is "added" (kind new); with one, compare operation by operation (kind changed when anything differs, unchanged otherwise) and list removed operations.
+    /// 3. A Relational operation present in both manifests is "changed" when its content fingerprint (SE-B10) or its declared column set differs; the method and path stand-ins decide only for operations that are not Relational.
+    /// 4. Every Relational row carries its kind, inputs, columns and (for callers who may read SQL) the SQL and reads-from; a query shows when this exact text and these declarations last ran OK as a test; a table that gains
+    ///    columns shows them with the number of links that picked it; a removed key shows the published tools pinned to it.
     /// </remarks>
-    public static DefinitionDiff Build(SubmissionBundle bundle)
+    public static DefinitionDiff Build(SubmissionBundle bundle, DiffContext context)
     {
         var after = bundle.DraftVersion ?? bundle.PublishedVersion;
         if (after is null)
@@ -698,33 +777,167 @@ public static class DefinitionDiffBuilder
 
         var afterOps = Operations(after.ManifestJson);
         var afterAuth = AuthType(after.ManifestJson);
+        var afterSpecs = (OperationKeyGuard.ParseOperations(after.ManifestJson) ?? Array.Empty<RelationalOperationSpec>()).GroupBy(o => o.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var afterKinds = ObjectKinds(after.ManifestJson);
+        var additions = bundle.DraftVersion is not null && bundle.PublishedVersion is not null && bundle.EverPublishedManifests is { } published
+            ? OperationKeyGuard.Check(published, bundle.DraftVersion.ManifestJson)?.ColumnAdditions.ToDictionary(a => a.Key, StringComparer.Ordinal)
+            : null;
+
+        OperationDiff Row(string key, string method, string path, string change)
+        {
+            if (!afterSpecs.TryGetValue(key, out var spec))
+            {
+                return new OperationDiff(key, method, path, change);
+            }
+
+            ColumnsAddedDiff? columnsAdded = null;
+            if (additions is not null && additions.TryGetValue(key, out var added))
+            {
+                columnsAdded = new ColumnsAddedDiff(added.Columns, context.Facts.LinkCounts.TryGetValue(key, out var links) ? links : 0);
+            }
+
+            return RelationalRow(spec, afterKinds.GetValueOrDefault(key), change, method, path, context, columnsAdded, null);
+        }
+
         if (bundle.DraftVersion is null)
         {
-            return new DefinitionDiff("none", afterAuth, afterAuth, afterOps.Select(o => new OperationDiff(o.Key, o.Method, o.Path, "unchanged")).ToList(), after.ManifestJson);
+            return new DefinitionDiff("none", afterAuth, afterAuth, afterOps.Select(o => Row(o.Key, o.Method, o.Path, "unchanged")).ToList(), after.ManifestJson);
         }
 
         if (bundle.PublishedVersion is null)
         {
-            return new DefinitionDiff("new", null, afterAuth, afterOps.Select(o => new OperationDiff(o.Key, o.Method, o.Path, "added")).ToList(), after.ManifestJson);
+            return new DefinitionDiff("new", null, afterAuth, afterOps.Select(o => Row(o.Key, o.Method, o.Path, "added")).ToList(), after.ManifestJson);
         }
 
         var before = Operations(bundle.PublishedVersion.ManifestJson).ToDictionary(o => o.Key, StringComparer.Ordinal);
+        var beforeSpecs = (OperationKeyGuard.ParseOperations(bundle.PublishedVersion.ManifestJson) ?? Array.Empty<RelationalOperationSpec>()).GroupBy(o => o.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var beforeKinds = ObjectKinds(bundle.PublishedVersion.ManifestJson);
         var rows = new List<OperationDiff>();
         foreach (var op in afterOps)
         {
-            rows.Add(!before.TryGetValue(op.Key, out var old)
-                ? new OperationDiff(op.Key, op.Method, op.Path, "added")
-                : new OperationDiff(op.Key, op.Method, op.Path, old.Method == op.Method && old.Path == op.Path ? "unchanged" : "changed"));
+            if (!before.TryGetValue(op.Key, out var old))
+            {
+                rows.Add(Row(op.Key, op.Method, op.Path, "added"));
+            }
+            else if (afterSpecs.TryGetValue(op.Key, out var now) && beforeSpecs.TryGetValue(op.Key, out var was))
+            {
+                rows.Add(Row(op.Key, op.Method, op.Path, RelationalChanged(was, now) ? "changed" : "unchanged"));
+            }
+            else
+            {
+                rows.Add(Row(op.Key, op.Method, op.Path, old.Method == op.Method && old.Path == op.Path ? "unchanged" : "changed"));
+            }
         }
 
         foreach (var removed in before.Values.Where(o => afterOps.All(a => a.Key != o.Key)))
         {
-            rows.Add(new OperationDiff(removed.Key, removed.Method, removed.Path, "removed"));
+            if (beforeSpecs.TryGetValue(removed.Key, out var spec))
+            {
+                var pinned = context.Facts.PinnedTools.TryGetValue(removed.Key, out var tools) ? tools : null;
+                rows.Add(RelationalRow(spec, beforeKinds.GetValueOrDefault(removed.Key), "removed", removed.Method, removed.Path, context, null, pinned));
+            }
+            else
+            {
+                rows.Add(new OperationDiff(removed.Key, removed.Method, removed.Path, "removed"));
+            }
         }
 
         var beforeAuth = AuthType(bundle.PublishedVersion.ManifestJson);
         var kind = rows.All(r => r.Change == "unchanged") && beforeAuth == afterAuth ? "unchanged" : "changed";
         return new DefinitionDiff(kind, beforeAuth, afterAuth, rows, after.ManifestJson);
+    }
+
+    /// <summary>SE-B10: true when a Relational operation's content differs: its fingerprint, or (for a table) its declared column names, types and sensitive flags.</summary>
+    /// <param name="before">The published operation.</param>
+    /// <param name="after">The Draft's operation.</param>
+    /// <returns>Whether it changed.</returns>
+    private static bool RelationalChanged(RelationalOperationSpec before, RelationalOperationSpec after)
+    {
+        if (!string.Equals(OperationFingerprint.Compute(before), OperationFingerprint.Compute(after), StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        static string Columns(RelationalOperationSpec o) => string.Join("|", o.Columns.OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name + ":" + c.SqlType + ":" + c.Sensitive));
+        return !string.Equals(Columns(before), Columns(after), StringComparison.Ordinal);
+    }
+
+    /// <summary>Builds one Relational row of the diff.</summary>
+    /// <param name="spec">The parsed operation.</param>
+    /// <param name="objectKind">The objectKind text of a readTable, or null.</param>
+    /// <param name="change">added, removed, changed or unchanged.</param>
+    /// <param name="method">The method stand-in.</param>
+    /// <param name="path">The path stand-in.</param>
+    /// <param name="context">What the caller may see and the facts.</param>
+    /// <param name="columnsAdded">The columns a table gains, or null.</param>
+    /// <param name="pinned">Tools pinned to a removed key, or null.</param>
+    /// <returns>The row.</returns>
+    /// <remarks>Steps: kind, object and label; inputs and columns; the SQL and reads-from only when the caller may read SQL (SE-B14); for a query the newest matching finished test (text hash and declarations hash, SE-B17).</remarks>
+    private static OperationDiff RelationalRow(
+        RelationalOperationSpec spec, string? objectKind, string change, string method, string path, DiffContext context, ColumnsAddedDiff? columnsAdded, IReadOnlyList<PinnedToolRef>? pinned)
+    {
+        var isQuery = spec.Kind == RelationalConstants.ApprovedQueryKind;
+        var isTable = spec.Kind == RelationalConstants.ReadTableKind;
+        var schemaObject = isTable ? spec.Schema + "." + spec.Object : null;
+        IReadOnlyList<string>? reads = null;
+        if (context.MayReadSql)
+        {
+            reads = isQuery && spec.Sql is { } sql
+                ? Statements.Validate(sql, spec.Parameters.Select(p => new RelationalParameterDeclaration(p.Name, p.Type, p.Sensitive)).ToList(), Array.Empty<RelationalColumnDeclaration>()).ReadsFrom
+                : schemaObject is { } so ? new[] { so } : Array.Empty<string>();
+        }
+
+        DateTime? testedAt = null;
+        if (isQuery && spec.Sql is { } text)
+        {
+            var textHash = QueryDeclarations.Sha256Hex(text);
+            var declarations = QueryDeclarations.Hash(spec);
+            testedAt = context.Facts.QueryTests
+                .Where(t => string.Equals(t.QueryTextSha256, textHash, StringComparison.Ordinal) && string.Equals(t.DeclarationsSha256, declarations, StringComparison.Ordinal))
+                .Select(t => (DateTime?)t.CompletedAt).OrderByDescending(t => t).FirstOrDefault();
+        }
+
+        var label = isQuery ? "Query" : isTable ? objectKind switch
+        {
+            "table" => "Table",
+            "view" => "View",
+            "indexedView" => "Indexed view",
+            "materializedView" => "Materialized view",
+            _ => "Table or view",
+        } : "Operation";
+        return new OperationDiff(
+            spec.Key, method, path, change, spec.Kind, isTable ? objectKind : null, schemaObject, context.MayReadSql && isQuery ? spec.Sql : null,
+            isQuery ? spec.Parameters.Select(p => new DataItemInput(p.Name, p.Type, p.Required, p.Sensitive)).ToList() : null,
+            spec.Columns.Select(c => new DataItemColumn(c.Name, c.SqlType, c.Sensitive)).ToList(), reads, testedAt, columnsAdded, pinned, spec.DisplayName, spec.Description, label);
+    }
+
+    /// <summary>Reads the objectKind text of each operation (key to objectKind) for the table labels; an unreadable manifest yields none.</summary>
+    /// <param name="manifestJson">The manifest.</param>
+    /// <returns>The map.</returns>
+    private static Dictionary<string, string> ObjectKinds(string manifestJson)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            if (document.RootElement.TryGetProperty("operations", out var operations) && operations.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var operation in operations.EnumerateArray())
+                {
+                    if (operation.ValueKind == JsonValueKind.Object && operation.TryGetProperty("key", out var key) && key.ValueKind == JsonValueKind.String
+                        && operation.TryGetProperty("objectKind", out var kind) && kind.ValueKind == JsonValueKind.String && key.GetString() is { } k && kind.GetString() is { } value)
+                    {
+                        map[k] = value;
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // An unreadable manifest shows no labels; the validators refuse it at approval.
+        }
+
+        return map;
     }
 
     /// <summary>Reads the operations (key, method and path) of a manifest for the diff.</summary>

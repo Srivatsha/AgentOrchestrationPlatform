@@ -45,7 +45,7 @@ internal sealed class RecordingQueryTestAudit : IQueryTestAudit
 }
 
 /// <summary>One caller with the data services over the real stores.</summary>
-internal sealed record DataActor(RelActor Rel, IConnectionDataService Data, IQueryTestService Tests, RecordingQueryTestAudit Audit, Guid TenantId, Guid UserId);
+internal sealed record DataActor(RelActor Rel, IConnectionDataService Data, IQueryTestService Tests, RecordingQueryTestAudit Audit, Guid TenantId, Guid UserId, RecordingWizardAudit? WizardAudit = null);
 
 /// <summary>Builders and oracles for the data tests.</summary>
 internal static class DataSupport
@@ -69,7 +69,8 @@ internal static class DataSupport
         var codeList = codes.ToArray();
         audit ??= new RecordingQueryTestAudit();
         var guard = GuardFor(tenantId, userId, codeList);
-        var rel = RelationalWizardSupport.Act(tenantId, userId, codeList, new RecordingWizardAudit(), new RecordingRelationalAudit());
+        var wizardAudit = new RecordingWizardAudit();
+        var rel = RelationalWizardSupport.Act(tenantId, userId, codeList, wizardAudit, new RecordingRelationalAudit());
         var jobs = new SqlRelationalJobStore(ConnectionString);
         var dataStore = new SqlConnectionDataStore(ConnectionString);
         EngineManifestValidator validator = new ConnectorManifestValidator();
@@ -77,7 +78,7 @@ internal static class DataSupport
             dataStore, new SqlConnectionWizardStore(ConnectionString), new SqlRelationalDetailsStore(ConnectionString), jobs, new FixedEngines(true), validator, guard,
             limiter ?? new QueryCheckRateLimiter(), NullLogger<ConnectionDataService>.Instance);
         var tests = new QueryTestService(dataStore, jobs, guard, NullLogger<QueryTestService>.Instance, audit);
-        return new DataActor(rel, data, tests, audit, tenantId, userId);
+        return new DataActor(rel, data, tests, audit, tenantId, userId, wizardAudit);
     }
 
     /// <summary>A fresh tenant with a maker, a checker (publisher) and a viewer who only holds agents.view.</summary>
@@ -98,12 +99,34 @@ internal static class DataSupport
         return saved.ConnectionId;
     }
 
-    /// <summary>The maker submits the connection's Draft and the checker approves it.</summary>
-    public static async Task ApproveAsync(DataActor maker, DataActor checker, Guid connectionId)
+    /// <summary>
+    /// The maker submits the connection's Draft and the checker approves it. Since slice B3b (owner change 2026-11-27) approving a new or changed query needs a Connection Test that checked the login
+    /// is read-only, so by default a clean Test is recorded first (<paramref name="readOnlyCheck"/>).
+    /// </summary>
+    public static async Task ApproveAsync(DataActor maker, DataActor checker, Guid connectionId, bool readOnlyCheck = true)
     {
+        if (readOnlyCheck)
+        {
+            await RecordTestAsync(maker, connectionId, null);
+        }
+
         var submission = await maker.Rel.Approvals.SubmitAsync(connectionId, default);
         var view = await checker.Rel.Approvals.GetAsync(submission.SubmissionId, default);
         await checker.Rel.Approvals.ApproveAsync(submission.SubmissionId, view.RevisionRowVersion, new ApprovalEcho(view.ManifestSha256, view.RevisionSha256), default);
+    }
+
+    /// <summary>
+    /// Plays the Runner for a Connection Test of the connection's Draft revision: the job is requested through the real service, claimed and Completed OK with the given warning codes (a test oracle, plain
+    /// SQL as the database owner; null or empty means the login reported no write right).
+    /// </summary>
+    public static async Task<Guid> RecordTestAsync(DataActor maker, Guid connectionId, string? warningCodes)
+    {
+        var job = await maker.Rel.Relational.RequestJobAsync(connectionId, "test", default);
+        await ExecAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N't' WHERE JobId = @J;", ("@J", job.JobId));
+        await ExecAsync(
+            "UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', WarningCodes = @W, ElapsedMs = 5 WHERE JobId = @J;",
+            ("@J", job.JobId), ("@W", warningCodes));
+        return job.JobId;
     }
 
     /// <summary>A valid query save request.</summary>
@@ -167,6 +190,7 @@ public sealed class ConnectionDataTests
         Assert.Equal("query", draft.Items.Single(i => i.DisplayName == "Vendor by id").Kind);
         Assert.Equal("Approved", draft.Submission!.Status); // the newest submission is the one that approved the connection
 
+        await DataSupport.RecordTestAsync(maker, connection, null); // approving a new query needs a Connection Test that found the login read-only (owner rule, B3b)
         var submission = await maker.Rel.Approvals.SubmitAsync(connection, default);
         var waiting = await maker.Data.ListAsync(connection, default);
         Assert.Equal(new[] { "approved", "waitingForApproval", "waitingForApproval" }, waiting.Items.Select(i => i.Status).ToArray());

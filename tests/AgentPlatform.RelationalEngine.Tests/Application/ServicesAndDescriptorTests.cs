@@ -44,6 +44,25 @@ public sealed class ServicesAndDescriptorTests
         Assert.Equal(target.JobId, purpose.TestId);
     }
 
+    /// <summary>
+    /// build-project-connections-b SE-B11 (owner, 2026-11-27): a connection that answered but whose write-rights probe did NOT answer must not look read-only: the result carries LOGIN_RIGHTS_UNKNOWN (never
+    /// "no warnings"), so the approval of a query treats the login as unchecked. A probe that answered with nothing stays an empty list.
+    /// </summary>
+    [Fact]
+    public async Task TestConnection_AFailedWriteProbeIsMarkedUnknown_NotClean()
+    {
+        var (failed, _, _, failedTarget) = Build(r => r.Provider.WriteProbeError = RelationalErrorCodes.DbQueryFailed);
+        var (clean, _, _, cleanTarget) = Build();
+
+        var unknown = await failed.TestAsync(failedTarget, default);
+        var none = await clean.TestAsync(cleanTarget, default);
+
+        Assert.True(unknown.IsOk);
+        Assert.Equal(new[] { WriteRightWarnings.LoginRightsUnknown }, unknown.WarningCodes);
+        Assert.Equal("LOGIN_RIGHTS_UNKNOWN", WriteRightWarnings.LoginRightsUnknown);
+        Assert.Empty(none.WarningCodes);
+    }
+
     /// <summary>A failing provider test returns its code and no warnings; the write probe is not run (R32).</summary>
     [Fact]
     public async Task TestConnection_FailureHasNoWarnings()

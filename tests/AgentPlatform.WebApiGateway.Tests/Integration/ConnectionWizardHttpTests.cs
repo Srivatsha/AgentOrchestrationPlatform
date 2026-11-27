@@ -350,6 +350,15 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
         Assert.Equal("new", view.GetProperty("definition").GetProperty("kind").GetString());
         Assert.Equal("added", view.GetProperty("definition").GetProperty("operations")[0].GetProperty("change").GetString());
+        // build-project-connections-b B3b: the wire shape of the additions (an HTTP connection: no write-rights result, nothing blocked, no queries).
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("writeRights").ValueKind);
+        Assert.False(view.GetProperty("queryApprovalBlocked").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("queryApprovalBlockedCode").ValueKind);
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("queryApprovalBlockedMessage").ValueKind);
+        Assert.Empty(view.GetProperty("queriesAdded").EnumerateArray());
+        Assert.Empty(view.GetProperty("queriesRemoved").EnumerateArray());
+        Assert.Equal(0, view.GetProperty("itemsAdded").GetInt32());
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("definition").GetProperty("operations")[0].GetProperty("sql").ValueKind);
         Assert.Contains(view.GetProperty("contributors").EnumerateArray(), c => c.GetGuid() == _tenant.Users["Admin"]);
         var approval = view.GetProperty("approval");
         Assert.True(approval.GetProperty("canApprove").GetBoolean());
@@ -392,6 +401,9 @@ VALUES (@T, N'wiz_probe', N'Probe', N'Test', N'Test arrange row', N'{}', N'{}', 
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "MAKER_CHECKER");
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Denied" && r.Reason == "SUBMISSION_STALE");
         Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Granted" && r.Attributes.Contains(echo.revisionSha256!, StringComparison.Ordinal));
+        // SE-B09: the Granted approved row carries the query and item counts (zero for an HTTP connection) and no key text.
+        Assert.Contains(rows, r => r.EventType == "connectors.connection.approved" && r.Outcome == "Granted" && r.Attributes.Contains("queriesAdded", StringComparison.Ordinal)
+            && r.Attributes.Contains("queriesRemoved", StringComparison.Ordinal) && r.Attributes.Contains("itemsAdded", StringComparison.Ordinal) && !r.Attributes.Contains("queryKeysAdded", StringComparison.Ordinal));
         Assert.DoesNotContain(rows, r => r.Attributes.Contains("https://", StringComparison.Ordinal));
     }
 

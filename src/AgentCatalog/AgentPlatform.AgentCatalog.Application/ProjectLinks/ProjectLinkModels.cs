@@ -42,7 +42,9 @@ public sealed record ScopeRegistrationFacts(bool Registered, Guid? ProjectId);
 /// <param name="DisplayName">The name shown to people.</param>
 /// <param name="Kind">Table, View, Query, Operation (with the method for HTTP) or another label from the manifest.</param>
 /// <param name="KindLabel">D6 (project connections b): the label people see, from the readTable's objectKind: Table, View, Indexed view, Materialized view, Query, "Table or view" for a legacy readTable without objectKind; else the same as Kind. Null reads as Kind.</param>
-public sealed record ConnectionOperation(string Key, string DisplayName, string Kind, string? KindLabel = null)
+/// <param name="Description">SE-B19: the operation's description (what it returns); null when the manifest has none.</param>
+/// <param name="ReadsFrom">SE-B19: for a Relational operation the names it reads (a table's own object, or a query's parsed sources); null for others. A display aid only, never an authority.</param>
+public sealed record ConnectionOperation(string Key, string DisplayName, string Kind, string? KindLabel = null, string? Description = null, IReadOnlyList<string>? ReadsFrom = null)
 {
     /// <summary>The label to show: <see cref="KindLabel"/>, else <see cref="Kind"/>.</summary>
     public string Label => KindLabel ?? Kind;

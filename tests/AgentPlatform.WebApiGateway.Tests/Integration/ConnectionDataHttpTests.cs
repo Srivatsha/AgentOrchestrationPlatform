@@ -358,4 +358,66 @@ public sealed class ConnectionDataHttpTests : IClassFixture<PrincipalKindHttpTes
         var rows = await AuditAsync(_tenant.TenantId, "catalog.connector-definition.draft-saved");
         Assert.Contains(rows, r => r.Outcome == "Denied" && r.Reason == "OPERATION_KEY_REUSED");
     }
+
+    /// <summary>
+    /// SE-B11 (owner change 2026-11-27), SE-B09, SE-B14 over HTTP with the REAL audit adapter: a submission that adds a query is blocked until a Connection Test (the test plays the Runner) found the login
+    /// read-only: the view says so (writeRights null, queryApprovalBlocked true with the fixed code and message), the approve is 409 WRITABLE_LOGIN_NOT_ALLOWED and audited Denied; after a clean Test the view is
+    /// not blocked and the approve is 204 with a Granted row carrying the counts and the key; the SQL reaches an Admin's view but not a Viewer's; no audit row holds SQL text.
+    /// </summary>
+    [Fact]
+    public async Task QueryApproval_NeedsAReadOnlyCheck_OverHttp()
+    {
+        var (maker, checker) = await AdminsAsync();
+        using var viewer = await ClientForAsync(_tenant.Users["Viewer"]);
+        var connectionId = await ActiveAsync(maker, checker);
+        var baseUrl = $"/api/v1/connections/{connectionId}";
+        Assert.Equal(HttpStatusCode.OK, (await maker.PutAsJsonAsync(baseUrl + "/data-items/queries", QueryBody())).StatusCode);
+        var submitted = await maker.PostAsync(baseUrl + "/submit", null);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        var submissionId = (await JsonAsync(submitted)).GetProperty("submissionId").GetGuid();
+
+        var viewResponse = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var view = await JsonAsync(viewResponse);
+        var echo = new { manifestSha256 = view.GetProperty("manifestSha256").GetString(), revisionSha256 = view.GetProperty("revisionSha256").GetString() };
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("writeRights").ValueKind);
+        Assert.True(view.GetProperty("queryApprovalBlocked").GetBoolean());
+        Assert.Equal("WRITABLE_LOGIN_NOT_ALLOWED", view.GetProperty("queryApprovalBlockedCode").GetString());
+        Assert.Equal("This connection's login can change data. Ask your DBA for a read-only login, then check the login again.", view.GetProperty("queryApprovalBlockedMessage").GetString());
+        Assert.Equal("vendor_by_id", view.GetProperty("queriesAdded")[0].GetString());
+        var row = view.GetProperty("definition").GetProperty("operations").EnumerateArray().Single(o => o.GetProperty("key").GetString() == "vendor_by_id");
+        Assert.Equal(("approvedQuery", "Query", VendorQuery, "dbo.Vendors"), (row.GetProperty("kind").GetString(), row.GetProperty("kindLabel").GetString(), row.GetProperty("sql").GetString(), row.GetProperty("readsFrom")[0].GetString()));
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("testedAt").ValueKind);
+        Assert.Equal("id", row.GetProperty("parameters")[0].GetProperty("name").GetString());
+        Assert.Equal("VendorId", row.GetProperty("columns")[0].GetProperty("name").GetString());
+        var hidden = (await JsonAsync(await viewer.GetAsync($"/api/v1/connections/submissions/{submissionId}"))).GetProperty("definition").GetProperty("operations").EnumerateArray().Single(o => o.GetProperty("key").GetString() == "vendor_by_id");
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null), (hidden.GetProperty("sql").ValueKind, hidden.GetProperty("readsFrom").ValueKind));
+
+        var refused = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", viewResponse.Headers.ETag!.Tag, echo));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("WRITABLE_LOGIN_NOT_ALLOWED", Code(await JsonAsync(refused)));
+
+        var test = await maker.PostAsJsonAsync($"/api/v1/connections/{connectionId}/relational-jobs", new { kind = "test" });
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        var testId = (await JsonAsync(test)).GetProperty("jobId").GetGuid();
+        await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Running', ClaimedAt = SYSUTCDATETIME(), ClaimedBy = N'test' WHERE JobId = @J;", ("@J", testId));
+        await ExecuteAsync("UPDATE connectors.RelationalIntrospectionJobs SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), OutcomeCode = N'OK', ElapsedMs = 5 WHERE JobId = @J;", ("@J", testId));
+
+        var again = await checker.GetAsync($"/api/v1/connections/submissions/{submissionId}");
+        var checkedView = await JsonAsync(again);
+        Assert.False(checkedView.GetProperty("queryApprovalBlocked").GetBoolean());
+        Assert.Equal((true, false), (checkedView.GetProperty("writeRights").GetProperty("checked").GetBoolean(), checkedView.GetProperty("writeRights").GetProperty("loginCanWrite").GetBoolean()));
+        var approved = await checker.SendAsync(WithIfMatch(HttpMethod.Post, $"/api/v1/connections/submissions/{submissionId}/approve", again.Headers.ETag!.Tag, echo));
+        Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+
+        var rows = await AuditAsync(_tenant.TenantId, "connectors.connection.approved");
+        Assert.Contains(rows, r => r.Outcome == "Denied" && r.Reason == "WRITABLE_LOGIN_NOT_ALLOWED");
+        var granted = rows.Where(r => r.Outcome == "Granted" && r.Attributes.Contains("queryKeysAdded", StringComparison.Ordinal)).ToList();
+        using (var attributes = JsonDocument.Parse(Assert.Single(granted).Attributes))
+        {
+            Assert.Equal((1, 0, 0, "vendor_by_id"), (attributes.RootElement.GetProperty("queriesAdded").GetInt32(), attributes.RootElement.GetProperty("queriesRemoved").GetInt32(), attributes.RootElement.GetProperty("itemsAdded").GetInt32(), attributes.RootElement.GetProperty("queryKeysAdded").GetString()));
+        }
+
+        var everything = await AuditAsync(_tenant.TenantId, "%");
+        Assert.DoesNotContain(everything, r => r.Attributes.Contains("Vendors", StringComparison.OrdinalIgnoreCase) || r.Attributes.Contains("SELECT", StringComparison.OrdinalIgnoreCase));
+    }
 }

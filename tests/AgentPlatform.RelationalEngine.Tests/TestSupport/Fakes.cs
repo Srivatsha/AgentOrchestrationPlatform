@@ -36,6 +36,9 @@ public sealed class FakeProvider : IRelationalProvider
     /// <summary>The scripted write-right warnings.</summary>
     public IReadOnlyList<string> Warnings { get; set; } = Array.Empty<string>();
 
+    /// <summary>When set, the write-rights probe fails with this code (the connection answered but the probe did not).</summary>
+    public string? WriteProbeError { get; set; }
+
     /// <summary>The scripted introspection result.</summary>
     public IntrospectionResult Introspection { get; set; } = new(Array.Empty<IntrospectedObject>(), false, null, null);
 
@@ -86,7 +89,7 @@ public sealed class FakeProvider : IRelationalProvider
     public Task<WriteRightsResult> ProbeWriteRightsAsync(RelationalCallContext context, CancellationToken cancellationToken)
     {
         Calls++;
-        return Task.FromResult(new WriteRightsResult(Warnings, null));
+        return Task.FromResult(new WriteRightsResult(WriteProbeError is null ? Warnings : Array.Empty<string>(), WriteProbeError));
     }
 
     /// <inheritdoc/>

@@ -792,8 +792,8 @@ public sealed class ProjectConnectionLinkService : IProjectConnectionLinkService
     {
         var byKey = offered.ToDictionary(o => o.Key, StringComparer.Ordinal);
         var listed = mode == ProjectLinkRules.DataScopeSelected
-            ? keys.Select(k => byKey.TryGetValue(k, out var o) ? new LinkChoiceOperationView(o.Key, o.DisplayName, o.Kind, o.Label) : new LinkChoiceOperationView(k, k, "Operation", "Operation")).ToList()
-            : new List<LinkChoiceOperationView>();
+            ? keys.Select(k => byKey.TryGetValue(k, out var o) ? new LinkScopeOperationView(o.Key, o.DisplayName, o.Kind, o.Label, o.Description, o.ReadsFrom) : new LinkScopeOperationView(k, k, "Operation", "Operation")).ToList()
+            : new List<LinkScopeOperationView>();
         return new LinkDataScopeView(mode == ProjectLinkRules.DataScopeSelected ? "selected" : "all", listed, offered.Count);
     }
 

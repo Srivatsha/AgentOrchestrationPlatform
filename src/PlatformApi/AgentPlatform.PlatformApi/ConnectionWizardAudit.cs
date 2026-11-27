@@ -6,7 +6,9 @@
 //                                                                validation code), Error for a change that failed after its Granted record.
 //       connectors.discovery.requested                           category connectors (part A2); attributes kind (SampleRequest or ImportByUrl), connectionId, jobId, host (HOST AND PORT ONLY, never path or query).
 //       connectors.connection.submitted / .approved / .submission-withdrawn   category connectors (part A2); attributes submissionId, connectionId, revisionId, definitionVersionId,
-//                                                                manifestSha256 and revisionSha256 (digests). Approved is Denied with MAKER_CHECKER, SUBMISSION_STALE, FORBIDDEN, CONNECTION_INVALID, ...
+//                                                                manifestSha256 and revisionSha256 (digests). Approved is Denied with MAKER_CHECKER, SUBMISSION_STALE, FORBIDDEN, CONNECTION_INVALID, OPERATION_KEY_REUSED,
+//                                                                WRITABLE_LOGIN_NOT_ALLOWED, ... A Granted Approved record also carries (build-project-connections-b SE-B09) queriesAdded, queriesRemoved and itemsAdded
+//                                                                (counts) and queryKeysAdded / queryKeysRemoved (comma separated operation keys: keys are not secrets; never SQL text).
 //       connectors.connection.tools-generated                    category connectors (part A2); attributes connectionId, definitionVersionId, count.
 //       connectors.test.requested                                category connectors; typed TenantId; attributes connectionId, revisionId, testId, kind, revisionState,
 //                                                                expectedCredentialMode. Granted when a test or test request was accepted, Denied with the refusal code otherwise.
@@ -94,7 +96,20 @@ public sealed class ConnectionWizardAuditEventTypes : IAuditEventTypeProvider
             AuditAttributeSpec.Integer("parameterCount", loggable: true),
             AuditAttributeSpec.Integer("sampleValueCount", loggable: true)),
         SubmissionEvent(ConnectionSubmitted),
-        SubmissionEvent(ConnectionApproved),
+        AuditEventTypeDefinition.Of(
+            ConnectionApproved,
+            ConnectorsCategory,
+            AuditAttributeSpec.Identifier("submissionId", loggable: true),
+            AuditAttributeSpec.Identifier("connectionId", loggable: true),
+            AuditAttributeSpec.Identifier("revisionId", loggable: true),
+            AuditAttributeSpec.Identifier("definitionVersionId", loggable: true),
+            AuditAttributeSpec.Digest("manifestSha256", loggable: true),
+            AuditAttributeSpec.Digest("revisionSha256", loggable: true),
+            AuditAttributeSpec.Integer("queriesAdded", loggable: true),
+            AuditAttributeSpec.Integer("queriesRemoved", loggable: true),
+            AuditAttributeSpec.Integer("itemsAdded", loggable: true),
+            AuditAttributeSpec.Text("queryKeysAdded", 1000, loggable: true),
+            AuditAttributeSpec.Text("queryKeysRemoved", 1000, loggable: true)),
         SubmissionEvent(SubmissionWithdrawn),
         AuditEventTypeDefinition.Of(
             ToolsGenerated,
@@ -267,6 +282,15 @@ public sealed class ConnectionWizardAuditAdapter : IConnectionWizardAudit
             Put("definitionVersionId", auditEvent.DefinitionVersionId);
             Put("manifestSha256", auditEvent.ManifestSha256);
             Put("revisionSha256", auditEvent.RevisionSha256);
+            if (auditEvent.Action == WizardAuditAction.Approved)
+            {
+                // SE-B09: counts and keys of the queries an approval adds and removes; a key text the secret guard flags becomes the fixed marker (keys are not secrets, but the guard is the guard).
+                Put("queriesAdded", auditEvent.QueriesAdded);
+                Put("queriesRemoved", auditEvent.QueriesRemoved);
+                Put("itemsAdded", auditEvent.ItemsAdded);
+                Put("queryKeysAdded", auditEvent.QueryKeysAdded is { } added ? (_catalog.Guard.FindMatch(added) is not null ? WithheldMarker : added) : null);
+                Put("queryKeysRemoved", auditEvent.QueryKeysRemoved is { } removed ? (_catalog.Guard.FindMatch(removed) is not null ? WithheldMarker : removed) : null);
+            }
         }
 
         var record = new AuditEvent
