@@ -10,6 +10,7 @@ import type {
   IProjectLinksClient,
   LinkChoices,
   LinkInput,
+  LinkLoginCheckJob,
   LinkRequested,
   LinkRevisionView,
   LinkableConnection,
@@ -89,6 +90,25 @@ export class HttpProjectLinksClient implements IProjectLinksClient {
    */
   getRevision(revisionId: string): Promise<LinkRevisionView> {
     return apiFetch<LinkRevisionView>(`${LINKS}/revisions/${seg(revisionId)}`);
+  }
+
+  /**
+   * Starts a read-only check of the revision's login.
+   * @param revisionId The revision.
+   * @returns The job id (202).
+   */
+  requestLoginCheck(revisionId: string): Promise<{ jobId: string }> {
+    return apiFetch<{ jobId: string }>(`${LINKS}/revisions/${seg(revisionId)}/login-checks`, { method: 'POST' });
+  }
+
+  /**
+   * Reads one login check job.
+   * @param revisionId The revision.
+   * @param jobId The job.
+   * @returns The job state.
+   */
+  getLoginCheck(revisionId: string, jobId: string): Promise<LinkLoginCheckJob> {
+    return apiFetch<LinkLoginCheckJob>(`${LINKS}/revisions/${seg(revisionId)}/login-checks/${seg(jobId)}`);
   }
 
   /**

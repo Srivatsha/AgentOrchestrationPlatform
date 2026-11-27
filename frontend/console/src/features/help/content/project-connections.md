@@ -53,6 +53,15 @@ An **email intake** whose project is not linked to its mailbox connection is pau
 
 Each login in the picker shows its **vault status**: **In the vault**, **Not in the vault yet**, **Not checked yet** (**Checking...** while a check runs) or **Could not check**. **Check the vault now** asks again; it only asks whether the entry exists, never what it holds. If you ask too often, the page shows the sentence the server sends. A link can be requested and approved before the login is stored, but runs fail until it is. For local development, run `scripts\dev-add-vault-login.ps1` with the entry name (see `docs/local-development.md`).
 
+## The project's login must be read-only
+
+A project's login must meet the same rule as the connection's own login: it can read and nothing more. On a SQL Server connection the approval panel shows a **login line**: **Login: read-only (checked ...)**, **Login: can change data (checked ...)**, **Login: could not be checked fully (checked ...)** or **Login: not checked yet**. **Check this login** asks a runner to sign in with the project's login and see what it is allowed to do; the button reads **Checking the login...** until it finishes. It never changes anything in your database.
+
+- **Approve is off** while the login can change data, could not be checked fully or has not been checked. The panel says: *This project's login can change data. Ask your DBA for a read-only login, then check the login again.* Ask your DBA for a read-only login, change the link to use it, and check again. If someone approves at the same moment, the server refuses with the same sentence.
+- **The button may be off** with a reason: *Another check or test is running on this connection. Try again in a minute.*, *The connection must be approved first.*, *This request has no login to check.* or *The connection is archived.* Too many checks in a short time are refused; wait a few minutes.
+- **A connection that is not a database** (a mailbox or browser) shows no login line and no button.
+- **Links that existed before this check** keep running, but any change to them needs a read-only check before it can be approved.
+
 ## What takes effect when
 
 - **A change waits for approval.** While a new login or new data waits for a second person, runs keep using the current approved login and data. Nothing changes until it is approved.

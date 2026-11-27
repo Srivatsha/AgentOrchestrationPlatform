@@ -45,6 +45,7 @@ People who can approve connections (permission to publish connections) also see 
 Choose **Review** to open the request. It shows the **project**, the **connection**, where it **goes** (the approved destination), what the project **signs in with** and where that login comes from (**Project login of ...**, **Shared login** or **This connection's own login**), the lines **That login also reaches** (every other connection or project the same login already goes to), and **what runs may do** (everything the connection offers, or only the picked items). A change also shows what it replaces. Add an optional **Comment**, then **Approve**, or **Reject** (after a confirmation).
 
 - **You cannot approve your own request.** Approve and Reject are off for the person who asked; someone else must decide.
+- **The login must be read-only** (SQL Server connections). The panel shows **Login: read-only**, **can change data**, **could not be checked fully** or **not checked yet**, with a **Check this login** button. **Approve** is off until the login is read-only (see [Project connections](/help/project-connections#the-projects-login-must-be-read-only)).
 - Approving lets runs in that project use the login at once. Rejecting a new link removes it so a new request can be made; rejecting a change leaves the current login and data in force.
 - **Someone else already decided this request** means another approver was first. Refresh the tab.
 

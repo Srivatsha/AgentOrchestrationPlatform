@@ -169,6 +169,37 @@ export interface LinkRevisionView {
   requestedAt: string;
   canApprove: boolean;
   cannotApproveReason: string | null;
+  /** The read-only check of the link's login (absent on an older server: treated as not relational). */
+  loginCheck?: LinkLoginCheck;
+  /** True when the read-only rule stops Approve. */
+  approvalBlocked?: boolean;
+  approvalBlockedCode?: 'WRITABLE_LOGIN_NOT_ALLOWED' | null;
+  /** The plain sentence to show when Approve is blocked. */
+  approvalBlockedMessage?: string | null;
+}
+
+/** The verdict of a link login check. */
+export type LinkLoginVerdict = 'readOnly' | 'canWrite' | 'unchecked' | 'notChecked';
+
+/** Why a check cannot be started now. */
+export type LinkLoginCannotCheckCode = 'NOT_RELATIONAL' | 'CONNECTION_ARCHIVED' | 'CONNECTION_NOT_ACTIVE' | 'LINK_LOGIN_NOT_AVAILABLE' | 'JOB_OPEN';
+
+/** What the approval view says about the link login's read-only check. */
+export interface LinkLoginCheck {
+  verdict: LinkLoginVerdict;
+  checkedAt: string | null;
+  jobOpen: boolean;
+  canCheck: boolean;
+  cannotCheckCode: LinkLoginCannotCheckCode | null;
+}
+
+/** A link login check job as the poll returns it. */
+export interface LinkLoginCheckJob {
+  status: 'Pending' | 'Running' | 'Completed' | 'Failed' | 'Expired';
+  outcomeCode: string | null;
+  message: string | null;
+  checkedAt: string | null;
+  verdict: 'readOnly' | 'canWrite' | 'unchecked' | 'none';
 }
 
 /** One entry of the approvals queue. */
@@ -200,6 +231,10 @@ export interface IProjectLinksClient {
   change(linkId: string, input: LinkInput): Promise<LinkRequested>;
   /** Reads the approval view of a revision (connectors.publish). */
   getRevision(revisionId: string): Promise<LinkRevisionView>;
+  /** Starts a read-only check of the revision's login (202); returns the job id. */
+  requestLoginCheck(revisionId: string): Promise<{ jobId: string }>;
+  /** Reads a login check job. */
+  getLoginCheck(revisionId: string, jobId: string): Promise<LinkLoginCheckJob>;
   /** Lists the pending revisions of the tenant (connectors.publish). */
   listPending(): Promise<PendingLink[]>;
   /** Approves a revision (204). */
