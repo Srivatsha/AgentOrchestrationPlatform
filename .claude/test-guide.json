@@ -1,16 +1,16 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-27T17:58:58.994Z",
+  "updated": "2026-11-27T20:40:45.032Z",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
       "id": "project-connections-b",
       "area": "Connections",
-      "status": "branch",
+      "status": "master",
       "since": "2026-11-27",
       "title": "Connection Data tab, read-only query editor and query test runs",
-      "where": "Branch feat/project-connections-b (C:\\wt\\pconnb, migrations 0072-0073); after merge, master with a services restart",
+      "where": "Main folder (master); restart services with scripts\\dev-services-up.ps1 (applies 0072-0074) and open the Console",
       "as": "A connector maker (connectors.manage), plus a second user with connectors.publish to approve",
       "steps": [
         "1. Agent Hub > an approved SQL Server connection > Data (N) tab: Kind, Reads from, Inputs, Status per row (HTTP and Browser keep Readable items).",
@@ -22,7 +22,10 @@
         "7. Edit the approved query: \"Saving makes a new version...\" warning; the old key shows \"Removed when approved\".",
         "8. Project link, Only what I pick: the query shows as Query; a Draft-only item is disabled \"(waiting for approval)\".",
         "9. Make a tool from the query, publish, add a Run tool step in Studio: input @vendorId whole number; \"abc\" warns; output sample (VendorId, Name); in a run \"abc\" fails with \"Input vendorId must be a whole number.\" without retry.",
-        "10. On a never-approved connection, Run test says query tests run after the connection is approved."
+        "10. On a never-approved connection, Run test says query tests run after the connection is approved.",
+        "11. Link login check: request a project link that can run the query; as the approver the link shows \"Login: not checked yet\" and Approve is disabled with \"This project's login can change data. Ask your DBA for a read-only login, then check the login again.\"",
+        "12. Check this login: a login that can write reads \"can change data\" (Approve stays off); a read-only login reads \"read-only (checked <when>)\" and Approve works. A tables-only link needs no check.",
+        "13. Run a workflow in a project whose link login was found to change data: the step fails at once with the same sentence, no retry. Carried-over links that were never checked still run, but changing one needs a check first."
       ]
     },
     {
