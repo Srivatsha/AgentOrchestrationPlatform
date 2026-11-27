@@ -66,7 +66,14 @@ internal sealed class SecretServingBrokerProcess : IAsyncDisposable
     /// 2. Start the built dll on a free port in the Development environment with the test database, the run's public key and the one secret in the environment.
     /// 3. Drain both output streams for the process's whole life and wait until the port accepts a connection.
     /// </remarks>
-    public static async Task<SecretServingBrokerProcess> StartAsync(Guid tenantId, string targetType, string scopeName, string secretJson)
+    public static Task<SecretServingBrokerProcess> StartAsync(Guid tenantId, string targetType, string scopeName, string secretJson) =>
+        StartAsync(tenantId, new[] { (targetType, scopeName, secretJson) });
+
+    /// <summary>Builds and starts the Broker with several secrets at tenant-bound paths (revision cycle 1: two linked projects with different logins).</summary>
+    /// <param name="tenantId">The tenant every secret belongs to.</param>
+    /// <param name="secrets">Target type, scope name and credential JSON of each secret.</param>
+    /// <returns>The running Broker.</returns>
+    public static async Task<SecretServingBrokerProcess> StartAsync(Guid tenantId, (string TargetType, string ScopeName, string SecretJson)[] secrets)
     {
         Build();
         var dll = Path.Combine(ApiProjectDirectory, "bin", "Debug", "net8.0", "AgentPlatform.CredentialBroker.Api.dll");
@@ -82,7 +89,10 @@ internal sealed class SecretServingBrokerProcess : IAsyncDisposable
         startInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
         startInfo.Environment["ServiceAuth__PublicKeyPem"] = ServiceTestKeys.GeneratedPublicPem;
         startInfo.Environment["Secrets__Provider"] = "Development";
-        startInfo.Environment["Secrets__Development__" + SecretName(tenantId, targetType, scopeName)] = secretJson;
+        foreach (var (targetType, scopeName, secretJson) in secrets)
+        {
+            startInfo.Environment["Secrets__Development__" + SecretName(tenantId, targetType, scopeName)] = secretJson;
+        }
 
         var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start the Credential Broker Api process.");
         var broker = new SecretServingBrokerProcess(process, port);

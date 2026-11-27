@@ -424,11 +424,14 @@ public sealed class ProjectLinkRunnerTests
     public async Task RealBroker_IssuesTheLinksLogin_AndAnUnlinkedProjectRequestsNoLease()
     {
         const string loginValue = "link-login-key-5e2f91c07d3b";
+        const string loginValueB = "link-login-key-b-90a4c6e1d2f7";
         var world = await CreateWorldAsync();
-        await using var broker = await SecretServingBrokerProcess.StartAsync(world.TenantId, "HttpApi", "project-login", JsonSerializer.Serialize(new { apiKey = loginValue }));
+        await using var broker = await SecretServingBrokerProcess.StartAsync(
+            world.TenantId,
+            new[] { ("HttpApi", "project-login", JsonSerializer.Serialize(new { apiKey = loginValue })), ("HttpApi", "project-login-b", JsonSerializer.Serialize(new { apiKey = loginValueB })) });
         var headerAuth = new { type = "apiKey", placement = new { @in = "header", name = "X-Api-Key" } };
         await using var rig = await CreateAsync(
-            (c, seen) => seen.Headers.TryGetValue("X-Api-Key", out var key) && key == loginValue ? LoopbackServer.WriteAsync(c, 200, "application/json", Items(1)) : LoopbackServer.WriteAsync(c, 401, "application/problem+json", "{\"status\":401}"),
+            (c, seen) => seen.Headers.TryGetValue("X-Api-Key", out var key) && (key == loginValue || key == loginValueB) ? LoopbackServer.WriteAsync(c, 200, "application/json", Items(1)) : LoopbackServer.WriteAsync(c, 401, "application/problem+json", "{\"status\":401}"),
             scope: "invoke", auth: headerAuth, useRealSessions: true, basePath: "/api/v1", listPath: "/vendors", link: false, existingWorld: world,
             configure: new Dictionary<string, string?> { ["CredentialBrokerBaseAddress"] = broker.BaseAddress }, replace: RunnerAudit());
         // The Broker authorizes a scope only when the run's workflow version declared it (promotion does this in production): the requested pair is the connection's own.
@@ -448,6 +451,22 @@ public sealed class ProjectLinkRunnerTests
         var grant = Assert.Single(await RowsAsync("SELECT ScopeName, JSON_VALUE(Attributes, '$.requestedScopeName'), JSON_VALUE(Attributes, '$.linkId') FROM audit.AuditEvents WHERE RunId = @R AND EventType = N'broker.lease.granted'", ("@R", rig.RunId)));
         Assert.Equal($"project-login|invoke|{link:D}", grant);
         Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(loginValue, StringComparison.Ordinal));
+
+        // QA-P05: a SECOND linked project of the same connection (its own login) is issued ITS login: the upstream sees two different values, one per run, and each run has its own lease row.
+        var (projectB, runB) = await SeedRunAsync(world, projectId: null);
+        await ExecAsync(
+            "INSERT INTO registry.CredentialScopeDeclarations (WorkflowVersionId, TargetType, ScopeName) SELECT WorkflowVersionId, N'HttpApi', N'invoke' FROM execution.RunHistory WHERE RunId = @R;", ("@R", runB));
+        var (linkB, revisionB) = await SeedLinkAsync(rig.World, rig.ConnectionId, projectB, "HttpApi", "project-login-b");
+        var outcomeB = await CallRunAsync(rig, runB);
+        Assert.True(outcomeB.IsOk, outcomeB.ErrorCode + " " + outcomeB.ErrorMessage);
+        Assert.Equal(new[] { loginValue, loginValueB }, rig.Server.Requests.Select(r => r.Headers["X-Api-Key"]).ToArray());
+        Assert.NotEqual(link, linkB);
+        var leaseB = Assert.Single(await RowsAsync("SELECT TargetType, ScopeName FROM security.CredentialLeases WHERE RunId = @R", ("@R", runB)));
+        Assert.Equal("HttpApi|project-login-b", leaseB);
+        Assert.Equal("HttpApi|project-login", (await RowsAsync("SELECT TargetType, ScopeName FROM security.CredentialLeases WHERE RunId = @R", ("@R", rig.RunId))).Single());
+        var deliveryB = Assert.Single(await RowsAsync("SELECT ScopeName, JSON_VALUE(Attributes, '$.linkId'), JSON_VALUE(Attributes, '$.linkRevisionId') FROM audit.AuditEvents WHERE RunId = @R AND EventType = N'runner.connector.secret-delivered'", ("@R", runB)));
+        Assert.Equal($"project-login-b|{linkB:D}|{revisionB:D}", deliveryB);
+        Assert.DoesNotContain(rig.Logs.Lines, line => line.Contains(loginValueB, StringComparison.Ordinal));
 
         // A project with no link: refused at the Runner; no lease row, no request to the upstream.
         var (_, otherRun) = await SeedRunAsync(world, projectId: null);
