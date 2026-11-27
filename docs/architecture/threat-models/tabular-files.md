@@ -197,6 +197,23 @@ acceptable. Without TF-C23 the route MUST NOT be built. The no-preview alternati
 - **TF-R10. `XlsxInspector` (email intake, observed, not this chunk).** It constructs `ZipArchive` and reads `Entries` before its 1,000-entry check,
   so a 15 MiB attachment with a central-directory flood is fully materialised during intake (roughly 100 MiB transient). Recommend a follow-up that
   reuses TF-C04's pre-scan in `XlsxInspector`.
+- **TF-R11. Own zip reader: CRC, local header and overlap (accepted at acceptance review, 2026-11-27).** T1 does not use `ZipArchive`: entries are
+  opened from the central entry (method, compressed length, local header offset) and the local header's own name and extra lengths. CRC-32 is never
+  verified, the local header's name and sizes are never compared with the central entry, and two central entries may point at the same or overlapping
+  local data. Probed: a 65,535-byte local extra length, an offset into the central directory, an offset near the end, a compressed length at or past
+  the end of the file, a stored method over deflate data and all offsets set to 0 are each a fixed FILE_INVALID or FILE_UNSAFE; overlap reads another
+  part's bytes as the sheet (a coded refusal or a wrong table, never a crash); bad CRCs read normally; 8,000 random-mutation reads (xlsx and CSV)
+  produced no unmapped exception. Overlap amplification is bounded by the 64 MiB actual-byte running total and the per-part caps. CRC is not an
+  authentication code (the sender chooses every byte), so this is integrity only and extends TF-R5 (a file Excel would call damaged may still be read).
+- **TF-R12. Unknown-run signal shared with pool exhaustion.** `RunArtifactScope` treats every `InvalidOperationException` as "unknown run" (moved
+  unchanged from `ReadDocumentRuntime`). SqlClient reports connection-pool exhaustion as `InvalidOperationException`, so under pool exhaustion the step
+  answers FILE_NOT_FOUND (Validation, not retried) instead of FILE_UNAVAILABLE (Transient). Fails closed (nothing is read); availability and
+  classification only. Follow-up: a dedicated run-not-found exception from `IRunAttributionReader`, used by both callers.
+- **TF-R13. Builder deviations accepted at acceptance review.** The declared-ratio pre-scan check applies only above 1 MiB declared (actual bytes are
+  still counted at 100x past 1 MiB, with the part caps and the 64 MiB total); the 30 s deadline also covers `ReadPlaintextAsync` (a slow store is
+  FILE_UNAVAILABLE, a tighter bound than specified); artifact integrity and key-missing failures are FILE_UNAVAILABLE as ToolFailure (the code is
+  logged, the audit record carries FILE_UNAVAILABLE, not the integrity reason); the T3 dev-command tests use a recording audit fake, and the real
+  audit path is proven by the [DB] `ReadTableScopingTests.AuditRowsWritten`.
 
 ## 10. Sign-off conditions
 
