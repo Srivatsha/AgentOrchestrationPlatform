@@ -34,6 +34,9 @@ public sealed record RunEndRecord(string InstanceId, RecordedRunStatus Status, W
 /// <summary>Writes a finished run's final status through <see cref="IRunStatusRecorder"/>.</summary>
 public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
 {
+    /// <summary>The category recorded when the author ended the run Failed on purpose (a terminal node), which has no step error category.</summary>
+    public const string BusinessLogicFailureCategory = "BusinessLogicFailure";
+
     private readonly IRunStatusRecorder _recorder;
     private readonly ILogger<RecordRunEndActivity> _logger;
     private readonly RunSpanTracker _tracker;
@@ -79,7 +82,8 @@ public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
     /// <remarks>
     /// Steps:
     /// 1. Serialize the output (if any) to the JSON stored in execution.RunOutputs.
-    /// 2. Ask the recorder to write the status; its SQL guard refuses to touch a row that is already final.
+    /// 2. Ask the recorder to write the status (for a run that stopped on a failed step, with the failure's category and
+    ///    message as well); its SQL guard refuses to touch a row that is already final.
     /// 3. A failed write is logged and swallowed: throwing would fail the activity, and an activity
     ///    failure inside the orchestration would turn a good run into a failed one. The row is then
     ///    left for the Gateway's read-time reconcile or the repair tool.
@@ -92,7 +96,11 @@ public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
         try
         {
             var outputJson = record.Output is null ? null : JsonSerializer.Serialize(record.Output);
-            var changed = await _recorder.RecordAsync(record.InstanceId, record.Status, outputJson, CancellationToken.None).ConfigureAwait(false);
+            // A run that ended Failed on a named step also fills RunOutputs.ErrorCategory / ErrorDetail (the step's own message).
+            var failed = record.Status == RecordedRunStatus.Failed && record.Output?.FailedNodeId is not null;
+            var changed = failed
+                ? await _recorder.RecordFinalAsync(record.InstanceId, record.Status, outputJson, record.Output!.FailureCategory ?? BusinessLogicFailureCategory, record.Output.FailureReason, CancellationToken.None).ConfigureAwait(false)
+                : await _recorder.RecordAsync(record.InstanceId, record.Status, outputJson, CancellationToken.None).ConfigureAwait(false);
             _logger.LogInformation("Recorded final status {Status} for run {InstanceId} (row changed: {Changed}).", record.Status, record.InstanceId, changed);
             return changed;
         }

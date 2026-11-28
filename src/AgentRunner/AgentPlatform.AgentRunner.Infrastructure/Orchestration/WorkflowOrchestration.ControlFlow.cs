@@ -181,6 +181,12 @@ public sealed partial class WorkflowOrchestration
         /// <summary>True when this run was started by a build that supports cancel propagation (see WorkflowRunInput.CancellationAware).</summary>
         public bool CancellationAware { get; init; }
 
+        /// <summary>
+        /// True when this run stops on an unhandled step failure (see WorkflowRunInput.FailureStopsRun). False keeps the
+        /// pre-build-run-failure-status walk exactly, so a run already in flight replays unchanged.
+        /// </summary>
+        public bool FailureStopsRun { get; init; }
+
         /// <summary>Set when a walker stopped because of the cancel signal; the top level then cleans up and ends the run Cancelled.</summary>
         public bool Cancelled { get; set; }
 
@@ -239,8 +245,11 @@ public sealed partial class WorkflowOrchestration
             (StopAtJoin && node.NodeType == ControlNodeTypes.Join) || LoopNodeIds.Contains(node.NodeId);
     }
 
-    /// <summary>How a walk ended: stopped before a stop node (Reached) or ran out of eligible edges.</summary>
-    private sealed record WalkEnd(string? ReachedNodeId, NodeResult LastResult, string? LastOutputPayloadJson)
+    /// <summary>
+    /// How a walk ended: stopped before a stop node (Reached) or ran out of eligible edges. StoppedOnFailure is set (only for a
+    /// FailureStopsRun run) when the walk ended because its last node failed with nothing to handle the failure.
+    /// </summary>
+    private sealed record WalkEnd(string? ReachedNodeId, NodeResult LastResult, string? LastOutputPayloadJson, bool StoppedOnFailure = false)
     {
         public bool Reached => ReachedNodeId is not null;
     }
@@ -322,11 +331,87 @@ public sealed partial class WorkflowOrchestration
             lastResult = result;
             previousOutputPayloadJson = result.OutputPayloadJson;
 
+            // UNHANDLED FAILURE (build-run-failure-status): only for a run started with FailureStopsRun, so a run in
+            // flight from before keeps its old routing. The walk ends here, before asking the interpreter anything, so
+            // no later step runs. The caller (the top level, or a fork/loop that then judges its own node) decides what it means.
+            if (run.FailureStopsRun && StopsWalkOnFailure(run, node, result, handled))
+            {
+                return new WalkEnd(null, lastResult, previousOutputPayloadJson, StoppedOnFailure: true);
+            }
+
             step = handled.ExplicitNext
                 ?? _graphInterpreter.GetNextStep(run.Graph, result.NodeId, result.GetRoutingOutcome(), budget.Count, MaxGraphIterations);
         }
 
         return new WalkEnd(null, lastResult, previousOutputPayloadJson);
+    }
+
+    /// <summary>The node property that turns a step failure into a handled one (offered on action-type steps only; see NodeTypeDescriptorCatalog).</summary>
+    public const string ContinueOnFailureKey = "ContinueOnFailure";
+
+    /// <summary>Longest failure reason carried on a run's output and recorded in execution.RunOutputs.</summary>
+    public const int MaxFailureReasonLength = 500;
+
+    /// <summary>
+    /// Whether a node's result is a real failure rather than a routing answer. A decision's "no" and a terminal configured to
+    /// end Failed both route as the Failed outcome but carry no error category; a genuine failure always has one.
+    /// </summary>
+    /// <param name="result">The node's result.</param>
+    /// <returns>True for Status Failed with an error category.</returns>
+    internal static bool IsGenuineFailure(NodeResult result) =>
+        result.Status == NodeExecutionStatus.Failed && result.ErrorCategory is not null;
+
+    /// <summary>
+    /// Decides whether a failed step ends the walk (an unhandled failure).
+    /// </summary>
+    /// <param name="run">Shared run state.</param>
+    /// <param name="node">The node that just ran.</param>
+    /// <param name="result">Its result.</param>
+    /// <param name="handled">The node's result plus the continuation it chose, if any.</param>
+    /// <returns>True when the failure is real, the run is not being cancelled and nothing handles it.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Not a genuine failure (a success, a decision's "no", a terminal's Failed outcome) or a run being cancelled: not stopped.
+    /// 2. A fork, for-each or other node that chose its own continuation already applied "OnFailure edges only" (FailureRoute):
+    ///    handled exactly when that continuation is not Complete.
+    /// 3. Every other node is handled when it has an OnFailure edge, or when it has ContinueOnFailure on. With neither it is
+    ///    unhandled, and an Always edge is never followed past it (it means "after success or a handled failure").
+    /// Edge precedence is unchanged: a node with both an OnFailure and an Always edge still takes the first eligible edge in declaration order.
+    /// </remarks>
+    private static bool StopsWalkOnFailure(RunScope run, GraphNode node, NodeResult result, NodeStepResult handled)
+    {
+        if (!IsGenuineFailure(result) || run.Cancelled)
+        {
+            return false;
+        }
+
+        if (handled.ExplicitNext is { } explicitNext)
+        {
+            return explicitNext.IsComplete;
+        }
+
+        if (run.Graph.GetOutgoingEdges(node.NodeId).Any(e => e.ConditionType == EdgeConditionType.OnFailure))
+        {
+            return false;
+        }
+
+        return !(node.Properties.TryGetValue(ContinueOnFailureKey, out var flag) && string.Equals(flag?.Trim(), "true", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Shapes a failure message for the run's output: the first line only (never a stack trace), capped, and a fixed text when there is none.
+    /// </summary>
+    /// <param name="raw">The step's own message.</param>
+    /// <returns>The text stored with the run.</returns>
+    internal static string FailureReasonText(string? raw)
+    {
+        var line = string.IsNullOrWhiteSpace(raw) ? null : raw.Split('\n', 2)[0].Trim();
+        if (string.IsNullOrEmpty(line))
+        {
+            return "The step failed; no detail was recorded.";
+        }
+
+        return line.Length > MaxFailureReasonLength ? line[..MaxFailureReasonLength] + "..." : line;
     }
 
     /// <summary>Records a step that leaves no activity in engine history, so its result and failure reason stay visible.</summary>
@@ -980,7 +1065,8 @@ public sealed partial class WorkflowOrchestration
             ParentRunId: run.RunId,
             CancellationAware: run.CancellationAware,
             TraceParent: run.TraceParent,
-            TraceState: run.TraceState);
+            TraceState: run.TraceState,
+            FailureStopsRun: run.FailureStopsRun);
 
         WorkflowRunOutput childOutput;
         try

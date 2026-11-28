@@ -44,7 +44,16 @@ public sealed class SqlRunStatusRecorder : IRunStatusRecorder
     ///    recorded (the first output wins), so a status can never commit without its output.
     /// 4. Report whether the UPDATE changed a row.
     /// </remarks>
-    public async Task<bool> RecordAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, CancellationToken cancellationToken, bool yieldToPaused = false)
+    public Task<bool> RecordAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, CancellationToken cancellationToken, bool yieldToPaused = false) =>
+        WriteAsync(orchestrationInstanceId, status, outputPayloadJson, errorCategory: null, errorDetail: null, cancellationToken, yieldToPaused);
+
+    /// <inheritdoc />
+    /// <remarks>The same single transaction as <see cref="RecordAsync"/>; the RunOutputs insert also writes ErrorCategory and ErrorDetail (each capped to its column / a safe length).</remarks>
+    public Task<bool> RecordFinalAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, string? errorCategory, string? errorDetail, CancellationToken cancellationToken) =>
+        WriteAsync(orchestrationInstanceId, status, outputPayloadJson, errorCategory, errorDetail, cancellationToken, yieldToPaused: false);
+
+    /// <summary>The one statement batch behind both public writes. See <see cref="RecordAsync"/> for the steps.</summary>
+    private async Task<bool> WriteAsync(string orchestrationInstanceId, RecordedRunStatus status, string? outputPayloadJson, string? errorCategory, string? errorDetail, CancellationToken cancellationToken, bool yieldToPaused)
     {
         if (!Guid.TryParse(orchestrationInstanceId, out var runId))
         {
@@ -65,15 +74,17 @@ public sealed class SqlRunStatusRecorder : IRunStatusRecorder
             "WHERE RunId = @RunId AND Status NOT IN ('Completed', 'Failed', 'Cancelled') AND Status <> @Status " +
             "AND NOT (@YieldToPaused = 1 AND Status = 'Paused'); " +
             "DECLARE @Changed INT = @@ROWCOUNT; " +
-            "IF @Changed = 1 AND @IsFinal = 1 AND @Output IS NOT NULL " +
-            "INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson) " +
-            "SELECT @RunId, @Output WHERE NOT EXISTS (SELECT 1 FROM execution.RunOutputs WITH (UPDLOCK, HOLDLOCK) WHERE RunId = @RunId); " +
+            "IF @Changed = 1 AND @IsFinal = 1 AND (@Output IS NOT NULL OR @ErrorCategory IS NOT NULL) " +
+            "INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson, ErrorCategory, ErrorDetail) " +
+            "SELECT @RunId, @Output, @ErrorCategory, @ErrorDetail WHERE NOT EXISTS (SELECT 1 FROM execution.RunOutputs WITH (UPDLOCK, HOLDLOCK) WHERE RunId = @RunId); " +
             "COMMIT TRANSACTION; SELECT @Changed;";
         command.Parameters.AddWithValue("@RunId", runId);
         command.Parameters.AddWithValue("@Status", status.ToString());
         command.Parameters.AddWithValue("@YieldToPaused", yieldToPaused ? 1 : 0);
         command.Parameters.AddWithValue("@IsFinal", isFinal ? 1 : 0);
         command.Parameters.AddWithValue("@Output", (object?)outputPayloadJson ?? DBNull.Value);
+        command.Parameters.AddWithValue("@ErrorCategory", errorCategory is null ? DBNull.Value : (errorCategory.Length > 50 ? errorCategory[..50] : errorCategory));
+        command.Parameters.AddWithValue("@ErrorDetail", errorDetail is null ? DBNull.Value : (errorDetail.Length > 1000 ? errorDetail[..1000] : errorDetail));
 
         var changed = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return Convert.ToInt32(changed) == 1;

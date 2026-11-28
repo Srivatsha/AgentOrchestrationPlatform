@@ -25,11 +25,33 @@ public static class NodeTypeDescriptorCatalog
     private const string FailureRouteNote =
         "A failed node follows its OnFailure edge when it has one; otherwise the run ends Failed.";
 
+    /// <summary>The property key of the per-step "Continue if this step fails" option (read by WorkflowOrchestration as ContinueOnFailureKey).</summary>
+    public const string ContinueOnFailureKey = "ContinueOnFailure";
+
+    /// <summary>
+    /// The node types that offer ContinueOnFailure: steps that do work and can fail (a tool or connector action, an agent,
+    /// a notification, a sub-workflow call). Excluded: decision, approval, wait, fork, join, for-each, transform and terminal.
+    /// </summary>
+    private static readonly HashSet<string> ContinueOnFailureNodeTypes = new(StringComparer.Ordinal)
+    {
+        "toolkit.http", "harness.turn", "agent.invoke", "tool.run", "file.read_table", "notify.webhook", "workflow.call",
+    };
+
+    private const string ContinueOnFailureDescription =
+        "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step.";
+
     private static readonly NodePropertyDescriptor[] NoProperties = Array.Empty<NodePropertyDescriptor>();
 
     private static readonly NodeOutputDescriptor[] NoOutputs = Array.Empty<NodeOutputDescriptor>();
 
     private static readonly IReadOnlyList<NodeTypeDescriptor> Descriptors = BuildAll();
+
+    /// <summary>
+    /// Whether a node type offers the ContinueOnFailure option.
+    /// </summary>
+    /// <param name="nodeType">The node type key.</param>
+    /// <returns>True for the action-type steps listed in <c>ContinueOnFailureNodeTypes</c>.</returns>
+    public static bool OffersContinueOnFailure(string nodeType) => ContinueOnFailureNodeTypes.Contains(nodeType);
 
     /// <summary>Gets every node type descriptor, in palette order.</summary>
     /// <returns>The descriptors; the same instances on every call.</returns>
@@ -41,9 +63,23 @@ public static class NodeTypeDescriptorCatalog
     public static NodeTypeDescriptor? Find(string key) =>
         Descriptors.FirstOrDefault(d => string.Equals(d.Key, key, StringComparison.Ordinal));
 
-    /// <summary>Builds the descriptor list. Pure data: nothing here reads a clock, a file or the environment.</summary>
+    /// <summary>Builds the descriptor list: the per-type entries below, then ContinueOnFailure added to the action types that offer it. Pure data: nothing here reads a clock, a file or the environment.</summary>
     /// <returns>The descriptors in palette order.</returns>
-    private static IReadOnlyList<NodeTypeDescriptor> BuildAll() => new[]
+    private static IReadOnlyList<NodeTypeDescriptor> BuildAll() =>
+        BuildEntries()
+            .Select(d => ContinueOnFailureNodeTypes.Contains(d.Key)
+                ? d with
+                {
+                    Properties = d.Properties
+                        .Append(new NodePropertyDescriptor(ContinueOnFailureKey, "enum", false, false, "config", ContinueOnFailureDescription, "false", new[] { "true", "false" }))
+                        .ToArray(),
+                }
+                : d)
+            .ToArray();
+
+    /// <summary>The per-type descriptors, before the cross-cutting options are added.</summary>
+    /// <returns>The descriptors in palette order.</returns>
+    private static NodeTypeDescriptor[] BuildEntries() => new[]
     {
         new NodeTypeDescriptor(
             "toolkit.http", "Toolkit Action", "action", "Actions",

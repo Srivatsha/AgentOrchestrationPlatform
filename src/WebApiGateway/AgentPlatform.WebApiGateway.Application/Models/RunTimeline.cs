@@ -75,6 +75,8 @@ public sealed record ParsedRunHistory(IReadOnlyList<RunNodeStep> Nodes, DateTime
 /// <param name="Approval">Set while the run is paused on a person.</param>
 /// <param name="WaitingUntilUtc">Set while the run is sleeping on a wait node.</param>
 /// <param name="HistoryAvailable">False when the engine has no history for the run yet (still queued, or never picked up).</param>
+/// <param name="Details">The run's workflow, project, trigger and input.</param>
+/// <param name="Failure">For a run that ended Failed on a named step: the step and reason (already masked and redacted). Null otherwise.</param>
 public sealed record RunTimeline(
     string RunId,
     string Status,
@@ -88,4 +90,5 @@ public sealed record RunTimeline(
     RunApprovalWait? Approval,
     DateTime? WaitingUntilUtc,
     bool HistoryAvailable,
-    RunDetails? Details = null);
+    RunDetails? Details = null,
+    RunFailure? Failure = null);

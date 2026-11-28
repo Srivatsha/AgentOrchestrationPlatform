@@ -9,6 +9,12 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-28: Run failure status, backend (NOT YET MERGED; branch feat/run-failure-status, chunk build-run-failure-status, queue step 15; no migration)
+- A run started by the Gateway now stops on the first unhandled failed step and is recorded `Failed` with the failed step, its name and the reason, instead of Completed with Succeeded=false or carrying on past the failure along an Always edge. Gated by a new `FailureStopsRun` input flag, so runs already in flight replay and behave as before.
+- New per-step option `ContinueOnFailure` (node property; descriptor on toolkit.http, harness.turn, agent.invoke, tool.run, file.read_table, notify.webhook, workflow.call; `nodeTypes.server.json` regenerated). A terminal ended Failed on purpose now records the run Failed (approval rejection stays Cancelled).
+- Gateway: engine Completed plus a failed-step output reads Failed; run detail and timeline gain `failedStepId`, `failedStepName`, `failureReason`; `RunOutputs.ErrorCategory`/`ErrorDetail` are filled; a Failed run fails its queue item with the step and reason.
+- Follow-ups: the Console half (Studio checkbox on the seven node types, run header line, Studio parity with the regenerated fixture, help pages) is a separate UI slice; the Studio node type parity test fails until it lands. Owner to confirm the terminal-Failed behaviour change.
+
 ## 2026-11-28: Studio loop frame (merged 2026-11-28, c3f1b838; branch feat/studio-loop-frame; no migration, no backend change)
 - Merged on the owner's standing go-ahead ("merge canvas frames once it is ready") after the Console merge check: build clean, vitest 2740/2740 (2 workers). Console only, so no .NET suites were needed.
 
