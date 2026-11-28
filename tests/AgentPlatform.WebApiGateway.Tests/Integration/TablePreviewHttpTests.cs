@@ -26,6 +26,8 @@ using AgentPlatform.TabularFiles.Application;
 using AgentPlatform.TabularFiles.Domain;
 using AgentPlatform.WebApiGateway.Api.Filters;
 using AgentPlatform.WebApiGateway.Application.TablePreview;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -532,6 +534,169 @@ public sealed class TablePreviewHttpTests : IClassFixture<PrincipalKindHttpTests
 
         // The platform pipeline audits the 403s as access.authorization.denied (the route's own record is for requests that reach the action).
         Assert.DoesNotContain(await AuditAsync(_tenant.TenantId), a => a.Outcome == "Granted");
+
+        // The denial rows are deferred (written by a queue): poll, bounded, until one appears for this tenant naming the permission and the preview route.
+        var denied = new List<AuditRow>();
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (true)
+        {
+            denied = (await AuditRows.QueryAsync("EventType = 'access.authorization.denied' AND TenantId = @t", ("@t", _tenant.TenantId)))
+                .Where(r => r.Attributes.Contains("\"permission\":\"workflows.author\"", StringComparison.Ordinal) && r.Attributes.Contains("table-preview", StringComparison.Ordinal))
+                .ToList();
+            if (denied.Count > 0 || DateTime.UtcNow > deadline)
+            {
+                break;
+            }
+
+            await Task.Delay(200);
+        }
+
+        Assert.NotEmpty(denied);
+        Assert.All(denied, r => Assert.Equal("Denied", r.Outcome));
+    }
+
+    /// <summary>A body that ends before the final boundary is a 400 PREVIEW_BAD_REQUEST (a framing error), never a 500: a Denied row with the reason, no Error row, no Error-level log.</summary>
+    [Fact]
+    public async Task TruncatedBody_IsBadRequest()
+    {
+        using var client = await _tenant.ClientAsync(_factory, "Author");
+        using var content = Body("{}", Encoding.UTF8.GetBytes(Csv));
+        var whole = await content.ReadAsByteArrayAsync();
+        var text = Encoding.UTF8.GetString(whole);
+        var cut = text.LastIndexOf("--" + content.Headers.ContentType!.Parameters.Single(p => p.Name == "boundary").Value!.Trim('"') + "--", StringComparison.Ordinal);
+        Assert.True(cut > 0);
+        using var truncated = new ByteArrayContent(Encoding.UTF8.GetBytes(text[..cut]));
+        truncated.Headers.ContentType = content.Headers.ContentType;
+
+        var errorsBefore = _logs.Entries.Count(e => e.Level >= LogLevel.Error && !e.Category.EndsWith("AuditCoalescingWriter", StringComparison.Ordinal));
+        using var response = await PostAsync(client, _project, truncated);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("PREVIEW_BAD_REQUEST", Code(await JsonAsync(response)));
+        var audit = await AuditAsync(_tenant.TenantId);
+        Assert.Contains(audit, a => a.Outcome == "Denied" && a.Reason == "PREVIEW_BAD_REQUEST");
+        Assert.DoesNotContain(audit, a => a.Outcome == "Error");
+        Assert.Equal(errorsBefore, _logs.Entries.Count(e => e.Level >= LogLevel.Error && !e.Category.EndsWith("AuditCoalescingWriter", StringComparison.Ordinal)));
+    }
+
+    /// <summary>Test support: a request body that hands out its head and then waits until cancelled (a sender that stalls).</summary>
+    private sealed class StallingStream : Stream
+    {
+        private readonly byte[] _head;
+        private int _position;
+
+        /// <summary>Creates the stream.</summary>
+        /// <param name="head">The bytes handed out before the stall.</param>
+        public StallingStream(byte[] head) => _head = head;
+
+        /// <summary>Builds a multipart head that opens the options section and stops inside it.</summary>
+        /// <param name="boundary">The boundary.</param>
+        /// <returns>The head bytes.</returns>
+        public static byte[] Head(string boundary) => Encoding.ASCII.GetBytes($"--{boundary}\r\nContent-Disposition: form-data; name=\"options\"\r\n\r\n{{");
+
+        /// <inheritdoc />
+        public override bool CanRead => true;
+
+        /// <inheritdoc />
+        public override bool CanSeek => false;
+
+        /// <inheritdoc />
+        public override bool CanWrite => false;
+
+        /// <inheritdoc />
+        public override long Length => throw new NotSupportedException();
+
+        /// <inheritdoc />
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        /// <inheritdoc />
+        public override void Flush()
+        {
+        }
+
+        /// <inheritdoc />
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        /// <inheritdoc />
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position < _head.Length)
+            {
+                var n = Math.Min(buffer.Length, _head.Length - _position);
+                _head.AsMemory(_position, n).CopyTo(buffer);
+                _position += n;
+                return n;
+            }
+
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        /// <inheritdoc />
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        /// <inheritdoc />
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        /// <inheritdoc />
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    /// <summary>Test support: a startup filter whose middleware replaces the body of a request carrying the stall header with a <see cref="StallingStream"/>.</summary>
+    private sealed class StallBodyStartupFilter : IStartupFilter
+    {
+        /// <summary>The header that marks a request whose body stalls.</summary>
+        public const string Header = "X-Test-Stall-Body";
+
+        /// <inheritdoc />
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                if (context.Request.Headers.ContainsKey(Header))
+                {
+                    context.Request.Body = new StallingStream(StallingStream.Head("stall-boundary"));
+                }
+
+                await nextMiddleware().ConfigureAwait(false);
+            });
+            next(app);
+        };
+    }
+
+    /// <summary>The reader ends with OperationCanceledException within the token's time when the sender stalls after the head (the unit under the 408).</summary>
+    [Fact]
+    public async Task MultipartReader_StalledBody_EndsWithCancellation()
+    {
+        var http = new DefaultHttpContext();
+        http.Request.ContentType = "multipart/form-data; boundary=stall-boundary";
+        http.Request.Body = new StallingStream(StallingStream.Head("stall-boundary"));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => TablePreviewMultipartReader.ReadAsync(http.Request, cts.Token));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The reader took {watch.Elapsed}.");
+    }
+
+    /// <summary>A sender that stalls past the upload deadline gets 408 PREVIEW_UPLOAD_TIMEOUT with a Denied row, and the gate is released: another user's next preview is served.</summary>
+    [Fact]
+    public async Task UploadDeadline_408_AndTheGateIsReleased()
+    {
+        using var factory = Variant(s => s.AddTransient<IStartupFilter, StallBodyStartupFilter>(), new Dictionary<string, string?> { ["TablePreview:UploadSeconds"] = "1" });
+        using var author = await _tenant.ClientAsync(factory, "Author");
+        using var owner = await _tenant.ClientAsync(factory, "Project Owner");
+
+        using var stalled = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/projects/{_project}/table-preview") { Content = new ByteArrayContent(new byte[] { 1 }) };
+        stalled.Content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=stall-boundary");
+        stalled.Headers.Add(StallBodyStartupFilter.Header, "1");
+        using var timedOut = await author.SendAsync(stalled).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(HttpStatusCode.RequestTimeout, timedOut.StatusCode);
+        Assert.Equal("PREVIEW_UPLOAD_TIMEOUT", Code(await JsonAsync(timedOut)));
+        Assert.Contains(await AuditAsync(_tenant.TenantId), a => a.Outcome == "Denied" && a.Reason == "PREVIEW_UPLOAD_TIMEOUT");
+
+        using var next = await PostAsync(owner, _project, Body("{}", Encoding.UTF8.GetBytes(Csv)));
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
     }
 
     /// <summary>A service principal (the fully permitted agent-runner) is refused 403 on this user route.</summary>

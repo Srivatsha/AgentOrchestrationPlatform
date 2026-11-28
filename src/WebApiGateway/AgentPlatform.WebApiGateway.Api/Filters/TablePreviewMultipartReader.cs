@@ -59,7 +59,7 @@ public static class TablePreviewMultipartReader
     /// 3. Read sections one by one: the name comes from the Content-Disposition `name` only; an unknown or repeated name is refused; the body of "options" is read
     ///    up to 16 KiB and of "file" up to 16 MiB, each into a buffer that grows only as bytes arrive.
     /// 4. After the first two sections the next one must not exist, and both must have been seen.
-    /// 5. A framing error of the reader (InvalidDataException) or of the server (BadHttpRequestException) is a fixed 400 or 413.
+    /// 5. A framing error of the reader (InvalidDataException), a truncated body (IOException) or a server error (BadHttpRequestException) is a fixed 400 or 413.
     /// </remarks>
     public static async Task<TablePreviewUpload> ReadAsync(HttpRequest request, CancellationToken cancellationToken)
     {
@@ -125,6 +125,11 @@ public static class TablePreviewMultipartReader
         }
         catch (BadHttpRequestException)
         {
+            throw Bad("The upload could not be read as multipart/form-data.");
+        }
+        catch (IOException)
+        {
+            // A body that ends before the final boundary ("Unexpected end of Stream") is a framing error, not a server fault. OperationCanceledException is not an IOException and passes through.
             throw Bad("The upload could not be read as multipart/form-data.");
         }
     }
