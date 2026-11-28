@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-28T01:24:17.159Z",
+  "updated": "2026-11-28T01:37:00.258Z",
   "steps": [
     {
       "step": 1,
@@ -114,7 +114,7 @@
       "step": 12,
       "label": "Read CSV and Excel files",
       "chunks": [
-        "IN PROGRESS build-tabular-file-reading (backend done 2bfa73e9; mockup approved 2026-11-27 https://claude.ai/artifact/USwAEeL2SPefK8455aBCKk; building T3b preview and T4 Console)"
+        "APPROVED, awaiting owner test and merge (c2aef9d2) build-tabular-file-reading (Read table step, Studio preview; no migrations)"
       ],
       "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. Read-only: a CSV or Excel file (an uploaded or run artifact, or an email attachment) becomes rows as a list for For Each, with sheet, header row and column types; row and size caps. Only this part is taken out of the frozen build-data-engine-documents-files. Owner 2026-11-27: mockup approved; Studio preview yes (SE-T20 conditions); caps 500 rows and 256 KB agreed; start a run from an uploaded file is good to have, a later separate chunk (not scheduled)."
     },

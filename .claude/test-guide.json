@@ -1,6 +1,6 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-27T23:01:27.052Z",
+  "updated": "2026-11-28T01:37:00.258Z",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
@@ -9,14 +9,16 @@
       "area": "Workflow Studio",
       "status": "branch",
       "since": "2026-11-27",
-      "title": "Read table step: CSV and Excel files to rows for For Each (backend only so far)",
-      "where": "Branch feat/tabular-file-reading (C:wt\tab, no migrations), side ports; Studio does not offer the step until the Console slice lands",
+      "title": "Read table step: CSV and Excel files to rows for For Each, with a sample-file preview in Studio",
+      "where": "Branch feat/tabular-file-reading (C:wt\tab, no migrations) on side ports 5190 and 8800, OwnerTest; after merge, master with a services restart",
       "as": "A workflow author, plus an email intake that allows csv and xlsx attachments",
       "steps": [
-        "1. Dev command: start a run of any workflow, then dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker -- --dev-read-table=<file.csv|xlsx> --run=<runId> [--sheet=<name>] [--header-row=<n>] (Development). It logs the file id and counts.",
-        "2. Real path: workflow file.read_table (File {{input.attachments[0].artifactId}}) > For Each (Path rows) > Transform Data using {{item.Amount}} and {{item._row}}, added through the graph JSON or API for now. Send a mail with a CSV through scripts/email-test-server.ps1.",
-        "3. Refusals: an .xls, an .xlsm, a password-protected workbook, a CSV row with too many columns (with \"If a row has a problem\" on stop, then skip), a 501-row file. Each shows its plain message.",
-        "4. Audit viewer: runner.file.table-read records hold ids and counts only."
+        "1. Studio: add Read table from Actions, File = quick pick \"First email attachment\"; then For Each with Path rows; then Transform Data using {{item.<field>}} and {{item._row}}; after the loop a step using {{nodes.<read>.output.rowCount}}.",
+        "2. Preview: \"Try with a sample file...\" with a CSV and an xlsx: first 20 rows, the Header -> {{item.Field}} list, the sheet dropdown, skipped rows with \"If a row has a problem\" on Skip. Nothing is saved.",
+        "3. Email intake allowing csv and xlsx, targeting this workflow; send a mail with the file through scripts/email-test-server.ps1. Run page step detail: format, sheet, rows read, first 50 rows as plain text, skipped list, truncated badge.",
+        "4. Refusals: .xls, .xlsm, a password-protected workbook, a CSV row wider than the header, a 501-row file (Stop, then Take the first rows), a value starting with = shown exactly as typed.",
+        "5. Optional: dotnet run --project src/AgentRunner/AgentPlatform.AgentRunner.Worker -- --dev-read-table=<file> --run=<runId> [--sheet=] [--header-row=] (Development).",
+        "6. Audit viewer: runner.file.table-read and table.preview.read records with ids and counts only."
       ]
     },
     {
