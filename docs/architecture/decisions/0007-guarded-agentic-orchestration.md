@@ -365,3 +365,12 @@ Small chunks, one at a time, the owner tests each one before the next starts.
 4. **Who may register an External agent.** Tenant Admins and Project Owners only (proposed), or Authors too, with the connection approval as the gate?
 5. **Zone refusal limit and depth.** Are the defaults (depth 3, hard maximum 5; 5 refusals per zone run) acceptable, or do you want stricter?
 6. **Reasoning agents without schemas inside zones.** Require schemas for every agent used in a zone (proposed), even for old versions, or allow the old `{ text }` agents with a warning?
+
+### 11.1 Owner answers (2026-11-28)
+
+1. **The demo runs a real coded agent:** a sample "finance contract agent" built from the Python starter template, so chunk 3 (bring your own agent) comes before the AP demo.
+2. **A2A and the plain JSON contract are both in chunk 3.**
+3. **No callbacks in version one.** The run-scoped callback token waits until a team asks for it.
+4. **Only Tenant Admins and Project Owners may register an External agent.**
+5. **Stricter limits: delegation depth 3 as the hard maximum (no raise to 5), and 3 refusals per zone run.** These replace the defaults in sections 5 and 7.4.
+6. **Schemas are required for every agent used in a zone.** Old `{ text }` agents cannot be placed in a zone.
