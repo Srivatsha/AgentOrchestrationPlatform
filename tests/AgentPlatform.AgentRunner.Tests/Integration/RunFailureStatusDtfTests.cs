@@ -406,6 +406,118 @@ public sealed class RunFailureStatusDtfTests : IClassFixture<CancellationHostFix
         Assert.Single(_fx.Log.For("body").Where(r => r.RunId == runId));
     }
 
+    /// <summary>
+    /// A cancel that arrives while a step's only attempt is still running, and that attempt then fails with a genuine category,
+    /// ends the run Cancelled (a requested cancel beats the failure that landed after it), and the next step never runs.
+    /// </summary>
+    [Fact]
+    public async Task CancelWhileAFailingStepIsInFlight_FinalAttemptFails_EndsCancelled()
+    {
+        var (runId, _, ver) = await SeedAsync("work",
+            new[] { N("work", "test.fail", ("MaxAttempts", "1"), ("SleepSeconds", "4")), N("next", "test.echo"), N("end", "terminal") },
+            new[] { E("work", "next", "Always"), E("next", "end") });
+
+        await _fx.Host.StartAsync(runId, ver, "{}", failureStopsRun: true);
+        await WaitForStatusAsync(runId, "Running");
+        await _fx.Host.RaiseCancelAsync(runId);
+        var outcome = await _fx.Host.WaitAsync(runId, RunTimeout);
+
+        Assert.True(Ran(runId, "work"));
+        Assert.True(outcome.Output!.Cancelled);
+        Assert.Null(outcome.Output.FailedNodeId);
+        Assert.False(Ran(runId, "next"));
+        Assert.Equal("Cancelled", (await ReadRowAsync(runId)).Status);
+    }
+
+    /// <summary>The same race when the failing step is the LAST step (nothing after it would reach the cancel check): still Cancelled.</summary>
+    [Fact]
+    public async Task CancelWhileTheLastStepIsInFlight_ItFails_EndsCancelled()
+    {
+        var (runId, _, ver) = await SeedAsync("work",
+            new[] { N("work", "test.fail", ("MaxAttempts", "1"), ("SleepSeconds", "4")) },
+            Array.Empty<SqlTestSupport.GraphEdgeSeed>());
+
+        await _fx.Host.StartAsync(runId, ver, "{}", failureStopsRun: true);
+        await WaitForStatusAsync(runId, "Running");
+        await _fx.Host.RaiseCancelAsync(runId);
+        var outcome = await _fx.Host.WaitAsync(runId, RunTimeout);
+
+        Assert.True(outcome.Output!.Cancelled);
+        Assert.Null(outcome.Output.FailedNodeId);
+        Assert.Equal("Cancelled", (await ReadRowAsync(runId)).Status);
+    }
+
+    /// <summary>
+    /// Pinned: ContinueOnFailure on the LAST step of a for-each body (no edge after it) does not rescue the loop. A failed last
+    /// step with no edge still counts as the iteration failing, so the loop fails at iteration 1 and the run stops Failed at the loop.
+    /// </summary>
+    [Fact]
+    public async Task ContinueOnFailure_OnLastStepOfAForEachBody_StillFailsTheLoop()
+    {
+        var (runId, _, ver) = await SeedAsync("loop",
+            new[] { N("loop", "loop.foreach", ("Source", "input"), ("Path", "xs")), N("body", "test.fail", ("ContinueOnFailure", "true")), N("after", "test.echo"), N("end", "terminal") },
+            new[] { E("loop", "body", "OnSuccess"), E("loop", "after", "Always"), E("after", "end") });
+
+        var outcome = await RunFlaggedAsync(runId, ver, "{\"xs\":[1,2]}");
+
+        Assert.Equal("loop", outcome.Output!.FailedNodeId);
+        Assert.Contains("iteration 1/2", outcome.Output.FailureReason);
+        Assert.Single(_fx.Log.For("body").Where(r => r.RunId == runId));
+        Assert.False(Ran(runId, "after"));
+        Assert.Equal("Failed", (await ReadRowAsync(runId)).Status);
+    }
+
+    /// <summary>
+    /// Pinned: ContinueOnFailure on the last step of a fork branch with NO edge after it (a branch that ends without a join) still
+    /// fails the fork, so the run stops Failed at the fork. (With an Always edge on to the join the failure IS handled; see the next test.)
+    /// </summary>
+    [Fact]
+    public async Task ContinueOnFailure_OnLastStepOfAForkBranch_NoEdgeAfterIt_StillFailsTheFork()
+    {
+        var (runId, _, ver) = await SeedAsync("fork",
+            new[] { N("fork", "parallel.fork"), N("bad", "test.fail", ("ContinueOnFailure", "true")), N("good", "test.echo") },
+            new[] { E("fork", "bad"), E("fork", "good") });
+
+        var outcome = await RunFlaggedAsync(runId, ver);
+
+        Assert.Equal("fork", outcome.Output!.FailedNodeId);
+        Assert.Contains("branch 1", outcome.Output.FailureReason);
+        Assert.True(Ran(runId, "good"));
+        Assert.Equal("Failed", (await ReadRowAsync(runId)).Status);
+    }
+
+    /// <summary>ContinueOnFailure on a branch's failing step with an Always edge to the join is handled: the branch reaches the join and the run Completes.</summary>
+    [Fact]
+    public async Task ContinueOnFailure_OnForkBranchStep_WithAlwaysEdgeToJoin_IsHandled_Completed()
+    {
+        var (runId, _, ver) = await SeedAsync("fork",
+            new[] { N("fork", "parallel.fork"), N("bad", "test.fail", ("ContinueOnFailure", "true")), N("good", "test.echo"), N("join", "parallel.join"), N("end", "terminal") },
+            new[] { E("fork", "bad"), E("fork", "good"), E("bad", "join", "Always"), E("good", "join"), E("join", "end") });
+
+        var outcome = await RunFlaggedAsync(runId, ver);
+
+        Assert.Null(outcome.Output!.FailedNodeId);
+        Assert.Equal("Completed", (await ReadRowAsync(runId)).Status);
+    }
+
+    /// <summary>A failure inside an inner for-each within an outer for-each stops at the first failing iteration; the run is Failed at the OUTER loop, and the reason names the inner loop, its iteration and the failing body step.</summary>
+    [Fact]
+    public async Task NestedForEach_InnerBodyFails_RunFailsAtOuterLoop_ReasonNamesInnerLoopAndStep()
+    {
+        var (runId, _, ver) = await SeedAsync("outer",
+            new[] { N("outer", "loop.foreach", ("Source", "input"), ("Path", "xs")), N("inner", "loop.foreach", ("Source", "input"), ("Path", "xs")), N("body", "test.fail"), N("after", "test.echo"), N("end", "terminal") },
+            new[] { E("outer", "inner", "OnSuccess"), E("inner", "body", "OnSuccess"), E("body", "inner", "OnSuccess"), E("inner", "outer", "Always"), E("outer", "after", "Always"), E("after", "end") });
+
+        var outcome = await RunFlaggedAsync(runId, ver, "{\"xs\":[1,2]}");
+
+        Assert.Equal("outer", outcome.Output!.FailedNodeId);
+        Assert.Contains("For-each 'outer' stopped at iteration 1/2", outcome.Output.FailureReason);
+        Assert.Contains("'inner' failed", outcome.Output.FailureReason);
+        Assert.Single(_fx.Log.For("body").Where(r => r.RunId == runId));
+        Assert.False(Ran(runId, "after"));
+        Assert.Equal("Failed", (await ReadRowAsync(runId)).Status);
+    }
+
     /// <summary>The real recorder writes the failure columns with a final status, the first record wins, and a plain RecordAsync leaves them empty.</summary>
     [Fact]
     public async Task Recorder_RecordFinal_WritesCategoryAndDetail_FirstWins_PlainRecordLeavesThemNull()

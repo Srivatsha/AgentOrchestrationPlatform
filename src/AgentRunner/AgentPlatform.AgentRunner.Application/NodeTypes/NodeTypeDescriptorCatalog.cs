@@ -38,7 +38,7 @@ public static class NodeTypeDescriptorCatalog
     };
 
     private const string ContinueOnFailureDescription =
-        "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step.";
+        "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.";
 
     private static readonly NodePropertyDescriptor[] NoProperties = Array.Empty<NodePropertyDescriptor>();
 

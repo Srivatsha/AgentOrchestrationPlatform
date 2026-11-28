@@ -121,6 +121,9 @@ public sealed class RunFailureReplayTests : IClassFixture<CancellationHostFixtur
             new[] { E("read", "each", "Always"), E("each", "end") }, "{}", failureStopsRun: false);
 
         Assert.DoesNotContain("FailedNodeId\":\"", output);
+
+        // The step after the failed one ran (the old Always-edge behaviour), so this cannot pass if the flag leaked.
+        Assert.Contains(history.OfType<TaskScheduledEvent>(), e => e.Input is not null && e.Input.Contains("each"));
         AssertReplaysToRecordedOutput(history, output, minimumBoundaries: 3);
     }
 

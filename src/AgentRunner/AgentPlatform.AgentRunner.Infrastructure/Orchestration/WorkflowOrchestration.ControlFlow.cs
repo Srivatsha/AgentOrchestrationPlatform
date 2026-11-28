@@ -334,6 +334,14 @@ public sealed partial class WorkflowOrchestration
             // UNHANDLED FAILURE (build-run-failure-status): only for a run started with FailureStopsRun, so a run in
             // flight from before keeps its old routing. The walk ends here, before asking the interpreter anything, so
             // no later step runs. The caller (the top level, or a fork/loop that then judges its own node) decides what it means.
+            if (run.FailureStopsRun && IsGenuineFailure(result) && run.IsCancelRequested && !run.Cancelled)
+            {
+                // A cancel that arrived while this step ran wins over its failure, even when no later node would
+                // reach the cancel check above (a last step). Same history-ordered state, so replay decides identically.
+                run.Cancelled = true;
+                return new WalkEnd(null, lastResult, previousOutputPayloadJson);
+            }
+
             if (run.FailureStopsRun && StopsWalkOnFailure(run, node, result, handled))
             {
                 return new WalkEnd(null, lastResult, previousOutputPayloadJson, StoppedOnFailure: true);
@@ -371,7 +379,8 @@ public sealed partial class WorkflowOrchestration
     /// <returns>True when the failure is real, the run is not being cancelled and nothing handles it.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Not a genuine failure (a success, a decision's "no", a terminal's Failed outcome) or a run being cancelled: not stopped.
+    /// 1. Not a genuine failure (a success, a decision's "no", a terminal's Failed outcome) or a run being cancelled
+    ///    (already cancelled, or a cancel signal received, even while this node's activity was in flight): not stopped.
     /// 2. A fork, for-each or other node that chose its own continuation already applied "OnFailure edges only" (FailureRoute):
     ///    handled exactly when that continuation is not Complete.
     /// 3. Every other node is handled when it has an OnFailure edge, or when it has ContinueOnFailure on. With neither it is
@@ -380,7 +389,8 @@ public sealed partial class WorkflowOrchestration
     /// </remarks>
     private static bool StopsWalkOnFailure(RunScope run, GraphNode node, NodeResult result, NodeStepResult handled)
     {
-        if (!IsGenuineFailure(result) || run.Cancelled)
+        // A requested cancel wins over a failure that landed after it (read from history-ordered state, so replay-safe).
+        if (!IsGenuineFailure(result) || run.Cancelled || run.IsCancelRequested)
         {
             return false;
         }
