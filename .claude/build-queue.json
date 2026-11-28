@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-27T23:07:55.657Z",
+  "updated": "2026-11-28T00:03:42.760Z",
   "steps": [
     {
       "step": 1,
@@ -164,7 +164,7 @@
       "chunks": [
         "build-ap-demo-lab"
       ],
-      "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view."
+      "note": "Phase 1 (the lab) merged 951687ff. Phase 2a (realistic cases, volume, payments sink, notifications mailbox, scoring) merged 00386806. Phase 2: lab bootstrap, result sinks and scoring (may start after the connection wizard), then the reference workflow and metrics after the engines and contracts. The finish line: 20 generated invoices run end to end; metrics view. Owner 2026-11-27: an outside AP demo opportunity; the owner moved it to a later date so the demo shows everything planned. Order kept as queued (13 to 18, one chunk at a time, owner tests each); no Monday preview."
     },
     {
       "step": 19,
