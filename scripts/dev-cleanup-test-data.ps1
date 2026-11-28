@@ -24,12 +24,20 @@
          nullable columns to NULL on the doomed rows first.
       2. The doomed tenants themselves (tenancy.Tenants), after their memberships (tenancy.TenantUsers, role grants).
       3. Users who were members only of doomed tenants and are no longer referenced by any foreign key (tenancy.Users). A user still referenced by kept data stays.
+      3b. Orphan users: users with no tenancy.TenantUsers row at all, created before the age limit, not a seed user (ids 22222222-2222-2222-2222-...), and not
+         referenced by any foreign key from a row that survives (same test as 3, so a service account or kept tenant data holding a user keeps it).
       4. Leftover private test schemas (cf<10 hex>, rs<10 hex>, dtt<12 hex>) with their tables, views, procedures, functions, types and constraints.
          The fixed-name test schemas (dtapprapitests, dtgwtests, dtpapitests) and the shared dt schema are tests' working schemas and are left alone.
 
     What it leaves alone, on purpose: audit.AuditEvents and audit.AuditPurgeAnchors. The audit trail is append-only and hash-chained, the application roles are denied
     UPDATE and DELETE on it, and removing rows would break the chain; its TenantId column has no foreign key, so rows of deleted tenants simply stay. Also left: reference
     and catalogue tables (ref.*, tenancy.Roles/Permissions, service accounts), and registry.AllowedCredentialScopes (no tenant column and no foreign key to one).
+
+    Audit purge (optional, off unless -PurgeAuditOlderThanHours is given): calls ONLY the sanctioned procedure audit.PurgeOldEvents (chain 1) inside one transaction.
+    The procedure deletes from the old end of the chain, records an audit.AuditPurgeAnchors row, and refuses any cutoff younger than 30 days (720 hours), so a
+    smaller value is refused here too. After the purge the script checks that the surviving rows still link (each PrevHash equals the previous row's Hash, and the
+    first row's PrevHash equals the new anchor hash). It never DELETEs from an audit table and never touches an audit trigger. Note the application's own purge also
+    appends an AuditPurged event in the same transaction; this script cannot seal a hash-chained row, so it does not, and the anchor row is the record of the purge.
 
     Dry run (default) prints, per table, how many rows would be deleted, and which schemas would be dropped. -Apply performs the deletes.
 .PARAMETER Server
@@ -42,6 +50,8 @@
     Rows per DELETE statement (default 2000).
 .PARAMETER MinAgeMinutes
     Keep tenants (and schemas) created less than this many minutes ago (default 60).
+.PARAMETER PurgeAuditOlderThanHours
+    Optional. Purge audit events older than this many hours through audit.PurgeOldEvents. Must be at least 720 (the procedure's 30-day floor). Not given = no audit purge.
 .EXAMPLE
     scripts\dev-cleanup-test-data.ps1
 .EXAMPLE
@@ -53,7 +63,8 @@ param(
     [string]$Database = 'AgentPlatformOwnerTest',
     [switch]$Apply,
     [ValidateRange(100, 20000)][int]$BatchSize = 2000,
-    [ValidateRange(0, 100000)][int]$MinAgeMinutes = 60
+    [ValidateRange(0, 100000)][int]$MinAgeMinutes = 60,
+    [Nullable[int]]$PurgeAuditOlderThanHours = $null
 )
 
 Set-StrictMode -Version 2.0
@@ -162,17 +173,24 @@ try {
     if (-not $Apply) { Invoke-Sql $conn 'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED' | Out-Null }
 
     # --- 1. Doomed tenants and users ------------------------------------------------------------------------------------------------
-    # Steps: every tenant except the seed ones and the recent ones; users whose every membership is in a doomed tenant (taken now, before memberships go).
+    # Steps: every tenant except the seed ones and the recent ones; users whose every membership is in a doomed tenant (taken now, before memberships go);
+    # plus orphan users (no membership at all, old enough, not a seed user). Orphans enter the same set, so the same "still referenced by a surviving row" test applies.
     Invoke-Sql $conn "CREATE TABLE #DoomedTenants (TenantId uniqueidentifier NOT NULL PRIMARY KEY);
         INSERT #DoomedTenants SELECT TenantId FROM tenancy.Tenants
           WHERE TenantId NOT LIKE '11111111-1111-1111-1111-%' AND CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME());
         CREATE TABLE #DoomedUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);
         INSERT #DoomedUsers SELECT DISTINCT tu.UserId FROM tenancy.TenantUsers tu JOIN #DoomedTenants d ON d.TenantId = tu.TenantId
-          WHERE NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = tu.UserId AND k.TenantId NOT IN (SELECT TenantId FROM #DoomedTenants));" | Out-Null
+          WHERE NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = tu.UserId AND k.TenantId NOT IN (SELECT TenantId FROM #DoomedTenants));
+        CREATE TABLE #OrphanUsers (UserId uniqueidentifier NOT NULL PRIMARY KEY);
+        INSERT #OrphanUsers SELECT u.UserId FROM tenancy.Users u
+          WHERE u.UserId NOT LIKE '22222222-2222-2222-2222-%' AND u.CreatedAt < DATEADD(MINUTE, -$MinAgeMinutes, SYSUTCDATETIME())
+            AND NOT EXISTS (SELECT 1 FROM tenancy.TenantUsers k WHERE k.UserId = u.UserId);
+        INSERT #DoomedUsers SELECT UserId FROM #OrphanUsers WHERE UserId NOT IN (SELECT UserId FROM #DoomedUsers);" | Out-Null
+    $orphanCount = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM #OrphanUsers')
     $tenantCount = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM #DoomedTenants')
     $userCount = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM #DoomedUsers')
     $keptTenants = [int](Get-Scalar $conn 'SELECT COUNT(*) FROM tenancy.Tenants') - $tenantCount
-    Write-Host "tenants to delete: $tenantCount (keeping ${keptTenants}: the seed tenants and tenants younger than $MinAgeMinutes minutes); users only in those tenants: $userCount"
+    Write-Host "tenants to delete: $tenantCount (keeping ${keptTenants}: the seed tenants and tenants younger than $MinAgeMinutes minutes); users in the set (only in those tenants, or with no membership): $userCount, of which orphans with no membership: $orphanCount"
 
     # --- 2. Foreign-key graph -------------------------------------------------------------------------------------------------------
     $tables = @{}
@@ -347,6 +365,27 @@ try {
             } catch { Write-Warning "could not drop schema ${name}: $($_.Exception.Message)" }
         }
         Write-Host "schemas dropped: $dropped"
+    }
+
+    # --- 5. Optional audit purge through the sanctioned procedure ------------------------------------------------------------------
+    # Steps: skip unless asked; compute the rows the procedure would purge (the old-end prefix before the first row not older than the cutoff); refuse a cutoff under
+    # 30 days (the procedure's floor) and, on -Apply, stop; otherwise run audit.PurgeOldEvents in one transaction, then check that the surviving rows still link.
+    if ($null -ne $PurgeAuditOlderThanHours) {
+        $hrs = [int]$PurgeAuditOlderThanHours
+        $cut = "DATEADD(HOUR, -$hrs, SYSUTCDATETIME())"
+        $prefix = [long](Get-Scalar $conn "SELECT COUNT_BIG(*) FROM audit.AuditEvents WHERE ChainId = 1 AND Sequence < COALESCE((SELECT MIN(Sequence) FROM audit.AuditEvents WHERE ChainId = 1 AND OccurredAtUtc >= $cut), (SELECT MAX(Sequence) FROM audit.AuditEvents WHERE ChainId = 1))")
+        Write-Host "audit: events older than $hrs hours that audit.PurgeOldEvents would remove (old end of the chain only): $prefix"
+        if ($hrs -lt 720) {
+            Write-Warning "audit: audit.PurgeOldEvents refuses a cutoff younger than 30 days (720 hours); a cutoff of $hrs hours would be refused, so no audit rows are purged."
+        } elseif ($Apply) {
+            $res = Get-Rows $conn "SET XACT_ABORT ON; BEGIN TRAN; DECLARE @r BIGINT, @f DATETIME2(7), @t DATETIME2(7), @s BIGINT, @h BINARY(32);
+                EXEC audit.PurgeOldEvents @ChainId = 1, @CutoffUtc = $cut, @RowsPurged = @r OUTPUT, @FromUtc = @f OUTPUT, @ToUtc = @t OUTPUT, @AnchorSequence = @s OUTPUT, @AnchorHash = @h OUTPUT;
+                COMMIT; SELECT @r AS Purged, @s AS AnchorSequence;"
+            Write-Host "audit: purged $($res[0].Purged) events through sequence $($res[0].AnchorSequence) (anchor recorded in audit.AuditPurgeAnchors)"
+            $broken = [long](Get-Scalar $conn "SELECT COUNT_BIG(*) FROM (SELECT e.Sequence, e.PrevHash, LAG(e.Hash) OVER (ORDER BY e.Sequence) AS ExpectedPrev FROM audit.AuditEvents e WHERE e.ChainId = 1) q WHERE q.ExpectedPrev IS NOT NULL AND q.PrevHash <> q.ExpectedPrev")
+            $firstOk = [long](Get-Scalar $conn "SELECT COUNT_BIG(*) FROM (SELECT TOP (1) PrevHash FROM audit.AuditEvents WHERE ChainId = 1 ORDER BY Sequence) f JOIN (SELECT TOP (1) PurgedThroughHash FROM audit.AuditPurgeAnchors WHERE ChainId = 1 ORDER BY PurgedThroughSequence DESC) a ON a.PurgedThroughHash = f.PrevHash")
+            Write-Host "audit: chain link check after purge: broken links = $broken; first surviving row links to the anchor = $(if ($firstOk -eq 1) { 'yes' } else { 'NO' }). (Links only; the application's chain verifier recomputes the hashes.)"
+        }
     }
 
     $pausable = @($script:guards.Keys | Where-Object { $tables.ContainsKey($_) -and ($scope.ContainsKey($_) -or $_ -in @('tenancy.Tenants', 'tenancy.Users')) } | Sort-Object)
