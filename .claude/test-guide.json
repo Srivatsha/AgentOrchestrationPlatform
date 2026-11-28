@@ -1,9 +1,27 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-28T05:25:55.497Z",
+  "updated": "2026-11-28T06:21:28.060Z",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
+    {
+      "id": "studio-loop-frame",
+      "area": "Workflow Studio",
+      "status": "master",
+      "since": "2026-11-28",
+      "title": "Loops drawn as a frame in Studio and on the run page",
+      "where": "Main folder (master); restart the Console (scriptsdev-services-up.ps1)",
+      "as": "A workflow author",
+      "steps": [
+        "1. Studio: Read table > For Each > two body steps > a step after the loop. The For Each is a gold frame \"For each row\", subtitle \"rows from Read table, up to N, one at a time\", {{item}} chip; lines read \"each row\", \"next row\" (gold, dashed) and \"after all rows\". Max items equals the Read table Max rows, not 50.",
+        "2. Add a For Each alone: empty frame \"Drop steps here\". Drag a step in (wired with a loop-back), drag it out (moves after the loop, loop-back repaired); Ctrl+Z undoes each in one step.",
+        "3. Collapse the frame by mouse and keyboard: one box \"N steps inside\".",
+        "4. In a body step the binding picker offers {{item}} and {{item.<Column>}} when Read table columns are known.",
+        "5. Warnings: empty frame, an edge from a body step to the after-loop step, Max items below the Read table Max rows.",
+        "6. Light and dark themes: gold text on the tinted fill is readable.",
+        "7. Run a looping workflow: on the run page the frame shows progress (\"Row 6, 5 done, 0 failed\"; the total appears when the loop ends), a progress bar and \"k done\" pills."
+      ]
+    },
     {
       "id": "tabular-file-reading",
       "area": "Workflow Studio",

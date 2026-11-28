@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-28T01:37:00.258Z",
+  "lastUpdated": "2026-11-28T06:21:28.060Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -3384,6 +3384,42 @@
       "status": "Completed",
       "startedAt": "2026-11-27T12:00:00.000Z",
       "completedAt": "2026-11-28T01:37:00.258Z"
+    },
+    {
+      "name": "Frontend Architect (canvas frames)",
+      "type": "architect",
+      "chunk": "build-studio-loop-frame",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T03:00:00.000Z",
+      "completedAt": "2026-11-28T06:21:28.060Z"
+    },
+    {
+      "name": "UI Dev (canvas frames)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-studio-loop-frame",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T03:00:00.000Z",
+      "completedAt": "2026-11-28T06:21:28.060Z"
+    },
+    {
+      "name": "Backend Architect (agentic)",
+      "type": "architect",
+      "chunk": "adr-0007",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T03:00:00.000Z",
+      "completedAt": "2026-11-28T06:21:28.060Z"
+    },
+    {
+      "name": "Data Dev (test cleanup)",
+      "type": "data-engineer-agent",
+      "chunk": "build-standard-test-users",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T03:00:00.000Z",
+      "completedAt": "2026-11-28T06:21:28.060Z"
     }
   ]
 }

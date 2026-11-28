@@ -9,7 +9,8 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
-## 2026-11-28: Studio loop frame (branch feat/studio-loop-frame; not yet merged; no migration, no backend change)
+## 2026-11-28: Studio loop frame (merged 2026-11-28, c3f1b838; branch feat/studio-loop-frame; no migration, no backend change)
+- Merged on the owner's standing go-ahead ("merge canvas frames once it is ready") after the Console merge check: build clean, vitest 2740/2740 (2 workers). Console only, so no .NET suites were needed.
 
 - A For Each is drawn as a framed area on the Studio canvas and the run page, through a general frame component in `frontend/packages/flow-canvas` (`FlowFrame`, `frames.ts`; `loop` variant, `zone` token placeholder). Frame membership is derived from the graph (`domain/loops`), never stored; the saved graph, the runner, nodeTypes.server.json and all SQL are untouched.
 - Studio: row/item wording on the three loop lines, drop-in, drag-out and add-next edits as single undo steps, collapse, Max items default from a Read table, `{{item.Column}}` in the binding picker, three promotion warnings (empty frame, step leaving the loop, Max items too low), layout that keeps auto-placed steps clear of frames. New tokens `--color-flow-frame-loop-*` and `--color-flow-frame-zone-*` in both themes.
