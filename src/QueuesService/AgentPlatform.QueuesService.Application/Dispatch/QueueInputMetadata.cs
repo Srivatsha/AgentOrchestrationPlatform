@@ -1,6 +1,6 @@
 // File: QueueInputMetadata.cs
-// Builds the InputMetadata JSON of a work queue item (build-queue-dispatch, owner decision of 2026-11-28, item 4). It is written ONCE when the item is added (a database trigger refuses any
-// later change) and says where the item came from, in a fixed shape the same for every queue and every source:
+// Builds the InputMetadata JSON of a work queue item (build-queue-dispatch, owner decision of 2026-11-28, item 4). It is written ONCE when the item is added (no UPDATE writes it and EF ignores
+// it after save; there is no database trigger) and says where the item came from, in a fixed shape the same for every queue and every source:
 //   { "v":1, "source":"workflow|console|email", "runId":"..", "workflowVersionId":"..", "step":"<node id>", "batch":"..", "row":n, "addedAt":"<UTC ISO>", "fields":{ name: value, .. } }
 // Members that do not apply are left out (a console item has no runId, step, batch or row). addedAt comes from the SERVER clock, never from the caller; runId, workflowVersionId and step come
 // from the validated run and the pinned graph, never from request data. Only `fields` holds author data, validated by QueueFieldRules and cleaned of secrets before it gets here.

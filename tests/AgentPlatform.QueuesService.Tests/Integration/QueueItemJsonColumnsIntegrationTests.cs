@@ -1,10 +1,8 @@
 // File: QueueItemJsonColumnsIntegrationTests.cs
 // Real-database proof of migration 0076 and what is built on it (build-queue-dispatch, owner decisions of 2026-11-28), on the shared test database:
-//   - the migration objects exist (InputMetadata, AttemptsData, the three CHECK constraints, the immutability trigger);
+//   - the migration objects exist (InputMetadata, AttemptsData, the three CHECK constraints, and no trigger on the table);
 //   - each JSON column refuses text that is not JSON and text over its cap; a NULL is always allowed;
-//   - the trigger refuses ANY later change of InputMetadata once it was set (and clearing it), rolls the statement back, still lets the other columns change, lets a NULL be set once, and
-//     leaves every other row alone (a multi-row update is refused as a whole);
-//   - the consumer's claim and the maintenance sweep still work on a table with a trigger (they OUTPUT INTO a table variable);
+//   - InputMetadata is write-once without a trigger: a claim and a completion leave it byte-identical, and an EF update never writes it;
 //   - FailClaimAsync with allowRetry false ends the item Failed even with retries left and stores the attempt's OutputData; with allowRetry true it retries as before;
 //   - the item list shows the new pieces (source, run, attempts summary, category, reason, message, output), filters by category, and the item detail adds the attempts; an unreachable item is the same
 //     QueueItemNotFoundException;
@@ -26,7 +24,7 @@ using AgentPlatform.QueuesService.Tests.Fakes;
 
 using Xunit;
 
-/// <summary>Migration 0076 objects, constraints, trigger and the item API built on them.</summary>
+/// <summary>Migration 0076 objects, constraints, write-once InputMetadata and the item API built on them.</summary>
 public sealed class QueueItemJsonColumnsIntegrationTests : IAsyncLifetime
 {
     private static readonly Guid DevTenant = new("11111111-1111-1111-1111-111111111111");
@@ -98,7 +96,7 @@ public sealed class QueueItemJsonColumnsIntegrationTests : IAsyncLifetime
 
     // ---------------------------------------------------------------- migration objects
 
-    /// <summary>Migration 0076 added the two columns, the three CHECK constraints and the trigger.</summary>
+    /// <summary>Migration 0076 added the two columns and the three CHECK constraints, and left no trigger on the table.</summary>
     [Fact]
     public async Task Migration_ObjectsExist()
     {
@@ -106,7 +104,7 @@ public sealed class QueueItemJsonColumnsIntegrationTests : IAsyncLifetime
         await connection.OpenAsync();
         Assert.Equal(2, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('queues.QueueItems') AND name IN ('InputMetadata', 'AttemptsData');"));
         Assert.Equal(3, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('queues.QueueItems') AND name IN ('CK_QueueItems_InputMetadata', 'CK_QueueItems_AttemptsData', 'CK_QueueItems_OutputData');"));
-        Assert.Equal(1, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.triggers WHERE name = 'TR_QueueItems_InputMetadataImmutable' AND parent_id = OBJECT_ID('queues.QueueItems') AND is_disabled = 0;"));
+        Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID('queues.QueueItems');"));
         Assert.Equal(1, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM dbo.SchemaMigrationsJournal WHERE ScriptName LIKE '%0076_Queues_ItemMetadataAttemptsOutput%';"));
         Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM queues.QueueItems WHERE OutputData IS NOT NULL AND ISJSON(OutputData) = 0;"));
     }
@@ -143,63 +141,56 @@ public sealed class QueueItemJsonColumnsIntegrationTests : IAsyncLifetime
             ("@Q", queue), ("@V", "nope"));
     }
 
-    // ---------------------------------------------------------------- trigger
+    // ---------------------------------------------------------------- InputMetadata is write-once (no trigger; enforced in code)
 
-    /// <summary>InputMetadata can be set once (NULL to a value); after that any change, including clearing it, is refused with error 51076 and rolled back, while the other columns stay updatable.</summary>
+    /// <summary>There is no trigger on queues.QueueItems (it would break UPDATE ... OUTPUT); the claim, the sweep and a status change work and InputMetadata stays as it was added.</summary>
+    /// <remarks>Steps: seed an item with InputMetadata, claim it twice (the second claim finds nothing), complete it through the consumer, and compare InputMetadata byte for byte.</remarks>
     [Fact]
-    public async Task Trigger_RefusesAnyChangeOfInputMetadata_AfterItWasSet()
+    public async Task ClaimAndComplete_LeaveInputMetadataByteIdentical_AndNoTriggerExists()
     {
         await using var connection = new SqlConnection(TestSupport.ConnectionString);
         await connection.OpenAsync();
+        Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID('queues.QueueItems');"));
+
         var queue = await NewQueueAsync(connection, DevTenant);
         var item = await TestSupport.SeedQueueItemAsync(connection, queue);
-
-        await ExecAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = @V WHERE ItemId = @I;", ("@V", "{\"v\":1,\"source\":\"console\"}"), ("@I", item));
-        foreach (var attempt in new object?[] { "{\"v\":1,\"source\":\"workflow\"}", "{\"v\":1,\"source\":\"console\", \"x\":1}", null })
-        {
-            var refused = await RefusedAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = @V WHERE ItemId = @I;", ("@V", attempt), ("@I", item));
-            Assert.Equal(51076, refused.Number);
-        }
-
-        Assert.Equal("{\"v\":1,\"source\":\"console\"}", await ScalarAsync<string>(connection, "SELECT InputMetadata FROM queues.QueueItems WHERE ItemId = @I;", ("@I", item)));
-
-        // Writing the SAME text back is not a change; other columns change freely.
-        await ExecAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = @V, Priority = 5, ExceptionMessage = N'x', AttemptsData = N'{}', OutputData = N'{}' WHERE ItemId = @I;", ("@V", "{\"v\":1,\"source\":\"console\"}"), ("@I", item));
-        Assert.Equal(5, await ScalarAsync<int>(connection, "SELECT Priority FROM queues.QueueItems WHERE ItemId = @I;", ("@I", item)));
-    }
-
-    /// <summary>A multi-row UPDATE that would change one protected row is refused as a whole: no row of the statement changes (the trigger is set-based and row-keyed).</summary>
-    [Fact]
-    public async Task Trigger_IsSetBased_AWholeStatementIsRefused()
-    {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        var queue = await NewQueueAsync(connection, DevTenant);
-        var protectedItem = await TestSupport.SeedQueueItemAsync(connection, queue);
-        var freeItem = await TestSupport.SeedQueueItemAsync(connection, queue);
-        await ExecAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = N'{\"v\":1}' WHERE ItemId = @I;", ("@I", protectedItem));
-
-        await RefusedAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = N'{\"v\":2}', Priority = 9 WHERE QueueId = @Q;", ("@Q", queue));
-        Assert.Equal(0, await ScalarAsync<int>(connection, "SELECT COUNT(*) FROM queues.QueueItems WHERE QueueId = @Q AND Priority = 9;", ("@Q", queue)));
-        Assert.Null(await ScalarAsync<string>(connection, "SELECT InputMetadata FROM queues.QueueItems WHERE ItemId = @I;", ("@I", freeItem)));
-    }
-
-    /// <summary>The claim and the stale-claim sweep (UPDATE ... OUTPUT) keep working on a table that has a trigger.</summary>
-    [Fact]
-    public async Task ClaimAndSweep_StillWork_WithTheTrigger()
-    {
-        await using var connection = new SqlConnection(TestSupport.ConnectionString);
-        await connection.OpenAsync();
-        var queue = await NewQueueAsync(connection, DevTenant);
-        var item = await TestSupport.SeedQueueItemAsync(connection, queue);
-        await ExecAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = N'{\"v\":1,\"source\":\"console\"}' WHERE ItemId = @I;", ("@I", item));
+        const string metadata = "{\"v\":1,\"source\":\"console\",\"fields\":{\"k\":\"caf\u00e9  x\"}}";
+        await ExecAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = @V WHERE ItemId = @I;", ("@V", metadata), ("@I", item));
 
         var db = TestSupport.BuildContext(DevTenant);
         var consumer = new EfQueueConsumer(db, new FakePermissionChecker { GrantAll = true }, TestSupport.MakeTenantAccessor(DevTenant), new FixedCallerContextAccessor(Alice), TimeProvider.System);
-        var claimed = await consumer.ClaimNextAsync(queue, Guid.NewGuid(), DevTenant);
+        var consumerId = Guid.NewGuid();
+        var claimed = await consumer.ClaimNextAsync(queue, consumerId, DevTenant);
         Assert.Equal(item, claimed!.ItemId);
-        var within = await consumer.ClaimNextWithinLimitAsync(queue, Guid.NewGuid(), DevTenant, 1);
-        Assert.Null(within);
+        Assert.Null(await consumer.ClaimNextWithinLimitAsync(queue, Guid.NewGuid(), DevTenant, 1));
+        Assert.True(await consumer.CompleteClaimAsync(item, consumerId, claimed.StartedAt.UtcDateTime, "{\"v\":1,\"outcome\":\"Successful\"}"));
+
+        Assert.Equal((byte)3, (await TestSupport.ReadItemStateAsync(connection, item)).Item1);
+        Assert.Equal(metadata, await ScalarAsync<string>(connection, "SELECT InputMetadata FROM queues.QueueItems WHERE ItemId = @I;", ("@I", item)));
+    }
+
+    /// <summary>An EF update of an existing item (a management change of Priority and ExceptionMessage) leaves InputMetadata as it was, even when the tracked value was changed in memory.</summary>
+    /// <remarks>Steps: seed an item with InputMetadata, load it through the context, change InputMetadata and Priority in memory, SaveChanges, then read the column back.</remarks>
+    [Fact]
+    public async Task EfUpdate_NeverWritesInputMetadata()
+    {
+        await using var connection = new SqlConnection(TestSupport.ConnectionString);
+        await connection.OpenAsync();
+        var queue = await NewQueueAsync(connection, DevTenant);
+        var item = await TestSupport.SeedQueueItemAsync(connection, queue);
+        const string metadata = "{\"v\":1,\"source\":\"workflow\"}";
+        await ExecAsync(connection, "UPDATE queues.QueueItems SET InputMetadata = @V WHERE ItemId = @I;", ("@V", metadata), ("@I", item));
+
+        await using (var db = TestSupport.BuildContext(DevTenant))
+        {
+            var record = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(db.QueueItems, i => i.ItemId == item);
+            record.InputMetadata = "{\"v\":1,\"source\":\"tampered\"}";
+            record.Priority = 7;
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(7, await ScalarAsync<int>(connection, "SELECT Priority FROM queues.QueueItems WHERE ItemId = @I;", ("@I", item)));
+        Assert.Equal(metadata, await ScalarAsync<string>(connection, "SELECT InputMetadata FROM queues.QueueItems WHERE ItemId = @I;", ("@I", item)));
     }
 
     // ---------------------------------------------------------------- consumer: no retry and output

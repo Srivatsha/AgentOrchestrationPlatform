@@ -67,7 +67,7 @@ public sealed class SqlQueueItemHistoryStore : IQueueItemHistoryStore
     /// <remarks>
     /// Steps:
     /// 1. In one transaction, select the item's AttemptsData and CreatedAt with an update lock, reaching the item through its queue's tenant (a foreign item finds no row: false).
-    /// 2. Let the caller compute the new text from the current one and write it with an UPDATE keyed on the item id only (the trigger on InputMetadata is not involved: that column is untouched).
+    /// 2. Let the caller compute the new text from the current one and write it with an UPDATE keyed on the item id only (InputMetadata is write-once and is never part of this UPDATE).
     /// 3. Commit. The CHECK on the column refuses invalid JSON or text over 16384 characters; QueueAttemptsDocument keeps within that, so a refusal here is a defect and surfaces as an exception.
     /// </remarks>
     public async Task<bool> UpdateAsync(Guid tenantId, Guid itemId, Func<string?, DateTime, string> update, CancellationToken cancellationToken)

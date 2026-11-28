@@ -37,6 +37,10 @@ public sealed class QueueItemRecordConfiguration : IEntityTypeConfiguration<Queu
         builder.Property(x => x.BatchId).HasMaxLength(100);
         builder.Property(x => x.AddedByNodeKey).HasMaxLength(300);
 
+        // InputMetadata is written once, when the item is added. EF never writes it again: an UPDATE built by SaveChanges leaves it out even if the tracked value was changed.
+        // (There is no database trigger: it would break UPDATE ... OUTPUT in the claim path of builds without OUTPUT INTO. See migration 0076 and docs/queue-dispatch.md.)
+        builder.Property(x => x.InputMetadata).Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
+
         builder.HasIndex(x => new { x.QueueId, x.StatusId, x.Priority, x.CreatedAt }).HasDatabaseName("IX_QueueItems_Claimable");
         builder.HasIndex(x => new { x.QueueId, x.Reference })
             .IsUnique()

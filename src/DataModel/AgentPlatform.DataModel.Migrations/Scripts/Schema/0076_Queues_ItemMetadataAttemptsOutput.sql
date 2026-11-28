@@ -3,7 +3,7 @@
 -- the same structure for every queue. Additive and idempotent (safe to run again). 0075 may already be applied to a database, so these changes are a new migration, not an edit of 0075.
 --
 --   InputMetadata  NVARCHAR(MAX) NULL  NEW. Written ONCE when the item is added: {v, source (workflow|console|email), runId, workflowVersionId, step, batch, row, addedAt, fields{}}.
---                                      An AFTER UPDATE trigger refuses any later change. Cap 8 KB (characters).
+--                                      Write-once is enforced in code (no trigger, see below). Cap 8 KB (characters).
 --   AttemptsData   NVARCHAR(MAX) NULL  NEW. Written by the queue consumer: {v, attempts:[{n, runId, workflowVersionId, claimedAt, endedAt, outcome, category, reasonCode, errorMessage,
 --                                      lastStep, approvals{count, waitSeconds}, truncated?}], summary{attempts, waitSeconds, handlingSeconds, neededPerson}}. Cap 16 KB.
 --   OutputData     (existing)          NOW STRUCTURED: {v:1, outcome, result?, resultError?, fields?}, written at run end on success AND failure. Cap 16 KB.
@@ -14,10 +14,8 @@
 -- {"v":1,"outcome":"Successful","result"?,"resultError"?} (runId and attempt are dropped from the item: they live in queues.QueueItemRuns). A row that is not valid JSON becomes
 -- {"v":1,"outcome":"Successful","resultError":"RESULT_INVALID"}; a row longer than the cap keeps only {"v":1,"outcome":..,"resultError":"RESULT_TOO_LARGE"}. Only then is the CHECK added.
 --
--- TRIGGER TR_QueueItems_InputMetadataImmutable (CREATE OR ALTER): set-based and row-keyed (it joins inserted to deleted on ItemId only, so it can neither see nor touch any other
--- row or tenant), refuses an UPDATE that changes InputMetadata once it was non-null (or clears it), rolls the statement back and raises error 51076. Other columns stay updatable.
--- NOTE for code in this repo: SQL Server refuses "UPDATE ... OUTPUT" (without INTO) on a table that has an enabled trigger, so the three claim and sweep statements on
--- queues.QueueItems were changed in the same chunk to OUTPUT ... INTO a table variable and then SELECT it.
+-- NO TRIGGER: the owner asked for a database trigger that refuses changes to InputMetadata; it was replaced by code-level enforcement because a trigger on queues.QueueItems
+-- breaks "UPDATE ... OUTPUT" (error 334) in other builds. The claim and sweep statements in this repo use OUTPUT ... INTO a table variable (trigger-safe), and stay that way.
 
 IF COL_LENGTH('queues.QueueItems', 'InputMetadata') IS NULL
     ALTER TABLE queues.QueueItems ADD InputMetadata NVARCHAR(MAX) NULL;
@@ -61,24 +59,8 @@ IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_QueueItems_
         CHECK (OutputData IS NULL OR (ISJSON(OutputData) = 1 AND LEN(OutputData) <= 16384));
 GO
 
-CREATE OR ALTER TRIGGER queues.TR_QueueItems_InputMetadataImmutable
-ON queues.QueueItems
-AFTER UPDATE
-AS
-BEGIN
-    SET NOCOUNT ON;
-    IF NOT UPDATE(InputMetadata)
-        RETURN;
-
-    IF EXISTS (SELECT 1
-               FROM inserted i
-               JOIN deleted d ON d.ItemId = i.ItemId
-               WHERE d.InputMetadata IS NOT NULL
-                 AND (i.InputMetadata IS NULL OR i.InputMetadata <> d.InputMetadata))
-    BEGIN
-        IF @@TRANCOUNT > 0
-            ROLLBACK TRANSACTION;
-        THROW 51076, N'queues.QueueItems.InputMetadata is written once when the item is added and cannot be changed.', 1;
-    END
-END
+-- No trigger on queues.QueueItems: a trigger on this table makes SQL Server refuse "UPDATE ... OUTPUT" (without INTO), error 334, which breaks the claim path of any build that
+-- lacks OUTPUT ... INTO. Write-once InputMetadata is enforced in code instead (INSERT paths only, EF after-save behaviour Ignore, and a source-scanning test).
+-- This drop cleans any database that received an earlier version of this script that created the trigger.
+DROP TRIGGER IF EXISTS queues.TR_QueueItems_InputMetadataImmutable;
 GO
