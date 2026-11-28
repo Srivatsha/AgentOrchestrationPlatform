@@ -631,6 +631,8 @@ public sealed class QueueDispatchRoutesHostTests : IClassFixture<QueueDispatchRo
         foreach (var marker in new[] { contentMarker, referenceMarker, batchMarker })
         {
             Assert.DoesNotContain(marker, everything, StringComparison.Ordinal);
+            // QD-C18: no log line of the host (every category, every level) carries a content, reference or batch id value either.
+            Assert.DoesNotContain(_host.Logs.Lines, line => line.Contains(marker, StringComparison.Ordinal));
         }
     }
 
