@@ -87,7 +87,7 @@ public sealed class QueueDispatchRuleTests
     [Fact]
     public void Mapper_StoresTheDeclaredResult()
     {
-        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"entry\":\"E1\",\"issues\":[\"none\"]}}")));
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\",\"issues\":[\"none\"]}}")));
         Assert.True(outcome.Succeeded);
         using var doc = JsonDocument.Parse(outcome.OutputJson!);
         Assert.Equal("E1", doc.RootElement.GetProperty("result").GetProperty("entry").GetString());
@@ -114,7 +114,7 @@ public sealed class QueueDispatchRuleTests
     [InlineData("Cancelled")]
     public void Mapper_AFailedItemStoresNoResult(string status)
     {
-        var outcome = QueueOutcomeMapper.Map(Run(status, RunOutput("{\"queueItemResult\":{\"entry\":\"E1\"}}")));
+        var outcome = QueueOutcomeMapper.Map(Run(status, RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"}}")));
         Assert.False(outcome.Succeeded);
         using (var failedDoc = JsonDocument.Parse(outcome.OutputJson!))
         {
@@ -124,7 +124,7 @@ public sealed class QueueDispatchRuleTests
 
         Assert.DoesNotContain("E1", outcome.FailureMessage, StringComparison.Ordinal);
 
-        var failingTerminal = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"entry\":\"E1\"}}", succeeded: false)));
+        var failingTerminal = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"}}", succeeded: false)));
         Assert.False(failingTerminal.Succeeded);
         Assert.Equal("Business", failingTerminal.Category);
         using var businessDoc = JsonDocument.Parse(failingTerminal.OutputJson!);
@@ -136,18 +136,18 @@ public sealed class QueueDispatchRuleTests
     [Fact]
     public void Mapper_CapsTheResultAt16KiB()
     {
-        var big = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"t\":\"" + new string('x', 17 * 1024) + "\"}}")));
+        var big = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"t\":\"" + new string('x', 17 * 1024) + "\"}}")));
         Assert.True(big.Succeeded);
         using var bigDoc = JsonDocument.Parse(big.OutputJson!);
         Assert.Equal("RESULT_TOO_LARGE", bigDoc.RootElement.GetProperty("resultError").GetString());
         Assert.False(bigDoc.RootElement.TryGetProperty("result", out _));
 
-        var fits = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"t\":\"" + new string('x', 16 * 1024 - 120) + "\"}}")));
+        var fits = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"t\":\"" + new string('x', 16 * 1024 - 120) + "\"}}")));
         using var fitsDoc = JsonDocument.Parse(fits.OutputJson!);
         Assert.Equal(16 * 1024 - 120, fitsDoc.RootElement.GetProperty("result").GetProperty("t").GetString()!.Length);
         Assert.True(fits.OutputJson!.Length <= 16384);
 
-        var nearlyFull = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"t\":\"" + new string('x', 16 * 1024 - 20) + "\"}}")));
+        var nearlyFull = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"t\":\"" + new string('x', 16 * 1024 - 20) + "\"}}")));
         Assert.True(nearlyFull.Succeeded);
         using var fullDoc = JsonDocument.Parse(nearlyFull.OutputJson!);
         Assert.Equal("RESULT_TOO_LARGE", fullDoc.RootElement.GetProperty("resultError").GetString());
@@ -161,10 +161,10 @@ public sealed class QueueDispatchRuleTests
         string Nested(int depth) => string.Concat(Enumerable.Repeat("{\"a\":", depth)) + "1" + new string('}', depth);
         foreach (var (output, expected) in new[]
         {
-            ("{\"queueItemResult\":" + Nested(9) + "}", "RESULT_INVALID"),
-            ("{\"queueItemResult\":[1,2]}", "RESULT_INVALID"),
-            ("{\"queueItemResult\":\"text\"}", "RESULT_INVALID"),
-            ("{\"queueItemResult\":null}", "RESULT_INVALID"),
+            ("{\"queueDeclared\":true,\"queueItemResult\":" + Nested(9) + "}", "RESULT_INVALID"),
+            ("{\"queueDeclared\":true,\"queueItemResult\":[1,2]}", "RESULT_INVALID"),
+            ("{\"queueDeclared\":true,\"queueItemResult\":\"text\"}", "RESULT_INVALID"),
+            ("{\"queueDeclared\":true,\"queueItemResult\":null}", "RESULT_INVALID"),
         })
         {
             var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(output)));
@@ -172,7 +172,7 @@ public sealed class QueueDispatchRuleTests
             Assert.Equal(expected, doc.RootElement.GetProperty("resultError").GetString());
         }
 
-        var eight = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":" + Nested(8) + "}")));
+        var eight = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":" + Nested(8) + "}")));
         using var eightDoc = JsonDocument.Parse(eight.OutputJson!);
         Assert.True(eightDoc.RootElement.TryGetProperty("result", out _));
 
@@ -186,7 +186,7 @@ public sealed class QueueDispatchRuleTests
     [Fact]
     public void Mapper_RedactsEveryValueAndKey_AndStripsControlAndBidi()
     {
-        var output = "{\"queueItemResult\":{\"note ACME-42\":\"customer ACME-42\",\"deep\":{\"list\":[\"ACME-42 ok\",{\"k\":\"x\\u202Ey\\u0007z\\u200Bw\"}]},\"n\":5,\"b\":true}}";
+        var output = "{\"queueDeclared\":true,\"queueItemResult\":{\"note ACME-42\":\"customer ACME-42\",\"deep\":{\"list\":[\"ACME-42 ok\",{\"k\":\"x\\u202Ey\\u0007z\\u200Bw\"}]},\"n\":5,\"b\":true}}";
         var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(output)), s => s.Replace("ACME-42", "[redacted]", StringComparison.Ordinal));
         Assert.DoesNotContain("ACME-42", outcome.OutputJson, StringComparison.Ordinal);
         using var doc = JsonDocument.Parse(outcome.OutputJson!);

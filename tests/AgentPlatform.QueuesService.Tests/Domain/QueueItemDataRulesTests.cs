@@ -178,6 +178,12 @@ public sealed class QueueItemDataRulesTests
     [InlineData("plain", "\"plain\"")]
     [InlineData("say \"hi\", ok", "\"say \"\"hi\"\", ok\"")]
     [InlineData("a=b", "\"a=b\"")]
+    [InlineData("  =1+1", "\"'  =1+1\"")]
+    [InlineData("\"=1+1", "\"'\"\"=1+1\"")]
+    [InlineData(" '@SUM(A1)", "\"' '@SUM(A1)\"")]
+    [InlineData("\u0001 -2", "\"'\u0001 -2\"")]
+    [InlineData("  plain", "\"  plain\"")]
+    [InlineData("   ", "\"   \"")]
     public void Csv_Cell_NeutralisesFormulasAndQuotes(string value, string expected) => Assert.Equal(expected, QueueCsv.Cell(value));
 
     private static QueueExportItem Item(string reference, IEnumerable<(string, string)>? input = null, IEnumerable<(string, string)>? output = null, IEnumerable<(string, string)>? result = null, string? category = null) =>

@@ -68,9 +68,10 @@ Permission `svc.queues.add-from-run` (Runner only), the same scope helper as the
 - Audit: one `queues.items.bulk-added-by-run` record per call (counts only), written inside the insert transaction (required); a replay writes a best-effort duplicate record; a refusal writes `queues.item.add-denied` with the requested row count.
 
 ### The performer's terminal output (what the End step must produce)
-The consumer reads **only** these three members of the last node's output (the run output's `outputPayloadJson`) and nothing else:
+The consumer reads **only** these three members of the last node's output (the run output's `outputPayloadJson`) and nothing else, **and only when the sentinel `"queueDeclared": true` is present**. The End step writes the sentinel whenever it declares any of the three members; a carried-forward output of an earlier node (an agent or tool output that happens to use these member names) has no sentinel, so it can never forge a result, fields or a Business failure. A run that started before the sentinel existed has the old shape without it and simply yields no result, no fields and, when it ended Failed, the default Business code `BUSINESS_FAILED`.
 ```json
-{ "queueItemResult": { },
+{ "queueDeclared": true,
+  "queueItemResult": { },
   "queueItemFields": { "invoice": "INV-7", "amount": 12.5, "late": true },
   "queueFailure": { "reasonCode": "TOTAL_MISMATCH", "errorMessage": "Total does not match the order" } }
 ```
@@ -137,7 +138,7 @@ Unchanged properties. Each item in the output now follows the three JSON columns
 | `ReasonCode` | no | `^[A-Z0-9_]{1,50}$`, only meaningful when `Outcome` is `Failed` (a bad code fails the step); default `BUSINESS_FAILED` when only a message is set |
 | `ErrorMessage` | yes (text) | Only meaningful when `Outcome` is `Failed`; at most 500 characters (longer is cut), secrets masked |
 
-The node output, when anything above yields something, is exactly (members only when present) `{ "queueItemResult": {..}, "queueItemFields": { "name": typed value }, "queueFailure": { "reasonCode", "errorMessage" } }`, which is what the queue consumer reads (see the terminal output section above). `queueFailure` appears only for a Failed end. A wrong field type fails the step naming the field only. A Failed End step still ends the run `Completed` with `Succeeded=false`; nothing in the End step changes how a run ends.
+The node output, when anything above yields something, is exactly (members only when present, always led by the sentinel `"queueDeclared": true`) `{ "queueDeclared": true, "queueItemResult": {..}, "queueItemFields": { "name": typed value }, "queueFailure": { "reasonCode", "errorMessage" } }`, which is what the queue consumer reads (see the terminal output section above). `queueFailure` appears only for a Failed end. A wrong field type fails the step naming the field only. A Failed End step still ends the run `Completed` with `Succeeded=false`; nothing in the End step changes how a run ends.
 
 ## The dispatcher, performer and summary pattern, with bulk add and reporting fields
 

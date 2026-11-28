@@ -145,3 +145,5 @@ Residuals (follow-ups, none blocking):
 - **QD-R11** `QueueResultReader` accepts `queueItemResult` in any last-node output (case-insensitive), not only from an End step with `Result`. Agent, HTTP, harness and table outputs have fixed top-level keys, so untrusted data cannot forge it. An author's own `data.transform` or `transform.set`, or a sub-workflow's End, can produce it on purpose. Optional hardening: the consumer could also require that the run's final node is a terminal that declared `Result`.
 - **QD-R12** Dispatch depth resets on non-run channels (a performer that emails an intake mailbox, step 14). Review this at step 14.
 - **QD-R13** The backlog cap is not exact against concurrent Console and email-intake adds (section 6).
+
+- **QD-R11 closed (revision 2026-11-28).** The End step now writes the sentinel `"queueDeclared": true` with any of `queueItemResult`, `queueItemFields` or `queueFailure`; `QueueTerminalReader` reads the three members only when the sentinel is present, so a carried-forward earlier output cannot forge them. Runs started before the sentinel yield no result or fields and, when Failed, the default Business code.

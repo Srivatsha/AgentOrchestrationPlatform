@@ -12,7 +12,7 @@
 --
 -- LEGACY OUTPUT: before 0076 a successful item's OutputData was {"runId","attempt","result"?,"resultError"?}. This script REWRITES every such row into the new shape
 -- {"v":1,"outcome":"Successful","result"?,"resultError"?} (runId and attempt are dropped from the item: they live in queues.QueueItemRuns). A row that is not valid JSON becomes
--- {"v":1,"outcome":"Successful","resultError":"RESULT_INVALID"}; a row longer than the cap keeps only {"v":1,"outcome":..,"resultError":"RESULT_TOO_LARGE"}. Only then is the CHECK added.
+-- {"v":1,"outcome":<Successful when StatusId=3, else Failed>,"resultError":"RESULT_INVALID"}; a row longer than the cap keeps only {"v":1,"outcome":..,"resultError":"RESULT_TOO_LARGE"}. Only then is the CHECK added.
 --
 -- NO TRIGGER: the owner asked for a database trigger that refuses changes to InputMetadata; it was replaced by code-level enforcement because a trigger on queues.QueueItems
 -- breaks "UPDATE ... OUTPUT" (error 334) in other builds. The claim and sweep statements in this repo use OUTPUT ... INTO a table variable (trigger-safe), and stay that way.
@@ -27,7 +27,7 @@ GO
 
 -- Normalise legacy OutputData first (idempotent: rows that already carry "v" are left alone).
 UPDATE queues.QueueItems
-SET OutputData = N'{"v":1,"outcome":"Successful","resultError":"RESULT_INVALID"}'
+SET OutputData = N'{"v":1,"outcome":"' + CASE WHEN StatusId = 3 THEN N'Successful' ELSE N'Failed' END + N'","resultError":"RESULT_INVALID"}'
 WHERE OutputData IS NOT NULL AND ISJSON(OutputData) = 0;
 GO
 

@@ -424,7 +424,7 @@ public sealed class QueueBulkAndEndStepTests
             ["ReportingFields"] = "[{\"name\":\"invoice\",\"value\":\"INV-7\",\"type\":\"text\"},{\"name\":\"amount\",\"value\":12.5,\"type\":\"number\"},{\"name\":\"late\",\"value\":false,\"type\":\"boolean\"},{\"name\":\"due\",\"value\":\"2026-12-01\",\"type\":\"date\"}]",
         });
         Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
-        Assert.Equal("{\"queueItemResult\":{\"entry\":\"E1\"},\"queueItemFields\":{\"invoice\":\"INV-7\",\"amount\":12.5,\"late\":false,\"due\":\"2026-12-01\"}}", result.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"},\"queueItemFields\":{\"invoice\":\"INV-7\",\"amount\":12.5,\"late\":false,\"due\":\"2026-12-01\"}}", result.OutputPayloadJson);
     }
 
     /// <summary>A Failed end with a reason code and message outputs the Business failure plus the fields and result; it is still Failed with no error category (run-failure logic untouched).</summary>
@@ -442,7 +442,7 @@ public sealed class QueueBulkAndEndStepTests
         Assert.Equal(NodeExecutionStatus.Failed, result.Status);
         Assert.Null(result.ErrorCategory);
         Assert.Null(result.ErrorMessage);
-        Assert.Equal("{\"queueItemResult\":{\"seen\":1},\"queueItemFields\":{\"invoice\":\"INV-9\"},\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total does not match the order\"}}", result.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueItemResult\":{\"seen\":1},\"queueItemFields\":{\"invoice\":\"INV-9\"},\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total does not match the order\"}}", result.OutputPayloadJson);
     }
 
     /// <summary>Only a message gives the default reason code BUSINESS_FAILED; only a code gives the code without a message.</summary>
@@ -450,9 +450,9 @@ public sealed class QueueBulkAndEndStepTests
     public async Task End_Failed_DefaultReasonCode_WhenOnlyAMessageIsSet()
     {
         var onlyMessage = await EndAsync(new Dictionary<string, string> { ["Outcome"] = "Failed", ["ErrorMessage"] = "Stopped on purpose" });
-        Assert.Equal("{\"queueFailure\":{\"reasonCode\":\"BUSINESS_FAILED\",\"errorMessage\":\"Stopped on purpose\"}}", onlyMessage.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"BUSINESS_FAILED\",\"errorMessage\":\"Stopped on purpose\"}}", onlyMessage.OutputPayloadJson);
         var onlyCode = await EndAsync(new Dictionary<string, string> { ["Outcome"] = "Failed", ["ReasonCode"] = "NO_PO" });
-        Assert.Equal("{\"queueFailure\":{\"reasonCode\":\"NO_PO\"}}", onlyCode.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"NO_PO\"}}", onlyCode.OutputPayloadJson);
     }
 
     /// <summary>A Succeeded end ignores ReasonCode and ErrorMessage (no queueFailure), and a plain Failed end passes the previous output on.</summary>
@@ -524,7 +524,7 @@ public sealed class QueueBulkAndEndStepTests
         var scope = new BindingScope(null, new Dictionary<string, RetainedOutput> { ["check"] = new RetainedOutput("{\"invoice\":\"INV-1\",\"total\":42}", false, 10) }, new Dictionary<string, AssetBindingValue>(), null);
         Assert.True(NodeBindings.TryResolveForNode("terminal", properties, scope, out var resolved, out _, out var error), error);
         var result = await new TerminalNodeExecutor().ExecuteAsync(Context("terminal", "end", 1, resolved), CancellationToken.None);
-        Assert.Equal("{\"queueItemFields\":{\"invoice\":\"INV-1\",\"total\":42},\"queueFailure\":{\"reasonCode\":\"CHECK_FAILED\",\"errorMessage\":\"Invoice INV-1 failed\"}}", result.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueItemFields\":{\"invoice\":\"INV-1\",\"total\":42},\"queueFailure\":{\"reasonCode\":\"CHECK_FAILED\",\"errorMessage\":\"Invoice INV-1 failed\"}}", result.OutputPayloadJson);
 
         // An unresolved field binding at the orchestrator is a clear failure naming the field, never a blank.
         var missingScope = new BindingScope(null, new Dictionary<string, RetainedOutput>(), new Dictionary<string, AssetBindingValue>(), null);

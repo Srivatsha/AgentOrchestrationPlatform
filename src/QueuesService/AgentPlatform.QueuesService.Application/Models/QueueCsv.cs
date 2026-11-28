@@ -99,15 +99,39 @@ public static class QueueCsv
     /// <summary>Quotes one cell and neutralises a leading formula character.</summary>
     /// <param name="value">The raw value (null is an empty cell).</param>
     /// <returns>The quoted, safe cell.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. A value whose first character is = + - @ tab or CR is prefixed with an apostrophe (the original rule).
+    /// 2. A value whose first character after leading whitespace, quotes and control characters is = + - @ is prefixed too (spreadsheets skip those before reading a formula).
+    /// 3. Quote the cell and double every quote inside it.
+    /// </remarks>
     public static string Cell(string? value)
     {
         var text = value ?? string.Empty;
-        if (text.Length > 0 && text[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        if (text.Length > 0 && (text[0] is '=' or '+' or '-' or '@' or '\t' or '\r' || StartsWithFormulaAfterPadding(text)))
         {
             text = "'" + text;
         }
 
         return "\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
+    /// <summary>Reports whether the first character after leading whitespace, quotes and control characters is a formula starter.</summary>
+    /// <param name="text">The raw text.</param>
+    /// <returns>True when a spreadsheet would read it as a formula.</returns>
+    private static bool StartsWithFormulaAfterPadding(string text)
+    {
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c) || char.IsControl(c) || c is '"' or '\'')
+            {
+                continue;
+            }
+
+            return c is '=' or '+' or '-' or '@';
+        }
+
+        return false;
     }
 
     /// <summary>Renders the header line.</summary>

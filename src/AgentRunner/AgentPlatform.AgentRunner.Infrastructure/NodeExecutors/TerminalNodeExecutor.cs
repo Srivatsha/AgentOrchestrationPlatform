@@ -20,7 +20,9 @@
 //   ReasonCode       ^[A-Z0-9_]{1,50}$, only meaningful when Outcome is Failed (a Business failure: the workflow stopped the item on purpose)
 //   ErrorMessage     bindable text, at most 500 characters, secrets redacted, only meaningful when Outcome is Failed
 // When ANY of them yields something, the node's output is exactly (members only when present, in this order)
-//   { "queueItemResult": {..}, "queueItemFields": { name: typed value }, "queueFailure": { "reasonCode", "errorMessage" } }
+//   { "queueDeclared": true, "queueItemResult": {..}, "queueItemFields": { name: typed value }, "queueFailure": { "reasonCode", "errorMessage" } }
+// "queueDeclared": true is a sentinel only this End step writes. The consumer reads the three members ONLY when the sentinel is present, so a carried-forward output of an earlier node (an agent or
+// a tool that happens to produce those member names) can never forge a result, fields or a Business failure.
 // instead of the carried-forward previous output. The result and the fields are produced for BOTH a Succeeded and a Failed end; queueFailure only for a Failed end (reasonCode defaults to
 // BUSINESS_FAILED when only a message is set). The queue consumer reads ONLY these three members (QueueTerminalReader) and stores them, capped and redacted again. The member names are deliberately
 // NOT "result": agent outputs already carry a top-level "result", and a carried-forward output must never land on an item unless the author asked.
@@ -199,7 +201,7 @@ public sealed class TerminalNodeExecutor : INodeExecutor
             return (null, null);
         }
 
-        var parts = new List<string>();
+        var parts = new List<string> { "\"queueDeclared\":true" };
         if (resultJson is not null)
         {
             parts.Add("\"queueItemResult\":" + resultJson);

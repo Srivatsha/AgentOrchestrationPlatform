@@ -31,6 +31,9 @@ public static class QueueTerminalReader
     /// <summary>The member holding the typed reporting fields.</summary>
     public const string FieldsMember = "queueItemFields";
 
+    /// <summary>The sentinel member the End step writes when it declares any of the three members; without it nothing is read (a carried-forward output cannot forge them).</summary>
+    public const string DeclaredMember = "queueDeclared";
+
     /// <summary>The member holding the declared Business failure.</summary>
     public const string FailureMember = "queueFailure";
 
@@ -58,8 +61,9 @@ public static class QueueTerminalReader
     /// <returns>The reading; every member empty when nothing was declared.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. Take the declared result from QueueResultReader (unchanged rules).
-    /// 2. Find the last node's output object (the run output's outputPayloadJson, a string holding JSON or an object); nothing readable means nothing declared.
+    /// 1. Find the last node's output object (the run output's outputPayloadJson, a string holding JSON or an object); nothing readable means nothing declared.
+    /// 2. Require the sentinel "queueDeclared": true that only the End step writes. Without it (a carried-forward output of an earlier node, or the shape of a run started before the sentinel existed)
+    ///    nothing is read: no result, no fields, no failure (a Failed run then gets the default Business code BUSINESS_FAILED). Then take the declared result from QueueResultReader (unchanged rules).
     /// 3. Fields: a flat object of at most 30 members with safe names and string (400), number or boolean values; anything else refuses ALL fields (FIELDS_INVALID). Strings are redacted again
     ///    and cleaned; names are kept as they are (they are safe by the name rule).
     /// 4. Failure: reasonCode must match ^[A-Z0-9_]{1,50}$ and errorMessage must be a string; a bad code falls back to BUSINESS_FAILED and a bad or missing message to a plain default; the
@@ -67,15 +71,21 @@ public static class QueueTerminalReader
     /// </remarks>
     public static QueueTerminalReading Read(string? runOutputJson, Func<string, string>? filter)
     {
-        var result = QueueResultReader.Read(runOutputJson, filter);
+        var none = new QueueTerminalReading(new QueueItemResultReading(null, null), null, null, null, null);
         if (!TryGetTerminalObject(runOutputJson, out var terminal))
         {
-            return new QueueTerminalReading(result, null, null, null, null);
+            return none;
         }
 
         using (terminal)
         {
             var root = terminal!.RootElement;
+            if (!TryGet(root, DeclaredMember, out var sentinel) || sentinel.ValueKind != JsonValueKind.True)
+            {
+                return none;
+            }
+
+            var result = QueueResultReader.Read(runOutputJson, filter);
             string? fieldsJson = null;
             string? fieldsError = null;
             if (TryGet(root, FieldsMember, out var fields))

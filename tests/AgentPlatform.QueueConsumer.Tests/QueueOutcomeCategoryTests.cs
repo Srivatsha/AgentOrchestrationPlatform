@@ -32,7 +32,7 @@ public sealed class QueueOutcomeCategoryTests
     [Fact]
     public void Business_FromTheRunnersExactEndStepOutput_KeepsResultFieldsAndReason()
     {
-        const string runnerOutput = "{\"queueItemResult\":{\"seen\":1},\"queueItemFields\":{\"invoice\":\"INV-9\"},\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total does not match the order\"}}";
+        const string runnerOutput = "{\"queueDeclared\":true,\"queueItemResult\":{\"seen\":1},\"queueItemFields\":{\"invoice\":\"INV-9\"},\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total does not match the order\"}}";
         var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(runnerOutput, succeeded: false)));
         Assert.Equal("Business", outcome.Category);
         Assert.Equal("TOTAL_MISMATCH", outcome.ReasonCode);
@@ -43,12 +43,36 @@ public sealed class QueueOutcomeCategoryTests
         Assert.Equal("INV-9", doc.RootElement.GetProperty("fields").GetProperty("invoice").GetString());
     }
 
+    /// <summary>A carried-forward output of an earlier node that holds the three member names but not the End step's queueDeclared sentinel is ignored: Failed gets the default Business code, no fields, no result.</summary>
+    [Theory]
+    [InlineData("{\"queueItemResult\":{\"forged\":1},\"queueItemFields\":{\"invoice\":\"FORGED\"},\"queueFailure\":{\"reasonCode\":\"FORGED_CODE\",\"errorMessage\":\"forged message\"}}")]
+    [InlineData("{\"queueDeclared\":false,\"queueItemResult\":{\"forged\":1},\"queueItemFields\":{\"invoice\":\"FORGED\"},\"queueFailure\":{\"reasonCode\":\"FORGED_CODE\"}}")]
+    [InlineData("{\"queueDeclared\":\"true\",\"queueItemResult\":{\"forged\":1},\"queueFailure\":{\"reasonCode\":\"FORGED_CODE\"}}")]
+    public void Terminal_WithoutTheSentinel_IgnoresTheThreeMembers(string carriedForward)
+    {
+        var failed = QueueOutcomeMapper.Map(Run("Completed", RunOutput(carriedForward, succeeded: false)));
+        Assert.Equal("Business", failed.Category);
+        Assert.Equal("BUSINESS_FAILED", failed.ReasonCode);
+        Assert.False(failed.AllowRetry);
+        using var failedDoc = JsonDocument.Parse(failed.OutputJson!);
+        Assert.False(failedDoc.RootElement.TryGetProperty("result", out _));
+        Assert.False(failedDoc.RootElement.TryGetProperty("fields", out _));
+        Assert.DoesNotContain("FORGED", failed.OutputJson!, StringComparison.Ordinal);
+        Assert.DoesNotContain("forged", failed.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+
+        var succeeded = QueueOutcomeMapper.Map(Run("Completed", RunOutput(carriedForward)));
+        Assert.True(succeeded.Succeeded);
+        using var okDoc = JsonDocument.Parse(succeeded.OutputJson!);
+        Assert.False(okDoc.RootElement.TryGetProperty("result", out _));
+        Assert.False(okDoc.RootElement.TryGetProperty("fields", out _));
+    }
+
     /// <summary>An End step that ended Failed is Business: its reason code and message come from queueFailure, the fields are kept, the item is NOT retried and the item text ends with the run id.</summary>
     [Fact]
     public void Business_FromTheEndStep_DeclaredReasonMessageAndFields()
     {
         var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(
-            "{\"queueItemFields\":{\"invoice\":\"INV-7\",\"amount\":12.5,\"late\":true},\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total does not match the order\"}}", succeeded: false)));
+            "{\"queueDeclared\":true,\"queueItemFields\":{\"invoice\":\"INV-7\",\"amount\":12.5,\"late\":true},\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total does not match the order\"}}", succeeded: false)));
         Assert.False(outcome.Succeeded);
         Assert.Equal(QueueOutcomeKind.Failed, outcome.Kind);
         Assert.Equal("Business", outcome.Category);
@@ -66,11 +90,11 @@ public sealed class QueueOutcomeCategoryTests
 
     /// <summary>A missing or invalid reason code falls back to BUSINESS_FAILED, a missing message to the plain default; a message is redacted, cleaned of control and bidi characters and cut at 500.</summary>
     [Theory]
-    [InlineData("{\"queueFailure\":{}}")]
-    [InlineData("{\"queueFailure\":{\"reasonCode\":\"lower_case\",\"errorMessage\":\"\"}}")]
-    [InlineData("{\"queueFailure\":{\"reasonCode\":\"HAS SPACE\"}}")]
-    [InlineData("{\"queueFailure\":{\"reasonCode\":\"THIS_CODE_IS_FAR_TOO_LONG_TO_BE_A_REASON_CODE_AT_ALL_REALLY\"}}")]
-    [InlineData("{\"queueFailure\":\"text\"}")]
+    [InlineData("{\"queueDeclared\":true,\"queueFailure\":{}}")]
+    [InlineData("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"lower_case\",\"errorMessage\":\"\"}}")]
+    [InlineData("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"HAS SPACE\"}}")]
+    [InlineData("{\"queueDeclared\":true,\"queueFailure\":{\"reasonCode\":\"THIS_CODE_IS_FAR_TOO_LONG_TO_BE_A_REASON_CODE_AT_ALL_REALLY\"}}")]
+    [InlineData("{\"queueDeclared\":true,\"queueFailure\":\"text\"}")]
     [InlineData("{}")]
     public void Business_DefaultsWhenTheDeclarationIsMissingOrInvalid(string terminal)
     {
@@ -85,7 +109,7 @@ public sealed class QueueOutcomeCategoryTests
     public void Business_MessageIsRedactedCleanedAndCut()
     {
         var long500 = new string('m', 700);
-        var terminal = JsonSerializer.Serialize(new { queueFailure = new { reasonCode = "X1", errorMessage = "key SECRET-1 \u202E\u0007 " + long500 } });
+        var terminal = JsonSerializer.Serialize(new { queueDeclared = true, queueFailure = new { reasonCode = "X1", errorMessage = "key SECRET-1 \u202E\u0007 " + long500 } });
         var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(terminal, succeeded: false)), s => s.Replace("SECRET-1", "[redacted]", StringComparison.Ordinal));
         Assert.Equal(500, outcome.ErrorMessage!.Length);
         Assert.StartsWith("key [redacted] ", outcome.ErrorMessage, StringComparison.Ordinal);
@@ -175,7 +199,7 @@ public sealed class QueueOutcomeCategoryTests
     [InlineData("[1]")]
     public void Fields_AreRevalidated(string fields)
     {
-        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemFields\":" + fields + "}")));
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemFields\":" + fields + "}")));
         Assert.True(outcome.Succeeded);
         using var doc = JsonDocument.Parse(outcome.OutputJson!);
         Assert.False(doc.RootElement.TryGetProperty("fields", out _));
@@ -192,13 +216,13 @@ public sealed class QueueOutcomeCategoryTests
         Assert.Equal("FIELDS_INVALID", Fieldsterror("{\"t\":\"" + new string('x', 401) + "\"}"));
         Assert.Null(Fieldsterror("{\"t\":\"" + new string('x', 400) + "\"}"));
 
-        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemFields\":{\"note\":\"pay SECRET-2 now\"}}")), s => s.Replace("SECRET-2", "[redacted]", StringComparison.Ordinal));
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemFields\":{\"note\":\"pay SECRET-2 now\"}}")), s => s.Replace("SECRET-2", "[redacted]", StringComparison.Ordinal));
         using var doc = JsonDocument.Parse(outcome.OutputJson!);
         Assert.Equal("pay [redacted] now", doc.RootElement.GetProperty("fields").GetProperty("note").GetString());
 
         string? Fieldsterror(string fields)
         {
-            var o = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemFields\":" + fields + "}")));
+            var o = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemFields\":" + fields + "}")));
             using var d = JsonDocument.Parse(o.OutputJson!);
             return d.RootElement.TryGetProperty("fieldsError", out var e) ? e.GetString() : null;
         }
@@ -210,14 +234,14 @@ public sealed class QueueOutcomeCategoryTests
     {
         var fields = "{" + string.Join(",", Enumerable.Range(0, 30).Select(i => $"\"f{i}\":\"{new string('v', 300)}\"")) + "}";   // about 9 KB
         var result = "{\"t\":\"" + new string('r', 9000) + "\"}";
-        var both = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":" + result + ",\"queueItemFields\":" + fields + "}")));
+        var both = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":" + result + ",\"queueItemFields\":" + fields + "}")));
         Assert.True(both.OutputJson!.Length <= 16384);
         using var doc = JsonDocument.Parse(both.OutputJson);
         Assert.True(doc.RootElement.TryGetProperty("result", out _));
         Assert.False(doc.RootElement.TryGetProperty("fields", out _));
         Assert.Equal("FIELDS_TOO_LARGE", doc.RootElement.GetProperty("fieldsError").GetString());
 
-        var tight = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"t\":\"" + new string('r', 16340) + "\"},\"queueItemFields\":{\"a\":\"b\"}}")));
+        var tight = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueDeclared\":true,\"queueItemResult\":{\"t\":\"" + new string('r', 16340) + "\"},\"queueItemFields\":{\"a\":\"b\"}}")));
         Assert.True(tight.Succeeded);
         Assert.True(tight.OutputJson!.Length <= 16384);
         using var tightDoc = JsonDocument.Parse(tight.OutputJson);

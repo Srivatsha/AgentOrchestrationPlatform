@@ -278,10 +278,10 @@ public sealed class QueueStepNodeExecutorTests
 
         var declared = await executor.ExecuteAsync(Ctx(("Result", "{\"entry\":\"E1\"}")), CancellationToken.None);
         Assert.Equal(NodeExecutionStatus.Succeeded, declared.Status);
-        Assert.Equal("{\"queueItemResult\":{\"entry\":\"E1\"}}", declared.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"}}", declared.OutputPayloadJson);
 
         var resolved = await executor.ExecuteAsync(Ctx(("Result", "{\"entry\":\"{{nodes.erp.output.n}}\"}"), ("ResultResolved", "{\"entry\":\"E2\"}")), CancellationToken.None);
-        Assert.Equal("{\"queueItemResult\":{\"entry\":\"E2\"}}", resolved.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E2\"}}", resolved.OutputPayloadJson);
 
         var none = await executor.ExecuteAsync(Ctx(), CancellationToken.None);
         Assert.Equal("{\"result\":{\"agent\":true}}", none.OutputPayloadJson);
@@ -290,7 +290,7 @@ public sealed class QueueStepNodeExecutorTests
         var failedOutcome = await executor.ExecuteAsync(Ctx(("Outcome", "Failed"), ("Result", "{\"entry\":\"E1\"}")), CancellationToken.None);
         Assert.Equal(NodeExecutionStatus.Failed, failedOutcome.Status);
         Assert.Null(failedOutcome.ErrorCategory);
-        Assert.Equal("{\"queueItemResult\":{\"entry\":\"E1\"}}", failedOutcome.OutputPayloadJson);
+        Assert.Equal("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E1\"}}", failedOutcome.OutputPayloadJson);
 
         var failedPlain = await executor.ExecuteAsync(Ctx(("Outcome", "Failed")), CancellationToken.None);
         Assert.Equal(NodeExecutionStatus.Failed, failedPlain.Status);

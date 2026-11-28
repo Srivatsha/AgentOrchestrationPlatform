@@ -16,11 +16,14 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using AgentPlatform.Audit.Application;
+using AgentPlatform.Audit.Domain;
 using AgentPlatform.MultiTenancy.Application.Interfaces;
 using AgentPlatform.PlatformApi;
 using AgentPlatform.QueueConsumer.Application;
 using AgentPlatform.QueuesService.Domain.Dispatch;
 using AgentPlatform.WorkflowRegistry.Application.Interfaces;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -493,6 +496,155 @@ public sealed class QueueItemDataHostTests : IClassFixture<QueueItemDataHostTest
         Assert.Equal(500, await ScalarAsync<int>("SELECT COUNT(*) FROM queues.QueueItems WHERE AddedByRunId = @R;", ("@R", _runActive)));
     }
 
+    /// <summary>An audit writer that throws the production writer's exception for the granted bulk-add event only.</summary>
+    private sealed class FailingBulkAuditWriter : IAuditWriter
+    {
+        private readonly IAuditWriter _inner;
+
+        /// <summary>Creates the decorator.</summary>
+        /// <param name="inner">The real writer.</param>
+        public FailingBulkAuditWriter(IAuditWriter inner) => _inner = inner;
+
+        /// <inheritdoc />
+        public Task AppendAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+        {
+            if (auditEvent.Outcome == AuditOutcome.Granted && auditEvent.EventType == QueueDispatchAuditEventTypes.ItemsBulkAddedByRun)
+            {
+                throw new AuditWriteException(AuditWriteFailure.StoreFailure, "The audit event could not be written.", new InvalidOperationException("The audit store is unavailable (test)."));
+            }
+
+            return _inner.AppendAsync(auditEvent, cancellationToken);
+        }
+    }
+
+    /// <summary>When the REQUIRED granted bulk audit write fails the route answers 503 QUEUE_UNAVAILABLE and ZERO rows were added (rolled back); the identical call sent again on a healthy host then succeeds 201 with every row (replay after a rollback).</summary>
+    [Fact]
+    public async Task Bulk_WhenTheRequiredAuditWriteFails_Is503_ZeroRows_AndTheSameCallThenSucceeds()
+    {
+        var rows = Rows(7, reference: i => $"RB-{i}");
+        using var failing = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            var real = services.Single(d => d.ServiceType == typeof(IAuditWriter));
+            services.Remove(real);
+            services.AddSingleton<AuditWriter>();
+            services.AddSingleton<IAuditWriter>(sp => new FailingBulkAuditWriter(sp.GetRequiredService<AuditWriter>()));
+        }));
+        var client = failing.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(DevTenant));
+        var body = new Dictionary<string, object?> { ["queueId"] = _queueA, ["nodeKey"] = "add1#1", ["items"] = rows, ["onDuplicate"] = "skip" };
+        using (var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"))
+        {
+            var refused = await client.PostAsync($"/internal/v1/runs/{_runActive}/queue-items/bulk", content);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+            Assert.Equal(QueueDispatchCodes.Unavailable, (await JsonOfAsync(refused)).GetProperty("code").GetString());
+        }
+
+        Assert.Equal(0, await ItemCountAsync(_queueA));
+        Assert.Equal(0, await ScalarAsync<int>("SELECT COUNT(*) FROM queues.QueueItems WHERE AddedByRunId = @R;", ("@R", _runActive)));
+
+        var again = await BulkAsync(_runActive, _queueA, "add1#1", rows);
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        var created = await JsonOfAsync(again);
+        Assert.Equal(7, created.GetProperty("added").GetInt32());
+        Assert.False(created.GetProperty("duplicate").GetBoolean());
+        Assert.Equal(7, await ItemCountAsync(_queueA));
+    }
+
+    /// <summary>A bulk of 10 and a single add of 1 race (released together) with the run already at 490 of 500: together they would be 501, so exactly one succeeds and the run never holds more than 500.</summary>
+    [Fact]
+    public async Task Bulk_AndSingleAdd_RacingAtThePerRunCap_NeverExceed500()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await BulkAsync(_runActive, _queueA, "add1#1", Rows(490))).StatusCode);
+        var gate = new Barrier(2);
+        var bulk = Task.Run(async () =>
+        {
+            gate.SignalAndWait();
+            return await BulkAsync(_runActive, _queueA2, "add2#1", Rows(10));
+        });
+        var single = Task.Run(async () =>
+        {
+            gate.SignalAndWait();
+            return await AddAsync(_runActive, _queueA2, "add2#2");
+        });
+        var responses = await Task.WhenAll(bulk, single);
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.UnprocessableEntity));
+        var total = await ScalarAsync<int>("SELECT COUNT(*) FROM queues.QueueItems WHERE AddedByRunId = @R;", ("@R", _runActive));
+        Assert.Contains(total, new[] { 491, 500 });
+    }
+
+    /// <summary>Parallel identical bulk calls that SKIP a repeated reference produce one set of rows: one 201, the rest 200 duplicate, the same ids, the same skipped count, and the clashing row exists once.</summary>
+    [Fact]
+    public async Task Bulk_ParallelIdenticalCalls_WithSkippedRows_ProduceOneSetOfRows()
+    {
+        const int callers = 5;
+        var refs = new[] { "S-A", "S-B", "S-A", "S-C", "S-B" };
+        var rows = Rows(5, reference: i => refs[i - 1]);
+        var gate = new Barrier(callers);
+        var responses = await Task.WhenAll(Enumerable.Range(0, callers).Select(_ => Task.Run(async () =>
+        {
+            gate.SignalAndWait();
+            return await BulkAsync(_runActive, _queueA, "add1#1", rows, onDuplicate: "skip");
+        })));
+        Assert.All(responses, r => Assert.True((int)r.StatusCode < 500, "a parallel identical bulk call must never be a server error"));
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(callers - 1, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        var idSets = new List<string>();
+        foreach (var response in responses)
+        {
+            var json = await JsonOfAsync(response);
+            Assert.Equal(3, json.GetProperty("added").GetInt32());
+            Assert.Equal(2, json.GetProperty("skipped").GetInt32());
+            idSets.Add(string.Join(",", json.GetProperty("itemIds").EnumerateArray().Select(e => e.GetGuid())));
+        }
+
+        Assert.Single(idSets.Distinct());
+        Assert.Equal(3, await ItemCountAsync(_queueA));
+        Assert.Equal(3, await ScalarAsync<int>("SELECT COUNT(DISTINCT Reference) FROM queues.QueueItems WHERE QueueId = @Q;", ("@Q", _queueA)));
+    }
+
+    /// <summary>Parallel bulks with different node keys and overlapping references: under skip every call succeeds and each reference exists exactly once; under fail exactly one call wins and the others are 409 QUEUE_REFERENCE_EXISTS adding nothing. Never a 500, never a duplicate row.</summary>
+    [Fact]
+    public async Task Bulk_ParallelCallsWithOverlappingReferences_OneWinnerPerReference_UnderSkipAndFail()
+    {
+        const int callers = 4;
+        object[] RowsFor(int caller) => new object[]
+        {
+            new { row = 1, content = new { c = caller }, reference = "OVL-COMMON" },
+            new { row = 2, content = new { c = caller }, reference = $"OVL-{caller}-A" },
+            new { row = 3, content = new { c = caller }, reference = $"OVL-{caller}-B" },
+        };
+
+        var gate = new Barrier(callers);
+        var skipping = await Task.WhenAll(Enumerable.Range(0, callers).Select(caller => Task.Run(async () =>
+        {
+            gate.SignalAndWait();
+            return await BulkAsync(_runActive, _queueA, $"add1#{caller + 1}", RowsFor(caller), onDuplicate: "skip");
+        })));
+        Assert.All(skipping, r => Assert.Equal(HttpStatusCode.Created, r.StatusCode));
+        Assert.Equal(1 + (callers * 2), await ItemCountAsync(_queueA));
+        Assert.Equal(1 + (callers * 2), await ScalarAsync<int>("SELECT COUNT(DISTINCT Reference) FROM queues.QueueItems WHERE QueueId = @Q;", ("@Q", _queueA)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM queues.QueueItems WHERE QueueId = @Q AND Reference = 'OVL-COMMON';", ("@Q", _queueA)));
+        var totalSkipped = 0;
+        foreach (var response in skipping)
+        {
+            totalSkipped += (await JsonOfAsync(response)).GetProperty("skipped").GetInt32();
+        }
+
+        Assert.Equal(callers - 1, totalSkipped);
+
+        var failGate = new Barrier(callers);
+        var failing = await Task.WhenAll(Enumerable.Range(0, callers).Select(caller => Task.Run(async () =>
+        {
+            failGate.SignalAndWait();
+            return await BulkAsync(_runActive, _queueA2, $"add2#{caller + 1}", RowsFor(caller), onDuplicate: "fail");
+        })));
+        Assert.All(failing, r => Assert.True(r.StatusCode is HttpStatusCode.Created or HttpStatusCode.Conflict, $"unexpected {(int)r.StatusCode}"));
+        Assert.Equal(1, failing.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(3, await ItemCountAsync(_queueA2));
+        Assert.Equal(3, await ScalarAsync<int>("SELECT COUNT(DISTINCT Reference) FROM queues.QueueItems WHERE QueueId = @Q;", ("@Q", _queueA2)));
+    }
+
     /// <summary>Every unreachable case is the same empty 404 and adds nothing: another tenant's run, an unknown run, ended runs, a queue of another project, another tenant's queue, a queue the step does not name, and a step of the read type.</summary>
     [Fact]
     public async Task Bulk_UnreachableCases_AreOneIdentical404()
@@ -721,7 +873,7 @@ public sealed class QueueItemDataHostTests : IClassFixture<QueueItemDataHostTest
         Assert.Equal(1, afterClaim.GetProperty("summary").GetProperty("attempts").GetInt32());
 
         await FinishRunAsync(firstRuns[a], "Failed", null, "ERP unavailable");
-        await FinishRunAsync(firstRuns[b], "Completed", Finish("{\"queueItemFields\":{\"verdict\":\"rejected\"},\"queueFailure\":{\"reasonCode\":\"NO_PO\",\"errorMessage\":\"No purchase order\"}}", succeeded: false));
+        await FinishRunAsync(firstRuns[b], "Completed", Finish("{\"queueDeclared\":true,\"queueItemFields\":{\"verdict\":\"rejected\"},\"queueFailure\":{\"reasonCode\":\"NO_PO\",\"errorMessage\":\"No purchase order\"}}", succeeded: false));
         await FinishRunAsync(firstRuns[c], "Cancelled", Finish("{}", succeeded: false, cancelReason: "ApprovalRejected"));
         await FinishRunAsync(firstRuns[d], "Cancelled", Finish("{}", succeeded: false, cancelReason: "CancellationRequested"));
         await FinishRunAsync(firstRuns[e], "Completed", "this is not json");
@@ -744,7 +896,7 @@ public sealed class QueueItemDataHostTests : IClassFixture<QueueItemDataHostTest
         await ExecAsync(@"INSERT INTO hitl.ApprovalTasks (ApprovalTaskId, RunId, NodeId, Status, AssigneeRule, SlaDeadline, ResolvedBy, Decision, ResolvedAt, CreatedAt)
                           VALUES (NEWID(), @R, N'approve', 'Resolved', N'role:Approver', DATEADD(HOUR, 1, SYSUTCDATETIME()), @U, 'Approved', DATEADD(SECOND, -10, SYSUTCDATETIME()), DATEADD(SECOND, -100, SYSUTCDATETIME()));",
             ("@R", runsA[1]), ("@U", Alice));
-        await FinishRunAsync(runsA[1], "Completed", Finish("{\"queueItemResult\":{\"entry\":\"E-1\"},\"queueItemFields\":{\"paid\":true,\"amount\":120.5}}"));
+        await FinishRunAsync(runsA[1], "Completed", Finish("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E-1\"},\"queueItemFields\":{\"paid\":true,\"amount\":120.5}}"));
         await CycleAsync();
 
         itemA = await ItemAsync(a);

@@ -509,6 +509,59 @@ public sealed class QueueDispatchRoutesHostTests : IClassFixture<QueueDispatchRo
         Assert.Equal(8, await ItemCountAsync(_queueBacklog));
     }
 
+    /// <summary>Posts a bulk add of <paramref name="count"/> rows (row numbers 1..count, tiny content) for a run.</summary>
+    private Task<HttpResponseMessage> BulkAsync(Guid run, Guid queue, string nodeKey, int count) =>
+        PostAsync($"/internal/v1/runs/{run}/queue-items/bulk", new
+        {
+            queueId = queue,
+            nodeKey,
+            items = Enumerable.Range(1, count).Select(i => new { row = i, content = new { n = i } }).ToArray(),
+            onDuplicate = "skip",
+        });
+
+    /// <summary>Puts <paramref name="count"/> waiting items straight into the backlog queue.</summary>
+    private async Task SeedBacklogAsync(int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            await ExecAsync("INSERT INTO queues.QueueItems (ItemId, QueueId, StatusId, Priority, SpecificContent, RetryCount, CreatedAt) VALUES (NEWID(), @Q, 1, 0, N'{}', 0, SYSUTCDATETIME());", ("@Q", _queueBacklog));
+        }
+    }
+
+    /// <summary>
+    /// The backlog cap (lowered to 8) over BULK adds: with 5 waiting a bulk of 3 fits exactly (201, 8 in the queue); with 5 waiting a bulk of 4 is refused 429 QUEUE_BACKLOG_FULL and adds nothing;
+    /// two parallel bulks of 4 from two runs with 2 waiting together exceed the cap, so exactly one wins and the queue ends at 6.
+    /// </summary>
+    [Fact]
+    public async Task Bulk_BacklogBoundary_IsExact_AndTwoParallelBulksCannotBothWin()
+    {
+        await SeedBacklogAsync(5);
+        var fits = await BulkAsync(await NewRunAsync(DevTenant, _versionA), _queueBacklog, "add3#1", 3);
+        Assert.Equal(HttpStatusCode.Created, fits.StatusCode);
+        Assert.Equal(8, await ItemCountAsync(_queueBacklog));
+
+        await ExecAsync("DELETE FROM queues.QueueItems WHERE QueueId = @Q;", ("@Q", _queueBacklog));
+        await SeedBacklogAsync(5);
+        var refused = await BulkAsync(await NewRunAsync(DevTenant, _versionA), _queueBacklog, "add3#1", 4);
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal(QueueDispatchCodes.BacklogFull, (await JsonOfAsync(refused)).GetProperty("code").GetString());
+        Assert.Equal(5, await ItemCountAsync(_queueBacklog));
+
+        await ExecAsync("DELETE FROM queues.QueueItems WHERE QueueId = @Q;", ("@Q", _queueBacklog));
+        await SeedBacklogAsync(2);
+        var runOne = await NewRunAsync(DevTenant, _versionA);
+        var runTwo = await NewRunAsync(DevTenant, _versionA);
+        var gate = new Barrier(2);
+        var responses = await Task.WhenAll(new[] { runOne, runTwo }.Select(run => Task.Run(async () =>
+        {
+            gate.SignalAndWait();
+            return await BulkAsync(run, _queueBacklog, "add3#1", 4);
+        })));
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests));
+        Assert.Equal(6, await ItemCountAsync(_queueBacklog));
+    }
+
     /// <summary>A run started for an item of queue A may not add to A (422 QUEUE_SELF_FEED), may add to another queue of its project (depth plus one), and a run at the depth limit is refused (422 QUEUE_DISPATCH_DEPTH).</summary>
     [Fact]
     public async Task Add_SelfFeedAndDispatchDepth_AreEnforced()
@@ -944,9 +997,9 @@ public sealed class QueueDispatchRoutesHostTests : IClassFixture<QueueDispatchRo
         async Task FinishRunAsync(Guid runId, string status, string output) => await ExecAsync(@"
             UPDATE execution.RunHistory SET Status = @S, StartedAt = COALESCE(StartedAt, SYSUTCDATETIME()), CompletedAt = COALESCE(CompletedAt, SYSUTCDATETIME()) WHERE RunId = @R AND Status NOT IN ('Completed', 'Failed', 'Cancelled');
             IF NOT EXISTS (SELECT 1 FROM execution.RunOutputs WHERE RunId = @R) INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson) VALUES (@R, @O);", ("@R", runId), ("@S", status), ("@O", output));
-        await FinishRunAsync(performerRuns[itemIds[0]], "Completed", Finish("{\"queueItemResult\":{\"entry\":\"E-1\",\"readBack\":\"120\"}}"));
+        await FinishRunAsync(performerRuns[itemIds[0]], "Completed", Finish("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"E-1\",\"readBack\":\"120\"}}"));
         await FinishRunAsync(performerRuns[itemIds[1]], "Completed", Finish("{\"result\":{\"vendor\":\"agent output, not declared\"}}"));
-        await FinishRunAsync(performerRuns[itemIds[2]], "Failed", Finish("{\"queueItemResult\":{\"entry\":\"never stored\"}}", succeeded: false));
+        await FinishRunAsync(performerRuns[itemIds[2]], "Failed", Finish("{\"queueDeclared\":true,\"queueItemResult\":{\"entry\":\"never stored\"}}", succeeded: false));
         using (var scope = _host.Services.CreateScope())
         {
             await scope.ServiceProvider.GetRequiredService<QueueConsumerCycle>().RunCycleAsync(CancellationToken.None);

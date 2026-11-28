@@ -126,10 +126,11 @@ public sealed class QueueConsumerCycle
     /// <remarks>
     /// Steps:
     /// 1. Read the finished runs of InProgress items in ONE query (bounded by MaxOutcomesPerCycle).
-    /// 2. Map each to Successful or Failed (QueueOutcomeMapper), complete the attempt in the item's AttemptsData (best effort, see RecordAttemptEndAsync), then, inside the item's own tenant,
-    ///    call CompleteClaimAsync (with the new-shape OutputData) or FailClaimAsync (with OutputData, and NO retry for a Business failure or a cancel) with the trigger as the consumer id.
-    /// 3. After a failure read the item's status (New = retried, Failed = out of retries) for the audit row; audit Succeeded or Failed.
-    /// 4. A claim that is no longer ours (another worker or a manual action resolved the item) is skipped quietly; the next query no longer returns it.
+    /// 2. Map each to Successful or Failed (QueueOutcomeMapper), then, inside the item's own tenant, call CompleteClaimAsync (with the new-shape OutputData) or FailClaimAsync (with OutputData,
+    ///    and NO retry for a Business failure or a cancel) with the trigger as the consumer id. Both are claim-guarded.
+    /// 3. Only after that guarded update succeeded, complete the attempt in the item's AttemptsData (best effort and idempotent by run id, see RecordAttemptEndAsync). A stale claim records nothing.
+    /// 4. After a failure read the item's status (New = retried, Failed = out of retries) for the audit row; audit Succeeded or Failed.
+    /// 5. A claim that is no longer ours (another worker or a manual action resolved the item) is skipped quietly; the next query no longer returns it.
     /// </remarks>
     private async Task ReconcileOutcomesAsync(CancellationToken cancellationToken)
     {
@@ -140,7 +141,6 @@ public sealed class QueueConsumerCycle
             var outcome = QueueOutcomeMapper.Map(run, _redact);
             try
             {
-                await RecordAttemptEndAsync(run, outcome, cancellationToken).ConfigureAwait(false);
                 var (applied, willRetry) = await _scope.RunAsync(run.TenantId, async services =>
                 {
                     if (outcome.Succeeded)
@@ -165,6 +165,7 @@ public sealed class QueueConsumerCycle
                     continue;
                 }
 
+                await RecordAttemptEndAsync(run, outcome, cancellationToken).ConfigureAwait(false);
                 await _audit.RecordAsync(
                     new QueueItemAuditRecord(
                         outcome.Succeeded ? QueueItemEvent.Succeeded : QueueItemEvent.Failed,
@@ -467,6 +468,7 @@ public sealed class QueueConsumerCycle
     /// <returns>A task that completes when the write was attempted.</returns>
     /// <remarks>
     /// Steps:
+    /// 0. Called only after the claim-guarded CompleteClaim or FailClaim succeeded, so a stale claim never records an ended attempt. Idempotent by run id (CompleteAttempt replaces the entry of the same run).
     /// 1. Skip when the host has no history store. Read the run's facts (version, approvals); a missing run row leaves them empty.
     /// 2. Build the end record: ended now (or at the run's completion), outcome, category, reason code, plain message (already redacted, cut at 500), last step, approvals {count, waitSeconds}.
     /// 3. Complete the entry under the item's row lock; the document keeps itself within 16 KB (QueueAttemptsDocument).
