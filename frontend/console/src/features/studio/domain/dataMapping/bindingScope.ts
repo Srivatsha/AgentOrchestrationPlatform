@@ -19,6 +19,10 @@ import type { NodeTypeRegistry } from '../nodeTypes/registry';
 import { TERMINAL_TYPE_ID } from '../nodeTypes/terminalNodeType';
 import type { GraphNode, WorkflowGraph } from '../types';
 import { listOutputPaths, type AgentContracts } from './agentContracts';
+import { READ_TABLE_KEYS, READ_TABLE_TYPE_ID } from '../nodeTypes/readTableNodeType';
+import { parseColumnList, parseColumnTypes } from '../readTable/tableOptions';
+import { loopsContaining, deriveLoopMemberships } from '../loops/loopMembership';
+import { previousStepOf } from '../loops/forEachDefaults';
 import type { BindingReference } from './bindingSyntax';
 import type { SchemaPath } from './schemaPaths';
 
@@ -49,6 +53,11 @@ export interface AvailableBindings {
   readonly nodes: readonly OutputSource[];
   /** True when the node runs inside a for-each body, so item/index/count exist. */
   readonly inLoop: boolean;
+  /**
+   * Field names of the current loop item when the step before the innermost enclosing For Each is a Read table whose columns are
+   * known (its "Columns to keep" list, else the names in its column types). Empty when unknown: the picker then offers `{{item}}` only.
+   */
+  readonly itemFields: readonly string[];
 }
 
 /** The documented output fields of one node (type-aware: transform.set describes its own fields). */
@@ -69,6 +78,23 @@ export function isInsideForEachBody(graph: WorkflowGraph, nodeId: string): boole
     });
 }
 
+/**
+ * The field names of the loop item a step sees, when they can be known.
+ * @param graph The workflow graph.
+ * @param nodeId The step that wants to use the item.
+ * @returns Column names of the Read table that feeds the innermost For Each around `nodeId`; empty when there is no loop, the feeder is not a Read table, or no column is named.
+ * @remarks Steps: find the innermost loop whose body holds the step; take the step before that loop; for a Read table read its Columns list, else the names in its column types; anything else is unknown and never an error.
+ */
+export function itemFieldsFor(graph: WorkflowGraph, nodeId: string): string[] {
+  const innermost = loopsContaining(deriveLoopMemberships(graph), nodeId)[0];
+  if (!innermost) return [];
+  const previous = previousStepOf(graph, innermost);
+  if (!previous || previous.nodeType !== READ_TABLE_TYPE_ID) return [];
+  const kept = parseColumnList(previous.properties[READ_TABLE_KEYS.columns] ?? '');
+  const names = kept.length > 0 ? kept : parseColumnTypes(previous.properties[READ_TABLE_KEYS.columnTypes] ?? '').map((r) => r.name);
+  return Array.from(new Set(names.filter((n) => n !== '')));
+}
+
 /** Computes what `nodeId` may reference: upstream outputs (reachability, with typed paths where the schema is known) and whether item/index/count exist. */
 export function computeAvailableBindings(graph: WorkflowGraph, nodeId: string, registry: NodeTypeRegistry, contracts?: AgentContracts): AvailableBindings {
   const nodes: OutputSource[] = graph.nodes
@@ -83,7 +109,7 @@ export function computeAvailableBindings(graph: WorkflowGraph, nodeId: string, r
         paths: listOutputPaths(n, contracts),
       };
     });
-  return { nodes, inLoop: isInsideForEachBody(graph, nodeId) };
+  return { nodes, inLoop: isInsideForEachBody(graph, nodeId), itemFields: itemFieldsFor(graph, nodeId) };
 }
 
 /**
