@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-28T03:44:57.302Z",
+  "updated": "2026-11-28T04:11:07.885Z",
   "steps": [
     {
       "step": 1,
@@ -156,7 +156,7 @@
       "chunks": [
         "(new) build-standard-test-users"
       ],
-      "note": "Owner 2026-11-26: next after the connections merge. (1) One fixed set of users in the seed tenant, one per persona combination (Admin, Maker, Checker/publisher, Approver, Operator, Viewer, No access), used by side-port runs and by tests that only read permissions; tests that change personas, membership or tenant settings keep a throwaway tenant that is deleted at the end of the run. (2) Browser crash: the engine reports a lost or crashed browser as a retryable error, closes what is left and does nothing else; the workflow node's retry policy decides, each retry opens a fresh browser at the start page and signs in again; retry stays off for steps that submit something unless the author turns it on. (3) scripts/dev-cleanup-test-data.ps1 -Apply must get past the immutability guard triggers (published agent versions, approved connection revisions and others), each paused only inside one transaction for doomed tenants; then clear OwnerTest's leftovers (about 143,600 users and 38,700 tenants on 2026-11-26; memberships already removed). The owner-guard fix for connector definitions is uncommitted on master and belongs to this chunk."
+      "note": "Owner 2026-11-26: next after the connections merge. (1) One fixed set of users in the seed tenant, one per persona combination (Admin, Maker, Checker/publisher, Approver, Operator, Viewer, No access), used by side-port runs and by tests that only read permissions; tests that change personas, membership or tenant settings keep a throwaway tenant that is deleted at the end of the run. (2) Browser crash: the engine reports a lost or crashed browser as a retryable error, closes what is left and does nothing else; the workflow node's retry policy decides, each retry opens a fresh browser at the start page and signs in again; retry stays off for steps that submit something unless the author turns it on. (3) scripts/dev-cleanup-test-data.ps1 -Apply must get past the immutability guard triggers (published agent versions, approved connection revisions and others), each paused only inside one transaction for doomed tenants; then clear OwnerTest's leftovers (about 143,600 users and 38,700 tenants on 2026-11-26; memberships already removed). The owner-guard fix for connector definitions is uncommitted on master and belongs to this chunk. Owner 2026-11-27: item (3), the cleanup past the guard triggers and clearing OwnerTest, is pulled forward and done right after the step 12 merge (branch feat/test-cleanup). Test-speed follow-up (profile slow WebApiGateway and AgentRunner classes, share hosts, vitest without a simulated browser for non-UI tests) kept for after the AP demo."
     },
     {
       "step": 17,
