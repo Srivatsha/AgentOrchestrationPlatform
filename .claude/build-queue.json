@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-28T01:37:00.258Z",
+  "updated": "2026-11-28T03:44:57.302Z",
   "steps": [
     {
       "step": 1,
@@ -117,6 +117,14 @@
         "APPROVED, awaiting owner test and merge (c2aef9d2) build-tabular-file-reading (Read table step, Studio preview; no migrations)"
       ],
       "note": "Owner 2026-11-26, for the workflow 'read a CSV or Excel table, For Each row: approved query with {{item.x}} bindings, portal agent makes an ERP entry and reads back, record the processed row; after the loop send an email'. Read-only: a CSV or Excel file (an uploaded or run artifact, or an email attachment) becomes rows as a list for For Each, with sheet, header row and column types; row and size caps. Only this part is taken out of the frozen build-data-engine-documents-files. Owner 2026-11-27: mockup approved; Studio preview yes (SE-T20 conditions); caps 500 rows and 256 KB agreed; start a run from an uploaded file is good to have, a later separate chunk (not scheduled)."
+    },
+    {
+      "step": 12.5,
+      "label": "Loops shown as a frame in Studio and on the run page",
+      "chunks": [
+        "(new) build-studio-loop-frame"
+      ],
+      "note": "Owner 2026-11-27: mockup approved (https://claude.ai/artifact/GLyh2KYatztW9SGDncKTGh), own chunk after step 12 merges and before step 13. For Each drawn as a framed area: steps inside repeat, gold next-row loop-back arrow, exit arrow labelled after all rows; frame header names the collection and max items; run page shows progress (Row n of m, done, failed) and per-step counts, page through each item. Authoring: adding For Each draws an empty frame, dropped steps are wired including the loop-back, dragging out reconnects, Max items defaults from the previous step (Read table Max rows, up to 500) instead of 50, binding picker offers item columns inside the frame, frames collapse; promotion warnings for an empty frame, a step leading out of the loop, Max items below what the previous step can return. Display and authoring only: graph format and orchestration unchanged. Canvas package frontend/packages/flow-canvas."
     },
     {
       "step": 13,
