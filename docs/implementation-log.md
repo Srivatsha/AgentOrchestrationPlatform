@@ -9,6 +9,15 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-28: Studio loop frame (branch feat/studio-loop-frame; not yet merged; no migration, no backend change)
+
+- A For Each is drawn as a framed area on the Studio canvas and the run page, through a general frame component in `frontend/packages/flow-canvas` (`FlowFrame`, `frames.ts`; `loop` variant, `zone` token placeholder). Frame membership is derived from the graph (`domain/loops`), never stored; the saved graph, the runner, nodeTypes.server.json and all SQL are untouched.
+- Studio: row/item wording on the three loop lines, drop-in, drag-out and add-next edits as single undo steps, collapse, Max items default from a Read table, `{{item.Column}}` in the binding picker, three promotion warnings (empty frame, step leaving the loop, Max items too low), layout that keeps auto-placed steps clear of frames. New tokens `--color-flow-frame-loop-*` and `--color-flow-frame-zone-*` in both themes.
+- Run page: frame progress ("Row n of m, x done, y failed"), progressbar and per-step pills, derived from the existing timeline.
+- Follow-ups: (1) the loop total is only known after the loop ends; showing "of m" while it runs needs the collection size on the timeline (backend change, not done here); (2) a dedicated per-row pager in the step drawer was left out, per-visit selection through `?step=node#visit` already pages through each row's input and output; (3) remember collapsed frames per workflow; (4) a `zone` frame consumer (autonomy zones) is the next user of the component.
+
+---
+
 ## 2026-11-28: Tabular file reading merged (ff91095b; no migration)
 - Merged with owner approval after owner testing on side ports (Email Workflow v6: an emailed CSV read into 8 rows, For Each 8 iterations) and the full suites on AgentPlatformOwnerTest: AgentRunner 1100/1101 (1 skipped), TabularFiles 298, WorkflowRegistry 308, AgentCatalog 1084, AgentHarness 87, AssetsService 104, BrowserEngine 317, CredentialBroker 348, CredentialHosts 289, EmailIntake 164, QueueConsumer 63, RelationalEngine 787 (Live classes excluded), Secrets 297, PlatformApi 90/90, WebApiGateway 1480/1485; Console build clean, vitest 2632/2632.
 - WebApiGateway: ProjectMembershipScaleHttpTests (3) and TenantSwitcherTests time out in test setup on the oversized test database (also before this chunk); the test-database cleanup follows this merge.

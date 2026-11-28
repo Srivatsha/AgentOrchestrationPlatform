@@ -97,6 +97,13 @@
   /* Workflow canvas branch words (build-canvas-connectors): "No" on a decision (orange) and the "retry loop" line (violet). Yes is success, Approved is human, On error is danger. Each is AA on bg, surface and surface-2, and the word always shows. */
   --color-flow-no: #A84A00;
   --color-flow-loop: #5B3FA8;
+  /* Canvas frames (build-studio-loop-frame): the area drawn behind a For Each body (gold, the same family as the human tone) and the reserved "zone" variant for a later rules area (blue). Ink is AA on its own fill and on the page background in both modes. */
+  --color-flow-frame-loop-fill: #FFF7DC;
+  --color-flow-frame-loop-border: #B8921A;
+  --color-flow-frame-loop-ink: #6B4F00;
+  --color-flow-frame-zone-fill: #E9F0FA;
+  --color-flow-frame-zone-border: #5C86BF;
+  --color-flow-frame-zone-ink: #1A4C91;
 
   /* Interaction. The danger button is an outline (danger on surface) so it never reads as the red
      primary button; its hover fill is danger-tint. The focus ring follows the accent. */
@@ -218,6 +225,12 @@
     --color-human-tint: #33290F;
     --color-flow-no: #F28C4A;
     --color-flow-loop: #B9A6F5;
+    --color-flow-frame-loop-fill: #2A2310;
+    --color-flow-frame-loop-border: #9A7A22;
+    --color-flow-frame-loop-ink: #EDC65A;
+    --color-flow-frame-zone-fill: #15233A;
+    --color-flow-frame-zone-border: #4F78B0;
+    --color-flow-frame-zone-ink: #9EC2F2;
     --color-accent-hover: #EFC85E;
     --color-focus-ring: var(--color-accent);
 
@@ -288,6 +301,12 @@
   --color-human-tint: #33290F;
     --color-flow-no: #F28C4A;
     --color-flow-loop: #B9A6F5;
+    --color-flow-frame-loop-fill: #2A2310;
+    --color-flow-frame-loop-border: #9A7A22;
+    --color-flow-frame-loop-ink: #EDC65A;
+    --color-flow-frame-zone-fill: #15233A;
+    --color-flow-frame-zone-border: #4F78B0;
+    --color-flow-frame-zone-ink: #9EC2F2;
   --color-accent-hover: #EFC85E;
   --color-focus-ring: var(--color-accent);
 

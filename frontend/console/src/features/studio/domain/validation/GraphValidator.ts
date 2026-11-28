@@ -14,6 +14,7 @@ import { isTerminalDefinition } from '../nodeTypes/terminalNodeType';
 import { validateGraphBindings } from '../dataMapping/validateBindings';
 import { checkCycleHasExit } from './cycleExitRule';
 import { contractWarnings } from './contractWarnings';
+import { loopFrameWarnings } from '../loops/loopWarnings';
 import { findCycles } from './cycles';
 import type { IGraphValidator } from './IGraphValidator';
 
@@ -48,6 +49,7 @@ export class GraphValidator implements IGraphValidator {
    *    nodeType - not in the registry - is itself a blocking issue, reported once per node,
    *    rather than silently skipping that node's checks).
    * 5c. Add the agent-contract warnings (type mismatch, needs_review unhandled); they never block.
+   * 5d. Add the For Each frame warnings (empty frame, a step leaving the loop, Max items below what the previous step returns); they never block.
    * 6. Aggregate and return every ValidationIssue found, in deterministic (node/edge declaration)
    *    order, so golden-file tests get a stable result to assert against.
    */
@@ -125,6 +127,9 @@ export class GraphValidator implements IGraphValidator {
 
     // Step 5c: typed agent contracts - type-mismatch and needs_review-unhandled warnings (never blocking).
     issues.push(...contractWarnings(graph, this.context?.agentContracts));
+
+    // Step 5d: For Each frame warnings - plain-language, never blocking (loops/loopWarnings.ts).
+    issues.push(...loopFrameWarnings(graph));
 
     return issues;
   }

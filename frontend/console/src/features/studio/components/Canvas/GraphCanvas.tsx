@@ -24,15 +24,24 @@
 // it maps the workflow graph to the package's nodes and edges, supplies the node renderer (NodeShape.tsx) and the
 // edge style (edgeStyle.ts: plain-word labels, decision corners, fork/join trunks), says which connections are legal (planConnect / planReconnect), owns the "+" popover,
 // and passes the Studio-only props through. The props of this component are unchanged, plus the optional `showDots`.
+// Updated 2026-11-28 (build-studio-loop-frame): each For Each is drawn as a frame (the package's generic FlowFrame) around its
+// body steps. Frames and the three loop lines are DERIVED from the graph on every render (domain/loops/loopMembership.ts), never
+// stored; collapse is local view state. A For Each moves with its body; releasing a loose step inside a frame, or a body step
+// outside its frame, is reported through onDropIntoLoop / onDragOutOfLoop (the page applies the edit as one undo step). The run
+// page passes `loopProgress` to show "Row n of m" and the per-step pills.
 
 import { useMemo, useState } from 'react';
-import { FlowCanvas, type FlowCanvasNode, type FlowEdgeData, type FlowGesture, type FlowNodeRenderContext } from '@flow-canvas';
+import { FlowCanvas, type FlowFrameData, type FlowCanvasNode, type FlowEdgeData, type FlowGesture, type FlowNodeRenderContext } from '@flow-canvas';
 import { findCycles } from '../../domain/validation/cycles';
+import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
+import { loopWordsFor } from '../../domain/loops/loopWording';
+import type { LoopProgress } from '../../domain/runs/loopProgress';
+import { decideFrameDrop } from './frameDrop';
 import type { NodeTypeRegistry } from '../../domain/nodeTypes/registry';
 import type { WorkflowGraph } from '../../domain/types';
 import { planConnect, planReconnect } from '../../state/graphSelectionOps';
 import { AddNextNodeMenu } from './AddNextNodeMenu';
-import { ALIGN_TOLERANCE, studioEdgeStyle, type StudioEdgeFacts } from './edgeStyle';
+import { ALIGN_TOLERANCE, studioEdgeStyle, type LoopRole, type StudioEdgeFacts } from './edgeStyle';
 import { DECISION_TYPE_ID } from '../../domain/nodeTypes/decisionNodeType';
 import { PARALLEL_JOIN_TYPE_ID } from '../../domain/nodeTypes/parallelJoinNodeType';
 import { joinCaption } from './gatewayInfo';
@@ -79,6 +88,12 @@ export interface GraphCanvasProps {
   readonly takenEdgeIds?: ReadonlySet<string>;
   /** Draw the dot grid (Studio only; off in the run view). Default false. */
   readonly showDots?: boolean;
+  /** Run visualizer: progress of each For Each by loop node id (frame progress line and per-step pills). */
+  readonly loopProgress?: ReadonlyMap<string, LoopProgress>;
+  /** A loose step was released inside this For Each's frame: wire it in. */
+  readonly onDropIntoLoop?: (loopNodeId: string, nodeId: string) => void;
+  /** A body step was released outside this For Each's frame: take it out of the loop. */
+  readonly onDragOutOfLoop?: (loopNodeId: string, nodeId: string) => void;
 }
 
 /** The node drop shadow shared by every node shape, declared once for the canvas's `<defs>`. */
@@ -122,10 +137,51 @@ export function GraphCanvas({
   runOverlay,
   takenEdgeIds,
   showDots = false,
+  loopProgress,
+  onDropIntoLoop,
+  onDragOutOfLoop,
 }: GraphCanvasProps) {
   const cycles = useMemo(() => findCycles(graph), [graph]);
   const nodesById = useMemo(() => new Map(graph.nodes.map((n) => [n.nodeId, n])), [graph]);
   const [addMenuForNodeId, setAddMenuForNodeId] = useState<string | null>(null);
+  /** For Each nodes whose frame is collapsed to one box (view state only; never saved). */
+  const [collapsedLoops, setCollapsedLoops] = useState<ReadonlySet<string>>(new Set());
+  const memberships = useMemo(() => deriveLoopMemberships(graph), [graph]);
+
+  /** One frame per For Each that has a position: title, source line and {{item}} chip from the loop's words, the run progress when watching a run. */
+  const frames = useMemo<FlowFrameData[]>(
+    () =>
+      memberships
+        .filter((m) => positions.has(m.loopNodeId))
+        .map((m) => {
+          const words = loopWordsFor(graph, m.loopNodeId);
+          const progress = loopProgress?.get(m.loopNodeId);
+          return {
+            id: m.loopNodeId,
+            variant: 'loop' as const,
+            ownerNodeId: m.loopNodeId,
+            memberNodeIds: m.memberIds,
+            collapsed: collapsedLoops.has(m.loopNodeId),
+            header: { title: words.title, subtitle: words.subtitle, chips: [words.chip] },
+            emptyHint: readOnly ? undefined : 'Drop steps here',
+            progress: progress ? { value: progress.done, max: progress.total, text: progress.text } : undefined,
+            ariaLabel: `${words.title} frame: ${words.subtitle}`,
+          };
+        }),
+    [memberships, positions, graph, loopProgress, collapsedLoops, readOnly],
+  );
+  /** The lines that belong to a For Each, by edge id: into the body, back from the last body step, out of the loop. */
+  const loopRoles = useMemo(() => {
+    const roles = new Map<string, { role: LoopRole; loopNodeId: string }>();
+    for (const m of memberships) {
+      for (const e of graph.edges) {
+        if (e.fromNodeId === m.loopNodeId && e.conditionType === 'OnSuccess' && m.bodyEntryId === e.toNodeId) roles.set(e.edgeId, { role: 'body-entry', loopNodeId: m.loopNodeId });
+      }
+      for (const e of m.loopBackEdges) roles.set(e.edgeId, { role: 'loop-back', loopNodeId: m.loopNodeId });
+      for (const e of m.exitEdges) if (!roles.has(e.edgeId)) roles.set(e.edgeId, { role: 'exit', loopNodeId: m.loopNodeId });
+    }
+    return roles;
+  }, [memberships, graph]);
 
   const canvasNodes = useMemo<FlowCanvasNode[]>(
     () =>
@@ -177,6 +233,7 @@ export function GraphCanvas({
       const toPosition = positions.get(edge.toNodeId);
       if (!fromPosition || !toPosition) continue;
       const isCycleMember = cycles.some((c) => c.has(edge.fromNodeId) && c.has(edge.toNodeId));
+      const loopRole = loopRoles.get(edge.edgeId);
       const isLoopClose = isCycleMember && (direction === 'horizontal' ? toPosition.x <= fromPosition.x : toPosition.y <= fromPosition.y);
       facts.set(edge.edgeId, {
         edge,
@@ -187,6 +244,8 @@ export function GraphCanvas({
         direction,
         crossOffset: direction === 'horizontal' ? toPosition.y - fromPosition.y : toPosition.x - fromPosition.x,
         yesInLine: yesInLineBySource.get(edge.fromNodeId) ?? true,
+        loopRole: loopRole?.role,
+        loopWords: loopRole ? loopWordsFor(graph, loopRole.loopNodeId) : undefined,
       });
       list.push({
         id: edge.edgeId,
@@ -197,12 +256,39 @@ export function GraphCanvas({
       });
     }
     return { canvasEdges: list, edgeFacts: facts };
-  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds]);
+  }, [graph, nodesById, positions, cycles, direction, takenEdgeIds, loopRoles]);
 
   /** Studio's look for one canvas edge (see edgeStyle.ts). */
   const edgeStyle = (edge: FlowEdgeData) => {
     const facts = edgeFacts.get(edge.id);
     return facts ? studioEdgeStyle({ ...facts, isSelected: selectedEdgeId === edge.id }, edge.runState) : {};
+  };
+
+  /** The line under a node: a collapsed For Each says how many steps it holds; a body step in a run shows its "k of m done" pill. */
+  const captionFor = (nodeId: string): string | undefined => {
+    const collapsed = memberships.find((m) => m.loopNodeId === nodeId && collapsedLoops.has(nodeId));
+    if (collapsed) return `${collapsed.memberIds.length} ${collapsed.memberIds.length === 1 ? 'step' : 'steps'} inside`;
+    for (const progress of loopProgress?.values() ?? []) {
+      const pill = progress.stepPills.get(nodeId);
+      if (pill) return pill;
+    }
+    return undefined;
+  };
+
+  /** Toggles one frame between its full area and a single box. */
+  const toggleFrame = (loopNodeId: string) =>
+    setCollapsedLoops((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(loopNodeId)) next.add(loopNodeId);
+      return next;
+    });
+
+  /** A drag finished: when one loose step lands in a frame it joins the loop, when one body step lands outside its frame it leaves. */
+  const handleDragEnd = (movedIds: readonly string[]) => {
+    if (readOnly || movedIds.length !== 1) return;
+    const drop = decideFrameDrop(frames, positions, direction, movedIds[0]);
+    if (drop?.kind === 'into') onDropIntoLoop?.(drop.loopNodeId, movedIds[0]);
+    else if (drop?.kind === 'out') onDragOutOfLoop?.(drop.loopNodeId, movedIds[0]);
   };
 
   /** Draws one node's body (NodeShape) inside the canvas's node frame. */
@@ -225,6 +311,7 @@ export function GraphCanvas({
         readOnly={readOnly}
         runOverlay={runOverlay?.get(node.nodeId)}
         joinCaption={joinCaptions.get(node.nodeId)}
+        caption={captionFor(node.nodeId)}
       />
     );
   };
@@ -239,6 +326,11 @@ export function GraphCanvas({
     <FlowCanvas
       nodes={canvasNodes}
       edges={canvasEdges}
+      frames={frames}
+      onSelectFrameOwner={(ownerId, additive) => onSelectNode(ownerId, additive)}
+      onToggleFrame={toggleFrame}
+      moveWith={readOnly ? undefined : (nodeId) => memberships.find((m) => m.loopNodeId === nodeId)?.memberIds ?? []}
+      onDragEnd={handleDragEnd}
       direction={direction}
       zoom={zoom}
       selectedNodeIds={selectedNodeIds}

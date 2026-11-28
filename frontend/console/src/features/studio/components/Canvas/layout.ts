@@ -5,7 +5,8 @@
 // positions are NOT part of WorkflowGraph (the real wire shape carries no x/y - GraphNodeHttpDto
 // has no such field), so this is purely a rendering concern, kept out of domain/ entirely.
 
-import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition } from '@flow-canvas';
+import { NODE_HEIGHT, NODE_WIDTH, computeFrameBounds, rectsIntersect, type FlowFrameData, type LayoutDirection, type NodePosition } from '@flow-canvas';
+import { deriveLoopMemberships } from '../../domain/loops/loopMembership';
 import type { WorkflowGraph } from '../../domain/types';
 
 // The node box, a node's position and the flow direction are generic canvas vocabulary and live in the
@@ -20,6 +21,8 @@ const LEFT_MARGIN = 40;
 /** Vertical layout leaves room on the left for loop-closing lines, which run down the left side, and their "retry loop" label (owner, 2026-11-25). */
 const VERTICAL_LEFT_MARGIN = 140;
 const TOP_MARGIN = 40;
+/** Gap kept between a frame and a step moved out of its area. */
+const FRAME_CLEARANCE = 24;
 
 /**
  * Computes a simple layered (BFS-depth) layout: the start node's depth is 0, every other
@@ -36,6 +39,12 @@ const TOP_MARGIN = 40;
  *    number maps to changes; the BFS/grouping logic itself is identical either way.
  * 3. Any node never reached by the BFS (the validator's own UNREACHABLE_NODE case) goes into one
  *    extra trailing layer, so an invalid graph still renders every node somewhere.
+ * 4. For Each frames (build-studio-loop-frame): the steps after a loop start one layer beyond its body (or beyond the
+ *    reserved empty-body column), so the frame drawn around the body never sits on top of them, and everything
+ *    downstream of those steps shifts with them.
+ * 5. Any non-member that still lands inside a frame (a branch beside the body) is moved just below the frame, along the
+ *    cross axis. Hand-placed positions are applied afterwards and are never moved: a step the author drags over a frame
+ *    simply stays where it was put.
  */
 export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection = 'horizontal'): ReadonlyMap<string, NodePosition> {
   const adjacency = new Map<string, string[]>();
@@ -62,6 +71,8 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
     }
   }
 
+  pushAfterLoopLayers(graph, adjacency, depthByNode);
+
   const maxDepth = Math.max(0, ...Array.from(depthByNode.values()));
   const unreachableColumn = maxDepth + 1;
 
@@ -80,6 +91,57 @@ export function computeLayout(graph: WorkflowGraph, direction: LayoutDirection =
     );
   }
 
+  return avoidFrames(graph, positions, direction);
+}
+
+/**
+ * Moves the steps that follow a For Each one layer beyond its body, with everything downstream of them.
+ * Steps: for each loop with the smallest body first, find the deepest layer used by its body (an empty body reserves the layer right after the loop); every step reached by an Always edge of the loop that sits at or above that layer, and everything reachable from it without entering the loop or its body, moves down by the difference.
+ */
+function pushAfterLoopLayers(graph: WorkflowGraph, adjacency: ReadonlyMap<string, string[]>, depthByNode: Map<string, number>): void {
+  const memberships = deriveLoopMemberships(graph).sort((a, b) => a.memberIds.length - b.memberIds.length);
+  for (const m of memberships) {
+    const loopDepth = depthByNode.get(m.loopNodeId);
+    if (loopDepth === undefined) continue;
+    const body = new Set(m.memberIds);
+    const deepest = m.memberIds.length === 0 ? loopDepth + 1 : Math.max(...m.memberIds.map((id) => depthByNode.get(id) ?? loopDepth + 1));
+    for (const edge of m.exitEdges) {
+      const start = edge.toNodeId;
+      const startDepth = depthByNode.get(start);
+      if (startDepth === undefined || body.has(start) || startDepth > deepest) continue;
+      const delta = deepest + 1 - startDepth;
+      const seen = new Set<string>();
+      const stack = [start];
+      while (stack.length > 0) {
+        const id = stack.pop()!;
+        if (seen.has(id) || body.has(id) || id === m.loopNodeId) continue;
+        seen.add(id);
+        depthByNode.set(id, (depthByNode.get(id) ?? 0) + delta);
+        for (const next of adjacency.get(id) ?? []) stack.push(next);
+      }
+    }
+  }
+}
+
+/**
+ * Moves any step that is not in a frame out of that frame's area, just below it along the cross axis.
+ * Steps: build each frame from the graph (owner and members), smallest first; for every other node whose box overlaps the frame and which is neither the owner nor a member, place it below the frame (right of it in vertical layout) with a small gap.
+ */
+function avoidFrames(graph: WorkflowGraph, positions: Map<string, NodePosition>, direction: LayoutDirection): Map<string, NodePosition> {
+  const memberships = deriveLoopMemberships(graph);
+  if (memberships.length === 0) return positions;
+  const frames: FlowFrameData[] = memberships.map((m) => ({ id: m.loopNodeId, variant: 'loop', ownerNodeId: m.loopNodeId, memberNodeIds: m.memberIds, collapsed: false, header: { title: '' } }));
+  const bounds = computeFrameBounds(frames, positions, direction);
+  for (const m of [...memberships].sort((a, b) => a.memberIds.length - b.memberIds.length)) {
+    const rect = bounds.get(m.loopNodeId);
+    if (!rect) continue;
+    const inside = new Set([m.loopNodeId, ...m.memberIds]);
+    for (const [id, p] of positions) {
+      if (inside.has(id)) continue;
+      if (!rectsIntersect(rect, { x: p.x, y: p.y, width: NODE_WIDTH, height: NODE_HEIGHT })) continue;
+      positions.set(id, direction === 'horizontal' ? { x: p.x, y: rect.y + rect.height + FRAME_CLEARANCE } : { x: rect.x + rect.width + FRAME_CLEARANCE, y: p.y });
+    }
+  }
   return positions;
 }
 

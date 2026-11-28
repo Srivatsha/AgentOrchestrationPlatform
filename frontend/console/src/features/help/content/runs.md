@@ -60,6 +60,8 @@ Each step is marked with a badge and a ring, and the legend below the graph expl
 
 Connections the run actually travelled are drawn thick and blue, and the ones it did not use are thin and dashed. A loop that ran again shows its loop-back connection as taken. The graph updates with the timeline and stops updating when the run ends.
 
+**For Each loops.** A loop is drawn as its gold frame. The header shows how far it has got, for example "Row 6, 5 done, 0 failed", with a thin progress bar. The total ("Row 6 of 8") appears once the loop is over, because the run record does not say how long the list was while it is still going. Each step inside shows a small "5 of 8 done" (or "5 done") note. The frame can be collapsed to one box. Select a step inside the loop and the step drawer shows that step's input and output; the timeline lists every visit of the step, one per row, and choosing a visit there shows that row.
+
 **Selecting a step.** Select a step on the graph and its entry in the timeline is highlighted and scrolled into view. Select an entry in the timeline and the step is highlighted on the graph. The selection is held in the page address (`?step=`), so a link opens the run with that step selected.
 
 If you do not have the permission to view workflows, the graph pane says so and the timeline still works.
