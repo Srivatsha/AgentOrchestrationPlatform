@@ -243,21 +243,23 @@ public sealed class RunFailureStatusDtfTests : IClassFixture<CancellationHostFix
         Assert.Equal("Completed", (await ReadRowAsync(runId)).Status);
     }
 
-    /// <summary>A terminal the author configured to end Failed records the run Failed, with its summary as the reason and no step category.</summary>
+    /// <summary>A terminal the author configured to end Failed is a business outcome (owner 2026-11-28): the run is Completed with Succeeded=false and the terminal's summary as the reason, never Failed.</summary>
     [Fact]
-    public async Task TerminalConfiguredFailed_RecordsFailed_WithItsSummary()
+    public async Task TerminalConfiguredFailed_StaysCompleted_AsABusinessOutcome()
     {
         var (runId, _, ver) = await SeedAsync("bad",
             new[] { N("bad", "terminal", ("Outcome", "Failed")) }, Array.Empty<SqlTestSupport.GraphEdgeSeed>());
 
         var outcome = await RunFlaggedAsync(runId, ver);
 
-        Assert.Equal("bad", outcome.Output!.FailedNodeId);
+        Assert.Null(outcome.Output!.FailedNodeId);
         Assert.Null(outcome.Output.FailureCategory);
-        Assert.Contains("bad", outcome.Output.FailureReason);
+        Assert.False(outcome.Output.Succeeded);
+        Assert.Equal("bad", outcome.Output.FinalNodeId);
+        Assert.Contains("bad", outcome.Output.OutputSummary);
         var row = await ReadRowAsync(runId);
-        Assert.Equal("Failed", row.Status);
-        Assert.Equal("BusinessLogicFailure", row.ErrorCategory);
+        Assert.Equal("Completed", row.Status);
+        Assert.Null(row.ErrorCategory);
     }
 
     /// <summary>An approval rejection that ends on a failed terminal stays Cancelled; Cancelled beats Failed.</summary>

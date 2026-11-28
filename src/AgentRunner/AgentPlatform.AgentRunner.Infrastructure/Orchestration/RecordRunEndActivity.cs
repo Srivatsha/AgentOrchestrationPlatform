@@ -34,7 +34,7 @@ public sealed record RunEndRecord(string InstanceId, RecordedRunStatus Status, W
 /// <summary>Writes a finished run's final status through <see cref="IRunStatusRecorder"/>.</summary>
 public sealed class RecordRunEndActivity : AsyncTaskActivity<RunEndRecord, bool>
 {
-    /// <summary>The category recorded when the author ended the run Failed on purpose (a terminal node), which has no step error category.</summary>
+    /// <summary>The category recorded when a run ended Failed on a step that carries no error category. A terminal node ending Failed is a business outcome and records Completed, not this.</summary>
     public const string BusinessLogicFailureCategory = "BusinessLogicFailure";
 
     private readonly IRunStatusRecorder _recorder;

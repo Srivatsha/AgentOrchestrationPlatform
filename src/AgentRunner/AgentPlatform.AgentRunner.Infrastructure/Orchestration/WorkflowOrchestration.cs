@@ -367,26 +367,24 @@ public sealed partial class WorkflowOrchestration : TaskOrchestration<WorkflowRu
         var rejectionReason = RunEndClassifier.ClassifyRejection(run.ApprovalRejected, lastResult.GetRoutingOutcome(), finalNodeIsTerminal);
 
         // FAILED (build-run-failure-status): only for a FailureStopsRun run, and never when the rejection rule above already
-        // made the run Cancelled (Cancelled beats Failed). Either the walk stopped on an unhandled step failure, or the author
-        // ended the run on a terminal configured to end Failed (no error category: it is a routing outcome, not a fault).
-        if (run.FailureStopsRun && rejectionReason is null)
+        // made the run Cancelled (Cancelled beats Failed). Only an unhandled step failure makes the run Failed. A terminal node the
+        // author configured to end Failed is a deliberate BUSINESS outcome, not a failed run (owner decision 2026-11-28): it falls
+        // through to the normal return below, so the run is Completed with Succeeded=false and the terminal's summary as the
+        // reason, which is the signal the queue consumer reads to fail the item as a business outcome.
+        if (run.FailureStopsRun && rejectionReason is null && end.StoppedOnFailure)
         {
-            var authorFailure = !end.StoppedOnFailure && finalNodeIsTerminal && lastResult.Status == NodeExecutionStatus.Failed;
-            if (end.StoppedOnFailure || authorFailure)
-            {
-                var failedNode = graph.GetNode(lastResult.NodeId);
-                var reason = FailureReasonText(lastResult.ErrorMessage ?? lastResult.OutputSummary);
-                return new WorkflowRunOutput(
-                    lastResult.NodeId,
-                    Succeeded: false,
-                    OutputSummary: reason,
-                    OutputPayloadJson: lastResult.OutputPayloadJson,
-                    InlineSteps: run.InlineSteps,
-                    FailedNodeId: failedNode.NodeId,
-                    FailedNodeName: failedNode.DisplayName,
-                    FailureReason: reason,
-                    FailureCategory: lastResult.ErrorCategory?.ToString());
-            }
+            var failedNode = graph.GetNode(lastResult.NodeId);
+            var reason = FailureReasonText(lastResult.ErrorMessage ?? lastResult.OutputSummary);
+            return new WorkflowRunOutput(
+                lastResult.NodeId,
+                Succeeded: false,
+                OutputSummary: reason,
+                OutputPayloadJson: lastResult.OutputPayloadJson,
+                InlineSteps: run.InlineSteps,
+                FailedNodeId: failedNode.NodeId,
+                FailedNodeName: failedNode.DisplayName,
+                FailureReason: reason,
+                FailureCategory: lastResult.ErrorCategory?.ToString());
         }
 
         // A failed node carries its explanation in ErrorMessage (OutputSummary is null for a Failed

@@ -198,6 +198,18 @@ describe('RunDetailPage timeline', () => {
     expect(await screen.findByTestId('run-failure-reason')).toHaveTextContent(/This run failed\. HTTP 503 from upstream/);
   });
 
+  it('shows a run that Completed on a Failed end step as a business exception, not as failed', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Completed', completedAt: new Date() }),
+      timeline: makeTimeline({ status: 'Completed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'Invoice total does not match the purchase order', completedAt: new Date().toISOString() }),
+    });
+    const line = await screen.findByTestId('run-business-exception');
+    expect(line).toHaveTextContent('Business exception');
+    expect(line).toHaveTextContent('Invoice total does not match the purchase order');
+    expect(screen.queryByTestId('run-failure-reason')).toBeNull();
+    expect(screen.queryByTestId('run-failed-step')).toBeNull();
+  });
+
   it('shows the output once the run is final', async () => {
     renderPage({
       detail: makeRun({ status: 'Completed', completedAt: new Date(), outputPayloadJson: '{"ok":true}' }),

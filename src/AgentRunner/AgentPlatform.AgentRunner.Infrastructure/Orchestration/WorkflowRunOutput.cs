@@ -22,12 +22,12 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// <param name="CancelReason">Why it was cancelled (see RunEndClassifier).</param>
 /// <param name="FailedNodeId">
 /// Set only for a run started with FailureStopsRun that ended Failed (build-run-failure-status): the step at which the walk
-/// stopped, or the terminal node an author configured to end Failed. Null for every other output, including every output
+/// stopped. A terminal node an author configured to end Failed never sets it: that is a business outcome and the run stays Completed with Succeeded=false (owner decision 2026-11-28). Null for every other output, including every output
 /// recorded before this field existed. A non-null value is what makes a normally returned output read as a Failed run.
 /// </param>
 /// <param name="FailedNodeName">The failed step's display name (its id when it has none). Set together with FailedNodeId.</param>
 /// <param name="FailureReason">The failed step's own message, first line only and capped; never a stack trace. Set together with FailedNodeId.</param>
-/// <param name="FailureCategory">The failed step's error category (Transient, ToolFailure, Validation and so on); null when the author ended the run Failed on purpose.</param>
+/// <param name="FailureCategory">The failed step's error category (Transient, ToolFailure, Validation and so on); null when the walk stopped on something with no category.</param>
 public sealed record WorkflowRunOutput(string FinalNodeId, bool Succeeded, string? OutputSummary, string? OutputPayloadJson, IReadOnlyList<InlineNodeStep>? InlineSteps = null, bool Cancelled = false, string? CancelReason = null, string? FailedNodeId = null, string? FailedNodeName = null, string? FailureReason = null, string? FailureCategory = null);
 
 /// <summary>One node execution that left no activity record in engine history.</summary>
