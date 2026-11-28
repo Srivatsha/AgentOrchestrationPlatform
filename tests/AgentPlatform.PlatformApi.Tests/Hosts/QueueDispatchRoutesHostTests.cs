@@ -18,15 +18,25 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using AgentPlatform.AgentRunner.Application.Models;
+using AgentPlatform.AgentRunner.Domain.Enums;
+using AgentPlatform.AgentRunner.Infrastructure.ExternalServices;
+using AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
 using AgentPlatform.Audit.Application;
 using AgentPlatform.Audit.Domain;
+using AgentPlatform.MultiTenancy.Application.Interfaces;
+using AgentPlatform.QueueConsumer.Application;
 using AgentPlatform.QueuesService.Domain.Dispatch;
+using AgentPlatform.WorkflowRegistry.Application.Interfaces;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
+using MultiTenancyTenantId = AgentPlatform.MultiTenancy.Domain.ValueObjects.TenantId;
+using WorkflowId = AgentPlatform.WorkflowRegistry.Domain.ValueObjects.WorkflowId;
 
 namespace AgentPlatform.PlatformApi.Tests.Hosts;
 
@@ -197,12 +207,18 @@ public sealed class QueueDispatchRoutesHostTests : IClassFixture<QueueDispatchRo
             }
         }
 
+        await Try("UPDATE registry.Triggers SET IsEnabled = 0 WHERE WorkflowId IN (SELECT WorkflowId FROM registry.WorkflowDefinitions WHERE Name LIKE @P);");
         await Try("DELETE FROM queues.QueueItemRuns WHERE ItemId IN (SELECT i.ItemId FROM queues.QueueItems i JOIN queues.WorkQueues q ON q.QueueId = i.QueueId WHERE q.Name LIKE @P);");
         await Try("DELETE FROM queues.QueueItems WHERE QueueId IN (SELECT QueueId FROM queues.WorkQueues WHERE Name LIKE @P);");
         await Try("DELETE FROM queues.WorkQueues WHERE Name LIKE @P;");
+        // Runs the consumer started (and the ones created here) go before the triggers and the versions they reference.
+        await Try("DELETE FROM execution.RunOutputs WHERE RunId IN (SELECT r.RunId FROM execution.RunHistory r JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId JOIN registry.WorkflowDefinitions d ON d.WorkflowId = v.WorkflowId WHERE d.Name LIKE @P);");
+        await Try("DELETE FROM execution.RunInputs WHERE RunId IN (SELECT r.RunId FROM execution.RunHistory r JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId JOIN registry.WorkflowDefinitions d ON d.WorkflowId = v.WorkflowId WHERE d.Name LIKE @P);");
+        await Try("DELETE FROM execution.RunHistory WHERE WorkflowVersionId IN (SELECT v.WorkflowVersionId FROM registry.WorkflowVersions v JOIN registry.WorkflowDefinitions d ON d.WorkflowId = v.WorkflowId WHERE d.Name LIKE @P);");
         if (_workflows.Count > 0)
         {
             await Try($"DELETE FROM registry.Triggers WHERE WorkflowId IN ({wf});");
+            await Try($"DELETE FROM registry.WorkflowPromotions WHERE WorkflowId IN ({wf});");
         }
 
         if (_runs.Count > 0)
@@ -761,5 +777,223 @@ public sealed class QueueDispatchRoutesHostTests : IClassFixture<QueueDispatchRo
             WHERE p.class_desc = 'SCHEMA' AND p.major_id = SCHEMA_ID('queues') AND p.state_desc = 'DENY'
               AND p.grantee_principal_id = DATABASE_PRINCIPAL_ID('runner_restrictions') AND p.permission_name IN ('INSERT', 'UPDATE', 'DELETE');");
         Assert.Equal(3, denied);
+    }
+    // ---------------------------------------------------------------- the Runner's real client and executors against the real routes
+
+    /// <summary>A handler that mints the same tenant-scoped service token the Runner's handler would, from the ambient ServiceCallScope.</summary>
+    private sealed class ScopedTokenHandler : DelegatingHandler
+    {
+        /// <inheritdoc />
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var tenant = ServiceCallScope.TenantId ?? throw new InvalidOperationException("no tenant scope");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", PlatformHostFactory.MintServiceToken(tenant));
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private NodeContext StepContext(string nodeType, string nodeId, int visit, Dictionary<string, string> properties, Guid? run = null) =>
+        new(run ?? _runActive, DevTenant, nodeId, nodeType, properties, NodeVisitCount: visit, PreviousOutputPayloadJson: null, ExternalEventPayloadJson: null);
+
+    /// <summary>The real HttpQueueDispatchClient and the Add executor over the real route: a first call adds, a replay of the same activity (same visit) is a duplicate with the same item id, the next visit adds a second item, and a refusal comes back as its stable code.</summary>
+    [Fact]
+    public async Task RealRunnerClient_AddsOnce_ReplaysAsDuplicate_AndMapsRefusals()
+    {
+        var client = new HttpQueueDispatchClient(_host.CreateDefaultClient(new ScopedTokenHandler()), NullLogger<HttpQueueDispatchClient>.Instance);
+        var executor = new AddToQueueNodeExecutor(client);
+        Dictionary<string, string> Props(Guid queue, string content = "{\"invoice\":\"INV-1\"}") => new() { ["QueueId"] = queue.ToString(), ["ContentResolved"] = content, ["Content"] = "{}", ["Reference"] = "REAL-1", ["BatchId"] = "real" };
+
+        var first = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 1, Props(_queueA)), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, first.Status);
+        var firstId = JsonDocument.Parse(first.OutputPayloadJson!).RootElement.GetProperty("itemId").GetGuid();
+        Assert.False(JsonDocument.Parse(first.OutputPayloadJson!).RootElement.GetProperty("duplicate").GetBoolean());
+
+        var replay = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 1, Props(_queueA)), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, replay.Status);
+        Assert.True(JsonDocument.Parse(replay.OutputPayloadJson!).RootElement.GetProperty("duplicate").GetBoolean());
+        Assert.Equal(firstId, JsonDocument.Parse(replay.OutputPayloadJson!).RootElement.GetProperty("itemId").GetGuid());
+        Assert.Equal(1, await ItemCountAsync(_queueA));
+
+        var second = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 2, Props(_queueA, "{\"invoice\":\"INV-2\"}")), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Failed, second.Status);
+        Assert.StartsWith(QueueDispatchCodes.ReferenceExists, second.ErrorMessage, StringComparison.Ordinal); // the same Reference on a different iteration is a clash, not a duplicate
+        var props2 = Props(_queueA, "{\"invoice\":\"INV-2\"}");
+        props2["Reference"] = "REAL-2";
+        var third = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 2, props2), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, third.Status);
+        Assert.Equal(2, await ItemCountAsync(_queueA));
+
+        var notNamed = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 3, Props(_queueA2)), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Failed, notNamed.Status);
+        Assert.Equal(NodeErrorCategory.Validation, notNamed.ErrorCategory);
+        Assert.StartsWith(QueueDispatchCodes.QueueNotFound, notNamed.ErrorMessage, StringComparison.Ordinal);
+        var ghost = await executor.ExecuteAsync(StepContext("queue.add_item", "ghost", 1, Props(_queueA)), CancellationToken.None);
+        Assert.StartsWith(QueueDispatchCodes.QueueNotFound, ghost.ErrorMessage, StringComparison.Ordinal);
+        var foreignRun = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 9, Props(_queueA), Guid.NewGuid()), CancellationToken.None);
+        Assert.StartsWith(QueueDispatchCodes.QueueNotFound, foreignRun.ErrorMessage, StringComparison.Ordinal);
+
+        // Fill the run to its (lowered) cap of 6 with distinct visits, then the next is QUEUE_RUN_LIMIT, never retried.
+        for (var visit = 10; visit < 14; visit++)
+        {
+            var props = Props(_queueA, $"{{\"n\":{visit}}}");
+            props["Reference"] = $"REAL-{visit}";
+            Assert.Equal(NodeExecutionStatus.Succeeded, (await executor.ExecuteAsync(StepContext("queue.add_item", "add1", visit, props), CancellationToken.None)).Status);
+        }
+
+        var limit = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 99, Props(_queueA, "{\"n\":99}")), CancellationToken.None);
+        Assert.Equal(NodeErrorCategory.Validation, limit.ErrorCategory);
+        Assert.StartsWith(QueueDispatchCodes.RunLimit, limit.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Runner that cannot reach the Platform API gets QUEUE_UNAVAILABLE as a Transient failure (the only one), with no URL, body or exception text in the message.</summary>
+    [Fact]
+    public async Task RealRunnerClient_AnUnreachableServer_IsTheTransientCode()
+    {
+        using var http = new HttpClient(new ScopedTokenHandler { InnerHandler = new HttpClientHandler() }) { BaseAddress = new Uri("http://127.0.0.1:1"), Timeout = TimeSpan.FromSeconds(5) };
+        var executor = new AddToQueueNodeExecutor(new HttpQueueDispatchClient(http, NullLogger<HttpQueueDispatchClient>.Instance));
+        var result = await executor.ExecuteAsync(StepContext("queue.add_item", "add1", 1, new Dictionary<string, string> { ["QueueId"] = _queueA.ToString(), ["Content"] = "{}" }), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Failed, result.Status);
+        Assert.Equal(NodeErrorCategory.Transient, result.ErrorCategory);
+        Assert.Equal($"{QueueDispatchCodes.Unavailable}: {QueueDispatchCodes.FixedText(QueueDispatchCodes.Unavailable)}", result.ErrorMessage);
+    }
+
+    /// <summary>The real Read executor over the real route: filters by batch, returns the envelope with untrusted true, and a read never changes an item.</summary>
+    [Fact]
+    public async Task RealRunnerClient_ReadsItems_AndNeverChangesThem()
+    {
+        var client = new HttpQueueDispatchClient(_host.CreateDefaultClient(new ScopedTokenHandler()), NullLogger<HttpQueueDispatchClient>.Instance);
+        var add = new AddToQueueNodeExecutor(client);
+        for (var visit = 1; visit <= 3; visit++)
+        {
+            var props = new Dictionary<string, string> { ["QueueId"] = _queueA.ToString(), ["Content"] = $"{{\"n\":{visit}}}", ["BatchId"] = visit < 3 ? "alpha" : "beta" };
+            Assert.Equal(NodeExecutionStatus.Succeeded, (await add.ExecuteAsync(StepContext("queue.add_item", "add1", visit, props), CancellationToken.None)).Status);
+        }
+
+        var before = await ScalarAsync<string>("SELECT (SELECT * FROM queues.QueueItems WHERE QueueId = @Q ORDER BY ItemId FOR JSON PATH);", ("@Q", _queueA));
+        var read = new ReadQueueItemsNodeExecutor(client);
+        var result = await read.ExecuteAsync(StepContext("queue.read_items", "read1", 1, new Dictionary<string, string> { ["QueueId"] = _queueA.ToString(), ["BatchId"] = "alpha", ["IncludeContent"] = "true" }), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Succeeded, result.Status);
+        var output = JsonDocument.Parse(result.OutputPayloadJson!).RootElement;
+        Assert.True(output.GetProperty("untrusted").GetBoolean());
+        Assert.Equal(2, output.GetProperty("count").GetInt32());
+        Assert.Equal(new[] { 1, 2 }, output.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("content").GetProperty("n").GetInt32()));
+        Assert.Equal(before, await ScalarAsync<string>("SELECT (SELECT * FROM queues.QueueItems WHERE QueueId = @Q ORDER BY ItemId FOR JSON PATH);", ("@Q", _queueA)));
+
+        var tooMany = await read.ExecuteAsync(StepContext("queue.read_items", "read1", 2, new Dictionary<string, string> { ["QueueId"] = _queueA.ToString(), ["MaxItems"] = "2" }), CancellationToken.None);
+        Assert.StartsWith(QueueDispatchCodes.ReadTooMany, tooMany.ErrorMessage, StringComparison.Ordinal);
+        var first = await read.ExecuteAsync(StepContext("queue.read_items", "read1", 3, new Dictionary<string, string> { ["QueueId"] = _queueA.ToString(), ["MaxItems"] = "2", ["IfMoreItems"] = "takeFirst" }), CancellationToken.None);
+        Assert.True(JsonDocument.Parse(first.OutputPayloadJson!).RootElement.GetProperty("truncated").GetBoolean());
+    }
+
+    // ---------------------------------------------------------------- the whole pattern over the real consumer
+
+    /// <summary>
+    /// Dispatcher, performer and summary over the real queue consumer: a dispatcher run adds three items through the route; the real consumer starts one run per item with the item
+    /// as input (source run, the dispatcher's run id and the batch id come from the claimed row's columns); the finished runs complete or fail their items; a successful run's
+    /// declared result lands on its item, a failed item stores none; a summary run reads everything back through the read route; and the item list API shows batch, run and result.
+    /// </summary>
+    [Fact]
+    public async Task Pattern_DispatcherPerformerSummary_OverTheRealConsumer()
+    {
+        // The performer: a promoted workflow of project A with a Queue trigger on queue A (limit 3).
+        var performerGraph = "{\"startNodeId\":\"start\",\"nodes\":[{\"nodeId\":\"start\",\"nodeType\":\"terminal\",\"displayName\":\"Start\",\"properties\":{}}],\"edges\":[]}";
+        var performerVersion = await NewVersionAsync(DevTenant, _projectA, performerGraph);
+        var performerWorkflow = _workflows[^1];
+        await ExecAsync("INSERT INTO registry.WorkflowPromotions (WorkflowId, Environment, PromotedVersionId) VALUES (@W, 'Dev', @V);", ("@W", performerWorkflow), ("@V", performerVersion));
+        await ExecAsync("UPDATE queues.WorkQueues SET MaxRetries = 0 WHERE QueueId = @Q;", ("@Q", _queueA)); // a failed run ends the item at once (no retry) so the test can see the Failed status
+        var runner = _host.Services.GetRequiredService<ITenantScopeRunner>();
+        await runner.RunAsync(new MultiTenancyTenantId(DevTenant), async () =>
+        {
+            using var scope = _host.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<ITriggerAdminService>().CreateQueueAsync(new WorkflowId(performerWorkflow), _queueA, 3);
+            return 0;
+        });
+
+        // The dispatcher (the active run of workflow A) adds three items, one per iteration.
+        var itemIds = new List<Guid>();
+        for (var i = 1; i <= 3; i++)
+        {
+            var created = await AddAsync(_runActive, _queueA, $"add1#{i}", new { invoice = $"A-{i}", amount = i * 10 }, reference: $"INV-A{i}", batch: "pattern-1");
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            itemIds.Add((await JsonOfAsync(created)).GetProperty("itemId").GetGuid());
+        }
+
+        using (var scope = _host.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<QueueConsumerCycle>().RunCycleAsync(CancellationToken.None);
+        }
+
+        // One run per item, with the item as input and the provenance from the row's columns.
+        var performerRuns = new Dictionary<Guid, Guid>();
+        foreach (var id in itemIds)
+        {
+            var runId = await ScalarAsync<Guid>("SELECT RunId FROM queues.QueueItemRuns WHERE ItemId = @I;", ("@I", id));
+            performerRuns[id] = runId;
+            var input = JsonDocument.Parse(await ScalarAsync<string>("SELECT InputPayloadJson FROM execution.RunInputs WHERE RunId = @R;", ("@R", runId))).RootElement;
+            var item = input.GetProperty("item");
+            Assert.Equal(id.ToString(), item.GetProperty("id").GetString());
+            Assert.Equal("run", item.GetProperty("source").GetString());
+            Assert.Equal(_runActive.ToString(), item.GetProperty("addedByRunId").GetString());
+            Assert.Equal("pattern-1", item.GetProperty("batchId").GetString());
+            Assert.StartsWith("A-", input.GetProperty("payload").GetProperty("invoice").GetString(), StringComparison.Ordinal);
+        }
+
+        static string Finish(string lastNodeOutput, bool succeeded = true) => JsonSerializer.Serialize(new { FinalNodeId = "end", Succeeded = succeeded, OutputSummary = "done", OutputPayloadJson = lastNodeOutput });
+        async Task FinishRunAsync(Guid runId, string status, string output) => await ExecAsync(@"
+            UPDATE execution.RunHistory SET Status = @S, StartedAt = COALESCE(StartedAt, SYSUTCDATETIME()), CompletedAt = COALESCE(CompletedAt, SYSUTCDATETIME()) WHERE RunId = @R AND Status NOT IN ('Completed', 'Failed', 'Cancelled');
+            IF NOT EXISTS (SELECT 1 FROM execution.RunOutputs WHERE RunId = @R) INSERT INTO execution.RunOutputs (RunId, OutputPayloadJson) VALUES (@R, @O);", ("@R", runId), ("@S", status), ("@O", output));
+        await FinishRunAsync(performerRuns[itemIds[0]], "Completed", Finish("{\"queueItemResult\":{\"entry\":\"E-1\",\"readBack\":\"120\"}}"));
+        await FinishRunAsync(performerRuns[itemIds[1]], "Completed", Finish("{\"result\":{\"vendor\":\"agent output, not declared\"}}"));
+        await FinishRunAsync(performerRuns[itemIds[2]], "Failed", Finish("{\"queueItemResult\":{\"entry\":\"never stored\"}}", succeeded: false));
+        using (var scope = _host.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<QueueConsumerCycle>().RunCycleAsync(CancellationToken.None);
+        }
+
+        var outputOf = async (Guid id) => await ScalarAsync<string?>("SELECT OutputData FROM queues.QueueItems WHERE ItemId = @I;", ("@I", id));
+        using (var declared = JsonDocument.Parse((await outputOf(itemIds[0]))!))
+        {
+            Assert.Equal("E-1", declared.RootElement.GetProperty("result").GetProperty("entry").GetString());
+        }
+
+        using (var notDeclared = JsonDocument.Parse((await outputOf(itemIds[1]))!))
+        {
+            Assert.False(notDeclared.RootElement.TryGetProperty("result", out _));
+        }
+
+        Assert.Equal((byte)4, await ScalarAsync<byte>("SELECT StatusId FROM queues.QueueItems WHERE ItemId = @I;", ("@I", itemIds[2])));
+        Assert.Null(await outputOf(itemIds[2]));
+
+        // The summary: a Read queue items step of an active run reads the batch back with statuses, the failure text and the declared result.
+        var summary = await JsonOfAsync(await ReadAsync(_runActive, _queueA, "read1", new { batchId = "pattern-1" }));
+        var items = summary.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(3, items.Count);
+        Assert.Equal(new[] { "Successful", "Successful", "Failed" }, items.Select(i => i.GetProperty("status").GetString()));
+        Assert.Equal("E-1", items[0].GetProperty("result").GetProperty("entry").GetString());
+        Assert.False(items[1].TryGetProperty("result", out _));
+        Assert.Contains("The run failed", items[2].GetProperty("error").GetString(), StringComparison.Ordinal);
+
+        // The item list API (a signed-in Admin) shows batch, run and result, and filters by batch.
+        var config = _host.Services.GetRequiredService<IConfiguration>();
+        var key = new SymmetricSecurityKey(Convert.FromBase64String(config["Jwt:SigningKeyBase64"]!));
+        var userToken = new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            issuer: config["Jwt:Issuer"] ?? "https://webapi-gateway.local.agentplatform",
+            audience: config["Jwt:Audience"] ?? "agentplatform-console",
+            claims: new[] { new Claim("sub", Alice.ToString()), new Claim("tenant_id", DevTenant.ToString()) },
+            expires: DateTime.UtcNow.AddMinutes(10),
+            signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256)));
+        var api = _host.CreateClient();
+        api.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", userToken);
+        var list = await api.GetAsync($"/api/v1/queues/{_queueA}/items?batchId=pattern-1");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var page = await JsonOfAsync(list);
+        Assert.Equal(3, page.GetProperty("totalCount").GetInt32());
+        var byRef = page.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("reference").GetString()!);
+        Assert.Equal("pattern-1", byRef["INV-A1"].GetProperty("batchId").GetString());
+        Assert.Equal(_runActive, byRef["INV-A1"].GetProperty("addedByRunId").GetGuid());
+        Assert.Equal("E-1", byRef["INV-A1"].GetProperty("result").GetProperty("entry").GetString());
+        Assert.True(byRef["INV-A3"].GetProperty("result").ValueKind == JsonValueKind.Null || !byRef["INV-A3"].TryGetProperty("result", out _));
+        Assert.Equal(0, (await JsonOfAsync(await api.GetAsync($"/api/v1/queues/{_queueA}/items?batchId=other"))).GetProperty("totalCount").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, (await api.GetAsync($"/api/v1/queues/{_queueA}/items?batchId=bad%07id")).StatusCode);
     }
 }
