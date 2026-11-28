@@ -1,10 +1,10 @@
 // File: QueueDispatchAudit.cs
 // The Platform API's use of the shared platform audit for queue dispatch (build-queue-dispatch; threat note queue-dispatch.md QD-C17 and QD-A09). Event types (registered here, in the host):
-//   queues.item.added-by-run   category queues; typed TenantId, ProjectId, WorkflowId, RunId; attributes queueId, itemId, nodeId, duplicate. Granted. A NEW item's record is REQUIRED: the
+//   queues.item.added-by-run   category queues; typed TenantId, ProjectId, WorkflowId, RunId; attributes queueId, itemId, duplicate; typed NodeId. Granted. A NEW item's record is REQUIRED: the
 //                              store calls this adapter before it commits the insert, and a failed write rolls the insert back (the route answers 503 and nothing was added). A replay
 //                              (duplicate true) is best effort.
 //   queues.item.add-denied     the same shape, Outcome Denied, with a fixed reason code. Best effort.
-//   queues.items.read-by-run   category queues; attributes queueId, nodeId, count, truncated, includeContent, statusFilter, hasBatchFilter, hasDateFilter. Granted is REQUIRED and written
+//   queues.items.read-by-run   category queues; attributes queueId, count, truncated, includeContent, statusFilter, hasBatchFilter, hasDateFilter. Granted is REQUIRED and written
 //                              before the response; Denied carries the reason code and is best effort.
 // The caller context is the ambient one of the HTTP request (the Agent Runner's service principal, its client id and the token's tenant).
 // Never recorded: item content, a reference, a batch id, a result, a date value, the node key's iteration part or any bound value.
@@ -15,6 +15,27 @@ using AgentPlatform.QueuesService.Application.Dispatch;
 using AgentPlatform.QueuesService.Application.Interfaces;
 
 namespace AgentPlatform.PlatformApi;
+
+/// <summary>
+/// Confirms a run's project exists in the acting tenant, over the tenant-filtered project reader ONLY (build-queue-dispatch). The caller of a dispatch route is the Runner's service
+/// principal acting for a run, so the question is not "may this person reach the project" and IProjectAccessPolicy is deliberately not used on this path.
+/// </summary>
+public sealed class RunProjectValidator : IRunProjectValidator
+{
+    private readonly AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader _reader;
+
+    /// <summary>Creates the validator.</summary>
+    /// <param name="reader">The tenant-filtered project reader (the ambient tenant is the token's).</param>
+    public RunProjectValidator(AgentPlatform.ProjectsService.Application.Interfaces.IProjectReader reader) => _reader = reader;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Steps:
+    /// 1. Look the project up through the tenant-filtered reader; a missing project and another tenant's project both come back null.
+    /// 2. Report whether one came back.
+    /// </remarks>
+    public async Task<bool> ProjectExistsAsync(Guid projectId) => await _reader.FindAsync(projectId).ConfigureAwait(false) is not null;
+}
 
 /// <summary>The audit event types of queue dispatch.</summary>
 public sealed class QueueDispatchAuditEventTypes : IAuditEventTypeProvider
@@ -36,19 +57,16 @@ public sealed class QueueDispatchAuditEventTypes : IAuditEventTypeProvider
             QueueConsumerAuditEventTypes.QueuesCategory,
             AuditAttributeSpec.Identifier("queueId", loggable: true),
             AuditAttributeSpec.Identifier("itemId", loggable: true),
-            AuditAttributeSpec.Text("nodeId", 100, loggable: true),
             AuditAttributeSpec.Flag("duplicate", loggable: true)),
         AuditEventTypeDefinition.Of(
             ItemAddDenied,
             QueueConsumerAuditEventTypes.QueuesCategory,
             AuditAttributeSpec.Identifier("queueId", loggable: true),
-            AuditAttributeSpec.Identifier("itemId", loggable: true),
-            AuditAttributeSpec.Text("nodeId", 100, loggable: true)),
+            AuditAttributeSpec.Identifier("itemId", loggable: true)),
         AuditEventTypeDefinition.Of(
             ItemsReadByRun,
             QueueConsumerAuditEventTypes.QueuesCategory,
             AuditAttributeSpec.Identifier("queueId", loggable: true),
-            AuditAttributeSpec.Text("nodeId", 100, loggable: true),
             AuditAttributeSpec.Integer("count", loggable: true),
             AuditAttributeSpec.Flag("truncated", loggable: true),
             AuditAttributeSpec.Flag("includeContent", loggable: true),
@@ -105,11 +123,6 @@ public sealed class QueueDispatchAuditAdapter : IQueueDispatchAudit
             attributes["itemId"] = itemId;
         }
 
-        if (!string.IsNullOrEmpty(record.NodeId))
-        {
-            attributes["nodeId"] = record.NodeId;
-        }
-
         if (record.Kind == DispatchAuditKind.AddGranted || record.Kind == DispatchAuditKind.AddDuplicate)
         {
             attributes["duplicate"] = record.Kind == DispatchAuditKind.AddDuplicate;
@@ -135,6 +148,7 @@ public sealed class QueueDispatchAuditAdapter : IQueueDispatchAudit
             ProjectId = record.ProjectId,
             WorkflowId = record.WorkflowId,
             RunId = record.RunId,
+            NodeId = record.NodeId,
             Caller = _context.Current,
             Attributes = attributes,
         };

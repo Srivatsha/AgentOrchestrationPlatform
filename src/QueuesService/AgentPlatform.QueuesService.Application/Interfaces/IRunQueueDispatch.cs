@@ -56,6 +56,19 @@ public interface IRunQueueDispatchStore
     Task<IReadOnlyList<StoredQueueItemRow>> ReadAsync(StoreReadQuery query, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Confirms that a run's project exists in the acting tenant. Deliberately NOT <see cref="IProjectValidator"/>: that port also asks whether the CALLER is a member of the project,
+/// which is a question about a person, and a queue dispatch call has no person (the caller is the Runner's service principal acting for a run, and the project comes from the run
+/// itself). The host implements this over the tenant-filtered IProjectReader only; IProjectAccessPolicy is not used on this path.
+/// </summary>
+public interface IRunProjectValidator
+{
+    /// <summary>Reports whether the project exists in the ambient (token) tenant; a foreign project is indistinguishable from a missing one.</summary>
+    /// <param name="projectId">The project of the run's workflow.</param>
+    /// <returns>True when the project exists for the tenant.</returns>
+    Task<bool> ProjectExistsAsync(Guid projectId);
+}
+
 /// <summary>Writes the dispatch audit records.</summary>
 public interface IQueueDispatchAudit
 {

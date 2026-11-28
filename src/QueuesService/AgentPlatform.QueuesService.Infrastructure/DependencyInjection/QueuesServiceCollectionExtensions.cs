@@ -79,7 +79,7 @@ public static class QueuesServiceCollectionExtensions
 
     /// <summary>
     /// Registers queue dispatch (build-queue-dispatch): the scope reader, the store and the service behind the two internal routes. The audit port
-    /// (<see cref="IQueueDispatchAudit"/>) and <see cref="IProjectValidator"/> are the host's. Called by the Platform API's composition root only.
+    /// (<see cref="IQueueDispatchAudit"/>) and <see cref="IRunProjectValidator"/> are the host's. Called by the Platform API's composition root only.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">Resolves the platform connection string lazily (after the vault overlay).</param>

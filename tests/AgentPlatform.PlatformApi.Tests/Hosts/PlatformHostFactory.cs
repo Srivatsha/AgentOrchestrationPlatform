@@ -93,19 +93,21 @@ public sealed class PlatformHostFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>Mints a valid service token (signed with the generated private key; the host only knows the public half).</summary>
+    /// <param name="tenantId">The acting tenant; a random one when omitted.</param>
+    /// <param name="clientId">The service account client id (build-queue-dispatch tests also use queue-consumer and email-intake).</param>
     /// <returns>The compact JWT.</returns>
     /// <remarks>
     /// Steps:
     /// 1. Build the claims the service scheme requires (sub, client_id, a tenant id and token_use=service).
     /// 2. Sign with RS256 using the generated key, with the host's default issuer and audience, valid for two minutes.
     /// </remarks>
-    public static string MintServiceToken()
+    public static string MintServiceToken(Guid? tenantId = null, string clientId = "agent-runner")
     {
         var claims = new[]
         {
-            new System.Security.Claims.Claim("sub", "agent-runner"),
-            new System.Security.Claims.Claim("client_id", "agent-runner"),
-            new System.Security.Claims.Claim("tenant_id", Guid.NewGuid().ToString()),
+            new System.Security.Claims.Claim("sub", clientId),
+            new System.Security.Claims.Claim("client_id", clientId),
+            new System.Security.Claims.Claim("tenant_id", (tenantId ?? Guid.NewGuid()).ToString()),
             new System.Security.Claims.Claim("token_use", "service"),
         };
         var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(

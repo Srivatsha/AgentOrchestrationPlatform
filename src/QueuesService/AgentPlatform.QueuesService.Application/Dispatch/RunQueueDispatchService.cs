@@ -1,7 +1,7 @@
 // File: RunQueueDispatchService.cs
 // The service behind the two internal queue-dispatch routes (build-queue-dispatch; threat note queue-dispatch.md QD-C03, C04, C09, C16, C17). It owns the ORDER of the checks:
 //   1. Scope (ONE helper for both routes, brief D1): the tenant is the validated token's; the run must exist for that tenant, be ACTIVE (status read fresh, QD-A08), have a project
-//      (validated with the host's IProjectValidator, which wraps IProjectReader), and the queue must exist in the tenant with ProjectId equal to the run's. Membership is NOT the
+//      (validated with the host's IRunProjectValidator, which wraps IProjectReader), and the queue must exist in the tenant with ProjectId equal to the run's. Membership is NOT the
 //      question on this path (the caller is a service acting for a run, not a person), so IProjectAccessPolicy is deliberately not used.
 //   2. The run's own PINNED graph must hold a step of the right type (queue.add_item / queue.read_items) whose pinned QueueId equals the request's (QD-A01 / QD-C04): the
 //      "QueueId is not bindable" rule becomes a server-side fact, and a compromised Runner can only reach queues a promoted workflow of an active run already names.
@@ -29,7 +29,7 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
 
     private readonly IRunQueueScopeReader _scope;
     private readonly IRunQueueDispatchStore _store;
-    private readonly IProjectValidator _projects;
+    private readonly IRunProjectValidator _projects;
     private readonly IQueueDispatchAudit _audit;
     private readonly QueueDispatchOptions _options;
     private readonly TimeProvider _time;
@@ -37,11 +37,11 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
     /// <summary>Creates the service.</summary>
     /// <param name="scope">Loads the run and queue facts.</param>
     /// <param name="store">Inserts and reads under the caps.</param>
-    /// <param name="projects">Validates a project id against the tenant (the IProjectReader seam).</param>
+    /// <param name="projects">Confirms the run's project exists in the token's tenant (over IProjectReader; no membership question).</param>
     /// <param name="audit">Writes the audit records.</param>
     /// <param name="options">The caps.</param>
     /// <param name="time">The clock.</param>
-    public RunQueueDispatchService(IRunQueueScopeReader scope, IRunQueueDispatchStore store, IProjectValidator projects, IQueueDispatchAudit audit, QueueDispatchOptions options, TimeProvider time)
+    public RunQueueDispatchService(IRunQueueScopeReader scope, IRunQueueDispatchStore store, IRunProjectValidator projects, IQueueDispatchAudit audit, QueueDispatchOptions options, TimeProvider time)
     {
         _scope = scope;
         _store = store;
