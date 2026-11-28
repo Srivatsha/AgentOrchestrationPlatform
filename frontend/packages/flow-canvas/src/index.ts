@@ -7,6 +7,19 @@ export { FlowCanvas } from './FlowCanvas';
 export type { FlowCanvasNode, FlowCanvasProps, FlowGesture } from './FlowCanvas';
 export { FlowEdge } from './FlowEdge';
 export type { FlowEdgeData, FlowEdgeProps, FlowEdgeStyle } from './FlowEdge';
+export { FlowFrame } from './FlowFrame';
+export type { FlowFrameProps } from './FlowFrame';
+export {
+  FRAME_COLLAPSED_TAG_HEIGHT,
+  FRAME_EMPTY_GAP,
+  FRAME_HEADER_HEIGHT,
+  FRAME_HEADER_HEIGHT_WITH_PROGRESS,
+  FRAME_PADDING,
+  collapseFrames,
+  computeFrameBounds,
+  frameHeaderHeight,
+} from './frames';
+export type { CollapsedView, FlowFrameData, FlowFrameHeader, FlowFrameProgress, FlowFrameVariant } from './frames';
 export { FlowNodeFrame } from './FlowNodeFrame';
 export type { FlowNodeFrameProps, FlowNodeRenderContext } from './FlowNodeFrame';
 export { FlowMinimap } from './FlowMinimap';

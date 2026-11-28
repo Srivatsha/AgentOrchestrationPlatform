@@ -11,6 +11,11 @@
 // a node (the whole selection moves together), drag empty canvas for a marquee, drag from a node's port
 // to connect, drag the end handle of a selected edge to reconnect. Escape cancels a connect gesture.
 //
+// Frames (build-studio-loop-frame): the host may pass generic frames (frames.ts, FlowFrame.tsx): tinted areas drawn behind a set of
+// nodes, with a header, a collapse toggle and an optional progress line. A collapsed frame hides its members and re-attaches crossing
+// lines to its owner node. The canvas knows nothing about what a frame means; frame areas take no pointer events, so nodes, ports and
+// lines inside one behave exactly as before. `moveWith` lets the host drag extra nodes with one, `onDragEnd` reports where a drag ended.
+//
 // Zoom is owned by the host (it sizes the SVG here); wheel and pinch zoom live in `useWheelZoom`,
 // attached to the host's scrolling viewport. Dots (`showDots`) are drawn in canvas units behind the
 // content. Read-only mode (a run being watched) drops every editing gesture; selection still works.
@@ -18,6 +23,8 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DotGrid } from './dots';
 import { FlowEdge, type FlowEdgeData, type FlowEdgeStyle } from './FlowEdge';
+import { FlowFrame } from './FlowFrame';
+import { collapseFrames, computeFrameBounds, type FlowFrameData } from './frames';
 import { FlowNodeFrame, type FlowNodeRenderContext } from './FlowNodeFrame';
 import { computeContentSize, nodesInRect, rectFromPoints, translatePositions } from './geometry';
 import { ARROW_LENGTH, arrowheadFor, findHops, routeEdge } from './routing';
@@ -50,6 +57,16 @@ export type FlowGesture =
 export interface FlowCanvasProps {
   readonly nodes: readonly FlowCanvasNode[];
   readonly edges: readonly FlowEdgeData[];
+  /** Frames drawn behind the nodes (see frames.ts). A collapsed frame hides its members and re-attaches the lines that cross its border to its owner node. */
+  readonly frames?: readonly FlowFrameData[];
+  /** A frame header was clicked: select the frame's owner node. */
+  readonly onSelectFrameOwner?: (ownerNodeId: string, additive: boolean) => void;
+  /** A frame's collapse toggle was used. Absent hides the toggle. */
+  readonly onToggleFrame?: (frameId: string) => void;
+  /** A drag of one or more nodes ended (they moved). Lets the host react to where they were released, for example into or out of a frame. */
+  readonly onDragEnd?: (movedNodeIds: readonly string[]) => void;
+  /** Extra nodes that must travel with a dragged node (a frame's members move with its owner). */
+  readonly moveWith?: (nodeId: string) => readonly string[];
   readonly direction: LayoutDirection;
   /** The current zoom factor (1 = 100%). */
   readonly zoom: number;
@@ -121,8 +138,13 @@ interface MarqueeState {
  * 5. Size the viewBox to the content times `zoom` (at least the visible area when dots are on); the host's scrolling wrapper scrolls natively.
  */
 export function FlowCanvas({
-  nodes,
-  edges,
+  nodes: allNodes,
+  edges: allEdges,
+  frames: allFrames,
+  onSelectFrameOwner,
+  onToggleFrame,
+  moveWith,
+  onDragEnd,
   direction,
   zoom,
   selectedNodeIds,
@@ -150,6 +172,11 @@ export function FlowCanvas({
   edgeClassName,
 }: FlowCanvasProps) {
   const svgRef = useRef<SVGSVGElement>(null);
+  // Collapsed frames hide their members and re-attach crossing lines to the owner box (frames.ts).
+  const view = useMemo(() => collapseFrames(allNodes, allEdges, allFrames ?? []), [allNodes, allEdges, allFrames]);
+  const nodes = view.nodes;
+  const edges = view.edges;
+  const frameBounds = useMemo(() => computeFrameBounds(view.frames, new Map(allNodes.map((n) => [n.id, n.position])), direction), [view.frames, allNodes, direction]);
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   // Line jumps: route every edge once, then give each horizontal segment a small hop where another line's vertical segment crosses it.
   const hopsByEdge = (() => {
@@ -207,7 +234,8 @@ export function FlowCanvas({
 
   /** Remembers where a node drag began, so a multi-selection moves together. */
   const handleDragStart = (nodeId: string) => {
-    const movingIds = selectedNodeIds.has(nodeId) ? Array.from(selectedNodeIds) : [nodeId];
+    const base = selectedNodeIds.has(nodeId) ? Array.from(selectedNodeIds) : [nodeId];
+    const movingIds = Array.from(new Set(base.flatMap((id) => [id, ...(moveWith?.(id) ?? [])])));
     if (!selectedNodeIds.has(nodeId)) onSetNodeSelection([nodeId], false);
     const starts = new Map<string, NodePosition>();
     for (const id of movingIds) {
@@ -230,7 +258,9 @@ export function FlowCanvas({
 
   /** Forgets the drag. */
   const handleDragEnd = () => {
+    const moved = dragStartsRef.current ? Array.from(dragStartsRef.current.keys()) : [];
     dragStartsRef.current = null;
+    if (moved.length > 0) onDragEnd?.(moved);
   };
 
   /** Whether dropping the active gesture on `nodeId` is legal (never a node the gesture started from). */
@@ -370,7 +400,11 @@ export function FlowCanvas({
 
   const marqueeRect: Rect | null = marquee?.moved ? rectFromPoints(marquee.start, marquee.current) : null;
   const rubberBand = rubberBandShape();
-  const content = computeContentSize(positions);
+  const content = { ...computeContentSize(positions) };
+  for (const b of frameBounds.values()) {
+    content.width = Math.max(content.width, b.x + b.width + 40);
+    content.height = Math.max(content.height, b.y + b.height + 40);
+  }
   const contentWidth = viewport && zoom > 0 ? Math.max(content.width, viewport.width / zoom) : content.width;
   const contentHeight = viewport && zoom > 0 ? Math.max(content.height, viewport.height / zoom) : content.height;
 
@@ -404,6 +438,14 @@ export function FlowCanvas({
         onPointerCancel={readOnly ? undefined : () => setMarquee(null)}
         onClick={readOnly ? onClearSelection : undefined}
       />
+
+      {/* Frames sit above the empty-canvas target and below every edge and node; their area takes no pointer events. Outer frames first so inner ones draw over them. */}
+      {[...view.frames]
+        .sort((a, b) => b.memberNodeIds.length - a.memberNodeIds.length)
+        .map((frame) => {
+          const bounds = frameBounds.get(frame.id);
+          return bounds ? <FlowFrame key={frame.id} frame={frame} bounds={bounds} onSelectOwner={onSelectFrameOwner} onToggleCollapsed={onToggleFrame} /> : null;
+        })}
 
       {edges.map((edge) => {
         const hops = hopsByEdge.get(edge.id);
