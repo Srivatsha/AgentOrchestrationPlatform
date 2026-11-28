@@ -39,6 +39,29 @@ public static class GatewayApiServiceCollectionExtensions
         services.AddScoped<IValidator<StartRunHttpRequest>, StartRunHttpRequestValidator>();
         services.AddScoped<IValidator<ResolveApprovalHttpRequest>, ResolveApprovalHttpRequestValidator>();
         services.AddScoped<IdempotencyKeyActionFilter>();
+        AddTablePreview(services);
         return services;
+    }
+
+    /// <summary>Registers the Studio table preview (build-tabular-file-reading T3b): the lower-only limits ("TablePreview" section), the shared pure reader, the limiter and the service.</summary>
+    /// <param name="services">The service collection.</param>
+    /// <remarks>
+    /// Steps:
+    /// 1. Bind TablePreviewOptions from the "TablePreview" section; every value can only LOWER a platform maximum.
+    /// 2. Register ITabularFileReader (the ONLY tabular registration: no artifact port, so the read-only artifact store of this host stays read-only, control C49).
+    /// 3. Register the limiter and the service as singletons (the service holds the one-at-a-time gate).
+    /// </remarks>
+    private static void AddTablePreview(IServiceCollection services)
+    {
+        services.AddOptions<AgentPlatform.WebApiGateway.Application.TablePreview.TablePreviewOptions>().BindConfiguration(AgentPlatform.WebApiGateway.Application.TablePreview.TablePreviewOptions.SectionName);
+        services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AgentPlatform.WebApiGateway.Application.TablePreview.TablePreviewOptions>>().Value);
+        services.AddSingleton<AgentPlatform.TabularFiles.Application.ITabularFileReader>(sp =>
+            new AgentPlatform.TabularFiles.Application.TabularFileReader(sp.GetRequiredService<AgentPlatform.WebApiGateway.Application.TablePreview.TablePreviewOptions>().MaxOutputBytes));
+        services.AddSingleton(sp =>
+        {
+            var options = sp.GetRequiredService<AgentPlatform.WebApiGateway.Application.TablePreview.TablePreviewOptions>();
+            return new AgentPlatform.WebApiGateway.Application.TablePreview.TablePreviewRateLimiter(options.PerUserPerMinute, options.PerTenantPerMinute);
+        });
+        services.AddSingleton<AgentPlatform.WebApiGateway.Application.TablePreview.ITablePreviewService, AgentPlatform.WebApiGateway.Application.TablePreview.TablePreviewService>();
     }
 }

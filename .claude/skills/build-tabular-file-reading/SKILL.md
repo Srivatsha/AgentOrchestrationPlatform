@@ -85,7 +85,7 @@ description: Queue step 12 (owner, 2026-11-26). A CSV or Excel (.xlsx) file held
   - `SHEET_NOT_FOUND` "There is no sheet named 'Invoice'. Sheets in this file: Invoices, Notes." (names cut at 31 characters each, at most 20 listed); `SHEET_EMPTY` "Sheet 'Invoices' has no rows."
   - `HEADER_EMPTY`, `HEADER_ROW_MISSING`, `TABLE_TOO_MANY_COLUMNS` (D2); `COLUMN_UNKNOWN` "ColumnTypes names 'Amout', which is not a column. Columns: Invoice_Number, Amount, ..." (same for `Columns`).
   - `TABLE_TOO_MANY_ROWS` "The table has more than 500 data rows; this step reads at most 500. Set If more rows to 'Take the first rows', or split the file." (with `MaxRows`).
-  - `TABLE_TOO_LARGE` "The rows are 1.3 MB as data; this step passes at most 1 MB to the next step. Keep fewer columns (Columns) or rows (Max rows)."
+  - `TABLE_TOO_LARGE` "The rows are 1.3 MB as data; this step passes at most 256 KB to the next step. Keep fewer columns (Columns) or rows (Max rows)."
   - `TABLE_READ_TIMEOUT` "Reading the file took longer than 30 seconds." (ToolFailure, not retried); `FILE_UNAVAILABLE` "The file cannot be read right now." (Transient).
 - Row problems (fail the step, or skipped with `OnBadRow = skip`): `ROW_COLUMN_COUNT` "Row 12 has 9 columns; the header has 8." (CSV only; fewer columns are padded with nulls and are **not** an error; more columns is the error); `CELL_TOO_LONG` "Row 12, column 3 is longer than 32,767 characters."; `CELL_TYPE_MISMATCH`; `CELL_ERROR_VALUE` "Cell D12 holds a spreadsheet error (#DIV/0!)."; `CELL_FORMULA_NO_VALUE`; `CELL_DATE_INVALID`. In xlsx the message names the cell (`D12`); in CSV the row and column number.
 - Messages never contain cell values beyond the 40-character quoted excerpt in `CELL_TYPE_MISMATCH` (control characters replaced, cut at 40), never a file name, path, artifact key or library exception text.
@@ -185,7 +185,9 @@ Verdict: **Approved with amendments.** Threat note: `docs/architecture/threat-mo
 ## Open questions for the owner (the main session relays them)
 1. **Upload:** today a table can come from an email attachment or a file the run itself got (browser download). A real "upload a file and start a run with it" is not built and is proposed as its own small chunk. Agree?
 2. **Preview (D9):** a sample-file preview in Studio, parsed by the Platform API with the same code and caps and stored nowhere. Yes, or no live preview (read the step's output on the run page)?
-3. **Row cap 500** (the For Each ceiling) and **1 MB** of row data per step: acceptable for the first version?
+3. **Row cap 500** (the For Each ceiling) and **256 KB** of row data per step: acceptable for the first version?
+
+**Owner answers, 2026-11-27** (mockup https://claude.ai/artifact/USwAEeL2SPefK8455aBCKk approved, screens A-D, with the 256 KB cap and Skip empty rows as a checkbox): (1) Upload route: good to have, a separate later chunk, not in this chunk. (2) Studio preview: yes; build T3b with every SE-T20 condition. (3) Caps agreed: 500 rows and 256 KB.
 
 ## Isolation
 - Worktree `C:\wt\tab`, branch `feat/tabular-file-reading` from master `77404a88`. Test database `AgentPlatformOwnerTest` only (`AGENTPLATFORM_TEST_DATABASE=AgentPlatformOwnerTest`); never create, recreate or drop a database; never touch `AgentPlatformDev`, `DemoLabErp` or `demolab_reader`. No migration is expected (audit event types are code-registered); if one becomes necessary it starts at `0075` and the migration tool always gets `--connection-string` for OwnerTest. Side ports only (8800, 8844, 5190). `MSBUILDDISABLENODEREUSE=1`, sequential builds, `dotnet build-server shutdown` at the end, never build in the main repo folder. Follow `CLAUDE.md` and `.claude/agent-working-rules.md`. Specialists in the foreground, one at a time. No edits to `.claude/build-status.md`, `.claude/agent-roster.json`, `.claude/build-queue.json` or `.claude/test-guide.json`. Commits carry no co-author trailer and no mention of an AI, model, assistant or tool. Never push or merge.
@@ -222,4 +224,4 @@ Verdict: **Approved with amendments.** Threat note: `docs/architecture/threat-mo
 - "Row 12, column Amount: 'abc' is not a number."
 - "Cell D12 is a formula with no saved value. Open the file in Excel and save it again."
 - "The table has more than 500 data rows; this step reads at most 500. Set If more rows to 'Take the first rows', or split the file."
-- "The rows are 1.3 MB as data; this step passes at most 1 MB to the next step. Keep fewer columns or rows."
+- "The rows are 1.3 MB as data; this step passes at most 256 KB to the next step. Keep fewer columns or rows."

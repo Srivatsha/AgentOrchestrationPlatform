@@ -512,6 +512,7 @@ public sealed class ArtifactRoutesHttpTests : IClassFixture<AuthAndHealthIntegra
             ["POST api/v1/connection-links/revisions/{}/withdraw"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
             ["POST api/v1/connection-links/revisions/{}/login-checks"] = "LinkLoginCheckHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNoJobIsCreated",
             ["DELETE api/v1/connection-links/{}"] = "ProjectConnectionLinksHttpTests.WhenTheRequiredAuditWriteFails_Is503_AndNothingChanges",
+            ["POST api/v1/projects/{}/table-preview"] = "TablePreviewHttpTests.GrantedAuditFailure_Is503_AndNoRowsLeave",
         };
 
         Assert.True(required.Count >= 6, "Expected the Required endpoints, found " + required.Count);
