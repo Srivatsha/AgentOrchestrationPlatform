@@ -78,6 +78,8 @@ export interface NodeShapeProps {
   readonly runOverlay?: RunNodeOverlay;
   /** A parallel join's "waits for all N" (and, in run view, "k of N finished") text; absent on every other node. */
   readonly joinCaption?: JoinCaption;
+  /** A short line under the node: a body step's "5 of 8 done" in a run, or "3 steps inside" on a collapsed For Each. */
+  readonly caption?: string;
 }
 
 /**
@@ -137,7 +139,7 @@ function pickNodeColors(category: string, isTerminal: boolean, properties: Reado
  * 4. Unless read-only, draw the "+" add-next affordance one step beyond the connection port; it shows
  *    while the node is hovered or focused.
  */
-export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption }: NodeShapeProps) {
+export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIssue, direction, isConnectTarget, port, hovered, focused, onRequestAddNext, readOnly = false, runOverlay, joinCaption, caption }: NodeShapeProps) {
   const category = definition?.category ?? 'action';
   const isDecision = category === 'decision';
   const isGateway = isParallelGateway(node.nodeType);
@@ -288,6 +290,11 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
         >
           <title>{rule.full}</title>
           {rule.text}
+        </text>
+      )}
+      {caption && (
+        <text x={NODE_WIDTH / 2} y={NODE_HEIGHT + 14} textAnchor="middle" pointerEvents="none" className="fill-ink-soft text-xs font-sans font-semibold" data-testid={`node-caption-${node.nodeId}`}>
+          {caption}
         </text>
       )}
       {isGateway && joinCaption && (

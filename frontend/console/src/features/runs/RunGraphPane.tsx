@@ -12,7 +12,9 @@
  * polling with no timer of its own, and stops when that polling stops at a final state.
   * Updated 2026-11-25 (build-canvas-connectors): Ctrl/Cmd+wheel and trackpad pinch zoom toward the pointer (the package's
  * useWheelZoom), within this pane's own zoom bounds; a plain wheel still scrolls.
-  * Updated 2026-11-12 (owner request): the minimap and zoom controls sit in the bottom-right corner, and the canvas
+  * Updated 2026-11-28 (build-studio-loop-frame): a For Each is drawn as its frame, with "Row n of m, x done, y failed", a thin progress
+ * bar and a "k of m done" pill on each body step (`loopProgress`, derived from the timeline already polled). Collapse works here too.
+ * Updated 2026-11-12 (owner request): the minimap and zoom controls sit in the bottom-right corner, and the canvas
  * suppresses text selection so clicking or dragging never highlights node labels.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -21,6 +23,7 @@ import { CanvasMinimap } from '@/features/studio/components/Canvas/CanvasMinimap
 import { computeContentSize, NODE_HEIGHT, NODE_WIDTH, useWheelZoom } from '@flow-canvas';
 import { buildNodeTypeRegistry } from '@/features/studio/domain/nodeTypes/registry';
 import type { RunOverlay } from '@/features/studio/domain/runs/runOverlay';
+import type { LoopProgress } from '@/features/studio/domain/runs/loopProgress';
 import type { RunGraphState } from './hooks/useRunGraph';
 import { Button, EmptyState } from '@/shared/ui';
 import { RunGraphLegend } from './RunGraphLegend';
@@ -42,6 +45,8 @@ export interface RunGraphPaneProps {
   versionNumber: number | null;
   /** How every node and edge is drawn for the run, from `deriveRunOverlay`; null before the graph is known. */
   overlay: RunOverlay | null;
+  /** How far each For Each has got, by loop node id; drawn on the loop's frame and body steps. */
+  loopProgress?: ReadonlyMap<string, LoopProgress>;
   /** The node highlighted (from `?step=`), or null. */
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
@@ -61,7 +66,7 @@ export interface RunGraphPaneProps {
  * 3. Otherwise draw the read-only canvas; fit the graph once when it first appears.
  * 4. When the selection changes, scroll that node to the centre of the visible canvas.
  */
-export function RunGraphPane({ state, versionNumber, overlay, selectedNodeId, onSelectNode, onClearSelection, children }: RunGraphPaneProps) {
+export function RunGraphPane({ state, versionNumber, overlay, loopProgress, selectedNodeId, onSelectNode, onClearSelection, children }: RunGraphPaneProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const fitted = useRef(false);
@@ -170,6 +175,7 @@ export function RunGraphPane({ state, versionNumber, overlay, selectedNodeId, on
             readOnly
             runOverlay={overlay?.nodes}
             takenEdgeIds={overlay?.takenEdgeIds}
+            loopProgress={loopProgress}
           />
         </div>
         <div className="pointer-events-none absolute bottom-3 right-3 flex flex-col items-end gap-2">

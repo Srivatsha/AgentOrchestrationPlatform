@@ -40,6 +40,18 @@ Every step type has a small icon, in the palette, in the add-next menu and on th
 - Set one step as the **start** step.
 - Comments, activity, templates and **View config** are under **More**. **View config** shows the workflow's JSON with colour, line numbers and collapsible objects and lists.
 
+## For Each loops
+
+A **For Each** step is drawn as a gold framed area around the steps it repeats. The header reads "For each row" (or "For each item" when the step before is not a Read table), a line under it says what is looped over ("rows from Read attachment, up to 500, one at a time"), and the {{item}} chip reminds you what each repetition holds. Click the header to select the For Each.
+
+- **The three lines.** The line into the frame is labelled "each row", the dashed gold line from the last step back to the For Each is "next row", and the line that leaves is "after all rows". Other loops keep their violet "retry loop" line.
+- **Add a step.** Use the + on an empty For Each to start its body. Use the + on the last step inside the frame and the new step stays inside the frame. Drop a loose step (one with no lines yet) inside the frame and it is wired in for you. Drag a step out of the frame and its neighbours are joined up again and the step is placed after the loop. Each of these is one undo.
+- **Move.** Drag the For Each and its frame and steps move together.
+- **Collapse.** The button at the top right of the frame (Enter or Space when focused) folds it into one box that says how many steps are inside. Lines in and out stay attached to the box. Collapsing is only how you see the canvas; it is not saved.
+- **Max items.** A new For Each after a Read table starts with that table's Max rows (up to 500) instead of 50. Setting Source back to "previous" does the same. A value you typed yourself is never replaced.
+- **Fields of the row.** Inside the frame, **Insert binding** offers {{item}}, {{index}} and {{count}}, and, when the Read table lists its columns (Columns to keep, or Column types), one entry per column such as {{item.Amount}}. When the columns are not known you get {{item}} only.
+- **Warnings** (they never stop you promoting): the frame has no steps; a step inside the loop also leads somewhere outside it; Max items is lower than what the Read table can return, which would make the loop fail on a long file.
+
 ## Validate
 
 Studio checks the graph as you work and lists the problems in the validation panel on the right (in the **Properties** tab of the side dock, see below). Select a problem to jump to the step it concerns.
