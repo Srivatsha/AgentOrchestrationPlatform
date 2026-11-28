@@ -964,7 +964,12 @@ public sealed class QueueDispatchRoutesHostTests : IClassFixture<QueueDispatchRo
         }
 
         Assert.Equal((byte)4, await ScalarAsync<byte>("SELECT StatusId FROM queues.QueueItems WHERE ItemId = @I;", ("@I", itemIds[2])));
-        Assert.Null(await outputOf(itemIds[2]));
+        // A failed run keeps no result; its OutputData only says how the attempt ended (new shape).
+        using (var failedOut = JsonDocument.Parse((await outputOf(itemIds[2]))!))
+        {
+            Assert.Equal("Failed", failedOut.RootElement.GetProperty("outcome").GetString());
+            Assert.False(failedOut.RootElement.TryGetProperty("result", out _));
+        }
 
         // The summary: a Read queue items step of an active run reads the batch back with statuses, the failure text and the declared result.
         var summary = await JsonOfAsync(await ReadAsync(_runActive, _queueA, "read1", new { batchId = "pattern-1" }));
