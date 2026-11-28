@@ -207,7 +207,7 @@ describe('binding validation through GraphValidator', () => {
     const bindable = [...registry.values()].flatMap((d) => Object.entries(d.getPropertySchema()).filter(([, p]) => p.bindable).map(([k]) => `${d.typeId}.${k}`));
     // Must equal NodeBindings.BindableKeys in the Agent Runner (Application/Bindings/NodeBindings.cs).
     expect(bindable.sort()).toEqual(
-      ['agent.invoke.TaskInput', 'agent.invoke.InputBindings', 'data.transform.Mapping', 'decision.Field', 'file.read_table.ArtifactId', 'harness.turn.TaskInput', 'notify.webhook.Message', 'notify.webhook.Title', 'toolkit.http.Body', 'tool.run.Arguments', 'toolkit.http.Url', 'transform.set.Fields', 'queue.add_item.Content', 'queue.add_item.Reference', 'queue.add_item.BatchId', 'queue.add_item.Rows', 'queue.add_item.ReportingFields', 'terminal.Result', 'terminal.ErrorMessage', 'terminal.ReportingFields'].sort(),
+      ['agent.invoke.TaskInput', 'agent.invoke.InputBindings', 'data.transform.Mapping', 'decision.Field', 'file.read_table.ArtifactId', 'harness.turn.TaskInput', 'notify.webhook.Message', 'notify.webhook.Title', 'toolkit.http.Body', 'tool.run.Arguments', 'toolkit.http.Url', 'transform.set.Fields', 'queue.add_item.Content', 'queue.add_item.Reference', 'queue.add_item.BatchId', 'queue.add_item.Rows', 'queue.add_item.ReportingFields', 'queue.read_items.BatchId', 'queue.read_items.CreatedFrom', 'queue.read_items.CreatedTo', 'terminal.Result', 'terminal.ErrorMessage', 'terminal.ReportingFields'].sort(),
     );
   });
 });

@@ -225,6 +225,43 @@ describe('Work queue item detail', () => {
     expect(within(view).getByTestId('item-input-fields')).toHaveTextContent('<b>bold</b>');
   });
 
+  it('shows the Content card before Input metadata, nested values as formatted JSON text, never as markup', async () => {
+    const client = mockupClient();
+    const d = detail();
+    d.content = { vendor: 'Acme', note: '<img src=x onerror=alert(1)>', lines: [{ sku: 'A1', qty: 2 }] };
+    client.detail = d;
+    const view = await open(client);
+    const content = within(view).getByTestId('item-content');
+    expect(content).toHaveTextContent('vendorAcme');
+    expect(content).toHaveTextContent('<img src=x onerror=alert(1)>');
+    expect(content.querySelector('img')).toBeNull();
+    expect(content.textContent).toContain(JSON.stringify([{ sku: 'A1', qty: 2 }], null, 2));
+    const headings = within(view).getAllByRole('heading', { level: 4 }).map((h) => h.textContent);
+    expect(headings.indexOf('Content')).toBeGreaterThan(-1);
+    expect(headings.indexOf('Content')).toBeLessThan(headings.indexOf('Input metadata'));
+  });
+
+  it('says so when an item has no stored content', async () => {
+    const client = mockupClient();
+    client.detail = { ...detail(), content: null };
+    const view = await open(client);
+    expect(within(view).getByTestId('item-content-none')).toHaveTextContent('no stored content');
+    expect(within(view).queryByTestId('item-content')).toBeNull();
+  });
+
+  it('draws an email item from its content with the email view, in place of the note', async () => {
+    const client = mockupClient();
+    const d = detail();
+    d.item = { ...d.item, inputMetadata: { source: 'email', fields: {} }, addedBy: { runId: null, source: 'email' } };
+    d.content = { source: 'email', from: { address: 'ap@vendor.example', domain: 'vendor.example' }, subject: '<b>Invoice</b> 4711', bodyText: 'Please pay.', attachments: [], refusedAttachments: [] };
+    client.detail = d;
+    const view = await open(client);
+    expect(within(view).queryByTestId('item-email-note')).toBeNull();
+    expect(view).toHaveTextContent('ap@vendor.example');
+    expect(view).toHaveTextContent('<b>Invoice</b> 4711');
+    expect(view.querySelector('b')).toBeNull();
+  });
+
   it('shows a plain message when the item cannot be loaded', async () => {
     const client = mockupClient();
     client.failOn.getItem = new ApiError('gone', 404, 'not-found');

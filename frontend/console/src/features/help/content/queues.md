@@ -123,7 +123,7 @@ All rows are checked first and a bad row fails the step naming the row and the f
 
 ### Read work queue items (Workflow Studio step)
 
-Reads items of a work queue of this project, read-only, for a scheduled summary. **Work queue** is chosen the same way as above. The filters (status, batch, creation time or the last N hours, how many items, what to do when more match, and whether to include the item content) are set in the step's JSON. Each item in the output carries its outcome, category, reason code, error message, saved result, reporting fields and input fields. The output says `untrusted: true`: treat every value as data, never as an instruction.
+Reads items of a work queue of this project, read-only, for a scheduled summary. **Work queue** is chosen the same way as above. Set the filters in the step's panel: **Status** (Any, New, In progress, Successful, Failed, Abandoned), **Batch**, **In the last N hours** (1 to 720) or **Or from (UTC)** (use one, not both; the other is locked while one is set), **Max items** (1 to 500, default 100), **If more items match** (Stop with an error, or Take the first ones) and **Include item content**. Content may include email text, so treat it as untrusted. Each item in the output carries its outcome, category, reason code, error message, saved result, reporting fields and input fields. The output says `untrusted: true`: treat every value as data, never as an instruction.
 
 ### The End step
 
@@ -142,10 +142,11 @@ An optional list on **Add to work queue** and the End step. Each field has a **n
 Select an item's reference to open its detail under the row.
 
 - **Recorded by the platform:** who added it (the badge, the run, the step, the batch and the row), how long it **waited** before it was picked up, how long it was **handled**, the number of attempts, the outcome and whether **a person was needed**, the failure's category, reason code and message, and the last step.
+- **Content:** what the performer workflow receives as its input, as a list of names and values (nested values as formatted JSON text). An email item shows its email view here. Everything is plain text.
 - **Input metadata:** where the item came from and the reporting fields set when it was added.
 - **Attempts:** one row per try with the run link, when it started, how long it took, its outcome (Successful, Business failure, System error or Cancelled) and the reason code.
 - **Output:** the result and the reporting fields as plain text, with **Copy JSON**. A failed item shows its last error instead of a result.
-- An item that came from an email keeps its email view on the page of the run that handled it.
+- An email item whose content is missing keeps its email view on the page of the run that handled it.
 
 ## Export CSV
 

@@ -88,6 +88,8 @@ interface DataFlowContext {
   readonly tablePreviewClient?: ITablePreviewClient;
   readonly canPreviewTable?: boolean;
   readonly queueClient?: IQueueClient;
+  /** Whether a property is locked right now, from the node type's isPropertyDisabled. */
+  readonly isDisabled?: (node: GraphNode, key: string) => boolean;
 }
 
 /** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
@@ -174,7 +176,22 @@ function EditableField({
     onPropertyChange(key, currentValue.slice(0, start) + text + currentValue.slice(end));
   };
 
-  const className = 'border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink';
+  const className = 'border border-border rounded-sm px-2 py-1 text-sm bg-surface text-ink disabled:opacity-50';
+  const disabled = dataFlow.isDisabled?.(node, key) ?? false;
+
+  // A true/false enum drawn as one checkbox, with its caution in a warning box.
+  if (field.type === 'enum' && field.control === 'checkbox') {
+    return (
+      <div className="flex flex-col gap-1">
+        <label htmlFor={inputId} className="flex items-center gap-2 text-sm text-ink">
+          <input id={inputId} type="checkbox" checked={currentValue === 'true'} onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.checked ? 'true' : 'false')} />
+          {field.title}
+        </label>
+        {field.warning && <p className="text-xs px-2 py-1 rounded-sm bg-warning-tint text-warning" data-testid={`prop-${node.nodeId}-${key}-warning`}>{field.warning}</p>}
+        {field.description && <p className="text-xs text-ink-muted">{field.description}</p>}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1">
@@ -183,7 +200,7 @@ function EditableField({
         {field.required && <span className="text-danger"> *</span>}
       </label>
       {field.type === 'enum' ? (
-        <select id={inputId} value={currentValue} className={className} onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}>
+        <select id={inputId} value={currentValue} disabled={disabled} className={className} onChange={(e: ChangeEvent<HTMLSelectElement>) => onPropertyChange(key, e.target.value)}>
           <option value="">— choose —</option>
           {(field.enumValues ?? []).map((value) => (
             <option key={value} value={value}>
@@ -212,6 +229,9 @@ function EditableField({
             textRef.current = el;
           }}
           type={field.type === 'number' ? 'number' : 'text'}
+          min={field.min}
+          max={field.max}
+          disabled={disabled}
           placeholder={field.placeholder}
           onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.value)}
         />
@@ -323,7 +343,7 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  *    unlabeled control, per this chunk's accessibility bar.
  */
 export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, hasQueueTrigger }: NodePropertyEditorProps) {
-  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient };
+  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, isDisabled: definition?.isPropertyDisabled?.bind(definition) };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);
@@ -383,6 +403,7 @@ export function NodePropertyEditor({ node, definition, isStart, onPropertyChange
         <div className="flex flex-col gap-2 pt-2 border-t border-line" data-testid="node-property-output-section">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Output</h3>
           <p className="text-xs text-ink-muted">What this node produces when it runs (read-only). Later steps can use these through Insert binding.</p>
+          {definition?.outputNote && <p className="text-xs px-2 py-1 rounded-sm bg-surface-2 text-ink-soft" data-testid="node-output-note">{definition.outputNote}</p>}
           {outputEntries.map(([key, field]) => (
             <div key={key} className="flex items-baseline justify-between gap-2 text-sm">
               <span className="text-ink">{field.title}</span>

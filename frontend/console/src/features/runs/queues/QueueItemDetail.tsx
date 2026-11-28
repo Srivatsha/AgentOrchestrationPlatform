@@ -3,8 +3,8 @@
  * Added 2026-11-28 (build-queue-dispatch; mockup tabs 4 and 5). The detail of one work queue item under its row in Runs > Work queues: what the platform recorded (added by, waited,
  * handled, attempts, outcome and whether a person was needed, the failure's category, reason and message, the last step), the input metadata and its reporting fields, the attempts
  * table (#, run link, started, took, outcome, reason) and the output (result and reporting fields, with "Copy JSON") with the result-state messages. It loads
- * `GET /api/v1/queues/{queueId}/items/{itemId}` (`{ item, attempts }`). Every value is workflow, file or email data and is drawn as PLAIN TEXT only (React text, no HTML, no auto-links);
- * run ids are links built from a validated id, never from item text. An email item keeps its email view on the run page, so the detail links to the run instead of drawing the email here.
+ * `GET /api/v1/queues/{queueId}/items/{itemId}` (`{ item, attempts, content }`; the Content card comes before Input metadata and draws the email view for an email item). Every value is workflow, file or email data and is drawn as PLAIN TEXT only (React text, no HTML, no auto-links);
+ * run ids are links built from a validated id, never from item text. An email item shows its email view from the content, or a note pointing to the run page when the content is missing.
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -15,6 +15,7 @@ import type { QueueAttempt, QueueItemDetail as QueueItemDetailDto } from '@/shar
 import { Button } from '@/shared/ui';
 import { CategoryBadge } from './QueueResultCell';
 import { ItemErrorText } from './ItemErrorText';
+import { QueueItemEmailView, parseEmailPayload } from './QueueItemEmailView';
 import { attemptOutcomeLabel, durationText, resultState, RESULT_STATE_MESSAGES, secondsBetween, shortRunLabel, sourceBadge, valueText } from './queueItemView';
 
 /** The shape of a GUID, the only run id a link is built from. */
@@ -53,6 +54,41 @@ function Pairs({ values, testId }: { values: Record<string, unknown>; testId: st
       ))}
     </dl>
   );
+}
+
+/**
+ * Formats one content value as plain text.
+ * @param value The parsed JSON value.
+ * @returns A string as itself; a nested object or list as indented JSON text; null as "null"; other values as text.
+ */
+function contentValueText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value !== null && typeof value === 'object') return JSON.stringify(value, null, 2);
+  return value === null || value === undefined ? 'null' : String(value);
+}
+
+/**
+ * The item content as a key and value list (plain text; nested values as formatted JSON text).
+ * @param content The parsed content.
+ * @remarks Steps: an object is one row per key; any other JSON value is shown as one formatted text block.
+ */
+function ContentList({ content }: { content: unknown }) {
+  if (content !== null && typeof content === 'object' && !Array.isArray(content)) {
+    const values = content as Record<string, unknown>;
+    const keys = Object.keys(values);
+    if (keys.length === 0) return <p className="text-ink-muted">The content is empty.</p>;
+    return (
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-0.5" data-testid="item-content">
+        {keys.map((k) => (
+          <div key={k} className="contents">
+            <dt className="font-mono text-ink-soft">{k}</dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words font-mono">{contentValueText(values[k])}</dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
+  return <pre className="whitespace-pre-wrap break-words font-mono" data-testid="item-content">{contentValueText(content)}</pre>;
 }
 
 /** One labelled fact of the recorded-by-the-platform list. */
@@ -148,7 +184,9 @@ export function QueueItemDetail({ queueId, itemId }: { queueId: string; itemId: 
     );
   }
 
-  const { item, attempts } = state.detail;
+  const { item, attempts, content } = state.detail;
+  const hasContent = content !== null && content !== undefined;
+  const emailContent = hasContent ? parseEmailPayload(content) : null;
   const meta = item.inputMetadata ?? null;
   const summary = item.attemptsSummary ?? attempts?.summary ?? null;
   const list = attempts?.attempts ?? [];
@@ -209,7 +247,19 @@ export function QueueItemDetail({ queueId, itemId }: { queueId: string; itemId: 
             </Fact>
           )}
         </dl>
-        {source === 'email' && <p className="text-ink-muted" data-testid="item-email-note">This item came from an email. Its email view is on the page of the run that handled it.</p>}
+        {source === 'email' && !emailContent && <p className="text-ink-muted" data-testid="item-email-note">This item came from an email. Its email view is on the page of the run that handled it.</p>}
+      </section>
+
+      <section className="flex flex-col gap-1" aria-label="Content">
+        <h4 className="font-medium uppercase tracking-wide text-ink-soft">Content</h4>
+        {emailContent ? (
+          <QueueItemEmailView payload={content} />
+        ) : hasContent ? (
+          <ContentList content={content} />
+        ) : (
+          <p className="text-ink-muted" data-testid="item-content-none">This item has no stored content.</p>
+        )}
+        <p className="text-ink-muted">What the performer workflow receives as its input. Shown as plain text; it may include email text, so treat it as untrusted.</p>
       </section>
 
       <section className="flex flex-col gap-1" aria-label="Input metadata">

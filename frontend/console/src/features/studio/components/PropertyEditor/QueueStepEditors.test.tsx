@@ -239,3 +239,74 @@ describe('End step: work queue properties', () => {
     expect(codes({ Outcome: 'Succeeded', ReasonCode: 'lower case' })).toEqual([]);
   });
 });
+
+describe('Read work queue items: filters', () => {
+  const readNode = (properties: Record<string, string> = {}): GraphNode => ({ nodeId: 'r1', nodeType: 'queue.read_items', properties });
+
+  it('offers the status, batch, time, max items, overflow and content editors with the mockup labels and defaults', async () => {
+    render(<Harness definition={queueReadNodeType} initial={readNode()} />);
+    await screen.findByRole('option', { name: 'Invoice processing' });
+    const status = screen.getByLabelText('Status') as HTMLSelectElement;
+    expect(status.value).toBe('any');
+    expect(Array.from(status.options).map((o) => o.textContent).filter((t) => t !== '— choose —')).toEqual(['Any', 'New', 'In progress', 'Successful', 'Failed', 'Abandoned']);
+    expect(screen.getByLabelText('Batch (optional)')).toBeInTheDocument();
+    const hours = screen.getByLabelText('In the last N hours') as HTMLInputElement;
+    expect([hours.min, hours.max]).toEqual(['1', '720']);
+    expect(screen.getByLabelText('Or from (UTC)')).toBeInTheDocument();
+    const max = screen.getByLabelText('Max items') as HTMLInputElement;
+    expect([max.value, max.min, max.max]).toEqual(['100', '1', '500']);
+    const more = screen.getByLabelText('If more items match') as HTMLSelectElement;
+    expect(more.value).toBe('fail');
+    expect(Array.from(more.options).map((o) => o.textContent)).toContain('Take the first ones');
+    expect(screen.getAllByText(/Use either From or the last N hours, not both\./).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('node-output-note')).toHaveTextContent('Loop over items with For Each (Path: items)');
+  });
+
+  it('saves the filter values with the server enum values', async () => {
+    const seen: Record<string, string>[] = [];
+    render(<Harness definition={queueReadNodeType} initial={readNode()} onChange={(p) => seen.push(p)} />);
+    await screen.findByRole('option', { name: 'Invoice processing' });
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'InProgress' } });
+    fireEvent.change(screen.getByLabelText('If more items match'), { target: { value: 'takeFirst' } });
+    fireEvent.change(screen.getByLabelText('Max items'), { target: { value: '200' } });
+    expect(seen.at(-1)).toMatchObject({ Status: 'InProgress', IfMoreItems: 'takeFirst', MaxItems: '200' });
+  });
+
+  it('turns Include item content on and off and shows the untrusted warning', async () => {
+    const seen: Record<string, string>[] = [];
+    render(<Harness definition={queueReadNodeType} initial={readNode()} onChange={(p) => seen.push(p)} />);
+    await screen.findByRole('option', { name: 'Invoice processing' });
+    const box = screen.getByLabelText('Include item content') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByTestId('prop-r1-IncludeContent-warning')).toHaveTextContent('Content may include email text. Treat it as untrusted.');
+    fireEvent.click(box);
+    expect(seen.at(-1)?.IncludeContent).toBe('true');
+    fireEvent.click(box);
+    expect(seen.at(-1)?.IncludeContent).toBe('false');
+  });
+
+  it('locks From while the last N hours is set, and the hours while From is set', async () => {
+    const { unmount } = render(<Harness definition={queueReadNodeType} initial={readNode({ SinceHours: '24' })} />);
+    await screen.findByRole('option', { name: 'Invoice processing' });
+    expect(screen.getByLabelText('Or from (UTC)')).toBeDisabled();
+    expect(screen.getByLabelText('In the last N hours')).not.toBeDisabled();
+    unmount();
+    render(<Harness definition={queueReadNodeType} initial={readNode({ CreatedFrom: '2026-11-28T00:00:00Z' })} />);
+    await screen.findByRole('option', { name: 'Invoice processing' });
+    expect(screen.getByLabelText('In the last N hours')).toBeDisabled();
+    expect(screen.getByLabelText('Or from (UTC)')).not.toBeDisabled();
+  });
+
+  it('validates the ranges and refuses both From and the last N hours', () => {
+    const graph = { startNodeId: 'start', nodes: [], edges: [] };
+    const base = { QueueId: QA };
+    const codes = (p: Record<string, string>) => queueReadNodeType.validate(readNode({ ...base, ...p }), graph as never).map((i) => i.code);
+    expect(codes({ Status: 'Failed', SinceHours: '24', MaxItems: '200', IfMoreItems: 'takeFirst', IncludeContent: 'false' })).toEqual([]);
+    expect(codes({ MaxItems: '0' })).toContain('QUEUE_MAX_ITEMS_INVALID');
+    expect(codes({ MaxItems: '501' })).toContain('QUEUE_MAX_ITEMS_INVALID');
+    expect(codes({ SinceHours: '721' })).toContain('QUEUE_SINCE_HOURS_INVALID');
+    expect(codes({ SinceHours: '0' })).toContain('QUEUE_SINCE_HOURS_INVALID');
+    expect(codes({ SinceHours: '24', CreatedFrom: '2026-11-28T00:00:00Z' })).toContain('QUEUE_READ_TIME_FILTER_CONFLICT');
+    expect(codes({ Status: 'Nope' })).toContain('INVALID_ENUM_VALUE');
+  });
+});

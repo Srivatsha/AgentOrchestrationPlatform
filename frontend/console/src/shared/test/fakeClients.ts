@@ -307,7 +307,7 @@ export class FakeQueueClient extends RecordingFake implements IQueueClient {
   /** @returns The configured detail. */
   async getItem(queueId: string, itemId: string): Promise<QueueItemDetail> {
     this.record('getItem', [queueId, itemId]);
-    return this.detail ?? { item: this.itemsPage.items.find((i) => i.itemId === itemId) ?? this.itemsPage.items[0], attempts: null };
+    return this.detail ?? { item: this.itemsPage.items.find((i) => i.itemId === itemId) ?? this.itemsPage.items[0], attempts: null, content: null };
   }
 
   /** Records the export and returns (or throws) the configured result. */

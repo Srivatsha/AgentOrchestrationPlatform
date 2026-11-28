@@ -119,10 +119,12 @@ export interface QueueAttemptsData {
   summary?: QueueAttemptsSummary | null;
 }
 
-/** The item detail: `{ item, attempts }`. */
+/** The item detail: `{ item, attempts, content }`. */
 export interface QueueItemDetail {
   item: QueueItemSummary;
   attempts: QueueAttemptsData | null;
+  /** The stored item content as parsed JSON (an object, or any JSON value), or null when the item has none. Workflow, file or email data: show it as plain text only. */
+  content?: unknown;
 }
 
 /** The extra list filters (the status filter is its own argument). */

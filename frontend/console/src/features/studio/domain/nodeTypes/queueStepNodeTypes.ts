@@ -3,7 +3,7 @@
 // These are the work queues of a workflow's data, never the machine or runner queues. Property names, types, defaults and allowed values match the server
 // descriptors exactly (the parity test enforces it). The work queue is chosen by name from the workflow's own project, but only its id is saved (QueueId is pinned
 // configuration, never bindable). Add to work queue has a single mode and a bulk mode; the bulk-only properties (Rows, OnDuplicate, MaxRows) apply only to bulk.
-// Today the server descriptors mark only QueueId of Read work queue items as editable in Studio, so only that property is offered here; the filters are set in the step's JSON.
+// Read work queue items offers its filters too (Status, Batch, last N hours or From/To, Max items, If more items match, Include item content), as the approved mockup shows.
 // Type ids match the Agent Runner executors' NodeType constants.
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
@@ -100,8 +100,63 @@ const addSchema: JsonSchema = {
   ...RETRY_POLICY_SCHEMA,
 };
 
+/** The most items one read may return (and the largest Max items). */
+export const MAX_READ_ITEMS = 500;
+
+/** The longest look-back, in hours (thirty days). */
+export const MAX_SINCE_HOURS = 720;
+
+/** The shared hint about the two ways to limit by time. */
+const EITHER_HINT = 'Use either From or the last N hours, not both.';
+
 const readSchema: JsonSchema = {
   QueueId: { type: 'string', title: 'Work queue', required: true, role: 'config', picker: 'workQueue', description: WORK_QUEUE_HELP },
+  Status: {
+    type: 'enum',
+    title: 'Status',
+    role: 'config',
+    default: 'any',
+    enumValues: ['any', 'New', 'InProgress', 'Successful', 'Failed', 'Abandoned'],
+    enumLabels: { any: 'Any', New: 'New', InProgress: 'In progress', Successful: 'Successful', Failed: 'Failed', Abandoned: 'Abandoned' },
+    description: 'Keep only items in this status.',
+  },
+  BatchId: { type: 'string', title: 'Batch (optional)', role: 'input', bindable: true, description: 'Keep only the items added with this batch id.' },
+  SinceHours: {
+    type: 'number',
+    title: 'In the last N hours',
+    role: 'config',
+    min: 1,
+    max: MAX_SINCE_HOURS,
+    description: `Keep items created in the last N hours (1 to ${MAX_SINCE_HOURS}). ${EITHER_HINT}`,
+  },
+  CreatedFrom: {
+    type: 'string',
+    title: 'Or from (UTC)',
+    role: 'input',
+    bindable: true,
+    placeholder: '2026-11-28T00:00:00Z',
+    description: `Keep items created at or after this time (ISO 8601, with a Z). ${EITHER_HINT}`,
+  },
+  CreatedTo: { type: 'string', title: 'Until (UTC, optional)', role: 'input', bindable: true, placeholder: '2026-11-29T00:00:00Z', description: 'Keep items created before this time (ISO 8601, with a Z).' },
+  MaxItems: { type: 'number', title: 'Max items', role: 'config', default: '100', min: 1, max: MAX_READ_ITEMS, description: `The most items to return, 1 to ${MAX_READ_ITEMS}.` },
+  IfMoreItems: {
+    type: 'enum',
+    title: 'If more items match',
+    role: 'config',
+    default: 'fail',
+    enumValues: ['fail', 'takeFirst'],
+    enumLabels: { fail: 'Stop with an error', takeFirst: 'Take the first ones' },
+    description: 'Take the first ones keeps the oldest Max items and sets truncated to true.',
+  },
+  IncludeContent: {
+    type: 'enum',
+    title: 'Include item content',
+    role: 'config',
+    default: 'false',
+    enumValues: ['true', 'false'],
+    control: 'checkbox',
+    warning: 'Content may include email text. Treat it as untrusted.',
+  },
   ...RETRY_POLICY_SCHEMA,
 };
 
@@ -190,14 +245,43 @@ export const queueAddNodeType: INodeTypeDefinition = {
 };
 
 /**
+ * Whether a property of Read work queue items is shown but locked right now.
+ * @param node The node.
+ * @param key The property key.
+ * @returns True for From while the last-N-hours value is set, and for the last-N-hours value while From is set; false otherwise. Values are kept, never cleared.
+ */
+function isReadPropertyDisabled(node: GraphNode, key: string): boolean {
+  if (key === 'CreatedFrom') return (node.properties.SinceHours ?? '').trim() !== '';
+  if (key === 'SinceHours') return (node.properties.CreatedFrom ?? '').trim() !== '';
+  return false;
+}
+
+/**
+ * Checks a whole-number property that has a range.
+ * @param value The saved text (blank means not set).
+ * @param min The smallest allowed value.
+ * @param max The largest allowed value.
+ * @returns True when the value is blank or a whole number in range.
+ */
+function wholeNumberInRange(value: string | undefined, min: number, max: number): boolean {
+  const text = (value ?? '').trim();
+  return text === '' || (/^\d+$/.test(text) && Number(text) >= min && Number(text) <= max);
+}
+
+/**
  * Validates a Read work queue items node.
  * @param node The node.
  * @param _graph The graph (unused).
- * @returns The blocking issues: the schema check, the work queue id shape and the retry policy.
+ * @returns The blocking issues: the schema check, the work queue id shape, the filter rules and the retry policy.
+ * @remarks Steps: schema check; the work queue id is a literal GUID; Max items and the last-N-hours value are whole numbers in range; From and the last-N-hours value are not both set; then the retry policy.
  */
 function validateRead(node: GraphNode, _graph: WorkflowGraph): ValidationIssue[] {
   const issues = validateAgainstSchema(node, readSchema, QUEUE_READ_TYPE_ID);
+  const blocking = (code: string, message: string) => issues.push({ severity: 'blocking', code, message, nodeId: node.nodeId });
   checkQueueId(node, issues);
+  if (!wholeNumberInRange(node.properties.MaxItems, 1, MAX_READ_ITEMS)) blocking('QUEUE_MAX_ITEMS_INVALID', `Read work queue items "${node.nodeId}": Max items must be a whole number from 1 to ${MAX_READ_ITEMS}.`);
+  if (!wholeNumberInRange(node.properties.SinceHours, 1, MAX_SINCE_HOURS)) blocking('QUEUE_SINCE_HOURS_INVALID', `Read work queue items "${node.nodeId}": the last N hours must be a whole number from 1 to ${MAX_SINCE_HOURS}.`);
+  if ((node.properties.SinceHours ?? '').trim() !== '' && (node.properties.CreatedFrom ?? '').trim() !== '') blocking('QUEUE_READ_TIME_FILTER_CONFLICT', `Read work queue items "${node.nodeId}": ${EITHER_HINT}`);
   return [...issues, ...validateRetryPolicy(node, QUEUE_READ_TYPE_ID)];
 }
 
@@ -207,8 +291,10 @@ export const queueReadNodeType: INodeTypeDefinition = {
   category: 'action',
   displayName: 'Read work queue items',
   paletteGroup: 'Actions',
-  /** Exposes the work queue and the retry keys to the property editor. */
+  /** Exposes the work queue, the filters and the retry keys to the property editor. */
   getPropertySchema: () => readSchema,
+  isPropertyDisabled: isReadPropertyDisabled,
+  outputNote: 'Output: items, count, truncated. Loop over items with For Each (Path: items).',
   /** The output names the Agent Runner emits. */
   getOutputSchema: (): JsonSchema => ({
     items: {
