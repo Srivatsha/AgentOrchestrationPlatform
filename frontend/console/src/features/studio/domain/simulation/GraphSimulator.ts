@@ -395,6 +395,8 @@ function summarizeNonDecision(node: GraphNode, definition: INodeTypeDefinition |
       return `Agent "${node.nodeId}" simulated: a real run executes the pinned agent version ${node.properties['AgentVersionId'] ?? '(none pinned)'} with its allow-listed tools. This dry run returns a canned final answer with 0 real tool calls; no model or tool was called.`;
     case 'tool.run':
       return `Run tool "${node.nodeId}" mocked: a real run executes the pinned tool version ${node.properties['ToolVersionId'] ?? '(none pinned)'} directly, with no model, through the governed tool path. This dry run calls no tool and returns no records.`;
+    case 'file.read_table':
+      return `Read table "${node.nodeId}" mocked: a real run reads the CSV or Excel file named by its File setting into rows (the file must belong to the run). This dry run reads no file and returns no rows.`;
     case 'notify.webhook':
       return `Notify "${node.nodeId}" mocked: a real run POSTs the message to the webhook; nothing was sent.`;
     default: {

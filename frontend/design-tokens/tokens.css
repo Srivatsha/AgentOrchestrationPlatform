@@ -54,6 +54,14 @@
   /* Border of every form control, secondary button and checkbox: at least 3:1 against surface, bg and surface-2
      (WCAG 1.4.11), unlike the decorative line and border above. */
   --color-control-border: #858C97;
+
+  /* Scrollbars (owner, 2026-11-27): thumb, hover thumb and track, derived from the neutral tokens so both themes follow. */
+
+  --scrollbar-thumb: var(--color-border);
+
+  --scrollbar-thumb-hover: var(--color-control-border);
+
+  --scrollbar-track: transparent;
   /* A disabled control is a flat grey with a dashed edge, never just a faded copy of the enabled one. */
   --color-disabled-bg: #E9EBEF;
   --color-disabled-ink: #767C86;
@@ -176,6 +184,14 @@
     --color-line: #2A2F35;
     --color-border: #363B42;
     --color-control-border: #6F7780;
+
+    /* Scrollbars (owner, 2026-11-27): thumb, hover thumb and track, derived from the neutral tokens so both themes follow. */
+
+    --scrollbar-thumb: var(--color-border);
+
+    --scrollbar-thumb-hover: var(--color-control-border);
+
+    --scrollbar-track: transparent;
     --color-disabled-bg: #22262B;
     --color-disabled-ink: #858B93;
     --color-disabled-line: #343A41;
@@ -238,6 +254,14 @@
   --color-line: #2A2F35;
   --color-border: #363B42;
   --color-control-border: #6F7780;
+
+  /* Scrollbars (owner, 2026-11-27): thumb, hover thumb and track, derived from the neutral tokens so both themes follow. */
+
+  --scrollbar-thumb: var(--color-border);
+
+  --scrollbar-thumb-hover: var(--color-control-border);
+
+  --scrollbar-track: transparent;
   --color-disabled-bg: #22262B;
   --color-disabled-ink: #858B93;
   --color-disabled-line: #343A41;

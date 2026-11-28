@@ -158,6 +158,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
 
         services.AddAgentToolkit(configuration, connectionString); // SE-D04: the fixed protections (loopback only in Development) follow the registered IHostEnvironment only, else Production
         services.AddDocumentReading(configuration); // build-pdf-document-reading: the Documents/read_document runtime (its own extension).
+        services.AddTableReading(configuration); // build-tabular-file-reading: options, reader, gate, scoping helper and the fail-closed audit default for file.read_table.
         // build-connection-wizard part B (W34): EXACTLY ONE relational login source per host. The Broker-leased SQL login is the source in every environment; the Windows integrated source replaces it
         // ONLY when the environment is exactly Development AND RelationalEngine:AllowIntegratedSecurity is true. A failure of the chosen source never falls through to the other.
         services.AddSingleton<AgentPlatform.RelationalEngine.Application.Login.IDatabaseLoginSource>(sp =>
@@ -316,6 +317,7 @@ public static class AgentRunnerInfrastructureServiceCollectionExtensions
         // the loader is new (one tool version, with the project scope rule).
         services.AddSingleton<AgentPlatform.AgentRunner.Infrastructure.AgentInvoke.PinnedToolLoader>();
         services.AddSingleton<INodeExecutor, ToolRunNodeExecutor>();
+        services.AddSingleton<INodeExecutor, ReadTableNodeExecutor>(); // build-tabular-file-reading: file.read_table (CSV or xlsx artifact to rows)
         services.AddSingleton<INodeExecutor, DecisionNodeExecutor>();
         services.AddSingleton<INodeExecutor, HumanApprovalNodeExecutor>();
         services.AddSingleton<INodeExecutor, TerminalNodeExecutor>();

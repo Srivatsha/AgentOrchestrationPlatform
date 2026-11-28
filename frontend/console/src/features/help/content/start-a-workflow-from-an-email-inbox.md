@@ -60,6 +60,8 @@ When the tenant already runs as many workflows as it may, stored messages for a 
 
 ## Reading a message in the Console
 
+To read a CSV or Excel attachment and loop over its rows, add a **Read table** step and pick **First email attachment** as its file: see [Read a CSV or Excel table](/help/read-a-table).
+
 Open the run whose input came from an email (**Runs**, then the run). The input shows the message as **plain text**: from, subject, received time, the message text, the stored attachments with a **Download** each (you need permission to download artifacts) and the refused ones with their reasons. It carries an **Untrusted content** note, a **Possible duplicate** badge when the same content arrived before, and a **sender check** badge that shows what the receiving mail server reported (SPF, DKIM, DMARC) or **Sender not verified**. Those are facts reported to you, never a decision: a passing check does not make the message safe. Nothing in the message is turned into a link.
 
 ## Troubleshooting

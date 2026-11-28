@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Application of tabular file reading: references Domain only (CLAUDE.md layout rule, TF-C25). ITabularFileReader, its implementation and the JSON
+       shaping of the step output with the 256 KiB incremental cap. No PackageReference; both the Runner and the Platform API may reference it. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.TabularFiles.Application</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentPlatform.TabularFiles.Domain\AgentPlatform.TabularFiles.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.TabularFiles.Tests" />
+  </ItemGroup>
+
+</Project>

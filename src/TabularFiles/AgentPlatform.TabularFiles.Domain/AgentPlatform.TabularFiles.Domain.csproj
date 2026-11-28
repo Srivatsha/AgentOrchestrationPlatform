@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Domain of tabular file reading (build-tabular-file-reading): the pure CSV and xlsx parser. BCL only: no ProjectReference and no PackageReference
+       (TF-C25, checked by TabularArchitectureTests). No logging, no file system, no clock: bytes in, a table (or a coded failure) out. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AgentPlatform.TabularFiles.Domain</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentPlatform.TabularFiles.Tests" />
+    <InternalsVisibleTo Include="AgentPlatform.TabularFiles.Application" />
+  </ItemGroup>
+
+</Project>

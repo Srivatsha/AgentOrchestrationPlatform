@@ -151,7 +151,7 @@ export function NodeShape({ node, definition, isStart, isSelected, hasBlockingIs
   const strokeWidth = isTerminal ? 2 : 1;
 
   const label = node.displayName ?? node.nodeId;
-  const subLabel = definition?.subLabel;
+  const subLabel = definition?.subLabelFor?.(node) ?? definition?.subLabel;
 
   // Horizontal: "+" continues past the port along the flow. Vertical: the port is on the bottom
   // edge, so "+" keeps its original right-edge spot (where AddNextNodeMenu's popover opens).
