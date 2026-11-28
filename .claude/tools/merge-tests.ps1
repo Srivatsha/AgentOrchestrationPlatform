@@ -8,6 +8,7 @@
 #      holds no worktree-specific links. The owner's own frontend/console/node_modules is never touched.
 # The .NET suites stay SEQUENTIAL: they share the test database and this machine is short of memory (build-test-stability).
 # Failed classes are re-run alone once. Databases are listed before and after (owner rule: none may be created or dropped).
+# At the end the test-data cleanup removes tenants and users the run created (older than 5 minutes), then prints the counts.
 #
 # Usage: powershell -File .claude\tools\merge-tests.ps1 -Worktree C:\wt\m19 -Out <scratch folder> [-Suites AgentRunner,WebApiGateway,...]
 param(
@@ -82,4 +83,9 @@ dotnet build-server shutdown *> $null
 Wait-Job $console | Out-Null
 Receive-Job $console *> (Join-Path $Out 'console-job.log')
 Get-Content (Join-Path $Out 'console-summary.txt') -ErrorAction SilentlyContinue | Add-Content $sum
+# Until tests stop creating tenants and users (fixed test tenants, queue step 16), clear what this run left behind.
+# The cleanup script refuses any database but AgentPlatformOwnerTest and never purges audit rows unless asked.
+& (Join-Path $Worktree 'scripts\dev-cleanup-test-data.ps1') -MinAgeMinutes 5 -Apply *> (Join-Path $Out 'cleanup.log')
+$t = sqlcmd -S '.\SRI' -d AgentPlatformOwnerTest -E -h -1 -W -Q "SET NOCOUNT ON; SELECT CONCAT((SELECT COUNT(*) FROM tenancy.Tenants), ' tenants, ', (SELECT COUNT(*) FROM tenancy.Users), ' users, ', (SELECT COUNT(*) FROM sys.triggers WHERE is_disabled = 1), ' disabled triggers')"
+Add-Content $sum ("cleanup after the run: {0}" -f ($t -join ' '))
 Add-Content $sum 'DONE'
