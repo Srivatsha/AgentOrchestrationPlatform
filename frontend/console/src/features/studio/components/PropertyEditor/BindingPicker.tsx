@@ -135,6 +135,11 @@ export function BindingPicker({ graph, registry, nodeId, assets, contracts, desc
               <button type="button" role="menuitem" className={itemClass} onClick={() => choose('{{item}}')}>item</button>
               <button type="button" role="menuitem" className={itemClass} onClick={() => choose('{{index}}')}>index</button>
               <button type="button" role="menuitem" className={itemClass} onClick={() => choose('{{count}}')}>count</button>
+              {available.itemFields.map((field) => (
+                <button key={field} type="button" role="menuitem" className={itemClass} data-testid={`binding-item-field-${field}`} onClick={() => choose(`{{item.${field}}}`)}>
+                  <span className="font-mono">item.{field}</span> <span className="text-ink-muted">(column of the table)</span>
+                </button>
+              ))}
               <div className="flex gap-1">
                 <input
                   type="text"

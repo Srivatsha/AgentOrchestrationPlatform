@@ -11,6 +11,11 @@
 //   loop keeps its word in front ("No · retry loop") so the branch is never lost. The label always shows,
 //   so colour never carries the meaning alone, and the screen-reader name uses the same words.
 //
+// For Each (build-studio-loop-frame, 2026-11-28): the three lines of a For Each take the loop's own words and gold
+// (the frame colour): the line into the body "each row", the line back from the last body step a dashed "next row" (it
+// replaces "retry loop", which stays for every other loop), the line leaving the loop "after all rows"; "item" instead
+// of "row" when the step before is not a Read table. The branch word still leads ("No · next row").
+//
 // Run view keeps today's meaning: a taken edge is accent and thick, an untaken one muted, thin and dashed
 // (thickness and dash come from the package's run state, so the meaning never relies on colour alone).
 
@@ -45,6 +50,19 @@ export const TAKEN_COLOR = 'var(--color-success)';
 /** Colour of the loop-closing edge and its "retry loop" label. */
 export const LOOP_COLOR = 'var(--color-flow-loop)';
 
+/** Colour of the three For Each lines and their words (the frame's ink token). */
+export const FOR_EACH_LINE_COLOR = 'var(--color-flow-frame-loop-ink)';
+
+/** The part a line plays for a For Each: into the body, back from the last body step, or out of the loop. */
+export type LoopRole = 'body-entry' | 'loop-back' | 'exit';
+
+/** The words of one For Each (from loopWording.ts), as far as an edge needs them. */
+export interface LoopEdgeWords {
+  readonly each: string;
+  readonly next: string;
+  readonly after: string;
+}
+
 /** What the style needs to know about one edge beyond what the canvas knows. */
 export interface StudioEdgeFacts {
   readonly edge: GraphEdge;
@@ -63,6 +81,10 @@ export interface StudioEdgeFacts {
   readonly crossOffset?: number;
   /** For a decision's No line: whether the same decision's Yes target is in line (decides who takes the flow corner). */
   readonly yesInLine?: boolean;
+  /** Set when the edge is one of a For Each's three lines (derived from the graph, never stored). */
+  readonly loopRole?: LoopRole;
+  /** The words to use with `loopRole`. */
+  readonly loopWords?: LoopEdgeWords;
 }
 
 /**
@@ -134,7 +156,9 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
   const { edge, isCycleMember, isLoopClose, isSelected, sourceTypeId, targetTypeId, direction = 'horizontal' } = facts;
   const { label: word, tone } = edgeWords(edge.conditionType, sourceTypeId);
   const toneColor = tone ? TONE_COLOR[tone] : undefined;
-  const label = isLoopClose ? (word ? `${word} · retry loop` : 'retry loop') : word;
+  const forEachWord = facts.loopRole && facts.loopWords ? (facts.loopRole === 'body-entry' ? facts.loopWords.each : facts.loopRole === 'loop-back' ? facts.loopWords.next : facts.loopWords.after) : undefined;
+  const label = forEachWord ? (word && facts.loopRole === 'loop-back' ? `${word} · ${forEachWord}` : forEachWord) : isLoopClose ? (word ? `${word} · retry loop` : 'retry loop') : word;
+  const forEachColor = forEachWord ? FOR_EACH_LINE_COLOR : undefined;
 
   const color =
     runState === 'taken'
@@ -143,10 +167,12 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
         ? 'var(--color-ink-muted)'
         : isSelected
           ? 'var(--color-accent)'
-          : isLoopClose
-            ? LOOP_COLOR
-            : (toneColor ?? (isCycleMember ? 'var(--color-accent)' : 'var(--color-ink-soft)'));
-  const labelColor = runState === 'untaken' ? 'var(--color-ink-muted)' : runState === 'taken' ? TAKEN_COLOR : isLoopClose ? LOOP_COLOR : (toneColor ?? (isCycleMember ? 'var(--color-accent)' : 'var(--color-ink-soft)'));
+          : forEachColor
+            ? forEachColor
+            : isLoopClose
+              ? LOOP_COLOR
+              : (toneColor ?? (isCycleMember ? 'var(--color-accent)' : 'var(--color-ink-soft)'));
+  const labelColor = runState === 'untaken' ? 'var(--color-ink-muted)' : runState === 'taken' ? TAKEN_COLOR : forEachColor ? forEachColor : isLoopClose ? LOOP_COLOR : (toneColor ?? (isCycleMember ? 'var(--color-accent)' : 'var(--color-ink-soft)'));
 
   const fan = fanOf(sourceTypeId, targetTypeId, edge.conditionType);
   const intoJoin = targetTypeId === PARALLEL_JOIN_TYPE_ID && !isLoopClose;
@@ -154,11 +180,11 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
     color,
     labelColor,
     label,
-    labelPosition: isLoopClose ? 'middle' : 'source',
-    dashed: tone === 'error',
+    labelPosition: isLoopClose || facts.loopRole === 'loop-back' ? 'middle' : 'source',
+    dashed: tone === 'error' || facts.loopRole === 'loop-back',
     sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset, facts.yesInLine),
     targetPort: intoJoin ? (direction === 'horizontal' ? 'left' : 'top') : undefined,
     trunk: isLoopClose ? undefined : fan,
-    ariaLabel: `Edge ${edge.edgeId}${label ? `, ${label}` : ''}, condition ${edge.conditionType}${isLoopClose ? ', loop-back retry edge' : ''}`,
+    ariaLabel: `Edge ${edge.edgeId}${label ? `, ${label}` : ''}, condition ${edge.conditionType}${facts.loopRole === 'loop-back' ? ', loop-back to the For Each, next repetition' : isLoopClose ? ', loop-back retry edge' : ''}`,
   };
 }

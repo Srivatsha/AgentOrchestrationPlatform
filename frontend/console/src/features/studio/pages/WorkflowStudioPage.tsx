@@ -92,6 +92,7 @@ import { StudioRightDock } from '../components/Dock/StudioRightDock';
 import { useConnectorCatalog } from '../state/useConnectorCatalog';
 import { useCanvasController } from '../state/useCanvasController';
 import { useCanvasLayout } from '../state/useCanvasLayout';
+import { planAddNext, planDragOutOfLoop, planDropIntoLoop, planPropertyChange } from '../state/loopFrameOps';
 import { useGraphStore } from '../state/useGraphStore';
 import { useWorkflowIdentity } from '../state/useWorkflowName';
 import type { GraphAction } from '../state/graphHistoryReducer';
@@ -441,21 +442,25 @@ export function WorkflowStudioPage() {
     const nodeId = generateNodeId(existingIds, typeId);
     const definition = nodeTypes?.get(typeId);
 
-    const existingEdgeIds = new Set(store.graph.edges.map((e) => e.edgeId));
-    let n = 1;
-    let edgeId = `e-${fromNodeId}-${nodeId}-${n}`;
-    while (existingEdgeIds.has(edgeId)) {
-      n += 1;
-      edgeId = `e-${fromNodeId}-${nodeId}-${n}`;
-    }
-
+    // One undo step: the new node and its edge, and (inside a For Each) the line back to the loop moved onto the new step, or a Max items default.
     store.dispatch({
-      type: 'ADD_NODE_WITH_EDGE',
-      node: { nodeId, nodeType: typeId, displayName: definition?.displayName ?? typeId, properties: requiredDefaults(definition) },
-      edge: { edgeId, fromNodeId, toNodeId: nodeId, conditionType: 'Always' },
+      type: 'APPLY_BATCH',
+      actions: planAddNext(store.graph, fromNodeId, { nodeId, nodeType: typeId, displayName: definition?.displayName ?? typeId, properties: requiredDefaults(definition) }),
     });
     setSelectedNodeId(nodeId);
     setSelectedEdgeId(null);
+  }
+
+  /** A loose step was released inside a For Each frame: wire it in (first step from the loop, line back from the last), as one undo step. */
+  function handleDropIntoLoop(loopNodeId: string, nodeId: string): void {
+    const actions = planDropIntoLoop(store.graph, loopNodeId, nodeId);
+    if (actions) store.dispatch({ type: 'APPLY_BATCH', actions });
+  }
+
+  /** A body step was released outside its frame: join up its neighbours and reconnect it after the loop, as one undo step. */
+  function handleDragOutOfLoop(loopNodeId: string, nodeId: string): void {
+    const actions = planDragOutOfLoop(store.graph, loopNodeId, nodeId);
+    if (actions) store.dispatch({ type: 'APPLY_BATCH', actions });
   }
 
   /**
@@ -880,6 +885,8 @@ export function WorkflowStudioPage() {
               onConnectNodes={handleConnectNodes}
               onReconnectEdge={handleReconnectEdge}
               onMoveNodes={canvasLayout.setNodePositions}
+              onDropIntoLoop={handleDropIntoLoop}
+              onDragOutOfLoop={handleDragOutOfLoop}
               direction={layoutDirection}
               zoom={zoom}
               showDots={showDots}
@@ -1000,9 +1007,10 @@ export function WorkflowStudioPage() {
                   registry={nodeTypes}
                   agentContracts={agentContracts}
                   isStart={selectedNode.nodeId === store.graph.startNodeId}
-                  onPropertyChange={(key, value) =>
-                    store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: { [key]: value } })
-                  }
+                  onPropertyChange={(key, value) => {
+                    const actions = planPropertyChange(store.graph, selectedNode.nodeId, key, value);
+                    store.dispatch(actions.length === 1 ? actions[0] : { type: 'APPLY_BATCH', actions });
+                  }}
                   onDisplayNameChange={(value) =>
                     store.dispatch({ type: 'UPDATE_NODE_PROPERTIES', nodeId: selectedNode.nodeId, properties: {}, displayName: value })
                   }

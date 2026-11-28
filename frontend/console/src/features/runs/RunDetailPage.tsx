@@ -56,6 +56,7 @@ import { RunStepDrawer } from './RunStepDrawer';
 import { STEP_PARAM, parseStepParam, resolveSelectedStep, stepToParam } from './runStepSelection';
 import { useRunGraph } from './hooks/useRunGraph';
 import { deriveRunOverlay } from '@/features/studio/domain/runs/runOverlay';
+import { deriveLoopProgress } from '@/features/studio/domain/runs/loopProgress';
 import type { RunNodeStepDto } from '@/features/studio/domain/runs/runView';
 import { IconChevronRight } from '@/shared/ui/icons';
 import {
@@ -130,6 +131,8 @@ export function RunDetailPage() {
     () => (graphState.status === 'ready' ? deriveRunOverlay(graphState.graph, timeline, timeline?.status ?? run?.status ?? '') : null),
     [graphState, timeline, run?.status],
   );
+  // How far each For Each has got ("Row 6 of 8, 5 done, 0 failed" and the per-step pills), from the same timeline.
+  const loopProgress = useMemo(() => (graphState.status === 'ready' ? deriveLoopProgress(graphState.graph, timeline) : undefined), [graphState, timeline]);
   // Node id to display name, from the same graph, for the Steps grid and the issue occurrence lines.
   const stepNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -508,6 +511,7 @@ export function RunDetailPage() {
             state={graphState}
             versionNumber={run.workflowVersionNumber}
             overlay={overlay}
+            loopProgress={loopProgress}
             selectedNodeId={selection?.nodeId ?? null}
             onSelectNode={selectNode}
             onClearSelection={() => setStepParam(null)}
