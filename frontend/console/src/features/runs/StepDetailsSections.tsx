@@ -10,6 +10,7 @@
  * Updated 2026-11-18 (build-connector-framework): an output that names an `artifactId` shows a Download control (needs `artifacts.download`).
  * Updated 2026-11-18 (build-run-tool-step): a Run tool step's result envelope shows its record count, a truncated notice and
  * "Download full result" (ToolResultSummary); a failed Run tool attempt shows its error code (`CODE: message`) as its own label.
+ * Updated 2026-11-27 (build-tabular-file-reading): a Read table step's output shows its facts, the first 50 rows and the skipped rows as plain text, or its error text and code (ReadTableSummary).
  * Updated 2026-11-19 (build-browser-engine): a browser step's screenshots show inline and its trace is an Admin-only download (BrowserEvidence).
  */
 import { useRunStepDetails } from './hooks/useRunStepDetails';
@@ -18,6 +19,7 @@ import { Button, CodeBlock, JsonView } from '@/shared/ui';
 import { ArtifactLinks } from '@/features/agent-hub/connectors/ArtifactParts';
 import { parseToolResultEnvelope, ToolResultSummary } from './ToolResultSummary';
 import { BrowserEvidence, findBrowserEvidence } from './BrowserEvidence';
+import { parseReadTableOutput, ReadTableSummary } from './ReadTableSummary';
 
 /** Gateway cut length, named in the shortened notice. */
 const CUT_CHARS = '8,000';
@@ -256,12 +258,14 @@ export function StepDetailsSections({ runId, nodeId, visit }: StepDetailsSection
   }
   const d: RunStepDetailsDto = result.details;
   const envelope = d.outputWithheld ? null : parseToolResultEnvelope(d.output, d.outputTruncated);
+  const readTable = d.outputWithheld ? null : parseReadTableOutput(d.output, d.outputTruncated);
   const evidence = findBrowserEvidence(d.outputWithheld ? null : d.output, d.outputTruncated, d.attempts.map((a) => a.errorMessage));
   return (
     <>
       <Payload title="Input" testId="drawer-step-input" text={d.input} truncated={d.inputTruncated} withheld={d.inputWithheld} withheldProperties={d.withheldProperties ?? []} />
       <Payload title="Output" testId="drawer-step-output" text={d.output} truncated={d.outputTruncated} withheld={d.outputWithheld} />
       {!d.outputWithheld && (envelope ? <ToolResultSummary result={envelope} /> : <ArtifactLinks text={d.output} />)}
+      {readTable && <ReadTableSummary result={readTable} errorMessages={d.attempts.map((a) => a.errorMessage)} />}
       <BrowserEvidence evidence={evidence} />
       <Attempts attempts={d.attempts} />
       <Usage recorded={d.usageRecorded} usage={d.usage} />

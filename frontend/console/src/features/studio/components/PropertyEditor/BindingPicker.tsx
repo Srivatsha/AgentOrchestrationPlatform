@@ -33,6 +33,8 @@ export interface BindingPickerProps {
   readonly contracts?: AgentContracts;
   /** The id of the property input this picker belongs to, so assistive tech can associate them. */
   readonly describedBy: string;
+  /** 'file' offers the file quick picks at the top of the menu (a file property such as Read table's File). */
+  readonly quickPicks?: 'file';
   /** Called with the text of the chosen binding, e.g. {{nodes.fetch.output.body}}. */
   readonly onInsert: (bindingText: string) => void;
 }
@@ -40,7 +42,7 @@ export interface BindingPickerProps {
 const itemClass = 'text-left text-xs px-2 py-1 rounded-sm text-ink hover:bg-surface-2 w-full';
 
 /** The insert-binding menu. */
-export function BindingPicker({ graph, registry, nodeId, assets, contracts, describedBy, onInsert }: BindingPickerProps) {
+export function BindingPicker({ graph, registry, nodeId, assets, contracts, describedBy, quickPicks, onInsert }: BindingPickerProps) {
   const [open, setOpen] = useState(false);
   const [inputPath, setInputPath] = useState('');
   const [itemPath, setItemPath] = useState('');
@@ -69,6 +71,20 @@ export function BindingPicker({ graph, registry, nodeId, assets, contracts, desc
 
       {open && (
         <div role="menu" data-testid="binding-picker-menu" className="flex flex-col gap-2 p-2 border border-border rounded-sm bg-surface max-h-64 overflow-y-auto">
+          {quickPicks === 'file' && (
+            <section aria-label="Quick picks" className="flex flex-col gap-1" data-testid="binding-quick-picks">
+              <h4 className="text-[10px] uppercase tracking-wide text-ink-muted font-semibold">Quick picks</h4>
+              <button type="button" role="menuitem" className={itemClass} onClick={() => choose('{{input.attachments[0].artifactId}}')}>
+                First email attachment
+              </button>
+              {available.inLoop && (
+                <button type="button" role="menuitem" className={itemClass} onClick={() => choose('{{item.artifactId}}')}>
+                  Current item&apos;s file
+                </button>
+              )}
+            </section>
+          )}
+
           <section aria-label="Workflow input" className="flex flex-col gap-1">
             <h4 className="text-[10px] uppercase tracking-wide text-ink-muted font-semibold">Workflow input</h4>
             <button type="button" role="menuitem" className={itemClass} onClick={() => choose(inputBinding())}>

@@ -448,6 +448,16 @@ export function IconDecision(props: IconProps) {
   );
 }
 
+/** Table: a grid with a header row (a spreadsheet or CSV table). */
+export function IconTable(props: IconProps) {
+  return (
+    <svg aria-hidden="true" {...base(props)}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 10h18M3 15h18M9 10v10" />
+    </svg>
+  );
+}
+
 /** Transform: two opposed arrows (reshape data). */
 export function IconTransform(props: IconProps) {
   return (

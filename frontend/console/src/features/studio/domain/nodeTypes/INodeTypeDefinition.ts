@@ -61,7 +61,13 @@ export interface JsonSchemaProperty {
    * agent chooser (it also renders the version chooser), 'agentVersion' is the version property that
    * chooser owns. The editor switches on this generic hint, never on a node type.
    */
-  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput';
+  /** Text shown in the empty input (Read table's File field). */
+  readonly placeholder?: string;
+  /** The sentence shown under a required field that is empty (instead of nothing), for example "Choose the file to read.". */
+  readonly requiredMessage?: string;
+  /** 'file' adds the file quick picks (first email attachment, the current loop item's file) to this property's binding picker. */
+  readonly quickPicks?: 'file';
+  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption';
 }
 
 /** A node type's full property schema: one entry per property key. */
@@ -126,6 +132,8 @@ export interface INodeTypeDefinition {
   readonly glyph?: string;
   /** Short sub-label the canvas renders under the node's title (e.g. "HITL wait — pauses the run" for approval.human), per this chunk's own AX requirement to match atlas §02's visual language. */
   readonly subLabel?: string;
+  /** Optional: the canvas sub-label for one node as configured (Read table shows its sheet and header row). When present it wins over {@link subLabel}. */
+  readonly subLabelFor?: (node: GraphNode) => string;
 
   /** JSON Schema used to render and validate the node's property editor. */
   getPropertySchema(): JsonSchema;

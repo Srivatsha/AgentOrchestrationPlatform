@@ -14,6 +14,7 @@ import { Button } from '@/shared/ui';
 import { useRef, type ChangeEvent } from 'react';
 import type { IAgentCatalogClient } from '@/shared/api/IAgentCatalogClient';
 import type { IToolCatalogClient } from '@/shared/api/IToolCatalogClient';
+import type { ITablePreviewClient } from '@/shared/api/ITablePreviewClient';
 import type { AssetSummary } from '@/shared/api/IAssetClient';
 import { SchemaEditor } from '@/shared/schema/SchemaEditor';
 import type { AgentContracts } from '../../domain/dataMapping/agentContracts';
@@ -28,6 +29,7 @@ import { AgentInputEditor } from './AgentInputEditor';
 import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
 import { ConnectorOperationPicker } from './ConnectorOperationPicker';
+import { ReadTableEditor } from './ReadTableEditor';
 import { ToolArgumentsEditor } from './ToolArgumentsEditor';
 import { ToolPinPicker } from './ToolPinPicker';
 
@@ -59,6 +61,10 @@ export interface NodePropertyEditorProps {
   readonly projectId?: string | null;
   /** The pinned agent versions' input and output schemas: typed binding paths, the typed input rows and type checks. Absent means schemas are not known. */
   readonly agentContracts?: AgentContracts;
+  /** The sample-file preview client for a Read table step; the preview panel shows only with this, a project and `canPreviewTable`. */
+  readonly tablePreviewClient?: ITablePreviewClient;
+  /** Whether the user may author workflows (the preview route needs `workflows.author`). */
+  readonly canPreviewTable?: boolean;
 }
 
 /** What the data-flow helpers (picker, credential-scope chooser) need, bundled so EditableField's props stay small. */
@@ -71,6 +77,8 @@ interface DataFlowContext {
   readonly readDefinitionManifest?: (definitionVersionId: string) => Promise<string>;
   readonly projectId?: string | null;
   readonly agentContracts?: AgentContracts;
+  readonly tablePreviewClient?: ITablePreviewClient;
+  readonly canPreviewTable?: boolean;
 }
 
 /** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
@@ -100,6 +108,11 @@ function EditableField({
   const inputId = `prop-${node.nodeId}-${key}`;
   // Declared before any early return: whether a picker or typed editor takes over can change while the field stays mounted (a catalog read finishing), and hooks must run in the same order every render.
   const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  // Read table's options: the whole grouped form renders once, in place of the Format property; the other option properties render nothing on their own.
+  if (field.picker === 'tableOption') return null;
+  if (field.picker === 'table') {
+    return <ReadTableEditor node={node} onPropertyChange={onPropertyChange} previewClient={dataFlow.tablePreviewClient} projectId={dataFlow.projectId} canPreview={dataFlow.canPreviewTable} />;
+  }
   // A property declared with a catalog picker is edited by AgentPinPicker (the agent field renders both
   // choosers; the version field is owned by it). Keyed on the schema hint, never on the node type.
   if ((field.picker === 'agent' || field.picker === 'agentVersion') && dataFlow.agentCatalog) {
@@ -179,6 +192,7 @@ function EditableField({
             textRef.current = el;
           }}
           type={field.type === 'number' ? 'number' : 'text'}
+          placeholder={field.placeholder}
           onChange={(e: ChangeEvent<HTMLInputElement>) => onPropertyChange(key, e.target.value)}
         />
       )}
@@ -190,6 +204,7 @@ function EditableField({
           assets={dataFlow.assets}
           contracts={dataFlow.agentContracts}
           describedBy={inputId}
+          quickPicks={field.quickPicks}
           onInsert={insertBinding}
         />
       )}
@@ -213,6 +228,11 @@ function EditableField({
           </select>
           <p className="text-[10px] text-ink-muted">Only the asset&apos;s scope name is stored. The secret is checked out by the Credential Broker at run time and is never shown or substituted into a value.</p>
         </div>
+      )}
+      {field.required && field.requiredMessage && currentValue.trim() === '' && (
+        <p className="text-xs px-2 py-1 rounded-sm bg-danger-tint text-danger" role="alert" data-testid={`prop-${node.nodeId}-${key}-required`}>
+          {field.requiredMessage}
+        </p>
       )}
       {jsonProblem && (
         <p className="text-xs px-2 py-1 rounded-sm bg-danger-tint text-danger" role="alert" data-testid={`prop-${node.nodeId}-${key}-json-problem`}>
@@ -282,8 +302,8 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest }: NodePropertyEditorProps) {
-  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest };
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable }: NodePropertyEditorProps) {
+  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);

@@ -15,6 +15,7 @@ import { TOKEN_CLASS, type CodeLanguage, type TokenKind } from '@/shared/ui/code
 const NODE_TYPE_TOKEN: Readonly<Record<string, TokenKind>> = {
   'toolkit.http': 'key',
   'tool.run': 'key',
+  'file.read_table': 'string',
   'notify.webhook': 'key',
   'harness.turn': 'keyword',
   'agent.invoke': 'keyword',
