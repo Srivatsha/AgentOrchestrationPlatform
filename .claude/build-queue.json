@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-28T07:30:33.221Z",
+  "updated": "2026-11-28T07:36:14.324Z",
   "steps": [
     {
       "step": 1,
@@ -130,7 +130,7 @@
       "step": 13,
       "label": "Queue dispatch and run results",
       "chunks": [
-        "IN PROGRESS build-queue-dispatch (Backend Architect (queue dispatch), C:/wt/qd, feat/queue-dispatch; UI waits for owner mockup)"
+        "IN PROGRESS build-queue-dispatch (backend approved b6fa74a6, migration 0075; Console slice waits for owner mockup)"
       ],
       "note": "Owner 2026-11-26: dispatcher and performer pattern so queue work scales across Runners. Dispatcher workflow: Read CSV (step 12) > For Each row > 'Add to queue' step, one item per row with fields from bindings and an optional batch id/reference. Performer workflow: the existing Queue trigger (merged queue consumer: one run per item, maxConcurrency, atomic claims, retries, crash recovery) with the item as input. Build: (1) the 'Add to queue' Studio step for a queue of the run's own project; (2) run results saved on the queue item (the run's output fields, such as an entry number, what was read back and issues; today a completed item records only its run id), shown in Runs > Queues; (3) a 'Read queue items' step (by queue, status, batch or date range, capped) so a separate summary workflow, started by a schedule (frequent intervals or end of day), can build the report and send it with the Send email step (step 14). No batch-finished trigger: the owner prefers a scheduled summary workflow. Rule for authors: keep all browser work for one item inside one agent step (one browser per agent step). Owner 2026-11-28: merge canvas frames when ready, then start steps 13 and 15 in parallel (fixed test tenants and users follow them). Only one full AgentRunner suite at a time (port 8843)."
     },

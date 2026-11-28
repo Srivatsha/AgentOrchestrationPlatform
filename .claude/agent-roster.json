@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-28T07:30:33.221Z",
+  "lastUpdated": "2026-11-28T07:36:14.324Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -3456,6 +3456,32 @@
       "status": "Completed",
       "startedAt": "2026-11-28T06:00:00.000Z",
       "completedAt": "2026-11-28T07:30:33.221Z"
+    },
+    {
+      "name": "Backend Architect (queue dispatch)",
+      "type": "architect",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Waiting",
+      "startedAt": "2026-11-28T06:00:00.000Z"
+    },
+    {
+      "name": "Backend Dev (queue dispatch)",
+      "type": "middleware-api-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:36:14.324Z"
+    },
+    {
+      "name": "Security Engineer (queue dispatch)",
+      "type": "security-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T07:36:14.324Z"
     }
   ]
 }
