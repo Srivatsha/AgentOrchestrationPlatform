@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { ApiError } from '@/shared/api/errors';
-import type { QueueItemStatus, QueueItemSummary } from '@/shared/api/IQueueClient';
+import type { QueueItemFilter, QueueItemStatus, QueueItemSummary } from '@/shared/api/IQueueClient';
 
 /** How often a visible tab re-fetches the current page. */
 export const QUEUE_ITEMS_POLL_MS = 5000;
@@ -38,7 +38,9 @@ export function mergeItems(prev: QueueItemSummary[], next: QueueItemSummary[]): 
   const byId = new Map(prev.map((i) => [i.itemId, i]));
   return next.map((incoming) => {
     const existing = byId.get(incoming.itemId);
-    const same = existing && (Object.keys(incoming) as (keyof QueueItemSummary)[]).every((k) => existing[k] === incoming[k]);
+    // Object members (input metadata, output ...) arrive as new objects on every poll, so they are compared by their JSON.
+    const equal = (a: unknown, b: unknown) => a === b || (typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
+    const same = existing && (Object.keys(incoming) as (keyof QueueItemSummary)[]).every((k) => equal(existing[k], incoming[k]));
     return same ? existing : incoming;
   });
 }
@@ -63,7 +65,10 @@ export function useQueueItems(
   pageSize: number,
   status: QueueItemStatus | null,
   pollMs: number = QUEUE_ITEMS_POLL_MS,
+  filter?: QueueItemFilter,
 ): UseQueueItemsResult {
+  const batchId = filter?.batchId ?? null;
+  const category = filter?.category ?? null;
   const { queueClient } = useClients();
   const [items, setItems] = useState<QueueItemSummary[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -87,7 +92,7 @@ export function useQueueItems(
     async (background: boolean, isCancelled: () => boolean) => {
       const seq = ++requestSeq.current;
       try {
-        const result = await queueClient.listItems(queueId, page, pageSize, status);
+        const result = await (batchId || category ? queueClient.listItems(queueId, page, pageSize, status, { batchId, category }) : queueClient.listItems(queueId, page, pageSize, status));
         if (isCancelled() || seq !== requestSeq.current) return;
         setItems((prev) => mergeItems(prev, result.items));
         setTotalCount(result.totalCount);
@@ -99,7 +104,7 @@ export function useQueueItems(
         if (!isCancelled() && seq === requestSeq.current) setIsLoading(false);
       }
     },
-    [queueClient, queueId, page, pageSize, status],
+    [queueClient, queueId, page, pageSize, status, batchId, category],
   );
 
   /**

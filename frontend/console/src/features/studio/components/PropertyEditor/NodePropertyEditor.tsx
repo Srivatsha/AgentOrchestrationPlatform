@@ -29,7 +29,11 @@ import { AgentInputEditor } from './AgentInputEditor';
 import { AgentPinPicker } from './AgentPinPicker';
 import { BindingPicker } from './BindingPicker';
 import { ConnectorOperationPicker } from './ConnectorOperationPicker';
+import { FieldsMappingEditor } from './FieldsMappingEditor';
 import { ReadTableEditor } from './ReadTableEditor';
+import { ReportingFieldsEditor } from './ReportingFieldsEditor';
+import { WorkQueuePicker } from './WorkQueuePicker';
+import type { IQueueClient } from '@/shared/api/IQueueClient';
 import { ToolArgumentsEditor } from './ToolArgumentsEditor';
 import { ToolPinPicker } from './ToolPinPicker';
 
@@ -65,6 +69,10 @@ export interface NodePropertyEditorProps {
   readonly tablePreviewClient?: ITablePreviewClient;
   /** Whether the user may author workflows (the preview route needs `workflows.author`). */
   readonly canPreviewTable?: boolean;
+  /** The work queue client for the work queue picker (Add to work queue, Read work queue items); without it the picker is a plain id box. */
+  readonly queueClient?: IQueueClient;
+  /** True when the workflow has a Queue trigger (its End step then offers a Result). Undefined means not known. */
+  readonly hasQueueTrigger?: boolean;
 }
 
 /** What the data-flow helpers (picker, credential-scope chooser) need, bundled so EditableField's props stay small. */
@@ -79,6 +87,7 @@ interface DataFlowContext {
   readonly agentContracts?: AgentContracts;
   readonly tablePreviewClient?: ITablePreviewClient;
   readonly canPreviewTable?: boolean;
+  readonly queueClient?: IQueueClient;
 }
 
 /** One schema field + its key, as iterated by renderField/renderFieldGroup below. */
@@ -110,6 +119,17 @@ function EditableField({
   const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   // Read table's options: the whole grouped form renders once, in place of the Format property; the other option properties render nothing on their own.
   if (field.picker === 'tableOption') return null;
+  // The work queue steps' pickers and list editors, keyed on the schema hint like the others (build-queue-dispatch).
+  if (field.picker === 'workQueue' && dataFlow.queueClient) {
+    return <WorkQueuePicker node={node} projectId={dataFlow.projectId} queueClient={dataFlow.queueClient} onPropertyChange={onPropertyChange} />;
+  }
+  if (field.picker === 'fieldsMapping') {
+    const requireOne = field.required === true;
+    return <FieldsMappingEditor node={node} propertyKey={key} title={field.title} description={field.description} requireOne={requireOne} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
+  }
+  if (field.picker === 'reportingFields') {
+    return <ReportingFieldsEditor node={node} title={field.title} description={field.description} onPropertyChange={onPropertyChange} graph={dataFlow.graph} registry={dataFlow.registry} assets={dataFlow.assets} contracts={dataFlow.agentContracts} />;
+  }
   if (field.picker === 'table') {
     return <ReadTableEditor node={node} onPropertyChange={onPropertyChange} previewClient={dataFlow.tablePreviewClient} projectId={dataFlow.projectId} canPreview={dataFlow.canPreviewTable} />;
   }
@@ -167,7 +187,7 @@ function EditableField({
           <option value="">— choose —</option>
           {(field.enumValues ?? []).map((value) => (
             <option key={value} value={value}>
-              {value}
+              {field.enumLabels?.[value] ?? value}
             </option>
           ))}
         </select>
@@ -302,12 +322,12 @@ function bindingIssuesFor(node: GraphNode, dataFlow: DataFlowContext, definition
  * 4. Every input carries a real, associated `<label>` (via htmlFor/id) - no icon-only or
  *    unlabeled control, per this chunk's accessibility bar.
  */
-export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable }: NodePropertyEditorProps) {
-  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable };
+export function NodePropertyEditor({ node, definition, isStart, onPropertyChange, onDisplayNameChange, onSetAsStart, onDelete, graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient, hasQueueTrigger }: NodePropertyEditorProps) {
+  const dataFlow: DataFlowContext = { graph, registry, assets, agentCatalog, toolCatalog, projectId, agentContracts, readDefinitionManifest, tablePreviewClient, canPreviewTable, queueClient };
   const bindingIssues = bindingIssuesFor(node, dataFlow, definition);
   const schema = definition?.getPropertySchema() ?? {};
   const outputSchema = definition?.getOutputSchema?.(node);
-  const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key, { agentContracts }) ?? true));
+  const entries = Object.entries(schema).filter(([key, field]) => field.picker !== 'connector' && field.picker !== 'connectorOperation' && (definition?.isPropertyApplicable?.(node, key, { agentContracts, hasQueueTrigger }) ?? true));
   const hasConnectorPicker = Object.values(schema).some((field) => field.picker === 'connector');
   const inputFields = entries.filter(([, field]) => field.role === 'input');
   const configFields = entries.filter(([, field]) => field.role === 'config');

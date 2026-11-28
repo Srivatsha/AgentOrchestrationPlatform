@@ -11,7 +11,7 @@
  */
 import type { IApprovalClient } from '@/shared/api/IApprovalClient';
 import type { IProjectClient, ProjectMember, ProjectSummary } from '@/shared/api/IProjectClient';
-import type { IQueueClient, QueueItemStatus, QueueItemsPage, WorkQueueSummary } from '@/shared/api/IQueueClient';
+import type { IQueueClient, QueueExportResult, QueueItemDetail, QueueItemFilter, QueueItemStatus, QueueItemsPage, WorkQueueSummary } from '@/shared/api/IQueueClient';
 import type { AssetSummary, AssetTypeName, IAssetClient } from '@/shared/api/IAssetClient';
 import type { IPersonaClient, Persona } from '@/shared/api/IPersonaClient';
 import type { AdminUser, DirectoryMember, IAdminUsersClient, PersonaHolders } from '@/shared/api/IAdminUsersClient';
@@ -294,9 +294,27 @@ export class FakeQueueClient extends RecordingFake implements IQueueClient {
   }
 
   /** @returns The configured items page. */
-  async listItems(queueId: string, page: number, pageSize: number, status?: QueueItemStatus | null): Promise<QueueItemsPage> {
-    this.record('listItems', [queueId, page, pageSize, status]);
+  async listItems(queueId: string, page: number, pageSize: number, status?: QueueItemStatus | null, filter?: QueueItemFilter): Promise<QueueItemsPage> {
+    this.record('listItems', filter ? [queueId, page, pageSize, status, filter] : [queueId, page, pageSize, status]);
     return this.itemsPage;
+  }
+
+  /** The detail `getItem` returns; when null, `getItem` builds one from the first item of the page. */
+  detail: QueueItemDetail | null = null;
+  /** What `exportItems` returns, or an error to throw. */
+  exportResult: QueueExportResult | Error = { blob: new Blob(['a']), truncated: false };
+
+  /** @returns The configured detail. */
+  async getItem(queueId: string, itemId: string): Promise<QueueItemDetail> {
+    this.record('getItem', [queueId, itemId]);
+    return this.detail ?? { item: this.itemsPage.items.find((i) => i.itemId === itemId) ?? this.itemsPage.items[0], attempts: null };
+  }
+
+  /** Records the export and returns (or throws) the configured result. */
+  async exportItems(queueId: string, status?: QueueItemStatus | null, filter?: QueueItemFilter): Promise<QueueExportResult> {
+    this.record('exportItems', [queueId, status ?? null, filter ?? {}]);
+    if (this.exportResult instanceof Error) throw this.exportResult;
+    return this.exportResult;
   }
 
   /** Records the re-queue. */

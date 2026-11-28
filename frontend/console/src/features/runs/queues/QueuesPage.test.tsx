@@ -34,7 +34,7 @@ function queue(over: Partial<WorkQueueSummary>): WorkQueueSummary {
 
 /** Renders the page over a fake client. */
 function renderPage(listQueues: IQueueClient['listQueues'], codes: readonly string[] = ALL_CODES) {
-  const client = { listQueues, createQueue: vi.fn(), listItems: vi.fn(), requeueItem: vi.fn(), addItem: vi.fn() } as IQueueClient;
+  const client = { listQueues, createQueue: vi.fn(), listItems: vi.fn(), requeueItem: vi.fn(), addItem: vi.fn(), getItem: vi.fn(), exportItems: vi.fn() } as IQueueClient;
   render(
     <MemoryRouter>
       <AuthContextTestHarness session={null} permissions={codes}>
@@ -54,8 +54,8 @@ describe('QueuesPage', () => {
 
   it('shows loading then the empty state', async () => {
     renderPage(async () => []);
-    expect(screen.getByText('Loading queues…')).toBeInTheDocument();
-    expect(await screen.findByText(/No queues yet/)).toBeInTheDocument();
+    expect(screen.getByText('Loading work queues…')).toBeInTheDocument();
+    expect(await screen.findByText(/No work queues yet/)).toBeInTheDocument();
   });
 
   it('shows an error alert', async () => {
@@ -79,15 +79,15 @@ describe('QueuesPage', () => {
 describe('QueuesPage permission gating', () => {
   it('shows New queue to a user who may create queues, with no read-only note', async () => {
     renderPage(async () => [], codesFor('queue.create'));
-    await screen.findByText(/No queues yet/);
-    expect(screen.getByRole('button', { name: /new queue/i })).toBeInTheDocument();
+    await screen.findByText(/No work queues yet/);
+    expect(screen.getByRole('button', { name: /new work queue/i })).toBeInTheDocument();
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 
   it('hides New queue and shows a read-only note to a user who may not', async () => {
     renderPage(async () => [], []);
-    await screen.findByText(/No queues yet/);
-    expect(screen.queryByRole('button', { name: /new queue/i })).not.toBeInTheDocument();
+    await screen.findByText(/No work queues yet/);
+    expect(screen.queryByRole('button', { name: /new work queue/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('toolbar', { name: 'Queue actions' })).not.toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent(/do not allow creating/);
   });

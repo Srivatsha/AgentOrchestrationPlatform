@@ -21,6 +21,8 @@ export interface JsonSchemaProperty {
   readonly default?: string;
   /** Only present when type is "enum" -- the allowed values, e.g. populated from the real connector catalog for toolkit.http's ConnectorType field. */
   readonly enumValues?: readonly string[];
+  /** Optional readable labels for the allowed values (the value is saved, the label is shown), for example single shown as "One item (use inside For Each)". */
+  readonly enumLabels?: Readonly<Record<string, string>>;
   /** Short help text shown under the field in PropertyEditor. */
   readonly description?: string;
   /**
@@ -67,7 +69,7 @@ export interface JsonSchemaProperty {
   readonly requiredMessage?: string;
   /** 'file' adds the file quick picks (first email attachment, the current loop item's file) to this property's binding picker. */
   readonly quickPicks?: 'file';
-  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption';
+  readonly picker?: 'agent' | 'agentVersion' | 'connector' | 'connectorOperation' | 'tool' | 'toolVersion' | 'toolArguments' | 'agentInput' | 'table' | 'tableOption' | 'workQueue' | 'fieldsMapping' | 'reportingFields';
 }
 
 /** A node type's full property schema: one entry per property key. */
@@ -87,6 +89,8 @@ export type AgentPinStatus = 'published' | 'draft' | 'not-found';
 export interface NodeValidationContext {
   /** The id of the workflow definition being edited -- lets workflow.call reject a self-call at authoring time. */
   readonly currentWorkflowId?: string;
+  /** True when the workflow has a Queue trigger (so it is a work queue performer and its End step offers a Result). Absent means not known. */
+  readonly hasQueueTrigger?: boolean;
   /**
    * What the Agent Catalog says about each pinned agent version, keyed by lower-case agentVersionId.
    * Absent (or a version missing from the map) means "not known yet", so the pin check is skipped
@@ -157,7 +161,7 @@ export interface INodeTypeDefinition {
    * editor hides a property that does not apply (toolkit.http's Url, Method and Body belong to the
    * HttpApi request operation only); its stored value is never removed. Omit when every property always applies.
    */
-  isPropertyApplicable?(node: GraphNode, key: string, context?: Pick<NodeValidationContext, 'agentContracts'>): boolean;
+  isPropertyApplicable?(node: GraphNode, key: string, context?: Pick<NodeValidationContext, 'agentContracts' | 'hasQueueTrigger'>): boolean;
 
   /**
    * Validates one node instance beyond generic schema validation.
