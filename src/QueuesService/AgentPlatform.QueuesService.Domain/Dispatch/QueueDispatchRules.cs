@@ -32,6 +32,15 @@ public static class QueueDispatchRules
     /// <summary>Largest content, in UTF-8 bytes, at the default.</summary>
     public const int DefaultMaxContentBytes = 64 * 1024;
 
+    /// <summary>Characters kept free at the end of the node key for the bulk row suffix "/r&lt;row&gt;" (a row number has at most 10 digits).</summary>
+    public const int RowKeySuffixReserve = 12;
+
+    /// <summary>Builds the idempotency key of one row of a bulk add.</summary>
+    /// <param name="nodeKey">The step key, <c>nodeId#visit</c>.</param>
+    /// <param name="row">The row number.</param>
+    /// <returns><c>nodeKey/r&lt;row&gt;</c>, at most 300 characters when the node key is at most 288.</returns>
+    public static string BulkRowKey(string nodeKey, int row) => nodeKey + "/r" + row.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private static readonly Regex NodeKeyPattern = new("^[A-Za-z0-9_.#-]{1,300}$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>Checks the node key grammar and returns its node id part.</summary>

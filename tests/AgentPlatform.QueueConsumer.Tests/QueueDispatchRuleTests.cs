@@ -83,7 +83,7 @@ public sealed class QueueDispatchRuleTests
 
     // ---------------------------------------------------------------- mapper: declared result
 
-    /// <summary>The declared result is stored under "result" with the run id and attempt.</summary>
+    /// <summary>The declared result is stored under "result" in the new OutputData shape (v 1, outcome Successful).</summary>
     [Fact]
     public void Mapper_StoresTheDeclaredResult()
     {
@@ -91,7 +91,8 @@ public sealed class QueueDispatchRuleTests
         Assert.True(outcome.Succeeded);
         using var doc = JsonDocument.Parse(outcome.OutputJson!);
         Assert.Equal("E1", doc.RootElement.GetProperty("result").GetProperty("entry").GetString());
-        Assert.Equal(2, doc.RootElement.GetProperty("attempt").GetInt32());
+        Assert.Equal(1, doc.RootElement.GetProperty("v").GetInt32());
+        Assert.Equal("Successful", doc.RootElement.GetProperty("outcome").GetString());
         Assert.False(doc.RootElement.TryGetProperty("resultError", out _));
     }
 
@@ -107,7 +108,7 @@ public sealed class QueueDispatchRuleTests
         Assert.DoesNotContain("Acme", outcome.OutputJson, StringComparison.Ordinal);
     }
 
-    /// <summary>A failed item (a failing terminal, a Failed or Cancelled run) stores no result even when one was declared.</summary>
+    /// <summary>A Failed or Cancelled run stores no result even when one was declared (its OutputData says only the outcome); a failing End step (Business) keeps what it declared.</summary>
     [Theory]
     [InlineData("Failed")]
     [InlineData("Cancelled")]
@@ -115,15 +116,23 @@ public sealed class QueueDispatchRuleTests
     {
         var outcome = QueueOutcomeMapper.Map(Run(status, RunOutput("{\"queueItemResult\":{\"entry\":\"E1\"}}")));
         Assert.False(outcome.Succeeded);
-        Assert.Null(outcome.OutputJson);
+        using (var failedDoc = JsonDocument.Parse(outcome.OutputJson!))
+        {
+            Assert.False(failedDoc.RootElement.TryGetProperty("result", out _));
+            Assert.Equal(status, failedDoc.RootElement.GetProperty("outcome").GetString());
+        }
+
         Assert.DoesNotContain("E1", outcome.FailureMessage, StringComparison.Ordinal);
 
         var failingTerminal = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"entry\":\"E1\"}}", succeeded: false)));
         Assert.False(failingTerminal.Succeeded);
-        Assert.Null(failingTerminal.OutputJson);
+        Assert.Equal("Business", failingTerminal.Category);
+        using var businessDoc = JsonDocument.Parse(failingTerminal.OutputJson!);
+        Assert.Equal("Failed", businessDoc.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal("E1", businessDoc.RootElement.GetProperty("result").GetProperty("entry").GetString());
     }
 
-    /// <summary>A result over 16 KiB is not stored and not cut: the item records RESULT_TOO_LARGE; just under the cap is stored whole.</summary>
+    /// <summary>A result over 16 KiB is not stored and not cut: the item records RESULT_TOO_LARGE; a result that fits with its OutputData envelope inside 16384 characters is stored whole. A result just under 16 KiB that no longer fits next to the envelope falls back to RESULT_TOO_LARGE (the item is never failed for size).</summary>
     [Fact]
     public void Mapper_CapsTheResultAt16KiB()
     {
@@ -133,9 +142,16 @@ public sealed class QueueDispatchRuleTests
         Assert.Equal("RESULT_TOO_LARGE", bigDoc.RootElement.GetProperty("resultError").GetString());
         Assert.False(bigDoc.RootElement.TryGetProperty("result", out _));
 
-        var fits = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"t\":\"" + new string('x', 16 * 1024 - 20) + "\"}}")));
+        var fits = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"t\":\"" + new string('x', 16 * 1024 - 120) + "\"}}")));
         using var fitsDoc = JsonDocument.Parse(fits.OutputJson!);
-        Assert.Equal(16 * 1024 - 20, fitsDoc.RootElement.GetProperty("result").GetProperty("t").GetString()!.Length);
+        Assert.Equal(16 * 1024 - 120, fitsDoc.RootElement.GetProperty("result").GetProperty("t").GetString()!.Length);
+        Assert.True(fits.OutputJson!.Length <= 16384);
+
+        var nearlyFull = QueueOutcomeMapper.Map(Run("Completed", RunOutput("{\"queueItemResult\":{\"t\":\"" + new string('x', 16 * 1024 - 20) + "\"}}")));
+        Assert.True(nearlyFull.Succeeded);
+        using var fullDoc = JsonDocument.Parse(nearlyFull.OutputJson!);
+        Assert.Equal("RESULT_TOO_LARGE", fullDoc.RootElement.GetProperty("resultError").GetString());
+        Assert.Equal("Successful", fullDoc.RootElement.GetProperty("outcome").GetString());
     }
 
     /// <summary>Nesting beyond 8 levels, a result that is not an object and an unreadable result are RESULT_INVALID.</summary>

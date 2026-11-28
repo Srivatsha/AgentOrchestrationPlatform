@@ -112,7 +112,7 @@ public sealed class RuleTests
         Assert.DoesNotContain("ACME-42", text, StringComparison.Ordinal);
     }
 
-    /// <summary>Completed with a successful output completes the item; the item output holds only the run id and attempt.</summary>
+    /// <summary>Completed with a successful output completes the item; the item output is the new OutputData shape with only v and outcome (nothing declared).</summary>
     [Fact]
     public void Outcome_CompletedAndSucceeded_IsSuccess()
     {
@@ -120,7 +120,8 @@ public sealed class RuleTests
         Assert.True(outcome.Succeeded);
         Assert.Null(outcome.FailureMessage);
         using var doc = JsonDocument.Parse(outcome.OutputJson!);
-        Assert.Equal(2, doc.RootElement.GetProperty("attempt").GetInt32());
+        Assert.Equal(1, doc.RootElement.GetProperty("v").GetInt32());
+        Assert.Equal("Successful", doc.RootElement.GetProperty("outcome").GetString());
         Assert.Equal(2, doc.RootElement.EnumerateObject().Count());
     }
 
@@ -135,8 +136,12 @@ public sealed class RuleTests
     {
         var outcome = QueueOutcomeMapper.Map(Run("Completed", "{\"FinalNodeId\":\"reject\",\"Succeeded\":false,\"OutputSummary\":\"Invoice total does not match the purchase order\"}"));
         Assert.False(outcome.Succeeded);
-        Assert.Contains("Invoice total does not match", outcome.FailureMessage, StringComparison.Ordinal);
-        Assert.Contains("node reject", outcome.FailureMessage, StringComparison.Ordinal);
+        // A failing End step is a Business failure: it is not retried, and with no declared queueFailure it carries the default code and message (not the run's summary).
+        Assert.Equal("Business", outcome.Category);
+        Assert.Equal("BUSINESS_FAILED", outcome.ReasonCode);
+        Assert.False(outcome.AllowRetry);
+        Assert.Equal(QueueOutcomeKind.Failed, outcome.Kind);
+        Assert.Contains("stopped this item on purpose", outcome.FailureMessage, StringComparison.Ordinal);
         Assert.EndsWith("[run 33333333-3333-3333-3333-333333333333]", outcome.FailureMessage, StringComparison.Ordinal);
     }
 

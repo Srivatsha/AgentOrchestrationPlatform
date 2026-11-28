@@ -216,6 +216,7 @@ builder.Services.AddQueueDispatch(
     queueDispatchOptions);
 builder.Services.AddSingleton<AgentPlatform.Audit.Domain.IAuditEventTypeProvider, AgentPlatform.PlatformApi.QueueDispatchAuditEventTypes>();
 builder.Services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IQueueDispatchAudit, AgentPlatform.PlatformApi.QueueDispatchAuditAdapter>();
+builder.Services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IQueueTextRedactor, AgentPlatform.PlatformApi.QueueTextRedactorAdapter>(); // shared run-text redaction for item reporting fields
 builder.Services.AddScoped<AgentPlatform.QueuesService.Application.Interfaces.IRunProjectValidator, AgentPlatform.PlatformApi.RunProjectValidator>(); // project of the run, tenant-filtered, no membership question
 
 // build-email-intake: the intake routes (project-scoped user routes through IProjectAccessPolicy) and the dispatcher that turns stored messages into queue items or

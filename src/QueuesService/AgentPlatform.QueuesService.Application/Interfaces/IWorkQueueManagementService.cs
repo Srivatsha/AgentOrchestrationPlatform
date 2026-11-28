@@ -38,7 +38,8 @@ public interface IWorkQueueManagementService
     /// <param name="pageSize">Items per page.</param>
     /// <param name="status">Optional status filter (additive, queue operations); null lists every status.</param>
     /// <param name="batchId">Optional batch id filter (build-queue-dispatch); null lists every batch.</param>
-    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null);
+    /// <param name="category">Optional failure category filter, Business or System (the last ended attempt's category); null lists every item.</param>
+    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null, string? category = null);
 
     /// <summary>Same query as <see cref="ListItemsAsync"/> but also returns the total number of items
     /// matching the filter, so the Console can page. Read-only; same not-found collapse.</summary>
@@ -47,7 +48,14 @@ public interface IWorkQueueManagementService
     /// <param name="pageSize">Items per page.</param>
     /// <param name="status">Optional status filter; null lists every status.</param>
     /// <param name="batchId">Optional batch id filter (build-queue-dispatch); null lists every batch.</param>
-    Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null);
+    /// <param name="category">Optional failure category filter, Business or System; null lists every item.</param>
+    Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null, string? category = null);
+
+    /// <summary>Reads one item with its full attempts history. Read-only; the queue must belong to the ambient tenant and hold the item, else QueueItemNotFoundException (the same answer for a
+    /// missing, foreign or wrong-queue item).</summary>
+    /// <param name="queueId">The queue the item belongs to.</param>
+    /// <param name="itemId">The item.</param>
+    Task<QueueItemDetail> GetItemDetailAsync(Guid queueId, Guid itemId);
 
     /// <summary>Manually re-queues one Failed or Abandoned item (component-technical-specification.md
     /// section 16, queue operations).</summary>

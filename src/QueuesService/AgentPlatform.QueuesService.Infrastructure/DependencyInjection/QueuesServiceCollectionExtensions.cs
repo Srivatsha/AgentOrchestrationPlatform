@@ -70,6 +70,7 @@ public static class QueuesServiceCollectionExtensions
         services.AddScoped<IQueueMaintenanceService>(sp => sp.GetRequiredService<EfQueueMaintenanceService>());
         services.AddScoped<IQueueStaleClaimRecovery>(sp => sp.GetRequiredService<EfQueueMaintenanceService>());
         services.AddScoped<IWorkQueueManagementService, EfWorkQueueManagementService>();
+        services.AddScoped<IQueueItemExporter, EfQueueItemExporter>(); // build-queue-dispatch: CSV export of a queue's items
 
         // build-queue-consumer: the item-to-run link (system-level raw SQL; its tenant comes from each item's own queue row).
         services.AddScoped<IQueueRunLinkStore>(sp => new SqlQueueRunLinkStore(connectionString, sp.GetRequiredService<TimeProvider>()));

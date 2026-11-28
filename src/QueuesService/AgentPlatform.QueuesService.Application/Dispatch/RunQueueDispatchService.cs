@@ -6,6 +6,8 @@
 //   2. The run's own PINNED graph must hold a step of the right type (queue.add_item / queue.read_items) whose pinned QueueId equals the request's (QD-A01 / QD-C04): the
 //      "QueueId is not bindable" rule becomes a server-side fact, and a compromised Runner can only reach queues a promoted workflow of an active run already names.
 //   3. Shape rules (QueueDispatchRules) and the caps, which the store enforces exactly under application locks (QD-A04).
+// BULK ADD (AddBulkAsync, owner decision 2026-11-28): the same scope and graph checks, then ALL rows are validated before anything is written (the first bad row is named by number and
+// rule, never by value), then the store inserts every row in ONE transaction, keyed per row "<nodeKey>/r<row>" so a retry or replay adds nothing twice. One audit record per call, counts only.
 // Every refusal of steps 1 and 2 is the same QUEUE_NOT_FOUND result (the route answers one identical 404); the precise reason goes ONLY to the audit row (QD-C17). Audit: a granted add
 // is written by the store's callback BEFORE the insert commits (an audit failure rolls the insert back: Unavailable); a granted read is written before the answer. Nothing here logs or
 // audits content, a reference, a batch id or a result.
@@ -33,6 +35,7 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
     private readonly IQueueDispatchAudit _audit;
     private readonly QueueDispatchOptions _options;
     private readonly TimeProvider _time;
+    private readonly Func<string, string>? _redact;
 
     /// <summary>Creates the service.</summary>
     /// <param name="scope">Loads the run and queue facts.</param>
@@ -41,8 +44,10 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
     /// <param name="audit">Writes the audit records.</param>
     /// <param name="options">The caps.</param>
     /// <param name="time">The clock.</param>
-    public RunQueueDispatchService(IRunQueueScopeReader scope, IRunQueueDispatchStore store, IRunProjectValidator projects, IQueueDispatchAudit audit, QueueDispatchOptions options, TimeProvider time)
+    /// <param name="redactor">The shared run-text redaction filter applied to text reporting fields (optional).</param>
+    public RunQueueDispatchService(IRunQueueScopeReader scope, IRunQueueDispatchStore store, IRunProjectValidator projects, IQueueDispatchAudit audit, QueueDispatchOptions options, TimeProvider time, IQueueTextRedactor? redactor = null)
     {
+        _redact = redactor is null ? null : redactor.Redact;
         _scope = scope;
         _store = store;
         _projects = projects;
@@ -95,9 +100,22 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
             return await DenyAddAsync(facts, contentCode, contentCode, cancellationToken).ConfigureAwait(false);
         }
 
+        var now = _time.GetUtcNow().UtcDateTime;
+        var fieldCheck = QueueFieldRules.Validate(request.Fields, _redact);
+        if (fieldCheck.Invalid)
+        {
+            return await DenyAddAsync(facts, QueueDispatchCodes.FieldInvalid, QueueDispatchCodes.FieldInvalid, cancellationToken, fieldCheck.FieldName).ConfigureAwait(false);
+        }
+
+        var metadata = QueueInputMetadata.Build(QueueInputMetadata.SourceWorkflow, runId, scope!.WorkflowVersionId, nodeId, request.BatchId, null, now, fieldCheck.Fields);
+        if (metadata is null)
+        {
+            return await DenyAddAsync(facts, QueueDispatchCodes.FieldInvalid, QueueDispatchCodes.FieldInvalid, cancellationToken).ConfigureAwait(false);
+        }
+
         var command = new StoreAddCommand(
             tenantId, request.QueueId, runId, request.NodeKey, canonical, request.Reference, request.BatchId,
-            _options.MaxItemsPerRun, _options.MaxBacklog, _options.MaxDispatchDepth, _time.GetUtcNow().UtcDateTime);
+            _options.MaxItemsPerRun, _options.MaxBacklog, _options.MaxDispatchDepth, now, metadata);
 
         StoreAddResult stored;
         try
@@ -124,6 +142,175 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
         }
 
         return new AddRunQueueItemResult(null, stored.ItemId, stored.Duplicate);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Run the scope and graph checks as the single add does (the step must be a queue.add_item step of the run's pinned graph that names this queue); any refusal audits Denied and
+    ///    answers QUEUE_NOT_FOUND.
+    /// 2. Validate EVERYTHING before writing: the node key (also short enough for the row suffix), 1 to MaxItemsPerRun rows, the batch id, the shared reporting fields, then each row in order
+    ///    (unique non-negative row number, reference, content as an object within 64 KB, its own fields merged over the shared ones within 30 fields and the 8 KB metadata cap). The first
+    ///    failing row is refused naming the row number and the rule, never a value.
+    /// 3. Hand the validated rows to the store, which inserts them all in ONE transaction under the run and queue locks, with a callback that writes the single required Granted audit record
+    ///    (counts only) before the commit.
+    /// 4. Audit a replay (best effort) and every store refusal Denied.
+    /// </remarks>
+    public async Task<AddBulkQueueItemsResult> AddBulkAsync(Guid tenantId, Guid runId, AddBulkQueueItemsRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var rowCount = request.Rows?.Count ?? 0;
+        var nodeKeyOk = QueueDispatchRules.TryParseNodeKey(request.NodeKey, out var nodeId);
+        var facts = new DispatchAuditRecord(DispatchAuditKind.AddDenied, tenantId, null, null, runId, request.QueueId, null, nodeKeyOk ? nodeId : null, null, Rows: rowCount);
+
+        var scope = await _scope.LoadAsync(tenantId, runId, request.QueueId, cancellationToken).ConfigureAwait(false);
+        var (refusal, projectId) = await CheckScopeAsync(scope, cancellationToken).ConfigureAwait(false);
+        facts = facts with { ProjectId = projectId ?? scope?.ProjectId, WorkflowId = scope?.WorkflowId };
+        if (refusal is null && !nodeKeyOk)
+        {
+            return await DenyBulkAsync(facts, rowCount, QueueDispatchCodes.RequestInvalid, AddBulkQueueItemsResult.Refused(QueueDispatchCodes.RequestInvalid), cancellationToken).ConfigureAwait(false);
+        }
+
+        if (refusal is null && !GraphNamesQueue(scope!, nodeId, AddNodeType, request.QueueId))
+        {
+            refusal = QueueDispatchCodes.ReasonNodeNotInGraph;
+        }
+
+        if (refusal is not null)
+        {
+            return await DenyBulkAsync(facts, rowCount, refusal, AddBulkQueueItemsResult.Refused(QueueDispatchCodes.QueueNotFound), cancellationToken).ConfigureAwait(false);
+        }
+
+        var now = _time.GetUtcNow().UtcDateTime;
+        var validated = ValidateBulk(request, scope!, runId, nodeId, now, out var command, tenantId);
+        if (validated is not null)
+        {
+            return await DenyBulkAsync(facts, rowCount, validated.Code!, validated, cancellationToken).ConfigureAwait(false);
+        }
+
+        StoreBulkResult stored;
+        try
+        {
+            stored = await _store.AddBulkAsync(
+                command!,
+                (result, token) => _audit.RecordAsync(facts with { Kind = DispatchAuditKind.BulkAddGranted, Count = result.Added, Skipped = result.Skipped, Rows = rowCount }, token),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            stored = new StoreBulkResult(QueueDispatchCodes.Unavailable, 0, 0, false, Array.Empty<Guid>());
+        }
+
+        if (stored.Code is not null)
+        {
+            return await DenyBulkAsync(facts, rowCount, stored.Code, AddBulkQueueItemsResult.Refused(stored.Code), cancellationToken).ConfigureAwait(false);
+        }
+
+        if (stored.Duplicate)
+        {
+            await _audit.RecordAsync(facts with { Kind = DispatchAuditKind.BulkAddDuplicate, Count = stored.Added, Skipped = stored.Skipped, Rows = rowCount }, cancellationToken).ConfigureAwait(false);
+        }
+
+        return new AddBulkQueueItemsResult(null, stored.Added, stored.Skipped, stored.Duplicate, stored.ItemIds);
+    }
+
+    /// <summary>Validates a whole bulk request and builds the store command; returns the refusal of the first problem, or null when every row is valid.</summary>
+    /// <param name="request">The request.</param>
+    /// <param name="scope">The loaded scope (for the pinned workflow version).</param>
+    /// <param name="runId">The run.</param>
+    /// <param name="nodeId">The step's node id.</param>
+    /// <param name="now">The server clock.</param>
+    /// <param name="command">The store command when valid.</param>
+    /// <param name="tenantId">The token's tenant.</param>
+    /// <returns>A refusal naming the row and rule (never a value), or null.</returns>
+    private AddBulkQueueItemsResult? ValidateBulk(AddBulkQueueItemsRequest request, RunQueueScope scope, Guid runId, string nodeId, DateTime now, out StoreBulkCommand? command, Guid tenantId)
+    {
+        command = null;
+        var rows = request.Rows;
+        if (rows is null || rows.Count == 0)
+        {
+            return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.RowInvalid, null, "empty");
+        }
+
+        if (rows.Count > _options.MaxItemsPerRun)
+        {
+            return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.RowInvalid, null, "too_many_rows");
+        }
+
+        // The row key is "<nodeKey>/r<row>": it must fit the 300 character column.
+        if (request.NodeKey.Length > QueueDispatchRules.MaxNodeKeyLength - QueueDispatchRules.RowKeySuffixReserve
+            || (request.BatchId is not null && !QueueDispatchRules.IsSafeLabel(request.BatchId, QueueDispatchRules.MaxBatchIdLength)))
+        {
+            return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.RequestInvalid);
+        }
+
+        var shared = QueueFieldRules.Validate(request.ReportingFields, _redact);
+        if (shared.Invalid)
+        {
+            return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.FieldInvalid, null, null, shared.FieldName);
+        }
+
+        var seenRows = new HashSet<int>();
+        var storeRows = new List<StoreBulkRow>(rows.Count);
+        foreach (var row in rows)
+        {
+            if (row.Row < 0 || !seenRows.Add(row.Row))
+            {
+                return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.RowInvalid, row.Row, "row");
+            }
+
+            if (row.Reference is not null && !QueueDispatchRules.IsSafeLabel(row.Reference, QueueDispatchRules.MaxReferenceLength))
+            {
+                return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.RowInvalid, row.Row, "reference");
+            }
+
+            var contentCode = QueueDispatchRules.ValidateContent(row.ContentJson, _options.MaxContentBytes, out var canonical);
+            if (contentCode is not null)
+            {
+                return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.RowInvalid, row.Row, contentCode == QueueDispatchCodes.ContentTooLarge ? "content_too_large" : "content");
+            }
+
+            var own = QueueFieldRules.Validate(row.Fields, _redact);
+            if (own.Invalid)
+            {
+                return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.FieldInvalid, row.Row, null, own.FieldName);
+            }
+
+            var merged = MergeFields(shared.Fields, own.Fields);
+            if (merged.Count > QueueFieldRules.MaxFields)
+            {
+                return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.FieldInvalid, row.Row);
+            }
+
+            var metadata = QueueInputMetadata.Build(QueueInputMetadata.SourceWorkflow, runId, scope.WorkflowVersionId, nodeId, request.BatchId, row.Row, now, merged);
+            if (metadata is null)
+            {
+                return AddBulkQueueItemsResult.Refused(QueueDispatchCodes.FieldInvalid, row.Row);
+            }
+
+            storeRows.Add(new StoreBulkRow(row.Row, QueueDispatchRules.BulkRowKey(request.NodeKey, row.Row), canonical, row.Reference, metadata));
+        }
+
+        storeRows.Sort((a, b) => a.Row.CompareTo(b.Row));
+        command = new StoreBulkCommand(tenantId, request.QueueId, runId, request.NodeKey, request.BatchId, request.SkipDuplicates, storeRows,
+            _options.MaxItemsPerRun, _options.MaxBacklog, _options.MaxDispatchDepth, now);
+        return null;
+    }
+
+    /// <summary>Merges the call's shared fields with a row's own: a row's field replaces a shared one of the same name.</summary>
+    private static List<KeyValuePair<string, JsonElement>> MergeFields(IReadOnlyList<KeyValuePair<string, JsonElement>> shared, IReadOnlyList<KeyValuePair<string, JsonElement>> own)
+    {
+        var merged = new List<KeyValuePair<string, JsonElement>>(shared.Count + own.Count);
+        foreach (var pair in shared)
+        {
+            if (!own.Any(o => string.Equals(o.Key, pair.Key, StringComparison.OrdinalIgnoreCase)))
+            {
+                merged.Add(pair);
+            }
+        }
+
+        merged.AddRange(own);
+        return merged;
     }
 
     /// <inheritdoc />
@@ -235,10 +422,17 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
             && pinned == queueId);
 
     /// <summary>Audits a refusal Denied (best effort, inside the audit adapter) and builds the answer.</summary>
-    private async Task<AddRunQueueItemResult> DenyAddAsync(DispatchAuditRecord facts, string reason, string answerCode, CancellationToken cancellationToken)
+    private async Task<AddRunQueueItemResult> DenyAddAsync(DispatchAuditRecord facts, string reason, string answerCode, CancellationToken cancellationToken, string? field = null)
     {
         await _audit.RecordAsync(facts with { Kind = DispatchAuditKind.AddDenied, ReasonCode = reason }, cancellationToken).ConfigureAwait(false);
-        return new AddRunQueueItemResult(answerCode, null, false);
+        return new AddRunQueueItemResult(answerCode, null, false, field);
+    }
+
+    /// <summary>Audits a bulk refusal Denied (best effort, with the requested row count) and builds the answer.</summary>
+    private async Task<AddBulkQueueItemsResult> DenyBulkAsync(DispatchAuditRecord facts, int rows, string reason, AddBulkQueueItemsResult answer, CancellationToken cancellationToken)
+    {
+        await _audit.RecordAsync(facts with { Kind = DispatchAuditKind.AddDenied, ReasonCode = reason, Rows = rows }, cancellationToken).ConfigureAwait(false);
+        return answer;
     }
 
     /// <summary>The node id when it is a plain token, else null (so a hostile id is never audited).</summary>

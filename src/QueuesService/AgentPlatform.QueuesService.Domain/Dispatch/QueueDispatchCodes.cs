@@ -48,6 +48,12 @@ public static class QueueDispatchCodes
     /// <summary>More items match than MaxItems and the step is set to fail rather than take the first ones.</summary>
     public const string ReadTooMany = "QUEUE_READ_TOO_MANY";
 
+    /// <summary>A reporting field is not valid (a name that is not letters, digits and underscore, a repeated name, a wrong type, too many fields, or metadata over its size). The answer names the field, never the value.</summary>
+    public const string FieldInvalid = "QUEUE_FIELD_INVALID";
+
+    /// <summary>One row of a bulk add is not valid. The answer names the row number and the rule, never the value.</summary>
+    public const string RowInvalid = "QUEUE_ROW_INVALID";
+
     // Audit reason codes (QD-C17). RunNotFound covers a missing run and another tenant's run alike; QueueNotFound covers a missing queue and another tenant's queue alike.
 
     /// <summary>Audit reason: the run is missing or belongs to another tenant.</summary>
@@ -82,6 +88,8 @@ public static class QueueDispatchCodes
         ReferenceExists => "Another item of this queue already uses this reference.",
         Unavailable => "The queue service is not available right now. Nothing was added; the step can be retried.",
         ReadTooLarge => "The matching items are larger than the limit for one step output. Narrow the filter or lower MaxItems.",
+        FieldInvalid => "A reporting field is not valid (name, type or size).",
+        RowInvalid => "A row of the list is not valid.",
         ReadTooMany => "More items match than MaxItems. Narrow the filter, raise MaxItems, or set IfMoreItems to takeFirst.",
         _ => "The queue request could not be completed.",
     };
@@ -89,6 +97,6 @@ public static class QueueDispatchCodes
     /// <summary>Gets every failure code the steps and routes can answer (used by the every-code-has-fixed-text test).</summary>
     public static IReadOnlyList<string> All { get; } = new[]
     {
-        QueueNotFound, RequestInvalid, ContentInvalid, ContentTooLarge, RunLimit, BacklogFull, DispatchDepth, SelfFeed, KeyReused, ReferenceExists, Unavailable, ReadTooLarge, ReadTooMany,
+        QueueNotFound, RequestInvalid, ContentInvalid, ContentTooLarge, RunLimit, BacklogFull, DispatchDepth, SelfFeed, KeyReused, ReferenceExists, Unavailable, ReadTooLarge, ReadTooMany, FieldInvalid, RowInvalid,
     };
 }

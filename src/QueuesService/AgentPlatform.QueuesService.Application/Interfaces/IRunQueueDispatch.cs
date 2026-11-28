@@ -18,6 +18,14 @@ public interface IRunQueueDispatchService
     /// <returns>The result; a code on any refusal (the route maps <c>QUEUE_NOT_FOUND</c> to one identical 404).</returns>
     Task<AddRunQueueItemResult> AddAsync(Guid tenantId, Guid runId, AddRunQueueItemRequest request, CancellationToken cancellationToken);
 
+    /// <summary>Adds one item per row of a list in ONE transaction (all rows or none), or confirms an exact replay.</summary>
+    /// <param name="tenantId">The token's tenant.</param>
+    /// <param name="runId">The run named in the route.</param>
+    /// <param name="request">The bulk request.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The result; a code on any refusal (the route maps <c>QUEUE_NOT_FOUND</c> to one identical 404).</returns>
+    Task<AddBulkQueueItemsResult> AddBulkAsync(Guid tenantId, Guid runId, AddBulkQueueItemsRequest request, CancellationToken cancellationToken);
+
     /// <summary>Reads items without changing any.</summary>
     /// <param name="tenantId">The token's tenant.</param>
     /// <param name="runId">The run named in the route.</param>
@@ -49,6 +57,13 @@ public interface IRunQueueDispatchStore
     /// <returns>The result; a code on any refusal.</returns>
     Task<StoreAddResult> AddAsync(StoreAddCommand command, Func<Guid, CancellationToken, Task> beforeCommit, CancellationToken cancellationToken);
 
+    /// <summary>Inserts every row of a bulk add (or finds the replay) under the caps, in ONE transaction, and calls <paramref name="beforeCommit"/> once before committing.</summary>
+    /// <param name="command">The command.</param>
+    /// <param name="beforeCommit">Writes the single required audit record; when it throws the whole insert is rolled back.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The result; a code on any refusal (nothing added).</returns>
+    Task<StoreBulkResult> AddBulkAsync(StoreBulkCommand command, Func<StoreBulkResult, CancellationToken, Task> beforeCommit, CancellationToken cancellationToken);
+
     /// <summary>Selects items of a queue (read only).</summary>
     /// <param name="query">The query.</param>
     /// <param name="cancellationToken">Cancellation.</param>
@@ -77,4 +92,13 @@ public interface IQueueDispatchAudit
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>A task.</returns>
     Task RecordAsync(DispatchAuditRecord record, CancellationToken cancellationToken);
+}
+
+/// <summary>The shared run-text redaction filter, as the dispatch service sees it (the host implements it over the Gateway's IRunTextRedactionFilter; Application cannot reference another component).</summary>
+public interface IQueueTextRedactor
+{
+    /// <summary>Returns the text with secrets and sensitive patterns replaced by placeholders.</summary>
+    /// <param name="text">The raw text.</param>
+    /// <returns>The redacted text.</returns>
+    string Redact(string text);
 }

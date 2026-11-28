@@ -64,6 +64,16 @@ public interface IQueueConsumerOperations
     /// <returns>True when this call failed the item; false when the claim is stale (nothing changed).</returns>
     Task<bool> FailClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string exceptionMessage);
 
+    /// <summary>Fails a claimed item like <see cref="FailClaimAsync(Guid, Guid, DateTime, string)"/>, optionally refusing the retry, and records the attempt's OutputData (build-queue-dispatch).</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="consumerId">The consumer that holds the claim.</param>
+    /// <param name="claimedAtUtc">The claim's time (the link's ClaimedAt).</param>
+    /// <param name="exceptionMessage">The sanitized error text stored on the item.</param>
+    /// <param name="allowRetry">False sends the item straight to Failed even when retries remain (a Business failure or a cancel); true retries up to the queue's limit as before.</param>
+    /// <param name="outputJson">The new-shape OutputData of this attempt (a later attempt replaces it); null leaves the stored value unchanged.</param>
+    /// <returns>True when this call failed the item; false when the claim is stale (nothing changed).</returns>
+    Task<bool> FailClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string exceptionMessage, bool allowRetry, string? outputJson);
+
     /// <summary>Reads an item's current status.</summary>
     /// <param name="itemId">The item.</param>
     /// <returns>The status, or null when the item does not exist in the caller's tenant.</returns>

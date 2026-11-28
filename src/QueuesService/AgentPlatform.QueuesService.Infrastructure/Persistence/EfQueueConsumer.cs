@@ -117,6 +117,7 @@ public sealed class EfQueueConsumer : IQueueConsumer, IQueueConsumerOperations
     /// hand-copied duplicate that could silently drift out of sync with this file.
     /// </summary>
     internal const string ClaimNextSql = @"
+DECLARE @claimed TABLE (ItemId UNIQUEIDENTIFIER, QueueId UNIQUEIDENTIFIER, Priority INT, SpecificContent NVARCHAR(MAX), Reference NVARCHAR(400), RetryCount INT, ProcessedByConsumerId UNIQUEIDENTIFIER, CreatedAt DATETIME2, StartedAt DATETIME2, DueDate DATETIME2, BatchId NVARCHAR(100), AddedByRunId UNIQUEIDENTIFIER);
 WITH candidate AS (
     SELECT TOP (1) i.ItemId
     FROM queues.QueueItems i WITH (UPDLOCK, ROWLOCK, READPAST)
@@ -132,9 +133,11 @@ SET i.StatusId = @InProgressStatusId,
 OUTPUT inserted.ItemId, inserted.QueueId, inserted.Priority, inserted.SpecificContent,
        inserted.Reference, inserted.RetryCount, inserted.ProcessedByConsumerId,
        inserted.CreatedAt, inserted.StartedAt, inserted.DueDate, inserted.BatchId, inserted.AddedByRunId
+INTO @claimed (ItemId, QueueId, Priority, SpecificContent, Reference, RetryCount, ProcessedByConsumerId, CreatedAt, StartedAt, DueDate, BatchId, AddedByRunId)
 FROM queues.QueueItems i
 JOIN candidate c ON c.ItemId = i.ItemId
-WHERE i.StatusId = @NewStatusId;";
+WHERE i.StatusId = @NewStatusId;
+SELECT ItemId, QueueId, Priority, SpecificContent, Reference, RetryCount, ProcessedByConsumerId, CreatedAt, StartedAt, DueDate, BatchId, AddedByRunId FROM @claimed;";
 
     private readonly QueuesDbContext _db;
     private readonly IPermissionChecker _permissionChecker;
@@ -375,14 +378,22 @@ WHERE i.StatusId = @NewStatusId;";
         return await FailCoreAsync(itemId, consumerId, claimedAtUtc, exceptionMessage).ConfigureAwait(false) == 1;
     }
 
+    /// <inheritdoc />
+    /// <remarks>Steps: check the permission; run the shared failure UPDATE with the claim time in the WHERE, with the retry switched off when allowRetry is false and OutputData set when given; true when one row changed.</remarks>
+    public async Task<bool> FailClaimAsync(Guid itemId, Guid consumerId, DateTime claimedAtUtc, string exceptionMessage, bool allowRetry, string? outputJson)
+    {
+        await EnsureCallerCanManageAsync().ConfigureAwait(false);
+        return await FailCoreAsync(itemId, consumerId, claimedAtUtc, exceptionMessage, allowRetry, outputJson).ConfigureAwait(false) == 1;
+    }
+
     /// <summary>The conditional failure UPDATE shared by FailAsync (any claim of the consumer) and FailClaimAsync (one claim, by its time).</summary>
     /// <param name="itemId">The item.</param>
     /// <param name="consumerId">The claim holder.</param>
     /// <param name="claimedAtUtc">When not null, the UPDATE also requires StartedAt to equal it.</param>
     /// <param name="exceptionMessage">The error text to store.</param>
     /// <returns>The rows changed (0 or 1).</returns>
-    /// <remarks>Steps: build the predicate (item, holder, InProgress, queue visible to the tenant, optionally the claim time); run ONE ExecuteUpdateAsync that increments RetryCount and requeues or fails.</remarks>
-    private async Task<int> FailCoreAsync(Guid itemId, Guid consumerId, DateTime? claimedAtUtc, string exceptionMessage)
+    /// <remarks>Steps: build the predicate (item, holder, InProgress, queue visible to the tenant, optionally the claim time); run ONE ExecuteUpdateAsync that increments RetryCount and requeues or fails (never requeues when allowRetry is false) and, when outputJson is given, stores it as OutputData.</remarks>
+    private async Task<int> FailCoreAsync(Guid itemId, Guid consumerId, DateTime? claimedAtUtc, string exceptionMessage, bool allowRetry = true, string? outputJson = null)
     {
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var query = _db.QueueItems
@@ -398,11 +409,12 @@ WHERE i.StatusId = @NewStatusId;";
         return await query
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(i => i.RetryCount, i => i.RetryCount + 1)
-                .SetProperty(i => i.StatusId, i => (i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? NewStatusId : FailedStatusId)
-                .SetProperty(i => i.ProcessedByConsumerId, i => (i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (Guid?)null : i.ProcessedByConsumerId)
-                .SetProperty(i => i.StartedAt, i => (i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : i.StartedAt)
-                .SetProperty(i => i.EndedAt, i => (i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : now)
-                .SetProperty(i => i.ExceptionMessage, exceptionMessage))
+                .SetProperty(i => i.StatusId, i => (allowRetry && i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? NewStatusId : FailedStatusId)
+                .SetProperty(i => i.ProcessedByConsumerId, i => (allowRetry && i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (Guid?)null : i.ProcessedByConsumerId)
+                .SetProperty(i => i.StartedAt, i => (allowRetry && i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : i.StartedAt)
+                .SetProperty(i => i.EndedAt, i => (allowRetry && i.RetryCount + 1 < _db.WorkQueues.Where(q => q.QueueId == i.QueueId).Select(q => q.MaxRetries).First()) ? (DateTime?)null : now)
+                .SetProperty(i => i.ExceptionMessage, exceptionMessage)
+                .SetProperty(i => i.OutputData, i => outputJson ?? i.OutputData))
             .ConfigureAwait(false);
     }
 
@@ -476,6 +488,7 @@ BEGIN
     ROLLBACK TRANSACTION;
     THROW 51000, 'The queue claim lock could not be taken.', 1;
 END
+DECLARE @claimed TABLE (ItemId UNIQUEIDENTIFIER, QueueId UNIQUEIDENTIFIER, Priority INT, SpecificContent NVARCHAR(MAX), Reference NVARCHAR(400), RetryCount INT, ProcessedByConsumerId UNIQUEIDENTIFIER, CreatedAt DATETIME2, StartedAt DATETIME2, DueDate DATETIME2, BatchId NVARCHAR(100), AddedByRunId UNIQUEIDENTIFIER);
 DECLARE @Active INT = (SELECT COUNT(*) FROM queues.QueueItems
                        WHERE QueueId = @QueueId AND StatusId = @InProgressStatusId AND ProcessedByConsumerId = @ConsumerId);
 IF @Active < @MaxInProgress
@@ -495,11 +508,13 @@ BEGIN
     OUTPUT inserted.ItemId, inserted.QueueId, inserted.Priority, inserted.SpecificContent,
            inserted.Reference, inserted.RetryCount, inserted.ProcessedByConsumerId,
            inserted.CreatedAt, inserted.StartedAt, inserted.DueDate, inserted.BatchId, inserted.AddedByRunId
+    INTO @claimed (ItemId, QueueId, Priority, SpecificContent, Reference, RetryCount, ProcessedByConsumerId, CreatedAt, StartedAt, DueDate, BatchId, AddedByRunId)
     FROM queues.QueueItems i
     JOIN candidate c ON c.ItemId = i.ItemId
     WHERE i.StatusId = @NewStatusId;
 END
-COMMIT TRANSACTION;";
+COMMIT TRANSACTION;
+SELECT ItemId, QueueId, Priority, SpecificContent, Reference, RetryCount, ProcessedByConsumerId, CreatedAt, StartedAt, DueDate, BatchId, AddedByRunId FROM @claimed;";
 
     /// <inheritdoc />
     /// <remarks>

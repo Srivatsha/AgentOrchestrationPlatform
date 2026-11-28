@@ -3,7 +3,9 @@
 //   queues.item.added-by-run   category queues; typed TenantId, ProjectId, WorkflowId, RunId; attributes queueId, itemId, duplicate; typed NodeId. Granted. A NEW item's record is REQUIRED: the
 //                              store calls this adapter before it commits the insert, and a failed write rolls the insert back (the route answers 503 and nothing was added). A replay
 //                              (duplicate true) is best effort.
-//   queues.item.add-denied     the same shape, Outcome Denied, with a fixed reason code. Best effort.
+//   queues.item.add-denied     the same shape, Outcome Denied, with a fixed reason code. Best effort. A refused bulk add also carries rows (the requested row count).
+//   queues.items.bulk-added-by-run  one record per bulk add step (owner decision 2026-11-28): attributes queueId, added, skipped, rows, duplicate; typed tenant, project, workflow, run, node.
+//                              Required, written inside the insert transaction like a single add; a replay (duplicate true) is best effort. Counts only, never a row, reference or value.
 //   queues.items.read-by-run   category queues; attributes queueId, count, truncated, includeContent, statusFilter, hasBatchFilter, hasDateFilter. Granted is REQUIRED and written
 //                              before the response; Denied carries the reason code and is best effort.
 // The caller context is the ambient one of the HTTP request (the Agent Runner's service principal, its client id and the token's tenant).
@@ -46,6 +48,9 @@ public sealed class QueueDispatchAuditEventTypes : IAuditEventTypeProvider
     /// <summary>An add was refused.</summary>
     public const string ItemAddDenied = "queues.item.add-denied";
 
+    /// <summary>A bulk add (one item per row of a list) wrote its rows, or was an exact replay.</summary>
+    public const string ItemsBulkAddedByRun = "queues.items.bulk-added-by-run";
+
     /// <summary>A run's Read queue items step read items (or was refused).</summary>
     public const string ItemsReadByRun = "queues.items.read-by-run";
 
@@ -62,7 +67,16 @@ public sealed class QueueDispatchAuditEventTypes : IAuditEventTypeProvider
             ItemAddDenied,
             QueueConsumerAuditEventTypes.QueuesCategory,
             AuditAttributeSpec.Identifier("queueId", loggable: true),
-            AuditAttributeSpec.Identifier("itemId", loggable: true)),
+            AuditAttributeSpec.Identifier("itemId", loggable: true),
+            AuditAttributeSpec.Integer("rows", loggable: true)),
+        AuditEventTypeDefinition.Of(
+            ItemsBulkAddedByRun,
+            QueueConsumerAuditEventTypes.QueuesCategory,
+            AuditAttributeSpec.Identifier("queueId", loggable: true),
+            AuditAttributeSpec.Integer("added", loggable: true),
+            AuditAttributeSpec.Integer("skipped", loggable: true),
+            AuditAttributeSpec.Integer("rows", loggable: true),
+            AuditAttributeSpec.Flag("duplicate", loggable: true)),
         AuditEventTypeDefinition.Of(
             ItemsReadByRun,
             QueueConsumerAuditEventTypes.QueuesCategory,
@@ -107,6 +121,8 @@ public sealed class QueueDispatchAuditAdapter : IQueueDispatchAudit
         {
             DispatchAuditKind.AddGranted => (QueueDispatchAuditEventTypes.ItemAddedByRun, AuditOutcome.Granted, true),
             DispatchAuditKind.AddDuplicate => (QueueDispatchAuditEventTypes.ItemAddedByRun, AuditOutcome.Granted, false),
+            DispatchAuditKind.BulkAddGranted => (QueueDispatchAuditEventTypes.ItemsBulkAddedByRun, AuditOutcome.Granted, true),
+            DispatchAuditKind.BulkAddDuplicate => (QueueDispatchAuditEventTypes.ItemsBulkAddedByRun, AuditOutcome.Granted, false),
             DispatchAuditKind.AddDenied => (QueueDispatchAuditEventTypes.ItemAddDenied, AuditOutcome.Denied, false),
             DispatchAuditKind.ReadGranted => (QueueDispatchAuditEventTypes.ItemsReadByRun, AuditOutcome.Granted, true),
             _ => (QueueDispatchAuditEventTypes.ItemsReadByRun, AuditOutcome.Denied, false),
@@ -126,6 +142,18 @@ public sealed class QueueDispatchAuditAdapter : IQueueDispatchAudit
         if (record.Kind == DispatchAuditKind.AddGranted || record.Kind == DispatchAuditKind.AddDuplicate)
         {
             attributes["duplicate"] = record.Kind == DispatchAuditKind.AddDuplicate;
+        }
+
+        if (record.Kind is DispatchAuditKind.BulkAddGranted or DispatchAuditKind.BulkAddDuplicate)
+        {
+            attributes["added"] = record.Count ?? 0;
+            attributes["skipped"] = record.Skipped ?? 0;
+            attributes["rows"] = record.Rows ?? 0;
+            attributes["duplicate"] = record.Kind == DispatchAuditKind.BulkAddDuplicate;
+        }
+        else if (record.Kind == DispatchAuditKind.AddDenied && record.Rows is { } requestedRows)
+        {
+            attributes["rows"] = requestedRows;
         }
 
         if (record.Kind == DispatchAuditKind.ReadGranted)
@@ -162,4 +190,18 @@ public sealed class QueueDispatchAuditAdapter : IQueueDispatchAudit
             _logger.LogError("The queue dispatch audit event {EventType} could not be written ({FailureType}); the refusal or replay stands.", eventType, ex.GetType().Name);
         }
     }
+}
+
+/// <summary>Gives the queue dispatch service the shared run-text redaction filter (the Gateway's seam over the Observability filter) for the text reporting fields of an item.</summary>
+public sealed class QueueTextRedactorAdapter : IQueueTextRedactor
+{
+    private readonly AgentPlatform.WebApiGateway.Application.Interfaces.IRunTextRedactionFilter _filter;
+
+    /// <summary>Creates the adapter.</summary>
+    /// <param name="filter">The shared filter.</param>
+    public QueueTextRedactorAdapter(AgentPlatform.WebApiGateway.Application.Interfaces.IRunTextRedactionFilter filter) => _filter = filter;
+
+    /// <inheritdoc/>
+    /// <remarks>Steps: pass the text through the shared filter unchanged in any other way (no pattern of its own).</remarks>
+    public string Redact(string text) => _filter.Redact(text);
 }

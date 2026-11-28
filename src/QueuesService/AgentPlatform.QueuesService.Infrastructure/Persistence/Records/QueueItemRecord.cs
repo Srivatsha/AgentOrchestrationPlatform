@@ -75,4 +75,10 @@ public sealed class QueueItemRecord
 
     /// <summary>How many dispatch hops produced the item, or null when no run added it.</summary>
     public byte? DispatchDepth { get; set; }
+
+    /// <summary>Where the item came from and its input reporting fields, as JSON written once at add (a trigger refuses later changes); null for items added before migration 0076.</summary>
+    public string? InputMetadata { get; set; }
+
+    /// <summary>The attempts history and summary, as JSON written by the queue consumer; null until the first claim.</summary>
+    public string? AttemptsData { get; set; }
 }

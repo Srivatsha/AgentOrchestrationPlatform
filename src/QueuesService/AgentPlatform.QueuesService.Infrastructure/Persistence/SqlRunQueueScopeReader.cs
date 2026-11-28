@@ -33,7 +33,7 @@ public sealed class SqlRunQueueScopeReader : IRunQueueScopeReader
     public async Task<RunQueueScope?> LoadAsync(Guid tenantId, Guid runId, Guid queueId, CancellationToken cancellationToken)
     {
         const string runSql = @"
-SELECT r.Status, s.IsTerminal, d.ProjectId, d.WorkflowId, v.GraphDocument
+SELECT r.Status, s.IsTerminal, d.ProjectId, d.WorkflowId, v.GraphDocument, r.WorkflowVersionId
 FROM execution.RunHistory r
 JOIN ref.RunStatusCodes s ON s.StatusCode = r.Status
 JOIN registry.WorkflowVersions v ON v.WorkflowVersionId = r.WorkflowVersionId
@@ -49,6 +49,7 @@ WHERE r.RunId = @RunId AND r.TenantId = @TenantId;";
         Guid? projectId;
         Guid workflowId;
         string graph;
+        Guid versionId;
         await using (var command = new SqlCommand(runSql, connection))
         {
             command.Parameters.AddWithValue("@RunId", runId);
@@ -64,6 +65,7 @@ WHERE r.RunId = @RunId AND r.TenantId = @TenantId;";
             projectId = reader.IsDBNull(2) ? null : reader.GetGuid(2);
             workflowId = reader.GetGuid(3);
             graph = reader.GetString(4);
+            versionId = reader.GetGuid(5);
         }
 
         var queueExists = false;
@@ -80,7 +82,7 @@ WHERE r.RunId = @RunId AND r.TenantId = @TenantId;";
             }
         }
 
-        return new RunQueueScope(status, !terminal, projectId, workflowId, queueExists, queueProject, ParseQueueNodes(graph));
+        return new RunQueueScope(status, !terminal, projectId, workflowId, queueExists, queueProject, ParseQueueNodes(graph), versionId);
     }
 
     /// <summary>Keeps the queue steps of a graph document: node id, node type and the pinned QueueId text.</summary>

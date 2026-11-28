@@ -245,21 +245,205 @@ ORDER BY i.CreatedAt, i.ItemId;";
     }
 
     /// <summary>Inserts the new item with its provenance columns.</summary>
-    private static async Task InsertAsync(SqlConnection connection, SqlTransaction transaction, StoreAddCommand command, Guid itemId, int depth, CancellationToken cancellationToken)
+    private static Task InsertAsync(SqlConnection connection, SqlTransaction transaction, StoreAddCommand command, Guid itemId, int depth, CancellationToken cancellationToken) =>
+        InsertRowAsync(connection, transaction, command.QueueId, itemId, command.CanonicalContent, command.Reference, command.BatchId, command.RunId, command.NodeKey, depth, command.NowUtc, command.InputMetadataJson, cancellationToken);
+
+    /// <summary>Inserts one run-added item (single add and each row of a bulk add share this statement).</summary>
+    private static async Task InsertRowAsync(
+        SqlConnection connection, SqlTransaction transaction, Guid queueId, Guid itemId, string content, string? reference, string? batchId, Guid runId, string key, int depth, DateTime now, string? inputMetadata, CancellationToken cancellationToken)
     {
         await using var insert = new SqlCommand(@"
-INSERT INTO queues.QueueItems (ItemId, QueueId, StatusId, Priority, SpecificContent, Reference, RetryCount, CreatedAt, BatchId, AddedByRunId, AddedByNodeKey, DispatchDepth)
-VALUES (@Id, @Q, @New, 0, @Content, @Ref, 0, @Now, @Batch, @R, @K, @Depth);", connection, transaction);
+INSERT INTO queues.QueueItems (ItemId, QueueId, StatusId, Priority, SpecificContent, Reference, RetryCount, CreatedAt, BatchId, AddedByRunId, AddedByNodeKey, DispatchDepth, InputMetadata)
+VALUES (@Id, @Q, @New, 0, @Content, @Ref, 0, @Now, @Batch, @R, @K, @Depth, @Meta);", connection, transaction);
         insert.Parameters.Add("@Id", SqlDbType.UniqueIdentifier).Value = itemId;
-        insert.Parameters.Add("@Q", SqlDbType.UniqueIdentifier).Value = command.QueueId;
+        insert.Parameters.Add("@Q", SqlDbType.UniqueIdentifier).Value = queueId;
         insert.Parameters.Add("@New", SqlDbType.TinyInt).Value = NewStatusId;
-        insert.Parameters.Add("@Content", SqlDbType.NVarChar, -1).Value = command.CanonicalContent;
-        insert.Parameters.Add("@Ref", SqlDbType.NVarChar, 400).Value = (object?)command.Reference ?? DBNull.Value;
-        insert.Parameters.Add("@Now", SqlDbType.DateTime2).Value = command.NowUtc;
-        insert.Parameters.Add("@Batch", SqlDbType.NVarChar, 100).Value = (object?)command.BatchId ?? DBNull.Value;
-        insert.Parameters.Add("@R", SqlDbType.UniqueIdentifier).Value = command.RunId;
-        insert.Parameters.Add("@K", SqlDbType.NVarChar, 300).Value = command.NodeKey;
+        insert.Parameters.Add("@Content", SqlDbType.NVarChar, -1).Value = content;
+        insert.Parameters.Add("@Ref", SqlDbType.NVarChar, 400).Value = (object?)reference ?? DBNull.Value;
+        insert.Parameters.Add("@Now", SqlDbType.DateTime2).Value = now;
+        insert.Parameters.Add("@Batch", SqlDbType.NVarChar, 100).Value = (object?)batchId ?? DBNull.Value;
+        insert.Parameters.Add("@R", SqlDbType.UniqueIdentifier).Value = runId;
+        insert.Parameters.Add("@K", SqlDbType.NVarChar, 300).Value = key;
         insert.Parameters.Add("@Depth", SqlDbType.TinyInt).Value = (byte)depth;
+        insert.Parameters.Add("@Meta", SqlDbType.NVarChar, -1).Value = (object?)inputMetadata ?? DBNull.Value;
         await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. One transaction; take the run lock then the queue lock (the same names and order as a single add, so the 500 per run and the backlog are exact across both routes).
+    /// 2. Confirm the queue belongs to the tenant. Load the items this run already added with the row-key prefix "nodeKey/r" (a replay): each must carry the same content, reference and batch
+    ///    as its row, else QUEUE_KEY_REUSED with nothing changed. Rows with an existing item are "present" and are never inserted again.
+    /// 3. For the rows that are not present: check the per-run count (all queues) and the queue backlog against the number of NEW rows, then the self-feed rule and dispatch depth once.
+    /// 4. Find reference clashes inside the database's own collation: a new row whose reference is held by another item, or repeated by an earlier new row of this call. skip drops such a row
+    ///    (counted); fail answers QUEUE_REFERENCE_EXISTS with nothing added.
+    /// 5. Insert every remaining row. A unique violation here is a concurrent writer taking a reference first (the Console and email intake do not take these locks): roll back and answer
+    ///    QUEUE_REFERENCE_EXISTS (nothing added; the caller may retry, which is replay-safe).
+    /// 6. Unless this is a replay (nothing new and rows already present), call the callback once (the single required audit record, also when every row was skipped) and commit; a replay
+    ///    writes nothing and calls nothing.
+    /// </remarks>
+    public async Task<StoreBulkResult> AddBulkAsync(StoreBulkCommand command, Func<StoreBulkResult, CancellationToken, Task> beforeCommit, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+
+            if (!await TakeLockAsync(connection, transaction, $"queue-add-run:{command.RunId:N}", cancellationToken).ConfigureAwait(false)
+                || !await TakeLockAsync(connection, transaction, $"queue-add-queue:{command.QueueId:N}", cancellationToken).ConfigureAwait(false))
+            {
+                return Refused(QueueDispatchCodes.Unavailable);
+            }
+
+            if (await ScalarAsync(connection, transaction, "SELECT COUNT(*) FROM queues.WorkQueues WHERE QueueId = @Q AND TenantId = @T;", cancellationToken, ("@Q", command.QueueId), ("@T", command.TenantId)).ConfigureAwait(false) == 0)
+            {
+                return Refused(QueueDispatchCodes.QueueNotFound);
+            }
+
+            var existing = await FindOwnBulkAsync(connection, transaction, command, cancellationToken).ConfigureAwait(false);
+            var present = new Dictionary<int, Guid>();
+            var fresh = new List<StoreBulkRow>();
+            foreach (var row in command.Rows)
+            {
+                if (existing.TryGetValue(row.RowKey, out var own))
+                {
+                    if (!string.Equals(own.Content, row.CanonicalContent, StringComparison.Ordinal)
+                        || !string.Equals(own.Reference, row.Reference, StringComparison.Ordinal)
+                        || !string.Equals(own.BatchId, command.BatchId, StringComparison.Ordinal))
+                    {
+                        return Refused(QueueDispatchCodes.KeyReused);
+                    }
+
+                    present[row.Row] = own.ItemId;
+                }
+                else
+                {
+                    fresh.Add(row);
+                }
+            }
+
+            var skipped = new HashSet<int>();
+            var depth = 0;
+            if (fresh.Count > 0)
+            {
+                if (await ScalarAsync(connection, transaction, "SELECT COUNT(*) FROM queues.QueueItems WHERE AddedByRunId = @R;", cancellationToken, ("@R", command.RunId)).ConfigureAwait(false) + fresh.Count > command.MaxItemsPerRun)
+                {
+                    return Refused(QueueDispatchCodes.RunLimit);
+                }
+
+                if (await ScalarAsync(connection, transaction, "SELECT COUNT(*) FROM queues.QueueItems WHERE QueueId = @Q AND StatusId IN (@New, @InProgress);", cancellationToken,
+                        ("@Q", command.QueueId), ("@New", NewStatusId), ("@InProgress", InProgressStatusId)).ConfigureAwait(false) + fresh.Count > command.MaxBacklog)
+                {
+                    return Refused(QueueDispatchCodes.BacklogFull);
+                }
+
+                var (callerQueue, callerDepth) = await ReadCallerAsync(connection, transaction, command.RunId, cancellationToken).ConfigureAwait(false);
+                if (callerQueue == command.QueueId)
+                {
+                    return Refused(QueueDispatchCodes.SelfFeed);
+                }
+
+                depth = callerDepth + 1;
+                if (depth > command.MaxDispatchDepth)
+                {
+                    return Refused(QueueDispatchCodes.DispatchDepth);
+                }
+
+                foreach (var clash in await FindReferenceClashesAsync(connection, transaction, command.QueueId, fresh, cancellationToken).ConfigureAwait(false))
+                {
+                    skipped.Add(clash);
+                }
+
+                if (skipped.Count > 0 && !command.SkipDuplicates)
+                {
+                    return Refused(QueueDispatchCodes.ReferenceExists);
+                }
+            }
+
+            var ids = new SortedDictionary<int, Guid>(present);
+            var inserted = 0;
+            try
+            {
+                foreach (var row in fresh.Where(r => !skipped.Contains(r.Row)))
+                {
+                    var itemId = Guid.NewGuid();
+                    await InsertRowAsync(connection, transaction, command.QueueId, itemId, row.CanonicalContent, row.Reference, command.BatchId, command.RunId, row.RowKey, depth, command.NowUtc, row.InputMetadataJson, cancellationToken).ConfigureAwait(false);
+                    ids[row.Row] = itemId;
+                    inserted++;
+                }
+            }
+            catch (SqlException ex) when (UniqueViolations.Contains(ex.Number))
+            {
+                return Refused(QueueDispatchCodes.ReferenceExists);
+            }
+
+            var result = new StoreBulkResult(null, ids.Count, skipped.Count, inserted == 0 && present.Count > 0, ids.Values.ToList());
+            if (!result.Duplicate)
+            {
+                await beforeCommit(result, cancellationToken).ConfigureAwait(false);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError("A run queue bulk add failed and was rolled back ({FailureType}).", ex.GetType().Name);
+            return Refused(QueueDispatchCodes.Unavailable);
+        }
+    }
+
+    /// <summary>A refusal answer of the bulk store: a code and nothing added.</summary>
+    private static StoreBulkResult Refused(string code) => new(code, 0, 0, false, Array.Empty<Guid>());
+
+    /// <summary>Loads the items this run already added to this queue under the bulk row-key prefix, by row key.</summary>
+    private static async Task<Dictionary<string, OwnRow>> FindOwnBulkAsync(SqlConnection connection, SqlTransaction transaction, StoreBulkCommand command, CancellationToken cancellationToken)
+    {
+        var prefix = command.NodeKey + "/r";
+        await using var select = new SqlCommand(
+            "SELECT ItemId, SpecificContent, Reference, BatchId, AddedByNodeKey FROM queues.QueueItems WHERE QueueId = @Q AND AddedByRunId = @R AND LEFT(AddedByNodeKey, @PLen) = @Prefix;", connection, transaction);
+        select.Parameters.Add("@Q", SqlDbType.UniqueIdentifier).Value = command.QueueId;
+        select.Parameters.Add("@R", SqlDbType.UniqueIdentifier).Value = command.RunId;
+        select.Parameters.Add("@PLen", SqlDbType.Int).Value = prefix.Length;
+        select.Parameters.Add("@Prefix", SqlDbType.NVarChar, 300).Value = prefix;
+        var found = new Dictionary<string, OwnRow>(StringComparer.Ordinal);
+        await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            found[reader.GetString(4)] = new OwnRow(reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3));
+        }
+
+        return found;
+    }
+
+    /// <summary>Returns the row numbers of new rows whose reference is held by another item of the queue or repeated by an earlier new row (the database's own comparison rules).</summary>
+    private static async Task<List<int>> FindReferenceClashesAsync(SqlConnection connection, SqlTransaction transaction, Guid queueId, IReadOnlyList<StoreBulkRow> fresh, CancellationToken cancellationToken)
+    {
+        var withReference = fresh.Where(r => r.Reference is not null).ToList();
+        if (withReference.Count == 0)
+        {
+            return new List<int>();
+        }
+
+        var json = System.Text.Json.JsonSerializer.Serialize(withReference.Select(r => new { i = r.Row, r = r.Reference }));
+        await using var select = new SqlCommand(@"
+WITH j AS (
+    SELECT i, r, ROW_NUMBER() OVER (PARTITION BY r ORDER BY i) AS n
+    FROM OPENJSON(@Refs) WITH (i INT '$.i', r NVARCHAR(400) '$.r')
+)
+SELECT j.i FROM j
+WHERE j.n > 1 OR EXISTS (SELECT 1 FROM queues.QueueItems q WHERE q.QueueId = @Q AND q.Reference = j.r);", connection, transaction);
+        select.Parameters.Add("@Refs", SqlDbType.NVarChar, -1).Value = json;
+        select.Parameters.Add("@Q", SqlDbType.UniqueIdentifier).Value = queueId;
+        var rows = new List<int>();
+        await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            rows.Add(reader.GetInt32(0));
+        }
+
+        return rows;
     }
 }
