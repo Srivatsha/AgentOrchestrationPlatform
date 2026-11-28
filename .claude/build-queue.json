@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-28T00:03:42.760Z",
+  "updated": "2026-11-28T01:24:17.159Z",
   "steps": [
     {
       "step": 1,
@@ -265,6 +265,10 @@
     {
       "chunk": "(new) build-agent-instruction-layers",
       "note": "Parked by the owner, 2026-11-26. Three instruction layers for every agent: (1) platform rules, NOT hardcoded: stored as versioned data, edited only by platform operators, never by tenant admins or builders; today's fixed texts (submit_result description and status rules) move there; (2) tenant instructions edited by tenant Admins, versioned, second-person publish, each run records the version used and step details show it; (3) the agent's own instructions. Platform rules are placed last and win on conflict. Needs a platform-operator role, which does not exist today (all personas are tenant-scoped)."
+    },
+    {
+      "chunk": "(future) query editor help",
+      "note": "Owner 2026-11-27: a future fix, not now. The query editor shows the columns of each table in Reads from (from Discover) and flags a misspelled or missing column before Run test, without passing on the database error text (SE-B05); the SELECT * refusal says \"List the columns you need instead of *\". Also: Upload a file to start a run (owner: good to have, its own small chunk)."
     }
   ],
   "ownerDiscussions": [
