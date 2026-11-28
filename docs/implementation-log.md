@@ -9,7 +9,7 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
-## 2026-11-27: Tabular file reading, T1 to T4 (branch `feat/tabular-file-reading`, chunk `build-tabular-file-reading`, not yet merged; no migration)
+## 2026-11-27: Tabular file reading, T1 to T4 (merged 2026-11-27, ad23ae8b; branch `feat/tabular-file-reading`, chunk `build-tabular-file-reading`; no migration)
 - **T1 (453a92e7).** `src/TabularFiles`: a pure BCL CSV and `.xlsx` reader (`ITabularFileReader`) with hand-written zip central-directory pre-scan, real-byte decompression caps, hardened XML settings, field-name rules and typed cells.
 - **T2 (aef3ba07).** The Runner node type `file.read_table` ("Read table"): executor, one shared artifact scoping rule (`RunArtifactScope`, now also used by `read_document`), concurrency gate, options, descriptor, promotion rule and the required audit event `runner.file.table-read`.
 - **T3.** The Development-only `--dev-read-table=<file> --run=<runId>` command on the Runner host (stores the file as an encrypted artifact of the run and reads it through the same executor; counts and codes only in the logs), with tests; status docs.
