@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-28T05:47:32.558Z",
+  "updated": "2026-11-28T05:48:32.619Z",
   "steps": [
     {
       "step": 1,
@@ -172,7 +172,7 @@
       "chunks": [
         "(new) build-router-and-agent-tools"
       ],
-      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). agent.router picks one drawn branch and records why; lead agents call published agents through the tool path; Kind column (Reasoning); delegation depth 3 hard maximum, budget inherited, cycles refused."
+      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). agent.router picks one drawn branch and records why; lead agents call published agents through the tool path; Kind column (Reasoning); delegation depth 3 hard maximum, budget inherited, cycles refused. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts."
     },
     {
       "step": 17.2,
@@ -180,7 +180,7 @@
       "chunks": [
         "(new) build-external-agents"
       ],
-      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). External kind over A2A and plain JSON (both), approved ExternalAgent connection, Broker lease, output validation, Python and C# templates, sample finance contract agent for the demo; no callbacks in version one; only Tenant Admins and Project Owners register. Security review mandatory."
+      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). External kind over A2A and plain JSON (both), approved ExternalAgent connection, Broker lease, output validation, Python and C# templates, sample finance contract agent for the demo; no callbacks in version one; only Tenant Admins and Project Owners register. Security review mandatory. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts."
     },
     {
       "step": 17.3,
@@ -188,7 +188,7 @@
       "chunks": [
         "(new) build-autonomy-zones"
       ],
-      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). Zone frame (reuses step 12.5), platform-enforced rules (allowed agents and tools, steps, tokens, cost, time, checkpoints, data scope, read-only), 3 refusals per zone run, schemas required for every agent in a zone, ask-a-person tool, RunAgentCalls and run-page tree; orchestration version and replay tests; full AgentRunner suite."
+      "note": "ADR 0007 Guarded agentic orchestration (branch docs/adr-0007, owner answers 2026-11-28; mockups https://claude.ai/artifact/4xLeKSw36snPjRmyPBrAcy). Zone frame (reuses step 12.5), platform-enforced rules (allowed agents and tools, steps, tokens, cost, time, checkpoints, data scope, read-only), 3 refusals per zone run, schemas required for every agent in a zone, ask-a-person tool, RunAgentCalls and run-page tree; orchestration version and replay tests; full AgentRunner suite. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts."
     },
     {
       "step": 18,
@@ -204,7 +204,7 @@
       "chunks": [
         "(new) build-process-blueprints"
       ],
-      "note": "Owner 2026-11-28, ADR 0007 section 13: Swyft Process Blueprint format, deterministic compiler to graph, tenant guidelines as data (unparks platform rules as data), sources: blueprint file, process documents via the assistant, BPMN later; Studio diff review; promotion unchanged. Two or three chunks."
+      "note": "Owner 2026-11-28, ADR 0007 section 13: Swyft Process Blueprint format, deterministic compiler to graph, tenant guidelines as data (unparks platform rules as data), sources: blueprint file, process documents via the assistant, BPMN later; Studio diff review; promotion unchanged. Two or three chunks. ADR accepted 2026-11-28; walk this chunk through with the owner (design review) before it starts."
     },
     {
       "step": 19,
