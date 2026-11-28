@@ -193,7 +193,25 @@ acceptable. Without TF-C23 the route MUST NOT be built. The no-preview alternati
   the queue consumer) queue item errors, visible to whoever may view the run. Same visibility as the file itself; never in logs or audit.
 - **TF-R8. History cost.** Even at 256 KiB, the payload is replayed on every episode of the run; a 500-item loop with a long body multiplies it.
   Bounded; DTF history compaction is not available here.
-- **TF-R9. Preview surface (only if built).** Parsing untrusted bytes in the Platform API host; bounded by TF-C23 (gate 1, 15 s, rate limits).
+- **TF-R9. Preview surface (built, T3b 5d2e0c2d).** Parsing untrusted bytes in the Platform API host; bounded by TF-C23 (gate 1, 15 s, rate limits).
+  **TF-C23 status at acceptance review (2026-11-27): every SE-T20 condition is met and tested; Needs Revision on three small items outside SE-T20**
+  (a truncated multipart body is a 500 `UNHANDLED_EXCEPTION`, not a 400; the 408 upload deadline has no test; the 403 test does not assert the
+  `access.authorization.denied` row). Probed by the reviewer: chunked 40 MiB body without Content-Length = 413 and the gate free afterwards; header
+  count, header length, preamble and epilogue floods = 400; the multipart reader honours the upload-deadline token while the body stalls (unit
+  level; not verified under Kestrel); the gate is released after an exception and after a client abort; removing the form value-provider factories
+  makes the form pipeline consume the body (mutation: `NoTempFiles`, `Csv_Preview_Contract_Headers_AndAudit` and the filter unit test fail), so that
+  deviation is load-bearing and covered.
+- **TF-R14. Preview deviations accepted at acceptance review (2026-11-27).** (a) The gate is taken before the body is read, so at most one 16 MiB
+  upload is buffered per process; the price is that the gate is held for the upload (at most 30 s) plus the parse (at most 15 s), so one author
+  inside the per-user limit can keep the preview busy for every tenant of the process (about 2 previews a minute suffice). Availability of the
+  preview only, never of the host; every attempt is audited. Follow-up if observed: a per-user gate-hold budget or a shorter upload deadline.
+  (b) The gate and the limits are per process: N Platform API instances allow N concurrent previews and N times 20/60 per minute (one instance
+  today). (c) A missing `workflows.author` is audited only as `access.authorization.denied` (the policy refuses before the action, as on every
+  route). (d) Granted is required (stricter than the best effort the control asked for). (e) Options above 16 KiB are 400, not 413. (f) A request
+  the client aborts with an `OperationCanceledException` writes no `table.preview.read` row (platform pipeline behaviour). (g) A missing project
+  answers before the membership query, a non-member after it: a timing difference shared with every project route, same status, body and reason.
+  (h) Every refused attempt (429, 404, 400) appends a hash-chained Denied row inline; a caller at the refusal rate costs one audit append per
+  request (shared with every audited route).
 - **TF-R10. `XlsxInspector` (email intake, observed, not this chunk).** It constructs `ZipArchive` and reads `Entries` before its 1,000-entry check,
   so a 15 MiB attachment with a central-directory flood is fully materialised during intake (roughly 100 MiB transient). Recommend a follow-up that
   reuses TF-C04's pre-scan in `XlsxInspector`.
