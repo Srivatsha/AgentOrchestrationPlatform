@@ -16,6 +16,7 @@ import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import { columnTypeProblems, dateFormatProblem, headerRowProblem, maxRowsProblem, parseColumnList, TABLE_MAX_LINES } from '../readTable/tableOptions';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
 import { validateAgainstSchema } from './schemaValidation';
+import { CONTINUE_ON_FAILURE_SCHEMA } from './retryPolicy';
 
 /** Must match the Agent Runner's file.read_table executor node type. */
 export const READ_TABLE_TYPE_ID = 'file.read_table';
@@ -64,6 +65,7 @@ const schema: JsonSchema = {
   IfMoreRows: { type: 'enum', title: 'If there are more rows', default: 'fail', role: 'config', enumValues: ['fail', 'takeFirst'], picker: 'tableOption', description: 'Stop with an error, or take the first rows and mark the result truncated.' },
   OnBadRow: { type: 'enum', title: 'If a row has a problem', default: 'fail', role: 'config', enumValues: ['fail', 'skip'], picker: 'tableOption', description: 'Stop with an error, or skip the row and list it in the result.' },
   SkipEmptyRows: { type: 'enum', title: 'Skip empty rows', default: 'true', role: 'config', enumValues: ['true', 'false'], picker: 'tableOption', description: 'A row whose cells are all empty is left out.' },
+  ...CONTINUE_ON_FAILURE_SCHEMA,
 };
 
 /** What a Read table step produces (the exact names the Agent Runner emits). */

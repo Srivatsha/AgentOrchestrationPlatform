@@ -18,7 +18,7 @@
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
 import { effectiveOperation, isHttpRequest, operationFieldsOf, type OperationAvailability } from './operationFields';
-import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
+import { CONTINUE_ON_FAILURE_SCHEMA, RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 import { validateAgainstSchema } from './schemaValidation';
 
 /** The real, replay-proven node type id - must match ToolkitActionNodeExecutor.NodeType exactly. */
@@ -63,6 +63,7 @@ export function buildToolkitHttpNodeType(_catalogConnectorTypes: readonly string
     },
     ScopeName: { type: 'string', title: 'Credential scope', default: 'invoke', role: 'config', credentialScope: true, description: 'Which credential scope the Credential Broker checks out for this call. Pick a Credential asset to fill this in; the secret itself is never visible here or in any value.' },
     ...RETRY_POLICY_SCHEMA,
+    ...CONTINUE_ON_FAILURE_SCHEMA,
   };
 
   /** What a toolkit.http node produces when it runs - authoring-time documentation only, see getOutputSchema's own doc comment on INodeTypeDefinition. */

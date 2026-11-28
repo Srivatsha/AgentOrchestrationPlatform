@@ -39,6 +39,8 @@ While a run is not finished the page refreshes itself. It stops refreshing once 
 
 When a run has failed or was cancelled, a red message at the top gives the reason that was recorded, or says none was.
 
+**A failed step stops the run.** When a step fails and nothing handles the failure, no later step runs and the run reads **Failed**, in the list, the Dashboard and the run page. Under the status, one line names the step it stopped at and the step's own reason, for example "Failed at Read table: ...". A step is handled when it has an **On error** line or its **Continue if this step fails** box is ticked; then the run follows that route instead of stopping. An **Always** line means "after success or after a handled failure": it never carries the run past a step that failed unhandled. A decision whose answer is No is not a failure. An end step set to end as Failed records the run as Failed, with its summary as the reason; a rejected approval still ends the run as Cancelled. A run started before this behaviour began keeps the old behaviour until it finishes.
+
 ## The run on the workflow graph
 
 The run detail page is split in two. On the left is the **workflow graph** of the exact version the run executed, drawn the way it looks in Workflow Studio, with its saved layout. It is read only: you cannot move, connect or delete anything. On the right are the run's details and its timeline. Drag the divider, or focus it and use the Left and Right arrow keys, to change the widths. **Collapse timeline** gives the graph the whole width, and on a narrow screen the two panes stack.

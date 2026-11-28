@@ -76,6 +76,9 @@ export function makeRun(over: Partial<RunSummary> = {}): RunSummary {
     workflowDeleted: false,
     outputWithheld: false,
     inputWithheld: false,
+    failedStepId: null,
+    failedStepName: null,
+    failureReason: null,
     ...over,
   };
 }

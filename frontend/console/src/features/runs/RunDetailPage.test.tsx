@@ -174,6 +174,22 @@ describe('RunDetailPage timeline', () => {
     expect(screen.getByRole('link', { name: 'Open the approvals inbox' })).toHaveAttribute('href', '/approvals');
   });
 
+  it('shows one line naming the failed step and its reason on a Failed run', async () => {
+    renderPage({
+      detail: makeRun({ status: 'Failed', completedAt: new Date(), failedStepId: 'n2', failedStepName: 'Read table', failureReason: 'The file has no header row' }),
+      timeline: makeTimeline({ status: 'Failed', isTerminal: true, outcome: 'Failed', outcomeSummary: 'x', completedAt: new Date().toISOString(), failedStepId: 'n2', failedStepName: 'Read table', failureReason: 'The file has no header row' }),
+    });
+    const line = await screen.findByTestId('run-failed-step');
+    expect(line).toHaveTextContent('Failed at Read table: The file has no header row');
+    expect(screen.queryByTestId('run-failure-reason')).toBeNull();
+  });
+
+  it('shows no failed-step line on a run that is not Failed', async () => {
+    renderPage({ detail: makeRun({ status: 'Running' }), timeline: makeTimeline({ failedStepName: 'Read table', failureReason: 'stale' }) });
+    expect(await screen.findByRole('heading', { name: /Claims intake/ })).toBeInTheDocument();
+    expect(screen.queryByTestId('run-failed-step')).toBeNull();
+  });
+
   it('shows the failure reason of a failed run', async () => {
     renderPage({
       detail: makeRun({ status: 'Failed', completedAt: new Date() }),

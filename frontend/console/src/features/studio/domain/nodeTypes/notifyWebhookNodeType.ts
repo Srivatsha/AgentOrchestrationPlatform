@@ -10,7 +10,7 @@
 
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
-import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
+import { CONTINUE_ON_FAILURE_SCHEMA, RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 import { validateAgainstSchema } from './schemaValidation';
 
 /** Must match NotificationWebhookNodeExecutor.NodeType in the Agent Runner. */
@@ -27,6 +27,7 @@ const schema: JsonSchema = {
   Message: { type: 'string', title: 'Message', required: true, role: 'input', bindable: true, description: 'The notification text, sent as the "text" field. Supports bindings such as {{nodes.fetch.output.statusCode}}.' },
   Title: { type: 'string', title: 'Title (optional)', role: 'input', bindable: true },
   ...RETRY_POLICY_SCHEMA,
+  ...CONTINUE_ON_FAILURE_SCHEMA,
 };
 
 /** What a notify.webhook produces: the receiver's HTTP response (authoring-time documentation only). */

@@ -69,6 +69,10 @@ export interface RunSummaryHttpResponse {
   outputWithheld?: boolean;
   /** True (with a null input) when the input could not be shown safely. Missing means false. */
   inputWithheld?: boolean;
+  /** For a Failed run that stopped on a step: that step's id, name and its own failure message. Missing otherwise. */
+  failedStepId?: string | null;
+  failedStepName?: string | null;
+  failureReason?: string | null;
 }
 
 /** The UI's run summary view model: wire strings parsed into `Date`s and a typed status. */
@@ -97,6 +101,10 @@ export interface RunSummary {
   outputWithheld: boolean;
   /** The run input was withheld because it could not be shown safely. */
   inputWithheld: boolean;
+  /** The step a Failed run stopped on, and why; null when the run did not stop on a step. */
+  failedStepId: string | null;
+  failedStepName: string | null;
+  failureReason: string | null;
 }
 
 /**

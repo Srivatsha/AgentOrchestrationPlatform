@@ -17,7 +17,7 @@ import { MAX_TOOL_ARGUMENTS } from '../dataMapping/toolArguments';
 import { parseTransformFields } from '../dataMapping/transformFields';
 import type { GraphNode, ValidationIssue, WorkflowGraph } from '../types';
 import type { INodeTypeDefinition, JsonSchema } from './INodeTypeDefinition';
-import { RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
+import { CONTINUE_ON_FAILURE_SCHEMA, RETRY_POLICY_SCHEMA, validateRetryPolicy } from './retryPolicy';
 import { validateAgainstSchema } from './schemaValidation';
 
 /** Must match the Agent Runner's tool.run executor node type. */
@@ -33,6 +33,7 @@ const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 const schema: JsonSchema = {
   ...RETRY_POLICY_SCHEMA,
+  ...CONTINUE_ON_FAILURE_SCHEMA,
   [TOOL_ARGUMENTS_KEY]: {
     type: 'string',
     title: 'Arguments (optional)',
