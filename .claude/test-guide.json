@@ -1,9 +1,26 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-28T06:21:28.060Z",
+  "updated": "2026-11-28T23:04:06.442Z",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
+    {
+      "id": "run-failure-status",
+      "area": "Runs",
+      "status": "master",
+      "since": "2026-11-28",
+      "title": "A failed step stops the run; a Failed End step is a business outcome",
+      "where": "Main folder (master); restart the services (scripts\\dev-services-up.ps1)",
+      "as": "A workflow author",
+      "steps": [
+        "1. Studio: a workflow whose middle step fails (for example a Run tool on a wrong address) with no On error path, then a later step. Run it: later steps do not run, the run is Failed and the run page shows \"Failed at <step>\" with the reason.",
+        "2. Tick \"Continue if this step fails\" on that step and run again: the run continues and completes.",
+        "3. Give the failing step an On error path: the run follows it and completes.",
+        "4. A workflow that ends on an End step set to Failed: the run is Completed with a \"Business exception\" badge and the reason, not Failed.",
+        "5. A rejected approval still ends the run Cancelled.",
+        "6. A queue-triggered workflow whose step fails: the queue item fails with the step's reason."
+      ]
+    },
     {
       "id": "studio-loop-frame",
       "area": "Workflow Studio",

@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-11-28T07:36:14.324Z",
+  "lastUpdated": "2026-11-28T23:04:06.442Z",
   "chunks": [
     {
       "id": "build-walking-skeleton",
@@ -3462,8 +3462,9 @@
       "type": "architect",
       "chunk": "build-queue-dispatch",
       "presence": "Offline",
-      "status": "Waiting",
-      "startedAt": "2026-11-28T06:00:00.000Z"
+      "status": "Completed",
+      "startedAt": "2026-11-28T06:00:00.000Z",
+      "completedAt": "2026-11-28T23:04:06.442Z"
     },
     {
       "name": "Backend Dev (queue dispatch)",
@@ -3482,6 +3483,24 @@
       "status": "Completed",
       "startedAt": "2026-11-28T06:00:00.000Z",
       "completedAt": "2026-11-28T07:36:14.324Z"
+    },
+    {
+      "name": "UI Dev (queue dispatch)",
+      "type": "ui-ux-ax-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T16:00:00.000Z",
+      "completedAt": "2026-11-28T23:04:06.442Z"
+    },
+    {
+      "name": "QA Engineer (queue dispatch)",
+      "type": "qa-test-engineer-agent",
+      "chunk": "build-queue-dispatch",
+      "presence": "Offline",
+      "status": "Completed",
+      "startedAt": "2026-11-28T16:00:00.000Z",
+      "completedAt": "2026-11-28T23:04:06.442Z"
     }
   ]
 }

@@ -1,6 +1,6 @@
 {
   "_about": "The order chunks run in, kept current by the PO. Re-planned 2026-11-18 around one end-to-end milestone: accounts-payable invoice exception handling on a simulated demo lab. Breadth not needed for it is frozen. The dashboard Build Queue tab reads this file; status comes from .claude/build-status.md.",
-  "updated": "2026-11-28T07:36:14.324Z",
+  "updated": "2026-11-28T23:04:06.442Z",
   "steps": [
     {
       "step": 1,
@@ -130,7 +130,7 @@
       "step": 13,
       "label": "Queue dispatch and run results",
       "chunks": [
-        "IN PROGRESS build-queue-dispatch (backend approved b6fa74a6, migration 0075; Console slice waits for owner mockup)"
+        "BUILT, awaiting merge (c953f7e4) build-queue-dispatch (work queues: bulk add, item metadata, Business or System failures, CSV export; migrations 0075 and 0076)"
       ],
       "note": "Owner 2026-11-26: dispatcher and performer pattern so queue work scales across Runners. Dispatcher workflow: Read CSV (step 12) > For Each row > 'Add to queue' step, one item per row with fields from bindings and an optional batch id/reference. Performer workflow: the existing Queue trigger (merged queue consumer: one run per item, maxConcurrency, atomic claims, retries, crash recovery) with the item as input. Build: (1) the 'Add to queue' Studio step for a queue of the run's own project; (2) run results saved on the queue item (the run's output fields, such as an entry number, what was read back and issues; today a completed item records only its run id), shown in Runs > Queues; (3) a 'Read queue items' step (by queue, status, batch or date range, capped) so a separate summary workflow, started by a schedule (frequent intervals or end of day), can build the report and send it with the Send email step (step 14). No batch-finished trigger: the owner prefers a scheduled summary workflow. Rule for authors: keep all browser work for one item inside one agent step (one browser per agent step). Owner 2026-11-28: merge canvas frames when ready, then start steps 13 and 15 in parallel (fixed test tenants and users follow them). Only one full AgentRunner suite at a time (port 8843)."
     },
@@ -146,7 +146,7 @@
       "step": 15,
       "label": "A failed step stops the run, and the run is Failed",
       "chunks": [
-        "APPROVED, awaiting merge (d0fa373d) build-run-failure-status (owner decision on terminal Failed pending)"
+        "MERGED (ba96114e) build-run-failure-status (a failed step stops the run; a Failed End step is a business outcome, run stays Completed)"
       ],
       "note": "Owner 2026-11-26: if a step fails, the workflow stops (no later steps run) and the run is recorded Failed, with the failed step and its reason. Exceptions are the author's explicit choice: a step with an on-error path continues along it, and a per-step 'Continue if this step fails' option (off by default) lets non-critical steps not stop the run. Today a failed final node with no retry and no on-error path records Completed with Succeeded=false (pinned by RunStatusRecordingDtfTests); change that. Orchestration change: versioned, replay-safe; update run list filters, dashboard counts and queue-item outcomes; full AgentRunner suite at merge. Owner 2026-11-28: merge canvas frames when ready, then start steps 13 and 15 in parallel (fixed test tenants and users follow them). Only one full AgentRunner suite at a time (port 8843)."
     },

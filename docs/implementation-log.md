@@ -9,12 +9,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
-## 2026-11-28: Run failure status, owner rule change: a Failed end step is a business outcome (NOT YET MERGED; branch feat/run-failure-status, scoped revision 1)
+## 2026-11-28: Run failure status, owner rule change: a Failed end step is a business outcome (merged 2026-11-28, ba96114e; branch feat/run-failure-status, scoped revision 1)
+- Merged with the owner's approval after the merge suites: Console build clean and vitest 2745/2745; .NET suites green except failures caused by another branch's trigger on the shared OwnerTest (removed), after which QueueConsumer 65/65 and PlatformApi 90/90 passed; AgentRunner 1136/1137 with the one failure passing alone; WebApiGateway failures all passed alone (259/259).
 - Owner decision 2026-11-28: "business category failure is not failed run". A run that reaches an end step configured to end Failed stays `Completed` with `Succeeded=false` and the end step's summary as the reason (master behaviour); only an unhandled step failure records `Failed`. Cancelled still beats everything. The `FailureStopsRun` replay gate is unchanged.
 - Console run page: a Completed run on a Failed end step shows a "Business exception" badge with the reason, not the failed styling; the failed-step line stays for real Failed runs. Help pages (runs, workflow-studio) updated.
 - Follow-up: step 13 (queue dispatch) adds a Reason code and Error message on the End step and records queue-item failures as Business (not retried) or System (retried); Completed with `Succeeded=false` on a terminal is the Business signal.
 
-## 2026-11-28: Run failure status, backend (NOT YET MERGED; branch feat/run-failure-status, chunk build-run-failure-status, queue step 15; no migration)
+## 2026-11-28: Run failure status, backend (merged 2026-11-28, ba96114e; branch feat/run-failure-status, chunk build-run-failure-status, queue step 15; no migration)
 - A run started by the Gateway now stops on the first unhandled failed step and is recorded `Failed` with the failed step, its name and the reason, instead of Completed with Succeeded=false or carrying on past the failure along an Always edge. Gated by a new `FailureStopsRun` input flag, so runs already in flight replay and behave as before.
 - New per-step option `ContinueOnFailure` (node property; descriptor on toolkit.http, harness.turn, agent.invoke, tool.run, file.read_table, notify.webhook, workflow.call; `nodeTypes.server.json` regenerated). (Superseded by the owner rule below: a terminal ended Failed on purpose stays Completed as a business outcome; approval rejection stays Cancelled.)
 - Gateway: engine Completed plus a failed-step output reads Failed; run detail and timeline gain `failedStepId`, `failedStepName`, `failureReason`; `RunOutputs.ErrorCategory`/`ErrorDetail` are filled; a Failed run fails its queue item with the step and reason.
