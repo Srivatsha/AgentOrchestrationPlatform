@@ -42,6 +42,11 @@ public static class RunnerAuditServiceCollectionExtensions
         services.RemoveAll<AgentPlatform.RelationalEngine.Application.Usage.IRelationalUsageRecorder>();
         services.AddSingleton<AgentPlatform.RelationalEngine.Application.Usage.IRelationalUsageRecorder>(sp => sp.GetRequiredService<RelationalRunnerAudit>());
 
+        // build-tabular-file-reading (TF-C19): the table read audit; Granted is required, so the real writer replaces the fail-closed default.
+        services.AddSingleton<IAuditEventTypeProvider, TableReadAuditEventTypes>();
+        services.RemoveAll<ITableReadAudit>();
+        services.AddSingleton<ITableReadAudit, TableReadAudit>();
+
         // build-browser-engine: the Browser engine's audit events (BE-C56). Registered in a way that holds whichever of this call and AddBrowserEngine comes first: the engine's
         // own logging fallback is TryAdd, and any earlier registration of the seam is removed here.
         services.AddSingleton<IAuditEventTypeProvider, BrowserAuditEventTypes>();

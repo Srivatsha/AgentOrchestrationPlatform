@@ -12,18 +12,20 @@ import { useCallback } from 'react';
 import { useClients } from '@/shared/api/ClientProvider';
 import { useAssets } from '../../hooks/useAssets';
 import { useProjectScope } from '@/features/projects/useProjectScope';
+import { PERMISSIONS, useHasPermission } from '@/features/auth/permissions';
 import { NodePropertyEditor, type NodePropertyEditorProps } from './NodePropertyEditor';
 
 /** Same props as {@link NodePropertyEditor}; assets are supplied here. */
-export type BoundNodePropertyEditorProps = Omit<NodePropertyEditorProps, 'assets' | 'agentCatalog' | 'toolCatalog' | 'readDefinitionManifest' | 'projectId'>;
+export type BoundNodePropertyEditorProps = Omit<NodePropertyEditorProps, 'assets' | 'agentCatalog' | 'toolCatalog' | 'readDefinitionManifest' | 'projectId' | 'tablePreviewClient' | 'canPreviewTable'>;
 
 /** The property editor wired to the live asset list. */
 export function BoundNodePropertyEditor(props: BoundNodePropertyEditorProps) {
   const { projectId: selectedProjectId } = useProjectScope();
   const { assets, isLoading, error } = useAssets(null);
-  const { agentCatalogClient, toolCatalogClient, connectorDefinitionsClient } = useClients();
+  const { agentCatalogClient, toolCatalogClient, connectorDefinitionsClient, tablePreviewClient } = useClients();
+  const canAuthor = useHasPermission(PERMISSIONS.workflowsAuthor);
   const readDefinitionManifest = useCallback((versionId: string) => connectorDefinitionsClient.getVersion(versionId).then((v) => v.manifestJson), [connectorDefinitionsClient]);
 
   const visible = isLoading || error ? undefined : assets.filter((a) => a.projectId === null || a.projectId === selectedProjectId);
-  return <NodePropertyEditor {...props} assets={visible} agentCatalog={agentCatalogClient} toolCatalog={toolCatalogClient} readDefinitionManifest={readDefinitionManifest} projectId={selectedProjectId} />;
+  return <NodePropertyEditor {...props} assets={visible} agentCatalog={agentCatalogClient} toolCatalog={toolCatalogClient} readDefinitionManifest={readDefinitionManifest} projectId={selectedProjectId} tablePreviewClient={tablePreviewClient} canPreviewTable={canAuthor} />;
 }

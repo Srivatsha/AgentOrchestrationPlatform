@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Application\AgentPlatform.AgentRunner.Application.csproj" />
+    <!-- build-tabular-file-reading: the pure CSV and xlsx reader (Application references its own Domain only). -->
+    <ProjectReference Include="..\..\TabularFiles\AgentPlatform.TabularFiles.Application\AgentPlatform.TabularFiles.Application.csproj" />
     <!-- build-pdf-document-reading: the PDF adapter (the only project that references the PDF library), composed by DocumentReadingServiceCollectionExtensions. -->
     <ProjectReference Include="..\AgentPlatform.AgentRunner.Pdf.PdfPig\AgentPlatform.AgentRunner.Pdf.PdfPig.csproj" />
     <!-- build-data-engine-relational: the Relational engine (runtime, login source, composition); the SqlServer adapter is reached through it. -->

@@ -21,6 +21,8 @@ import type { IAgentAuthoringClient } from './IAgentCatalogClient';
 import { HttpAgentTemplateClient } from './HttpAgentTemplateClient';
 import type { IAgentTemplateClient } from './IAgentTemplateClient';
 import { HttpToolCatalogClient } from './HttpToolCatalogClient';
+import { HttpTablePreviewClient } from './HttpTablePreviewClient';
+import type { ITablePreviewClient } from './ITablePreviewClient';
 import type { IToolCatalogClient } from './IToolCatalogClient';
 import { HttpConnectorCatalogClient } from './HttpConnectorCatalogClient';
 import type { IConnectorCatalogClient } from './IConnectorCatalogClient';
@@ -86,6 +88,8 @@ export interface Clients {
   agentTemplateClient: IAgentTemplateClient;
   /** Agent Hub: the tool catalog (list, versions, drafts, publish, archive and unarchive, where-used). */
   toolCatalogClient: IToolCatalogClient;
+  /** Workflow Studio: the sample-file preview of a Read table step (build-tabular-file-reading). */
+  tablePreviewClient: ITablePreviewClient;
   /** Agent Hub: the read-only connector catalog. */
   connectorCatalogClient: IConnectorCatalogClient;
   /** Agent Hub and the tool editor: the connector operations catalog (counts, operations, Available or Planned). */
@@ -158,6 +162,7 @@ function defaultClients(): Clients {
     agentAuthoringClient: agentClient,
     agentTemplateClient: new HttpAgentTemplateClient(),
     toolCatalogClient: new HttpToolCatalogClient(),
+    tablePreviewClient: new HttpTablePreviewClient(),
     connectorCatalogClient: new HttpConnectorCatalogClient(),
     connectorOperationsClient: new HttpConnectorOperationsClient(),
     connectorDefinitionsClient: new HttpConnectorDefinitionsClient(),

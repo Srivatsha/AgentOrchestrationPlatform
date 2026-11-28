@@ -6,7 +6,7 @@
 //
 // Categories: projects, identity, llm, secrets, artifacts, assets, runs, queues, catalog, workflows, approvals, auth.
 // Required (fail-closed, written before the effect; a failure answers 503 and applies nothing): projects.member.added, identity.persona.assigned,
-// llm.provider-key.set, llm.project-key.set, artifacts.artifact.downloaded. Everything else is best effort, written after the effect.
+// llm.provider-key.set, llm.project-key.set, artifacts.artifact.downloaded, table.preview.read (its Granted record only; a file problem is a best-effort Error record). Everything else is best effort, written after the effect.
 
 using AgentPlatform.Audit.Domain;
 
@@ -74,6 +74,9 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
 
     /// <summary>An artifact's content was downloaded (required).</summary>
     public const string ArtifactDownloaded = "artifacts.artifact.downloaded";
+
+    /// <summary>A sample file was read by the Studio table preview (build-tabular-file-reading T3b; Granted is required and written before any row is returned; attributes are sizes, counts and a file failure code only).</summary>
+    public const string TablePreviewRead = "table.preview.read";
 
     /// <summary>The artifact retention setting was changed.</summary>
     public const string ArtifactSettingsUpdated = "artifacts.settings.updated";
@@ -222,6 +225,7 @@ public sealed class GatewayAuditEventTypes : IAuditEventTypeProvider
         Def(SecretHealthViewed, "secrets"),
         Def(ArtifactDownloaded, "artifacts", Id("artifactId")),
         Def(ArtifactSettingsUpdated, "artifacts"),
+        Def(TablePreviewRead, "artifacts", AuditAttributeSpec.Integer("sizeBytes", loggable: true), Code("format", 10), AuditAttributeSpec.Integer("rowCount", loggable: true), AuditAttributeSpec.Integer("columnCount", loggable: true), AuditAttributeSpec.Integer("skippedCount", loggable: true), Code("errorCode", 40)),
         Def(AssetUpserted, "assets", AuditAttributeSpec.Identifier("assetId", loggable: true), AuditAttributeSpec.Digest("nameSha256", loggable: true), Flag("isSecret"), Flag("createOnly")),
         Def(AssetDeleted, "assets", AuditAttributeSpec.Identifier("assetId", loggable: true), AuditAttributeSpec.Digest("nameSha256", loggable: true)),
         Def(RunStarted, "runs"),

@@ -184,8 +184,21 @@ export function FlowCanvas({
       setViewport(null);
       return;
     }
-    /** Copies the parent's visible size into state. */
-    const measure = () => setViewport({ width: parent.clientWidth, height: parent.clientHeight });
+    /**
+     * Copies the parent's visible size into state.
+     * Steps:
+     * 1. Skip when the parent's outer box (offset size) is unchanged since the last measure. A scrollbar appearing or
+     *    disappearing changes the client size but not the outer box; re-measuring then made the canvas shrink (bar
+     *    gone), grow (bar back) and so on, which showed as flickering scrollbars.
+     * 2. Otherwise store the client size.
+     */
+    let lastOuter = '';
+    const measure = () => {
+      const outer = `${parent.offsetWidth}x${parent.offsetHeight}`;
+      if (outer === lastOuter) return;
+      lastOuter = outer;
+      setViewport({ width: parent.clientWidth, height: parent.clientHeight });
+    };
     measure();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     observer?.observe(parent);

@@ -27,6 +27,15 @@
     @apply font-sans text-base m-0;
   }
 
+  /* Themed scrollbars (owner, 2026-11-27): thin, with colours from the scrollbar tokens in
+     design-tokens/tokens.css so light and dark both follow. Only the standard properties are used: Firefox and Chromium 121+ (Chrome, Edge) honour them and then ignore ::-webkit-scrollbar;
+     the webkit rules were removed because jsdom (the vitest DOM) mis-applied them to every element and broke role queries. .tab-list below still hides its own bar. */
+  html,
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
   /* Visible focus ring for every keyboard-focusable element -- an enterprise ops console is
      operated by people who tab through it all day, not a marketing page where focus rings are
      an afterthought. */

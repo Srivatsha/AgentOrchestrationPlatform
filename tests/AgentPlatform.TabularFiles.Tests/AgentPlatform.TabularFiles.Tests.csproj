@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests of tabular file reading (build-tabular-file-reading). Unit tests only: no database, no network. Fixtures are generated in code
+       (TestXlsxBuilder, RawZipBuilder); no binary fixture is committed (TF-C26). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>AgentPlatform.TabularFiles.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TabularFiles\AgentPlatform.TabularFiles.Domain\AgentPlatform.TabularFiles.Domain.csproj" />
+    <ProjectReference Include="..\..\src\TabularFiles\AgentPlatform.TabularFiles.Application\AgentPlatform.TabularFiles.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>
