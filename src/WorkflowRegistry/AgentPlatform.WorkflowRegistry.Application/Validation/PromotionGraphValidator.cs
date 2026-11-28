@@ -31,6 +31,12 @@ public static class PromotionGraphValidator
     /// <summary>The node type whose own item limit bounds the loop it forms with its body.</summary>
     private const string ForEachNodeType = "loop.foreach";
 
+    /// <summary>The Add to queue node type.</summary>
+    private const string QueueAddNodeType = "queue.add_item";
+
+    /// <summary>The Read queue items node type.</summary>
+    private const string QueueReadNodeType = "queue.read_items";
+
     /// <summary>Every node type that can run, with the properties it can't run without.</summary>
     private static readonly IReadOnlyDictionary<string, string[]> RequiredPropertiesByNodeType = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
@@ -51,6 +57,9 @@ public static class PromotionGraphValidator
         ["transform.set"] = new[] { "Fields" },
         // Agent contracts (ADR 0002): a deterministic JSON mapping (see AgentContractRules for what is checked beyond presence).
         ["data.transform"] = new[] { "Mapping" },
+        // build-queue-dispatch (queue step 13): both queue steps need their pinned queue; CheckQueueNodes also requires it to be a well-formed GUID of a queue in the workflow's own project.
+        [QueueAddNodeType] = new[] { "QueueId", "Content" },
+        [QueueReadNodeType] = new[] { "QueueId" },
         ["wait.timer"] = new[] { "Duration" },
         ["workflow.call"] = new[] { "TargetWorkflowId" },
     };
@@ -58,6 +67,7 @@ public static class PromotionGraphValidator
     /// <summary>Checks a graph against every promotion rule, returning all the problems rather than stopping at the first.</summary>
     /// <param name="graph">The graph about to be promoted.</param>
     /// <param name="allowedScopes">The credential scopes a workflow may use, from <c>registry.AllowedCredentialScopes</c>.</param>
+    /// <param name="queuesOfWorkflowProject">The ids of the queues of the workflow's own project that the graph's queue steps name (build-queue-dispatch); null means none was found, so a queue step is refused.</param>
     /// <returns>The blocking problems; empty if the graph may be promoted.</returns>
     /// <remarks>
     /// Steps:
@@ -74,7 +84,8 @@ public static class PromotionGraphValidator
         IReadOnlyDictionary<Guid, ResolvedAgentPin>? agentPins = null,
         IReadOnlyDictionary<string, ToolkitNodeAvailability>? toolkitNodes = null,
         IReadOnlyDictionary<Guid, ResolvedToolPin>? toolRunPins = null,
-        Guid? workflowProjectId = null)
+        Guid? workflowProjectId = null,
+        IReadOnlyCollection<Guid>? queuesOfWorkflowProject = null)
     {
         var issues = new List<PromotionIssue>();
 
@@ -101,6 +112,7 @@ public static class PromotionGraphValidator
         issues.AddRange(CheckAgentPins(graph, agentPins));
         issues.AddRange(CheckToolkitNodes(graph, toolkitNodes));
         issues.AddRange(CheckToolRunNodes(graph, toolRunPins, workflowProjectId));
+        issues.AddRange(CheckQueueNodes(graph, queuesOfWorkflowProject));
         // Agent contracts (ADR 0002): typed agent inputs against the pinned versions' input schemas (AGENT_INPUT_MISMATCH) and data.transform mappings.
         issues.AddRange(AgentContractRules.CheckAgentInputs(graph, agentPins));
         issues.AddRange(AgentContractRules.CheckTransformNodes(graph));
@@ -127,6 +139,37 @@ public static class PromotionGraphValidator
         }
 
         return issues;
+    }
+
+    /// <summary>
+    /// Checks the queue steps (build-queue-dispatch, threat note QD-C20 and amendment QD-A10): the pinned QueueId must be a well-formed GUID and a queue of the workflow's own project.
+    /// </summary>
+    /// <param name="graph">The graph about to be promoted.</param>
+    /// <param name="queuesOfWorkflowProject">The queue ids of the workflow's project that exist (null: none).</param>
+    /// <returns>One issue per queue step that fails.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. For each queue.add_item and queue.read_items node, parse QueueId as a GUID (a missing one is already MISSING_REQUIRED_PROPERTY); a value that is not one GUID, or contains a binding, is QUEUE_ID_INVALID.
+    /// 2. A well-formed id that is not among the project's queues is QUEUE_NOT_IN_PROJECT. This check is REQUIRED, not conditional: without the lookup result every queue step is refused.
+    /// </remarks>
+    private static IEnumerable<PromotionIssue> CheckQueueNodes(WorkflowGraphDocument graph, IReadOnlyCollection<Guid>? queuesOfWorkflowProject)
+    {
+        foreach (var node in graph.Nodes.Where(n => n.NodeType is QueueAddNodeType or QueueReadNodeType))
+        {
+            if (!node.Properties.TryGetValue("QueueId", out var text) || string.IsNullOrWhiteSpace(text))
+            {
+                continue;
+            }
+
+            if (!Guid.TryParseExact(text.Trim(), "D", out var queueId) || queueId == Guid.Empty)
+            {
+                yield return new PromotionIssue("QUEUE_ID_INVALID", $"{Name(node)} has a QueueId that is not one queue id.", node.NodeId);
+            }
+            else if (queuesOfWorkflowProject is null || !queuesOfWorkflowProject.Contains(queueId))
+            {
+                yield return new PromotionIssue("QUEUE_NOT_IN_PROJECT", $"{Name(node)} names a queue that does not exist in this workflow's project.", node.NodeId);
+            }
+        }
     }
 
     /// <summary>

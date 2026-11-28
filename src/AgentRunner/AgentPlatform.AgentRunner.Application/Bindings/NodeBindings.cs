@@ -17,6 +17,9 @@
 //   * tool.run: Arguments                 (ToolId, ToolVersionId and MaxRecords are pinned config and NOT bindable; special: the lines are
 //                                          evaluated to ONE JSON object by TryBuildToolArguments, so the executor gets typed arguments)
 //   * file.read_table: ArtifactId          (the file to read; every other property is pinned configuration and NOT bindable)
+//   * queue.add_item : Content, Reference, BatchId   (build-queue-dispatch; Content is a JSON mapping like agent.invoke InputBindings; QueueId is pinned and NOT bindable)
+//   * queue.read_items : BatchId, CreatedFrom, CreatedTo   (QueueId is pinned and NOT bindable)
+//   * terminal : Result                    (build-queue-dispatch; a JSON mapping, the End step's declared queue item result)
 //   * decision : Field                     (special: see ResolveForNode)
 //   * transform.set : Fields               (evaluated by TransformNode, not by property substitution)
 // A credential asset is rejected by BindingResolver wherever it appears, so the secret-bearing
@@ -44,6 +47,15 @@ public static class NodeBindings
 
     /// <summary>The deterministic JSON-mapping node's type id (agent contracts, ADR 0002; must match the Studio's registry and the executor).</summary>
     public const string DataTransformNodeType = "data.transform";
+
+    /// <summary>The Add to queue node type (build-queue-dispatch).</summary>
+    public const string QueueAddNodeType = "queue.add_item";
+
+    /// <summary>The Read queue items node type (build-queue-dispatch).</summary>
+    public const string QueueReadNodeType = "queue.read_items";
+
+    /// <summary>The terminal (End) node type.</summary>
+    public const string TerminalNodeType = "terminal";
 
     /// <summary>The agent.invoke property holding the typed input as a JSON mapping of field name to binding or literal (agent contracts).</summary>
     public const string InputBindingsKey = "InputBindings";
@@ -76,6 +88,11 @@ public static class NodeBindings
         [ToolRunNodeType] = new[] { "Arguments" },
         // file.read_table (build-tabular-file-reading): only ArtifactId (the file). Every other property is authored configuration and is NOT bindable.
         [ReadTableNodeType] = new[] { "ArtifactId" },
+        // build-queue-dispatch: QueueId is pinned configuration and deliberately NOT bindable, so a binding can never redirect items to another queue (the server also checks the run's own graph).
+        [QueueAddNodeType] = new[] { "Content", "Reference", "BatchId" },
+        [QueueReadNodeType] = new[] { "BatchId", "CreatedFrom", "CreatedTo" },
+        // The End step's declared result for a queue performer (a JSON mapping).
+        [TerminalNodeType] = new[] { "Result" },
         ["decision"] = new[] { "Field" },
         [TransformNodeType] = new[] { "Fields" }
     };
@@ -84,7 +101,8 @@ public static class NodeBindings
     /// <param name="nodeType">The node type id.</param>
     /// <param name="key">The property key.</param>
     public static bool IsMappingProperty(string nodeType, string key) =>
-        (nodeType == "agent.invoke" && key == InputBindingsKey) || (nodeType == DataTransformNodeType && key == MappingKey);
+        (nodeType == "agent.invoke" && key == InputBindingsKey) || (nodeType == DataTransformNodeType && key == MappingKey)
+        || (nodeType == QueueAddNodeType && key == "Content") || (nodeType == TerminalNodeType && key == "Result");
 
     /// <summary>The property keys of <paramref name="nodeType"/> that accept bindings (empty for most types).</summary>
     /// <param name="nodeType">The node type id.</param>
