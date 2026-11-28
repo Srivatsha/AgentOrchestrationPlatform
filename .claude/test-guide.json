@@ -1,16 +1,16 @@
 {
   "_about": "What the owner can test in the running Console, derived from docs/implementation-log.md and kept current by the PO at each merge. The agent dashboard's 'What to Test' tab renders it. 'where' paths are relative to the Console (main services: http://localhost:5174). 'status' is 'master' (merged) or 'branch' (on a branch being tested, run on side ports, Console http://localhost:5190).",
-  "updated": "2026-11-28T01:37:00.258Z",
+  "updated": "2026-11-28T05:25:55.497Z",
   "console": "http://localhost:5174 (main); branches are tested on http://localhost:5190 against the persistent database AgentPlatformOwnerTest",
   "signIn": "Dev sign-in: choose a tenant and a user by name. Seeded users cover Admin, Project Owner, Author, Approver and Viewer; switch users from the header to test permissions.",
   "items": [
     {
       "id": "tabular-file-reading",
       "area": "Workflow Studio",
-      "status": "branch",
+      "status": "master",
       "since": "2026-11-27",
       "title": "Read table step: CSV and Excel files to rows for For Each, with a sample-file preview in Studio",
-      "where": "Branch feat/tabular-file-reading (C:wt\tab, no migrations) on side ports 5190 and 8800, OwnerTest; after merge, master with a services restart",
+      "where": "Main folder (master); restart services with scriptsdev-services-up.ps1. For email runs the Runner needs an artifact store (Artifacts:Backend) and, for the GreenMail test server, its SPKI pin in Development.",
       "as": "A workflow author, plus an email intake that allows csv and xlsx attachments",
       "steps": [
         "1. Studio: add Read table from Actions, File = quick pick \"First email attachment\"; then For Each with Path rows; then Transform Data using {{item.<field>}} and {{item._row}}; after the loop a step using {{nodes.<read>.output.rowCount}}.",

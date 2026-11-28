@@ -9,7 +9,13 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
-## 2026-11-27: Tabular file reading, T1 to T4 (merged 2026-11-27, ad23ae8b; branch `feat/tabular-file-reading`, chunk `build-tabular-file-reading`; no migration)
+## 2026-11-28: Tabular file reading merged (ff91095b; no migration)
+- Merged with owner approval after owner testing on side ports (Email Workflow v6: an emailed CSV read into 8 rows, For Each 8 iterations) and the full suites on AgentPlatformOwnerTest: AgentRunner 1100/1101 (1 skipped), TabularFiles 298, WorkflowRegistry 308, AgentCatalog 1084, AgentHarness 87, AssetsService 104, BrowserEngine 317, CredentialBroker 348, CredentialHosts 289, EmailIntake 164, QueueConsumer 63, RelationalEngine 787 (Live classes excluded), Secrets 297, PlatformApi 90/90, WebApiGateway 1480/1485; Console build clean, vitest 2632/2632.
+- WebApiGateway: ProjectMembershipScaleHttpTests (3) and TenantSwitcherTests time out in test setup on the oversized test database (also before this chunk); the test-database cleanup follows this merge.
+- Merge fix: the themed scrollbars keep only the standard scrollbar-width and scrollbar-color properties; the ::-webkit-scrollbar rules made jsdom hide elements from role queries (AgentHubPage test). Current Chrome and Edge honour the standard properties.
+- Owner decisions: mockup approved; Studio preview built (SE-T20); caps 500 rows and 256 KB; start a run from an uploaded file is a later chunk.
+
+## 2026-11-27: Tabular file reading, T1 to T4 (merged 2026-11-28, ff91095b; branch `feat/tabular-file-reading`, chunk `build-tabular-file-reading`; no migration)
 - **T1 (453a92e7).** `src/TabularFiles`: a pure BCL CSV and `.xlsx` reader (`ITabularFileReader`) with hand-written zip central-directory pre-scan, real-byte decompression caps, hardened XML settings, field-name rules and typed cells.
 - **T2 (aef3ba07).** The Runner node type `file.read_table` ("Read table"): executor, one shared artifact scoping rule (`RunArtifactScope`, now also used by `read_document`), concurrency gate, options, descriptor, promotion rule and the required audit event `runner.file.table-read`.
 - **T3.** The Development-only `--dev-read-table=<file> --run=<runId>` command on the Runner host (stores the file as an encrypted artifact of the run and reads it through the same executor; counts and codes only in the logs), with tests; status docs.
