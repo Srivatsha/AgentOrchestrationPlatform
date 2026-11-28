@@ -12,6 +12,10 @@
       - Tenants younger than -MinAgeMinutes (default 60) are kept, so a test run in progress on the same database is not cut under.
         Do not run -Apply while another suite is running against OwnerTest.
       - It never creates or drops a database, and never alters a constraint or turns one off.
+      - Guard triggers (immutability and delete guards on agents, tools, connections, connectors, artifacts and so on) are found from sys.triggers. A guard on
+        the table being changed is paused ONLY inside one transaction per batch that touches only doomed tenants' rows: SET XACT_ABORT ON; BEGIN TRAN;
+        DISABLE TRIGGER; DELETE/UPDATE TOP (n) ... WHERE doomed; ENABLE TRIGGER; COMMIT. Any error rolls back, which restores the trigger. At the end a check
+        lists every disabled trigger in the database (there should be none).
 
     What it removes, in dependency order, in batches (-BatchSize rows per statement, default 2000):
       1. Rows of every table that carries a TenantId column, and of every table that reaches such a table through foreign keys (children such as approval
@@ -115,6 +119,36 @@ function Invoke-Batched {
     return $total
 }
 
+# Guard triggers found at start: table name -> event type (2 = UPDATE, 3 = DELETE) -> trigger names that were ENABLED and fire on that event.
+$script:guards = @{}
+
+# Runs a batch statement (DELETE TOP or UPDATE TOP) repeatedly until it affects no rows, pausing the table's guard triggers only inside each batch transaction.
+# Steps: look up the enabled triggers of the table for the event; with none, plain batching. With some, each batch is one transaction:
+# SET XACT_ABORT ON; BEGIN TRAN; DISABLE TRIGGER ...; the batch (its WHERE names only doomed tenants' rows); ENABLE TRIGGER ...; COMMIT.
+# XACT_ABORT makes any error roll the whole transaction back, which restores the trigger state. Other sessions wait on the schema lock meanwhile, so none writes
+# while a guard is off. Returns the total rows changed.
+function Invoke-Guarded {
+    param([System.Data.SqlClient.SqlConnection]$Conn, [string]$Table, [int]$EventType, [string]$Sql)
+    $names = @()
+    if ($script:guards.ContainsKey($Table) -and $script:guards[$Table].ContainsKey($EventType)) { $names = @($script:guards[$Table][$EventType]) }
+    if ($names.Count -eq 0) { return (Invoke-Batched $Conn $Sql) }
+    $sch = $Table.Split('.')[0]; $tbl = "[$sch].[$($Table.Split('.')[1])]"
+    $list = ($names | ForEach-Object { "[$sch].[$_]" }) -join ', '
+    $wrapped = "SET XACT_ABORT ON; BEGIN TRAN; DISABLE TRIGGER $list ON $tbl; $Sql ENABLE TRIGGER $list ON $tbl; COMMIT;"
+    return (Invoke-Batched $Conn $wrapped)
+}
+
+# Prints (and returns the count of) triggers that are disabled anywhere in the database, so a leftover disabled guard is never missed.
+# Steps: roll back any transaction still open on this connection (which restores a paused trigger), then list sys.triggers rows with is_disabled = 1.
+function Test-AllTriggersEnabled {
+    param([System.Data.SqlClient.SqlConnection]$Conn)
+    try { Invoke-Sql $Conn 'IF @@TRANCOUNT > 0 ROLLBACK;' | Out-Null } catch { }
+    $bad = (Get-Rows $Conn "SELECT COALESCE(OBJECT_SCHEMA_NAME(t.parent_id) + '.' + OBJECT_NAME(t.parent_id), '(database)') AS Tbl, t.name AS Trg FROM sys.triggers t WHERE t.is_disabled = 1")
+    if ($bad.Count -eq 0) { Write-Host 'trigger check: every trigger in the database is enabled.' }
+    else { foreach ($b in $bad) { Write-Warning "trigger check: DISABLED trigger $($b.Trg) on $($b.Tbl)" } }
+    return $bad.Count
+}
+
 Assert-Target $Server $Database
 $connString = "Server=$Server;Database=$Database;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=60;Application Name=dev-cleanup-test-data"
 $conn = New-Object System.Data.SqlClient.SqlConnection($connString)
@@ -144,6 +178,13 @@ try {
     $tables = @{}
     foreach ($r in (Get-Rows $conn "SELECT s.name + '.' + t.name AS Name, s.name AS Sch, t.name AS Tbl, CASE WHEN EXISTS (SELECT 1 FROM sys.columns c WHERE c.object_id = t.object_id AND c.name = 'TenantId') THEN 1 ELSE 0 END AS HasTenant FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id")) {
         $tables[$r.Name] = @{ Name = $r.Name; Sch = $r.Sch; Tbl = $r.Tbl; HasTenant = ($r.HasTenant -eq 1) }
+    }
+    # Enabled DML triggers that fire on UPDATE (2) or DELETE (3), per table. Found from the live catalogue, so a guard added by a later migration is covered.
+    foreach ($r in (Get-Rows $conn "SELECT OBJECT_SCHEMA_NAME(t.parent_id) + '.' + OBJECT_NAME(t.parent_id) AS Tbl, t.name AS Trg, e.type AS Ev FROM sys.triggers t JOIN sys.trigger_events e ON e.object_id = t.object_id WHERE t.parent_class = 1 AND t.is_disabled = 0 AND e.type IN (2, 3) ORDER BY 1, 2")) {
+        if (-not $script:guards.ContainsKey($r.Tbl)) { $script:guards[$r.Tbl] = @{} }
+        $ev = [int]$r.Ev
+        if (-not $script:guards[$r.Tbl].ContainsKey($ev)) { $script:guards[$r.Tbl][$ev] = @() }
+        $script:guards[$r.Tbl][$ev] += $r.Trg
     }
     $fks = @{}
     foreach ($r in (Get-Rows $conn "SELECT fk.object_id AS FkId, OBJECT_SCHEMA_NAME(fk.parent_object_id) + '.' + OBJECT_NAME(fk.parent_object_id) AS Child, OBJECT_SCHEMA_NAME(fk.referenced_object_id) + '.' + OBJECT_NAME(fk.referenced_object_id) AS Parent, pc.name AS ChildCol, rc.name AS ParentCol, pc.is_nullable AS Nullable FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id ORDER BY fk.object_id, fkc.constraint_column_id")) {
@@ -194,18 +235,23 @@ try {
         }
     }
 
-    # Row selector for a table: rows that belong to a doomed tenant, directly (TenantId) or through the first foreign key to a scope table.
-    # Steps: a table with TenantId tests it against #DoomedTenants; otherwise EXISTS over the parent with the same selector, one alias deeper.
+    # Row selector for a table: rows that belong to a doomed tenant, directly (TenantId) or through ANY foreign key to a scope table.
+    # Steps: a table with TenantId tests it against #DoomedTenants; otherwise one EXISTS per foreign key to a scope parent (same selector, one alias
+    # deeper), joined with OR. A row without a tenant column goes when any parent it references goes; following only one key left rows behind
+    # (for example an agent version's tool link whose tool path was not the one chosen), which then blocked their parents' deletes.
     $script:aliasSeq = 0
     function Get-Selector {
         param([string]$Table, [string]$Alias, [int]$Depth)
         if ($tables[$Table].HasTenant) { return "$Alias.TenantId IN (SELECT TenantId FROM #DoomedTenants)" }
         if ($Depth -gt 8) { throw "Foreign-key chain too deep at $Table." }
-        $fk = $fks.Values | Where-Object { $_.Child -eq $Table -and $scope.ContainsKey($_.Parent) -and $_.Parent -ne $Table } | Sort-Object { -[int]$tables[$_.Parent].HasTenant } | Select-Object -First 1
-        if ($null -eq $fk) { throw "No route from $Table to a tenant." }
-        $script:aliasSeq++; $pa = "p$($script:aliasSeq)"
-        $join = ($fk.Cols | ForEach-Object { "$pa.[$($_[1])] = $Alias.[$($_[0])]" }) -join ' AND '
-        return "EXISTS (SELECT 1 FROM [$($tables[$fk.Parent].Sch)].[$($tables[$fk.Parent].Tbl)] $pa WHERE $join AND $(Get-Selector $fk.Parent $pa ($Depth + 1)))"
+        $parentFks = @($fks.Values | Where-Object { $_.Child -eq $Table -and $scope.ContainsKey($_.Parent) -and $_.Parent -ne $Table } | Sort-Object { -[int]$tables[$_.Parent].HasTenant })
+        if ($parentFks.Count -eq 0) { throw "No route from $Table to a tenant." }
+        $parts = foreach ($fk in $parentFks) {
+            $script:aliasSeq++; $pa = "p$($script:aliasSeq)"
+            $join = ($fk.Cols | ForEach-Object { "$pa.[$($_[1])] = $Alias.[$($_[0])]" }) -join ' AND '
+            "EXISTS (SELECT 1 FROM [$($tables[$fk.Parent].Sch)].[$($tables[$fk.Parent].Tbl)] $pa WHERE $join AND $(Get-Selector $fk.Parent $pa ($Depth + 1)))"
+        }
+        return '(' + ($parts -join ' OR ') + ')'
     }
     $sel = @{}
     foreach ($n in $order) { $sel[$n] = Get-Selector $n 'x' 0 }
@@ -214,10 +260,11 @@ try {
     $report = @()
     if ($tenantCount -gt 0) {
         if ($Apply) {
+            # Cycle columns are set to NULL first. A guard trigger that forbids the UPDATE is paused only inside the batch transaction (Invoke-Guarded).
             foreach ($s in $nullSteps) {
                 $t = $tables[$s[0]]; $set = ($s[1] | ForEach-Object { "x.[$_] = NULL" }) -join ', '
                 $any = ($s[1] | ForEach-Object { "x.[$_] IS NOT NULL" }) -join ' OR '
-                $n = Invoke-Batched $conn "UPDATE TOP ($BatchSize) x SET $set FROM [$($t.Sch)].[$($t.Tbl)] x WHERE ($any) AND $($sel[$s[0]]);"
+                $n = Invoke-Guarded $conn $s[0] 2 "UPDATE TOP ($BatchSize) x SET $set FROM [$($t.Sch)].[$($t.Tbl)] x WHERE ($any) AND $($sel[$s[0]]);"
                 if ($n -gt 0) { Write-Host ("  broke cycle: {0} ({1} rows, columns {2})" -f $s[0], $n, ($s[1] -join ',')) }
             }
         }
@@ -229,21 +276,21 @@ try {
                 if ($c -gt 0) { $report += [pscustomobject]@{ Table = $n; Rows = $c } }
             } else {
                 try {
-                    $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) x FROM [$($t.Sch)].[$($t.Tbl)] x WHERE $($sel[$n]);"
+                    $c = Invoke-Guarded $conn $n 3 "DELETE TOP ($BatchSize) x FROM [$($t.Sch)].[$($t.Tbl)] x WHERE $($sel[$n]);"
                     if ($c -gt 0) { $report += [pscustomobject]@{ Table = $n; Rows = $c } }
-                } catch { $failed += $n }
+                } catch { $failed += $n; Write-Host "  first attempt failed on ${n}: $($_.Exception.Message)" }
             }
         }
         foreach ($n in $failed) {
             $t = $tables[$n]
             try {
-                $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) x FROM [$($t.Sch)].[$($t.Tbl)] x WHERE $($sel[$n]);"
+                $c = Invoke-Guarded $conn $n 3 "DELETE TOP ($BatchSize) x FROM [$($t.Sch)].[$($t.Tbl)] x WHERE $($sel[$n]);"
                 $report += [pscustomobject]@{ Table = $n; Rows = $c }
             } catch { Write-Warning "could not clean $n (a foreign key still points at it): $($_.Exception.Message)" }
         }
         # Memberships are tables with TenantId and so are already in the scope above. Now the tenants themselves.
         if ($Apply) {
-            $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) x FROM tenancy.Tenants x WHERE x.TenantId IN (SELECT TenantId FROM #DoomedTenants);"
+            $c = Invoke-Guarded $conn 'tenancy.Tenants' 3 "DELETE TOP ($BatchSize) x FROM tenancy.Tenants x WHERE x.TenantId IN (SELECT TenantId FROM #DoomedTenants);"
             $report += [pscustomobject]@{ Table = 'tenancy.Tenants'; Rows = $c }
         } else {
             $report += [pscustomobject]@{ Table = 'tenancy.Tenants'; Rows = [long]$tenantCount }
@@ -264,7 +311,7 @@ try {
     $userWhere = 'u.UserId IN (SELECT UserId FROM #DoomedUsers) AND u.UserId NOT IN (SELECT UserId FROM #KeepUsers)'
     if ($userCount -gt 0) {
         if ($Apply) {
-            $c = Invoke-Batched $conn "DELETE TOP ($BatchSize) u FROM tenancy.Users u WHERE $userWhere;"
+            $c = Invoke-Guarded $conn 'tenancy.Users' 3 "DELETE TOP ($BatchSize) u FROM tenancy.Users u WHERE $userWhere;"
             $report += [pscustomobject]@{ Table = 'tenancy.Users'; Rows = $c }
         } else {
             $c = [long](Get-Scalar $conn "SELECT COUNT_BIG(*) FROM tenancy.Users u WHERE $userWhere;")
@@ -279,7 +326,7 @@ try {
     # --- 4. Leftover private test schemas --------------------------------------------------------------------------------------------
     # Steps: pick schemas whose name is exactly cf+10 hex, rs+10 hex or dtt+12 hex and whose newest object is older than the age limit; on apply drop
     # foreign keys, then views, procedures, functions, tables, table types and sequences, then the schema.
-    $schemas = @(Get-Rows $conn "SELECT s.name AS Name FROM sys.schemas s WHERE (s.name COLLATE Latin1_General_BIN LIKE 'cf[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
+    $schemas = (Get-Rows $conn "SELECT s.name AS Name FROM sys.schemas s WHERE (s.name COLLATE Latin1_General_BIN LIKE 'cf[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
         OR s.name COLLATE Latin1_General_BIN LIKE 'rs[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
         OR s.name COLLATE Latin1_General_BIN LIKE 'dtt[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')
         AND NOT EXISTS (SELECT 1 FROM sys.objects o WHERE o.schema_id = s.schema_id AND o.create_date > DATEADD(MINUTE, -$MinAgeMinutes, SYSDATETIME())) ORDER BY s.name")
@@ -302,6 +349,15 @@ try {
         Write-Host "schemas dropped: $dropped"
     }
 
+    $pausable = @($script:guards.Keys | Where-Object { $tables.ContainsKey($_) -and ($scope.ContainsKey($_) -or $_ -in @('tenancy.Tenants', 'tenancy.Users')) } | Sort-Object)
+    Write-Host "guard triggers $(if ($Apply) { 'paused (each inside one batch transaction, doomed rows only)' } else { 'that would be paused (each inside one batch transaction, doomed rows only)' }):"
+    foreach ($g in $pausable) {
+        $parts = @(); foreach ($ev in 2, 3) { if ($script:guards[$g].ContainsKey($ev)) { $parts += "$(if ($ev -eq 2) { 'UPDATE' } else { 'DELETE' }): $($script:guards[$g][$ev] -join ', ')" } }
+        Write-Host "  $g  $($parts -join ' | ')"
+    }
+    Write-Host ''
+    $disabledLeft = Test-AllTriggersEnabled $conn
+    if ($disabledLeft -gt 0) { Write-Error "$disabledLeft trigger(s) are disabled; re-enable them with ENABLE TRIGGER before anything else uses the database." }
     Write-Host ''
     Write-Host 'Left alone: audit.AuditEvents and audit.AuditPurgeAnchors (append-only, hash-chained; rows of deleted tenants stay), reference tables, service accounts, the seed tenants, the fixed-name test schemas.'
     if (-not $Apply) { Write-Host 'This was a dry run. Run again with -Apply to delete.' }
