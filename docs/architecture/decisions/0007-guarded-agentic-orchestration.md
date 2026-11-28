@@ -2,7 +2,7 @@
 
 <!-- File: 0007-guarded-agentic-orchestration.md. Architecture decision record for positioning Swyft as agentic process automation with guarded autonomy: agent kinds (Reasoning, Deterministic, External), bring-your-own coded agents over a standard contract, agents as tools, the Router step, autonomy zones with platform-enforced rules, the live delegation view, and the threat outline. Supersedes the reservation of number 0004 for "deterministic agents". Builds on ADR 0001 (connectors), ADR 0002 (agent contracts) and ADR 0006 (stages). -->
 
-- **Status:** **Proposed**, awaiting owner review.
+- **Status:** **Accepted** (owner, 2026-11-28). Each chunk built from it is walked through with the owner before it starts.
 - **Decision owner:** product owner
 - **Date:** 2026-11-28
 - **Related:** ADR 0001 (connector framework, approved connections), ADR 0002 (typed contracts, `submit_result`, the output envelope), ADR 0003 (secrets), ADR 0005 (execution machines), spec section 21 (agents), `docs/audit.md`, queue steps 12.5, 13 to 18 and 22.
