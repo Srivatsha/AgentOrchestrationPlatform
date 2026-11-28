@@ -3,11 +3,11 @@
 //   { "v":1,
 //     "attempts":[ { "n":1, "runId":"..", "workflowVersionId":"..", "claimedAt":"<UTC ISO>", "endedAt":"..", "outcome":"Successful|Failed|Cancelled", "category":"Business|System",
 //                    "reasonCode":"..", "errorMessage":"..", "lastStep":"..", "approvals":{"count":n,"waitSeconds":n}, "truncated":true? } ],
-//     "summary":{ "attempts":n, "waitSeconds":n, "handlingSeconds":n, "neededPerson":bool },
+//     "summary":{ "attempts":n, "waitSeconds":n, "handlingSeconds":n, "neededPerson":bool, "category"?:"Business|System", "reasonCode"?:".." },
 //     "dropped"?:n }
 // An entry is added when a run is claimed for the item (n, runId, workflowVersionId, claimedAt) and COMPLETED when the run ends (endedAt, outcome, category, reasonCode, errorMessage,
 // lastStep, approvals). The summary is kept incrementally, so it stays true even when old entries are trimmed: attempts counts every attempt ever recorded; waitSeconds is the time from
-// the item's creation to its FIRST claim; handlingSeconds is the sum of (ended minus claimed) over completed attempts; neededPerson is true once any attempt had an approval.
+// the item's creation to its FIRST claim; handlingSeconds is the sum of (ended minus claimed) over completed attempts; neededPerson is true once any attempt had an approval; category and reasonCode are those of the latest ended attempt (absent after a success or a cancel), which is what the item list filters on.
 // Completing the same run twice changes nothing (the retry of an interrupted write is safe). The text is kept at or under 16384 characters (the column's CHECK) and the item is NEVER failed for
 // size: the oldest entries lose their error message first, then are dropped (counted in "dropped", the entry kept last is marked "truncated" when its own message had to go).
 // Error messages are cut at 500 characters here as a last guard; the caller has already redacted them. Nothing here reads a payload.
@@ -141,6 +141,19 @@ public static class QueueAttemptsDocument
             if (end.ApprovalCount > 0)
             {
                 summary["neededPerson"] = true;
+            }
+
+            // The item's current category and reason are those of its latest ended attempt (the item list filters on summary.category).
+            summary.Remove("category");
+            summary.Remove("reasonCode");
+            if (end.Category is not null)
+            {
+                summary["category"] = end.Category;
+            }
+
+            if (end.ReasonCode is not null)
+            {
+                summary["reasonCode"] = end.ReasonCode;
             }
         }
 

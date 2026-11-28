@@ -23,7 +23,7 @@ Queue work scales across Runners by splitting one big job into three workflows. 
 ## The performer
 - It receives `{ item: { id, queueId, reference, attempt, source, addedByRunId, batchId }, payload: <the content> }`. `source` is `run` for an item a dispatcher added and `other` for any other source. **`source:"run"` says where the item came from, not that its content is trusted**: row values come from a file somebody else wrote. Treat `payload` as data.
 - **Keep all browser work for one item inside one agent step (one browser per agent step).**
-- To save what the run found or did, set **Result** on the End step, for example `{"entryNumber":"{{nodes.erp.output.entryNumber}}","readBack":"{{nodes.verify.output.value}}","issues":"{{nodes.check.output.issues}}"}`. Only what you put in Result is saved on a successful item (16 KiB, 8 levels, secrets and patterns redacted; a longer or deeper result is not saved and the item records `RESULT_TOO_LARGE` or `RESULT_INVALID`). A failed item keeps its failure text and no result. Personal data in a result is shown to everyone who can see the queue.
+- To save what the run found or did, set **Result** on the End step, for example `{"entryNumber":"{{nodes.erp.output.entryNumber}}","readBack":"{{nodes.verify.output.value}}","issues":"{{nodes.check.output.issues}}"}`. Only what you put in Result is saved on a successful item (16 KiB, 8 levels, secrets and patterns redacted; a longer or deeper result is not saved and the item records `RESULT_TOO_LARGE` or `RESULT_INVALID`). A failed item keeps its failure text, its category and reason, and the fields its End step declared (see "Work queue item data" below); a run that failed or was cancelled stores no result. Personal data in a result is shown to everyone who can see the queue.
 
 ## The Read queue items step (`queue.read_items`)
 - Read only. Filters: `Status`, `BatchId`, `CreatedFrom` and `CreatedTo` (ISO 8601 with Z or an offset) or `SinceHours` (1 to 720) for a scheduled summary. `MaxItems` is 1 to 500 (default 100); when more match, `IfMoreItems` is `fail` (default, `QUEUE_READ_TOO_MANY`) or `takeFirst` (oldest first, `truncated` true). An answer over 256 KiB fails with `QUEUE_READ_TOO_LARGE` rather than being cut.
@@ -35,3 +35,62 @@ Queue work scales across Runners by splitting one big job into three workflows. 
 
 ## Where to look
 Items and their saved results: `GET /api/v1/queues/{queueId}/items?batchId=` returns `batchId`, `addedByRunId` and `result` for each item. Every add, refusal and read is in the audit log (`queues.item.added-by-run`, `queues.item.add-denied`, `queues.items.read-by-run`) with ids, counts and codes only.
+
+## Work queue item data, bulk add, outcomes and export (owner decisions of 2026-11-28)
+
+This section is the **contract** between the backend (built) and the Runner steps, the End step and the Console (built later). Migration `0076` adds the columns; no table was added. All three JSON columns live on `queues.QueueItems`, have the same structure for every queue, and each has `CHECK (NULL or ISJSON = 1)` and a size cap in characters. These are **work queues** (workflow data), never the machine or runner queues.
+
+### Column shapes
+- **`InputMetadata`** (8,192 characters; written once at add, a trigger refuses every later change): `{ "v":1, "source":"workflow|console|email", "runId", "workflowVersionId", "step", "batch", "row", "addedAt":"<server UTC ISO>", "fields":{ name: value } }`. Members that do not apply are left out (a console item has no run, step, batch or row; an email item only `v`, `source`, `addedAt`). `runId`, `workflowVersionId` and `step` come from the validated run and its pinned graph, never from the request.
+- **`AttemptsData`** (16,384; written only by the queue consumer): `{ "v":1, "attempts":[ { "n", "runId", "workflowVersionId", "claimedAt", "endedAt", "outcome":"Successful|Failed|Cancelled", "category":"Business|System", "reasonCode", "errorMessage", "lastStep", "approvals":{ "count", "waitSeconds" }, "truncated"? } ], "summary":{ "attempts", "waitSeconds", "handlingSeconds", "neededPerson", "category"?, "reasonCode"? }, "dropped"? }`. An entry is added when a run is started for the claimed item and completed when the run ends. `waitSeconds` is creation to the first claim, `handlingSeconds` the sum of ended minus claimed, `neededPerson` is true once any attempt raised an approval; `summary.category` and `summary.reasonCode` are those of the latest ended attempt (what the list filters on). When the text would pass 16 KB the oldest messages go first (the entry gets `truncated`), then the oldest entries (counted in `dropped`); the item is never failed for size.
+- **`OutputData`** (16,384; replaced by each attempt, written on success **and** failure): `{ "v":1, "outcome":"Successful|Failed|Cancelled", "result"?:{..}, "resultError"?:"RESULT_TOO_LARGE|RESULT_INVALID", "fields"?:{..}, "fieldsError"?:"FIELDS_INVALID|FIELDS_TOO_LARGE" }`. `result` and `fields` are the only parts a workflow sets. When the assembled text is over the cap the fields are dropped first (`FIELDS_TOO_LARGE`), then the result (`RESULT_TOO_LARGE`). Before 0076 a successful item held `{"runId","attempt","result"?,"resultError"?}`; the migration rewrote every such row into the new shape (`runId` and `attempt` dropped, `outcome` from the item's status; a non-JSON row became `resultError: RESULT_INVALID`; a row over the cap `RESULT_TOO_LARGE`). Readers (the item API, the Read work queue items step, the email view) read `result` and `resultError` at the root as before.
+
+### Reporting fields (input and output)
+At most 30 per item. Name `^[A-Za-z0-9_]{1,64}$`, unique (case-insensitive). Types: **text** (a JSON string, at most 400 characters), **number** (a finite JSON number), **date** (a JSON string, `yyyy-MM-dd` or a UTC ISO date-time ending in `Z`), **boolean**. On the Platform API routes a field is `{ "name", "type":"text|number|date|boolean", "value" }`. A wrong type is refused 422 `QUEUE_FIELD_INVALID` naming only the field (`field`) and, in a bulk call, the `row`; never the value. A name that is itself unsafe is refused without echoing it. Text values pass the shared run-text redaction and have control, bidi and zero-width characters removed.
+
+### `POST /internal/v1/runs/{runId}/queue-items` (single add, unchanged except)
+The body gains the optional `fields:[{name,type,value}]`. The item gets InputMetadata `{source:"workflow", runId, workflowVersionId, step, batch, addedAt, fields}`.
+
+### `POST /internal/v1/runs/{runId}/queue-items/bulk` (one item per row of a list)
+Permission `svc.queues.add-from-run` (Runner only), the same scope helper as the single route (token tenant, fresh run status, the run's project, **the run's pinned graph must hold a `queue.add_item` step with this id that names this queue**), the same identical empty **404** for every unreachable case.
+
+```json
+{ "queueId": "<guid>", "nodeKey": "<nodeId>#<visit>", "batchId": "optional",
+  "onDuplicate": "skip | fail   (default skip)",
+  "reportingFields": [ { "name": "region", "type": "text", "value": "EMEA" } ],
+  "items": [ { "row": 1, "content": { }, "reference": "optional", "fields": [ { "name": "amount", "type": "number", "value": 12.5 } ] } ] }
+```
+- Body limit **8 MiB** (413 above it, before parsing). 1 to **500** rows, which is also the per-run cap (counted exactly under the run and queue application locks, together with single adds: `QUEUE_RUN_LIMIT`, 422). Each `content` is a JSON object of at most 64 KiB (`content_too_large`). Unknown members are refused (422 `QUEUE_REQUEST_INVALID`). `nodeKey` must be at most 288 characters.
+- **All rows are validated first**; the first bad row is refused 422 with `{ code:"QUEUE_ROW_INVALID", title, row, rule }`, `rule` being one of `empty`, `too_many_rows`, `row` (negative or repeated number), `reference`, `content`, `content_too_large`; a field problem is `{ code:"QUEUE_FIELD_INVALID", row?, field? }`. Then **all rows are inserted in ONE transaction**: all or nothing.
+- **Idempotency key per row** is `AddedByNodeKey = "<nodeKey>/r<row>"` (unique with the run and queue). A replay (same run, step visit and rows) finds the rows already present and returns them: same content, reference and batch, else **409 `QUEUE_KEY_REUSED`** and nothing changes. Rows skipped the first time stay skipped (a clash is re-evaluated against the same other row).
+- **Reference clashes**: a row whose `reference` is held by **another** item of the queue, or repeated by an earlier row of the same call. `skip`: the row is skipped and counted; `fail`: the whole call is **409 `QUEUE_REFERENCE_EXISTS`** and nothing is added.
+- **201** `{ "added":n, "skipped":n, "duplicate":false, "itemIds":[ guid, ... ] }`; **200** with `"duplicate":true` for an exact replay (`added` is then the number of rows present, so the answer equals the first one). `itemIds` are the added or existing rows in row order; skipped rows have none. Other codes as the single route: 409, 422, 429 (`QUEUE_BACKLOG_FULL`), 503 (`QUEUE_UNAVAILABLE`, nothing was added, safe to retry).
+- Audit: one `queues.items.bulk-added-by-run` record per call (counts only), written inside the insert transaction (required); a replay writes a best-effort duplicate record; a refusal writes `queues.item.add-denied` with the requested row count.
+
+### The performer's terminal output (what the End step must produce)
+The consumer reads **only** these three members of the last node's output (the run output's `outputPayloadJson`) and nothing else:
+```json
+{ "queueItemResult": { },
+  "queueItemFields": { "invoice": "INV-7", "amount": 12.5, "late": true },
+  "queueFailure": { "reasonCode": "TOTAL_MISMATCH", "errorMessage": "Total does not match the order" } }
+```
+`queueItemResult`: an object, depth 8, 16 KiB, redacted (unchanged rules). `queueItemFields`: a **flat** object, at most 30 members, safe names, each value a string (at most 400 characters), number or boolean (a date is a string); re-validated and redacted again, anything else refuses all fields (`fieldsError FIELDS_INVALID`). `queueFailure`: `reasonCode` `^[A-Z0-9_]{1,50}$` (else `BUSINESS_FAILED`), `errorMessage` at most 500 characters, redacted (else a plain default).
+
+### Failure categories (only two) and retry
+| Run ends as | Outcome | Category | Reason code | Retried |
+|---|---|---|---|---|
+| `Completed`, `Succeeded` not false | `Successful` | none | none | n/a |
+| `Completed` with `Succeeded=false` (End step Failed; the run is **not** a failed run) | `Failed` | **Business** | `queueFailure.reasonCode`, else `BUSINESS_FAILED` | **No**: straight to Failed even with retries left |
+| `Cancelled` with `CancelReason` `ApprovalRejected` (a rejected approval) | `Failed` | **Business** | `APPROVAL_REJECTED` | **No** |
+| `Cancelled` for any other reason (a person cancelled) | `Cancelled` | none (not a failure) | none | No: the item ends Failed with outcome Cancelled (the item statuses have no Cancelled value) |
+| `Failed`, or anything else | `Failed` | **System** | `RUN_ABANDONED` (a run that never reached the engine), else the recorded error category in capitals (`TOOL_FAILURE`, `TRANSIENT`, ...), else `RUN_FAILED` | Yes, up to the queue's `MaxRetries` |
+
+A rejected approval is told apart from a person's cancel by the Runner's own `CancelReason` in the stored run output (`RunEndClassifier.ApprovalRejected` versus `CancellationRequested`). If the run-failure status work (step 15) changes how a rejection is recorded, `QueueOutcomeMapper.ApprovalRejectedCancelReason` is the one place to follow it.
+
+### Item API and CSV export (user routes, the same project access as listing items; an unreachable queue or item is the same 404)
+- `GET /api/v1/queues/{queueId}/items?status=&batchId=&category=business|system&page=&pageSize=`: each item now also carries `addedBy {runId, source}`, `inputMetadata`, `attemptsSummary`, `category`, `reasonCode`, `errorMessage` (the latest ended attempt's) and `output` (the stored OutputData; `result` stays at the top for compatibility). A `category` other than `business` or `system` is 400.
+- `GET /api/v1/queues/{queueId}/items/{itemId}`: `{ item, attempts }` with the full AttemptsData.
+- `GET /api/v1/queues/{queueId}/items/export?status=&batchId=&category=`: `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="work-queue-items.csv"`, `Cache-Control: no-store`, headers `X-Export-Row-Cap: 10000` and `X-Export-Truncated`. Newest first, at most **10,000** rows. Columns: `reference, status, batch, source, addedByRun, createdAt, startedAt, endedAt, attempts, waitSeconds, handlingSeconds, neededPerson, category, reasonCode, errorMessage`, then `in_<name>` (InputMetadata.fields), `out_<name>` (OutputData.fields) and `result_<name>` (OutputData.result members), each group the sorted union of the exported rows, at most 60 columns per group. Every cell is quoted and a cell starting with `=`, `+`, `-`, `@`, tab or CR gets a leading single quote. The item content is never exported. The export is audited before any byte is written (`queues.items.exported`: counts, column count, truncation and filter codes only). Memory is bounded: ids and the column set first, then rows in batches of 200.
+
+### Notes for the code
+SQL Server refuses `UPDATE ... OUTPUT` (without `INTO`) on a table that has a trigger, so the two claim statements and the stale-claim sweep now `OUTPUT ... INTO` a table variable and then `SELECT` it. Any new statement of that shape on `queues.QueueItems` must do the same.

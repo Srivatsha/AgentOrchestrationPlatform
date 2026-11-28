@@ -251,6 +251,12 @@ public sealed class QueueOutcomeCategoryTests
         }
 
         doc = QueueAttemptsDocument.CompleteAttempt(doc, Created, 1, End(run1, claim1, 20, "Failed", "System", "TOOL_FAILURE", "ERP down"));
+        using (var afterFirst = JsonDocument.Parse(doc))
+        {
+            Assert.Equal("System", afterFirst.RootElement.GetProperty("summary").GetProperty("category").GetString());
+            Assert.Equal("TOOL_FAILURE", afterFirst.RootElement.GetProperty("summary").GetProperty("reasonCode").GetString());
+        }
+
         doc = QueueAttemptsDocument.AddClaim(doc, Created, 2, run2, version, claim2);
         doc = QueueAttemptsDocument.CompleteAttempt(doc, Created, 2, End(run2, claim2, 100, "Successful", approvals: 2, wait: 60));
 
@@ -273,6 +279,7 @@ public sealed class QueueOutcomeCategoryTests
         Assert.Equal(30, summary.GetProperty("waitSeconds").GetInt64());
         Assert.Equal(120, summary.GetProperty("handlingSeconds").GetInt64());
         Assert.True(summary.GetProperty("neededPerson").GetBoolean());
+        Assert.False(summary.TryGetProperty("category", out _));
     }
 
     /// <summary>Completing a run twice, or claiming it twice, changes nothing (an interrupted write can be repeated); a completion with no claim entry creates one.</summary>

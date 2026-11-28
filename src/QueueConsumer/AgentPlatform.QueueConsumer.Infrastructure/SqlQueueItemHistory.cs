@@ -29,13 +29,12 @@ public sealed class SqlQueueRunFactsReader : IQueueRunFactsReader
     public async Task<QueueRunFacts?> ReadAsync(Guid tenantId, Guid runId, CancellationToken cancellationToken)
     {
         const string sql = @"
-SELECT r.WorkflowVersionId, r.CompletedAt,
-       (SELECT COUNT(*) FROM hitl.ApprovalTasks a WHERE a.RunId = r.RunId),
-       (SELECT ISNULL(SUM(CASE WHEN a.ResolvedAt IS NOT NULL THEN DATEDIFF_BIG(SECOND, a.CreatedAt, a.ResolvedAt)
-                               ELSE DATEDIFF_BIG(SECOND, a.CreatedAt, COALESCE(r.CompletedAt, SYSUTCDATETIME())) END), 0)
-        FROM hitl.ApprovalTasks a WHERE a.RunId = r.RunId)
+SELECT r.WorkflowVersionId, r.CompletedAt, COUNT(a.ApprovalTaskId),
+       ISNULL(SUM(DATEDIFF_BIG(SECOND, a.CreatedAt, COALESCE(a.ResolvedAt, r.CompletedAt, SYSUTCDATETIME()))), 0)
 FROM execution.RunHistory r
-WHERE r.RunId = @RunId AND r.TenantId = @TenantId;";
+LEFT JOIN hitl.ApprovalTasks a ON a.RunId = r.RunId
+WHERE r.RunId = @RunId AND r.TenantId = @TenantId
+GROUP BY r.WorkflowVersionId, r.CompletedAt;";
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new SqlCommand(sql, connection);
