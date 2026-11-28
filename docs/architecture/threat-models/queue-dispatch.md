@@ -95,3 +95,28 @@
 - **QD-R6 Re-run of a dispatcher** is a new run id and adds the items again. Business-level dedupe is `Reference` (for example the invoice number); the help page recommends it.
 - **QD-R7 Backlog is per queue, not per tenant.** A tenant with many queues can hold many backlogs; run starts stay bounded by the tenant quotas (QC9).
 - **QD-R8 Reference existence oracle** inside one project (`QUEUE_REFERENCE_EXISTS`). Accepted: the caller is the project's own reviewed workflow.
+
+## 6. Implementation record (Backend Dev, 2026-11-28; Security Engineer acceptance review pending)
+
+Every amendment is built and tested on OwnerTest (fixed tenants only). Where the build differs from the wording above, the difference is listed.
+
+| Amendment | Built | Proof |
+|---|---|---|
+| QD-A01 graph check | `RunQueueDispatchService` loads the run's pinned version through `SqlRunQueueScopeReader` and requires a node of the right type, with the node id of the key (add) or the body's `nodeId` (read), whose pinned `QueueId` equals the body's; reason `NODE_NOT_IN_GRAPH` | host tests: queue not named by the step, node of the other type, unknown node: identical 404 |
+| QD-A02 DB backstop | migration 0075: `DENY INSERT, UPDATE, DELETE ON SCHEMA::queues TO runner_restrictions`; `QueueDispatchArchitectureTests` (no Runner project references `QueuesService.Application/Infrastructure` or `QueueConsumer.*`; no Runner source names a `queues.` table) | `Migration_GrantsTheCodesToTheRunnerOnly_AndDeniesRunnerWrites`, architecture tests |
+| QD-A03 reference clash | own store (`SqlRunQueueDispatchStore`), `IQueueWriter.AddItemAsync` not used; lookup of `(queue, run, key)` first: same content, reference and batch id is a replay, different is 409 `QUEUE_KEY_REUSED`; any other unique violation is 409 `QUEUE_REFERENCE_EXISTS` with no item id | host tests |
+| QD-A04 caps | count and insert in one transaction under `sp_getapplock` (`queue-add-run:<runId>` then `queue-add-queue:<queueId>`); depth 16, duplicate names refused, content stored re-serialised; reference and batch id refuse control, bidi and zero-width characters; unknown members 422; body limits 128 KiB and 4 KiB | boundary tests under parallel calls, shape tests |
+| QD-A05 self-feed and depth | migration column `DispatchDepth`; caller depth read through `queues.QueueItemRuns`; `QUEUE_SELF_FEED`, `QUEUE_DISPATCH_DEPTH` (maximum 2, lower-only option) | `Add_SelfFeedAndDispatchDepth_AreEnforced` |
+| QD-A06 provenance | `QueueRunInput` item block gains `source`, `addedByRunId`, `batchId` from columns (claim SQL now returns them) | consumer rule tests; the pattern test over the real consumer |
+| QD-A07 result key | `terminal` `Result` outputs `{ "queueItemResult": {...} }`; `QueueResultReader` reads only that member, depth 8, 16 KiB, redaction of every value and key, control and bidi stripped, `resultError` markers | consumer rule tests; pattern test (an agent's `result` is never stored) |
+| QD-A08 fresh status | the scope reader reads run status on every call; nothing cached | code review; ended-run tests |
+| QD-A09 audit | granted add written by a callback inside the insert's transaction (failure rolls back, 503); replay and denials best effort; read Granted required before the answer; attributes as listed in QD-C17 | audit tests, `Add_WhenTheRequiredAuditWriteFails_Is503_AndNothingIsAdded` |
+| QD-A10 promotion | `PromotionGraphValidator`: `QueueId` well formed (`QUEUE_ID_INVALID`) and a queue of the workflow's project (`QUEUE_NOT_IN_PROJECT`, required: no lookup result means refused); neither step is in `SubWorkflowAllowedNodeTypes` | `QueueStepPromotionRulesTests`, architecture test |
+
+Differences and additions to review:
+- **Step key.** The brief builds `<nodeId>#<iteration path>` (for example `add1#3.2`). The orchestrator does not pass an iteration path to an activity, and adding one would change the orchestration. The key is `<nodeId>#<NodeVisitCount>` instead: the visit count is recorded in the activity input by the orchestrator, rises on every visit of the node (every For Each iteration, nested loops included) and is the same on a retry or a replay of one execution, so the properties the control needs (deterministic, one key per execution) hold with no orchestration change.
+- **`IRunProjectValidator`.** The existing Queues `IProjectValidator` adapter also asks whether the caller is a project member, which is a question about a person and fails for a service principal (no caller). A new port, implemented over `IProjectReader` only, answers "does the run's project exist for the token's tenant".
+- **New code `QUEUE_READ_TOO_MANY`** for the Read step's `IfMoreItems = fail`; the brief named no code for that case.
+- **Audit node id** is the typed `NodeId` column, not an attribute.
+- **Studio.** The parity test requires a Studio definition for every server node type, so Studio has two minimal registry entries (retry keys only, one blocking issue) until the editors land. This is the only Console code.
+- **Caps under concurrency** are exact among run adds (they take the locks); the Console's Add item and email intake do not take them, so the backlog count can pass the cap by the number of concurrent non-run adds.

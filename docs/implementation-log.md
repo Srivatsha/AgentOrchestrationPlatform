@@ -9,6 +9,17 @@ A running record of what landed on `master`, newest first. It covers what was ac
 
 ---
 
+## 2026-11-28: Queue dispatch and run results, backend (NOT YET MERGED; branch feat/queue-dispatch, chunk build-queue-dispatch, queue step 13; migration 0075)
+- **Added:** the "Add to queue" step (one item per row, own project's queue only, capped, idempotent per run, node and iteration, audited), the read-only "Read queue items" step, the End step's optional `Result` saved on a successful queue item (capped, redacted, `queueItemResult` only), and the item list API additions (`batchId`, `addedByRunId`, `result`, `batchId` filter). The performer's run input says where an item came from (`item.source`).
+- **Server:** two service-only routes under `/internal/v1/runs/{runId}` (`svc.queues.add-from-run`, `svc.queues.read-from-run`, granted to agent-runner only), one scoping helper that also checks the run's own pinned graph, caps enforced exactly under `sp_getapplock`, the Runner kept off `queues.*` (deny role plus an architecture test), required audit written inside the insert's transaction.
+- **Security design review amendments QD-A01 to QD-A10:** all implemented (see `docs/architecture/threat-models/queue-dispatch.md`, section 6). Deviations: the step key uses the recorded visit count (`add1#7`), not a nested iteration path; a new code `QUEUE_READ_TOO_MANY`; `IRunProjectValidator` instead of the user-membership validator; the node id is the typed audit column.
+- **Not built (by design):** Studio editors and Runs > Queues results (waiting for the owner's mockup), the Send email step, zones, a batch-finished trigger. Studio has minimal registry entries only because the parity test requires them.
+- **Orchestration:** `OrchestrationVersion` unchanged; the replay suites pass.
+- **Tests (OwnerTest, fixed tenants only):** PlatformApi 109/109 (19 new: routes, identical 404s, parallel idempotency, exact caps, depth and self-feed, audit rows hold no values, real Runner client, whole dispatcher > performer > summary pattern over the real consumer), QueueConsumer 89, QueuesService 52, WorkflowRegistry 313, WebApiGateway queue tests 20, AgentRunner Unit, ReplayTests and promotion classes 473, Studio parity and node type tests 119.
+- **Follow-ups:** Console slice; a re-run of a dispatcher adds its items again (use `Reference` as the business key); the migration number must be re-checked at merge (step 15 may add one).
+
+---
+
 ## 2026-11-28: Studio loop frame (merged 2026-11-28, c3f1b838; branch feat/studio-loop-frame; no migration, no backend change)
 - Merged on the owner's standing go-ahead ("merge canvas frames once it is ready") after the Console merge check: build clean, vitest 2740/2740 (2 workers). Console only, so no .NET suites were needed.
 
