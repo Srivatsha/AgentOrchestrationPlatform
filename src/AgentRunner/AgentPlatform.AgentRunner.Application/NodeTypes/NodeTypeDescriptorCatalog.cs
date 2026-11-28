@@ -285,14 +285,14 @@ public static class NodeTypeDescriptorCatalog
             new[]
             {
                 new NodePropertyDescriptor("QueueId", "string", true, false, "config", "The work queue to read (a GUID of a work queue in this workflow's own project). Pinned configuration, never bindable.", null, null, true),
-                new NodePropertyDescriptor("Status", "enum", false, false, "config", "Keep only items in this status. any keeps every status.", "any", new[] { "any", "New", "InProgress", "Successful", "Failed", "Abandoned" }, false),
-                new NodePropertyDescriptor("BatchId", "string", false, true, "input", "Keep only the items added with this batch id. May contain bindings.", null, null, false),
-                new NodePropertyDescriptor("CreatedFrom", "string", false, true, "input", "Keep only items created at or after this time: ISO 8601 with a Z or an offset, for example 2026-11-27T00:00:00Z. May contain bindings.", null, null, false),
-                new NodePropertyDescriptor("CreatedTo", "string", false, true, "input", "Keep only items created before this time (ISO 8601 with a Z or an offset). May contain bindings.", null, null, false),
-                new NodePropertyDescriptor("SinceHours", "number", false, false, "config", "An alternative to CreatedFrom for a scheduled summary: keep items created in the last this many hours (1 to 720). Not both.", null, null, false),
-                new NodePropertyDescriptor("MaxItems", "number", false, false, "config", "The most items to return, 1 to 500.", "100", null, false),
-                new NodePropertyDescriptor("IfMoreItems", "enum", false, false, "config", "What happens when more items match than MaxItems: fail stops with QUEUE_READ_TOO_MANY; takeFirst keeps the first MaxItems (oldest first) and sets truncated to true.", "fail", new[] { "fail", "takeFirst" }, false),
-                new NodePropertyDescriptor("IncludeContent", "enum", false, false, "config", "true adds each item's content to the output; false (the default) leaves it out. Content can hold personal data and email text, so ask for it only when the report needs it.", "false", new[] { "true", "false" }, false),
+                new NodePropertyDescriptor("Status", "enum", false, false, "config", "Keep only items in this status. any keeps every status.", "any", new[] { "any", "New", "InProgress", "Successful", "Failed", "Abandoned" }, true),
+                new NodePropertyDescriptor("BatchId", "string", false, true, "input", "Keep only the items added with this batch id. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("CreatedFrom", "string", false, true, "input", "Keep only items created at or after this time: ISO 8601 with a Z or an offset, for example 2026-11-27T00:00:00Z. May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("CreatedTo", "string", false, true, "input", "Keep only items created before this time (ISO 8601 with a Z or an offset). May contain bindings.", null, null, true),
+                new NodePropertyDescriptor("SinceHours", "number", false, false, "config", "An alternative to CreatedFrom for a scheduled summary: keep items created in the last this many hours (1 to 720). Not both.", null, null, true),
+                new NodePropertyDescriptor("MaxItems", "number", false, false, "config", "The most items to return, 1 to 500.", "100", null, true),
+                new NodePropertyDescriptor("IfMoreItems", "enum", false, false, "config", "What happens when more items match than MaxItems: fail stops with QUEUE_READ_TOO_MANY; takeFirst keeps the first MaxItems (oldest first) and sets truncated to true.", "fail", new[] { "fail", "takeFirst" }, true),
+                new NodePropertyDescriptor("IncludeContent", "enum", false, false, "config", "true adds each item's content to the output; false (the default) leaves it out. Content can hold personal data and email text, so ask for it only when the report needs it.", "false", new[] { "true", "false" }, true),
             },
             new[]
             {

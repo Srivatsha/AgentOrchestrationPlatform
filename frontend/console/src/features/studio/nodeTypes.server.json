@@ -968,7 +968,7 @@
           "Failed",
           "Abandoned"
         ],
-        "editableInStudio": false
+        "editableInStudio": true
       },
       {
         "name": "BatchId",
@@ -979,7 +979,7 @@
         "description": "Keep only the items added with this batch id. May contain bindings.",
         "defaultValue": null,
         "allowedValues": null,
-        "editableInStudio": false
+        "editableInStudio": true
       },
       {
         "name": "CreatedFrom",
@@ -990,7 +990,7 @@
         "description": "Keep only items created at or after this time: ISO 8601 with a Z or an offset, for example 2026-11-27T00:00:00Z. May contain bindings.",
         "defaultValue": null,
         "allowedValues": null,
-        "editableInStudio": false
+        "editableInStudio": true
       },
       {
         "name": "CreatedTo",
@@ -1001,7 +1001,7 @@
         "description": "Keep only items created before this time (ISO 8601 with a Z or an offset). May contain bindings.",
         "defaultValue": null,
         "allowedValues": null,
-        "editableInStudio": false
+        "editableInStudio": true
       },
       {
         "name": "SinceHours",
@@ -1012,7 +1012,7 @@
         "description": "An alternative to CreatedFrom for a scheduled summary: keep items created in the last this many hours (1 to 720). Not both.",
         "defaultValue": null,
         "allowedValues": null,
-        "editableInStudio": false
+        "editableInStudio": true
       },
       {
         "name": "MaxItems",
@@ -1023,7 +1023,7 @@
         "description": "The most items to return, 1 to 500.",
         "defaultValue": "100",
         "allowedValues": null,
-        "editableInStudio": false
+        "editableInStudio": true
       },
       {
         "name": "IfMoreItems",
@@ -1037,7 +1037,7 @@
           "fail",
           "takeFirst"
         ],
-        "editableInStudio": false
+        "editableInStudio": true
       },
       {
         "name": "IncludeContent",
@@ -1051,7 +1051,7 @@
           "true",
           "false"
         ],
-        "editableInStudio": false
+        "editableInStudio": true
       }
     ],
     "outputs": [

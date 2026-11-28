@@ -812,6 +812,49 @@ public sealed class QueueItemDataHostTests : IClassFixture<QueueItemDataHostTest
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsync($"/api/v1/queues/{performerQueue}/items/{a}", UserToken(Victor))).StatusCode);
     }
 
+    // ---------------------------------------------------------------- item detail content
+
+    /// <summary>The item detail carries the content as JSON; the list and the CSV never do; a user outside the project gets the same 404 as for a missing item; the content is not written to the audit trail.</summary>
+    /// <remarks>
+    /// Steps:
+    /// 1. Add one item with a marker in its content through the bulk route.
+    /// 2. Alice (Admin) reads the detail: content is the stored object, attempts and item are still there.
+    /// 3. The list rows and the CSV text do not hold the content (the CSV keeps only reporting fields).
+    /// 4. Victor (member of nothing) and a missing item id get the same 404 body.
+    /// 5. A blank stored content gives content null.
+    /// </remarks>
+    [Fact]
+    public async Task ItemDetail_ReturnsContent_ListAndCsvDoNot_And404IsIdentical()
+    {
+        const string marker = "DETAIL-CONTENT-MARKER-7743";
+        Assert.Equal(HttpStatusCode.Created, (await BulkAsync(_runActive, _queueA, "add1#1", Rows(1, content: i => new { note = marker, nested = new { n = 5 } }), batch: "detail-batch")).StatusCode);
+        var itemId = await ScalarAsync<Guid>("SELECT TOP (1) ItemId FROM queues.QueueItems WHERE QueueId = @Q;", ("@Q", _queueA));
+
+        var detail = await JsonOfAsync(await GetAsync($"/api/v1/queues/{_queueA}/items/{itemId}", UserToken(Alice)));
+        Assert.Equal(marker, detail.GetProperty("content").GetProperty("note").GetString());
+        Assert.Equal(5, detail.GetProperty("content").GetProperty("nested").GetProperty("n").GetInt32());
+        Assert.Equal(itemId, detail.GetProperty("item").GetProperty("itemId").GetGuid());
+        Assert.True(detail.TryGetProperty("attempts", out _));
+
+        var listText = await (await GetAsync($"/api/v1/queues/{_queueA}/items", UserToken(Alice))).Content.ReadAsStringAsync();
+        Assert.DoesNotContain(marker, listText, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"content\"", listText, StringComparison.OrdinalIgnoreCase);
+        var csvText = await (await GetAsync($"/api/v1/queues/{_queueA}/items/export", UserToken(Alice))).Content.ReadAsStringAsync();
+        Assert.DoesNotContain(marker, csvText, StringComparison.Ordinal);
+
+        var foreign = await GetAsync($"/api/v1/queues/{_queueA}/items/{itemId}", UserToken(Victor));
+        var missing = await GetAsync($"/api/v1/queues/{_queueA}/items/{Guid.NewGuid()}", UserToken(Alice));
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.DoesNotContain(marker, await foreign.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        Assert.Equal(0, await ScalarAsync<int>("SELECT COUNT(*) FROM audit.AuditEvents WHERE OccurredAtUtc >= @S AND Attributes LIKE @M;", ("@S", _started), ("@M", "%" + marker + "%")));
+
+        await ExecAsync("UPDATE queues.QueueItems SET SpecificContent = N'' WHERE ItemId = @I;", ("@I", itemId));
+        var blank = await JsonOfAsync(await GetAsync($"/api/v1/queues/{_queueA}/items/{itemId}", UserToken(Alice)));
+        Assert.Equal(JsonValueKind.Null, blank.GetProperty("content").ValueKind);
+    }
+
     // ---------------------------------------------------------------- csv route
 
     /// <summary>The export route: Alice (Admin) gets text/csv with a fixed attachment name and the row cap headers; the rows and the field columns are there, with formula characters neutralised; Victor (member of nothing) and an unknown queue get the same 404; a bad category is 400; the export is audited with counts and filters only.</summary>

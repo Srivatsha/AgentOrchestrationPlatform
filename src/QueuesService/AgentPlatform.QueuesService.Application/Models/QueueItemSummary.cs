@@ -54,4 +54,5 @@ public sealed record QueueItemSummary(
 /// <summary>One item with its full attempts history (the item detail).</summary>
 /// <param name="Item">The item as the list shows it.</param>
 /// <param name="Attempts">AttemptsData as stored: every attempt (n, run, version, claimed, ended, outcome, category, reason, message, last step, approvals) and the summary; null before the first claim.</param>
-public sealed record QueueItemDetail(QueueItemSummary Item, System.Text.Json.JsonElement? Attempts);
+/// <param name="Content">The item's SpecificContent as JSON (untrusted data, at most 64 KB), or null when it is empty, not valid JSON or over the cap. Detail only: never in the list or the CSV.</param>
+public sealed record QueueItemDetail(QueueItemSummary Item, System.Text.Json.JsonElement? Attempts, System.Text.Json.JsonElement? Content = null);

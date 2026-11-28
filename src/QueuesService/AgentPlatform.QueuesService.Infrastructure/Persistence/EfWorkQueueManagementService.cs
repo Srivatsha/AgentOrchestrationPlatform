@@ -224,6 +224,7 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
     /// 1. Resolve the queue through the tenant-filtered WorkQueues set; a missing or foreign queue throws QueueNotFoundException.
     /// 2. Read the one item of that queue; no row throws QueueItemNotFoundException (the same answer for a missing, foreign or wrong-queue item).
     /// 3. Build its summary and add the full attempts history (AttemptsData as stored).
+    /// 4. Add the item content: SpecificContent parsed as JSON; null when empty, invalid or over 64 KB. It is untrusted data and is never logged.
     /// </remarks>
     public async Task<QueueItemDetail> GetItemDetailAsync(Guid queueId, Guid itemId)
     {
@@ -235,7 +236,34 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
         var record = await _db.QueueItems.AsNoTracking().FirstOrDefaultAsync(i => i.QueueId == queueId && i.ItemId == itemId).ConfigureAwait(false)
             ?? throw new QueueItemNotFoundException(itemId);
         var summary = (await ToSummariesAsync(new List<QueueItemRecord> { record }).ConfigureAwait(false))[0];
-        return new QueueItemDetail(summary, QueueItemProjection.Read(record.InputMetadata, record.AttemptsData, record.OutputData, record.AddedByRunId).Attempts);
+        return new QueueItemDetail(summary, QueueItemProjection.Read(record.InputMetadata, record.AttemptsData, record.OutputData, record.AddedByRunId).Attempts, ParseContent(record.SpecificContent));
+    }
+
+    /// <summary>Parses an item's stored content for the detail response.</summary>
+    /// <param name="specificContent">The stored SpecificContent text.</param>
+    /// <returns>The content as a cloned JSON element, or null when it is blank, longer than 64 KB (UTF-8) or not valid JSON.</returns>
+    /// <remarks>
+    /// Steps:
+    /// 1. Blank text or more than 64 KB of UTF-8 gives null (the stored cap, so a legitimate item always fits).
+    /// 2. Parse; invalid JSON gives null. The text is never logged.
+    /// 3. Clone the root element so it outlives the parsed document.
+    /// </remarks>
+    private static System.Text.Json.JsonElement? ParseContent(string? specificContent)
+    {
+        if (string.IsNullOrWhiteSpace(specificContent) || System.Text.Encoding.UTF8.GetByteCount(specificContent) > 64 * 1024)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(specificContent);
+            return document.RootElement.Clone();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Maps item rows to summaries: the item-to-run link (latest run, runs started) plus the pieces of the three JSON columns.</summary>
