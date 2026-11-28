@@ -143,7 +143,7 @@ public sealed class SqlRunQueueDispatchStore : IRunQueueDispatchStore
     {
         const string sql = @"
 SELECT TOP (@Take) i.ItemId, i.Reference, i.BatchId, i.StatusId, i.RetryCount, i.CreatedAt, i.StartedAt, i.EndedAt, i.ExceptionMessage, i.OutputData,
-       CASE WHEN @IncludeContent = 1 THEN i.SpecificContent ELSE N'' END
+       CASE WHEN @IncludeContent = 1 THEN i.SpecificContent ELSE N'' END, i.AttemptsData, i.InputMetadata
 FROM queues.QueueItems i
 JOIN queues.WorkQueues q ON q.QueueId = i.QueueId AND q.TenantId = @TenantId
 WHERE i.QueueId = @QueueId
@@ -180,7 +180,9 @@ ORDER BY i.CreatedAt, i.ItemId;";
                 reader.IsDBNull(7) ? null : reader.GetDateTime(7),
                 reader.IsDBNull(8) ? null : reader.GetString(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9),
-                reader.GetString(10)));
+                reader.GetString(10),
+                reader.IsDBNull(11) ? null : reader.GetString(11),
+                reader.IsDBNull(12) ? null : reader.GetString(12)));
         }
 
         return rows;

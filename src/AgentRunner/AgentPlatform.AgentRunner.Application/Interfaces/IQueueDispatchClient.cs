@@ -12,7 +12,35 @@ namespace AgentPlatform.AgentRunner.Application.Interfaces;
 /// <param name="Reference">Optional reference, or null.</param>
 /// <param name="BatchId">Optional batch id, or null.</param>
 /// <param name="NodeKey">The step key, <c>nodeId#visit</c>.</param>
-public sealed record QueueDispatchAddRequest(Guid QueueId, string ContentJson, string? Reference, string? BatchId, string NodeKey);
+/// <param name="FieldsJson">The typed reporting fields as a JSON array of { name, type, value } (already type-checked and redacted by the executor), or null for none.</param>
+public sealed record QueueDispatchAddRequest(Guid QueueId, string ContentJson, string? Reference, string? BatchId, string NodeKey, string? FieldsJson = null);
+
+/// <summary>One row of a bulk add, as the executor evaluated and checked it.</summary>
+/// <param name="Row">The 1-based position of the row in the list (the server keys idempotency on it).</param>
+/// <param name="ContentJson">The row's item content (a JSON object).</param>
+/// <param name="Reference">Optional reference, or null.</param>
+/// <param name="FieldsJson">The typed reporting fields as a JSON array of { name, type, value }.</param>
+public sealed record QueueDispatchBulkItem(int Row, string ContentJson, string? Reference, string FieldsJson);
+
+/// <summary>One bulk add request (every row in one call, all or nothing).</summary>
+/// <param name="QueueId">The queue pinned on the step.</param>
+/// <param name="NodeKey">The step key, <c>nodeId#visit</c>.</param>
+/// <param name="BatchId">Optional batch id, or null.</param>
+/// <param name="OnDuplicate">skip or fail.</param>
+/// <param name="Items">The rows (1 to 500).</param>
+public sealed record QueueDispatchBulkRequest(Guid QueueId, string NodeKey, string? BatchId, string OnDuplicate, IReadOnlyList<QueueDispatchBulkItem> Items);
+
+/// <summary>The answer to a bulk add.</summary>
+/// <param name="Code">Null on success, else a stable code.</param>
+/// <param name="Transient">True when the failure is worth retrying.</param>
+/// <param name="Row">The row position a refusal names, or null.</param>
+/// <param name="Field">The field name a refusal names (only when it is safe text), or null.</param>
+/// <param name="Rule">The row rule a refusal names, or null.</param>
+/// <param name="Added">Rows added (or present, on a replay).</param>
+/// <param name="Skipped">Rows skipped for a duplicate reference.</param>
+/// <param name="ItemIds">The added or existing item ids in row order.</param>
+/// <param name="Duplicate">True when the server recognised an exact replay.</param>
+public sealed record QueueDispatchBulkResponse(string? Code, bool Transient, int? Row, string? Field, string? Rule, int Added, int Skipped, IReadOnlyList<Guid> ItemIds, bool Duplicate);
 
 /// <summary>The answer to an add.</summary>
 /// <param name="Code">Null on success, else a stable code.</param>
@@ -49,6 +77,14 @@ public interface IQueueDispatchClient
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The answer; never throws for a refusal.</returns>
     Task<QueueDispatchAddResponse> AddAsync(Guid tenantId, Guid runId, QueueDispatchAddRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Adds one item per row in one all-or-nothing call (or confirms an exact replay).</summary>
+    /// <param name="tenantId">The run's tenant.</param>
+    /// <param name="runId">The run.</param>
+    /// <param name="request">The request.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The answer; never throws for a refusal.</returns>
+    Task<QueueDispatchBulkResponse> AddBulkAsync(Guid tenantId, Guid runId, QueueDispatchBulkRequest request, CancellationToken cancellationToken);
 
     /// <summary>Reads items (read only).</summary>
     /// <param name="tenantId">The run's tenant.</param>

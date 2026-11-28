@@ -1,6 +1,8 @@
 // File: QueueStepNodeOptions.cs
 // Strongly-typed views over the Properties bags of the two queue steps (build-queue-dispatch, brief D4 and D5). Property names are exactly the ones the Runner reads:
-//   queue.add_item   QueueId (required, pinned, NOT bindable), Content (required JSON mapping, bindable; the orchestrator adds ContentResolved when it held bindings), Reference, BatchId (bindable text)
+//   queue.add_item   QueueId (required, pinned, NOT bindable), Content (required JSON mapping, bindable; the orchestrator adds ContentResolved when it held bindings), Reference, BatchId (bindable text),
+//                    Mode (single, the default, or bulk), Rows (bulk only: a binding to a list), OnDuplicate (skip, the default, or fail; bulk only), MaxRows (1 to 500, default 500; bulk only),
+//                    ReportingFields (optional JSON list of { name, value, type }, at most 30; the orchestrator adds ReportingFieldsResolved)
 //   queue.read_items QueueId (required, pinned, NOT bindable), Status, BatchId, CreatedFrom, CreatedTo (bindable), SinceHours, MaxItems, IfMoreItems, IncludeContent
 // A value that cannot be used is reported as a stable code (QueueDispatchCodes), never as the offending value. The tenant, project and run are never read from the properties.
 // The cheap shape rules (reference and batch id text, content object and size) are repeated here before the call; the server checks every one again.
@@ -26,14 +28,24 @@ public sealed class AddToQueueNodeOptions
     /// <summary>The optional batch id (null when blank).</summary>
     public string? BatchId { get; init; }
 
+    /// <summary>True when Mode is bulk (one item per row of Rows).</summary>
+    public bool IsBulk { get; init; }
+
+    /// <summary>What a bulk row with an already used reference does: skip or fail.</summary>
+    public string OnDuplicate { get; init; } = "skip";
+
+    /// <summary>The most rows a bulk step may add (1 to 500).</summary>
+    public int MaxRows { get; init; } = 500;
+
     /// <summary>Reads the options from a node's already binding-resolved properties.</summary>
     /// <param name="properties">The properties.</param>
     /// <param name="options">The options when valid.</param>
     /// <returns>Null when valid; otherwise the stable code of the first problem.</returns>
     /// <remarks>
     /// Steps:
-    /// 1. QueueId must be one GUID (pinned text, never a binding).
-    /// 2. Content: use the resolved copy when the orchestrator made one, else the authored text (which must then hold no binding); it must be a JSON object within the depth and size rules.
+    /// 1. QueueId must be one GUID (pinned text, never a binding). Mode is single (default) or bulk.
+    /// 1a. Bulk: OnDuplicate is skip or fail, MaxRows is 1 to 500, Rows and Content must be set (they are evaluated per row by the resolver, not here); BatchId follows the label rule.
+    /// 2. Content (single mode): use the resolved copy when the orchestrator made one, else the authored text (which must then hold no binding); it must be a JSON object within the depth and size rules.
     /// 3. Reference and batch id: blank means none; otherwise they must pass the label rules.
     /// </remarks>
     public static string? TryRead(IReadOnlyDictionary<string, string> properties, out AddToQueueNodeOptions options)
@@ -42,6 +54,43 @@ public sealed class AddToQueueNodeOptions
         if (!properties.TryGetValue("QueueId", out var queueText) || !Guid.TryParseExact(queueText?.Trim(), "D", out var queueId) || queueId == Guid.Empty)
         {
             return QueueDispatchCodes.RequestInvalid;
+        }
+
+        var modeText = Blank(properties, QueueBulkMode)?.Trim();
+        if (modeText is not null && !string.Equals(modeText, "single", StringComparison.OrdinalIgnoreCase) && !string.Equals(modeText, "bulk", StringComparison.OrdinalIgnoreCase))
+        {
+            return QueueDispatchCodes.RequestInvalid;
+        }
+
+        if (string.Equals(modeText, "bulk", StringComparison.OrdinalIgnoreCase))
+        {
+            var onDuplicate = Blank(properties, "OnDuplicate")?.Trim() ?? "skip";
+            var maxRows = 500;
+            var maxRowsText = Blank(properties, "MaxRows")?.Trim();
+            if ((onDuplicate is not ("skip" or "fail"))
+                || (maxRowsText is not null && (!int.TryParse(maxRowsText, NumberStyles.None, CultureInfo.InvariantCulture, out maxRows) || maxRows < 1 || maxRows > 500)))
+            {
+                return QueueDispatchCodes.RequestInvalid;
+            }
+
+            if (Blank(properties, "Content") is null)
+            {
+                return QueueDispatchCodes.ContentInvalid;
+            }
+
+            if (Blank(properties, "Rows") is null)
+            {
+                return QueueBulkRowsMissing;
+            }
+
+            var bulkBatch = Blank(properties, "BatchId");
+            if (bulkBatch is not null && !QueueDispatchRules.IsSafeLabel(bulkBatch, QueueDispatchRules.MaxBatchIdLength))
+            {
+                return QueueDispatchCodes.RequestInvalid;
+            }
+
+            options = new AddToQueueNodeOptions { QueueId = queueId, IsBulk = true, OnDuplicate = onDuplicate, MaxRows = maxRows, BatchId = bulkBatch };
+            return null;
         }
 
         var content = properties.TryGetValue("ContentResolved", out var resolved) && !string.IsNullOrWhiteSpace(resolved)
@@ -69,6 +118,10 @@ public sealed class AddToQueueNodeOptions
         options = new AddToQueueNodeOptions { QueueId = queueId, ContentJson = canonical, Reference = reference, BatchId = batch };
         return null;
     }
+
+    private const string QueueBulkMode = "Mode";
+
+    private const string QueueBulkRowsMissing = "QUEUE_BULK_ROWS_MISSING";
 
     /// <summary>Returns a property's text, or null when it is missing or only white space.</summary>
     internal static string? Blank(IReadOnlyDictionary<string, string> properties, string key) =>

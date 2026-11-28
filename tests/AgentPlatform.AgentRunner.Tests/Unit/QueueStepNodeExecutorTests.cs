@@ -29,6 +29,10 @@ public sealed class QueueStepNodeExecutorTests
 
         public List<(Guid Tenant, Guid Run, QueueDispatchReadRequest Request)> Reads { get; } = new();
 
+        public List<(Guid Tenant, Guid Run, QueueDispatchBulkRequest Request)> Bulks { get; } = new();
+
+        public Func<QueueDispatchBulkRequest, QueueDispatchBulkResponse> OnBulk { get; set; } = r => new QueueDispatchBulkResponse(null, false, null, null, null, r.Items.Count, 0, r.Items.Select(_ => Guid.NewGuid()).ToList(), false);
+
         public Func<QueueDispatchAddRequest, QueueDispatchAddResponse> OnAdd { get; set; } = _ => new QueueDispatchAddResponse(null, false, Guid.Parse("cccccccc-0000-4000-8000-000000000003"), false);
 
         public Func<QueueDispatchReadRequest, QueueDispatchReadResponse> OnRead { get; set; } = _ => new QueueDispatchReadResponse(null, false, false, "[]");
@@ -37,6 +41,12 @@ public sealed class QueueStepNodeExecutorTests
         {
             Adds.Add((tenantId, runId, request));
             return Task.FromResult(OnAdd(request));
+        }
+
+        public Task<QueueDispatchBulkResponse> AddBulkAsync(Guid tenantId, Guid runId, QueueDispatchBulkRequest request, CancellationToken cancellationToken)
+        {
+            Bulks.Add((tenantId, runId, request));
+            return Task.FromResult(OnBulk(request));
         }
 
         public Task<QueueDispatchReadResponse> ReadAsync(Guid tenantId, Guid runId, QueueDispatchReadRequest request, CancellationToken cancellationToken)
@@ -259,7 +269,7 @@ public sealed class QueueStepNodeExecutorTests
 
     // ---------------------------------------------------------------- terminal Result
 
-    /// <summary>With Result set and a success outcome the output is exactly { queueItemResult: {...} }; without it, or on a Failed outcome, the previous output passes through unchanged.</summary>
+    /// <summary>With Result set the output is exactly { queueItemResult: {...} } for a success and a Failed end alike; without it the previous output passes through unchanged.</summary>
     [Fact]
     public async Task Terminal_Result_BecomesQueueItemResult_OnlyOnSuccess()
     {
@@ -276,9 +286,15 @@ public sealed class QueueStepNodeExecutorTests
         var none = await executor.ExecuteAsync(Ctx(), CancellationToken.None);
         Assert.Equal("{\"result\":{\"agent\":true}}", none.OutputPayloadJson);
 
+        // Owner decision 2026-11-28: the result is produced for a Failed end too (the run-failure logic is unchanged: the node still reports Failed with no error category).
         var failedOutcome = await executor.ExecuteAsync(Ctx(("Outcome", "Failed"), ("Result", "{\"entry\":\"E1\"}")), CancellationToken.None);
         Assert.Equal(NodeExecutionStatus.Failed, failedOutcome.Status);
-        Assert.Equal("{\"result\":{\"agent\":true}}", failedOutcome.OutputPayloadJson);
+        Assert.Null(failedOutcome.ErrorCategory);
+        Assert.Equal("{\"queueItemResult\":{\"entry\":\"E1\"}}", failedOutcome.OutputPayloadJson);
+
+        var failedPlain = await executor.ExecuteAsync(Ctx(("Outcome", "Failed")), CancellationToken.None);
+        Assert.Equal(NodeExecutionStatus.Failed, failedPlain.Status);
+        Assert.Equal("{\"result\":{\"agent\":true}}", failedPlain.OutputPayloadJson);
 
         foreach (var bad in new[] { "[1]", "5", "not json", "{\"a\":\"{{input.x}}\"}" })
         {
@@ -296,9 +312,9 @@ public sealed class QueueStepNodeExecutorTests
     {
         Assert.DoesNotContain("QueueId", NodeBindings.BindableKeys("queue.add_item"));
         Assert.DoesNotContain("QueueId", NodeBindings.BindableKeys("queue.read_items"));
-        Assert.Equal(new[] { "BatchId", "Content", "Reference" }, NodeBindings.BindableKeys("queue.add_item").OrderBy(k => k, StringComparer.Ordinal));
+        Assert.Equal(new[] { "BatchId", "Content", "Reference", "ReportingFields", "Rows" }, NodeBindings.BindableKeys("queue.add_item").OrderBy(k => k, StringComparer.Ordinal));
         Assert.Equal(new[] { "BatchId", "CreatedFrom", "CreatedTo" }, NodeBindings.BindableKeys("queue.read_items").OrderBy(k => k, StringComparer.Ordinal));
-        Assert.Equal(new[] { "Result" }, NodeBindings.BindableKeys("terminal"));
+        Assert.Equal(new[] { "ErrorMessage", "ReportingFields", "Result" }, NodeBindings.BindableKeys("terminal").OrderBy(k => k, StringComparer.Ordinal));
         Assert.True(NodeBindings.IsMappingProperty("queue.add_item", "Content"));
         Assert.True(NodeBindings.IsMappingProperty("terminal", "Result"));
 

@@ -76,22 +76,22 @@ public static class QueueDispatchCodes
     /// <returns>The fixed, value-free text.</returns>
     public static string FixedText(string code) => code switch
     {
-        QueueNotFound => "The queue was not found for this run.",
+        QueueNotFound => "The work queue was not found for this run.",
         RequestInvalid => "The request is not in the documented shape.",
         ContentInvalid => "The item content must be one JSON object, nested no deeper than the limit, with no repeated property name.",
-        ContentTooLarge => "The item content is larger than the limit for one queue item.",
-        RunLimit => "This run has already added the most queue items one run may add.",
-        BacklogFull => "The queue already holds the most waiting items it may hold. Try again later.",
+        ContentTooLarge => "The item content is larger than the limit for one work queue item.",
+        RunLimit => "This run has already added the most work queue items one run may add.",
+        BacklogFull => "The work queue already holds the most waiting items it may hold. Try again later.",
         DispatchDepth => "This item would be added too many dispatch steps away from the first dispatcher.",
-        SelfFeed => "A run started for an item of this queue cannot add items to the same queue.",
+        SelfFeed => "A run started for an item of this work queue cannot add items to the same work queue.",
         KeyReused => "This step and iteration already added a different item.",
-        ReferenceExists => "Another item of this queue already uses this reference.",
-        Unavailable => "The queue service is not available right now. Nothing was added; the step can be retried.",
+        ReferenceExists => "Another item of this work queue already uses this reference.",
+        Unavailable => "The work queue service is not available right now. Nothing was added; the step can be retried.",
         ReadTooLarge => "The matching items are larger than the limit for one step output. Narrow the filter or lower MaxItems.",
-        FieldInvalid => "A reporting field is not valid (name, type or size).",
-        RowInvalid => "A row of the list is not valid.",
+        FieldInvalid => "A reporting field is not valid (name, type or size). Nothing was added.",
+        RowInvalid => "A row of the list is not valid. Nothing was added.",
         ReadTooMany => "More items match than MaxItems. Narrow the filter, raise MaxItems, or set IfMoreItems to takeFirst.",
-        _ => "The queue request could not be completed.",
+        _ => "The work queue request could not be completed.",
     };
 
     /// <summary>Gets every failure code the steps and routes can answer (used by the every-code-has-fixed-text test).</summary>

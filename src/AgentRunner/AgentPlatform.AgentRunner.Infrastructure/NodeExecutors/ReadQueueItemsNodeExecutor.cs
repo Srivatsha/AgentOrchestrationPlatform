@@ -1,5 +1,5 @@
 // File: ReadQueueItemsNodeExecutor.cs
-// The "queue.read_items" node type ("Read queue items", build-queue-dispatch, brief D5): the summary half of the dispatcher, performer and summary pattern. A scheduled workflow reads the
+// The "queue.read_items" node type ("Read work queue items", build-queue-dispatch, brief D5): the summary half of the dispatcher, performer and summary pattern. A scheduled workflow reads the
 // items of a queue of its own project (filtered by status, batch id and creation time) so a later step can build a report. STRICTLY read only: it never claims or changes an item.
 //
 // BOUNDARIES (threat note QD-C16, C18, C19): the call goes through IQueueDispatchClient to the Platform API (the Runner never reads queues.* tables); QueueId is pinned and not
@@ -8,7 +8,8 @@
 //   - MaxItems (1 to 500, default 100): when more items match, IfMoreItems fail stops with QUEUE_READ_TOO_MANY (nothing is cut short silently) and takeFirst keeps the first MaxItems
 //     and sets truncated to true. An output over 256 KiB fails with QUEUE_READ_TOO_LARGE rather than being cut.
 //   - The result is DATA from other runs and from files and emails: the output says untrusted true, like Read table, and a For Each can loop over items (Path = items).
-// OUTPUT: { untrusted:true, count, truncated, items:[{ itemId, reference, batchId, status, retryCount, createdAt, startedAt, endedAt, error, result, resultError?, content? }] }.
+// OUTPUT: { untrusted:true, count, truncated, items:[{ itemId, reference, batchId, status, retryCount, createdAt, startedAt, endedAt, error, result, resultError?, content?, fields, outcome, category,
+// reasonCode, errorMessage, source, addedByRunId, inputFields }] }: the item shape follows the three JSON columns (OutputData, AttemptsData, InputMetadata) through the server read route.
 // Failures carry a stable code and its fixed text; QUEUE_UNAVAILABLE is the only Transient one.
 
 namespace AgentPlatform.AgentRunner.Infrastructure.NodeExecutors;
@@ -98,7 +99,7 @@ public sealed class ReadQueueItemsNodeExecutor : INodeExecutor
             return Failure(context.NodeId, QueueDispatchCodes.ReadTooLarge, transient: false);
         }
 
-        return NodeResult.Succeeded(context.NodeId, Encoding.UTF8.GetString(stream.ToArray()), $"Read {items.RootElement.GetArrayLength()} queue item(s).");
+        return NodeResult.Succeeded(context.NodeId, Encoding.UTF8.GetString(stream.ToArray()), $"Read {items.RootElement.GetArrayLength()} work queue item(s).");
     }
 
     /// <summary>Builds the failure result: the code and its fixed text, with the code also in the output.</summary>

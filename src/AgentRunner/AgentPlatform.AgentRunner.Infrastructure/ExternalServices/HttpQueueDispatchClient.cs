@@ -65,6 +65,13 @@ public sealed class HttpQueueDispatchClient : IQueueDispatchClient
                 writer.WriteString("batchId", request.BatchId);
             }
 
+            if (request.FieldsJson is not null)
+            {
+                writer.WritePropertyName("fields");
+                using var fields = JsonDocument.Parse(request.FieldsJson);
+                fields.RootElement.WriteTo(writer);
+            }
+
             writer.WriteString("nodeKey", request.NodeKey);
             writer.WriteEndObject();
         }
@@ -91,6 +98,114 @@ public sealed class HttpQueueDispatchClient : IQueueDispatchClient
 
         var (code, transient) = MapFailure(status, body);
         return new QueueDispatchAddResponse(code, transient, null, false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Steps:
+    /// 1. Build the body (queueId, nodeKey, optional batchId, onDuplicate, and one item per row with its row number, content, optional reference and fields).
+    /// 2. POST to the bulk route inside a ServiceCallScope; map the status per this file's header.
+    /// 3. A 200 or 201 answer is parsed for added, skipped, itemIds and duplicate; an unreadable success body is transient. A 409 or 422 also reads the code's row, field (only when it is a safe field name) and rule.
+    /// </remarks>
+    public async Task<QueueDispatchBulkResponse> AddBulkAsync(Guid tenantId, Guid runId, QueueDispatchBulkRequest request, CancellationToken cancellationToken)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("queueId", request.QueueId);
+            writer.WriteString("nodeKey", request.NodeKey);
+            if (request.BatchId is not null)
+            {
+                writer.WriteString("batchId", request.BatchId);
+            }
+
+            writer.WriteString("onDuplicate", request.OnDuplicate);
+            writer.WritePropertyName("items");
+            writer.WriteStartArray();
+            foreach (var item in request.Items)
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("row", item.Row);
+                writer.WritePropertyName("content");
+                using (var content = JsonDocument.Parse(item.ContentJson))
+                {
+                    content.RootElement.WriteTo(writer);
+                }
+
+                if (item.Reference is not null)
+                {
+                    writer.WriteString("reference", item.Reference);
+                }
+
+                writer.WritePropertyName("fields");
+                using (var fields = JsonDocument.Parse(item.FieldsJson))
+                {
+                    fields.RootElement.WriteTo(writer);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        var (status, body) = await PostAsync(tenantId, $"/internal/v1/runs/{runId}/queue-items/bulk", stream.ToArray(), cancellationToken).ConfigureAwait(false);
+        if (status is HttpStatusCode.OK or HttpStatusCode.Created)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(body);
+                var root = document.RootElement;
+                if (root.TryGetProperty("added", out var added) && added.TryGetInt32(out var addedCount)
+                    && root.TryGetProperty("skipped", out var skipped) && skipped.TryGetInt32(out var skippedCount)
+                    && root.TryGetProperty("itemIds", out var ids) && ids.ValueKind == JsonValueKind.Array)
+                {
+                    var list = new List<Guid>();
+                    foreach (var id in ids.EnumerateArray())
+                    {
+                        if (!id.TryGetGuid(out var itemId))
+                        {
+                            return new QueueDispatchBulkResponse(QueueDispatchCodes.Unavailable, true, null, null, null, 0, 0, Array.Empty<Guid>(), false);
+                        }
+
+                        list.Add(itemId);
+                    }
+
+                    var duplicate = root.TryGetProperty("duplicate", out var d) && d.ValueKind == JsonValueKind.True;
+                    return new QueueDispatchBulkResponse(null, false, null, null, null, addedCount, skippedCount, list, duplicate);
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall through to the unavailable answer below.
+            }
+
+            return new QueueDispatchBulkResponse(QueueDispatchCodes.Unavailable, true, null, null, null, 0, 0, Array.Empty<Guid>(), false);
+        }
+
+        var (code, transient) = MapFailure(status, body);
+        int? row = null;
+        string? field = null;
+        string? rule = null;
+        if (!transient && (status is HttpStatusCode.UnprocessableEntity or HttpStatusCode.Conflict))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(body);
+                var root = document.RootElement;
+                row = root.TryGetProperty("row", out var r) && r.TryGetInt32(out var rowNumber) ? rowNumber : null;
+                field = root.TryGetProperty("field", out var f) && f.ValueKind == JsonValueKind.String && QueueFieldRules.IsValidName(f.GetString()) ? f.GetString() : null;
+                rule = root.TryGetProperty("rule", out var u) && u.ValueKind == JsonValueKind.String && u.GetString() is { Length: <= 32 } ruleText && ruleText.All(c => char.IsAsciiLetter(c) || c == '_') ? ruleText : null;
+            }
+            catch (JsonException)
+            {
+                // No details: the code alone is the answer.
+            }
+        }
+
+        return new QueueDispatchBulkResponse(code, transient, row, field, rule, 0, 0, Array.Empty<Guid>(), false);
     }
 
     /// <inheritdoc />

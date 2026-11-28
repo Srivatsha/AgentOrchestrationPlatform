@@ -93,6 +93,14 @@ public sealed record ReadRunQueueItemsRequest(Guid QueueId, string NodeId, strin
 /// <param name="Result">The saved result (the performer's declared result), or null.</param>
 /// <param name="ResultError">RESULT_TOO_LARGE or RESULT_INVALID when the result could not be saved, else null.</param>
 /// <param name="Content">The item content, only when requested.</param>
+/// <param name="Fields">The output reporting fields the performer's End step wrote (OutputData.fields), or null.</param>
+/// <param name="Outcome">Successful, Failed or Cancelled as recorded in OutputData, or null when the item has not ended (or is from before migration 0076).</param>
+/// <param name="Category">Business or System: the latest ended attempt's failure category, or null.</param>
+/// <param name="ReasonCode">The latest ended attempt's reason code, or null.</param>
+/// <param name="ErrorMessage">The latest ended attempt's plain message, or null.</param>
+/// <param name="Source">workflow, console or email (InputMetadata.source), or null.</param>
+/// <param name="AddedByRunId">The run that added the item, or null.</param>
+/// <param name="InputFields">The reporting fields the adder wrote (InputMetadata.fields), or null.</param>
 public sealed record RunQueueItemView(
     Guid ItemId,
     string? Reference,
@@ -105,7 +113,15 @@ public sealed record RunQueueItemView(
     string? Error,
     JsonElement? Result,
     string? ResultError,
-    JsonElement? Content);
+    JsonElement? Content,
+    JsonElement? Fields = null,
+    string? Outcome = null,
+    string? Category = null,
+    string? ReasonCode = null,
+    string? ErrorMessage = null,
+    string? Source = null,
+    Guid? AddedByRunId = null,
+    JsonElement? InputFields = null);
 
 /// <summary>The answer to a read. <see cref="Code"/> is null on success.</summary>
 /// <param name="Code">Null on success, else one of <c>QueueDispatchCodes</c>.</param>
@@ -197,7 +213,9 @@ public sealed record StoredQueueItemRow(
     DateTime? EndedAt,
     string? ExceptionMessage,
     string? OutputData,
-    string SpecificContent);
+    string SpecificContent,
+    string? AttemptsData = null,
+    string? InputMetadata = null);
 
 /// <summary>The kinds of dispatch audit record.</summary>
 public enum DispatchAuditKind

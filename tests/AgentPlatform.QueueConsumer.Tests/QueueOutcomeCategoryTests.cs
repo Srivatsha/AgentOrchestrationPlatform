@@ -28,6 +28,21 @@ public sealed class QueueOutcomeCategoryTests
 
     // ---------------------------------------------------------------- Business
 
+    /// <summary>The exact output the Runner's End step produces for a Failed end (result, fields and queueFailure together, as the Runner's terminal tests pin it) maps to a Business failure, not retried, keeping result and fields.</summary>
+    [Fact]
+    public void Business_FromTheRunnersExactEndStepOutput_KeepsResultFieldsAndReason()
+    {
+        const string runnerOutput = "{\"queueItemResult\":{\"seen\":1},\"queueItemFields\":{\"invoice\":\"INV-9\"},\"queueFailure\":{\"reasonCode\":\"TOTAL_MISMATCH\",\"errorMessage\":\"Total does not match the order\"}}";
+        var outcome = QueueOutcomeMapper.Map(Run("Completed", RunOutput(runnerOutput, succeeded: false)));
+        Assert.Equal("Business", outcome.Category);
+        Assert.Equal("TOTAL_MISMATCH", outcome.ReasonCode);
+        Assert.False(outcome.AllowRetry);
+        using var doc = JsonDocument.Parse(outcome.OutputJson!);
+        Assert.Equal("Failed", doc.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal(1, doc.RootElement.GetProperty("result").GetProperty("seen").GetInt32());
+        Assert.Equal("INV-9", doc.RootElement.GetProperty("fields").GetProperty("invoice").GetString());
+    }
+
     /// <summary>An End step that ended Failed is Business: its reason code and message come from queueFailure, the fields are kept, the item is NOT retried and the item text ends with the run id.</summary>
     [Fact]
     public void Business_FromTheEndStep_DeclaredReasonMessageAndFields()

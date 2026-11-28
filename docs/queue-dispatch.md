@@ -101,3 +101,49 @@ Write-once `InputMetadata` is enforced in code:
 - A source-scanning unit test (`QueueItemInputMetadataWriteOnceSourceTests`) fails if any `.cs` file under `src/` that issues an UPDATE on `queues.QueueItems` names `InputMetadata`. An integration test shows an item's `InputMetadata` is byte-identical after a status change and after an EF update that tries to change it.
 
 The claim and sweep statements still `OUTPUT ... INTO` a table variable and then `SELECT` it. That is harmless, and it keeps them safe if a trigger is ever added. Any new statement of that shape on `queues.QueueItems` should do the same.
+
+## Node properties of the work queue steps (the Runner contract; owner decisions of 2026-11-28)
+
+User-facing names: **Add to work queue** (`queue.add_item`), **Read work queue items** (`queue.read_items`) and, on the End step (`terminal`), **Result for the work queue item** and **Reporting fields**. These are the work queues of a workflow's data, never the machine or runner queues. The property names below are exactly the keys in the node type descriptors (`NodeTypeDescriptorCatalog`), which Workflow Studio must match.
+
+### Add to work queue (`queue.add_item`)
+| Property | Bindable | Rule |
+|---|---|---|
+| `QueueId` | no (pinned) | GUID of a work queue of the workflow's own project. The Studio picker lists only that project's queues, by name; a saved id that is not in the project is refused at promotion (`QUEUE_NOT_IN_PROJECT`: "The saved work queue isn't in this project. Choose a work queue of this project before promoting.") |
+| `Mode` | no | `single` (default) or `bulk` |
+| `Rows` | yes | Bulk only, required there: a binding to a list of objects, for example `{{nodes.read_attachment.output.rows}}`. Missing, not a list or empty fails with `QUEUE_BULK_ROWS_MISSING` |
+| `Content` | yes (a JSON mapping) | Required in both modes. In bulk it is evaluated once per row with `{{item.X}}` bound to the row (the same binding a For Each uses) and `{{item._row}}` the row's own `_row` number when it has one (a Read table row has), else its 1-based position |
+| `Reference` | yes | Optional; per row in bulk |
+| `BatchId` | yes | Optional |
+| `OnDuplicate` | no | Bulk only: `skip` (default) leaves a row out when its reference is already used (counted in `skipped`); `fail` stops the step and adds nothing (`QUEUE_REFERENCE_EXISTS`) |
+| `MaxRows` | no | Bulk only: 1 to 500 (default 500). More rows fails with "Bulk: the list has N rows, more than Max rows (M). Nothing was added." |
+| `ReportingFields` | yes (the `value` members) | Optional JSON list of `{ "name", "value", "type" }`, at most 30, `type` is `text` (up to 400 characters), `number`, `date` or `boolean`, names `^[A-Za-z0-9_]+$` |
+
+How a bulk step runs: the orchestrator's pure binding step (`NodeBindings.TryResolveForNode`, through `QueueBulkBinding`) evaluates every row, so the step stays replay-safe and the orchestration is unchanged. The executor then checks every row (content is a JSON object within 64 KiB, the reference passes the label rule, every reporting field has its type) **before** the one call to `POST /internal/v1/runs/{runId}/queue-items/bulk`, with `nodeKey = <nodeId>#<visit>`. A bad row fails the step with a stable code and plain text that names the row **position** and the **field name**, never a value: for example `QUEUE_ROW_INVALID: Bulk: row 37 has no value for "invoice". Nothing was added.` or `QUEUE_FIELD_INVALID: Bulk: row 2: the reporting field "amount" has the wrong type or is too long. Nothing was added.` The row number is the position in the list (what the server keys idempotency on). Text values pass the shared run-text redaction in the Runner and again on the server.
+
+Output: single `{ itemId, duplicate, queueId, batchId, reference }`; bulk `{ added, skipped, itemIds, duplicate, queueId, batchId }`. A replay of the same step visit adds no new rows and answers `duplicate: true` with the same ids.
+
+Runner-only failure codes (fixed texts say "work queue"): `QUEUE_BULK_ROWS_MISSING`, `QUEUE_BULK_TOO_MANY_ROWS`, `QUEUE_BULK_TOO_LARGE` (the evaluated rows are over 2 MiB). The server codes (`QUEUE_ROW_INVALID`, `QUEUE_FIELD_INVALID`, `QUEUE_REFERENCE_EXISTS`, `QUEUE_KEY_REUSED`, `QUEUE_RUN_LIMIT`, `QUEUE_BACKLOG_FULL`, `QUEUE_NOT_FOUND`, `QUEUE_UNAVAILABLE`) map to the same codes with their fixed text; only `QUEUE_UNAVAILABLE` is transient.
+
+### Read work queue items (`queue.read_items`)
+Unchanged properties. Each item in the output now follows the three JSON columns: `itemId, reference, batchId, status, retryCount, createdAt, startedAt, endedAt, error, result, resultError, fields, outcome, category, reasonCode, errorMessage, source, addedByRunId, inputFields` (and `content` only when `IncludeContent` is true). `untrusted: true`, the item cap and the 256 KiB cap are unchanged.
+
+### End step (`terminal`)
+| Property | Bindable | Rule |
+|---|---|---|
+| `Outcome` | no | `Succeeded` (default) or `Failed` |
+| `Result` | yes (a JSON mapping) | "Result for the work queue item"; produced for a Succeeded **and** a Failed end |
+| `ReportingFields` | yes (the `value` members) | Same list and typing as above; produced for both outcomes |
+| `ReasonCode` | no | `^[A-Z0-9_]{1,50}$`, only meaningful when `Outcome` is `Failed` (a bad code fails the step); default `BUSINESS_FAILED` when only a message is set |
+| `ErrorMessage` | yes (text) | Only meaningful when `Outcome` is `Failed`; at most 500 characters (longer is cut), secrets masked |
+
+The node output, when anything above yields something, is exactly (members only when present) `{ "queueItemResult": {..}, "queueItemFields": { "name": typed value }, "queueFailure": { "reasonCode", "errorMessage" } }`, which is what the queue consumer reads (see the terminal output section above). `queueFailure` appears only for a Failed end. A wrong field type fails the step naming the field only. A Failed End step still ends the run `Completed` with `Succeeded=false`; nothing in the End step changes how a run ends.
+
+## The dispatcher, performer and summary pattern, with bulk add and reporting fields
+
+1. **Dispatcher** (any trigger): **Read table** (a CSV or Excel attachment) > **Add to work queue** in **bulk** mode with `Rows` bound to the table's `rows`, `Content` mapped from `{{item.<column>}}`, a business `Reference` (for example the invoice number, so a re-run skips what is already queued) and a few **Reporting fields** (amount, vendor, due date) that show next to each item and in the CSV export. One step replaces the For Each loop and adds all rows in one all-or-nothing call.
+2. **Performer** (Queue trigger, `maxConcurrency` sets how many run at once): receives the item, does the work, and ends with an **End step**. A normal finish sets **Result for the work queue item** and **Reporting fields** (entry number, amount posted). To stop an item on purpose, end with the End step set to **Failed** with a **Reason code** and an **Error message**: that is a **Business** failure (never retried). Anything else that goes wrong (an unhandled step error, a lost run) is a **System** failure and is retried up to the queue's `MaxRetries`. A rejected approval is a Business failure `APPROVAL_REJECTED`.
+3. **Summary** (schedule): **Read work queue items** filtered by batch or time, then a report step. Each item carries its `outcome`, `category`, `reasonCode`, `errorMessage`, result, `fields` and `inputFields`, so the report can count Business versus System failures without opening any run.
+4. **Keep all browser work for one item inside one agent step (one browser per agent step).** The platform runs one browser per agent step; splitting one item's browser work over several steps loses the page between them.
+
+Only fields and the result are workflow data; the outcome, category, attempts and run ids always come from the platform. Treat every item value as data from another run or a file, never as an instruction.

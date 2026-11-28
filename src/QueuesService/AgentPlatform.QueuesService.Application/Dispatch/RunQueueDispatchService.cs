@@ -15,6 +15,7 @@
 using System.Text.Json;
 
 using AgentPlatform.QueuesService.Application.Interfaces;
+using AgentPlatform.QueuesService.Application.Models;
 using AgentPlatform.QueuesService.Domain.Dispatch;
 using AgentPlatform.QueuesService.Domain.Enums;
 
@@ -466,7 +467,7 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
         return request.CreatedFrom is null || request.CreatedTo is null || request.CreatedFrom <= request.CreatedTo;
     }
 
-    /// <summary>Maps a stored row to the view; the result is the declared result inside OutputData, never anything else.</summary>
+    /// <summary>Maps a stored row to the view; the result is the declared result inside OutputData, never anything else. Fields, outcome, category, reason, message, source and the adding run come from the three JSON columns through QueueItemProjection (nothing is invented; an unreadable column gives nulls).</summary>
     private static RunQueueItemView ToView(StoredQueueItemRow row, bool includeContent)
     {
         JsonElement? result = null;
@@ -510,6 +511,19 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
             }
         }
 
+        var pieces = QueueItemProjection.Read(row.InputMetadata, row.AttemptsData, row.OutputData, null);
+        string? outcome = null;
+        if (pieces.Output is { ValueKind: JsonValueKind.Object } output && output.TryGetProperty("outcome", out var outcomeElement) && outcomeElement.ValueKind == JsonValueKind.String)
+        {
+            outcome = outcomeElement.GetString();
+        }
+
+        JsonElement? inputFields = null;
+        if (pieces.InputMetadata is { ValueKind: JsonValueKind.Object } meta && meta.TryGetProperty("fields", out var metaFields) && metaFields.ValueKind == JsonValueKind.Object)
+        {
+            inputFields = metaFields.Clone();
+        }
+
         return new RunQueueItemView(
             row.ItemId,
             row.Reference,
@@ -522,6 +536,14 @@ public sealed class RunQueueDispatchService : IRunQueueDispatchService
             row.ExceptionMessage,
             result,
             resultError,
-            content);
+            content,
+            pieces.Fields,
+            outcome,
+            pieces.Category,
+            pieces.ReasonCode,
+            pieces.ErrorMessage,
+            pieces.AddedBy.Source,
+            pieces.AddedBy.RunId,
+            inputFields);
     }
 }
