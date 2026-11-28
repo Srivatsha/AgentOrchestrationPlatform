@@ -348,8 +348,11 @@ Small chunks, one at a time, the owner tests each one before the next starts.
 
 1. **Canvas frames** (`build-studio-loop-frame`, step 12.5, already starting). Gives the shared frame component.
 2. **Router step plus agents as tools** (`build-router-and-agent-tools`): `agent.router`, `Kind` column with Reasoning only, delegate pins, depth, cycle and budget rules, audit fields. Migration needed.
-3. **Bring your own agent** (`build-external-agents`): `ExternalAgent` connector type, adapter (JSON and A2A), Broker lease, output validation, callbacks token, starter templates, "Test this agent". Security review mandatory. Migration needed.
+3. **Bring your own agent** (`build-external-agents`): `ExternalAgent` connector type, adapter (JSON and A2A), Broker lease, output validation, starter templates, "Test this agent", and the sample "finance contract agent" the demo uses. No callbacks token in version one (owner, 11.1). Security review mandatory. Migration needed.
 4. **Autonomy zones, ask a person and live delegation view** (`build-autonomy-zones`): zone frame, policy, supervisor loop activity, ask-a-person, `RunAgentCalls`, run-page tree, orchestration version and replay tests. May split in two (zone engine, then the view) if it grows.
+
+**After the AP demo (owner, 2026-11-28):**
+5. **Workflow ingestion from blueprints** (`build-process-blueprints`, section 13). May take two or three chunks: blueprint format and compiler, guidelines as data, then sources (process documents through the assistant; BPMN and other tools later).
 
 **Later:**
 - **Evaluations gating publish:** each agent version carries a test set; publish is blocked when accuracy drops against the previous version.
@@ -363,7 +366,7 @@ Small chunks, one at a time, the owner tests each one before the next starts.
 2. **A2A or JSON first.** Build the plain JSON contract first and A2A in the same chunk, or ship JSON only and add A2A later?
 3. **Callbacks in version one.** Ship the run-scoped callback token with the first External agent chunk, or leave callbacks out until a team asks for them (smaller, safer first release)?
 4. **Who may register an External agent.** Tenant Admins and Project Owners only (proposed), or Authors too, with the connection approval as the gate?
-5. **Zone refusal limit and depth.** Are the defaults (depth 3, hard maximum 5; 5 refusals per zone run) acceptable, or do you want stricter?
+5. **Zone refusal limit and depth.** Are the defaults (depth 3, hard maximum 5; 5 refusals per zone run; owner chose depth 3 hard maximum and 3 refusals, see 11.1) acceptable, or do you want stricter?
 6. **Reasoning agents without schemas inside zones.** Require schemas for every agent used in a zone (proposed), even for old versions, or allow the old `{ text }` agents with a warning?
 
 ### 11.1 Owner answers (2026-11-28)
@@ -374,3 +377,30 @@ Small chunks, one at a time, the owner tests each one before the next starts.
 4. **Only Tenant Admins and Project Owners may register an External agent.**
 5. **Stricter limits: delegation depth 3 as the hard maximum (no raise to 5), and 3 refusals per zone run.** These replace the defaults in sections 5 and 7.4.
 6. **Schemas are required for every agent used in a zone.** Old `{ text }` agents cannot be placed in a zone.
+
+## 12. Why a team brings its agent to Swyft
+
+Building an agent is not the hard part in a large company; getting it into production is. Teams stall on security review, credentials to real systems, approvals, audit, retries and operations. The pitch to an agent builder: **"Write the brain. Swyft gets it into production, across the company, without another security review."**
+
+| What the team gets | Why it matters to them |
+|---|---|
+| Governance already in place | Second-person publish, audit and the read-only rule exist, so the agent rides the platform's security approval instead of starting its own |
+| No secrets to manage | The platform supplies data through approved connections; the team never asks for production credentials |
+| Reach | Once published, every project and workflow in the company can find and pin it in Agent Hub |
+| Production plumbing | Durable runs, retries, queues, scaling, people in the loop, approvals |
+| Proof of value | Usage, cost and outcomes per version, and how often people override it |
+| Safe releases | Workflows pin a version, so a new release never breaks its users |
+| No rewrite, no lock-in | The agent stays in its own stack and joins over A2A or the JSON contract |
+
+The AP demo shows this with the finance team's sample agent: a small Python service with no credentials, governed on every call.
+
+## 13. Workflow ingestion from blueprints (after the AP demo)
+
+Hand-drawing every workflow should become the exception. Workflows are created from a **Swyft Process Blueprint**, one declarative format (goal, stages, systems, agents, autonomy zones, checkpoints, rules) that sits between every source and the workflow graph.
+
+1. **Sources to blueprint.** A blueprint file written directly or kept in source control; a process document (an SOP as PDF or Word) or a plain description, which the Studio assistant drafts into a blueprint; later BPMN exports and flows from other automation tools.
+2. **Blueprint to workflow.** A deterministic compiler (no model) turns the blueprint into the graph, zones and agent pins.
+3. **Guidelines as data.** Tenant guidelines (for example: every write needs an approval, every zone has a budget, External agents are pinned) check the blueprint before anything is created. This takes up the parked "platform rules as data" idea.
+4. **Review.** Studio shows the generated workflow as a diff for review; promotion still needs a second person.
+
+The model only drafts. The compiler and the guidelines decide what is allowed, and a person approves. A generated workflow never bypasses the promotion gate.
