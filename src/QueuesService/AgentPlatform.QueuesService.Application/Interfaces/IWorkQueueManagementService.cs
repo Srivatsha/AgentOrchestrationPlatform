@@ -37,7 +37,8 @@ public interface IWorkQueueManagementService
     /// <param name="page">Zero-based page index.</param>
     /// <param name="pageSize">Items per page.</param>
     /// <param name="status">Optional status filter (additive, queue operations); null lists every status.</param>
-    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null);
+    /// <param name="batchId">Optional batch id filter (build-queue-dispatch); null lists every batch.</param>
+    Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null);
 
     /// <summary>Same query as <see cref="ListItemsAsync"/> but also returns the total number of items
     /// matching the filter, so the Console can page. Read-only; same not-found collapse.</summary>
@@ -45,7 +46,8 @@ public interface IWorkQueueManagementService
     /// <param name="page">Zero-based page index.</param>
     /// <param name="pageSize">Items per page.</param>
     /// <param name="status">Optional status filter; null lists every status.</param>
-    Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null);
+    /// <param name="batchId">Optional batch id filter (build-queue-dispatch); null lists every batch.</param>
+    Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null);
 
     /// <summary>Manually re-queues one Failed or Abandoned item (component-technical-specification.md
     /// section 16, queue operations).</summary>

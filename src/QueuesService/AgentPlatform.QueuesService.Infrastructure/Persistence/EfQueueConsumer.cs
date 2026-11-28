@@ -131,7 +131,7 @@ SET i.StatusId = @InProgressStatusId,
     i.StartedAt = @Now
 OUTPUT inserted.ItemId, inserted.QueueId, inserted.Priority, inserted.SpecificContent,
        inserted.Reference, inserted.RetryCount, inserted.ProcessedByConsumerId,
-       inserted.CreatedAt, inserted.StartedAt, inserted.DueDate
+       inserted.CreatedAt, inserted.StartedAt, inserted.DueDate, inserted.BatchId, inserted.AddedByRunId
 FROM queues.QueueItems i
 JOIN candidate c ON c.ItemId = i.ItemId
 WHERE i.StatusId = @NewStatusId;";
@@ -259,7 +259,9 @@ WHERE i.StatusId = @NewStatusId;";
                 ProcessedByConsumerId: reader.GetGuid(6),
                 CreatedAt: new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(7), DateTimeKind.Utc)),
                 StartedAt: new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(8), DateTimeKind.Utc)),
-                DueDate: reader.IsDBNull(9) ? null : new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(9), DateTimeKind.Utc)));
+                DueDate: reader.IsDBNull(9) ? null : new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(9), DateTimeKind.Utc)),
+                BatchId: reader.IsDBNull(10) ? null : reader.GetString(10),
+                AddedByRunId: reader.IsDBNull(11) ? null : reader.GetGuid(11));
         }
         finally
         {
@@ -492,7 +494,7 @@ BEGIN
         i.StartedAt = @Now
     OUTPUT inserted.ItemId, inserted.QueueId, inserted.Priority, inserted.SpecificContent,
            inserted.Reference, inserted.RetryCount, inserted.ProcessedByConsumerId,
-           inserted.CreatedAt, inserted.StartedAt, inserted.DueDate
+           inserted.CreatedAt, inserted.StartedAt, inserted.DueDate, inserted.BatchId, inserted.AddedByRunId
     FROM queues.QueueItems i
     JOIN candidate c ON c.ItemId = i.ItemId
     WHERE i.StatusId = @NewStatusId;
@@ -574,7 +576,9 @@ COMMIT TRANSACTION;";
                 ProcessedByConsumerId: reader.GetGuid(6),
                 CreatedAt: new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(7), DateTimeKind.Utc)),
                 StartedAt: new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(8), DateTimeKind.Utc)),
-                DueDate: reader.IsDBNull(9) ? null : new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(9), DateTimeKind.Utc)));
+                DueDate: reader.IsDBNull(9) ? null : new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(9), DateTimeKind.Utc)),
+                BatchId: reader.IsDBNull(10) ? null : reader.GetString(10),
+                AddedByRunId: reader.IsDBNull(11) ? null : reader.GetGuid(11));
         }
         finally
         {

@@ -166,8 +166,8 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
     /// 1. Delegate to ListItemsPageAsync with the same queue, page, size and optional status filter.
     /// 2. Return only its Items, dropping the total count.
     /// </remarks>
-    public async Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null) =>
-        (await ListItemsPageAsync(queueId, page, pageSize, status).ConfigureAwait(false)).Items;
+    public async Task<IReadOnlyList<QueueItemSummary>> ListItemsAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null) =>
+        (await ListItemsPageAsync(queueId, page, pageSize, status, batchId).ConfigureAwait(false)).Items;
 
     /// <inheritdoc />
     /// <remarks>
@@ -179,7 +179,7 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
     /// 3. Count the matches, then read the requested page newest first (ItemId breaks ties so
     ///    paging is stable).
     /// </remarks>
-    public async Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null)
+    public async Task<QueueItemPage> ListItemsPageAsync(Guid queueId, int page, int pageSize, QueueItemStatus? status = null, string? batchId = null)
     {
         var queueExists = await _db.WorkQueues.AnyAsync(q => q.QueueId == queueId).ConfigureAwait(false);
         if (!queueExists)
@@ -193,6 +193,11 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
         {
             var statusId = status.Value.ToStatusId();
             query = query.Where(i => i.StatusId == statusId);
+        }
+
+        if (batchId is not null)
+        {
+            query = query.Where(i => i.BatchId == batchId);
         }
 
         var total = await query.CountAsync().ConfigureAwait(false);
@@ -227,9 +232,37 @@ public sealed class EfWorkQueueManagementService : IWorkQueueManagementService
             i.EndedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(i.EndedAt.Value, DateTimeKind.Utc)) : null,
             i.ExceptionMessage,
             latestRun.TryGetValue(i.ItemId, out var link) ? link.RunId : null,
-            latestRun.TryGetValue(i.ItemId, out var counted) ? counted.Attempts : 0)).ToList();
+            latestRun.TryGetValue(i.ItemId, out var counted) ? counted.Attempts : 0,
+            i.BatchId,
+            i.AddedByRunId,
+            ReadResult(i.OutputData))).ToList();
 
         return new QueueItemPage(items, total, safePage, pageSize);
+    }
+
+    /// <summary>Reads the declared result out of an item's output: the "result" member when it is a JSON object, else null (build-queue-dispatch, QD-C15). Never anything else of the output.</summary>
+    /// <param name="outputData">The item's stored output JSON.</param>
+    /// <returns>The result object, or null.</returns>
+    internal static System.Text.Json.JsonElement? ReadResult(string? outputData)
+    {
+        if (string.IsNullOrWhiteSpace(outputData))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(outputData);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("result", out var result)
+                && result.ValueKind == System.Text.Json.JsonValueKind.Object
+                    ? result.Clone()
+                    : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <inheritdoc />

@@ -30,7 +30,8 @@ public static class QueueOutcomeMapper
     /// <remarks>
     /// Steps:
     /// 1. Parse the recorded output (when there is one) for Succeeded, OutputSummary, FinalNodeId and CancelReason, case-insensitively; an unreadable output counts as absent.
-    /// 2. Completed with Succeeded not false is a success; its item output is {"runId","attempt"} only (the run's own output stays with the run).
+    /// 2. Completed with Succeeded not false is a success; its item output is {"runId","attempt"} (the run's own output stays with the run), plus the result the End step DECLARED
+    ///    (queueItemResult only, capped and redacted: see QueueResultReader) as "result", or "resultError" when a declared result could not be stored.
     /// 3. Everything else is a failure whose raw text is the failure-path summary, the recorded error category and detail, or the cancel reason, sanitized by QueueErrorText.
     /// </remarks>
     public static QueueOutcome Map(FinishedItemRun run, Func<string, string>? sharedFilter = null)
@@ -40,7 +41,7 @@ public static class QueueOutcomeMapper
 
         if (string.Equals(run.RunStatus, "Completed", StringComparison.Ordinal) && output.Succeeded != false)
         {
-            return new QueueOutcome(true, null, JsonSerializer.Serialize(new { runId = run.RunId, attempt = run.Attempt }));
+            return new QueueOutcome(true, null, SuccessOutput(run, sharedFilter));
         }
 
         string raw;
@@ -62,6 +63,21 @@ public static class QueueOutcomeMapper
         }
 
         return new QueueOutcome(false, QueueErrorText.Build(raw, run.RunId, sharedFilter), null);
+    }
+
+    /// <summary>Builds a successful item's output: run id and attempt, plus the declared result or the reason it could not be stored (build-queue-dispatch, QD-A07).</summary>
+    private static string SuccessOutput(FinishedItemRun run, Func<string, string>? sharedFilter)
+    {
+        var reading = QueueResultReader.Read(run.OutputPayloadJson, sharedFilter);
+        if (reading.ResultJson is { } resultJson)
+        {
+            // The result is already compact, redacted JSON; embed it as a JSON value rather than as text.
+            return "{\"runId\":" + JsonSerializer.Serialize(run.RunId) + ",\"attempt\":" + run.Attempt.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"result\":" + resultJson + "}";
+        }
+
+        return reading.ResultError is { } error
+            ? JsonSerializer.Serialize(new { runId = run.RunId, attempt = run.Attempt, resultError = error })
+            : JsonSerializer.Serialize(new { runId = run.RunId, attempt = run.Attempt });
     }
 
     /// <summary>The parts of a recorded run output the mapper reads.</summary>

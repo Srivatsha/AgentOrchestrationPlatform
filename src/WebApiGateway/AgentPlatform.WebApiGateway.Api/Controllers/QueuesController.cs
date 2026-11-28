@@ -99,16 +99,22 @@ public sealed class QueuesController : ControllerBase
     /// <summary>Lists one queue's items, newest first, as a page: <c>{ items, totalCount, page, pageSize }</c>.
     /// Optional <c>?status=</c> (New, InProgress, Successful, Failed, Abandoned, case-insensitive)
     /// narrows both the items and the count; an unknown status is 400. Each item carries retryCount,
-    /// exceptionMessage, startedAt and endedAt.</summary>
+    /// exceptionMessage, startedAt and endedAt, plus batchId, addedByRunId and result (build-queue-dispatch). Optional <c>?batchId=</c> keeps only the items of that batch
+    /// (1 to 100 characters, no control characters; a bad value is 400).</summary>
     /// <remarks>
     /// Steps:
-    /// 1. Parse the optional status name; an unrecognised or numeric value is rejected with 400.
+    /// 1. Parse the optional status name; an unrecognised or numeric value is rejected with 400. Refuse an unsafe batch id with 400.
     /// 2. Clamp the page size to 1..200 and ask the service for the page plus the total count.
     /// 3. A missing or foreign queue is 404.
     /// </remarks>
     [HttpGet("{queueId:guid}/items")]
-    public async Task<IActionResult> ListItems(Guid queueId, [FromQuery] int page = 0, [FromQuery] int pageSize = 50, [FromQuery] string? status = null)
+    public async Task<IActionResult> ListItems(Guid queueId, [FromQuery] int page = 0, [FromQuery] int pageSize = 50, [FromQuery] string? status = null, [FromQuery] string? batchId = null)
     {
+        if (batchId is not null && !AgentPlatform.QueuesService.Domain.Dispatch.QueueDispatchRules.IsSafeLabel(batchId, AgentPlatform.QueuesService.Domain.Dispatch.QueueDispatchRules.MaxBatchIdLength))
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The batch id filter is not valid.");
+        }
+
         QueueItemStatus? statusFilter = null;
         if (!string.IsNullOrWhiteSpace(status))
         {
@@ -123,7 +129,7 @@ public sealed class QueuesController : ControllerBase
         try
         {
             await EnsureQueueVisibleAsync(queueId).ConfigureAwait(false);
-            return Ok(await _management.ListItemsPageAsync(queueId, page, Math.Clamp(pageSize, 1, 200), statusFilter).ConfigureAwait(false));
+            return Ok(await _management.ListItemsPageAsync(queueId, page, Math.Clamp(pageSize, 1, 200), statusFilter, batchId).ConfigureAwait(false));
         }
         catch (QueueNotFoundException ex)
         {

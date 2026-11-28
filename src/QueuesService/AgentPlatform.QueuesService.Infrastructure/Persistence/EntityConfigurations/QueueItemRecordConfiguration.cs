@@ -34,6 +34,8 @@ public sealed class QueueItemRecordConfiguration : IEntityTypeConfiguration<Queu
         builder.Property(x => x.Reference).HasMaxLength(400);
         builder.Property(x => x.RetryCount).IsRequired();
         builder.Property(x => x.CreatedAt).IsRequired();
+        builder.Property(x => x.BatchId).HasMaxLength(100);
+        builder.Property(x => x.AddedByNodeKey).HasMaxLength(300);
 
         builder.HasIndex(x => new { x.QueueId, x.StatusId, x.Priority, x.CreatedAt }).HasDatabaseName("IX_QueueItems_Claimable");
         builder.HasIndex(x => new { x.QueueId, x.Reference })

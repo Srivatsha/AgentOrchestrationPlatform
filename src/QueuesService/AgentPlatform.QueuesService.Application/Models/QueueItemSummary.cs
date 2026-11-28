@@ -17,6 +17,9 @@ namespace AgentPlatform.QueuesService.Application.Models;
 /// <param name="ExceptionMessage">The most recent failure's message, if any.</param>
 /// <param name="LastRunId">The run of the item's most recent attempt (the Console links to it), or null when no run was ever started for the item (build-queue-consumer).</param>
 /// <param name="RunAttempts">How many runs have been started for the item in total (0 when none).</param>
+/// <param name="BatchId">The author's grouping text of the dispatch that added the item, or null (build-queue-dispatch).</param>
+/// <param name="AddedByRunId">The run whose Add to queue step created the item, or null for any other source.</param>
+/// <param name="Result">The result the item's successful run declared on its End step, or null; never the run's raw output.</param>
 public sealed record QueueItemSummary(
     Guid ItemId,
     Guid QueueId,
@@ -29,4 +32,7 @@ public sealed record QueueItemSummary(
     DateTimeOffset? EndedAt,
     string? ExceptionMessage,
     Guid? LastRunId = null,
-    int RunAttempts = 0);
+    int RunAttempts = 0,
+    string? BatchId = null,
+    Guid? AddedByRunId = null,
+    System.Text.Json.JsonElement? Result = null);
