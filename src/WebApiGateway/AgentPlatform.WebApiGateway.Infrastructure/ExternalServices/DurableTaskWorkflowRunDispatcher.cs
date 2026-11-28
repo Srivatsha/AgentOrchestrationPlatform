@@ -61,7 +61,7 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher, I
         // Only the traceparent is stored: an inbound tracestate is caller-controlled free text and is never kept in the durable input (T4).
         TraceContextCarrier.Capture(out var traceParent, out _);
 
-        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true, TraceParent: traceParent, TraceState: null);
+        var input = new WorkflowRunOrchestrationInput(workflowVersionId.Value, inputPayloadJson, CancellationAware: true, RunStatusAware: true, TraceParent: traceParent, TraceState: null, FailureStopsRun: true);
 
         await _taskHubClient.CreateOrchestrationInstanceAsync(
             IWorkflowRunDispatcher.OrchestrationName,
@@ -142,10 +142,13 @@ public sealed class DurableTaskWorkflowRunDispatcher : IWorkflowRunDispatcher, I
     ///   Cancelled  - the engine reports Completed but the run's own output says it was ended by a
     ///                cancellation (or by an approval rejection, C3); a cooperative end is an engine
     ///                "Completed", so the output is the only place the difference lives.
+    ///   Failed     - likewise a normal engine "Completed" whose output names a failed step
+    ///                (FailedNodeId, build-run-failure-status): the run stopped on an unhandled step failure.
+    ///                Cancelled wins over Failed when both are present.
     /// </summary>
     private static RunStatus MapStatus(OrchestrationStatus dtfStatus, string? output, bool awaitingApproval, bool inRetryBackoff) => dtfStatus switch
     {
-        OrchestrationStatus.Completed => IsCancelledOutput(output) ? RunStatus.Cancelled : RunStatus.Completed,
+        OrchestrationStatus.Completed => IsCancelledOutput(output) ? RunStatus.Cancelled : RunFailureReader.IsFailedOutput(output) ? RunStatus.Failed : RunStatus.Completed,
         OrchestrationStatus.Failed => RunStatus.Failed,
         OrchestrationStatus.Terminated => RunStatus.Failed,
         OrchestrationStatus.Canceled => RunStatus.Cancelled,

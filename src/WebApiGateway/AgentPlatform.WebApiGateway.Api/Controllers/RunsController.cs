@@ -405,7 +405,10 @@ public sealed class RunsController : ControllerBase
                 timeline.Details?.RerunOfRunId,
                 timeline.Details?.CancellationRequested ?? false,
                 timeline.Details?.CancellationRequestedAt,
-                timeline.Details?.InputPayloadJson));
+                timeline.Details?.InputPayloadJson,
+                timeline.Failure?.StepId,
+                timeline.Failure?.StepName,
+                timeline.Failure?.Reason));
         }
         catch (RunNotFoundException ex)
         {
@@ -714,5 +717,8 @@ public sealed class RunsController : ControllerBase
         summary.Details?.InputPayloadJson,
         summary.Details?.WorkflowDeleted ?? false,
         summary.OutputWithheld,
-        summary.InputWithheld);
+        summary.InputWithheld,
+        summary.Failure?.StepId,
+        summary.Failure?.StepName,
+        summary.Failure?.Reason);
 }

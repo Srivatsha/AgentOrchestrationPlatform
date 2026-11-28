@@ -78,6 +78,20 @@
         "defaultValue": "invoke",
         "allowedValues": null,
         "editableInStudio": true
+      },
+      {
+        "name": "ContinueOnFailure",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
+        "editableInStudio": true
       }
     ],
     "outputs": [
@@ -183,6 +197,20 @@
         "defaultValue": "1000",
         "allowedValues": null,
         "editableInStudio": false
+      },
+      {
+        "name": "ContinueOnFailure",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
+        "editableInStudio": true
       }
     ],
     "outputs": [
@@ -269,6 +297,20 @@
         "description": "For an agent version that declares an input schema: a JSON object of the input's field names to a binding expression or a literal, for example {\"vendor\": \"{{nodes.extract.output.result.vendorName}}\", \"currency\": \"USD\"}. A value that is exactly one binding keeps its JSON type. Wrap a value as {\"$optional\": \"{{...}}\"} to omit the field when the path is missing or null. The bound input is validated against the version's input schema before the model is called; a mismatch fails the node with Validation. Not used for an agent without an input schema.",
         "defaultValue": null,
         "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ContinueOnFailure",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
         "editableInStudio": true
       }
     ],
@@ -401,6 +443,20 @@
         "description": "Optional: return at most this many records (1 to 1,000). It can only lower the tool's and the connection's own cap, never raise it. Only for tools backed by a connector definition.",
         "defaultValue": null,
         "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ContinueOnFailure",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
         "editableInStudio": true
       }
     ],
@@ -642,6 +698,20 @@
           "false"
         ],
         "editableInStudio": true
+      },
+      {
+        "name": "ContinueOnFailure",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
+        "editableInStudio": true
       }
     ],
     "outputs": [
@@ -763,6 +833,20 @@
         "description": "An optional title sent with the message. May contain bindings.",
         "defaultValue": null,
         "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ContinueOnFailure",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
         "editableInStudio": true
       }
     ],
@@ -1150,6 +1234,20 @@
         "description": "The workflow to call (a GUID). Its currently promoted version runs.",
         "defaultValue": null,
         "allowedValues": null,
+        "editableInStudio": true
+      },
+      {
+        "name": "ContinueOnFailure",
+        "type": "enum",
+        "required": false,
+        "bindable": false,
+        "role": "config",
+        "description": "Optional \"true\" (default off). When on, a failure of this step is treated as handled: it is still recorded as a failed step, and the run carries on along the step's Always edge (an OnFailure edge, if present, is still preferred). With no eligible edge the run ends Completed. Off, a failure with no OnFailure edge stops the run Failed at this step. Inside a fork branch or a for-each body, a failed last step with no edge after it still counts as that branch or iteration failing.",
+        "defaultValue": "false",
+        "allowedValues": [
+          "true",
+          "false"
+        ],
         "editableInStudio": true
       }
     ],

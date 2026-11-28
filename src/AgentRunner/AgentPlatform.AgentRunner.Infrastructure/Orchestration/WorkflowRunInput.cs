@@ -44,4 +44,10 @@ namespace AgentPlatform.AgentRunner.Infrastructure.Orchestration;
 /// code never reads Activity.Current; it only copies this string into activity inputs.
 /// </param>
 /// <param name="TraceState">The matching W3C tracestate, if any (null when absent).</param>
-public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false, string? TraceParent = null, string? TraceState = null);
+/// <param name="FailureStopsRun">
+/// True for a run started by a build that stops a run on an unhandled step failure and records it Failed with the failed step and
+/// reason (build-run-failure-status). False (the default, and what an in-flight run from before this build carries) keeps the old
+/// walk exactly: a failed step followed by an Always edge carries on, and a run that ends on a failed node is Completed. Inherited
+/// by sub-workflow children. OPTIONAL and last so every older payload still deserializes.
+/// </param>
+public sealed record WorkflowRunInput(Guid WorkflowVersionId, string InputPayloadJson, int Depth = 0, Guid? ParentRunId = null, bool CancellationAware = false, bool RunStatusAware = false, string? TraceParent = null, string? TraceState = null, bool FailureStopsRun = false);

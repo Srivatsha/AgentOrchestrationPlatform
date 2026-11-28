@@ -60,5 +60,8 @@ export function toRunSummary(dto: RunSummaryHttpResponse): RunSummary {
     workflowDeleted: dto.workflowDeleted ?? false,
     outputWithheld: dto.outputWithheld ?? false,
     inputWithheld: dto.inputWithheld ?? false,
+    failedStepId: dto.failedStepId ?? null,
+    failedStepName: dto.failedStepName ?? null,
+    failureReason: dto.failureReason ?? null,
   };
 }

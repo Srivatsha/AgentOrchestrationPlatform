@@ -165,6 +165,34 @@ public sealed class NodeTypeDescriptorTests
         }
     }
 
+    /// <summary>ContinueOnFailure is offered on exactly the action-type steps (build-run-failure-status) and on nothing else.</summary>
+    [Fact]
+    public void ContinueOnFailure_IsOnExactlyTheActionSteps()
+    {
+        var expected = new[] { "agent.invoke", "file.read_table", "harness.turn", "notify.webhook", "tool.run", "toolkit.http", "workflow.call" };
+        var actual = NodeTypeDescriptorCatalog.All()
+            .Where(d => d.Properties.Any(p => p.Name == NodeTypeDescriptorCatalog.ContinueOnFailureKey))
+            .Select(d => d.Key)
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expected, actual);
+        Assert.All(expected, key => Assert.True(NodeTypeDescriptorCatalog.OffersContinueOnFailure(key)));
+        foreach (var excluded in new[] { "decision", "approval.human", "wait.timer", "parallel.fork", "parallel.join", "loop.foreach", "transform.set", "data.transform", "terminal" })
+        {
+            Assert.False(NodeTypeDescriptorCatalog.OffersContinueOnFailure(excluded), excluded);
+        }
+
+        var property = NodeTypeDescriptorCatalog.Find("toolkit.http")!.Properties.Single(p => p.Name == NodeTypeDescriptorCatalog.ContinueOnFailureKey);
+        Assert.False(property.Bindable);
+        Assert.Equal("config", property.Role);
+        Assert.Equal("false", property.DefaultValue);
+    }
+
+    /// <summary>The key the descriptor names is the key the orchestration reads.</summary>
+    [Fact]
+    public void ContinueOnFailureKey_MatchesTheOrchestration() =>
+        Assert.Equal(AgentPlatform.AgentRunner.Infrastructure.Orchestration.WorkflowOrchestration.ContinueOnFailureKey, NodeTypeDescriptorCatalog.ContinueOnFailureKey);
+
     /// <summary>No example holds anything secret-looking: a node's properties are never a place for a credential.</summary>
     [Fact]
     public void Examples_HoldNoSecrets()

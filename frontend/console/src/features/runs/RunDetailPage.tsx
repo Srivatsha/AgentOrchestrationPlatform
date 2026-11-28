@@ -277,6 +277,8 @@ export function RunDetailPage() {
     }
   }
   const cancellationRequested = timeline?.cancellationRequested ?? run.cancellationRequested;
+  const failedStepName = timeline?.failedStepName ?? run.failedStepName;
+  const failureReason = timeline?.failureReason ?? run.failureReason;
   const startedAt = timeline?.startedAt ?? run.startedAt?.toISOString() ?? null;
   const completedAt = timeline?.completedAt ?? run.completedAt?.toISOString() ?? null;
   const steps = timeline?.nodes ?? [];
@@ -434,7 +436,18 @@ export function RunDetailPage() {
           Cancellation requested
         </span>
       )}
-      {timeline?.isTerminal && timeline.outcome && timeline.outcome !== 'Succeeded' && (
+      {status === 'Failed' && failedStepName && (
+        <p className="rounded-md border border-danger bg-danger-tint px-3 py-2 text-sm text-ink" role="alert" data-testid="run-failed-step">
+          Failed at <span className="font-semibold">{failedStepName}</span>: {failureReason ?? 'No reason was recorded.'}
+        </p>
+      )}
+      {status === 'Completed' && timeline?.isTerminal && timeline.outcome === 'Failed' && (
+        <p className="rounded-md border border-warning bg-warning-tint px-3 py-2 text-sm text-ink" role="status" data-testid="run-business-exception">
+          <span className="mr-2 rounded-sm bg-warning-tint px-2 py-0.5 text-xs font-medium text-warning" data-testid="run-business-exception-badge">Business exception</span>
+          The run completed and its workflow ended on a failed outcome. {timeline.outcomeSummary ?? 'No reason was recorded.'}
+        </p>
+      )}
+      {timeline?.isTerminal && timeline.outcome && timeline.outcome !== 'Succeeded' && !(status === 'Completed' && timeline.outcome === 'Failed') && !(status === 'Failed' && failedStepName) && (
         <p className="rounded-md border border-danger bg-danger-tint px-3 py-2 text-sm text-ink" role="alert" data-testid="run-failure-reason">
           {timeline.outcome === 'Cancelled' ? 'This run was cancelled.' : 'This run failed.'} {timeline.outcomeSummary ?? 'No reason was recorded.'}
         </p>

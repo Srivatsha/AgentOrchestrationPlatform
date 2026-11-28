@@ -112,15 +112,23 @@ public sealed class EmitExecutor : LoggingExecutor
         Task.FromResult(NodeResult.Succeeded(c.NodeId, c.Properties["Json"], "emit"));
 }
 
-/// <summary>"test.fail": always fails with a ToolFailure.</summary>
+/// <summary>"test.fail": always fails with a ToolFailure, after sleeping SleepSeconds first when that property is set (default none).</summary>
 public sealed class FailExecutor : LoggingExecutor
 {
     /// <summary>Creates the executor over the test's shared log.</summary>
     public FailExecutor(ExecutionLog log) : base("test.fail", log) { }
 
     /// <inheritdoc />
-    protected override Task<NodeResult> RunAsync(NodeContext c) =>
-        Task.FromResult(NodeResult.Failed(c.NodeId, NodeErrorCategory.ToolFailure, $"{c.NodeId} failed on purpose"));
+    protected override async Task<NodeResult> RunAsync(NodeContext c)
+    {
+        var sleep = Int(c, "SleepSeconds", 0);
+        if (sleep > 0)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(sleep)).ConfigureAwait(false);
+        }
+
+        return NodeResult.Failed(c.NodeId, NodeErrorCategory.ToolFailure, $"{c.NodeId} failed on purpose");
+    }
 }
 
 /// <summary>"test.throw": throws, as an executor with an unhandled fault would (the activity then fails and so does the run).</summary>

@@ -59,6 +59,10 @@ export interface RunTimelineDto {
   cancellationRequested?: boolean;
   cancellationRequestedAt?: string | null;
   inputPayloadJson?: string | null;
+  /** For a Failed run: the step it stopped on and that step's own message (additive; build-run-failure-status). */
+  failedStepId?: string | null;
+  failedStepName?: string | null;
+  failureReason?: string | null;
 }
 
 /** How a node is drawn while a run is being watched. */

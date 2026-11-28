@@ -21,6 +21,7 @@ namespace AgentPlatform.WebApiGateway.Application.Dtos;
 /// <param name="Details">The run's workflow, project, trigger and input.</param>
 /// <param name="OutputWithheld">True when the run has an output that was withheld (it is null) because it could not be masked safely.</param>
 /// <param name="InputWithheld">True when the run has an input that was withheld (Details.InputPayloadJson is null) because it could not be masked safely.</param>
+/// <param name="Failure">For a run that ended Failed on a named step (build-run-failure-status): the step and the reason. Null for every other run, and on list rows.</param>
 public sealed record RunSummary(
     RunId RunId,
     RunStatus Status,
@@ -30,7 +31,14 @@ public sealed record RunSummary(
     string? OutputPayloadJson,
     RunDetails? Details = null,
     bool OutputWithheld = false,
-    bool InputWithheld = false);
+    bool InputWithheld = false,
+    RunFailure? Failure = null);
+
+/// <summary>The step a failed run stopped on, and why.</summary>
+/// <param name="StepId">The failed step's node id.</param>
+/// <param name="StepName">The failed step's display name (its id when it has none).</param>
+/// <param name="Reason">The step's own failure message (first line, capped, masked and redacted before it leaves the Gateway); null when it was withheld.</param>
+public sealed record RunFailure(string StepId, string StepName, string? Reason);
 
 /// <summary>
 /// What a run row says about itself beyond its status: which workflow it ran, where it came from,

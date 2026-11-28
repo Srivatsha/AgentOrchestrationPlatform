@@ -218,3 +218,26 @@ describe('NodePropertyEditor', () => {
     });
   });
 });
+
+describe('NodePropertyEditor: Continue if this step fails', () => {
+  it('renders an unchecked checkbox by default and stores the string "true" or "false"', () => {
+    const onChange = vi.fn();
+    const node: GraphNode = { nodeId: 'n1', nodeType: 'toolkit.http', properties: {} };
+    render(<NodePropertyEditor node={node} definition={buildToolkitHttpNodeType(['HttpApi'])} isStart={false} onPropertyChange={onChange} onDisplayNameChange={noop} onSetAsStart={noop} onDelete={noop} />);
+    const box = screen.getByRole('checkbox', { name: 'Continue if this step fails' });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(/the run carries on/i)).toBeInTheDocument();
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenCalledWith('ContinueOnFailure', 'true');
+  });
+
+  it('shows the box checked when the stored value is "true" and clears it to "false"', () => {
+    const onChange = vi.fn();
+    const node: GraphNode = { nodeId: 'n1', nodeType: 'toolkit.http', properties: { ContinueOnFailure: 'true' } };
+    render(<NodePropertyEditor node={node} definition={buildToolkitHttpNodeType(['HttpApi'])} isStart={false} onPropertyChange={onChange} onDisplayNameChange={noop} onSetAsStart={noop} onDelete={noop} />);
+    const box = screen.getByRole('checkbox', { name: 'Continue if this step fails' });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenCalledWith('ContinueOnFailure', 'false');
+  });
+});

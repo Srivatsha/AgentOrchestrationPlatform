@@ -25,6 +25,9 @@ public sealed record StartRunHttpResponse(string RunId);
 /// <param name="OutputPayloadJson">The run's output payload, populated only once completed, with secret asset values masked and web address query strings removed. Always null on a list row.</param>
 /// <param name="OutputWithheld">True when the run has an output that was withheld (OutputPayloadJson is null) because it could not be masked safely.</param>
 /// <param name="InputWithheld">True when the run has an input that was withheld (InputPayloadJson is null) because it could not be masked safely.</param>
+/// <param name="FailedStepId">For a Failed run that stopped on a step: that step's node id. Null otherwise (build-run-failure-status; additive).</param>
+/// <param name="FailedStepName">That step's display name.</param>
+/// <param name="FailureReason">That step's own failure message, masked and redacted; null when absent or withheld.</param>
 public sealed record RunSummaryHttpResponse(
     string RunId,
     string Status,
@@ -44,7 +47,10 @@ public sealed record RunSummaryHttpResponse(
     string? InputPayloadJson = null,
     bool WorkflowDeleted = false,
     bool OutputWithheld = false,
-    bool InputWithheld = false);
+    bool InputWithheld = false,
+    string? FailedStepId = null,
+    string? FailedStepName = null,
+    string? FailureReason = null);
 
 public sealed record CancelRunHttpRequest(string? Reason);
 
@@ -122,4 +128,7 @@ public sealed record RunTimelineHttpResponse(
     Guid? RerunOfRunId = null,
     bool CancellationRequested = false,
     DateTime? CancellationRequestedAt = null,
-    string? InputPayloadJson = null);
+    string? InputPayloadJson = null,
+    string? FailedStepId = null,
+    string? FailedStepName = null,
+    string? FailureReason = null);

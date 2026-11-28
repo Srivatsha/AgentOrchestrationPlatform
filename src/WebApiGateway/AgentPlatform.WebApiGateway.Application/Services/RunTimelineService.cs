@@ -83,7 +83,8 @@ public sealed class RunTimelineService : IRunTimelineService
             approval,
             terminal ? null : parsed.WaitingUntilUtc,
             HistoryAvailable: trace.HistoryJson is not null,
-            Details: run.Details);
+            Details: run.Details,
+            Failure: run.Failure);
     }
 
     /// <summary>Returns the steps with their free-text fields (summary, error message) redacted.</summary>
@@ -116,6 +117,12 @@ public sealed class RunTimelineService : IRunTimelineService
             case RunStatus.Cancelled:
                 return DeriveCancelledOutcome(run.OutputPayloadJson);
             case RunStatus.Failed:
+                // A run the Runner stopped on a failed step (build-run-failure-status) names the step and the reason in its output.
+                if (run.Failure is { } failedStep)
+                {
+                    return ("Failed", Truncate(failedStep.Reason), failedStep.StepId);
+                }
+
                 return ("Failed", Truncate(FirstLine(trace.FailureOutput)) ?? "The run failed in the execution engine; no detail was recorded.", null);
             case RunStatus.Completed:
                 if (!string.IsNullOrWhiteSpace(run.OutputPayloadJson))
