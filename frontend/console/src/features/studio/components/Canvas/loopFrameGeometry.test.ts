@@ -39,7 +39,7 @@ describe.each(['horizontal', 'vertical'] as const)('For Each frame geometry, %s 
   const frame: FlowFrameData = { id: 'loop', variant: 'loop', ownerNodeId: 'loop', memberNodeIds: membership.memberIds, collapsed: false, header: { title: 'For each row', subtitle: 'rows' }, progress: { value: 3, max: 8, text: 'Row 4 of 8, 3 done, 0 failed' } };
   const rect = computeFrameBounds([frame], positions, direction).get('loop')!;
   const header: Rect = { x: rect.x, y: rect.y, width: rect.width, height: FRAME_HEADER_HEIGHT };
-  const end = (id: string) => ({ position: positions.get(id)!, shape: 'rectangle' as const });
+  const end = (id: string) => ({ position: positions.get(id)!, shape: 'rect' as const });
 
   it('routes the line into the body below the header band', () => {
     const lane = entryLaneFor(direction, rect);
