@@ -203,13 +203,15 @@ FROM intake.Messages WHERE TenantId = @T AND IntakeId = @C AND (@S IS NULL OR St
     {
         await using var connection = await Sql.OpenAsync(_connectionString, cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Protocol, ServerName, Port, SecurityMode, MailboxAddress FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;";
+        command.CommandText = "SELECT Protocol, ServerName, Port, SecurityMode, MailboxAddress, SendEnabled, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;";
         command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
         command.Add("@C", SqlDbType.UniqueIdentifier, connectionId);
         command.Add("@R", SqlDbType.UniqueIdentifier, revisionId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-            ? new MailboxDetails(reader.GetString(0), reader.NullableString(1), reader.GetInt32(2), reader.NullableString(3), reader.NullableString(4))
+            ? new MailboxDetails(
+                reader.GetString(0), reader.NullableString(1), reader.GetInt32(2), reader.NullableString(3), reader.NullableString(4),
+                reader.GetBoolean(5) ? new MailboxSendDetails(reader.NullableString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7), reader.NullableString(8), reader.NullableString(9)) : null)
             : null;
     }
 
@@ -233,8 +235,8 @@ DECLARE @R UNIQUEIDENTIFIER = (SELECT TOP (1) r.RevisionId FROM connectors.Conne
 IF @R IS NULL BEGIN COMMIT TRANSACTION; SELECT 0; RETURN; END
 UPDATE connectors.ConnectionRevisions SET AuthoredBy = @U, AuthoredAt = SYSUTCDATETIME() WHERE RevisionId = @R AND Status = N'Draft';
 DELETE FROM connectors.MailboxConnectionDetails WHERE TenantId = @T AND ConnectionId = @C AND RevisionId = @R;
-INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress)
-VALUES (@T, @C, @R, @Protocol, @Server, @Port, @Security, @Mailbox);
+INSERT INTO connectors.MailboxConnectionDetails (TenantId, ConnectionId, RevisionId, Protocol, ServerName, Port, SecurityMode, MailboxAddress, SendEnabled, SmtpServer, SmtpPort, SmtpSecurity, SendAsAddress)
+VALUES (@T, @C, @R, @Protocol, @Server, @Port, @Security, @Mailbox, @SendEnabled, @SmtpServer, @SmtpPort, @SmtpSecurity, @SendAs);
 COMMIT TRANSACTION;
 SELECT 1;";
         command.Add("@T", SqlDbType.UniqueIdentifier, tenantId);
@@ -244,6 +246,11 @@ SELECT 1;";
         command.Add("@Port", SqlDbType.Int, details.Port);
         command.Add("@Security", SqlDbType.NVarChar, details.Security, 20);
         command.Add("@Mailbox", SqlDbType.NVarChar, details.MailboxAddress, 320);
+        command.Add("@SendEnabled", SqlDbType.Bit, details.Send is not null);
+        command.Add("@SmtpServer", SqlDbType.NVarChar, details.Send?.SmtpServer, 253);
+        command.Add("@SmtpPort", SqlDbType.Int, details.Send?.SmtpPort);
+        command.Add("@SmtpSecurity", SqlDbType.NVarChar, details.Send?.SmtpSecurity, 20);
+        command.Add("@SendAs", SqlDbType.NVarChar, details.Send?.SendAs, 320);
         command.Add("@U", SqlDbType.UniqueIdentifier, userId);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
     }

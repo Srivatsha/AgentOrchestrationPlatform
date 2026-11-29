@@ -113,7 +113,15 @@ public sealed record IntakeMessageView(
 /// <param name="Port">The port (993 default; 443 for Graph).</param>
 /// <param name="Security">implicitTls or startTls (IMAP).</param>
 /// <param name="MailboxAddress">The Graph mailbox.</param>
-public sealed record MailboxDetails(string? Protocol, string? Server, int? Port, string? Security, string? MailboxAddress);
+/// <param name="Send">build-send-email-step: "This connection can send email" (SMTP server, port, security and the Send as address), or null when the connection does not send. IMAP only.</param>
+public sealed record MailboxDetails(string? Protocol, string? Server, int? Port, string? Security, string? MailboxAddress, MailboxSendDetails? Send = null);
+
+/// <summary>The send half of a mailbox connection's details (SMTP; no secret: the login is vault material issued per project link).</summary>
+/// <param name="SmtpServer">The SMTP server name.</param>
+/// <param name="SmtpPort">The SMTP port (587 STARTTLS, 465 TLS; 25 with no security only in Development).</param>
+/// <param name="SmtpSecurity">startTls, implicitTls or none.</param>
+/// <param name="SendAs">The From address of every message sent through the connection.</param>
+public sealed record MailboxSendDetails(string? SmtpServer, int? SmtpPort, string? SmtpSecurity, string? SendAs);
 
 /// <summary>A mailbox Test or Discover job as the API returns it.</summary>
 /// <param name="JobId">The job.</param>
@@ -558,7 +566,29 @@ public sealed class IntakeService
             throw new IntakeValidationException(problems);
         }
 
-        return new MailboxDetails(value.Protocol, value.Server, value.Port, value.Security, value.MailboxAddress);
+        MailboxSendDetails? send = null;
+        if (details?.Send is { } requested)
+        {
+            // build-send-email-step: SMTP send details ride with an IMAP revision only (Microsoft 365 sending is a follow-up) and use the one SMTP rule set.
+            var sendProblems = new List<IntakeRuleProblem>();
+            if (value.Protocol != MailboxProtocols.Imap)
+            {
+                sendProblems.Add(new IntakeRuleProblem("SEND_NOT_AVAILABLE", "send"));
+            }
+            else
+            {
+                var (smtp, smtpProblems) = SmtpDetailsRules.Check(requested.SmtpServer, requested.SmtpPort, requested.SmtpSecurity, requested.SendAs);
+                sendProblems.AddRange(smtpProblems);
+                send = smtp is null ? null : new MailboxSendDetails(smtp.Server, smtp.Port, smtp.Security, smtp.SendAs);
+            }
+
+            if (sendProblems.Count > 0)
+            {
+                throw new IntakeValidationException(sendProblems);
+            }
+        }
+
+        return new MailboxDetails(value.Protocol, value.Server, value.Port, value.Security, value.MailboxAddress, send);
     }
 
     /// <summary>Validates a write request into a row.</summary>

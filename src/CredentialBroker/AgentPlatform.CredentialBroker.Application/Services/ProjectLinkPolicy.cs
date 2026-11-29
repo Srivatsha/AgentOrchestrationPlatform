@@ -79,7 +79,14 @@ public sealed class ProjectLinkPolicy
             return Deny(CredentialDenyReason.LinkLoginInvalid, "The link's login cannot be used for the connection.", ids);
         }
 
-        if (string.Equals(link.DataScope, "Selected", StringComparison.Ordinal)
+        // build-send-email-step: sending is its own permission of the link, whatever its data scope: the email.send operation needs AllowSend and is never covered by a listed (Selected) operation.
+        var isSend = string.Equals(operationKey, MailboxOperationKeys.Send, StringComparison.Ordinal);
+        if (isSend && !link.AllowSend)
+        {
+            return Deny(CredentialDenyReason.SendNotAllowed, "The link does not allow sending email.", ids);
+        }
+
+        if (!isSend && string.Equals(link.DataScope, "Selected", StringComparison.Ordinal)
             && (string.IsNullOrEmpty(operationKey) || !link.OperationKeys.Contains(operationKey, StringComparer.Ordinal)))
         {
             return Deny(CredentialDenyReason.OperationNotAllowed, "The link does not allow the requested operation.", ids);

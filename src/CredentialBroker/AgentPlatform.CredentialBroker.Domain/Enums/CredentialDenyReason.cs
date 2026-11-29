@@ -94,4 +94,10 @@ public enum CredentialDenyReason
 
     /// <summary>build-project-connections-b L2: the tenant reached its per-hour cap of LinkLoginCheck leases (own cap, separate from the probe cap, the run quota, the intake cap and the query test cap).</summary>
     LinkLoginCheckCapExceeded,
+
+    /// <summary>build-send-email-step: the project's approved link to the mailbox connection does not carry the separate "Send email" permission (the lease asked for the email.send operation).</summary>
+    SendNotAllowed,
+
+    /// <summary>build-send-email-step: the mailbox connection's Active revision is not approved for sending (no "can send email" details a second person approved).</summary>
+    ConnectionNotSendable,
 }
