@@ -80,6 +80,16 @@ The **Projects (N)** tab (shown to people who can manage or approve connections,
 
 If a new version of a connection changes its login, the approver is told how many project links use the current login and **will stop until re-linked**.
 
+## Mailbox connections: sending email
+
+A mailbox connection can also **send** email, not only read it. On the connection's **Settings** tab, tick **This connection can send email** and give:
+
+- **Send as**: the From address of every message sent through the connection.
+- **SMTP server**: a host name or address only.
+- **Port and security**: **587, STARTTLS**; **465, TLS**; or **25, no security**, which is accepted only in a Development environment.
+
+Sending works with an IMAP mailbox. There is no daily limit and no Microsoft 365 option. Turning sending on is a new revision, approved by a second person. The approver sees **Can send email as X through host:port**, that the sign-in comes from each linked project's own login, never from the workflow, and the warning that approving lets any workflow in a linked project send from this address. A project can send only when its link has **Send email** ticked (see [Project connections](/help/project-connections#sending-email)). See [Send an email from a workflow](/help/send-an-email).
+
 ## Test connection
 
 **Test connection** (the **Test** tab) checks that the platform can reach the service, or sends one read-only GET to a path you give. It sends a short test job and the page waits for the result. The test does not change anything. One result is shown in plain words:
