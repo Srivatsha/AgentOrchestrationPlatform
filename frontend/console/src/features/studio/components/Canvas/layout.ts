@@ -23,10 +23,10 @@ const VERTICAL_LEFT_MARGIN = 140;
 const TOP_MARGIN = 40;
 /** Gap kept between a frame and a step moved out of its area. */
 const FRAME_CLEARANCE = 24;
-/** Smallest gap, down the page, from a For Each to its first body step: the frame's padding and header band (88) plus room for the "each row" word (vertical layout). */
-const LOOP_GAP_VERTICAL = 120;
-/** Smallest gap, across the page, from a For Each to its first body step: the frame's padding plus room for the "each row" word (horizontal layout). */
-const LOOP_GAP_HORIZONTAL = 120;
+/** Smallest gap, down the page, from a For Each to its first body step: the frame's padding and header band (88) plus 62 for the "Each row" pill and the turn of the line into the frame (vertical layout). */
+const LOOP_GAP_VERTICAL = 150;
+/** Smallest gap, across the page, from a For Each to its first body step: the frame's padding plus room for the "Each row" pill on the level line (horizontal layout). */
+const LOOP_GAP_HORIZONTAL = 140;
 /** Room kept above the topmost frame in horizontal layout, for the exit line and its word. */
 const LOOP_TOP_ROOM = 64;
 /** Room kept left of the leftmost body step in vertical layout, for the loop-back line (36) and its word. */

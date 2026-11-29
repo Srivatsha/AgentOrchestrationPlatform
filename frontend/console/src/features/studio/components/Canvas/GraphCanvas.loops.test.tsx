@@ -62,9 +62,9 @@ describe('GraphCanvas For Each frame', () => {
 
   it('labels the three loop lines with the row words', () => {
     renderCanvas(graph);
-    expect(screen.getByTestId('edge-label-e-loop-a').textContent).toBe('each row');
-    expect(screen.getByTestId('edge-label-e-b-loop').textContent).toBe('next row');
-    expect(screen.getByTestId('edge-label-e-loop-end').textContent).toBe('after all rows');
+    expect(screen.getByTestId('edge-label-e-loop-a').textContent).toBe('Each row');
+    expect(screen.getByTestId('edge-label-e-b-loop').textContent).toBe('Next row');
+    expect(screen.getByTestId('edge-label-e-loop-end').textContent).toBe('After all rows');
   });
 
   it('draws an empty frame with the drop hint in Studio but not in a run', () => {

@@ -20,6 +20,10 @@
 // layout, left of it in vertical) and the "after all rows" word sits mid-line, so neither lands on the frame; GraphCanvas routes the
 // exit line around the frame (bypass lane).
 //
+// Updated 2026-11-29 (loop line and label fix): the words are "Each row" / "Next row" / "After all rows" ("item" for non-table loops), each on
+// a pill centred on a straight run (nothing clips or strikes through it). The line into the body and the loop-back are frame gold; the exit line
+// keeps the normal edge colour so the two lines leaving the For Each never look alike.
+//
 // Run view keeps today's meaning: a taken edge is accent and thick, an untaken one muted, thin and dashed
 // (thickness and dash come from the package's run state, so the meaning never relies on colour alone).
 
@@ -162,7 +166,8 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
   const toneColor = tone ? TONE_COLOR[tone] : undefined;
   const forEachWord = facts.loopRole && facts.loopWords ? (facts.loopRole === 'body-entry' ? facts.loopWords.each : facts.loopRole === 'loop-back' ? facts.loopWords.next : facts.loopWords.after) : undefined;
   const label = forEachWord ? (word && facts.loopRole === 'loop-back' ? `${word} · ${forEachWord}` : forEachWord) : isLoopClose ? (word ? `${word} · retry loop` : 'retry loop') : word;
-  const forEachColor = forEachWord ? FOR_EACH_LINE_COLOR : undefined;
+  // The line into the body and the loop-back are the frame's gold; the exit line keeps the normal edge colour, so the two lines that leave the For Each never look alike.
+  const forEachColor = forEachWord && facts.loopRole !== 'exit' ? FOR_EACH_LINE_COLOR : undefined;
 
   const color =
     runState === 'taken'
@@ -184,10 +189,11 @@ export function studioEdgeStyle(facts: StudioEdgeFacts, runState: FlowEdgeData['
     color,
     labelColor,
     label,
-    // The loop-back and exit lines run beside the frame, so their word sits mid-line on the side away from it (below a horizontal run, left of a vertical one).
-    // "each row" also sits mid-line in horizontal flow (the line is short and level, and a word centred near the source would sit under the For Each box).
-    labelPosition: isLoopClose || facts.loopRole === 'loop-back' || facts.loopRole === 'exit' || (facts.loopRole === 'body-entry' && direction === 'horizontal') ? 'middle' : 'source',
-    labelSide: facts.loopRole === 'loop-back' ? (direction === 'horizontal' ? 'after' : 'before') : undefined,
+    // A For Each line's word sits on a pill centred on a straight run chosen by the geometry (loopFrameGeometry.ts), so the line never strikes through it
+    // and no node or frame edge covers it. Under a collapsed For Each the one visible line is the exit; it keeps its pill mid-line (the line runs on to the
+    // next step past the hidden body), and the "n steps inside" caption sits to the left of it.
+    labelPosition: isLoopClose || facts.loopRole ? 'middle' : 'source',
+    labelPill: forEachWord ? true : undefined,
     dashed: tone === 'error' || facts.loopRole === 'loop-back',
     sourcePort: isLoopClose ? undefined : sourcePortFor(edge.conditionType, sourceTypeId, direction, facts.crossOffset, facts.yesInLine),
     targetPort: intoJoin ? (direction === 'horizontal' ? 'left' : 'top') : undefined,

@@ -10,7 +10,7 @@
 // This file only reports presses (select, reconnect start); FlowCanvas owns the gesture and the host owns saving.
 
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { routeEdge, type RouteEnd } from './routing';
+import { edgeLabelBox, routeEdge, type RouteEnd, type RouteOptions } from './routing';
 import type { LayoutDirection, Point, PortSide } from './types';
 
 /** What the canvas needs to know about an edge to draw it. */
@@ -22,6 +22,10 @@ export interface FlowEdgeData {
   readonly loop?: boolean;
   /** Route this line around an area between its ends, along this lane (see `RouteOptions.bypass`); a For Each's exit line uses it to pass the frame. */
   readonly bypass?: { readonly lane: number };
+  /** A loop-closing line's distance from the nodes (see `RouteOptions.loopClearance`). */
+  readonly loopClearance?: number;
+  /** Explicit route through corner points (see `RouteOptions.via`); a For Each's line into its body uses it to enter the frame below the header band. */
+  readonly via?: RouteOptions['via'];
   /** Run view only: whether the watched run travelled this edge. Absent when no run is shown. */
   readonly runState?: 'taken' | 'untaken';
 }
@@ -37,6 +41,11 @@ export interface FlowEdgeStyle {
    * Default: above a horizontal run, to the right of a vertical one. A host uses it to keep a label off a frame the line runs beside.
    */
   readonly labelSide?: 'before' | 'after';
+  /**
+   * Draw the label on a pill (a rounded box filled with the surface colour and outlined in the line's colour) instead of bare text.
+   * The pill sits centred on its run, so the line never strikes through the text; with `labelSide` set it sits beside the run instead.
+   */
+  readonly labelPill?: boolean;
   /** Any CSS colour or `var(...)` for the line and arrowhead. */
   readonly color?: string;
   /** Colour of the label; defaults to the line colour. */
@@ -85,7 +94,8 @@ export interface FlowEdgeProps {
  * 5. A selected edge with `onReconnectStart` shows a handle on each end.
  */
 export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelect, onReconnectStart, isBeingReconnected = false, className = '', hops }: FlowEdgeProps) {
-  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops, bypass: edge.bypass });
+  const route = routeEdge({ from, to, direction, loop: edge.loop, fromSide: style.sourcePort, toSide: style.targetPort, trunk: style.trunk, hops, bypass: edge.bypass, loopClearance: edge.loopClearance, via: edge.via });
+  const pill = style.label && style.labelPill ? edgeLabelBox(route, style.label, { atSource: style.labelPosition === 'source', side: style.labelSide }) : undefined;
   const defaultColor = isSelected ? 'var(--flow-accent, #2563eb)' : 'var(--flow-edge-color, #64748b)';
   const color = style.color ?? (edge.runState === 'untaken' ? 'var(--flow-edge-muted, #94a3b8)' : defaultColor);
   const width = style.width ?? (edge.runState === 'taken' ? 3 : edge.runState === 'untaken' ? 1.25 : isSelected ? 3 : 1.5);
@@ -121,11 +131,15 @@ export function FlowEdge({ edge, from, to, direction, style, isSelected, onSelec
       <path d={route.path} fill="none" stroke="transparent" strokeWidth={12} />
       <path d={route.path} fill="none" stroke={color} strokeWidth={width} strokeDasharray={dash} strokeLinejoin="round" data-testid={`edge-path-${edge.id}`} />
       <polygon points={route.arrow.points} fill={color} stroke={color} strokeWidth={1} strokeLinejoin="round" data-testid={`edge-arrow-${edge.id}`} />
+      {pill && (
+        <rect x={pill.x} y={pill.y} width={pill.width} height={pill.height} rx={pill.height / 2} fill="var(--flow-label-bg, var(--color-surface, #ffffff))" stroke={color} strokeWidth={1} data-testid={`edge-label-pill-${edge.id}`} />
+      )}
       {style.label && (
         <text
-          x={labelX}
-          y={labelY}
-          textAnchor={labelAnchor}
+          x={pill ? pill.x + pill.width / 2 : labelX}
+          y={pill ? pill.y + pill.height / 2 : labelY}
+          textAnchor={pill ? 'middle' : labelAnchor}
+          dominantBaseline={pill ? 'central' : undefined}
           fill={labelColor}
           style={{ fontSize: 'var(--flow-label-size, 12px)', fontFamily: 'var(--flow-font, inherit)' }}
           data-testid={`edge-label-${edge.id}`}

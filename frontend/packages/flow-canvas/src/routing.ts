@@ -16,7 +16,7 @@
 // Pure geometry: no React, no DOM, no application names.
 
 import { portPoint } from './shapes';
-import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition, type Point, type PortSide, type ShapeKind } from './types';
+import { NODE_HEIGHT, NODE_WIDTH, type LayoutDirection, type NodePosition, type Point, type PortSide, type Rect, type ShapeKind } from './types';
 
 /** Radius of the rounded corners, in canvas units. */
 export const CORNER_RADIUS = 10;
@@ -70,6 +70,14 @@ export interface RouteOptions {
    * right of the source, down the lane and back into the right of the target). The lane never sits closer to the nodes than a short stub.
    */
   readonly bypass?: { readonly lane: number };
+  /** How far a loop-closing line runs from the nodes; defaults to {@link LOOP_CLEARANCE}. A host raises it so the line's label pill fits between the line and a frame. */
+  readonly loopClearance?: number;
+  /**
+   * Route the line through explicit corner points instead of choosing a shape: out of the source's `fromSide`, through `points`, into the
+   * target's `toSide`. A host uses it for a For Each's line into its body, which must enter the frame below the header band.
+   * `labelSegment` is the index (after simplification, 0 = the first run) of the run that carries the label.
+   */
+  readonly via?: { readonly points: readonly Point[]; readonly fromSide: PortSide; readonly toSide: PortSide; readonly labelSegment?: number };
 }
 
 /** The arrowhead: drawn as a small filled triangle, so it can be tested and coloured without SVG markers. */
@@ -231,7 +239,7 @@ function orthogonalPoints(p1: Point, side1: PortSide, p2: Point, side2: PortSide
  * 3. Vertical layout: the same with the axes swapped, out the LEFT sides and along to the left of both (owner, 2026-11-25:
  *    branches fan out to the right, so the left lane is free and the loop no longer crosses a Yes line).
  */
-function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): { points: Point[]; fromSide: PortSide; toSide: PortSide } {
+function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection, clearance: number = LOOP_CLEARANCE): { points: Point[]; fromSide: PortSide; toSide: PortSide } {
   const fromCentre = { x: from.position.x + NODE_WIDTH / 2, y: from.position.y + NODE_HEIGHT / 2 };
   const toCentre = { x: to.position.x + NODE_WIDTH / 2, y: to.position.y + NODE_HEIGHT / 2 };
 
@@ -244,7 +252,7 @@ function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): {
     }
     const p1 = portPoint(from.position, from.shape, 'bottom');
     const p2 = portPoint(to.position, to.shape, 'bottom');
-    const ly = Math.max(p1.y, p2.y) + LOOP_CLEARANCE;
+    const ly = Math.max(p1.y, p2.y) + clearance;
     return { points: [p1, { x: p1.x, y: ly }, { x: p2.x, y: ly }, p2], fromSide: 'bottom', toSide: 'bottom' };
   }
 
@@ -256,7 +264,7 @@ function loopPoints(from: RouteEnd, to: RouteEnd, direction: LayoutDirection): {
   }
   const p1 = portPoint(from.position, from.shape, 'left');
   const p2 = portPoint(to.position, to.shape, 'left');
-  const lx = Math.min(p1.x, p2.x) - LOOP_CLEARANCE;
+  const lx = Math.min(p1.x, p2.x) - clearance;
   return { points: [p1, { x: lx, y: p1.y }, { x: lx, y: p2.y }, p2], fromSide: 'left', toSide: 'left' };
 }
 
@@ -388,6 +396,33 @@ export function arrowheadFor(points: readonly Point[]): Arrowhead {
   };
 }
 
+/** Height of a label pill, in canvas units. */
+export const LABEL_PILL_HEIGHT = 18;
+/** Estimated width of one label character at the label font size (12px), in canvas units. */
+export const LABEL_CHAR_WIDTH = 6.6;
+/** Padding either side of the text inside a label pill, in canvas units. */
+export const LABEL_PILL_PADDING = 8;
+/** Gap between a line and a pill that sits beside it, in canvas units. */
+export const LABEL_BESIDE_GAP = 8;
+
+/**
+ * The box of an edge's label pill, so the drawing and a test agree on where the label is.
+ * @param route The routed line.
+ * @param text The label text.
+ * @param options `atSource` puts the label near the source instead of mid-run; `side` puts the pill beside the run ('before' = above a horizontal run or left of a vertical one, 'after' = below or right) instead of centred on it.
+ * @returns The pill rectangle.
+ * @remarks Steps: take the run's label point; size the pill from the text length; centre it on the point, or move it to the chosen side of the run by a small gap.
+ */
+export function edgeLabelBox(route: EdgeRoute, text: string, options: { readonly atSource?: boolean; readonly side?: 'before' | 'after' } = {}): Rect {
+  const point = options.atSource ? route.sourceLabelPoint : route.labelPoint;
+  const horizontal = options.atSource ? route.sourceLabelHorizontal : route.labelHorizontal;
+  const width = text.length * LABEL_CHAR_WIDTH + 2 * LABEL_PILL_PADDING;
+  const height = LABEL_PILL_HEIGHT;
+  if (!options.side) return { x: point.x - width / 2, y: point.y - height / 2, width, height };
+  if (horizontal) return { x: point.x - width / 2, y: options.side === 'before' ? point.y - LABEL_BESIDE_GAP - height : point.y + LABEL_BESIDE_GAP, width, height };
+  return { x: options.side === 'before' ? point.x - LABEL_BESIDE_GAP - width : point.x + LABEL_BESIDE_GAP, y: point.y - height / 2, width, height };
+}
+
 /**
  * Routes one edge between two nodes with right angles and rounded corners. This is the package's only
  * line-routing entry point.
@@ -403,13 +438,17 @@ export function routeEdge(options: RouteOptions): EdgeRoute {
   let fromSide: PortSide;
   let toSide: PortSide;
   let raw: Point[];
-  if (options.bypass && !loop) {
+  if (options.via && !loop) {
+    fromSide = options.via.fromSide;
+    toSide = options.via.toSide;
+    raw = [portPoint(from.position, from.shape, fromSide), ...options.via.points, portPoint(to.position, to.shape, toSide)];
+  } else if (options.bypass && !loop) {
     const around = bypassPoints(from, to, direction, options.bypass.lane);
     raw = around.points;
     fromSide = around.fromSide;
     toSide = around.toSide;
   } else if (loop) {
-    const looped = loopPoints(from, to, direction);
+    const looped = loopPoints(from, to, direction, options.loopClearance);
     raw = looped.points;
     fromSide = looped.fromSide;
     toSide = looped.toSide;
@@ -441,6 +480,9 @@ export function routeEdge(options: RouteOptions): EdgeRoute {
       longest = i;
     }
   }
+  // A host may name the run that carries the label (a For Each's entry line puts it on the short drop out of the For Each).
+  const named = options.via?.labelSegment;
+  if (named !== undefined && named >= 0 && named < points.length - 1) longest = named;
   const a = points[longest];
   const b = points[Math.min(longest + 1, points.length - 1)];
   const first = points[0];
