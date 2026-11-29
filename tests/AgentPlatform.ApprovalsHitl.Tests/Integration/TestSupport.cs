@@ -6,13 +6,18 @@
 // for real via DbUp, and this chunk's own dispatch brief requires proving the tenant-filter-
 // through-parent pattern and the concurrency race against the real schema, not a substitute.
 //
-// Every tenant/workflow/version/run/user id this suite seeds uses a freshly generated Guid per
-// test run (never a fixed constant, except the pre-existing Dev Tenant/User for authorship),
-// matching build-credential-broker's own CredentialBrokerIntegrationFixture precedent - seeded
-// rows are intentionally never cleaned up, accumulating as small, harmless, clearly-named rows in
-// the shared dev database exactly like every other Tier 2 chunk's own real-schema test fixtures.
+// Tenants and users are the FIXED test tenants and users of tests/Shared/FixedTestData (queue step 16,
+// owner 2026-11-29): this suite inserts no tenant and no user. Approvals notify every Approver of a tenant and
+// the tests count recipients, resolvers and escalations, so every fixture or test class that seeds tenant data holds
+// the Test Settings lock (and Test Isolation as "the other tenant" when it needs a second one) through
+// HoldTenantsAsync, which strips the tenants' persona grants so the test grants exactly the personas it needs to the
+// fixed users it is handed (SeedUserAsync). The hold purges the workflows, runs and approval tasks on release and the
+// lock's reset restores projects, memberships and persona grants, so nothing is left behind. Workflow, version and run
+// ids stay freshly generated per run; names carry a per-run GUID.
 
 namespace AgentPlatform.ApprovalsHitl.Tests.Integration;
+
+using System.Runtime.CompilerServices;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -66,61 +71,38 @@ public static class TestSupport
         return new ApprovalsHitlDbContext(options, new NeverResolvedTenantContextAccessor());
     }
 
-    /// <summary>Inserts a real, freshly-identified <c>tenancy.Tenants</c> row.</summary>
-    /// <param name="connection">An open connection to the real shared database.</param>
-    /// <param name="name">A unique, human-readable tenant name (must satisfy the table's UNIQUE constraint).</param>
-    /// <returns>The newly generated TenantId.</returns>
-    public static async Task<Guid> SeedTenantAsync(SqlConnection connection, string name)
-    {
-        var tenantId = Guid.NewGuid();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO tenancy.Tenants (TenantId, Name, DataResidencyRegion, CreatedAt) VALUES (@TenantId, @Name, 'us-dev', SYSUTCDATETIME());";
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        command.Parameters.AddWithValue("@Name", name);
-        await command.ExecuteNonQueryAsync();
-        return tenantId;
-    }
+    /// <summary>Takes the exclusive hold on the Test Settings tenant (and Test Isolation when <paramref name="withOther"/> is true) for a fixture or test class.</summary>
+    /// <param name="withOther">True when the test needs a second tenant (Test Isolation).</param>
+    /// <returns>The hold; dispose it in DisposeAsync of the fixture or class.</returns>
+    /// <remarks>Steps: 1. Take the locks (Settings first). 2. Strip the persona grants and purge leftovers. 3. On dispose, purge the tenants' workflow, run and approval rows and release.</remarks>
+    public static async Task<IAsyncDisposable> HoldTenantsAsync(bool withOther = false) => await TestTenantHold.AcquireAsync(withOther);
 
-    /// <summary>Inserts a real, freshly-identified <c>tenancy.Users</c> row, plus its <c>tenancy.TenantUsers</c> membership row for <paramref name="tenantId"/>.</summary>
-    /// <param name="connection">An open connection to the real shared database.</param>
-    /// <param name="tenantId">The tenant this user is a member of.</param>
-    /// <param name="displayName">A human-readable display name.</param>
-    /// <returns>The newly generated UserId.</returns>
-    public static async Task<Guid> SeedUserAsync(SqlConnection connection, Guid tenantId, string displayName)
-    {
-        var userId = Guid.NewGuid();
-        var suffix = userId.ToString("N")[..8];
+    /// <summary>Returns the held Test Settings tenant (nothing is inserted).</summary>
+    /// <param name="connection">Unused; kept so call sites keep their shape.</param>
+    /// <param name="name">Unused; the fixed tenant has its own name.</param>
+    /// <returns>The Test Settings tenant id.</returns>
+    public static Task<Guid> SeedTenantAsync(SqlConnection connection, string name) => Task.FromResult(FixedTestData.TestSettings);
 
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            INSERT INTO tenancy.Users (UserId, Email, IdentityProviderSubject, DisplayName, CreatedAt)
-            VALUES (@UserId, @Email, @Subject, @DisplayName, SYSUTCDATETIME());
-            INSERT INTO tenancy.TenantUsers (TenantId, UserId, JoinedAt) VALUES (@TenantId, @UserId, SYSUTCDATETIME());";
-        command.Parameters.AddWithValue("@UserId", userId);
-        command.Parameters.AddWithValue("@Email", $"approvalshitl-it-{suffix}@example.com");
-        command.Parameters.AddWithValue("@Subject", $"approvalshitl-it-subject-{suffix}");
-        command.Parameters.AddWithValue("@DisplayName", displayName);
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        await command.ExecuteNonQueryAsync();
-        return userId;
-    }
+    /// <summary>Returns the held Test Isolation tenant, the "other tenant" (nothing is inserted).</summary>
+    /// <param name="connection">Unused; kept so call sites keep their shape.</param>
+    /// <returns>The Test Isolation tenant id.</returns>
+    public static Task<Guid> SeedOtherTenantAsync(SqlConnection connection) => Task.FromResult(FixedTestData.TestIsolation);
 
-    /// <summary>Grants <paramref name="userId"/> the named role (e.g. "Approver"/"Admin", from the real seeded <c>tenancy.Roles</c>) within <paramref name="tenantId"/>.</summary>
+    /// <summary>Returns the next unused fixed user of a held tenant, a plain member with no persona (nothing is inserted).</summary>
+    /// <param name="connection">Unused; kept so call sites keep their shape.</param>
+    /// <param name="tenantId">The held tenant.</param>
+    /// <param name="displayName">Unused; the fixed user has its own name.</param>
+    /// <returns>The fixed user id.</returns>
+    public static Task<Guid> SeedUserAsync(SqlConnection connection, Guid tenantId, string displayName) =>
+        Task.FromResult(TestTenantHold.For(tenantId).NextUser(tenantId));
+
+    /// <summary>Grants <paramref name="userId"/> the named persona (e.g. "Approver"/"Admin", from the real seeded <c>tenancy.Roles</c>) within a held tenant; the lock's reset removes it at release.</summary>
     /// <param name="connection">An open connection to the real shared database.</param>
-    /// <param name="tenantId">The tenant the grant applies within.</param>
-    /// <param name="userId">The user receiving the role - must already be a member of <paramref name="tenantId"/> via <see cref="SeedUserAsync"/>.</param>
-    /// <param name="roleName">The real, pre-seeded <c>tenancy.Roles.Name</c> value.</param>
-    public static async Task GrantRoleAsync(SqlConnection connection, Guid tenantId, Guid userId, string roleName)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            INSERT INTO tenancy.TenantUserRoles (TenantId, UserId, RoleId)
-            SELECT @TenantId, @UserId, RoleId FROM tenancy.Roles WHERE Name = @RoleName;";
-        command.Parameters.AddWithValue("@TenantId", tenantId);
-        command.Parameters.AddWithValue("@UserId", userId);
-        command.Parameters.AddWithValue("@RoleName", roleName);
-        await command.ExecuteNonQueryAsync();
-    }
+    /// <param name="tenantId">The held tenant the grant applies within.</param>
+    /// <param name="userId">The fixed user receiving the persona (from <see cref="SeedUserAsync"/>).</param>
+    /// <param name="roleName">The persona name (<c>tenancy.Roles.Name</c>) or the name of a custom role the test made.</param>
+    public static Task GrantRoleAsync(SqlConnection connection, Guid tenantId, Guid userId, string roleName) =>
+        TestTenantHold.GrantAsync(connection, tenantId, userId, roleName);
 
     /// <summary>Inserts a real <c>registry.WorkflowDefinitions</c> row (Status "Draft") plus its one <c>registry.WorkflowVersions</c> row, authored by the pre-existing dev user.</summary>
     /// <param name="connection">An open connection to the real shared database.</param>
