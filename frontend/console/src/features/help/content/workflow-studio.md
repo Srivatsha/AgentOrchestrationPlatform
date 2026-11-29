@@ -88,6 +88,8 @@ When you may author, the **Assistant** tab of the side dock lets you describe a 
 
 If you tick only some changes and the result would leave the graph invalid, Studio says why and does not apply them. Nothing changes until you apply.
 
+**It works by name.** The assistant knows the names of the work queues, agents (with their newest published version), tools, approved connections and assets in the project the workflow belongs to, and nothing else: never ids, values, logins or items of other projects. Ask for "add this to the Invoices queue" and it writes the name; Studio then looks the name up in this project and sets the real item for you. If the name is not found, or two items share it, Studio says so in the proposal, leaves that setting empty and suggests close names, so you can pick it by hand. A name from another project is never accepted. If a list cannot be read, the assistant still answers, just without that list.
+
 The chat uses the AI key of the workflow's project, so its usage is counted against that project. If the project has no key and there is no tenant default, the chat says no AI key is set and links to the project's **AI keys** tab (see [Projects](/help/projects#ai-keys-and-usage)).
 
 ## Autosave and Save version
